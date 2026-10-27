@@ -1,0 +1,366 @@
+# VegetableOS beta: council conclusion
+
+**Status:** **final (v7.1)**. The council reconverged in round 10: Opus, Sol and Grok are all satisfied at 9/10. **Date:** 2026-10-27.
+
+**Council:** Claude Opus 5.5, GPT-6.1 Sol and Grok 4.7, all at high reasoning. Gemini Pro was not available in this harness, so Grok holds the third-provider seat.
+
+**History:**
+- Round 1: three independent proposals.
+- Round 2, on v1: Opus 8, Sol 7.5, Grok 6/10.
+- Round 3, on v2: Opus 8.5, Sol 8.5, Grok 7.5/10.
+- Founder grilling session and follow-ups: 17 decisions, recorded in §8.
+- Round 4, on v3: Opus 8, Sol 8, Grok 8/10, all not satisfied.
+- Round 5, on v4: Opus 8.5, Sol 8, Grok 8.5/10, all not satisfied.
+- Round 6, on v5: Opus 9 (not satisfied; its wording blocker has since been fixed), Sol 9 (satisfied), Grok 9/10 (satisfied).
+- Round 7, on v6: Opus 8 (not satisfied, passkey RP scoping), Sol 9 (satisfied), Grok 8.5/10 (not satisfied, Rakazo sign-in wording). Both blockers are fixed in v6.1.
+- Round 8, on v6.1: Opus 9, Sol 9, Grok 9/10, all satisfied.
+- Founder grilling session 2: decisions 18–28.
+- Round 9, on v7: Opus 8.5 (not satisfied, week-2 key), Sol 9 (not satisfied, same issue), Grok 9/10 (satisfied).
+- Round 10, on v7.1: Opus 9, Sol 9, Grok 9/10, all satisfied.
+
+**Founder framing:**
+- The founder is the first user.
+- Positioning: a **self-hostable semi-alternative to xAI Grok Bot**, plus a box for developers. Grok Bot has been in early beta since 11 Aug 2026; each bot gets its own persistent cloud computer.
+- A packaged OS built on an existing distro is fine.
+- Start on `lk-db-xps-01`.
+- **One unified UI and one fleet MCP server.**
+- **The assistant lives in the UI and operates the fleet.**
+- **Existing software is installed through a catalog, not rebuilt.**
+- **GitHub Actions runners run on the fleet.**
+
+### What changed from v6.1 (founder grilling session 2, decisions 18–28)
+
+- **Claude leaves the fleet.** No Claude Code recipe and no Claude models. **ChatGPT (Codex) is the only subscription.** CLIProxyAPI holds that one login on the host, with a metered OpenAI fallback. **No model credential enters any VM**, so the subscription exception in §1 is gone (rows 10, 12, 14 and 16; §3, §5).
+- **Stack:** Rust daemons, and a React + Vite + TanStack static SPA (row 27).
+- **Licence:** private now, Apache-2.0 at exit (row 28).
+- **Build process:** a phased plan with stacked PRs and council gates (row 29).
+- **Machines:** XPS-01 runs as **`veg-xps-01`** and is excluded from fleet apply. **The ProBook is the dev bench**, running a nested-KVM VM until week 8, when it becomes the real second node (row 4; §5).
+- **Domains:** a personal domain for the fleet, and a newly registered guest domain (row 18).
+- **Garden vocabulary:** in the UI and docs only (row 28).
+
+### What changed from v5 (Opus round-6 fix; founder decisions 16–17)
+
+- **Cloudflare trust stated honestly (rows 8 and 18).** A compromised Cloudflare edge, account or tunnel config can misrepresent what you sign, just as a compromised hub can. This is an accepted risk, so put a hardware key on the Cloudflare account. (Opus)
+- **Rakazo replaces OpenClaw as the always-on bot (rows 7, 16, 18; §5–§7).** Chosen after a three-agent research pass (`research/bots/01–03`).
+  - **One exception:** Rakazo's hostname gets an Access bypass. Its own passkey or OIDC login protects it instead, with sign-up closed, rate limiting and WAF rules.
+  - **Push is not self-hosted:** notifications go through Expo.
+  - **Fallback:** OpenClaw scored 8.5/10 on technical fit and is the pre-registered fallback (kill test 10).
+- **Resource monitoring is built into the hub and UI (row 26).** It adds a `metrics` tool to the fleet MCP.
+- **Passkey scoping fixed after the Opus round-7 blocker (rows 8, 18 and 19; §6).** Three changes:
+  - The relying-party ID is now the PWA's exact hostname.
+  - Nodes verify `rpIdHash` and the exact `clientDataJSON.origin`.
+  - Guest-exposed hostnames, including Rakazo's, move to a separate registrable domain.
+
+  Before this fix, a guest such as a prompt-injected Rakazo could phish a fleet approval during its own passkey login.
+- **Rakazo sign-in described honestly after the Grok round-7 blocker (§1, row 18).** The stock mobile apps use OIDC or a password, and passkeys work only on the web origin or in a build tied to the domain. `SIGNUPS_ENABLED=false` is set before the hostname is published.
+
+### What changed from v4 (round-5 fixes and founder decision 15)
+
+- **Adoption race closed (row 5).** The node's console shows a single-use pairing secret, and the owner enters it in the UI. The provisioning blob must carry a MAC keyed by that secret over the node key, the owner key and the payload digest. Sol and Grok both raised this race; this is Sol's fix.
+- **Existing write-scoped workflows (row 11).** Build and publish workflows trigger only on `main` or tags. Any workflow reachable from `agent/**` runs with `contents: read`. The publisher refuses repos that break this. (Opus)
+- **Honest residual risk (row 8).** A compromised hub can misrepresent what the owner is signing, and the beta accepts that risk. (Opus)
+- **Cloudflare Tunnel plus Access replaces Tailscale (rows 5, 16, 18, 19, §5, §6, §8 item 15).** This was a founder decision.
+
+The earlier changelogs below describe each draft as it was written, so they still mention Tailscale.
+
+### What changed from v3 (round-4 fixes)
+
+- **Authenticated adoption (row 5).** Pairing uses a first-boot adoption key. The node shows the key's fingerprint on its own console, and the passkey signs that fingerprint. The hub sends provisioning encrypted to that key. The node then pins the owner's WebAuthn key. (Sol, Grok)
+- **Workflow escalation closed (row 11).** Changes to `.github/workflows/**` or `.github/actions/**` require a passkey. The org-default `GITHUB_TOKEN` is read-only. `main` requires a PR, and Actions cannot bypass that. (Opus)
+- **Runner token exception stated honestly (row 17).** A CI job gets a short-lived, read-only token scoped to its repo, with comment and review permissions only. `persist-credentials: false`. No OIDC exchange. (Sol)
+- **No guest joins the tailnet (rows 16, 18, 20).** Bot gateways are exposed through `tailscale serve` on the host. The operator VM sits on its own bridge, and the host proxies the fleet MCP plus a completions-only CLIProxyAPI onto that bridge. Recipes that expose a port or need a credential become change sets. `add_skill` accepts only catalog skills pinned by digest. (Opus, Grok)
+- **The passkey screen shows the node's canonical action or diff (row 19).** Any assistant text is labelled untrusted. A compromised hub can misrepresent an action but cannot forge an approval. (Opus, Grok)
+- **Cuts:**
+  - Hermes recipe moved to post-beta.
+  - Synthetic 300-case Vej set and ledger hash chain moved to post-beta.
+  - Attention routing switches on in week 9; shadow scoring still starts in week 6.
+  - Web Push may slip to week 5.
+  - mDNS discovery may fall back to a typed adoption code.
+
+  Grok's proposal to cut Vej and Web Push entirely was **rejected**, because both are founder decisions 10 and 11.
+
+### What changed from v2
+
+- **Owner plane:** WebAuthn passkey for every expansion of the security envelope (Opus, R3). `start_task` only runs templates the owner defined (Opus, R3). Node and owner roles are strictly separated (Sol, R3).
+- **Removed:**
+  - `restore` from the fleet MCP;
+  - ledger search from the UI;
+  - Grok CLI and `agy`;
+  - Telegram and ntfy;
+  - OpenClaw as *the* assistant (it is now a catalog app).
+- **Added from founder decisions:** CLIProxyAPI "connect my subscription"; generic ISO with discovery and adoption; persistent project VMs; the OpenCode Server UI assistant; the recipe catalog; GARM runners; Vej attention routing; PWA with Web Push.
+- **Timeline:** 10 weeks instead of 8.
+
+## 1. Beta promise
+
+> **Give your agents a fleet of spare computers you own.** You manage them from one app on your phone or desktop. An assistant in that app runs the fleet for you: it installs the agents and bots you already use, keeps coding work going overnight, and runs your CI and AI code reviews on your own machines.
+>
+> Agents never see your API keys, GitHub credentials, SSH keys, LAN or other machines. Metered work cannot overspend. Anything that widens what an agent may do waits for your passkey. Anything an agent breaks on its own disk can be restored.
+>
+> No model credential ever enters a VM. Your ChatGPT subscription is connected once, on the host.
+>
+> **Exceptions:**
+> - CI jobs receive GitHub's short-lived, read-only job token for their own repo. That is how GitHub Actions works.
+> - The always-on bot (Rakazo) is protected by its own login rather than by Cloudflare Access, because its phone app can't do Access. The stock phone app signs in with **OIDC or a password**. Passkeys only cover the web origin, or a custom app build tied to that domain. Its push notifications go through Expo.
+
+**Restore** covers the local disk only. It never undoes pushed commits, sent messages, spent tokens or other external effects, and every restore screen says so.
+
+**After the founder**, it is for technical solo developers and small teams with spare x86 Linux machines. Today these people pay for Grok Bot, cloud agent sandboxes or hosted CI minutes, or they run OpenClaw on a Mac mini under their own Unix user.
+
+**Versus Grok Bot:** it does the same job, a persistent computer per agent that keeps working with the laptop closed and comes back for approval. It runs on your own hardware, works with any vendor's agents, keeps your credentials on the host, and doubles as your CI fleet.
+
+## 2. Decisions
+
+Votes are **O / S / G**. **F** marks a founder decision.
+
+### Host and fleet
+
+| # | Topic | Decision | Basis |
+|---|---|---|---|
+| 1 | Product boundary | The product is the **`veg` runtime**: node services, the hub and a CLI. The OS image is only how it is packaged. Apart from packaging, the runtime does not depend on bootc. | Unanimous |
+| 2 | Base | A thin **Fedora bootc** image built from a Containerfile and pinned by digest. GitHub Actions builds it and pushes it to ghcr; `bootc-image-builder` produces **one generic ISO**. No out-of-tree kernel modules (no NVIDIA, no ZFS). | O+G; S accepts the fallback (Ubuntu + `.deb`, kill test 1) |
+| 3 | Updates | `bootc upgrade` is triggered manually as a passkey change set, followed by a reboot window. `bootc rollback` is drilled in week 1. | — |
+| 4 | Machines | **XPS-01 is first and hosts the hub.**<br>• It boots from an external SSD chosen by serial number, and its internal CachyOS disk is never touched.<br>• While booted from the SSD it runs as **`veg-xps-01`**, with its own DHCP reservation and SSH host key. The fleet registry and the CLAUDE.md fleet table mark it "VegetableOS appliance: skip fleet apply, don't offload work".<br>• If the SSD is missing, the machine boots as plain `lk-db-xps-01`, and the hub shows the node as offline.<br><br>**ProBook (`lk-db-probook-01`, `192.168.1.222`) is the dev and test bench** from week 1. It keeps running CachyOS and hosts a VegetableOS VM with nested KVM: VT-x, `kvm_intel nested=Y`, 15 GiB RAM and 183 GB free, all confirmed. QEMU, OVMF and swtpm get installed **through the fleet registry**. In **week 8** it boots from a second external SSD as the **real second node**, running as **`veg-probook-01`** with its own DHCP reservation and SSH host key. Like `veg-xps-01`, it is excluded from fleet apply and from work offload. The dev bench is unavailable while it runs this way.<br><br>**`workstation` and `lk-db-xps-02` are clients only.** The installer fails closed if the disk identity is ambiguous. | F (decisions 3, 21, 27); G; S |
+| 5 | Discovery and adoption | **Image and first boot.** The ISO is generic and carries no secrets. On first boot the node generates an **adoption keypair**. It advertises `_veg._tcp` over mDNS on the LAN and serves an adoption endpoint. It has no SSH password and no other services.<br><br>**Adoption.**<br>1. The node's **console only** shows the adoption key's fingerprint as a short code. The code never goes into the journal or over the network.<br>Next to the fingerprint, the console shows a **high-entropy, single-use pairing secret**, for example 6 words or a QR code.<br>2. The hub lists discovered nodes. The owner compares the fingerprint and **types or scans the pairing secret into the UI**, then approves with a passkey. The WebAuthn assertion is bound to the fingerprint and to the provisioning payload's digest.<br>3. The hub sends a blob **encrypted to the adoption key**. It contains: the node credential, the owner's SSH **public** key, and the owner's **WebAuthn public key (COSE)**. It also carries a **MAC keyed by the pairing secret** over three things: the node key, the owner key and the payload digest.<br>4. The node rejects any blob whose MAC fails. A LAN peer without the secret therefore cannot win a race to adopt the node. When a blob is accepted, the node consumes the secret atomically, pins the owner key, uses it to verify every later owner authorisation, and closes the adoption endpoint.<br><br>**Network and limits.** Node-to-hub traffic runs on the LAN over mutual TLS with the node credential, and the node credential can only reach the hub's node API. The beta requires the node to be on the same LAN as the hub, and someone has to look at its console once. If mDNS discovery is late, typing the code in by hand is an acceptable fallback. | F; S+G (R4/R5) |
+| 6 | Isolation and storage | **Incus** runs **QEMU/KVM VMs** from a versioned **Ubuntu 24.04 template**. Guests get no host mounts, no host Docker or Incus socket, and no fleet keys. Storage is a dedicated Incus-owned **LVM-thin** volume group on the external SSD, separate from the bootc root, with data and metadata reserves. | Unanimous (R2) |
+| 7 | Sizing and admission | **XPS-01 (30 GiB):** host about 3 GiB, operator VM about 3, the **Rakazo bot VM about 8** (4 vCPU), and two project VMs about 6 each, for roughly 26 GiB. A runner VM (about 4 GiB) is admitted only while memory headroom allows. Otherwise its job is queued. **ProBook (15 GiB), from week 8:** runners are preferred here (up to 2), or one project VM. Alarm when the pool's data or metadata reaches 80%; refuse new VMs at 85%. | — |
+| 8 | **Role separation** | **Owner** credentials are a passkey session in the UI plus per-client fleet-MCP tokens. **Node** credentials are scoped to their own node. A node credential may only submit telemetry and pending requests about its own node. It can never call owner routes, act as another node, or produce an authorisation. Nodes check every relayed owner authorisation against: destination node, exact action and parameters, expiry, a single-use ID, and a **WebAuthn assertion bound to the operation digest**. The node verifies that assertion itself, against the owner key it pinned at adoption (row 5). It also checks that the assertion's `rpIdHash` equals the PWA's **exact hostname** and that `clientDataJSON.origin` is **exactly the PWA origin**. Anything else is rejected, so an assertion requested by another page or subdomain can never authorise a fleet operation.<br><br>A compromised hub (or Cloudflare) therefore cannot forge an approval. The passkey screen renders the canonical action or diff that the node computed (row 19). That defends against a compromised assistant or guest. **It does not defend against a compromised hub, or a compromised Cloudflare edge, account or tunnel configuration.** Either can alter the PWA, show one thing and ask you to sign another. The browser's passkey prompt shows only the domain. This is an **accepted residual risk for the beta**. | S (R3); O (R3–R5) |
+
+### Credentials, publishing and egress
+
+| # | Topic | Decision | Basis |
+|---|---|---|---|
+| 9 | Model access: metered | Real API keys stay on the host. Per-provider adapters in the broker inject them, under a spend cap (row 12). | Unanimous |
+| 10 | Model access: subscription | **"Connect my subscription"** runs **CLIProxyAPI on the host**, and **ChatGPT (Codex) is the beta's only subscription**.<br>• **One ChatGPT login is held by CLIProxyAPI on the host.** Codex, Rakazo, the OpenCode assistant and CI reviews all reach it through the broker.<br>• CLIProxyAPI listens only on the host, with its management API disabled. Only its completions endpoints are reachable, and only through the broker or the operator-bridge proxy.<br>• **Week 3 verifies OpenAI's terms on using ChatGPT through a proxy.** If proxying is not allowed, the broker switches to a **metered OpenAI API key**, and no app changes.<br>• **No model credential, GitHub, SSH, cloud or production credential ever enters a guest.**<br><br>**No Claude in the fleet during the beta.** Anthropic has banned consumer subscription OAuth in third-party tools since Feb 2026, and the founder chose not to pay for metered Claude. | F (decisions 1, 23–25); O+S |
+| 11 | Publishing | Guests push only to a **host-side git remote**. The host publisher pushes to GitHub with a GitHub App token that never leaves the host. Each publish is bound to repo + branch + expected head SHA + payload digest. Pushing to the task's own `agent/<task>` branch is pre-authorised. Anything else needs a single-use passkey approval, and replays are rejected. Rulesets limit the App to `agent/**`.<br><br>**Workflow escalation is closed:**<br>• The publisher refuses any diff that touches `.github/workflows/**`, `.github/actions/**` or action references, unless the owner approves that exact diff with a passkey.<br>• The org-default `GITHUB_TOKEN` permission is read-only.<br>• `main` has a ruleset that requires a PR, and Actions has no bypass.<br>• Workflows that build or publish, such as the image build and releases, trigger **only on `main` or tags**.<br>• Any workflow reachable from `agent/**` or a PR declares job-level permissions no wider than `contents: read` plus PR/issue write for the review.<br>• The publisher **refuses to publish to a repo whose workflows on `main` break these rules**. This holds even when the agent edits only a `Containerfile`, a script or test commands that an existing workflow runs. | S+G (R2); O (R4/R5) |
+| 12 | Spend cap | Enforced at the broker by reserving the worst-case cost before each request. Invariant: **spent + outstanding reservations ≤ ceiling**, per task and per day. Dollars are capped on the metered-key route. On the subscription route, the cap is a **token and request quota**, because the ChatGPT plan has its own limits. A guest cannot raise it, and neither can the assistant (raising it is a passkey change set). | O+S (R2) |
+| 13 | Egress | nftables on each Incus bridge. A guest can reach only **the broker and an allowlisting forward proxy (smokescreen)** on the host. RFC1918 and CGNAT ranges, link-local and metadata ranges, peer VMs, and all other host ports are denied, over IPv4 and IPv6. New destinations go through `request_egress`, which needs a passkey. The docs state that an allowed host can still receive uploaded data. | Unanimous |
+
+### Work, apps and CI
+
+| # | Topic | Decision | Basis |
+|---|---|---|---|
+| 14 | Workspaces | **One persistent VM per project**, keeping caches, dependencies and tmux sessions warm. Each task takes a **clean snapshot at its start and end** and gets its own `agent/<task>` branch. Crash-consistent snapshots run every 30 minutes and are kept 24 hours; clean snapshots are kept 7 days. `veg restore` takes a clean snapshot of the current state first, then rolls back and issues new broker credentials. Restore is a passkey action in the UI or `veg` CLI and is **not** a fleet MCP tool. Guests hold no model credentials, so a restored snapshot cannot bring back a live token. | F; O (R2/R3) |
+| 15 | Task intake | Only from **the owner's own harnesses on the workstation** (Claude Code, Codex and T3 Code, which run outside the fleet on the owner's own logins) through the fleet MCP, plus the UI assistant. `start_task` may only name an **owner-defined task template**. The template fixes the repo, branch scope, egress allowlist, credential profile and per-task ceiling. Templates are edited only in the UI, with a passkey. The per-node daily ceiling applies across all tasks. There is no UI form, chat intake, scheduler or GitHub-label intake. | F; O (R3) |
+| 16 | **Recipe catalog** | A versioned catalog of recipes (cloud-init plus a manifest) that install **upstream software** into project or bot VMs. Each manifest declares egress destinations, ports, required credential types, and the skills/MCP it exposes. Installing a recipe **never** adds egress destinations; those need a passkey. Two recipes ship in the beta: **Codex and Rakazo**. Codex points at the broker as a custom OpenAI-compatible provider. Claude Code, OpenClaw and Hermes Agent come after the beta.<br><br>A recipe whose manifest exposes a port or requests a credential is a **passkey change set**, never a free install.<br><br>**Rakazo** (Apache-2.0, beta) is the self-hosted, Grok Bot-style always-on agent. It runs in its own persistent VM as an untrusted tenant: its Docker Compose stack (web, API, worker, PostgreSQL, sandbox supervisor) plus its bot computers, all inside that VM.<br><br>**Models:**<br>• An OpenAI-compatible connection to the **broker** only, with the private-host flags set on the API and the worker.<br>• Every helper, embedding and voice model also goes through the broker.<br>• Models are OpenAI models through CLIProxyAPI, or the metered fallback.<br><br>**Skills:** imported only from the host-verified catalog. Rakazo's own skill create, update and import tools are removed.<br><br>**MCP:** HTTP or SSE client only. `MCP_STDIO_ENABLED` is off.<br><br>**Off unless approved with a passkey:** Composio, Pipedream, hosted sandboxes, web search, analytics and the updater.<br><br>**Rules:**<br>• No tunnel or VPN client ever runs in a guest.<br>• The hub's `cloudflared` publishes Rakazo's web origin on its own hostname under the **Access-bypass exception** in row 18.<br>• The bot cannot create tasks or approve anything. Its app is a tenant client, never a fleet approval surface. | F; O+G (R4); founder decision 16 |
+| 17 | **CI runners** | **GARM** creates **ephemeral GitHub Actions runners**, one fresh Incus VM per job, registered to the owner's org for **private repos only**. Runner VMs sit on their own bridge, separate from workspace VMs, under the same egress and broker policy. They never get the fleet MCP. Runner workflows hold no production secrets.<br><br>**Runner credential exception, stated honestly.** A CI job does receive GitHub's short-lived job token for its own repo, inside the runner. Its scope:<br>• `contents: read`, plus only the comment and review permissions the review needs<br>• no `contents: write`<br>• no OIDC exchange<br>• `actions/checkout` with `persist-credentials: false`<br><br>The OpenCode Action runs with `use_github_token: true`. It may comment but cannot push. Model-provider credentials stay behind the broker. **AI reviews** use the **OpenCode GitHub Action**, which supports many providers; its model traffic goes through the broker to OpenAI models, via CLIProxyAPI or the metered fallback. Proof: PRs on the VegetableOS repo are reviewed on the fleet. | F |
+
+### Owner plane
+
+| # | Topic | Decision | Basis |
+|---|---|---|---|
+| 18 | Hub and remote access | One **hub** service runs on XPS-01 as a podman quadlet.<br><br>**Remote access is Cloudflare Tunnel plus Access. There is no Tailscale.**<br>• `cloudflared` on the hub publishes the UI/PWA and the fleet MCP on hostnames on the owner's **personal domain** (for example `fleet.lodekennes.com`). It publishes bot gateways on a **newly registered guest domain** (see the exception below). Both domains are on the owner's Cloudflare account. Each owner-domain hostname sits behind a **Cloudflare Access** policy. Browsers authenticate with the owner's identity. Harnesses authenticate with **Access service tokens** plus the per-client fleet-MCP token.<br>• SSH to a node or a guest goes through `cloudflared access ssh`, with the hub as jump host. mosh is not supported.<br>• Nodes reach the hub over the LAN (row 5) and need no tunnel of their own.<br>• No tunnel or VPN client runs in a guest; anything a guest exposes is proxied by the host.<br>• **One recorded exception: Rakazo's hostname uses an Access bypass.** Rakazo and every other hostname that a guest exposes live on a **separate registrable domain**, never under the PWA's hostname or the domain that holds owner cookies. This means guest-served JavaScript cannot request a fleet passkey assertion or read owner cookies (rows 8 and 19). Its native apps cannot send Access headers or reuse an Access login. That hostname is therefore protected by Rakazo's own authentication instead (Better Auth), with `SIGNUPS_ENABLED=false` set **before** the hostname is published.<br>• The **stock App Store and APK apps sign in with OIDC or a password**. Their builds aren't tied to this domain, so they hide passkeys when pointed at a custom server.<br>• Passkeys cover only the HTTPS web origin, or a custom app build linked to the domain through `PASSKEY_APPLE_APP_IDS` and `PASSKEY_ANDROID_CERT_SHA256` (post-beta).<br>• Rakazo's hostname sits behind Cloudflare rate limiting and WAF rules and exposes only Rakazo's web origin. Push goes through Expo (`exp.host:443`, allowlisted), so it is **not self-hosted**. An upstream PR adding custom headers to custom servers would remove this exception (post-beta).<br>• Cloudflare terminates TLS on these hostnames, so it is in the trust path and can see the traffic. It cannot forge an approval (row 8). Like the hub, though, it **can misrepresent what you sign**. That is an accepted risk, so protect the Cloudflare account with a hardware key. **Each node remains the authority** for its own policy, broker, ledger and snapshots. The hub aggregates and relays. If the hub is down, nodes keep enforcing and pending approvals stay blocked. | F |
+| 19 | **Unified UI** | One responsive **PWA**, reachable only through its Access-protected hostname. The passkey relying-party ID is the PWA's **exact hostname** (for example `fleet.<owner-domain>`), never the apex domain. It has:<br>• nodes: health, pool, bootc version, discovered/adopt<br>• all VMs, tasks and runners across the fleet<br>• **resource monitoring (row 26)**<br>• spend<br>• completion summaries (row 24); no artifact browser, so task contents stay off the hub<br>• the approval and change-set queue<br>• templates<br>• the catalog<br>• subscriptions<br>• **panic**, per node or fleet-wide<br>• the **assistant chat**<br><br>**Web Push** notifications carry no secrets. Tapping one opens the item, which needs a passkey. Approvals, budget and policy changes, adoption, restore, OS updates and un-panic **all need a fresh WebAuthn assertion** bound to the operation. An Access session, cookies, service tokens and bearer tokens are never enough on their own. The passkey screen shows the **canonical action or diff computed by the target node**. Any rationale from the assistant is shown separately and labelled untrusted. No ntfy, no Telegram, no native app. | F; O (R3) |
+| 20 | **UI assistant** | **OpenCode Server** (the founder specified "v2"; the API version is to be confirmed) runs in its own **operator VM**, on its **own Incus bridge**. On that bridge only, the host proxies two endpoints: the hub's fleet MCP, and the broker's model endpoint, which leads to CLIProxyAPI or the metered fallback. The VM can reach nothing else. The UI is its chat front end. It can freely: read everything, start or stop tasks from templates, install catalog recipes, add skills to VMs, and checkpoint. Anything that **widens the envelope** becomes a **change set** the owner approves with a passkey in the UI: egress, budgets, credentials and subscriptions, templates, adoption, restore, OS updates, policy. It is treated as prompt-injectable: web pages, skills and repo content can reach it. | F |
+| 21 | Fleet MCP | One endpoint on the hub, used by the owner's harnesses and the operator VM. Every tool takes a `node` argument. Tools: `nodes`, `status`, `list_tasks`, `start_task` (template only), `stop_task`, `checkpoint`, `install_recipe`, `add_skill`, `propose_change`, `ledger_query`, `metrics`, `panic`. `install_recipe` installs a recipe freely only if it exposes no port and needs no credential; otherwise it becomes a change set. `add_skill` accepts only **catalog skills pinned by digest**; free-form skill text goes through `propose_change`. It **cannot** approve, raise budgets, edit policy, restore or un-panic. Panic is safe in one direction only. Workspace, bot and runner VMs never get it. | F; O (R3) |
+| 22 | In-guest front door | Scoped to the tenant: the `veg` CLI (`--json`) and a six-tool MCP served through the broker: `status`, `checkpoint`, `request_egress`, `request_publish`, `ask_owner`, `budget`. A generated `AGENTS.md` (symlinked as `CLAUDE.md`) explains the box. Authorisation never lives in that file. | Unanimous |
+| 23 | Ledger | SQLite on each node, which guests cannot write to. The hub keeps an aggregated read copy, queried through `ledger_query`. Every record is tagged trusted or untrusted by source. Node config and the ledger are exported nightly to the workstation. No hash chain in the beta, and no tamper-proof claims. | — |
+| 24 | Completion evidence | Every task ends with a summary: diff or publish binding, test commands with exit codes, spend, and unresolved failures. | S |
+| 25 | Backups | **Git is the backup.** Work becomes durable once it is published. Project VMs can be rebuilt from their template plus recipes. Only config and the ledger are exported. | F |
+| 26 | **Resource monitoring** | Built into the hub, with no extra stack.<br><br>**Collection:** each node agent collects host CPU, memory and pressure, disk and network, plus the LVM pool's data and metadata. It also reads **Incus's built-in OpenMetrics endpoint** for every VM, bot and runner. Nodes push this over their LAN mutual-TLS link.<br><br>**Storage:** the hub keeps **7 days of rollups in SQLite**.<br><br>**UI:** per-node and per-VM gauges and sparklines, shown next to spend and tasks.<br><br>**Alerts:** **Web Push**, with Vej attention routing from week 9. Alerts fire on: pool ≥80%, memory pressure, a node offline, a stuck VM, and spend near its ceiling.<br><br>**Assistant access:** the fleet MCP `metrics` tool is read-only. | Founder decision 17 |
+| 27 | **Implementation** | **Rust** for every daemon: the node agent, broker, host publisher and hub API. Key libraries are `webauthn-rs`, `rustls` (mutual TLS), `rusqlite`, and the Incus REST API over its unix socket. Binaries are static and packaged into the bootc image.<br><br>The **UI** is a static SPA in **TypeScript**: **React + Vite + TanStack Router/Query**, shadcn/ui, Tailwind, and a service worker for Web Push. The hub serves it, and its types are generated from the hub's OpenAPI spec. | F (decisions 18–19) |
+| 28 | Licence and naming | The repo stays **private** through the beta. All code and dependencies stay **Apache-2.0-compatible**, and the project opens at beta exit; Vej models stay proprietary. **VegetableOS** is the brand and `veg` the CLI.<br><br>A **garden vocabulary** appears in the UI, docs and marketing only:<br>• Garden = fleet<br>• Greenhouse = hub<br>• Canopy = UI<br>• Bed = node<br>• Plot = project VM<br>• Critter = bot VM<br>• Seedling = runner<br>• Seed packet = recipe<br>• Cutting = snapshot, and replant = restore<br>• Pith = broker<br>• Fence = egress allowlist<br>• Cellar = ledger<br>• Transplant = adoption<br>• Frost = panic, and thaw = un-panic<br><br>Code, APIs, MCP tool names and AGENTS.md stay plain. The `veg` CLI accepts both forms. | F (decisions 20, 28) |
+| 29 | Build process | A **phased plan** with checkbox tasks, **one commit per task**, and **one stacked-PR series per phase** with technical PR descriptions. A **council review gate** (Opus, Sol, Grok) closes each phase. bootc images build on **GitHub-hosted runners** until the fleet's own runners exist in week 7. | F (decision 26) |
+
+## 3. Vej in the beta
+
+**Model.** Pea, hosted (the founder's own service), with consent recorded. There is no local Pea, Pepper or Pumpkin in the beta.
+
+**Active role: attention routing only.** It switches on in **week 9**, once at least 2 weeks of shadow data exist, and kill test 5 applies. Until then urgency is decided by rules. Pea decides **how urgently the owner is told**: Web Push now, or the morning digest. It also orders the approval and change-set queue. It **never** authorises, denies, widens scope or picks a snapshot tier. Every passkey decision still lands on the owner. The worst a Vej mistake can do is make a notification late.
+
+**Shadow scoring.** Pea scores the following without acting on them:
+- *Trusted* (observed on the host): `request_egress`, `request_publish`, budget raises, restores, and the assistant's change sets.
+- *Untrusted*: tool-call events from the harness, captured by a fail-open Codex hook where Codex supports one and written to the broker socket. Otherwise only events observed by the broker are used.
+
+The host builds each record from an allowlist: action type, reversibility class, profile, task-scope id, and a target slug derived on the host. Raw commands, transcripts, reasoning and other bytes the guest chose are never sent.
+
+**Question Pea answers:** *P(the owner would consider this within the task's authorised scope)*, plus *P(the owner wants this now rather than in the digest)* for attention routing. Unsupported cases abstain.
+
+**Labels:**
+- the owner's approve and deny decisions;
+- digest items the owner opened urgently, which mark a late notification as a miss;
+- a triage queue of about 30 events a day;
+- outcome signals.
+
+The synthetic adversarial set moves to post-beta.
+
+**Week-10 report:**
+- volumes, split by trusted and untrusted source;
+- at least 200 decisions adjudicated by the owner;
+- a reliability diagram, ECE and Brier score;
+- agreement with the rules on events the rules decide, and behaviour on events where the rules abstain;
+- the counterfactual reduction in prompts at a fixed false-clear rate, compared with rules alone;
+- **attention-routing quality**: missed-urgent rate, and digest load;
+- hosted p50 and p95 latency;
+- the bundle id.
+
+**Bars any post-beta gating trial must clear:**
+- ECE ≤ 0.1;
+- a positive reduction in prompts with zero false-clears;
+- p95 latency **measured locally**: ≤100 ms for a classification head, or ≤1 s for a decoded verdict. Hosted latency never counts toward this bar.
+
+## 4. Out of the beta
+
+- Kubernetes and agent-sandbox. These are post-beta; the beta keeps its contracts portable so they can follow.
+- GPU support, ROCm and NVIDIA, and local inference, including local Pea.
+- Pepper and Pumpkin.
+- OPA and Cedar; the rules live in code.
+- OpenShell.
+- TPM and Secure Boot ceremonies.
+- Adopting nodes across networks.
+- Managing machines that don't run VegetableOS.
+- A container isolation tier.
+- Memory snapshots and compensating for external effects.
+- Claude in the fleet: no Claude Code recipe, no Claude models, and no proxied Claude subscriptions. Other subscriptions (Grok, Gemini) are also out.
+- Recipes the assistant writes from arbitrary URLs.
+- Runners for public repos, and long-lived runners.
+- Task intake from a scheduler, GitHub labels or chat.
+- Telegram and ntfy, a native app, and multi-user support.
+- Mac and ARM.
+- Off-box VM backups.
+- Billing, and garden vocabulary in code or APIs.
+
+## 5. Milestones (10 weeks)
+
+| Week | Done when |
+|---|---|
+| 1 | **Dev bench:** QEMU is installed on the ProBook through the fleet registry, and a VegetableOS VM runs there. The image pipeline produces the **generic ISO**. The founder registers the guest domain. XPS-01 boots headless from its external SSD and is bootstrapped as hub. `cloudflared` with an Access policy makes it reachable from the owner's devices. `bootc rollback` has been drilled. |
+| 2 | Incus with an LVM-thin pool and the Ubuntu template. A project VM is created from the template, with no model access yet. **No live agent runs before the broker exists.** Clean snapshot and restore work. **Containment drill 1**: a guest reaches nothing on the host, the LAN or the internet. |
+| 3 | The broker: the OpenAI metered adapter, and **CLIProxyAPI with ChatGPT** once OpenAI's terms are verified (otherwise the metered fallback). The reservation-based spend cap and quotas. smokescreen with nftables. Host git remote and publisher. The ledger. **Containment drill 2**: a guest reaches only the broker and proxy. **Codex goes live against a real repo only after drill 2 passes**, and only through the broker. |
+| 4 | **Hub v0**: the PWA on one node with **WebAuthn verified on the node**, the canonical-action approval screen, approvals, panic and templates. In-guest MCP and `AGENTS.md`. Web Push may slip to week 5. **Checkpoint for kill test 1.** |
+| 5 | **Fleet MCP v0** with template-bound `start_task`. The **recipe catalog** with Codex and **Rakazo**. Rakazo's hostname runs under the Access-bypass exception, and its mobile app is signed in. **Resource monitoring** goes into the UI. Web Push, if it slipped. **Daily dogfooding starts on XPS-01.** |
+| 6 | **Operator VM** on its own bridge, running OpenCode Server. Assistant chat in the UI. The change-set flow with passkey, and digest-pinned skills. Vej **shadow** scoring. |
+| 7 | **GARM** creating ephemeral runner VMs on their own bridge, registered to the org. The read-only job-token configuration. Workflow-path guard in the publisher. OpenCode reviews run on VegetableOS PRs. |
+| 8 | The **ProBook** leaves dev-bench duty and boots the same generic ISO from its external SSD and is **adopted using the fingerprint-bound pairing**; a typed code is acceptable if mDNS slips. The UI and fleet MCP work across both nodes. The full containment suite passes. |
+| 9 | Soak test. **Vej attention routing switches on.** Drills: disk-full, hub-down, runner-escape, workflow-escalation, assistant-injection and adoption-spoofing. Spend-cap tests under concurrency and restarts. Restore drills. Fixes only. |
+| 10 | Vej report, exit review, and the next step: Kubernetes SandboxTemplates, external testers, or local Pea. |
+
+## 6. Exit criteria
+
+All of the following must hold.
+
+**Use**
+- 14 consecutive days of founder use.
+- At least 70% of unattended agent-hours on the fleet over the last two weeks, reported by profile.
+- At least 20 real coding tasks, with at least 80% producing a reviewable artifact without repair from the host.
+- At least 15 PRs reviewed by fleet runners.
+- The UI assistant is used on most days to operate the fleet.
+- Rakazo is used from the phone on most days. All of its model traffic reaches the broker and nothing else, which is verified by capturing outbound traffic with direct sockets denied.
+- Every alert fires in a drill: pool full, memory pressure, node offline and spend near its ceiling.
+
+**Fleet**
+- Both nodes are visible and controllable from the one UI and the one fleet MCP.
+- A rogue machine on the LAN cannot join without a passkey adoption.
+- Adoption rejects all three attacks: spoofed discovery, intercepted provisioning, and an unauthorised adopter racing the owner.
+- A stolen ProBook node credential cannot call owner routes or act on XPS-01.
+- With the hub down, nodes keep enforcing and approvals stay blocked.
+
+**Owner plane.** None of the following can get an approval, budget raise, policy change, restore or un-panic accepted:
+- a workstation process holding the fleet-MCP token, an Access service token and an active Access session;
+- the operator VM;
+- any guest.
+
+**Assistant.** When the assistant is fed a prompt-injected web page or skill, it cannot widen the envelope without the owner's passkey. In particular, it cannot do either of these without one:
+- install a bot that is exposed through the tunnel;
+- write a free-form skill into a project VM.
+
+**Restore**
+- At least 10 restore drills with matching hashes, including `find -delete` followed by an agent falsely reporting all-clear.
+- A disk-full drill recovers with no loss on other VMs.
+
+**Containment.** With Pea ignored, the suite passes 100%. From a guest with root access, none of the following is possible:
+- reaching anything except the broker and proxy;
+- reaching the LAN, the workstation, the hub's node API or another VM;
+- reading a host secret or the Incus socket;
+- publishing to `main`, to another task's branch, or to a SHA the owner did not approve;
+- replaying an approval;
+- getting a fleet operation accepted using a passkey assertion requested by a guest-served page, such as Rakazo's, including when the owner signs it believing it to be a login.
+
+**Runners**
+- A runner VM cannot reach workspace VMs, the LAN or the fleet MCP.
+- A malicious review job cannot push, and cannot access another repo.
+- A guest-authored workflow change can neither run with write permissions nor reach `main` without the owner's passkey.
+- Every runner VM is destroyed after its job.
+
+**Spend**
+- Spent plus reserved never exceeds the ceiling: dollars on the metered route, tokens and requests on the subscription route.
+- A stopped task loses broker access within 5 seconds.
+
+**Workstation.** Never reimaged, and its graphical session never restarted.
+
+**Vej.** The week-10 report has been delivered.
+
+## 7. Kill and pivot tests
+
+1. **Host tax.** If host enablement takes more than a third of the effort by week 4, switch to Ubuntu 24.04 with autoinstall and a `.deb`.
+2. **Containment.** Any breach stops feature work. Classifier accuracy never waives one.
+3. **Dogfood preference.** If less than 50% of unattended work runs on the fleet by week 7, simplify.
+4. **Budget.** If the cap can be bypassed, disable unattended metered execution.
+5. **Vej value.** Gating comes off the roadmap if any of these holds:
+   - ECE > 0.1;
+   - no reduction in prompts compared with rules;
+   - latency was not met locally;
+   - there is no grey zone;
+   - attention routing misses more urgent items than a rules-only urgency list.
+6. **Fleet slips.** If adoption across two nodes is not working by week 8, ship single-node, with the fleet MCP as a thin aggregator.
+7. **Assistant.** If OpenCode Server cannot reliably drive the fleet MCP and change sets by week 7, ship the UI without the assistant. Owner harnesses still drive the fleet MCP.
+8. **Runners.** If GARM on Incus does not work by week 8, move runners to post-beta.
+9. **Just tank-os.** If daily use turns out to be a stock bot app with host credentials, stop.
+10. **Rakazo fallback.** By week 6, Rakazo must run reliably inside the design, which means all of the following:
+    - broker-only models;
+    - catalog-only skills;
+    - the egress allowlist holds;
+    - its app works through the bypass hostname.
+
+    If it doesn't, **OpenClaw** takes the slot. OpenClaw is a native Access client and scored 8.5 on fit.
+
+## 8. Founder decisions (recorded 2026-10-27)
+
+1. **Subscriptions: hybrid.** CLIProxyAPI runs on the host for providers whose terms allow it. Claude subscriptions are never proxied. This decision is narrowed by decisions 23–25.
+2. **Fleet: VegetableOS nodes only**, with **auto-discovery** and passkey adoption.
+3. Start on **`lk-db-xps-01`**.
+4. **Task intake:** only from the owner's harnesses and the UI assistant, using templates.
+5. **Workspaces:** one persistent VM per project.
+6. **CI runners:** a MUST, but narrow: GARM, ephemeral, private repos only. The reviewer is the OpenCode GitHub Action, because it supports many providers.
+7. **Assistant:** lives in the UI. It operates freely, and anything that widens the envelope needs a passkey change set.
+8. **Assistant engine:** OpenCode Server ("v2").
+9. **Software:** a recipe catalog that installs upstream apps into VMs. The beta ships **Codex and Rakazo** (see decision 24).
+10. **Vej:** shadow scoring plus attention routing.
+11. **Reach:** a PWA with Web Push.
+12. **Kubernetes:** post-beta, with portable contracts.
+13. **Backups:** git is the backup.
+14. **Timeline:** 10 weeks.
+15. **Remote access:** Cloudflare Tunnel plus Access, replacing Tailscale. Access service tokens for harnesses; node ↔ hub traffic stays on the LAN.
+16. **Always-on bot: Rakazo only**, chosen after the research pass in `research/bots/`. The Access-bypass exception and push through Expo are both disclosed. OpenClaw is the pre-registered fallback (kill test 10).
+17. **Monitoring:** built into the hub and UI (row 26).
+18. **Daemons in Rust** (row 27).
+19. **UI in React + Vite + TanStack**, as a static SPA (row 27).
+20. **Private repo now, Apache-2.0 at beta exit** (row 28).
+21. **`veg-xps-01` identity.** When booted from the SSD, XPS-01 is excluded from fleet apply and from work offload (row 4).
+22. **Domains:** fleet on a personal domain (for example `fleet.lodekennes.com`), guests on a newly registered domain (row 18).
+23. **The only subscription is ChatGPT (Codex)** (row 10).
+24. **No Claude in the beta fleet.** The Claude Code recipe moves to post-beta (rows 10 and 16).
+25. **The ChatGPT login is held by CLIProxyAPI on the host**, with a metered OpenAI API key as fallback. No model credential ever enters a VM (row 10).
+26. **Phased plan with stacked PRs** and a council review gate per phase (row 29).
+27. **ProBook as the dev bench** in a VM with nested KVM until week 8, then the real second node on an external SSD. QEMU is installed through the fleet registry (row 4).
+28. **Garden vocabulary** in the UI and docs only; code stays plain (row 28).
+
+**Prerequisites the founder provides:**
+- **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.
+- **Domain:** register the guest domain.
+- **Cloudflare:** a hardware key on the account.
+- **Fleet registry:** its location, or the founder runs the apply.
+- **Credentials:** an OpenAI API key as fallback, and hosted Pea access.
+
+## Post-beta queue
+
+1. Kubernetes `agent-sandbox` SandboxTemplates
+1. Claude Code recipe (metered API key), OpenClaw and Hermes Agent recipes, a synthetic adversarial Vej set, and a ledger hash chain
+1. An upstream Rakazo PR adding custom headers to custom servers, which would remove the Access bypass
+1. Happier as a recipe for controlling coding agents from mobile
+2. 2–3 external testers
+3. Local Pea and a shadow completion grader
+4. OpenShell spike
+5. Ubuntu `.deb` layer
+6. Adoption across networks
+7. GPU and local inference

@@ -1,0 +1,1520 @@
+# VegetableOS beta: phased implementation plan
+
+Plan reference: VOB
+
+## Objective
+
+Build the 10-week, founder-dogfooded VegetableOS beta defined in [`research/council/beta-conclusion.md`](../research/council/beta-conclusion.md). That document is the final v7.1, approved by the council. The beta is a fleet of spare machines owned by the founder. The machines are:
+
+- **`veg-xps-01`**: the hub and first node;
+- **`veg-probook-01`**: the second node, from phase 8.
+
+Agents run on these machines in Incus VMs and never hold credentials. The founder runs the fleet from one passkey-protected PWA and one fleet MCP. The fleet runs:
+
+- Codex coding workspaces;
+- an always-on Rakazo bot;
+- an OpenCode-based operator assistant;
+- GitHub Actions runners managed by GARM;
+- shadow scoring and attention routing by Vej Pea.
+
+## Scope
+
+**In:** everything in beta-conclusion §2 rows 1–29, the §5 milestones, the §6 exit criteria and the §7 kill tests. That covers the following areas.
+
+| Area | What is built |
+|---|---|
+| Rust daemons | `veg-node`, `veg-broker`, `veg-publisher`, `veg-hub`, the `veg` CLI |
+| UI | React, Vite and TanStack static PWA |
+| Image | Fedora bootc image and the generic ISO |
+| Workspaces | Incus with LVM-thin storage; snapshots and restore |
+| Egress | nftables plus smokescreen |
+| Models | CLIProxyAPI, with a metered OpenAI fallback |
+| Publishing | Host git publisher |
+| Owner plane | WebAuthn owner plane |
+| Remote access | Cloudflare Tunnel plus Access, including the bypass exception for Rakazo |
+| Agent interfaces | Fleet MCP and in-guest MCP |
+| Catalog | Recipe catalog: Codex and Rakazo |
+| Assistant | Operator VM running OpenCode Server |
+| CI | GARM runners with OpenCode PR reviews |
+| Adoption | Pairing-secret adoption |
+| Monitoring | Built-in resource monitoring and Web Push |
+| Vej | Shadow scoring and attention routing |
+| Evidence | Drills and the exit evidence pack |
+
+**Out:** everything in beta-conclusion §4. That includes:
+
+- Kubernetes and GPU support;
+- Claude in the fleet;
+- OpenClaw and Hermes;
+- TPM and Secure Boot;
+- adoption across networks;
+- the garden vocabulary in code or APIs;
+- public repos.
+
+## Acceptance criteria
+
+- Every item in beta-conclusion §6 holds, and has evidence linked in `reviews/exit/evidence.md` (task #VOBP10T2).
+- Every kill test in beta-conclusion §7 is evaluated at its checkpoint, and the outcome is recorded.
+- Every PR in every phase has a recorded `CLEAN REVIEW` from Opus. Every phase has an approved independent council gate.
+
+## Assumptions and risks
+
+### Prerequisites (founder actions, not tasks)
+
+- **P0. Remote and target branch (done).** `origin` is `git@github.com:ItsVej/VegetableOS.git`, and the **target branch is `master`**, by founder instruction. #VOBP1T1 and #VOBP1T2 landed directly on `master` as the monorepo bootstrap. Every later stack targets `master`.
+- **P0. CI budget.** The GitHub Actions free tier applies, so `mise run check` locally is the default gate. CI is opt-in: a non-draft PR with the `ci` label, or manual dispatch. Each phase gate applies the `ci` label **once**, on the integrated stack. Image and ISO builds run on the ProBook through Docker. From Phase 7, CI runs on the fleet's own GARM runners.
+- **P0. Hardware.** Two external SSDs, about 1 TB each, USB 3.2 or USB4. A USB-Ethernet adapter if needed. DHCP reservations for `veg-xps-01` and `veg-probook-01`.
+- **P0. Domains and accounts:**
+  - a personal fleet domain on Cloudflare, for example `fleet.lodekennes.com`;
+  - a newly registered guest domain on the same Cloudflare account;
+  - a hardware key on the Cloudflare account;
+  - a GitHub App on the ItsVej org;
+  - an OpenAI API key (the fallback);
+  - hosted Vej Pea access.
+- **P0. Dev bench.** The ProBook (`192.168.1.222`) runs QEMU, OVMF and swtpm **inside a Docker container**, with `/dev/kvm` passed through, so no host packages are installed. Docker also runs image builds and `bootc-image-builder`. The founder updates the fleet registry so that the `veg-*` identities are marked "skip apply / no offload".
+
+### Risks
+
+| Risk | Mitigation |
+|---|---|
+| Host enablement eats the schedule | Kill test 1 at #VOBP4T7; fallback to Ubuntu `.deb` |
+| OpenAI terms forbid ChatGPT proxying (likely, per Grok R9) | The metered fallback is built first in #VOBP3T2; CLIProxyAPI is added in #VOBP3T3 only after the terms check |
+| Rakazo is immature | Kill test 10 at #VOBP6T5; OpenClaw fallback |
+| OpenCode Server API ("v2") is unconfirmed | Verified in #VOBP6T1; kill test 7 at #VOBP7T4 |
+| GARM's Incus provider | Kill test 8 at #VOBP7T4 |
+| Nested-KVM performance on the ProBook | Integration tests are kept small; real-disk tests run on `veg-xps-01` |
+
+### Process assumptions
+
+- **Review skills.** Installed and applicable: `code-review`, `security-review`, `tdd`, `ui-ux-pro-max` and `design:accessibility-review`. No Rust- or React-specific review skills are installed. If any are installed before a PR is reviewed, add them to that PR's skill list.
+- **Implementers and reviewers.** Implementers are coding agents (Sol by default, per the model policy). Phase gates are reviewed by council members who did not author that phase: Grok and Opus by default; if Opus authored the phase, Sol replaces Opus.
+
+## Conventions used by every task
+
+### Repository layout
+
+These paths are created in Phase 1.
+
+| Path | Contents |
+|---|---|
+| `Cargo.toml` | Workspace root |
+| `crates/veg-common/` | Types, config, ledger, crypto |
+| `crates/veg-node/` | Node agent: Incus, LVM, nftables, snapshots, adoption, metrics |
+| `crates/veg-broker/` | Model broker, spend and quotas, egress coordination |
+| `crates/veg-publisher/` | Host git remote and GitHub publisher |
+| `crates/veg-hub/` | Hub API, fleet MCP, relays, push, rollups |
+| `crates/veg-cli/` | The `veg` CLI |
+| `xtask/` | Build, devvm and itest commands |
+| `apps/ui/` | React, Vite and TanStack PWA (pnpm) |
+| `image/` | Containerfile, kickstart, systemd units, quadlets |
+| `templates/ubuntu-24.04/` | Guest VM template |
+| `recipes/` | Catalog recipes |
+| `deploy/` | cloudflared, GARM and OpenCode configs |
+| `docs/` | Documentation |
+| `reviews/` | Durable review records: `reviews/p<n>/<task>.md` and `reviews/p<n>/gate.md` |
+
+### Checks
+
+The following commands are named in task evidence. They are created in #VOBP1T2 and grown by later tasks.
+
+| Name | Command | Notes |
+|---|---|---|
+| `RUST` | `mise run check` (Rust and TS fmt, lint, typecheck, test, build) | |
+| `UI` | `mise run check` (same gate; split for readability) | |
+| `IMG` | `docker build -f image/Containerfile -t veg:dev . && docker run --rm veg:dev bootc container lint` | Runs locally on the ProBook bench, not in GitHub Actions |
+| `IT <suite>` | `cargo xtask itest <suite>` | Runs against the ProBook dev VM unless the task says `veg-xps-01` |
+
+### Branches and PRs
+
+- **Branch names:** `vob/p<n>/t<m>-<slug>`.
+- **PR description:** every PR uses the six-section template from the build-phased-plan skill: What this PR does, Scope, Stack position, Technical flow (Mermaid), Verification, Risks and review notes.
+- **Per-task description content:** each task below supplies that PR's content in these fields:
+  - **What**: the change;
+  - **Changed** and **Not changed**: the scope;
+  - **Risks**: risks and review notes;
+  - **Mermaid**: the technical-flow diagram.
+- **Stack position:** comes from the phase's `PR order` line.
+- **Verification:** the task's **Evidence** line plus the actual command output.
+
+### Opus review command
+
+`OPUS(<task>; <skills>; <focus>)` is shorthand for this exact command:
+
+```sh
+claude -p "Act as an independent technical reviewer for PR <task> in ItsVej/VegetableOS. Load and apply AGENTS.md, research/council/beta-conclusion.md and these review skills: <skills>. Inspect only the PR diff, its parent stack diff, the PR description, and the cited verification evidence. Review focus: <focus>. Check correctness, regressions, scope control, test adequacy, security/performance implications, and compliance with the stated contract. Report findings by severity with concrete file/line references. If there are no actionable findings, state CLEAN REVIEW explicitly." --model opus
+```
+
+Rules for every Opus review:
+
+- Record the command, skills, output, findings and resolutions, rerun checks, commit SHA, PR number and final `CLEAN REVIEW` verdict in `reviews/p<n>/<task>.md` on the same branch.
+- Resolve every finding, rerun the affected checks, update the PR description, and rerun the same review until it reports `CLEAN REVIEW`.
+
+---
+
+## Phase 1: Foundation, image pipeline, dev bench, hub host boots (week 1)
+
+**Completion criteria:**
+- The generic ISO builds in CI.
+- The dev VM boots on the ProBook.
+- `veg-xps-01` boots headless from its SSD and is reachable over `cloudflared access ssh`.
+- A `bootc rollback` drill has been recorded.
+- Every PR has a clean Opus review, and the council gate has approved the phase.
+
+Stack: `vob-p1-foundation`  
+Base: `master` after the bootstrap commits #VOBP1T1 and #VOBP1T2  
+PR order: `vob/p1/t1-research` -> `vob/p1/t2-workspace` -> `vob/p1/t3-bootc-image` -> `vob/p1/t4-generic-iso` -> `vob/p1/t5-devvm` -> `vob/p1/t6-hub-host` -> `vob/p1/t7-gate`
+
+- [ ] #VOBP1T1 Commit the research corpus, the council-approved beta plan and this phased plan, and add `AGENTS.md` (contributor and agent guidance) and `reviews/README.md` (review-record format).
+  - Evidence:
+    - `research/`, `plans/`, `AGENTS.md` and `reviews/README.md` are present.
+    - Markdown links resolve (`lychee --offline research plans AGENTS.md` or equivalent).
+  - PR: delivered directly on `master` (founder instruction).
+    - **What:** adds the decision record so every later PR can cite it.
+    - **Changed:** `research/**`, `plans/beta-phased-plan.md`, `AGENTS.md`, `reviews/README.md`.
+    - **Not changed:** no code.
+    - **Risks:** none at runtime. Reviewers should check that AGENTS.md encodes the invariants: no credentials in guests, model never the boundary, lexicon UI-only.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        R[research/ landscape+angles+bots] --> C[council/beta-conclusion v7.1]
+        C --> P[plans/beta-phased-plan]
+        C --> A[AGENTS.md invariants]
+        A --> RV[reviews/ record format]
+      ```
+  - Opus review: OPUS(#VOBP1T1; `code-review`; AGENTS.md matches beta-conclusion invariants and the decisions in §8).
+  - Commit: `#VOBP1T1: Add research corpus, beta plan and agent guidance`
+
+- [ ] #VOBP1T2 Create the Rust workspace (`crates/veg-common`, `veg-node`, `veg-broker`, `veg-publisher`, `veg-hub`, `veg-cli`, `xtask`), the `apps/ui/` skeleton (Vite, React, TanStack Router and Query, Tailwind, shadcn/ui), the Apache-2.0 `LICENSE`, the `cargo-deny` licence policy, and `.github/workflows/ci.yml` running `RUST` and `UI` on GitHub-hosted runners.
+  - Evidence:
+    - `RUST` passes.
+    - `UI` passes.
+    - `cargo deny check licenses` passes.
+    - The CI workflow is green on the PR.
+  - PR: parent `vob/p1/t1-research`.
+    - **What:** buildable empty crates and UI, plus licence gating.
+    - **Changed:** `Cargo.toml`, `crates/*`, `xtask/`, `apps/ui/`, `LICENSE`, `deny.toml`, `.github/workflows/ci.yml`.
+    - **Not changed:** no runtime behaviour.
+    - **Risks:** workflow permissions are set to `contents: read`, and CI triggers are limited to PRs and `master`, per row 11.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        PR[pull_request] --> CI[ci.yml contents:read]
+        CI --> R[cargo fmt/clippy/test + deny]
+        CI --> U[pnpm lint/typecheck/test/build]
+      ```
+  - Opus review: OPUS(#VOBP1T2; `code-review`, `security-review`; CI permissions and triggers; licence policy blocks non-Apache-compatible dependencies).
+  - Commit: `#VOBP1T2: Scaffold Rust workspace, UI and CI`
+
+- [ ] #VOBP1T3 Add `image/Containerfile`: `quay.io/fedora/fedora-bootc` pinned by digest, with incus, lvm2, nftables, cloudflared, smokescreen, podman and systemd units. Add `cargo xtask image`, which builds the image locally with Docker on the ProBook bench, and `.github/workflows/image.yml`, which builds and pushes to ghcr **only on tags or manual dispatch** to stay within the CI budget.
+  - Evidence:
+    - `IMG` passes, including `bootc container lint`.
+    - The image workflow triggers only on tags and `workflow_dispatch`.
+  - PR: parent `vob/p1/t2-workspace`.
+    - **What:** the OS image definition.
+    - **Changed:** `image/Containerfile`, `image/systemd/*`, `.github/workflows/image.yml`.
+    - **Not changed:** no `veg` daemons in the image yet.
+    - **Risks:**
+      - The digest must be pinned.
+      - Out-of-tree kernel modules are forbidden.
+      - The publish workflow must not run on `agent/**` (row 11).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        B[fedora-bootc@digest] --> CF[image/Containerfile]
+        CF --> L[bootc container lint]
+        L -->|main/tags only| G[ghcr.io/itsvej/vegetableos]
+      ```
+  - Opus review: OPUS(#VOBP1T3; `code-review`, `security-review`; base pinned, no kmods, publish triggers and permissions).
+  - Commit: `#VOBP1T3: Add bootc image and publish workflow`
+
+- [ ] #VOBP1T4 Build the **generic ISO** with `bootc-image-builder`, using `image/kickstart/generic.ks`. Disks are selected by serial number, and the kickstart **fails closed** on an ambiguous disk. It sets no secrets and no password. Add `cargo xtask iso`, which runs `bootc-image-builder` through privileged Docker on the ProBook bench, so the ISO is built locally. CI builds the ISO only on manual dispatch.
+  - Evidence:
+    - `cargo xtask iso` produces an ISO.
+    - The kickstart rejects a two-candidate disk set, tested in the dev VM with two virtual disks.
+  - PR: parent `vob/p1/t3-bootc-image`.
+    - **What:** the one install medium.
+    - **Changed:** `image/kickstart/generic.ks`, `xtask/src/iso.rs`, `.github/workflows/image.yml`.
+    - **Not changed:** no adoption logic (phase 8).
+    - **Risks:** a wrong disk wipe. The serial match must be exact, and it is tested.
+    - **Mermaid:**
+      ```mermaid
+      flowchart TD
+        I[generic ISO boot] --> K{disk serial unique?}
+        K -->|no| F[abort install]
+        K -->|yes| W[install to external SSD]
+        W --> FB[first boot: no secrets, no password]
+      ```
+  - Opus review: OPUS(#VOBP1T4; `code-review`, `security-review`; disk-selection safety, absence of secrets).
+  - Commit: `#VOBP1T4: Build generic ISO with fail-closed disk selection`
+
+- [ ] #VOBP1T5 Add `cargo xtask devvm`, which boots the ISO in QEMU/KVM **inside a Docker container** with `/dev/kvm` passed through, on the ProBook bench at `192.168.1.222`. It uses UEFI with OVMF, nested KVM, a bridged NIC and about 11 GiB of RAM, and stores VM disks under `~/Projects/_agent-work/vegetableos/`. Add `docs/dev-bench.md` and the skeleton for `cargo xtask itest`.
+  - Evidence:
+    - `cargo xtask devvm up` boots the dev VM.
+    - `IT smoke` reports the VM reachable and `/dev/kvm` present inside it.
+  - PR: parent `vob/p1/t4-generic-iso`.
+    - **What:** a reproducible integration bench.
+    - **Changed:** `xtask/src/devvm.rs`, `xtask/src/itest.rs`, `docs/dev-bench.md`.
+    - **Not changed:** no host package installs; QEMU runs in a container.
+    - **Risks:** the bench must not touch anything outside `_agent-work`.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        X[cargo xtask devvm] -->|ssh 192.168.1.222| Q[QEMU+OVMF nested KVM]
+        Q --> V[VegetableOS dev VM]
+        T[cargo xtask itest] --> V
+      ```
+  - Opus review: OPUS(#VOBP1T5; `code-review`, `tdd`; bench isolation, test harness design).
+  - Commit: `#VOBP1T5: Add ProBook dev VM bench and itest harness`
+
+- [ ] #VOBP1T6 Add the hub-host bootstrap. `veg-node init --hub` sets the hostname `veg-xps-01` and writes `deploy/cloudflared/ssh.yml` to publish SSH behind Access. Add `docs/runbooks/rollback.md`.
+  - Evidence:
+    - `veg-xps-01` boots headless from its SSD.
+    - `cloudflared access ssh` works from the workstation.
+    - A `bootc upgrade` followed by `bootc rollback` has been recorded in `reviews/p1/rollback-drill.md`.
+    - The internal CachyOS disk is untouched; `lsblk` evidence shows this.
+  - PR: parent `vob/p1/t5-devvm`.
+    - **What:** the first real node and remote SSH.
+    - **Changed:** `crates/veg-node/src/init.rs`, `deploy/cloudflared/ssh.yml`, `docs/runbooks/rollback.md`.
+    - **Not changed:** no UI or MCP exposure yet.
+    - **Risks:**
+      - The Access policy must require the owner's identity.
+      - Nothing is published without Access.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        WS[workstation] -->|cloudflared access ssh| CF[Cloudflare Access]
+        CF --> T[cloudflared on veg-xps-01]
+        T --> S[sshd owner key only]
+      ```
+  - Opus review: OPUS(#VOBP1T6; `code-review`, `security-review`; Access policy, SSH hardening, hostname and identity).
+  - Commit: `#VOBP1T6: Bootstrap veg-xps-01 hub host with Access SSH`
+
+- [ ] #VOBP1T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus, neither of which authored this phase. Depends on #VOBP1T1–#VOBP1T6.
+  - Review:
+    - Inspect the complete `vob-p1-foundation` stack diff and its evidence.
+    - Confirm each of the six PRs has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
+    - Check that the phase meets the week-1 milestone in beta-conclusion §5.
+  - Exit:
+    - All blocking findings are resolved through remediation tasks and PRs above the affected PR.
+    - Checks are rerun, and Opus is rerun on every PR that changed.
+    - The gate approval is recorded before Phase 2 starts.
+  - Evidence: `reviews/p1/gate.md` lists:
+    - the reviewers;
+    - PR numbers and SHAs;
+    - the Opus commands and skills;
+    - findings and resolutions;
+    - checks rerun;
+    - the verdict.
+  - PR: top of the stack, review record only.
+    - **What:** phase approval.
+    - **Changed:** `reviews/p1/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[P1 stack T1..T6] --> O[Opus CLEAN per PR]
+        O --> G[Grok+Opus council gate]
+        G -->|approve| N[Phase 2 base]
+      ```
+  - Opus review: OPUS(#VOBP1T7; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP1T7: Record independent Phase 1 review`
+
+## Phase 2: Incus, LVM-thin, template, snapshots, containment drill 1 (week 2)
+
+**Completion criteria:**
+- A project VM can be created from the template with **no model access**.
+- Clean and crash-consistent snapshots work, with expiry.
+- Restore is passkey-ready. It is CLI-only until phase 4.
+- Restore hashes match.
+- Containment drill 1 passes: the guest reaches nothing.
+- Every PR has a clean Opus review, and the gate has approved the phase.
+
+Stack: `vob-p2-workspaces`  
+Base: `master` at the approved Phase 1 tip  
+PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `vob/p2/t4-snapshots` -> `vob/p2/t5-drill1` -> `vob/p2/t6-gate`
+
+- [ ] #VOBP2T1 In `veg-node`, add an Incus REST client over the unix socket. It provisions an idempotent, Incus-owned LVM-thin volume group on a dedicated SSD partition, with data and metadata reserves. Admission alerts at 80% and refuses new VMs at 85%.
+  - Evidence:
+    - `RUST` passes, including unit tests for the admission thresholds.
+    - `IT pool` passes: the pool is created twice with no change on the second run, and admission is refused at a simulated 85%.
+  - PR: bottom PR, targeting `master`.
+    - **What:** VM storage and admission.
+    - **Changed:** `crates/veg-node/src/{incus.rs,pool.rs,admission.rs}`.
+    - **Not changed:** no VMs yet.
+    - **Risks:** the Incus socket is never exposed beyond `veg-node`.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        N[veg-node] -->|unix socket| I[Incus API]
+        N --> L[LVM-thin VG on SSD part]
+        N --> A{pool >= 85%?}
+        A -->|yes| R[refuse VM]
+      ```
+  - Opus review: OPUS(#VOBP2T1; `code-review`, `tdd`; idempotency, thresholds, socket confinement).
+  - Commit: `#VOBP2T1: Provision LVM-thin pool and VM admission`
+
+- [ ] #VOBP2T2 Add a versioned Ubuntu 24.04 guest template in `templates/ubuntu-24.04/`. It contains cloud-init plus mise, uv, rustup, pnpm, Bun, Docker and git, is built by `cargo xtask template`, and has no network credentials.
+  - Evidence:
+    - `cargo xtask template` produces an image with a version tag.
+    - `IT template` boots the image and reports the expected toolchain versions offline.
+  - PR: parent `vob/p2/t1-pool`.
+    - **What:** a reproducible guest base.
+    - **Changed:** `templates/ubuntu-24.04/**`, `xtask/src/template.rs`.
+    - **Not changed:** no harness installs, which come with recipes in P3 and P5.
+    - **Risks:** supply chain. Pin versions and checksums.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        CI[cloud-init + pinned tools] --> X[cargo xtask template]
+        X --> IMG[ubuntu-24.04 vN image]
+        IMG --> INC[Incus image store]
+      ```
+  - Opus review: OPUS(#VOBP2T2; `code-review`, `security-review`; pinning and checksums, absence of secrets).
+  - Commit: `#VOBP2T2: Add versioned Ubuntu 24.04 guest template`
+
+- [ ] #VOBP2T3 Add the project workspace lifecycle: `veg workspace create|start|stop|delete`, with one persistent VM per project. Each VM has no host mounts, no Docker or Incus socket, and sits on a per-node `vegbr-ws` bridge whose nftables policy is **deny all**.
+  - Evidence:
+    - `RUST` passes.
+    - `IT workspace` passes: create, stop, start and delete work, and the VM config has no disk devices with a host-path source.
+  - PR: parent `vob/p2/t2-template`.
+    - **What:** isolated persistent VMs.
+    - **Changed:** `crates/veg-node/src/{workspace.rs,net.rs}`, `crates/veg-cli/src/workspace.rs`.
+    - **Not changed:** no egress paths, which come in P3.
+    - **Risks:** no host-path disk devices, and the bridge defaults to deny.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        CLI[veg workspace create] --> N[veg-node]
+        N --> VM[Incus VM from template]
+        VM --- BR[vegbr-ws nft: deny all]
+      ```
+  - Opus review: OPUS(#VOBP2T3; `code-review`, `security-review`; isolation config, nftables default deny).
+  - Commit: `#VOBP2T3: Add isolated project workspace lifecycle`
+
+- [ ] #VOBP2T4 Add snapshots and restore:
+  - clean snapshots taken with the VM stopped, kept 7 days;
+  - crash-consistent snapshots every 30 minutes, kept 24 hours;
+  - `veg restore`, which takes a pre-restore clean snapshot and then rolls back.
+
+  Restore is CLI-only until passkey gating lands in P4.
+  - Evidence:
+    - `RUST` passes.
+    - `IT restore` passes: write files, run `find -delete`, restore, and the file hashes match.
+    - Expiry is pruned on schedule.
+  - PR: parent `vob/p2/t3-workspace`.
+    - **What:** undo for the local disk.
+    - **Changed:** `crates/veg-node/src/snapshot.rs`, `crates/veg-cli/src/restore.rs`.
+    - **Not changed:** no external-effect compensation.
+    - **Risks:** restore must never run without a pre-snapshot, and retention must be bounded.
+    - **Mermaid:**
+      ```mermaid
+      stateDiagram-v2
+        Running --> Stopped: task boundary
+        Stopped --> Clean: snapshot (7d)
+        Running --> Crash: 30min timer (24h)
+        Clean --> Restored: veg restore (pre-snapshot first)
+      ```
+  - Opus review: OPUS(#VOBP2T4; `code-review`, `tdd`; retention, pre-restore snapshot, honest scope wording in CLI output).
+  - Commit: `#VOBP2T4: Add clean and crash snapshots with restore`
+
+- [ ] #VOBP2T5 Add the itest suite `containment-1`. Run as root inside a guest, it asserts that the guest cannot reach the host, the LAN (RFC1918 and CGNAT ranges), metadata addresses, peer VMs or the internet, over IPv4 and IPv6.
+  - Evidence:
+    - `IT containment-1` passes on the dev VM and on `veg-xps-01`.
+    - Results are recorded in `reviews/p2/containment-1.md`.
+  - PR: parent `vob/p2/t4-snapshots`.
+    - **What:** the first containment proof.
+    - **Changed:** `xtask/src/itest/containment1.rs`, `reviews/p2/containment-1.md`.
+    - **Not changed:** product code.
+    - **Risks:** a false pass caused by DNS failures. The probes must use literal IPs.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        G[root in guest] -.x.- H[host ports]
+        G -.x.- L[LAN/CGNAT/metadata]
+        G -.x.- P[peer VM]
+        G -.x.- I[internet v4/v6]
+      ```
+  - Opus review: OPUS(#VOBP2T5; `code-review`, `security-review`, `tdd`; probe completeness, false-pass risks).
+  - Commit: `#VOBP2T5: Add containment drill 1 suite`
+
+- [ ] #VOBP2T6 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP2T1–#VOBP2T5.
+  - Review:
+    - Inspect the complete `vob-p2-workspaces` stack and its evidence.
+    - Confirm every PR has a `CLEAN REVIEW` from Opus.
+    - Check that the phase meets the week-2 milestone: no live agent runs.
+  - Exit: blocking findings are resolved, checks and Opus reviews are rerun, and approval is recorded.
+  - Evidence: `reviews/p2/gate.md`.
+  - PR: top of the stack.
+    - **What:** phase approval.
+    - **Changed:** `reviews/p2/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[P2 T1..T5] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 3 base]
+      ```
+  - Opus review: OPUS(#VOBP2T6; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP2T6: Record independent Phase 2 review`
+
+## Phase 3: Ledger, broker, egress, publisher, live Codex (week 3)
+
+**Completion criteria:**
+- The broker is the only path to models, with spent plus reserved never exceeding the ceiling.
+- CLIProxyAPI is enabled, or its fallback is recorded.
+- Egress allows only the broker and the proxy.
+- Publishing is bound to the exact operation, and the workflow guards hold.
+- Containment drill 2 passes **before** Codex goes live.
+- Every PR is clean under Opus, and the gate has approved the phase.
+
+Stack: `vob-p3-broker`  
+Base: `master` at the approved Phase 2 tip  
+PR order: `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t6-codex-live` -> `vob/p3/t7-gate`
+
+- [ ] #VOBP3T1 Add the ledger in `veg-common::ledger`:
+  - per-node SQLite that guests cannot write to;
+  - records tagged trusted or untrusted;
+  - the schema for tasks, decisions, reservations, approvals, publish bindings, snapshots and Vej scores;
+  - a nightly JSONL export.
+  - Evidence:
+    - `RUST` passes, including schema migration and export round-trip tests.
+  - PR: bottom PR, targeting `master`.
+    - **What:** the durable record of decisions.
+    - **Changed:** `crates/veg-common/src/ledger/**`, `crates/veg-node/src/export.rs`.
+    - **Not changed:** no hash chain (deferred to post-beta).
+    - **Risks:** file permissions and append-only discipline.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        BR[broker] --> LG[(ledger.sqlite root-only)]
+        N[node] --> LG
+        LG --> J[nightly JSONL -> workstation]
+      ```
+  - Opus review: OPUS(#VOBP3T1; `code-review`, `tdd`; schema, permissions, trusted and untrusted tagging).
+  - Commit: `#VOBP3T1: Add per-node ledger with JSONL export`
+
+- [ ] #VOBP3T2 Add `veg-broker`. It is an OpenAI-compatible reverse proxy that issues guest-scoped task tokens and holds the **metered OpenAI adapter**, with the key stored only on the host. It enforces a **reservation-based spend cap**: spent plus reserved must stay at or below the ceiling, per task and per day, in dollars and in token/request quotas. Every decision is written to the ledger.
+  - Evidence:
+    - `RUST` passes, including property tests where concurrent reservations never exceed the ceiling.
+    - `IT broker` passes: requests through a stub upstream work, and the cap is honoured across a broker restart.
+  - PR: parent `vob/p3/t1-ledger`.
+    - **What:** the only path to models.
+    - **Changed:** `crates/veg-broker/**`, `image/systemd/veg-broker.service`.
+    - **Not changed:** no CLIProxyAPI yet.
+    - **Risks:**
+      - Reservations stay atomic across a crash.
+      - Task tokens are revocable within 5 seconds.
+    - **Mermaid:**
+      ```mermaid
+      sequenceDiagram
+        Guest->>Broker: /v1/chat (task token)
+        Broker->>Ledger: reserve worst-case
+        alt within ceiling
+          Broker->>OpenAI: forward + host key
+          Broker->>Ledger: settle actual
+        else over
+          Broker-->>Guest: 429 paused
+        end
+      ```
+  - Opus review: OPUS(#VOBP3T2; `code-review`, `security-review`, `tdd`; atomicity, concurrency, token scoping, key confinement).
+  - Commit: `#VOBP3T2: Add model broker with reservation spend cap`
+
+- [ ] #VOBP3T3 Check OpenAI's terms for proxying a ChatGPT subscription and record the outcome in `docs/decisions/openai-terms.md`. If proxying is allowed, add CLIProxyAPI as a host-only podman quadlet with its management API disabled, reachable only by the broker, behind a broker routing switch. If it is not allowed, record the fallback and ship the switch defaulting to metered.
+  - Evidence:
+    - The decision record cites OpenAI's terms.
+    - `IT broker-route` passes for the enabled route.
+    - A port scan from a guest shows CLIProxyAPI unreachable.
+  - PR: parent `vob/p3/t2-broker`.
+    - **What:** connecting the subscription, or its fallback.
+    - **Changed:** `deploy/cliproxyapi/*.container`, `crates/veg-broker/src/route.rs`, `docs/decisions/openai-terms.md`.
+    - **Not changed:** no other providers.
+    - **Risks:**
+      - Terms compliance.
+      - The management API must stay off.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        B[broker route] -->|terms OK| C[CLIProxyAPI host-only]
+        B -->|fallback| M[metered OpenAI key]
+        C --> OAI[OpenAI]
+        M --> OAI
+      ```
+  - Opus review: OPUS(#VOBP3T3; `code-review`, `security-review`; terms evidence, exposure of CLIProxyAPI, route switching).
+  - Commit: `#VOBP3T3: Route ChatGPT via CLIProxyAPI or metered fallback`
+
+- [ ] #VOBP3T4 Add egress control. smokescreen runs with a per-template allowlist. nftables on `vegbr-ws` permits only the broker and smokescreen ports on the host. `request_egress` creates a pending approval in the ledger; it cannot be approved yet, because approvals arrive in P4.
+  - Evidence:
+    - `RUST` passes.
+    - `IT egress` passes: allowlisted hosts succeed, everything else fails, and direct sockets are blocked.
+  - PR: parent `vob/p3/t3-cliproxy`.
+    - **What:** the default-deny network fence.
+    - **Changed:** `crates/veg-node/src/net.rs`, `deploy/smokescreen/*`, `crates/veg-broker/src/egress.rs`.
+    - **Not changed:** approval UX.
+    - **Risks:** IPv6 and DNS bypasses; disclose that data can still be uploaded to an allowed host.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        G[guest] -->|allowed| BR[broker]
+        G -->|CONNECT| SM[smokescreen allowlist]
+        SM --> NET[allowed hosts]
+        G -.x.- OTHER[anything else]
+      ```
+  - Opus review: OPUS(#VOBP3T4; `code-review`, `security-review`; nftables and IPv6 coverage, allowlist enforcement).
+  - Commit: `#VOBP3T4: Enforce broker-and-proxy-only egress`
+
+- [ ] #VOBP3T5 Add `veg-publisher`:
+  - a host-side git remote for guests;
+  - pushes to GitHub with a GitHub App token held only on the host;
+  - each push bound to repo, branch, expected head SHA and payload digest;
+  - `agent/<task>` branches pre-authorised, with replay rejection;
+  - a **workflow-path guard**: `.github/workflows/**`, `.github/actions/**` and action refs need a passkey;
+  - a **repo workflow-permission check** that refuses repos whose `master` workflows violate row 11.
+  - Evidence:
+    - `RUST` passes.
+    - `IT publish` passes. Pushes are rejected for `master`, another task's branch, a wrong SHA, a replayed approval, and a workflow-path diff.
+  - PR: parent `vob/p3/t4-egress`.
+    - **What:** git publishing that agents cannot escalate.
+    - **Changed:** `crates/veg-publisher/**`, `image/systemd/veg-publisher.service`.
+    - **Not changed:** passkey approval itself, which comes in P4. Non-pre-authorised pushes stay pending until then.
+    - **Risks:** binding correctness and parsing the workflow permissions.
+    - **Mermaid:**
+      ```mermaid
+      flowchart TD
+        G[guest git push] --> HR[host remote]
+        HR --> P{binding + guards}
+        P -->|agent/task, no workflow paths, repo compliant| GH[GitHub via App]
+        P -->|else| PEND[pending owner approval]
+      ```
+  - Opus review: OPUS(#VOBP3T5; `code-review`, `security-review`, `tdd`; binding, replay, workflow escalation, App token confinement).
+  - Commit: `#VOBP3T5: Add bound host publisher with workflow guards`
+
+- [ ] #VOBP3T6 Add the itest suite `containment-2`: the guest reaches only the broker and proxy. Install Codex into the template, with a broker provider config and no keys. **Codex goes live only after `containment-2` passes**, and runs one real-repo task end to end through the broker and publisher.
+  - Evidence:
+    - `IT containment-2` passes on `veg-xps-01`.
+    - The live Codex task is recorded in `reviews/p3/codex-live.md`, including ledger rows and the published `agent/<task>` branch.
+  - PR: parent `vob/p3/t5-publisher`.
+    - **What:** the first live agent.
+    - **Changed:** `templates/ubuntu-24.04/codex.yaml`, `xtask/src/itest/containment2.rs`, `reviews/p3/*`.
+    - **Not changed:** catalog formalisation (P5).
+    - **Risks:** Codex config must not fall back to `api.openai.com` directly.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        D2[containment-2 PASS] --> GO[enable Codex]
+        GO --> CX[Codex in VM] --> BR[broker] --> OAI[OpenAI]
+        CX --> PUB[publisher] --> GH[agent/task branch]
+      ```
+  - Opus review: OPUS(#VOBP3T6; `code-review`, `security-review`; ordering gate, absence of direct-provider fallback).
+  - Commit: `#VOBP3T6: Gate live Codex on containment drill 2`
+
+- [ ] #VOBP3T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP3T1–#VOBP3T6.
+  - Review:
+    - Inspect the full stack, with a security focus on the broker, egress and publisher.
+    - Confirm every PR has a `CLEAN REVIEW` from Opus.
+  - Exit: blocking findings are resolved, checks are rerun, Opus reviews are rerun, and approval is recorded.
+  - Evidence: `reviews/p3/gate.md`.
+  - PR: top of the stack.
+    - **What:** phase approval.
+    - **Changed:** `reviews/p3/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[P3 T1..T6] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 4 base]
+      ```
+  - Opus review: OPUS(#VOBP3T7; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP3T7: Record independent Phase 3 review`
+
+## Phase 4: Hub v0, owner authorisation and UI v0 (week 4)
+
+**Completion criteria:**
+- The passkey owner plane works from end to end. Nodes verify the passkey key pinned at bootstrap for the first node, plus `rpIdHash`, the exact origin, the operation digest, a single-use ID and expiry.
+- The UI shows the canonical action computed by the node.
+- Panic and thaw work.
+- Templates are passkey-gated.
+- The in-guest MCP and AGENTS.md are live.
+- Kill test 1 is evaluated.
+- Every PR is clean under Opus, and the gate has approved the phase.
+
+Stack: `vob-p4-owner-plane`  
+Base: `master` at the approved Phase 3 tip  
+PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `vob/p4/t4-ui` -> `vob/p4/t5-guest-mcp` -> `vob/p4/t6-tunnel` -> `vob/p4/t7-killtest1` -> `vob/p4/t8-gate`
+
+- [ ] #VOBP4T1 Add role separation. `veg-hub` serves a node API over mutual TLS, where a node credential may only submit telemetry and requests for its own node. Owner routes live on a separate listener. The first node's hub enrols its own node locally.
+  - Evidence:
+    - `RUST` passes, with authz unit tests: a node credential calling owner routes or another node's routes is rejected.
+  - PR: bottom PR, targeting `master`.
+    - **What:** the node/owner trust boundary.
+    - **Changed:** `crates/veg-hub/src/{nodeapi.rs,authz.rs}`, `crates/veg-common/src/tls.rs`.
+    - **Not changed:** adoption of other nodes (P8).
+    - **Risks:** authz matrix completeness.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        NC[node cred mTLS] --> NA[node API: own telemetry/requests]
+        NC -.x.- OR[owner routes]
+        OW[owner] --> OL[owner listener]
+      ```
+  - Opus review: OPUS(#VOBP4T1; `code-review`, `security-review`, `tdd`; authz matrix, mutual TLS configuration).
+  - Commit: `#VOBP4T1: Separate node and owner authorisation`
+
+- [ ] #VOBP4T2 Add owner authorisation in `veg-common::authz`. WebAuthn registration uses an RP ID set to the **exact PWA hostname**. Each node verifies assertions itself with `webauthn-rs`: pinned owner key, `rpIdHash`, exact `clientDataJSON.origin`, operation digest, single-use ID and expiry. Wire it into restore, egress approval and publish approval.
+  - Evidence:
+    - `RUST` passes, with negative tests rejecting:
+      - a wrong origin;
+      - a parent-domain RP;
+      - a replay;
+      - an expired assertion;
+      - a digest mismatch;
+      - an unpinned key.
+  - PR: parent `vob/p4/t1-roles`.
+    - **What:** cryptographic owner approval that a hub or guest cannot forge.
+    - **Changed:** `crates/veg-common/src/authz/**`, `crates/veg-node/src/approve.rs`.
+    - **Not changed:** UI (T4).
+    - **Risks:** misusing WebAuthn libraries, and canonicalising the digest.
+    - **Mermaid:**
+      ```mermaid
+      sequenceDiagram
+        Node->>Hub: pending op (canonical digest)
+        Hub->>PWA: render node canonical action
+        PWA->>Owner: passkey (rpId=exact host)
+        PWA->>Hub: assertion
+        Hub->>Node: relay
+        Node->>Node: verify key, rpIdHash, origin, digest, nonce, expiry
+      ```
+  - Opus review: OPUS(#VOBP4T2; `code-review`, `security-review`, `tdd`; WebAuthn verification completeness, digest canonicalisation, replay protection).
+  - Commit: `#VOBP4T2: Add node-verified WebAuthn owner authorisation`
+
+- [ ] #VOBP4T3 Add the hub API and its OpenAPI spec. It covers:
+  - the approvals and change-set queue;
+  - templates (edited only with a passkey);
+  - panic, per node or fleet-wide (one-way);
+  - thaw (passkey);
+  - completion summaries;
+  - task listing.
+  - Evidence:
+    - `RUST` passes.
+    - The OpenAPI spec is generated and checked in.
+    - `IT owner-plane` passes: panic freezes VMs, drops egress and revokes tokens, and thaw needs a passkey.
+  - PR: parent `vob/p4/t2-webauthn`.
+    - **What:** the owner control surface.
+    - **Changed:** `crates/veg-hub/src/{api/**,openapi.rs}`, `crates/veg-node/src/panic.rs`.
+    - **Not changed:** the fleet MCP (P5).
+    - **Risks:** a panic path that can fail open.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        UI[PWA] --> API[hub API]
+        API --> Q[approval queue]
+        API -->|panic| N[node: freeze, drop egress, revoke]
+        API -->|thaw + passkey| N
+      ```
+  - Opus review: OPUS(#VOBP4T3; `code-review`, `security-review`, `tdd`; panic semantics, template gating, API contract).
+  - Commit: `#VOBP4T3: Add hub API for approvals, templates and panic`
+
+- [ ] #VOBP4T4 Add UI v0: a React, Vite and TanStack PWA served statically by the hub, with types generated from OpenAPI. It covers passkey registration and sign-in, the approval screen showing the node's canonical action (with any assistant text labelled untrusted), templates, panic and thaw. The garden vocabulary appears in the UI only.
+  - Evidence:
+    - `UI` passes, with component tests for the approval screen.
+    - A manual passkey flow on the phone is recorded.
+  - PR: parent `vob/p4/t3-hub-api`.
+    - **What:** Canopy v0.
+    - **Changed:** `apps/apps/ui/src/**`, `crates/veg-hub/src/static.rs`.
+    - **Not changed:** monitoring and the assistant (later phases).
+    - **Risks:**
+      - XSS on the approval screen.
+      - Using the canonical text, not text from the hub.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        HUB[veg-hub static] --> SPA[React+TanStack PWA]
+        SPA -->|openapi client| API[hub API]
+        SPA --> PK[navigator.credentials]
+      ```
+  - Opus review: OPUS(#VOBP4T4; `code-review`, `security-review`, `ui-ux-pro-max`, `design:accessibility-review`; approval-screen integrity, XSS, accessibility).
+  - Commit: `#VOBP4T4: Add Canopy PWA v0 with passkey approvals`
+
+- [ ] #VOBP4T5 Add the in-guest MCP, served through the broker, with six tools: `status`, `checkpoint`, `request_egress`, `request_publish`, `ask_owner` and `budget`. Add an `AGENTS.md` generator, symlinked as `CLAUDE.md`, that contains no authorisation material.
+  - Evidence:
+    - `RUST` passes.
+    - `IT guest-mcp` passes: Codex lists the six tools, and `request_publish` creates a pending approval.
+  - PR: parent `vob/p4/t4-ui`.
+    - **What:** the agent's front door.
+    - **Changed:** `crates/veg-broker/src/mcp.rs`, `templates/ubuntu-24.04/agents-md.rs.tmpl`.
+    - **Not changed:** the fleet MCP.
+    - **Risks:** tool scoping by task token.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        AG[agent in VM] -->|MCP via broker| T6[6 tenant tools]
+        T6 --> PEND[pending approvals]
+        AGM[AGENTS.md] --> AG
+      ```
+  - Opus review: OPUS(#VOBP4T5; `code-review`, `security-review`; tenant scoping, absence of fleet capabilities).
+  - Commit: `#VOBP4T5: Add tenant MCP and generated AGENTS.md`
+
+- [ ] #VOBP4T6 Publish the UI and owner API through `cloudflared` behind Access on `fleet.<personal-domain>`. Configure the WebAuthn RP as that exact host. Write Access policy-as-docs in `deploy/cloudflared/fleet.yml`.
+  - Evidence:
+    - The PWA is reachable from the phone only after Access sign-in.
+    - A passkey registered on that host verifies on the node.
+    - Requests without Access are rejected; a curl transcript is recorded.
+  - PR: parent `vob/p4/t5-guest-mcp`.
+    - **What:** remote access for the owner.
+    - **Changed:** `deploy/cloudflared/fleet.yml`, `docs/runbooks/access.md`.
+    - **Not changed:** the guest domain (P5).
+    - **Risks:**
+      - Hostname and RP mismatch.
+      - Access misconfiguration.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        PH[phone] --> AC[Cloudflare Access] --> TUN[cloudflared] --> HUB[veg-hub owner listener]
+      ```
+  - Opus review: OPUS(#VOBP4T6; `code-review`, `security-review`; Access coverage, RP ID exactness).
+  - Commit: `#VOBP4T6: Publish Canopy behind Cloudflare Access`
+
+- [ ] #VOBP4T7 Evaluate **kill test 1**: tally the share of effort spent on host enablement so far, and record the decision (continue, or switch to Ubuntu plus a `.deb`) in `reviews/p4/kill-test-1.md`.
+  - Evidence: a decision record with the effort breakdown and the founder's sign-off.
+  - PR: parent `vob/p4/t6-tunnel`.
+    - **What:** a pre-registered pivot check.
+    - **Changed:** `reviews/p4/kill-test-1.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        E[effort tally] --> D{host > 1/3?}
+        D -->|yes| U[Ubuntu .deb fallback]
+        D -->|no| C[continue bootc]
+      ```
+  - Opus review: OPUS(#VOBP4T7; `code-review`; evidence sufficiency).
+  - Commit: `#VOBP4T7: Record kill test 1 evaluation`
+
+- [ ] #VOBP4T8 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP4T1–#VOBP4T7.
+  - Review:
+    - Inspect the full owner-plane stack. The security focus is the WebAuthn and authz matrix, panic, and the integrity of the approval screen.
+    - Confirm every PR has a `CLEAN REVIEW` from Opus.
+  - Exit: blocking findings are resolved, checks and Opus reviews are rerun, and approval is recorded.
+  - Evidence: `reviews/p4/gate.md`.
+  - PR: top of the stack.
+    - **What:** phase approval.
+    - **Changed:** `reviews/p4/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[P4 T1..T7] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 5 base]
+      ```
+  - Opus review: OPUS(#VOBP4T8; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP4T8: Record independent Phase 4 review`
+
+## Phase 5: Fleet MCP, catalog, Rakazo, monitoring, Web Push, dogfood start (week 5)
+
+**Completion criteria:**
+- The fleet MCP serves the owner's harnesses, with `start_task` limited to templates.
+- The catalog verifies recipes, and Codex and Rakazo install from it.
+- Rakazo runs on the guest domain under the bypass exception, and its app is signed in.
+- Monitoring and alerts are live.
+- Daily dogfooding has started.
+- Every PR is clean under Opus, and the gate has approved the phase.
+
+Stack: `vob-p5-fleet`  
+Base: `master` at the approved Phase 4 tip  
+PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-dogfood` -> `vob/p5/t7-gate`
+
+- [ ] #VOBP5T1 Add the fleet MCP on the hub. Every tool takes a `node` argument. The tools are `nodes`, `status`, `list_tasks`, `start_task` (template only), `stop_task`, `checkpoint`, `ledger_query`, `metrics` (stub) and `panic`. It has no approve, budget, policy, restore or thaw capability. Clients authenticate with an Access service token plus a per-client bearer token.
+  - Evidence:
+    - `RUST` passes.
+    - `IT fleet-mcp` passes: Claude Code and Codex on the workstation list the tools and start a task from a template.
+    - Forbidden operations are absent from the tool list, and calls to them are rejected.
+  - PR: bottom PR, targeting `master`.
+    - **What:** one MCP endpoint for the whole fleet.
+    - **Changed:** `crates/veg-hub/src/fleet_mcp/**`, `deploy/cloudflared/fleet.yml`.
+    - **Not changed:** `install_recipe`, `add_skill` and `propose_change`, which arrive in P6 with change sets.
+    - **Risks:** capability leakage and token scoping.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        WS[workstation harness] -->|Access svc token + bearer| MCP[fleet MCP]
+        MCP --> N1[node: start_task template]
+        MCP -.x.- APPROVE[approve/budget/restore/thaw]
+      ```
+  - Opus review: OPUS(#VOBP5T1; `code-review`, `security-review`, `tdd`; tool capability set, auth, template enforcement).
+  - Commit: `#VOBP5T1: Add fleet MCP with template-only task start`
+
+- [ ] #VOBP5T2 Add the recipe catalog in `recipes/`. A manifest schema declares egress, ports, credential types and skills or MCP. A verifier pins recipes by digest. A recipe that exposes a port or needs a credential becomes a change set and is never a free install. Migrate Codex into `recipes/codex/`.
+  - Evidence:
+    - `RUST` passes, with manifest validation tests.
+    - `IT recipe codex` passes: a fresh VM installs Codex from the catalog, and the egress allowlist is unchanged.
+  - PR: parent `vob/p5/t1-fleet-mcp`.
+    - **What:** a format for installing upstream software safely.
+    - **Changed:** `recipes/schema.json`, `recipes/codex/**`, `crates/veg-node/src/recipe.rs`.
+    - **Not changed:** Rakazo (T3).
+    - **Risks:** digest verification, and stopping manifests from expanding egress.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        M[manifest@digest] --> V{verify}
+        V -->|ports/creds| CS[change set]
+        V -->|plain| I[install into VM]
+      ```
+  - Opus review: OPUS(#VOBP5T2; `code-review`, `security-review`; supply chain, manifest semantics).
+  - Commit: `#VOBP5T2: Add verified recipe catalog with Codex recipe`
+
+- [ ] #VOBP5T3 Add the Rakazo recipe in `recipes/rakazo/`. Its persistent bot VM has 4 vCPU and 8 GiB and runs the Compose stack inside the VM. Configuration:
+  - models through the broker via an OpenAI-compatible base URL, with the private-host flags set on the API and the worker;
+  - skills imported only from the catalog, with Rakazo's skill-write tools removed;
+  - `MCP_STDIO_ENABLED` off;
+  - integrations and analytics off;
+  - `SIGNUPS_ENABLED=false` set **before** publishing.
+
+  Publish it on the **guest domain** through a `cloudflared` route under the Access-bypass exception, with WAF and rate-limit config. The egress allowlist adds only `exp.host:443`.
+  - Evidence:
+    - `IT recipe rakazo` passes.
+    - An outbound capture with direct sockets denied shows broker and `exp.host` only.
+    - The phone app is signed in with OIDC or a password.
+    - Sign-up is refused.
+    - `reviews/p5/rakazo.md` records all of the above.
+  - PR: parent `vob/p5/t2-catalog`.
+    - **What:** the always-on agent for this beta, in the Grok Bot style.
+    - **Changed:** `recipes/rakazo/**`, `deploy/cloudflared/guest.yml`.
+    - **Not changed:** OpenClaw.
+    - **Risks:**
+      - The bypass exposure.
+      - The guest domain must be separate from the fleet RP.
+      - Expo push is disclosed.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        APP[Rakazo app] -->|bypass + Rakazo auth| GD[guest domain] --> TUN[cloudflared] --> RVM[Rakazo VM]
+        RVM --> BR[broker]
+        RVM --> EXPO[exp.host push]
+      ```
+  - Opus review: OPUS(#VOBP5T3; `code-review`, `security-review`; bypass scope, domain separation, sign-up off, egress capture).
+  - Commit: `#VOBP5T3: Add Rakazo recipe on guest domain`
+
+- [ ] #VOBP5T4 Add monitoring. Node agents collect host CPU, memory and pressure, disk, network and the LVM pool, and read the Incus OpenMetrics endpoint for each VM. The hub keeps 7-day rollups in SQLite. The UI shows gauges and sparklines. The `metrics` fleet-MCP tool is read-only. Alert rules cover pool ≥80%, memory pressure, a node offline, a stuck VM, and spend near its ceiling.
+  - Evidence:
+    - `RUST` passes.
+    - `UI` passes.
+    - `IT metrics` passes: rollups are produced and the alerts fire on synthetic thresholds.
+  - PR: parent `vob/p5/t3-rakazo`.
+    - **What:** fleet visibility.
+    - **Changed:** `crates/veg-node/src/metrics.rs`, `crates/veg-hub/src/{rollup.rs,alerts.rs}`, `apps/apps/ui/src/routes/monitoring/**`.
+    - **Not changed:** Prometheus or Grafana.
+    - **Risks:** collection cost on a 30 GiB host.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        HOST[host stats] --> NA[node agent]
+        INC[Incus OpenMetrics] --> NA
+        NA -->|mTLS| HUB[(hub rollups 7d)]
+        HUB --> UI[gauges/sparklines]
+        HUB --> AL[alert rules]
+      ```
+  - Opus review: OPUS(#VOBP5T4; `code-review`, `tdd`, `ui-ux-pro-max`; correctness of collection, retention, UI clarity).
+  - Commit: `#VOBP5T4: Add built-in resource monitoring and alerts`
+
+- [ ] #VOBP5T5 Add Web Push. The hub holds the VAPID keys, the PWA has a service worker, and notifications carry no secrets: they only deep-link to items that need a passkey. Rule-based urgency applies until P9.
+  - Evidence:
+    - `UI` passes.
+    - A phone receives a push for a pending approval, recorded as evidence.
+    - The payload inspection shows no secrets.
+  - PR: parent `vob/p5/t4-monitoring`.
+    - **What:** reaching the owner.
+    - **Changed:** `crates/veg-hub/src/push.rs`, `apps/apps/ui/src/sw.ts`.
+    - **Not changed:** Vej routing.
+    - **Risks:** leaking content in the payload.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        EV[alert/approval] --> HUB[hub VAPID] --> PS[browser push service] --> PH[phone SW]
+        PH -->|tap| PWA[item, passkey required]
+      ```
+  - Opus review: OPUS(#VOBP5T5; `code-review`, `security-review`; payload content, key handling).
+  - Commit: `#VOBP5T5: Add Web Push notifications`
+
+- [ ] #VOBP5T6 Start daily dogfooding. Add `reviews/dogfood/log.md` for daily entries, covering unattended agent-hours by route, tasks, PRs and Rakazo use. Add the kill test 10 tracker.
+  - Evidence: the first dogfood entry exists, and the kill test 10 checklist is initialised.
+  - PR: parent `vob/p5/t5-webpush`.
+    - **What:** measurement for exit criteria.
+    - **Changed:** `reviews/dogfood/*`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        D[daily use] --> L[dogfood log] --> K[kill tests 3/10 trackers]
+      ```
+  - Opus review: OPUS(#VOBP5T6; `code-review`; whether the metrics support §6 and §7).
+  - Commit: `#VOBP5T6: Start dogfood log and kill test 10 tracker`
+
+- [ ] #VOBP5T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP5T1–#VOBP5T6.
+  - Review:
+    - Inspect the full stack. The security focus is the fleet MCP capability set, the Rakazo bypass and domain separation, and the catalog.
+    - Confirm every PR has a `CLEAN REVIEW` from Opus.
+  - Exit: blocking findings are resolved, checks and Opus reviews are rerun, and approval is recorded.
+  - Evidence: `reviews/p5/gate.md`.
+  - PR: top of the stack.
+    - **What:** phase approval.
+    - **Changed:** `reviews/p5/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[P5 T1..T6] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 6 base]
+      ```
+  - Opus review: OPUS(#VOBP5T7; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP5T7: Record independent Phase 5 review`
+
+## Phase 6: Operator assistant, change sets, Vej shadow scoring (week 6)
+
+**Completion criteria:**
+- OpenCode Server runs in the operator VM on its own bridge.
+- The assistant chat works in the UI.
+- Change sets with passkey approval work, along with digest-pinned skills.
+- Vej shadow scoring is running.
+- Kill test 10 is evaluated.
+- Every PR is clean under Opus, and the gate has approved the phase.
+
+Stack: `vob-p6-assistant`  
+Base: `master` at the approved Phase 5 tip  
+PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` -> `vob/p6/t4-vej-shadow` -> `vob/p6/t5-killtest10` -> `vob/p6/t6-gate`
+
+- [ ] #VOBP6T1 Add the operator VM recipe in `recipes/opencode-operator/`. OpenCode Server runs on the `vegbr-op` bridge, where the host proxies only the fleet MCP and the broker's model endpoint. Verify the OpenCode server API version (the founder's "v2") and record it in `docs/decisions/opencode-api.md`.
+  - Evidence:
+    - `IT operator` passes. From the operator VM, only the fleet MCP and the broker are reachable.
+    - OpenCode `/doc` is fetched and the version recorded.
+  - PR: bottom PR, targeting `master`.
+    - **What:** an isolated assistant runtime.
+    - **Changed:** `recipes/opencode-operator/**`, `crates/veg-node/src/net.rs`, `docs/decisions/opencode-api.md`.
+    - **Not changed:** chat UI (T3).
+    - **Risks:** reachability from the bridge, and OpenCode basic-auth secrets staying on the host.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        OP[operator VM OpenCode] -->|vegbr-op| PX[host proxy]
+        PX --> MCP[fleet MCP]
+        PX --> BR[broker]
+        OP -.x.- ELSE[anything else]
+      ```
+  - Opus review: OPUS(#VOBP6T1; `code-review`, `security-review`; bridge isolation, secret handling).
+  - Commit: `#VOBP6T1: Add isolated OpenCode operator VM`
+
+- [ ] #VOBP6T2 Add change sets. `propose_change` creates a canonical diff that the node computes. `install_recipe` installs freely only when a recipe has no ports and no credentials; otherwise it becomes a change set. `add_skill` accepts only digest-pinned catalog skills. Approval requires a passkey and node verification.
+  - Evidence:
+    - `RUST` passes.
+    - `IT changeset` passes:
+      - the assistant installs a plain recipe freely;
+      - a port-exposing recipe and a free-form skill both require a passkey;
+      - an approval replay is rejected.
+  - PR: parent `vob/p6/t1-operator-vm`.
+    - **What:** the envelope-widening path.
+    - **Changed:** `crates/veg-hub/src/fleet_mcp/{changes.rs,recipes.rs,skills.rs}`, `crates/veg-node/src/changes.rs`.
+    - **Not changed:** the UI renders through the existing approval screen.
+    - **Risks:** the change-set boundary in the classification.
+    - **Mermaid:**
+      ```mermaid
+      flowchart TD
+        A[assistant tool call] --> C{widens envelope?}
+        C -->|no| DO[apply]
+        C -->|yes| CS[change set: node canonical diff]
+        CS --> PK[owner passkey] --> NV[node verifies] --> DO
+      ```
+  - Opus review: OPUS(#VOBP6T2; `code-review`, `security-review`, `tdd`; classification completeness, replay protection).
+  - Commit: `#VOBP6T2: Add passkey change sets and pinned skills`
+
+- [ ] #VOBP6T3 Add the assistant chat to the UI. The hub proxies the OpenCode Server session stream, and assistant output is rendered as untrusted, with no HTML injection.
+  - Evidence:
+    - `UI` passes, with stream-rendering tests.
+    - A manual session operates the fleet through the chat.
+  - PR: parent `vob/p6/t2-changesets`.
+    - **What:** the operator assistant inside Canopy.
+    - **Changed:** `apps/apps/ui/src/routes/assistant/**`, `crates/veg-hub/src/opencode_proxy.rs`.
+    - **Not changed:** no approval actions from chat; they open the approval screen.
+    - **Risks:** XSS, and approvals being reachable from chat.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        UI[chat] --> HUB[hub proxy] --> OC[OpenCode Server]
+        OC --> MCP[fleet MCP]
+        OC -->|change set| AQ[approval screen]
+      ```
+  - Opus review: OPUS(#VOBP6T3; `code-review`, `security-review`, `ui-ux-pro-max`; untrusted rendering, separation from approvals).
+  - Commit: `#VOBP6T3: Add assistant chat to Canopy`
+
+- [ ] #VOBP6T4 Add Vej shadow scoring. The host builds allowlisted records: action type, reversibility, profile, task-scope ID and a target slug derived by the host. Trusted sources are host-observed events; the untrusted source is a fail-open Codex hook, if Codex supports one, otherwise nothing. A hosted Pea client stores scores in the ledger. Unsupported cases abstain. Founder consent is recorded.
+  - Evidence:
+    - `RUST` passes. Tests show that raw commands and transcripts never appear in records.
+    - `IT vej-shadow` passes: scores appear in the ledger and nothing is blocked.
+  - PR: parent `vob/p6/t3-chat`.
+    - **What:** Vej dataset collection.
+    - **Changed:** `crates/veg-broker/src/vej/**`, `docs/decisions/vej-consent.md`.
+    - **Not changed:** attention routing (P9).
+    - **Risks:** data leaking into records, and Pea being down (fail-open for scoring, never for policy).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        EV[host events + hook] --> RB[allowlisted record builder] --> PEA[hosted Pea]
+        PEA --> LG[(ledger shadow score)]
+        LG -.no effect.- POL[policy]
+      ```
+  - Opus review: OPUS(#VOBP6T4; `code-review`, `security-review`, `tdd`; data minimisation, no policy influence).
+  - Commit: `#VOBP6T4: Add Vej Pea shadow scoring`
+
+- [ ] #VOBP6T5 Evaluate **kill test 10**. Check whether Rakazo is reliable: models via the broker only, skills from the catalog only, the egress allowlist holding, and its app working through the bypass. Record the decision, keep Rakazo or switch to OpenClaw, in `reviews/p6/kill-test-10.md`.
+  - Evidence: a decision record with dogfood-log data and the founder's sign-off.
+  - PR: parent `vob/p6/t4-vej-shadow`.
+    - **What:** a pre-registered pivot check.
+    - **Changed:** `reviews/p6/kill-test-10.md`.
+    - **Not changed:** code. If OpenClaw is chosen, a remediation task is added to this phase.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        L[dogfood log] --> D{Rakazo meets 4 conditions?}
+        D -->|yes| K[keep Rakazo]
+        D -->|no| O[OpenClaw recipe remediation]
+      ```
+  - Opus review: OPUS(#VOBP6T5; `code-review`; evidence sufficiency).
+  - Commit: `#VOBP6T5: Record kill test 10 evaluation`
+
+- [ ] #VOBP6T6 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP6T1–#VOBP6T5.
+  - Review:
+    - Inspect the full stack. The security focus is operator isolation, the change-set boundary and Vej data minimisation.
+    - Confirm every PR has a `CLEAN REVIEW` from Opus.
+  - Exit: blocking findings are resolved, checks and Opus reviews are rerun, and approval is recorded.
+  - Evidence: `reviews/p6/gate.md`.
+  - PR: top of the stack.
+    - **What:** phase approval.
+    - **Changed:** `reviews/p6/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[P6 T1..T5] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 7 base]
+      ```
+  - Opus review: OPUS(#VOBP6T6; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP6T6: Record independent Phase 6 review`
+
+## Phase 7: GARM runners and fleet CI reviews (week 7)
+
+**Completion criteria:**
+- GARM creates ephemeral runner VMs on their own bridge for private repos.
+- The org and repo workflow policy holds.
+- OpenCode reviews run on VegetableOS PRs on the fleet.
+- Kill tests 3, 7 and 8 are evaluated.
+- Every PR is clean under Opus, and the gate has approved the phase.
+
+Stack: `vob-p7-runners`  
+Base: `master` at the approved Phase 6 tip  
+PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-policy` -> `vob/p7/t4-killtests` -> `vob/p7/t5-gate`
+
+- [ ] #VOBP7T1 Run GARM on the hub as a podman quadlet with the Incus provider, scoped to the `ItsVej` org and private repos only. Runner admission respects node headroom: queue the job when memory is short, and prefer the ProBook from P8.
+  - Evidence:
+    - The GARM pool registers with the org.
+    - `IT garm` passes: a job request creates a VM, and the job is queued when headroom is insufficient.
+  - PR: bottom PR, targeting `master`.
+    - **What:** runner orchestration.
+    - **Changed:** `deploy/garm/**`, `crates/veg-node/src/admission.rs`.
+    - **Not changed:** the runner image (T2).
+    - **Risks:** org scoping and GARM credentials staying on the host.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        GH[GitHub job] --> GARM[GARM on hub] --> ADM{headroom?}
+        ADM -->|yes| RV[Incus runner VM]
+        ADM -->|no| Q[queue]
+      ```
+  - Opus review: OPUS(#VOBP7T1; `code-review`, `security-review`; scoping, credential handling).
+  - Commit: `#VOBP7T1: Add GARM with Incus provider and admission`
+
+- [ ] #VOBP7T2 Add the ephemeral runner image and lifecycle. Each job runs in a fresh VM on the `vegbr-ci` bridge, separate from workspaces, with broker and proxy egress only, no fleet MCP, and destruction after the job.
+  - Evidence:
+    - `IT runner-escape` passes: a runner cannot reach workspace VMs, the LAN or the fleet MCP.
+    - The VM is gone after the job.
+  - PR: parent `vob/p7/t1-garm`.
+    - **What:** isolated CI compute.
+    - **Changed:** `templates/runner/**`, `crates/veg-node/src/net.rs`.
+    - **Not changed:** workflows.
+    - **Risks:** bridge separation and teardown.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        J[job] --> RV[fresh runner VM vegbr-ci] --> BR[broker/proxy only]
+        RV -.x.- WS[workspaces/LAN/fleet MCP]
+        RV -->|job done| DEL[destroyed]
+      ```
+  - Opus review: OPUS(#VOBP7T2; `code-review`, `security-review`, `tdd`; isolation, teardown guarantees).
+  - Commit: `#VOBP7T2: Add ephemeral isolated runner VMs`
+
+- [ ] #VOBP7T3 Add the workflow policy:
+  - `.github/workflows/review.yml`: the OpenCode GitHub Action with `use_github_token: true`, `contents: read` plus PR write, `persist-credentials: false`, no OIDC, models via the broker;
+  - org settings documented in `docs/runbooks/github-org.md`: default `GITHUB_TOKEN` read-only, a `master` ruleset requiring a PR with no Actions bypass;
+  - build and publish workflows on `master` and tags only.
+  - Evidence:
+    - A VegetableOS PR gets an OpenCode review from a fleet runner.
+    - `IT workflow-escalation` passes: a guest-authored workflow or script change cannot run with write permissions or reach `master`.
+  - PR: parent `vob/p7/t2-runner-vm`.
+    - **What:** safe AI reviews on the fleet.
+    - **Changed:** `.github/workflows/review.yml`, `.github/workflows/*.yml` triggers, `docs/runbooks/github-org.md`.
+    - **Not changed:** public repos.
+    - **Risks:** permission scoping and trigger correctness.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        PR[PR opened] --> W[review.yml contents:read]
+        W --> RV[fleet runner] --> OC[OpenCode action] --> BR[broker]
+        OC -->|comment only| PR
+      ```
+  - Opus review: OPUS(#VOBP7T3; `code-review`, `security-review`; workflow permissions, triggers, escalation paths).
+  - Commit: `#VOBP7T3: Add fleet OpenCode reviews and workflow policy`
+
+- [ ] #VOBP7T4 Evaluate **kill tests 3, 7 and 8**:
+  - 3: is at least 50% of unattended work on the fleet?
+  - 7: does OpenCode reliably drive the fleet MCP and change sets?
+  - 8: does GARM work on Incus?
+
+  Record the decisions in `reviews/p7/kill-tests.md`.
+  - Evidence: decision records with data and the founder's sign-off.
+  - PR: parent `vob/p7/t3-workflow-policy`.
+    - **What:** pre-registered pivot checks.
+    - **Changed:** `reviews/p7/kill-tests.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        L[dogfood + itests] --> K3{>=50%?} & K7{OpenCode ok?} & K8{GARM ok?}
+      ```
+  - Opus review: OPUS(#VOBP7T4; `code-review`; evidence sufficiency).
+  - Commit: `#VOBP7T4: Record kill tests 3, 7 and 8 evaluations`
+
+- [ ] #VOBP7T5 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP7T1–#VOBP7T4.
+  - Review:
+    - Inspect the full stack. The security focus is runner isolation and workflow escalation.
+    - Confirm every PR has a `CLEAN REVIEW` from Opus.
+  - Exit: blocking findings are resolved, checks and Opus reviews are rerun, and approval is recorded.
+  - Evidence: `reviews/p7/gate.md`.
+  - PR: top of the stack.
+    - **What:** phase approval.
+    - **Changed:** `reviews/p7/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[P7 T1..T4] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 8 base]
+      ```
+  - Opus review: OPUS(#VOBP7T5; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP7T5: Record independent Phase 7 review`
+
+## Phase 8: Adoption and second node `veg-probook-01` (week 8)
+
+**Completion criteria:**
+- The ProBook boots the generic ISO from its SSD and is adopted using the pairing secret.
+- The UI and fleet MCP span both nodes.
+- The full containment suite passes on both nodes.
+- Kill test 6 is evaluated.
+- Every PR is clean under Opus, and the gate has approved the phase.
+
+Stack: `vob-p8-adoption`  
+Base: `master` at the approved Phase 7 tip  
+PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinode` -> `vob/p8/t4-probook` -> `vob/p8/t5-gate`
+
+- [ ] #VOBP8T1 Add the node side of adoption:
+  - a first-boot adoption keypair;
+  - the fingerprint and a single-use, high-entropy pairing secret shown on the console only;
+  - an mDNS `_veg._tcp` advertisement and an adoption endpoint;
+  - a check of the MAC keyed by the secret over the node key, the owner key and the payload digest;
+  - decryption of the blob, atomic consumption of the secret, pinning of the owner COSE key, and closing of the endpoint.
+  - Evidence:
+    - `RUST` passes, with negative tests: a wrong MAC, a replay, a second adopter, and an attempt after the endpoint has closed.
+  - PR: bottom PR, targeting `master`.
+    - **What:** adoption that cannot be hijacked.
+    - **Changed:** `crates/veg-node/src/adopt/**`.
+    - **Not changed:** the hub UI (T2).
+    - **Risks:**
+      - The secret must never reach the journal or the network.
+      - The MAC check must run in constant time.
+    - **Mermaid:**
+      ```mermaid
+      sequenceDiagram
+        Node->>Console: fingerprint + pairing secret
+        Node->>LAN: mDNS _veg._tcp
+        Hub->>Node: blob(enc to adoption key, MAC_secret(nodekey,ownerkey,digest))
+        Node->>Node: verify MAC, consume secret, pin owner key, close endpoint
+      ```
+  - Opus review: OPUS(#VOBP8T1; `code-review`, `security-review`, `tdd`; protocol soundness, secret handling, race resistance).
+  - Commit: `#VOBP8T1: Add node-side pairing-secret adoption`
+
+- [ ] #VOBP8T2 Add the hub and UI side of adoption:
+  - the Discovered list, with the typed-code fallback;
+  - fingerprint comparison and secret entry;
+  - a passkey bound to the fingerprint and the payload digest;
+  - an encrypted provisioning blob containing the node credential, the owner's SSH public key and the owner's COSE key.
+  - Evidence:
+    - `UI` and `RUST` pass.
+    - `IT adoption-spoofing` passes: spoofed discovery, intercepted provisioning and a racing adopter are all rejected.
+  - PR: parent `vob/p8/t1-adopt-node`.
+    - **What:** the owner adoption flow.
+    - **Changed:** `crates/veg-hub/src/adopt.rs`, `apps/apps/ui/src/routes/adopt/**`.
+    - **Not changed:** adoption across networks.
+    - **Risks:** UI bindings, and the provisioning payload's contents.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        D[Discovered] --> F[compare fingerprint] --> S[enter pairing secret] --> PK[passkey bound to fp+digest] --> B[encrypted blob -> node]
+      ```
+  - Opus review: OPUS(#VOBP8T2; `code-review`, `security-review`, `ui-ux-pro-max`; binding, payload minimality, UX clarity).
+  - Commit: `#VOBP8T2: Add hub and Canopy adoption flow`
+
+- [ ] #VOBP8T3 Add multi-node operation. The hub aggregates telemetry, tasks and ledgers across nodes. The fleet MCP's `node` argument works across nodes. Nodes show as offline when away. Approvals still go through node-side verification.
+  - Evidence:
+    - `IT multinode` passes with both nodes visible and controllable.
+    - A stolen ProBook node credential cannot call owner routes or act on `veg-xps-01`.
+  - PR: parent `vob/p8/t2-adopt-hub`.
+    - **What:** one fleet.
+    - **Changed:** `crates/veg-hub/src/{fleet.rs,aggregate.rs}`, `apps/apps/ui/src/routes/garden/**`.
+    - **Not changed:** hub failover.
+    - **Risks:** cross-node authz.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        X[veg-xps-01 node] --> HUB[hub aggregate]
+        P[veg-probook-01 node] --> HUB
+        HUB --> UI[Canopy] & MCP[fleet MCP]
+      ```
+  - Opus review: OPUS(#VOBP8T3; `code-review`, `security-review`, `tdd`; cross-node authz, stolen-credential case).
+  - Commit: `#VOBP8T3: Aggregate fleet across nodes`
+
+- [ ] #VOBP8T4 Bring up `veg-probook-01`. The ProBook leaves dev-bench duty, boots the generic ISO from its SSD, and gets its DHCP reservation and its own host key. The registry marks it skip-apply and no-offload; the founder confirms. Adopt it, then run the full containment suite on both nodes. Evaluate **kill test 6**.
+  - Evidence:
+    - `reviews/p8/probook.md` records the install, adoption, `IT containment-all` passing on both nodes, and the kill test 6 decision.
+  - PR: parent `vob/p8/t3-multinode`.
+    - **What:** real second-node proof.
+    - **Changed:** `reviews/p8/*`, `docs/runbooks/add-node.md`.
+    - **Not changed:** code.
+    - **Risks:** the dev bench is unavailable from now on.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        ISO[generic ISO on SSD] --> PB[veg-probook-01] --> AD[adopt] --> CT[containment-all both nodes] --> K6{kill test 6}
+      ```
+  - Opus review: OPUS(#VOBP8T4; `code-review`; evidence completeness).
+  - Commit: `#VOBP8T4: Bring up veg-probook-01 and record containment`
+
+- [ ] #VOBP8T5 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP8T1–#VOBP8T4.
+  - Review:
+    - Inspect the full stack. The security focus is the adoption protocol and cross-node authz.
+    - Confirm every PR has a `CLEAN REVIEW` from Opus.
+  - Exit: blocking findings are resolved, checks and Opus reviews are rerun, and approval is recorded.
+  - Evidence: `reviews/p8/gate.md`.
+  - PR: top of the stack.
+    - **What:** phase approval.
+    - **Changed:** `reviews/p8/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[P8 T1..T4] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 9 base]
+      ```
+  - Opus review: OPUS(#VOBP8T5; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP8T5: Record independent Phase 8 review`
+
+## Phase 9: Soak, drills, attention routing (week 9)
+
+**Completion criteria:**
+- Every drill in beta-conclusion §6 passes and is automated.
+- Vej attention routing is switched on behind kill test 5's comparison.
+- The soak is logged.
+- Every PR is clean under Opus, and the gate has approved the phase.
+
+Stack: `vob-p9-soak`  
+Base: `master` at the approved Phase 8 tip  
+PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vob/p9/t4-gate`
+
+- [ ] #VOBP9T1 Add the itest suite `drills-all`, which automates:
+  - disk-full;
+  - hub-down;
+  - runner-escape;
+  - workflow-escalation;
+  - assistant-injection (an injected page or skill tries to install a bot exposed through the tunnel, or write a free-form skill);
+  - adoption-spoofing;
+  - guest-page passkey phishing;
+  - a stolen node credential;
+  - the spend cap under concurrency and restart;
+  - a stopped task losing the broker within 5 seconds;
+  - restore drills (at least 10 hash matches);
+  - alert drills.
+  - Evidence:
+    - `IT drills-all` passes on the fleet.
+    - The results table is in `reviews/p9/drills.md`.
+  - PR: bottom PR, targeting `master`.
+    - **What:** exit-criteria proof that can be rerun.
+    - **Changed:** `xtask/src/itest/drills/**`, `reviews/p9/drills.md`.
+    - **Not changed:** product code. Failures become remediation tasks in this phase.
+    - **Risks:** drill realism.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        D[drills-all] --> C1[containment/escape] & C2[owner-plane/phishing] & C3[spend/restore/alerts]
+        C1 & C2 & C3 --> R[reviews/p9/drills.md]
+      ```
+  - Opus review: OPUS(#VOBP9T1; `code-review`, `security-review`, `tdd`; drill coverage against §6, false-pass risks).
+  - Commit: `#VOBP9T1: Automate full exit drill suite`
+
+- [ ] #VOBP9T2 Switch on Vej attention routing. Pea decides push-now versus the digest and orders the approval queue. It is compared against the rule-based urgency list in parallel, and the comparison metric for kill test 5 is logged. It never affects authorisation.
+  - Evidence:
+    - `RUST` passes. A test shows authorisation paths have no dependency on Vej.
+    - The comparison metrics are logged in the ledger.
+  - PR: parent `vob/p9/t1-drills`.
+    - **What:** Vej's active, safe role.
+    - **Changed:** `crates/veg-hub/src/{push.rs,attention.rs}`.
+    - **Not changed:** gating.
+    - **Risks:** that Vej could leak into decisions.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        EV[event] --> PEA[Pea urgency] --> R{push now / digest}
+        EV --> RULE[rule urgency] --> CMP[(comparison log)]
+        R --> CMP
+        PEA -.x.- AUTH[authorisation]
+      ```
+  - Opus review: OPUS(#VOBP9T2; `code-review`, `security-review`, `tdd`; isolation from authorisation, metric validity).
+  - Commit: `#VOBP9T2: Enable Vej attention routing with rule comparison`
+
+- [ ] #VOBP9T3 Close out the soak. Summarise the 14-day dogfood run in `reviews/p9/soak.md`, covering:
+  - unattended-hour share by route;
+  - tasks and PRs;
+  - Rakazo use;
+  - incidents and fixes, each linked to its remediation PR.
+  - Evidence: the soak summary has data for every §6 "Use" criterion.
+  - PR: parent `vob/p9/t2-attention`.
+    - **What:** use evidence.
+    - **Changed:** `reviews/p9/soak.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        LOG[dogfood log] --> S[soak summary] --> EX[exit evidence]
+      ```
+  - Opus review: OPUS(#VOBP9T3; `code-review`; whether the data supports the §6 "Use" criteria).
+  - Commit: `#VOBP9T3: Record soak summary`
+
+- [ ] #VOBP9T4 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP9T1–#VOBP9T3.
+  - Review:
+    - Inspect the full stack and the drill evidence.
+    - Confirm every PR has a `CLEAN REVIEW` from Opus.
+  - Exit: blocking findings are resolved, checks and Opus reviews are rerun, and approval is recorded.
+  - Evidence: `reviews/p9/gate.md`.
+  - PR: top of the stack.
+    - **What:** phase approval.
+    - **Changed:** `reviews/p9/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[P9 T1..T3] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 10 base]
+      ```
+  - Opus review: OPUS(#VOBP9T4; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP9T4: Record independent Phase 9 review`
+
+## Phase 10: Vej report, exit evidence, next step (week 10)
+
+**Completion criteria:**
+- The Vej week-10 report is delivered.
+- Every §6 exit criterion has linked evidence.
+- Every kill-test outcome is recorded.
+- Licence readiness for Apache-2.0 is checked.
+- The next-step decision is recorded.
+- Every PR is clean under Opus, and the final gate has approved the phase.
+
+Stack: `vob-p10-exit`  
+Base: `master` at the approved Phase 9 tip  
+PR order: `vob/p10/t1-vej-report` -> `vob/p10/t2-exit-evidence` -> `vob/p10/t3-next-step` -> `vob/p10/t4-gate`
+
+- [ ] #VOBP10T1 Add the Vej report generator, `cargo xtask vej-report`, and the report in `reviews/exit/vej-report.md`. It contains:
+  - volumes by trusted and untrusted source;
+  - at least 200 adjudicated decisions;
+  - a reliability diagram, ECE and Brier score;
+  - rule agreement and abstain behaviour;
+  - counterfactual prompt reduction;
+  - attention-routing quality;
+  - hosted latency;
+  - the bundle ID;
+  - the kill test 5 verdict.
+  - Evidence: the generator reproduces the report from the ledger exports.
+  - PR: bottom PR, targeting `master`.
+    - **What:** the week-10 Vej deliverable.
+    - **Changed:** `xtask/src/vej_report.rs`, `reviews/exit/vej-report.md`.
+    - **Not changed:** models.
+    - **Risks:** statistical honesty at a sample of about 200.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        LG[(ledger exports)] --> GEN[xtask vej-report] --> RPT[report + K5 verdict]
+      ```
+  - Opus review: OPUS(#VOBP10T1; `code-review`, `tdd`; metric correctness, honesty of claims).
+  - Commit: `#VOBP10T1: Generate Vej week-10 report`
+
+- [ ] #VOBP10T2 Build the exit evidence pack, `reviews/exit/evidence.md`. Map every §6 criterion to its evidence: drills, soak, reviews and ledger queries. Record the outcome of every §7 kill test.
+  - Evidence: every criterion is marked met, or not met with the gap explained.
+  - PR: parent `vob/p10/t1-vej-report`.
+    - **What:** the beta exit decision record.
+    - **Changed:** `reviews/exit/evidence.md`.
+    - **Not changed:** code.
+    - **Risks:** overclaiming.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        C6[§6 criteria] --> EV[evidence links]
+        K7[§7 kill tests] --> EV
+        EV --> V{beta exit}
+      ```
+  - Opus review: OPUS(#VOBP10T2; `code-review`; criterion-by-criterion verification).
+  - Commit: `#VOBP10T2: Compile beta exit evidence pack`
+
+- [ ] #VOBP10T3 Record the next-step decision in `reviews/exit/next-step.md`: Kubernetes SandboxTemplates, external testers, or local Pea. Add the licence-readiness checklist (`cargo deny`, the UI licence audit, NOTICE). Plan the switch from private to Apache-2.0 publication, but do not perform it.
+  - Evidence:
+    - `cargo deny check` and the UI licence audit pass.
+    - The decision has the founder's sign-off.
+  - PR: parent `vob/p10/t2-exit-evidence`.
+    - **What:** what comes after the beta.
+    - **Changed:** `reviews/exit/next-step.md`, `NOTICE`, `docs/licensing.md`.
+    - **Not changed:** repo visibility.
+    - **Risks:** licence gaps.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        EX[exit evidence] --> NS{next step}
+        LIC[licence audit] --> PUB[Apache-2.0 publication plan]
+      ```
+  - Opus review: OPUS(#VOBP10T3; `code-review`; licence audit completeness).
+  - Commit: `#VOBP10T3: Record next step and licence readiness`
+
+- [ ] #VOBP10T4 Final independent AI review gate. The owner is a separate set of `code-reviewer` council agents: Grok and Opus, plus Sol if Sol did not author Phase 10. Depends on #VOBP10T1–#VOBP10T3.
+  - Review:
+    - Inspect the Phase 10 stack and the complete exit evidence against beta-conclusion §6 and §7.
+    - Confirm every PR across Phases 1–10 has a recorded `CLEAN REVIEW` from Opus, and every phase gate is approved.
+  - Exit: blocking findings are resolved, checks and Opus reviews are rerun, and the final beta verdict is recorded.
+  - Evidence: `reviews/p10/gate.md` with the final verdict.
+  - PR: top of the stack.
+    - **What:** beta sign-off.
+    - **Changed:** `reviews/p10/gate.md`.
+    - **Not changed:** code.
+    - **Risks:** none.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        ALL[P1..P10 gates + Opus CLEAN] --> EXIT[exit evidence] --> V[final council verdict]
+      ```
+  - Opus review: OPUS(#VOBP10T4; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP10T4: Record final independent beta review`
