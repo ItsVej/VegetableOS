@@ -16,4 +16,4 @@ Status: private beta in development. See:
 mise install && mise run install && mise run check
 ```
 
-Licensed under [Apache-2.0](LICENSE).
+Licensed under [Apache-2.0](LICENSE). The repository stays private until beta exit (decision 20).

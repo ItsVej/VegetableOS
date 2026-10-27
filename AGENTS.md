@@ -9,16 +9,34 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
 1. **The model is never the security boundary.** Isolation and deterministic policy enforce. Vej (Pea) only
    shadow-scores and routes attention. It never authorises.
 2. **No credential ever enters a guest VM.** That covers model, GitHub, SSH, cloud and production credentials.
-   The broker injects credentials on the host. The one exception is the GitHub Actions job token on CI runners
-   (read-only, comment-only).
+   The broker injects credentials on the host. The one exception is GitHub's short-lived job token on CI runners:
+   `contents: read` plus only the PR comment/review permissions, no `contents: write`, no OIDC, and
+   `persist-credentials: false` (beta-conclusion row 17).
 3. **Anything that widens the envelope needs the owner's passkey.** The node itself verifies the WebAuthn
    assertion: pinned key, exact `rpIdHash`, exact origin, operation digest, single-use, expiry. Bearer tokens,
    Access sessions and the fleet MCP can never approve.
-4. **Guests reach only the broker and the allowlisting proxy.** They cannot reach the LAN, the tailnet, other
-   VMs or host ports.
+4. **Guests reach only the broker and the allowlisting proxy.** They cannot reach the LAN, the hub's node API, the
+   Cloudflare tunnel, other VMs or host ports.
 5. **Restore covers the local disk only.** Never claim it undoes pushes, messages or spend.
 6. **The garden vocabulary is for UI and docs only.** Code, APIs, MCP tool names and AGENTS.md use plain
    words (workspace, snapshot, ledger).
+
+## Beta scope decisions (do not work around these)
+
+These come from beta-conclusion §8. Change them only with a founder decision.
+
+- **No Claude in the fleet** (decisions 23–25, rows 10 and 16). Do not add a Claude Code recipe, Claude
+  models or Claude routing. ChatGPT through CLIProxyAPI on the host is the only subscription, with a
+  metered OpenAI key as the fallback. Claude Code on the owner's workstation is outside the fleet and
+  unaffected.
+- **Fleet identities** (decisions 21 and 27, row 4).
+  - `veg-xps-01` and `veg-probook-01` are appliances: no fleet apply, and no offloading builds to them.
+  - The ProBook (`192.168.1.222`) is the dev bench until week 8.
+- **Task intake is template-only** (decision 4, rows 15 and 21). `start_task` only names templates the owner
+  defined. The fleet MCP never approves, raises budgets, edits policy, restores or thaws.
+- **Remote access is Cloudflare Tunnel plus Access** (decision 15, row 18). There is no Tailscale. Rakazo is
+  the only Access-bypass exception, and it lives on the separate guest domain.
+- **The always-on bot is Rakazo** (decision 16). OpenClaw is only the kill-test-10 fallback.
 
 ## Layout
 
@@ -46,7 +64,8 @@ The tools are pinned: `rust-toolchain.toml` (rustup), `mise.toml` (node), and `p
 - `mise run fmt`: format everything
 - `mise run deny`: licence and advisory check (CI runs `cargo-deny`)
 
-Image builds use **Docker** locally. Podman is only used inside CI for `bootc-image-builder`.
+Image and ISO builds use **Docker** on the ProBook dev bench. `bootc-image-builder` runs as a privileged
+Docker container. GitHub Actions builds images only on tags or manual dispatch.
 
 ## Workflow
 
@@ -64,8 +83,8 @@ Image builds use **Docker** locally. Podman is only used inside CI for `bootc-im
 GitHub Actions minutes are scarce, so the **local gate is the default**:
 
 - Run `mise run check` before every PR. The pre-commit hook runs the fast part.
-- **CI is opt-in.** It runs only for a non-draft PR to `master` with the `ci` label, or on manual dispatch.
-  Add the label **once per phase**, at the gate, never on every stacked PR.
+- **CI is opt-in.** It runs only for a non-draft PR with the `ci` label (any base, so the stacked gate PR
+  works), or on manual dispatch. Add the label **once per phase**, on the gate PR, never on every stacked PR.
 - Image and ISO builds run locally on the ProBook dev bench through Docker. Never add scheduled or
   per-push workflows.
 - From Phase 7, workflows move to the fleet's own GARM runners, which do not use Actions minutes.

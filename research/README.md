@@ -2,7 +2,7 @@
 
 This folder holds the research done on 2026-10-27. It is the evidence behind the beta plan.
 
-**Start with [`council/beta-conclusion.md`](council/beta-conclusion.md), the final beta plan.** It was reviewed by a council of Claude Opus, GPT Sol and Grok over 8 rounds, and all three signed off at 9/10.
+**Start with [`council/beta-conclusion.md`](council/beta-conclusion.md), the final beta plan.** It was reviewed by a council of Claude Opus, GPT Sol and Grok over 10 rounds, and all three signed off at 9/10 on v7.1.
 
 ## Layout
 

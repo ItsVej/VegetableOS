@@ -1,0 +1,50 @@
+**Verdict: not a clean review.** I found 2 medium and 7 low findings. Nothing is high severity, and I found no secrets.
+
+**Scope.** I reviewed `git show e7f3fab` against its parent `53811dc`, the commit message as the PR description, and the `#VOBP1T1` task in `plans/beta-phased-plan.md:167-185` as the spec. I read the AGENTS.md, CLAUDE.md, README.md, `research/README.md` and `reviews/README.md` diffs in full, plus all of `research/council/beta-conclusion.md`. The 1,520-line plan and the research reports I only searched, not read.
+
+The code-review skill normally runs two sub-agents. This diff is all documentation, so I applied both of its checks (standards and spec) myself, inline.
+
+## Medium
+
+**M1. AGENTS.md leaves out the §8 decisions that limit what a contributor agent may do.** The task's review contract (plan line 184) asks that AGENTS.md match the invariants *and* the §8 decisions. It covers the invariants well: invariants 1–6 at `AGENTS.md:9-21` match rows 8, 10, 13, 14, 19 and 28 of the beta conclusion. But it has no rule for:
+- **Decisions 23–25:** no Claude in the fleet, ChatGPT through CLIProxyAPI as the only subscription, no Claude Code recipe. A Claude-based contributor working from AGENTS.md alone could add a Claude recipe, a Claude adapter or Claude routing, and nothing in AGENTS.md would forbid it.
+- **Decisions 21 and 27:** the `veg-xps-01` and `veg-probook-01` identities are skip-apply and no-offload, and the ProBook is the dev bench until week 8. Row 4 expects agents to learn this from a fleet table, but the repo's own guide never says it.
+- **Decision 6 and rows 15/21:** task intake is template-only, and `restore` and approval are never fleet MCP tools. Invariant 3 only partly covers this.
+
+Fix: add a short "Beta scope decisions" list that cites rows 4, 10, 15, 16 and 21.
+
+**M2. The cited checks don't apply to this commit, and the spec's own check would fail.**
+- `mise run check` cannot run at `e7f3fab`. There is no `mise.toml` at that commit (`git show e7f3fab:mise.toml` fails). The evidence must come from the T2 tip, so it doesn't prove anything about T1.
+- The spec's required check is "Markdown links resolve (`lychee --offline …`)" (plan line 170). The commit message doesn't cite it. It would fail: `README.md:19` links to `LICENSE`, which doesn't exist at `e7f3fab` and only arrives in T2 (plan line 187).
+- `README.md:16` (`mise install && mise run install && mise run check`) and the AGENTS.md layout and toolchain sections (lines 23-48) point at `crates/`, `mise.toml`, `deny.toml` and `rust-toolchain.toml`. None of these exist yet at this commit.
+
+There is no practical regression, because T2 landed straight after on `master`. But the commit doesn't stand on its own, and the review record should say the evidence is from the T2 tip rather than T1. Fix: run lychee and record the result.
+
+## Low
+
+- **L1. `AGENTS.md:18`** says guests can't reach "the tailnet". Decision 15 removed Tailscale. Replace it with "Cloudflare tunnel, hub node API".
+- **L2. `research/README.md:5`** says the council reviewed "over 8 rounds". The conclusion records 10 rounds and v7.1 (`beta-conclusion.md:3,19`).
+- **L3. `AGENTS.md:50`**, "Podman is only used inside CI for `bootc-image-builder`", contradicts the plan. Plan lines 74 and 230 say `bootc-image-builder` runs through privileged Docker on the ProBook. AGENTS.md:47-49 and the plan also move image builds off GitHub-hosted runners, which differs from beta-conclusion rows 2 and 29. The plan's CI-budget note (P0) records that change, but the conclusion was not updated to match.
+- **L4. `README.md:19`** says "Licensed under Apache-2.0" now. Decision 20 and row 28 say "private now, Apache-2.0 at beta exit". The plan adds the LICENSE in T2, so this is likely intended, but the founder should confirm that granting the licence now is what decision 20 means.
+- **L5. `plans/beta-phased-plan.md:225`**: the Mermaid label says `main/tags only`, but the target branch is `master` (plan line 64).
+- **L6. `AGENTS.md:13`** calls the CI token "read-only, comment-only". Row 17 says `contents: read` plus the comment *and review* permissions, with no OIDC and `persist-credentials: false`. Say that precisely, because this is a security exception.
+- **L7. Process.**
+  - The author email is `ldoe@lodekennes.com`, which looks like a typo.
+  - The commit is co-authored by Claude Opus 5.5, and the required review is also Opus (this one included). Your global instructions want important plans reviewed by a different model or provider, so the phase gate should include Sol or Grok.
+
+## Secrets and sensitive data
+
+- I scanned `research/**`, `plans/**` and the docs for API keys, tokens, private keys, JWTs and password assignments.
+- The only hits are clearly fake placeholders at `research/angles/gemini-product-ux.md:198-199` (`"phantom:veg_key_…"`). I found no real secrets.
+- The research does include LAN addresses (`192.168.1.222`) and the personal domain `fleet.lodekennes.com`. That's fine while the repo is private, but scrub them before it opens at beta exit.
+
+## What's correct
+
+- The `CLAUDE.md` → `AGENTS.md` symlink is right.
+- Invariants 1, 2, 3, 5 and 6 match rows 8, 10, 13, 14, 19 and 28 faithfully. Invariant 4 matches too, apart from the "tailnet" wording (L1).
+- `reviews/README.md` matches the workflow.
+- `research/README.md` honestly flags which reports are unreliable.
+- The README describes the product accurately.
+- The changes stay in scope. The README edit and the symlink aren't in the task's "Changed" list, but the commit message names them.
+
+**Summary:** the spec check has 2 medium findings, the worst being M1 (AGENTS.md leaves out decisions 21 and 23–27). The standards check has 7 low findings, the worst being L3 (the Podman versus Docker claim contradicts the plan). Fix both mediums before recording `CLEAN REVIEW` in `reviews/p1/VOBP1T1.md`.

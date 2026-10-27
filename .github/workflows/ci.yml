@@ -1,5 +1,6 @@
 # CI is opt-in to save GitHub Actions minutes (free tier, private repo).
-# It runs only for non-draft PRs to master that carry the `ci` label, or on manual dispatch.
+# It runs only for non-draft PRs carrying the `ci` label (any base, so a stacked gate PR works), or on
+# manual dispatch. Adding unrelated labels does not trigger a run.
 # The local gate (`mise run check`, also run by the pre-commit hook) is the default; CI runs once per phase
 # gate. From Phase 7 these jobs move to the fleet's own GARM runners.
 name: ci
@@ -7,7 +8,6 @@ name: ci
 on:
   workflow_dispatch:
   pull_request:
-    branches: [master]
     types: [labeled, synchronize, ready_for_review]
     paths-ignore:
       - "research/**"
@@ -27,7 +27,9 @@ jobs:
   check:
     if: >-
       github.event_name == 'workflow_dispatch' ||
-      (github.event.pull_request.draft == false && contains(github.event.pull_request.labels.*.name, 'ci'))
+      (github.event.pull_request.draft == false &&
+       contains(github.event.pull_request.labels.*.name, 'ci') &&
+       (github.event.action != 'labeled' || github.event.label.name == 'ci'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -39,4 +41,3 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: pnpm install --frozen-lockfile
       - run: mise run check
-      - uses: EmbarkStudios/cargo-deny-action@3c6349835b2b7b196a839186cb8b78e02f7b5f25 # v2.1.1

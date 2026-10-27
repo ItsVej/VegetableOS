@@ -2,6 +2,7 @@
 # pnpm is pinned by package.json#packageManager.
 [tools]
 node = "24.19.0"
+"aqua:EmbarkStudios/cargo-deny" = "0.20.2"
 
 [tasks.install]
 description = "Install JS dependencies"
@@ -35,12 +36,16 @@ description = "Build everything"
 run = ["cargo build --workspace --locked", "pnpm -r build"]
 
 [tasks.deny]
-description = "Check Rust dependency licences and advisories (needs cargo-deny)"
-run = "cargo deny check"
+description = "Check Rust dependency licences, bans, sources and advisories"
+run = "cargo-deny check"
+
+[tasks."licenses:js"]
+description = "Check JS dependency licences against the Apache-compatible allow-list"
+run = "node scripts/check-js-licenses.mjs"
 
 [tasks.check]
-description = "Full local gate (same as CI)"
-depends = ["fmt:check", "lint", "typecheck", "test", "build"]
+description = "Full local gate; CI runs exactly this"
+depends = ["fmt:check", "lint", "typecheck", "test", "build", "deny", "licenses:js"]
 
 [tasks.pre-commit]
 description = "Fast pre-commit gate"

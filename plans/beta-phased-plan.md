@@ -87,7 +87,7 @@ Agents run on these machines in Incus VMs and never hold credentials. The founde
 ### Process assumptions
 
 - **Review skills.** Installed and applicable: `code-review`, `security-review`, `tdd`, `ui-ux-pro-max` and `design:accessibility-review`. No Rust- or React-specific review skills are installed. If any are installed before a PR is reviewed, add them to that PR's skill list.
-- **Implementers and reviewers.** Implementers are coding agents (Sol by default, per the model policy). Phase gates are reviewed by council members who did not author that phase: Grok and Opus by default; if Opus authored the phase, Sol replaces Opus.
+- **Implementers and reviewers.** Implementers are coding agents (Sol by default, per the model policy). Phase gates are reviewed by council members who did not author that phase. Opus co-authors the commits, so the gates are **Sol and Grok**. Per-PR Opus reviews remain, as the plan requires.
 
 ## Conventions used by every task
 
@@ -161,8 +161,8 @@ Rules for every Opus review:
 - Every PR has a clean Opus review, and the council gate has approved the phase.
 
 Stack: `vob-p1-foundation`  
-Base: `master` after the bootstrap commits #VOBP1T1 and #VOBP1T2  
-PR order: `vob/p1/t1-research` -> `vob/p1/t2-workspace` -> `vob/p1/t3-bootc-image` -> `vob/p1/t4-generic-iso` -> `vob/p1/t5-devvm` -> `vob/p1/t6-hub-host` -> `vob/p1/t7-gate`
+Base: `master` after the bootstrap commits #VOBP1T1–#VOBP1T3  
+PR order: (`#VOBP1T1`, `#VOBP1T2`, `#VOBP1T3` on `master` directly) -> `vob/p1/t4-bootc-image` -> `vob/p1/t5-generic-iso` -> `vob/p1/t6-devvm` -> `vob/p1/t7-hub-host` -> `vob/p1/t8-gate`
 
 - [ ] #VOBP1T1 Commit the research corpus, the council-approved beta plan and this phased plan, and add `AGENTS.md` (contributor and agent guidance) and `reviews/README.md` (review-record format).
   - Evidence:
@@ -184,7 +184,7 @@ PR order: `vob/p1/t1-research` -> `vob/p1/t2-workspace` -> `vob/p1/t3-bootc-imag
   - Opus review: OPUS(#VOBP1T1; `code-review`; AGENTS.md matches beta-conclusion invariants and the decisions in §8).
   - Commit: `#VOBP1T1: Add research corpus, beta plan and agent guidance`
 
-- [ ] #VOBP1T2 Create the Rust workspace (`crates/veg-common`, `veg-node`, `veg-broker`, `veg-publisher`, `veg-hub`, `veg-cli`, `xtask`), the `apps/ui/` skeleton (Vite, React, TanStack Router and Query, Tailwind, shadcn/ui), the Apache-2.0 `LICENSE`, the `cargo-deny` licence policy, and `.github/workflows/ci.yml` running `RUST` and `UI` on GitHub-hosted runners.
+- [ ] #VOBP1T2 Create the Rust workspace (`crates/veg-common`, `veg-node`, `veg-broker`, `veg-publisher`, `veg-hub`, `veg-cli`, `xtask`), the `apps/ui/` skeleton (Vite, React, TanStack Router and Query, Tailwind; shadcn/ui is deferred to #VOBP4T4), the Apache-2.0 `LICENSE`, the `cargo-deny` licence policy, and `.github/workflows/ci.yml` running `RUST` and `UI` on GitHub-hosted runners.
   - Evidence:
     - `RUST` passes.
     - `UI` passes.
@@ -205,11 +205,38 @@ PR order: `vob/p1/t1-research` -> `vob/p1/t2-workspace` -> `vob/p1/t3-bootc-imag
   - Opus review: OPUS(#VOBP1T2; `code-review`, `security-review`; CI permissions and triggers; licence policy blocks non-Apache-compatible dependencies).
   - Commit: `#VOBP1T2: Scaffold Rust workspace, UI and CI`
 
-- [ ] #VOBP1T3 Add `image/Containerfile`: `quay.io/fedora/fedora-bootc` pinned by digest, with incus, lvm2, nftables, cloudflared, smokescreen, podman and systemd units. Add `cargo xtask image`, which builds the image locally with Docker on the ProBook bench, and `.github/workflows/image.yml`, which builds and pushes to ghcr **only on tags or manual dispatch** to stay within the CI budget.
+- [ ] #VOBP1T3 Remediate the Opus findings on #VOBP1T1 and #VOBP1T2 (delivered directly on `master`):
+  - `deny.toml` gets `allow-wildcard-paths`;
+  - `mise run check` includes `cargo-deny` (pinned through mise) and a JS licence check (`scripts/check-js-licenses.mjs`);
+  - CI is label-gated on any base, and unrelated labels don't trigger it;
+  - clippy allows `unwrap` and `expect` in tests;
+  - `Home` moves out of the route file;
+  - AGENTS.md gains the beta scope decisions and accurate wording on the CI token, egress and Docker;
+  - the research README, README licence note, beta-conclusion row 29 and plan text are corrected.
+  - Evidence:
+    - `mise run check` passes locally, including `cargo-deny` and the JS licence check.
+    - One `workflow_dispatch` CI run on `master` is green; this is the single CI spend for the bootstrap.
+  - PR: delivered directly on `master` after #VOBP1T2 (founder instruction for the bootstrap).
+    - **What:** closes the review findings so the foundation is clean.
+    - **Changed:** `deny.toml`, `clippy.toml`, `mise.toml`, `scripts/check-js-licenses.mjs`, `.github/workflows/ci.yml`, `apps/ui/src/{components,routes}`, `AGENTS.md`, `README.md`, `research/README.md`, `research/council/beta-conclusion.md`, `plans/beta-phased-plan.md`, `reviews/p1/*`.
+    - **Not changed:** runtime behaviour.
+    - **Risks:** the MPL-2.0 and Unlicense allowances in the JS licence list (build-time `lightningcss`, and `isbot`).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        F[Opus findings T1/T2] --> X[remediation commit]
+        X --> C[mise run check: fmt, lint, types, test, build, deny, js licences]
+        C --> D[one dispatch CI run]
+        D --> R[Opus rerun: CLEAN REVIEW]
+      ```
+  - Opus review: OPUS(#VOBP1T3; `code-review`, `security-review`; every finding in `reviews/p1/VOBP1T1.md` and `reviews/p1/VOBP1T2.md` is resolved or explicitly deferred; no new issues).
+  - Commit: `#VOBP1T3: Remediate bootstrap review findings`
+
+- [ ] #VOBP1T4 Add `image/Containerfile`: `quay.io/fedora/fedora-bootc` pinned by digest, with incus, lvm2, nftables, cloudflared, smokescreen, podman and systemd units. Add `cargo xtask image`, which builds the image locally with Docker on the ProBook bench, and `.github/workflows/image.yml`, which builds and pushes to ghcr **only on tags or manual dispatch** to stay within the CI budget.
   - Evidence:
     - `IMG` passes, including `bootc container lint`.
     - The image workflow triggers only on tags and `workflow_dispatch`.
-  - PR: parent `vob/p1/t2-workspace`.
+  - PR: bottom of `vob-p1-foundation`, targeting `master`.
     - **What:** the OS image definition.
     - **Changed:** `image/Containerfile`, `image/systemd/*`, `.github/workflows/image.yml`.
     - **Not changed:** no `veg` daemons in the image yet.
@@ -222,16 +249,16 @@ PR order: `vob/p1/t1-research` -> `vob/p1/t2-workspace` -> `vob/p1/t3-bootc-imag
       flowchart LR
         B[fedora-bootc@digest] --> CF[image/Containerfile]
         CF --> L[bootc container lint]
-        L -->|main/tags only| G[ghcr.io/itsvej/vegetableos]
+        L -->|tags/dispatch only| G[ghcr.io/itsvej/vegetableos]
       ```
-  - Opus review: OPUS(#VOBP1T3; `code-review`, `security-review`; base pinned, no kmods, publish triggers and permissions).
-  - Commit: `#VOBP1T3: Add bootc image and publish workflow`
+  - Opus review: OPUS(#VOBP1T4; `code-review`, `security-review`; base pinned, no kmods, publish triggers and permissions).
+  - Commit: `#VOBP1T4: Add bootc image and publish workflow`
 
-- [ ] #VOBP1T4 Build the **generic ISO** with `bootc-image-builder`, using `image/kickstart/generic.ks`. Disks are selected by serial number, and the kickstart **fails closed** on an ambiguous disk. It sets no secrets and no password. Add `cargo xtask iso`, which runs `bootc-image-builder` through privileged Docker on the ProBook bench, so the ISO is built locally. CI builds the ISO only on manual dispatch.
+- [ ] #VOBP1T5 Build the **generic ISO** with `bootc-image-builder`, using `image/kickstart/generic.ks`. Disks are selected by serial number, and the kickstart **fails closed** on an ambiguous disk. It sets no secrets and no password. Add `cargo xtask iso`, which runs `bootc-image-builder` through privileged Docker on the ProBook bench, so the ISO is built locally. CI builds the ISO only on manual dispatch.
   - Evidence:
     - `cargo xtask iso` produces an ISO.
     - The kickstart rejects a two-candidate disk set, tested in the dev VM with two virtual disks.
-  - PR: parent `vob/p1/t3-bootc-image`.
+  - PR: parent `vob/p1/t4-bootc-image`.
     - **What:** the one install medium.
     - **Changed:** `image/kickstart/generic.ks`, `xtask/src/iso.rs`, `.github/workflows/image.yml`.
     - **Not changed:** no adoption logic (phase 8).
@@ -244,14 +271,14 @@ PR order: `vob/p1/t1-research` -> `vob/p1/t2-workspace` -> `vob/p1/t3-bootc-imag
         K -->|yes| W[install to external SSD]
         W --> FB[first boot: no secrets, no password]
       ```
-  - Opus review: OPUS(#VOBP1T4; `code-review`, `security-review`; disk-selection safety, absence of secrets).
-  - Commit: `#VOBP1T4: Build generic ISO with fail-closed disk selection`
+  - Opus review: OPUS(#VOBP1T5; `code-review`, `security-review`; disk-selection safety, absence of secrets).
+  - Commit: `#VOBP1T5: Build generic ISO with fail-closed disk selection`
 
-- [ ] #VOBP1T5 Add `cargo xtask devvm`, which boots the ISO in QEMU/KVM **inside a Docker container** with `/dev/kvm` passed through, on the ProBook bench at `192.168.1.222`. It uses UEFI with OVMF, nested KVM, a bridged NIC and about 11 GiB of RAM, and stores VM disks under `~/Projects/_agent-work/vegetableos/`. Add `docs/dev-bench.md` and the skeleton for `cargo xtask itest`.
+- [ ] #VOBP1T6 Add `cargo xtask devvm`, which boots the ISO in QEMU/KVM **inside a Docker container** with `/dev/kvm` passed through, on the ProBook bench at `192.168.1.222`. It uses UEFI with OVMF, nested KVM, a bridged NIC and about 11 GiB of RAM, and stores VM disks under `~/Projects/_agent-work/vegetableos/`. Add `docs/dev-bench.md` and the skeleton for `cargo xtask itest`.
   - Evidence:
     - `cargo xtask devvm up` boots the dev VM.
     - `IT smoke` reports the VM reachable and `/dev/kvm` present inside it.
-  - PR: parent `vob/p1/t4-generic-iso`.
+  - PR: parent `vob/p1/t5-generic-iso`.
     - **What:** a reproducible integration bench.
     - **Changed:** `xtask/src/devvm.rs`, `xtask/src/itest.rs`, `docs/dev-bench.md`.
     - **Not changed:** no host package installs; QEMU runs in a container.
@@ -263,16 +290,16 @@ PR order: `vob/p1/t1-research` -> `vob/p1/t2-workspace` -> `vob/p1/t3-bootc-imag
         Q --> V[VegetableOS dev VM]
         T[cargo xtask itest] --> V
       ```
-  - Opus review: OPUS(#VOBP1T5; `code-review`, `tdd`; bench isolation, test harness design).
-  - Commit: `#VOBP1T5: Add ProBook dev VM bench and itest harness`
+  - Opus review: OPUS(#VOBP1T6; `code-review`, `tdd`; bench isolation, test harness design).
+  - Commit: `#VOBP1T6: Add ProBook dev VM bench and itest harness`
 
-- [ ] #VOBP1T6 Add the hub-host bootstrap. `veg-node init --hub` sets the hostname `veg-xps-01` and writes `deploy/cloudflared/ssh.yml` to publish SSH behind Access. Add `docs/runbooks/rollback.md`.
+- [ ] #VOBP1T7 Add the hub-host bootstrap. `veg-node init --hub` sets the hostname `veg-xps-01` and writes `deploy/cloudflared/ssh.yml` to publish SSH behind Access. Add `docs/runbooks/rollback.md`.
   - Evidence:
     - `veg-xps-01` boots headless from its SSD.
     - `cloudflared access ssh` works from the workstation.
     - A `bootc upgrade` followed by `bootc rollback` has been recorded in `reviews/p1/rollback-drill.md`.
     - The internal CachyOS disk is untouched; `lsblk` evidence shows this.
-  - PR: parent `vob/p1/t5-devvm`.
+  - PR: parent `vob/p1/t6-devvm`.
     - **What:** the first real node and remote SSH.
     - **Changed:** `crates/veg-node/src/init.rs`, `deploy/cloudflared/ssh.yml`, `docs/runbooks/rollback.md`.
     - **Not changed:** no UI or MCP exposure yet.
@@ -286,13 +313,13 @@ PR order: `vob/p1/t1-research` -> `vob/p1/t2-workspace` -> `vob/p1/t3-bootc-imag
         CF --> T[cloudflared on veg-xps-01]
         T --> S[sshd owner key only]
       ```
-  - Opus review: OPUS(#VOBP1T6; `code-review`, `security-review`; Access policy, SSH hardening, hostname and identity).
-  - Commit: `#VOBP1T6: Bootstrap veg-xps-01 hub host with Access SSH`
+  - Opus review: OPUS(#VOBP1T7; `code-review`, `security-review`; Access policy, SSH hardening, hostname and identity).
+  - Commit: `#VOBP1T7: Bootstrap veg-xps-01 hub host with Access SSH`
 
-- [ ] #VOBP1T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus, neither of which authored this phase. Depends on #VOBP1T1–#VOBP1T6.
+- [ ] #VOBP1T8 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, **Sol and Grok**, neither of which authored this phase (Opus co-authors the commits). Depends on #VOBP1T1–#VOBP1T7.
   - Review:
     - Inspect the complete `vob-p1-foundation` stack diff and its evidence.
-    - Confirm each of the six PRs has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
+    - Confirm each of the seven PRs has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
     - Check that the phase meets the week-1 milestone in beta-conclusion §5.
   - Exit:
     - All blocking findings are resolved through remediation tasks and PRs above the affected PR.
@@ -313,12 +340,12 @@ PR order: `vob/p1/t1-research` -> `vob/p1/t2-workspace` -> `vob/p1/t3-bootc-imag
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P1 stack T1..T6] --> O[Opus CLEAN per PR]
-        O --> G[Grok+Opus council gate]
+        S[P1 stack T1..T7] --> O[Opus CLEAN per PR]
+        O --> G[Sol+Grok council gate]
         G -->|approve| N[Phase 2 base]
       ```
-  - Opus review: OPUS(#VOBP1T7; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP1T7: Record independent Phase 1 review`
+  - Opus review: OPUS(#VOBP1T8; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP1T8: Record independent Phase 1 review`
 
 ## Phase 2: Incus, LVM-thin, template, snapshots, containment drill 1 (week 2)
 
@@ -438,7 +465,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `
   - Opus review: OPUS(#VOBP2T5; `code-review`, `security-review`, `tdd`; probe completeness, false-pass risks).
   - Commit: `#VOBP2T5: Add containment drill 1 suite`
 
-- [ ] #VOBP2T6 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP2T1–#VOBP2T5.
+- [ ] #VOBP2T6 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP2T1–#VOBP2T5.
   - Review:
     - Inspect the complete `vob-p2-workspaces` stack and its evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -608,7 +635,7 @@ PR order: `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `v
   - Opus review: OPUS(#VOBP3T6; `code-review`, `security-review`; ordering gate, absence of direct-provider fallback).
   - Commit: `#VOBP3T6: Gate live Codex on containment drill 2`
 
-- [ ] #VOBP3T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP3T1–#VOBP3T6.
+- [ ] #VOBP3T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP3T1–#VOBP3T6.
   - Review:
     - Inspect the full stack, with a security focus on the broker, egress and publisher.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -791,7 +818,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
   - Opus review: OPUS(#VOBP4T7; `code-review`; evidence sufficiency).
   - Commit: `#VOBP4T7: Record kill test 1 evaluation`
 
-- [ ] #VOBP4T8 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP4T1–#VOBP4T7.
+- [ ] #VOBP4T8 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP4T1–#VOBP4T7.
   - Review:
     - Inspect the full owner-plane stack. The security focus is the WebAuthn and authz matrix, panic, and the integrity of the approval screen.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -951,7 +978,7 @@ PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> 
   - Opus review: OPUS(#VOBP5T6; `code-review`; whether the metrics support §6 and §7).
   - Commit: `#VOBP5T6: Start dogfood log and kill test 10 tracker`
 
-- [ ] #VOBP5T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP5T1–#VOBP5T6.
+- [ ] #VOBP5T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP5T1–#VOBP5T6.
   - Review:
     - Inspect the full stack. The security focus is the fleet MCP capability set, the Rakazo bypass and domain separation, and the catalog.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1082,7 +1109,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Opus review: OPUS(#VOBP6T5; `code-review`; evidence sufficiency).
   - Commit: `#VOBP6T5: Record kill test 10 evaluation`
 
-- [ ] #VOBP6T6 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP6T1–#VOBP6T5.
+- [ ] #VOBP6T6 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP6T1–#VOBP6T5.
   - Review:
     - Inspect the full stack. The security focus is operator isolation, the change-set boundary and Vej data minimisation.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1194,7 +1221,7 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
   - Opus review: OPUS(#VOBP7T4; `code-review`; evidence sufficiency).
   - Commit: `#VOBP7T4: Record kill tests 3, 7 and 8 evaluations`
 
-- [ ] #VOBP7T5 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP7T1–#VOBP7T4.
+- [ ] #VOBP7T5 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP7T1–#VOBP7T4.
   - Review:
     - Inspect the full stack. The security focus is runner isolation and workflow escalation.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1308,7 +1335,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
   - Opus review: OPUS(#VOBP8T4; `code-review`; evidence completeness).
   - Commit: `#VOBP8T4: Bring up veg-probook-01 and record containment`
 
-- [ ] #VOBP8T5 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP8T1–#VOBP8T4.
+- [ ] #VOBP8T5 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP8T1–#VOBP8T4.
   - Review:
     - Inspect the full stack. The security focus is the adoption protocol and cross-node authz.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1408,7 +1435,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T3; `code-review`; whether the data supports the §6 "Use" criteria).
   - Commit: `#VOBP9T3: Record soak summary`
 
-- [ ] #VOBP9T4 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Grok and Opus. Depends on #VOBP9T1–#VOBP9T3.
+- [ ] #VOBP9T4 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP9T1–#VOBP9T3.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1482,7 +1509,7 @@ PR order: `vob/p10/t1-vej-report` -> `vob/p10/t2-exit-evidence` -> `vob/p10/t3-n
   - Opus review: OPUS(#VOBP10T2; `code-review`; criterion-by-criterion verification).
   - Commit: `#VOBP10T2: Compile beta exit evidence pack`
 
-- [ ] #VOBP10T3 Record the next-step decision in `reviews/exit/next-step.md`: Kubernetes SandboxTemplates, external testers, or local Pea. Add the licence-readiness checklist (`cargo deny`, the UI licence audit, NOTICE). Plan the switch from private to Apache-2.0 publication, but do not perform it.
+- [ ] #VOBP10T3 Record the next-step decision in `reviews/exit/next-step.md`: Kubernetes SandboxTemplates, external testers, or local Pea. Add the licence-readiness checklist (`cargo deny`, the UI licence audit, NOTICE). Include scrubbing LAN addresses, hostnames and the personal domain from `research/` and the docs before the repo opens. Plan the switch from private to Apache-2.0 publication, but do not perform it.
   - Evidence:
     - `cargo deny check` and the UI licence audit pass.
     - The decision has the founder's sign-off.
@@ -1500,7 +1527,7 @@ PR order: `vob/p10/t1-vej-report` -> `vob/p10/t2-exit-evidence` -> `vob/p10/t3-n
   - Opus review: OPUS(#VOBP10T3; `code-review`; licence audit completeness).
   - Commit: `#VOBP10T3: Record next step and licence readiness`
 
-- [ ] #VOBP10T4 Final independent AI review gate. The owner is a separate set of `code-reviewer` council agents: Grok and Opus, plus Sol if Sol did not author Phase 10. Depends on #VOBP10T1–#VOBP10T3.
+- [ ] #VOBP10T4 Final independent AI review gate. The owner is a separate set of `code-reviewer` council agents: Sol and Grok, which do not author the commits (Opus co-authors them). Depends on #VOBP10T1–#VOBP10T3.
   - Review:
     - Inspect the Phase 10 stack and the complete exit evidence against beta-conclusion §6 and §7.
     - Confirm every PR across Phases 1–10 has a recorded `CLEAN REVIEW` from Opus, and every phase gate is approved.

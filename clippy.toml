@@ -1,1 +1,3 @@
-doc-valid-idents = ["VegetableOS", "WebAuthn", "OpenAI", "ChatGPT", "GitHub", "..",]
+doc-valid-idents = ["VegetableOS", "WebAuthn", "OpenAI", "ChatGPT", "GitHub", ".."]
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
