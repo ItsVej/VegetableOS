@@ -1,0 +1,33 @@
+{
+  "blockdevices": [
+    {
+      "name": "/dev/sda",
+      "type": "disk",
+      "size": 549755813888,
+      "serial": "INTERNAL",
+      "fstype": null,
+      "pttype": "gpt",
+      "mountpoints": [null],
+      "children": [
+        {
+          "name": "/dev/sda1",
+          "type": "part",
+          "size": 1073741824,
+          "serial": null,
+          "fstype": "vfat",
+          "pttype": "gpt",
+          "mountpoints": [null]
+        },
+        {
+          "name": "/dev/sda2",
+          "type": "part",
+          "size": 548682072064,
+          "serial": null,
+          "fstype": "btrfs",
+          "pttype": "gpt",
+          "mountpoints": [null]
+        }
+      ]
+    }
+  ]
+}

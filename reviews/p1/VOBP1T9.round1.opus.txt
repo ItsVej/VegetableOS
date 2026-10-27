@@ -1,0 +1,76 @@
+# Independent review: #VOBP1T9 (848c7d0 against 646b138)
+
+**Verdict: NOT CLEAN.** I found 2 high, 2 medium and 4 low findings, plus a few nits.
+
+I re-ran the tests on `db-xps-02` in this worktree, and both passed:
+- `cargo test -p veg-install`: 25 library tests and 1 binary test passed.
+- `mise run check`: exit 0.
+
+I could not inspect the built ISO. SSH to the ProBook and local `xorriso`/`docker` both needed approval, so H2 below comes from reading the code and has not been confirmed.
+
+The core selector holds up. The strict schema, the duplicate-serial counting, the rule that a serial never bypasses eligibility, the mounted-descendant check, the ISO9660/UDF check and the abort-then-poweroff path all work as described. The two-disk abort evidence is convincing. The findings are about what the rules allow, and about the paths the evidence did not test.
+
+## High
+
+**H1. Automatic mode wipes a disk that already holds data, with no confirmation** (`crates/veg-install/src/lib.rs:203-217`)
+- "Unused" only means "nothing mounted and not ISO9660/UDF". A disk full of partitions or an existing OS counts as eligible, and the candidate list even prints `unused=true` for it.
+- beta-conclusion lines 227/234/345 say the beta installs onto an **external SSD**, while the XPS keeps its internal NVMe with the owner's current OS (`lk-db-xps-01`).
+- Failure case: the ISO boots with the SSD unplugged or not detected. The internal NVMe is then the only eligible disk, so after a 3-second GRUB timeout it is wiped with no prompt. That is the "unintended disk" case this review is meant to exclude. It follows the documented rules, but the tests only cover blank disks.
+- Fix: in automatic mode, accept only a blank disk. That means no children, no `FSTYPE`, and no `PTTYPE` (add `PTTYPE` to the lsblk columns). Any disk with existing signatures should require an explicit `veg.disk=<serial>`. Rename `unused` to something accurate.
+
+**H2. The ISO is probably not bootable from a USB stick** (`image/build-live-iso.sh:920-922`) — plausible, not confirmed
+- The `xorriso` call uses `-isohybrid-gpt-basdat` without `-isohybrid-mbr`. The xorriso manual says that option "works only with -isohybrid-mbr", so the output probably has no GPT or MBR. UEFI firmware does not read El Torito from USB media.
+- All the QEMU evidence attached the ISO as an optical drive (`/dev/sr0`, `type=rom`). The beta hardware will boot it from USB.
+- To confirm: `sfdisk -d target/iso/vegetableos-live.iso`, or `xorriso -indev … -report_system_area plain`.
+- Fix: append the EFI image as a GPT ESP: `-append_partition 2 0xef images/efiboot.img -appended_part_as_gpt -e --interval:appended_partition_2:all:: -no-emul-boot`. Then add a QEMU control that attaches the ISO as `usb-storage` on `qemu-xhci`. That control should also check the selector against the stick as a whole `disk` device (whole-disk ISO9660 plus a mounted partition).
+
+## Medium
+
+**M1. A successful install reboots straight back into the installer** (`main.rs:394-395`)
+- The installer reboots on success. If the stick is still inserted and removable media come first in the boot order (likely, since the target is also a USB SSD), the ISO boots again. The fresh install is now an unmounted disk, so it is eligible and gets wiped again, in a loop.
+- The second-boot evidence removed the ISO, so it does not cover this case.
+- Fix: power off on success with "remove the installer medium", or skip disks that already carry a VegetableOS/OSTree deployment unless `veg.disk` is given.
+
+**M2. The serial path is the normal case but cannot really be used** (`main.rs:403-416`, `build-live-iso.sh:901-906`)
+- Under H1's hardware layout (internal NVMe plus external SSD), every real install is ambiguous, so `veg.disk=` is required.
+- But the diagnostic that lists the serials goes to `/dev/console`, and then the machine powers off at once. On a physical screen with no serial log, the operator has no time to read it.
+- The README does not explain how to supply `veg.disk` (press `e` in GRUB within the 3-second timeout).
+- Fix: keep the diagnostic on screen until a key is pressed or a long timeout passes, lengthen the GRUB timeout, and document the edit-the-boot-entry procedure.
+
+## Low
+
+**L1. Nothing in the build enforces the SELinux label** (`image/rootfs/etc/selinux/targeted/contexts/files/file_contexts.local`)
+- Using `install_exec_t` to enter `install_t` is the right design, and it keeps SELinux enforcing.
+- But the text file is not in the policy store. Any later `semodule` rebuild (for example a package with a policy module added in a later `RUN`) regenerates `file_contexts.local` and silently drops the line. The installer then fails with "Failed to enter install_t". That still fails closed, but the ISO would be dead.
+- The `matchpathcon` check in the evidence was run by hand. Add `matchpathcon /usr/bin/veg-install | grep -q install_exec_t` to `image/checks/`, or register the context with `semanage fcontext`.
+
+**L2. The ISO builder recursively chowns whatever `--out` points at, as root** (`xtask/src/iso.rs:982-997, 1055-1061`; `build-live-iso.sh:856`)
+- `--out` takes any path, and the privileged container runs `chown -R "$owner" /output` on it. `--out /`, `--out /etc` or a shared directory would be re-owned recursively.
+- Fix: restrict `--out` to somewhere under `target/`, and chown only the three files the build produces.
+
+**L3. The manual ISO step in CI has never run** (`.github/workflows/image.yml:43-54`)
+- The guard is correct: the job only runs on master or `v*` refs, and the ISO steps only on `workflow_dispatch`.
+- But the intermediates need roughly 15–20 GiB or more (Docker image, both tarballs, the extracted root, squashfs, OCI archive and ISO), against a hosted runner's free disk and a 45-minute timeout.
+- Either verify it once with a dispatch run, or add a free-disk precheck and step, or document that it is best-effort.
+
+**L4. The disk is chosen by `/dev/sdX` name, not identity** (`main.rs:384`)
+- USB SSD bridges can reset and be renumbered between the lsblk snapshot and bootc.
+- Fix: just before calling bootc, re-read the serial and size and pass `/dev/disk/by-id/…`, or the resolved path after checking it.
+
+## Nits and documentation
+- The PR description's flow and its line 37 show only `--source-imgref`. The actual invocation also passes `--target-transport oci-archive --target-imgref … --skip-fetch-check`. The README is accurate; the PR body should match it.
+- `serial == Some("")` at `lib.rs:260` can never be true, because `parse_cmdline` already rejects an empty serial.
+- `systemd-udev-settle.service` is deprecated, and the installer already runs `udevadm settle` itself.
+- The `sed` that narrows `members` in the Containerfile only works because `members` is on one line.
+- The fixtures still use Anaconda's `/run/install/repo`. Add a fixture captured from the real live layout (the candidate line at evidence line 92) and a USB-hybrid stick layout.
+
+## Your specific questions
+- **Does the archive origin break later `bootc upgrade` or `switch`? Should `--target-imgref` be set?** It already is set, to the archive with the `oci-archive` transport. That records `ostree-unverified-image:oci-archive:/run/initramfs/live/veg/image.ociarchive` as the origin.
+  - `bootc upgrade` will fail on the installed node because that path no longer exists. It fails closed, which suits the owner-approved update stance.
+  - `bootc switch` does not depend on the current origin, so it keeps working.
+  - Setting a registry ref now would be worse: an upgrade or the update timer could then pull images the owner never approved.
+  - Keep the current choice. Document that `upgrade` errors until adoption, and that adoption must `switch` to a signature-verified ref (`--enforce-container-sigpolicy`), not leave it `ostree-unverified-*`.
+- **Unit not enabled in the image:** correct. It is static, `units.sh` enforces that, it is only pulled in by the live command line, and `OnFailure` uses `replace-irreversibly`.
+- **Privileged build container:** only the output directory is mounted. The bind mounts are `rslave` and torn down inside the container. FAT is built with mtools, so there are no loop devices, and the base image is pinned by digest. The privileged mode is acceptable for a trusted bench, apart from L2.
+- **`.dockerignore`:** correct and tight. The fixtures are rightly excluded, since they are only used in tests.
+- **Bootc invocation:** sound, with the caveats in H1 and L4.

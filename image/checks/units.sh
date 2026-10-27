@@ -20,6 +20,10 @@ for unit in incus.service incus.socket incus-user.socket incus-startup.service; 
   case "$s" in disabled|masked|not-found|indirect) ;; *) echo "unit $unit must be disabled, is '${s:-<empty>}'"; fail=1 ;; esac
 done
 
+# The live kernel explicitly requests this service; an installed node never does.
+s=$(state veg-install.service)
+[ "$s" = static ] || { echo "veg-install.service must stay static, is '$s'"; fail=1; }
+
 # The full enabled set must equal the reviewed list (base defaults + sshd). Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
 systemctl list-unit-files --state=enabled --no-legend --no-pager | awk '{print $1}' | sort > /tmp/enabled-actual.txt

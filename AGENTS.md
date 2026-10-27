@@ -65,8 +65,8 @@ The tools are pinned: `rust-toolchain.toml` (rustup), `mise.toml` (node), and `p
 - `mise run fmt`: format everything
 - `mise run deny`: licence and advisory check (CI runs `cargo-deny`)
 
-Image and ISO builds use **Docker** on the ProBook dev bench. `bootc-image-builder` runs as a privileged
-Docker container. GitHub Actions builds images only on tags or manual dispatch.
+Image and ISO builds use **Docker** on the ProBook dev bench. The custom live ISO builder runs in a
+privileged, digest-pinned Fedora container. GitHub Actions builds images only on tags or manual dispatch.
 
 ## Workflow
 

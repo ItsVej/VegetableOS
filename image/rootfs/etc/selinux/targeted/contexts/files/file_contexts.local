@@ -1,0 +1,2 @@
+# The live installer needs the same SELinux installation domain as bootc.
+/usr/bin/veg-install -- system_u:object_r:install_exec_t:s0

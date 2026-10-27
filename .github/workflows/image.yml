@@ -40,6 +40,26 @@ jobs:
         run: docker build -f image/Containerfile -t "$IMAGE" .
       - name: Lint
         run: docker run --rm "$IMAGE" bootc container lint --fatal-warnings
+      # Best-effort on hosted runners: the ISO build needs roughly 20 GiB of scratch space
+      # (image tarballs, extracted root, squashfs, OCI archive and ISO). The ProBook bench is primary.
+      - name: Check free disk for ISO build (manual only)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          free=$(df --output=avail -BG . | tail -1 | tr -dc 0-9)
+          echo "free: ${free} GiB"
+          [ "$free" -ge 25 ] || { echo "need >= 25 GiB free for the ISO build"; exit 1; }
+      - name: Build generic ISO (manual only)
+        if: github.event_name == 'workflow_dispatch'
+        run: cargo xtask iso --image "$IMAGE"
+      - name: Upload generic ISO (manual only)
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: vegetableos-generic-iso
+          path: target/iso/vegetableos-live.iso
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
       - name: Publish
         env:
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}

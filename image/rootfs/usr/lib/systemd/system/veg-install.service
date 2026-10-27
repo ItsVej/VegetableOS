@@ -1,0 +1,17 @@
+[Unit]
+Description=Install VegetableOS from the generic live ISO
+ConditionKernelCommandLine=veg.install
+After=local-fs.target
+# Own the physical screen: getty on tty1 would clear it and hide the abort diagnostics.
+Conflicts=getty@tty1.service
+Before=getty@tty1.service
+OnFailure=poweroff.target
+OnFailureJobMode=replace-irreversibly
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/veg-install
+TimeoutStartSec=infinity
+StandardInput=null
+StandardOutput=journal+console
+StandardError=journal+console

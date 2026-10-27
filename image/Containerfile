@@ -1,3 +1,14 @@
+# Rust 1.98.0, matching rust-toolchain.toml. Only the binary enters the OS image.
+FROM rust:1.98.0-slim-trixie@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f27 AS installer
+WORKDIR /src
+COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+COPY crates/veg-install/Cargo.toml crates/veg-install/Cargo.toml
+COPY crates/veg-install/src/ crates/veg-install/src/
+# Narrow workspace membership in this builder only; retain the workspace lints,
+# dependency versions and lockfile without shipping other crates as build context.
+RUN sed -i 's@members = .*@members = ["crates/veg-install"]@' Cargo.toml \
+    && cargo build --locked --release -p veg-install
+
 # Go 1.27.3; the builder never enters the OS image.
 FROM golang:1.27.3@sha256:9048d5e7751706200eb1719c7dae0436950d362f29a1da91fa05e5c63867c60f AS smokescreen
 WORKDIR /src
@@ -14,7 +25,7 @@ FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d11697
 COPY image/repos/cloudflared.repo /etc/yum.repos.d/cloudflared.repo
 COPY image/keys/cloudflare-packaging-2025.asc /etc/pki/rpm-gpg/cloudflare-packaging-2025.asc
 RUN rpm --import /etc/pki/rpm-gpg/cloudflare-packaging-2025.asc \
-    && dnf install -y incus incus-client lvm2 nftables podman openssh-server jq cloudflared-2026.10.4-1 \
+    && dnf install -y incus incus-client lvm2 nftables podman openssh-server jq dracut-live cloudflared-2026.10.4-1 \
     && dnf clean all \
     && rm /etc/yum.repos.d/cloudflared.repo \
     && systemctl enable sshd.service \
@@ -27,6 +38,7 @@ RUN rpm --import /etc/pki/rpm-gpg/cloudflare-packaging-2025.asc \
     && find /run -mindepth 1 -maxdepth 1 ! -name systemd ! -name .containerenv -exec rm -rf {} + \
     && find /run/systemd -mindepth 1 -maxdepth 1 ! -name resolve -exec rm -rf {} +
 COPY --from=smokescreen /smokescreen /usr/bin/smokescreen
+COPY --from=installer /src/target/release/veg-install /usr/bin/veg-install
 COPY image/rootfs/ /
 COPY image/checks/ /tmp/checks/
-RUN sh /tmp/checks/units.sh && rm -rf /tmp/checks && bootc container lint --fatal-warnings
+RUN sh /tmp/checks/units.sh && sh /tmp/checks/selinux.sh && rm -rf /tmp/checks && bootc container lint --fatal-warnings

@@ -351,25 +351,40 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
   - Opus review: OPUS(#VOBP1T8; `code-review`, `security-review`; every T7 finding is resolved; units.sh, includepkgs and workflow guard are correct).
   - Commit: `#VOBP1T8: Harden image updates, publish guard and package trust`
 
-- [ ] #VOBP1T9 Build the **generic ISO** with `bootc-image-builder`, using `image/kickstart/generic.ks`. Disks are selected by serial number, and the kickstart **fails closed** on an ambiguous disk. It sets no secrets and no password. Add `cargo xtask iso`, which runs `bootc-image-builder` through privileged Docker on the ProBook bench, so the ISO is built locally. CI builds the ISO only on manual dispatch.
+- [ ] #VOBP1T9 Build the **generic live ISO**. **Founder decision (2026-10-27): tiny Rust installer; no Anaconda, no Python in the installer path.**
+  - **Install flow:** boot VegetableOS itself as a live system, then run `veg-install`. It selects exactly one **blank** disk (no partition table, no filesystem signature, no partitions) and installs the embedded OCI **directory** layout with `bootc install to-disk --wipe --source-imgref oci:...`.
+  - **Choosing a disk that holds data:** only possible by naming it with `veg.disk=<serial>`.
+  - **Failure handling:** every error keeps its diagnostic on screen and on the serial console, then powers off. There is no fallback disk.
+  - **After success:** the installer powers off and asks for the medium to be removed.
+  - **Build:** `cargo xtask iso` builds through privileged, digest-pinned Fedora 44 Docker on the ProBook bench: exported rootfs, squashfs, image-kernel dracut with dmsquash-live, image GRUB EFI, mtools FAT image, xorriso hybrid ISO with a GPT-appended ESP for USB boot. No host package/config changes and no build-time loop devices. CI builds the ISO only on manual dispatch.
   - Evidence:
-    - `cargo xtask iso` produces an ISO.
-    - The kickstart rejects a two-candidate disk set, tested in the dev VM with two virtual disks.
+    - `mise run check`, including the original 18 selector cases plus fixtures for disks holding data, the USB stick layout, an empty GPT and a whole-disk signature.
+    - `cargo xtask iso` produces the ISO; record size and SHA-256 plus the `sfdisk` GPT layout.
+    - QEMU suite, 6 GiB VMs:
+      - S1: two blank disks abort, with zero bytes written;
+      - S2: data disk + blank disk installs to the blank disk, and the data disk is byte-identical;
+      - S3: a data-only disk aborts with the `veg.disk` hint;
+      - S4: `veg.disk` installs to the named data disk;
+      - S5: the ISO as a USB stick on xHCI through firmware + GRUB installs and powers off;
+      - S6: the installed disk boots to login.
   - PR: parent `vob/p1/t8-image-hardening`.
-    - **What:** the one install medium.
-    - **Changed:** `image/kickstart/generic.ks`, `xtask/src/iso.rs`, `.github/workflows/image.yml`.
-    - **Not changed:** no adoption logic (phase 8).
-    - **Risks:** a wrong disk wipe. The serial match must be exact, and it is tested.
+    - **What:** the one secret-free live install medium.
+    - **Changed:** `crates/veg-install`, image builder/service, Docker context allow-list, `xtask/src/iso.rs`, image workflow and documentation.
+    - **Not changed:** adoption logic (phase 8), enabled-unit set, host packages/configuration, Secure Boot.
+    - **Risks:** a wrong disk wipe. Automatic mode only takes a blank disk; a serial never bypasses safety checks; the device is re-probed and passed by-id; every error powers off without fallback.
     - **Mermaid:**
       ```mermaid
       flowchart TD
-        I[generic ISO boot] --> K{disk serial unique?}
-        K -->|no| F[abort install]
-        K -->|yes| W[install to external SSD]
-        W --> FB[first boot: no secrets, no password]
+        I[generic live ISO, CD or USB] --> R[veg-install]
+        R --> S{exactly one blank disk, or veg.disk serial match?}
+        S -->|no or error| P[diagnostic on screen + serial, then poweroff]
+        S -->|yes| V[re-probe, re-select, by-id path]
+        V --> B[bootc install from OCI layout on the ISO]
+        B -->|error| P
+        B -->|success| F[poweroff: remove the medium]
       ```
-  - Opus review: OPUS(#VOBP1T9; `code-review`, `security-review`; disk-selection safety, absence of secrets).
-  - Commit: `#VOBP1T9: Build generic ISO with fail-closed disk selection`
+  - Opus review: OPUS(#VOBP1T9; `code-review`, `security-review`, `tdd`; disk-wipe safety, hybrid USB boot, test coverage).
+  - Commit: `#VOBP1T9: Build generic live installer ISO without Anaconda`
 
 - [ ] #VOBP1T10 Add `cargo xtask devvm`, which boots the ISO in QEMU/KVM **inside a Docker container** with `/dev/kvm` passed through, on the ProBook bench at `192.168.1.222`. It uses UEFI with OVMF, nested KVM, a bridged NIC and about 11 GiB of RAM, and stores VM disks under `~/Projects/_agent-work/vegetableos/`. Add `docs/dev-bench.md` and the skeleton for `cargo xtask itest`.
   - Evidence:
