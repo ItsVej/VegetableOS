@@ -1,0 +1,19 @@
+[package]
+name = "veg-broker"
+description = "Model broker: credential injection, spend reservations and egress coordination"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "veg-broker"
+path = "src/main.rs"
+
+[dependencies]
+veg-common.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,18 @@
+{
+  "name": "vegetableos",
+  "private": true,
+  "license": "Apache-2.0",
+  "packageManager": "pnpm@12.15.0",
+  "engines": {
+    "node": ">=24.19.0"
+  },
+  "volta": {
+    "node": "24.19.0"
+  },
+  "scripts": {
+    "check": "mise run check"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.6.3"
+  }
+}

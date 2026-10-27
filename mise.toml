@@ -1,0 +1,47 @@
+# Tool pins and task entrypoints. Rust is pinned by rust-toolchain.toml (rustup);
+# pnpm is pinned by package.json#packageManager.
+[tools]
+node = "24.19.0"
+
+[tasks.install]
+description = "Install JS dependencies"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.fmt]
+description = "Format Rust and TS/JSON"
+run = ["cargo fmt --all", "pnpm exec biome format --write ."]
+
+[tasks."fmt:check"]
+description = "Check formatting"
+run = ["cargo fmt --all --check", "pnpm exec biome format ."]
+
+[tasks.lint]
+description = "Lint Rust and TS"
+run = [
+  "cargo clippy --workspace --all-targets --locked -- -D warnings",
+  "pnpm exec biome lint .",
+]
+
+[tasks.typecheck]
+description = "Typecheck TS"
+run = "pnpm -r typecheck"
+
+[tasks.test]
+description = "Run all tests"
+run = ["cargo test --workspace --locked", "pnpm -r test"]
+
+[tasks.build]
+description = "Build everything"
+run = ["cargo build --workspace --locked", "pnpm -r build"]
+
+[tasks.deny]
+description = "Check Rust dependency licences and advisories (needs cargo-deny)"
+run = "cargo deny check"
+
+[tasks.check]
+description = "Full local gate (same as CI)"
+depends = ["fmt:check", "lint", "typecheck", "test", "build"]
+
+[tasks.pre-commit]
+description = "Fast pre-commit gate"
+depends = ["fmt:check", "lint"]

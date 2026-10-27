@@ -1,0 +1,19 @@
+[package]
+name = "veg-node"
+description = "Node agent: Incus, storage, network policy, snapshots, adoption and metrics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "veg-node"
+path = "src/main.rs"
+
+[dependencies]
+veg-common.workspace = true
+
+[lints]
+workspace = true
