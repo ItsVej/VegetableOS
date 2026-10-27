@@ -2,8 +2,17 @@
 # Assert the image and its initramfs both select the composefs boot path.
 set -eu
 fail() { echo "boot check: $*" >&2; exit 1; }
-rpm -q bootc || fail 'bootc is not installed or RPM query failed'
-rpm -q systemd-boot-unsigned || fail 'systemd-boot-unsigned is not installed or RPM query failed'
+# Protect the runtime contract when changing DNF transactions or the base.
+rpm -q bootc composefs systemd-boot-unsigned incus incus-client lvm2 \
+    device-mapper cryptsetup nftables podman openssh-server NetworkManager \
+    chrony avahi jq pciutils dracut-live selinux-policy-targeted audit linux-firmware \
+    microcode_ctl systemd cloudflared clevis clevis-dracut tpm2-tools \
+    incus-agent qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
+    qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
+    qemu-device-display-virtio-vga qemu-device-usb-redirect || fail 'required host package missing'
+for bin in /usr/bin/smokescreen /usr/bin/veg-install /usr/lib/systemd/systemd-oomd; do
+    [ -x "$bin" ] || fail "missing host executable: $bin"
+done
 if rpm -q bootupd; then fail 'bootupd is installed'; else [ "$?" -eq 1 ] || fail 'bootupd RPM query failed'; fi
 if rpm -q shim-x64; then fail 'shim-x64 is installed'; else [ "$?" -eq 1 ] || fail 'shim-x64 RPM query failed'; fi
 if rpm -q grub2-common; then fail 'grub2-common is installed'; else [ "$?" -eq 1 ] || fail 'grub2-common RPM query failed'; fi
@@ -26,3 +35,11 @@ if grep -Eq '(^|[[:space:]])usr/lib/ostree/prepare-root[.]conf([[:space:]]|$)' /
     fail 'ostree backend selector still present in initramfs'
 fi
 rm /tmp/boot-initramfs-list
+lsinitrd -m "$1/initramfs.img" > /tmp/boot-initramfs-modules || fail 'cannot list dracut modules'
+for module in bootc systemd lvm crypt tpm2-tss clevis network-manager; do
+    grep -qx "$module" /tmp/boot-initramfs-modules || fail "missing dracut module: $module"
+done
+for module in plymouth nfs iscsi fcoe fcoe-uefi nvmf mdraid nvdimm resume walinuxagent; do
+    if grep -qx "$module" /tmp/boot-initramfs-modules; then fail "unexpected dracut module: $module"; fi
+done
+rm /tmp/boot-initramfs-modules

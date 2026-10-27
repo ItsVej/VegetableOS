@@ -461,7 +461,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - The QEMU suite still passes.
   - PR: parent `vob/p1/t11-systemd-boot`.
     - **What:** a headless appliance that boots fast.
-    - **Changed:** `image/Containerfile`, `image/checks/enabled-units.txt`, `image/build-live-iso.sh`, `image/README.md`.
+    - **Changed:** `image/Containerfile`, `image/rechunk.sh`, `image/verify-rechunk.sh`, `image/checks/*`, `image/rootfs/usr/lib/dracut/dracut.conf.d/60-vegetableos.conf`, `image/rootfs/usr/lib/systemd/system-preset/40-vegetableos.preset`, `image/build-live-iso.sh`, `xtask/src/image.rs`, `.github/workflows/image.yml` (rechunk before publish), `image/README.md`, `plans/beta-phased-plan.md` (this Changed list and the #VOBP1T14 capability handoff), `reviews/p1/VOBP1T12*`.
     - **Not changed:** the agent toolkit, which lives in workspace VMs (phase 2).
     - **Risks:** removing a package something depends on. Any removal that fails the suite is restored.
     - **Mermaid:**
@@ -507,6 +507,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - `cargo xtask devvm up` boots the dev VM.
     - `IT smoke` reports the VM reachable and `/dev/kvm` present inside it.
     - `IT installer` passes S1–S7 from a clean checkout, including #VOBP1T11's checks: the CD-ROM firmware boot with the El Torito boundary validator (`validate-iso.py`), distinct A/B `bootDigest`s, BLS entry counts, `systemd-boot-update.service` results, and nothing staged after rollback.
+    - Installed nodes keep RPM file capabilities: `rpm -Va` on the installed system shows no `P` mismatch (#VOBP1T12 found `newuidmap`, `newgidmap`, `arping` and `clockdiff` without them, already in #VOBP1T11's image).
     - `cargo test -p veg-install` passes, including the new `candidates()` fixture test and the control-character escaping test.
   - PR: parent `vob/p1/t13-ssh-overview`.
     - **What:** a reproducible integration bench, the committed installer suite, and the deferred #VOBP1T9 nits.

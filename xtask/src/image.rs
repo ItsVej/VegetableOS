@@ -18,10 +18,17 @@ fn parse_tag(args: &[String]) -> Result<&str, String> {
     }
 }
 
-fn commands(tag: &str) -> [Command; 2] {
+fn commands(tag: &str) -> [Command; 4] {
+    let source = format!("{tag}-unrechunked");
     let mut build = Command::new("docker");
     build.current_dir(workspace_root());
-    build.args(["build", "-f", "image/Containerfile", "-t", tag, "."]);
+    build.args(["build", "-f", "image/Containerfile", "-t", &source, "."]);
+    let mut rechunk = Command::new("bash");
+    rechunk.current_dir(workspace_root());
+    rechunk.args(["image/rechunk.sh", &source, tag]);
+    let mut verify = Command::new("bash");
+    verify.current_dir(workspace_root());
+    verify.args(["image/verify-rechunk.sh", &source, tag]);
     let mut lint = Command::new("docker");
     lint.args([
         "run",
@@ -32,7 +39,7 @@ fn commands(tag: &str) -> [Command; 2] {
         "lint",
         "--fatal-warnings",
     ]);
-    [build, lint]
+    [build, rechunk, verify, lint]
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -54,13 +61,36 @@ mod tests {
 
     #[test]
     fn docker_arguments() {
-        let [build, lint] = commands("veg:test");
+        let [build, rechunk, verify, lint] = commands("veg:test");
         assert_eq!(build.get_program(), "docker");
         assert_eq!(
             build.get_args().collect::<Vec<_>>(),
-            ["build", "-f", "image/Containerfile", "-t", "veg:test", "."]
+            [
+                "build",
+                "-f",
+                "image/Containerfile",
+                "-t",
+                "veg:test-unrechunked",
+                "."
+            ]
         );
         assert_eq!(lint.get_program(), "docker");
+        assert_eq!(rechunk.get_program(), "bash");
+        assert_eq!(
+            rechunk.get_args().collect::<Vec<_>>(),
+            ["image/rechunk.sh", "veg:test-unrechunked", "veg:test"]
+        );
+        assert_eq!(rechunk.get_current_dir(), Some(workspace_root().as_path()));
+        assert_eq!(verify.get_program(), "bash");
+        assert_eq!(
+            verify.get_args().collect::<Vec<_>>(),
+            [
+                "image/verify-rechunk.sh",
+                "veg:test-unrechunked",
+                "veg:test"
+            ]
+        );
+        assert_eq!(verify.get_current_dir(), Some(workspace_root().as_path()));
         assert_eq!(
             lint.get_args().collect::<Vec<_>>(),
             [

@@ -1,0 +1,51 @@
+**CLEAN REVIEW.** This round has no high or medium findings. H1 and L1–L5 are fixed, and L6 is still open by design. Three low or informational notes follow; none of them blocks the PR.
+
+**Where this ran:** I read `git diff 6e62f25..HEAD` (local `5dfc88f`) in this worktree, plus the round-1 review and the evidence file. I didn't run Docker or `mise run check` myself; the parent reports that check passes. I applied the code-review and security-review lenses inline rather than invoking those skills, because code-review spawns its own sub-agents.
+
+## Round-1 findings
+
+| ID | Status | Evidence |
+| --- | --- | --- |
+| **H1** (rechunk via export) | Fixed | `image/rechunk.sh:19-23` feeds chunkah through a `--mount type=image` and no longer uses export or tar. `image/verify-rechunk.sh:5-43` compares the image mounts before and after rechunking: the `resolv.conf` symlink and its target, `cmp` on `/etc/hosts`, and no `/etc/hostname`, `/dev/console`, `/.dockerenv` or `/run/.containerenv`. It also compares the full `/etc` and `/usr` listings and checks that `/sysroot` is empty. The evidence shows the old image fails this check (line 49) and the new one passes (lines 65-72). That matches your bench result (384-byte hosts file, stub symlink). File capabilities were already missing in the input image, so this diff doesn't make them worse. |
+| `boot`/`units`/`selinux` checks after rechunk | Fixed | `verify-rechunk.sh:43-49` runs them on the rechunked image. `boot.sh` gets `$1` from its own `set --` at line 26, so calling it with no argument is safe. |
+| xtask wiring and tests | Fixed | `xtask/src/image.rs:21-42` runs build, rechunk, verify, then lint. The test asserts the arguments and the working directory. `xtask iso` reuses this path (`iso.rs:116`). |
+| CI | Fixed | `.github/workflows/image.yml:39-46` runs rechunk and verify before lint and publish. No new permissions or secrets. |
+| L1 network-online | Fixed | The README now warns that later services must retry and must not rely on `After=network-online.target`. The preset disables these units too. |
+| L2 weak deps and pciutils | Fixed | All six drops are named in the README table. `pciutils` is installed explicitly and asserted in `boot.sh:8`. |
+| L3 initramfs modules | Fixed | `boot.sh:38-44` now requires `clevis` and `network-manager` and rejects the omitted modules. |
+| L4 single base digest | Fixed | `rechunk.sh:7-11` parses the base digest from the one `FROM … AS host` line. The evidence shows negative tests for a missing and an ambiguous `FROM` (lines 61-62). |
+| L5 durable evidence | Fixed | The README has no `/tmp` references. The 109,007,715 initramfs figure is now in the evidence (line 17). Detailed captures point to the review record. |
+| Target wording | Fixed | "110.3 MiB under 2 GiB … founder decision" is correct: 115,617,792 B is 110.26 MiB. The −22.3% and −29.8% figures check out. |
+
+## Low
+
+**L-A. The rechunk comparison doesn't check ownership or the top-level root** (`image/verify-rechunk.sh:26-36`).
+- It records path, type, mode, symlink target and size for `etc` and `usr` only.
+- Not compared:
+  - file owner and group (`%U`/`%G`);
+  - file contents;
+  - xattrs;
+  - top-level entries such as `/bin`, `/lib` and `/sbin` (the `usr` symlinks), `/opt`, `/var` and `/boot`.
+- If chunkah dropped or changed one of those, the check would pass.
+- Today chunkah runs as container root, so ownership survives, and the evidence's `rpm -Va` output covers ownership indirectly. The README describes the check accurately.
+- Suggested fix: add `%U:%G`, and either walk `.` excluding `sysroot` or add a short list of required top-level symlinks.
+
+**L-B. A manual dispatch rechunks and verifies twice** (`.github/workflows/image.yml:39-57`).
+- `cargo xtask iso --image "$IMAGE"` calls `image::run` again. The Docker cache covers the build but not chunkah or the verify run.
+- The published `$IMAGE` is therefore the second chunkah output. It is still verified, so this is not a correctness problem.
+- It does cost the free-tier minute budget, inside a 45-minute timeout that already has to fit about 328 s of xz squashfs (bench timing, evidence line 213).
+- Suggested fix: either give `xtask iso` a flag to skip rebuilding the image, or drop the separate build, rechunk and verify steps on dispatch.
+
+## Informational
+
+- **I-1. The evidence was recorded at a different commit.** It names `ee918ab` (line 4), which isn't in this repo, while the commit under review is `5dfc88f`. Please confirm the trees match, for example `git rev-parse ee918ab^{tree} 5dfc88f^{tree}` on the bench, before the evidence is quoted in the review record.
+- **I-2. L6 is still unexercised in CI.** `--mount type=image` needs a Docker Engine with that mount support (28.x or later; the README now states the requirement). Parsing `Loaded image ID:` from the hosted runner's image store has only been checked on the bench. Check both on the first dispatch.
+
+## Security
+
+No regressions:
+- The rechunk container is unprivileged, mounts no Docker socket and mounts the image read-only.
+- `CHUNKAH_CONFIG_STR` comes from the local image's own config.
+- No credentials enter the image.
+- The workflow's `contents: read` and `packages: write` permissions and `persist-credentials: false` are unchanged.
+- The ISO path still uses `docker export` for the throwaway live root only, which is T9's existing behaviour. Installs come from the verified OCI payload.

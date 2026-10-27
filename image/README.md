@@ -7,21 +7,24 @@ against Cloudflare's signed RPM (see [Pinned trust](#pinned-trust)). Smokescreen
 `68e7b8218e226bc47d09ce705fdb8fed82145ceb` in a separate pinned Go builder.
 A Rust installer is included but remains inactive on installed nodes. No out-of-tree kernel modules are added.
 
-This image enables `sshd` and `systemd-boot-update.service` and adds nothing else beyond the reviewed Fedora base defaults listed in
+The reviewed enabled units, including SSH, audit and systemd-boot updates, are listed in
 `image/checks/enabled-units.txt` (enforced at build time). Incus and cloudflared are left unconfigured and inactive
 for later tasks. No login users, passwords, SSH keys or credentials are added.
 
-From the repository root on the ProBook dev bench, using Docker without sudo:
+From the repository root on the ProBook dev bench, using Docker without sudo
+and with `type=image` mount support:
 
 ```sh
 cargo xtask image
 cargo xtask image --tag veg:dev
 ```
 
-The command builds and then lints the image, equivalent to:
+The command builds, rechunks, verifies and lints the image, equivalent to:
 
 ```sh
-docker build -f image/Containerfile -t veg:dev .
+docker build -f image/Containerfile -t veg:dev-unrechunked .
+bash image/rechunk.sh veg:dev-unrechunked veg:dev
+bash image/verify-rechunk.sh veg:dev-unrechunked veg:dev
 docker run --rm veg:dev bootc container lint --fatal-warnings
 ```
 
@@ -37,6 +40,8 @@ The image workflow builds, lints and publishes to `ghcr.io/itsvej/vegetableos:<t
 pushes, or on a manual dispatch **from `master` or a `v*` tag**. The job refuses every other ref. Dispatches
 from `master` publish `sha-<full commit SHA>`. It is never triggered by branch pushes or pull requests.
 Local builds do not publish anything.
+The tag/manual publishing workflow runs the same rechunk helper before its final
+verification, lint and publish, so tag builds ship the verified optimized layers too.
 
 ## Pinned trust
 
@@ -122,18 +127,162 @@ on veg-xps-01's firmware.
 
 `image/checks/units.sh` runs during the build. It fails the build if any of these hold:
 
-- the bootc auto-update timer or service is not explicitly masked (row 3: updates are passkey change sets only);
+- the bootc auto-update units, NetworkManager wait-online or homed services are not explicitly masked (row 3: updates are passkey change sets only);
 - an Incus unit is in any state other than `disabled`, `masked`, `not-found` or `indirect` (not enabled
   itself; `incus.service` is only reachable through its disabled socket);
 - the full set of enabled unit files differs from `image/checks/enabled-units.txt`, the reviewed Fedora base
-  defaults plus `sshd` and `systemd-boot-update.service`. A package preset that enables something new fails until that list is updated in a
+  defaults after the headless audit, plus SSH, audit and systemd-boot updates. A package preset that enables something new fails until that list is updated in a
   reviewed diff.
+
+NetworkManager-wait-online is masked, so `network-online.target` is reached immediately
+without waiting for connectivity. Later cloudflared, hub, node API and GARM services
+must retry network operations and must not rely on `After=network-online.target`
+for readiness.
 
 cloudflared ships no unit file. It is configured in a later task. `image/rootfs/usr/lib/systemd/system-preset/40-vegetableos.preset`
 also keeps the Incus units disabled when the first-boot `preset-all` runs.
 
 No Cloudflare repository is configured in the image: cloudflared is a single local RPM pinned by SHA-256,
 so no Fedora package can resolve from a third-party Cloudflare repo.
+
+## Slim headless host (#VOBP1T12)
+
+Our DNF transactions use `install_weak_deps=False` and `tsflags=nodocs`. Removal
+also disables automatic dependency cleanup: every explicit removal is reviewed,
+and unrelated base packages stay installed. Native x86 VM support (`qemu-kvm-core`,
+`qemu-img`, `edk2-ovmf`, `swtpm`, `incus-agent`, `xorriso`, and QEMU's SPICE/virtual
+display/USB-redirection device packages) is explicit rather than relying on weak dependencies.
+Some of these bring graphical libraries even on a headless host: they support
+virtual devices, not a host desktop. Keep them until Incus VM provisioning has
+its own integration coverage. Upstream's [packaging guidance](https://linuxcontainers.org/incus/docs/main/packaging/)
+requires the agent in the daemon's PATH; its [installation guidance](https://linuxcontainers.org/incus/docs/main/installing/)
+also lists the VM device dependencies.
+The `pciutils` package is explicit for `lspci` in the operator overview and hardware
+validation; it also brings back its required `pciutils-libs`. The `audit` package
+is explicit too: T11 carried audit libraries and journald's audit
+socket, but not auditd. Incus remains disabled until configured by later tasks.
+
+| Candidate | T11 installed bytes | Decision and reason |
+| --- | ---: | --- |
+| `sssd*` | 8,089,290 | Remove directory/realm authentication; the image uses authselect's local profile |
+| `udisks2` | 3,163,658 | Remove interactive desktop disk management; installation uses lsblk and bootc |
+| `mdadm`, `libblockdev-mdraid` | 1,109,881 | Remove software RAID management and raid-check; nodes use local disks and LVM |
+| `nfs-utils` | 619,234 | Remove NFS client services; workspace and host storage are local |
+| `rpm-ostree` | 14,612,053 | Remove its CLI and countme timer; bootc does not depend on this package (retain `ostree`) |
+| `toolbox`, `qemu-user-static*` | 191,639,347 | Remove interactive development containers and cross-architecture emulation; agent tools belong in workspace templates |
+| `WALinuxAgent-udev`, `NetworkManager-cloud-setup`, `cloud-utils-growpart`, `python3-boto3`, `python3-botocore` | 127,469,796 | Remove cloud-guest provisioning and AWS SDKs from these owner-operated physical hosts |
+| `edk2-shell-x64` | 1,216,512 | Omit the weak UEFI shell dependency; retain OVMF for native VMs |
+| `python3-s3transfer` | 702,252 | Omit the weak AWS SDK transfer helper; no cloud provisioning |
+| `qatlib-service` | 73,415 | Omit the weak accelerator service; no host QAT workload |
+| `unbound-anchor` | 57,799 | Omit the weak DNSSEC anchor updater; NetworkManager manages DNS |
+| `pciutils-libs` | 101,665 | Previously dropped as a weak dependency; now retained with explicit `pciutils` |
+| Homed | part of systemd-udev | Its units/binary belong to required `systemd-udev`; disable and mask both homed services instead of removing the package |
+| Plymouth | 0 | Already absent; omit the dracut module defensively |
+| NetworkManager wait-online | part of NetworkManager | Mask; these nodes must reach local login without a network |
+
+Installed bytes above are RPM metadata, not additive shipped-size savings. Weak
+dependencies omitted from new installs account for additional reductions; the full
+package-by-package comparison is in the task evidence.
+
+The enabled-unit list shrinks; first-boot presets also disable the masked services.
+Avahi and its socket, chrony, NetworkManager, systemd-oomd, SELinux, encryption,
+Clevis/TPM2, firmware and early microcode remain. The build checks protect the KEEP
+packages and executable files. Hardware validation belongs to #VOBP1T15; no firmware
+or kernel drivers are trimmed here. Documentation, info pages and locales are
+retained rather than deleting RPM-owned files; existing man pages stay available.
+`tsflags=nodocs` only governs our package transactions.
+
+The generic initramfs keeps `51bootc`, systemd, LVM, crypt, TPM2, Clevis and
+NetworkManager networking (needed by Clevis/Tang). It omits splash, NFS/iSCSI/FCoE/
+NVMe-oF network roots, mdraid, NVDIMM roots, hibernation and Azure guest provisioning.
+`image/rootfs/usr/lib/dracut/dracut.conf.d/60-vegetableos.conf` records this policy;
+both installed and live initramfs builds consume it. This is not a hostonly image.
+
+### Rechunking and update deltas
+
+`cargo xtask image` builds the derivation under an `-unrechunked` tag, then
+`image/rechunk.sh` mounts that image directly, read-only, inside an ephemeral
+Docker container. It never exports a container root: that would include Docker's
+init layer and replace host configuration with empty runtime placeholders.
+The tool image is parsed from the digest-pinned host `FROM` in the Containerfile;
+a missing or ambiguous pin fails the command. Fedora's `chunkah` writes up to 64
+RPM/content-based OCI layers, which Docker loads under the requested local tag.
+The original initramfs and deleted files no longer ship in inherited layers.
+Composefs does not consume the base's embedded `/sysroot/ostree` cache, so it is
+removed too; rechunking prunes only `/sysroot/`.
+
+This follows Fedora's documented
+[`bootc-base-imagectl rechunk --chunkah`](https://forge.fedoraproject.org/iot/base-images/src/commit/8d8661523677009243b5cca90611f9e3c517c371/bootc-base-imagectl.md)
+path, calling `chunkah` directly and applying the requested tag through Docker after load. The source
+image's entire `.Config` is passed through (labels, environment, command and any
+future configuration); only `ostree.commit` and `ostree.final-diffid` are dropped,
+as Fedora requires for a plain OCI bootc image without the embedded OSTree store.
+No host Podman store, Docker socket mount, host package installation or privileged
+rechunk container is needed.
+
+Unlike a single flattened layer, unchanged content can retain layer identities on
+future updates. Repacking when component boundaries change can still invalidate
+layers; this task does not promise a measured delta size for future releases.
+Direct `docker build` produces the intermediate layered image; use the xtask or
+run the rechunk and verification scripts before shipping it.
+`image/verify-rechunk.sh` compares direct image mounts of both versions: the full
+`/etc` and `/usr` file lists, types, modes, symlink targets and sizes must match.
+Directory sizes are recorded as zero, as in tar: their filesystem storage size
+changes with layer reconstruction; every directory and child is still compared.
+It also requires identical hosts contents and resolver symlinks, absent Docker
+hostname/console/container markers, and an empty pruned `/sysroot`. Both local
+and CI builds run this comparison and repeat `boot.sh`, `units.sh` and
+`selinux.sh` on the rechunked image. Fatal-warning bootc lint also runs before
+and after rechunking; the installed composefs switch/rollback drill covers the
+actual rechunked payload.
+
+### Re-audit
+
+```sh
+docker run --rm veg:dev sh -c "rpm -qa --qf '%{SIZE} %{NAME}\\n' | sort -n"
+docker run --rm veg:dev systemctl list-unit-files --state=enabled --no-legend --no-pager
+docker run --rm veg:dev sh -c 'lsinitrd -m /usr/lib/modules/*/initramfs.img'
+docker run --rm veg:dev dnf check
+docker run --rm veg:dev rpmdb --verifydb
+docker image inspect veg:dev
+```
+
+Recheck configuration preservation when bumping the base, and compare the reviewed
+enabled-unit list rather than accepting package presets automatically. Keep
+detailed compression and boot captures with the task review evidence.
+
+The live squashfs omits only the generated, non-RPM-owned installed-system
+initramfs after building its separate live initramfs on the ESP. An ownership
+check refuses that omission if future packaging starts owning the file. The full
+host image and its OCI payload retain the installed initramfs; bootc's explicit
+source-image path imports the installation from that payload (see
+[`prepare_install` and the composefs install path](https://github.com/bootc-dev/bootc/blob/v1.17.1/crates/lib/src/install.rs)).
+The live root retains installation configuration and SELinux policy. A fresh
+install, installed boot and switch/rollback must all pass with this arrangement.
+
+The fixed, read-only ESP uses 5% plus 8 MiB of sizing margin (minimum 64 MiB),
+instead of 25% plus 32 MiB. The ESP is read-only and sized for its fixed payload.
+`mcopy` fails if files do not fit; the El Torito boundary check and real
+CD-ROM/USB firmware boots verify the smaller ESP. The build logs report squashfs
+and OCI compression times, component sizes and ESP payload/allocation bytes.
+
+### Measured size
+
+| Measurement | T11 before | T12 after |
+| --- | ---: | ---: |
+| Docker-reported image bytes | 4,242,134,330 | 3,297,168,075 |
+| OCI layers | 71 | 64 |
+| ISO bytes | 2,892,953,600 | 2,031,865,856 |
+| ISO GiB | 2.694 | 1.892 |
+| Installed generic initramfs bytes | 109,007,715 | 105,943,937 |
+| Enabled unit files | 52 | 44 |
+
+The measured ISO is 110.3 MiB under 2 GiB. Whether that meets the
+plan's “well under” target is a founder decision. Detailed size, compression,
+installed boot timing and installer-suite captures belong in the task's
+[review record](../reviews/p1/VOBP1T12.md). Repeat the image/ISO builds and the
+full installer suite when changing packaging, compression or the boot path;
+use the same QEMU profile and fresh installations for timing comparisons.
 
 ## Generic live installer ISO (Docker only)
 
@@ -169,16 +318,16 @@ workspace lints and locked dependencies.
    with `dracut --no-hostonly --add 'dmsquash-live qemu'` in that root.
    The kernel and modules come from the image, never the host. The live initramfs
    omits the installed-system `ostree` and `bootc` root setup modules.
-3. `mksquashfs` compresses the root directly into `LiveOS/squashfs.img`.
+3. `mksquashfs` compresses the root directly into `LiveOS/squashfs.img` (xz, 1 MiB blocks, x86 BCJ filter).
    Dracut recognizes the squashfs's `/usr` and supplies a writable tmpfs
    OverlayFS. Skopeo converts the saved image into an OCI image **directory** layout at `veg/image`
-   (tag `veg`), so the installer reads blobs in place from the ISO. An `oci-archive` would first be
-   untarred into the live system's RAM-backed `/var/tmp`, which exhausted a 6 GiB machine during testing.
+   (tag `veg`, zstd level 19 OCI blobs), so the installer reads blobs in place from the ISO. An `oci-archive` would first be
+   untarred into the live system's RAM-backed temporary storage, which exhausted a 6 GiB machine during testing.
 4. The image's systemd-boot EFI binary becomes `EFI/BOOT/BOOTX64.EFI` in a FAT
    `efiboot.img`, together with `loader/loader.conf` (10-second timeout),
    `loader/entries/veg-install.conf`, the kernel and live initramfs. systemd-boot
    reads only the ESP, so those boot files live there rather than on ISO9660.
-   The FAT image is sized from their actual bytes plus 25% and 32 MiB of margin,
+   The FAT image is sized from their actual bytes plus 5% and 8 MiB of margin (at least 64 MiB),
    and built with `mformat`/`mcopy`, without build-time loop devices. Xorriso creates a UEFI hybrid ISO (El Torito plus a GPT-appended EFI system partition, so it boots from USB) labelled `VEGOS-LIVE`.
 
 The systemd-boot entry passes:
@@ -249,7 +398,9 @@ bootc install to-disk --wipe --bootloader systemd --filesystem ext4 \
 
 We choose `--source-imgref` because bootc explicitly supports installation
 outside Podman when the caller already runs in the source image's root. The
-booted live root is that image. This avoids loading a second copy into Podman's
+booted live root derives from that image; its unused, generated installed-system
+initramfs is omitted after the live initramfs is copied to the ESP. The complete
+installed-system initramfs remains in the OCI payload. This avoids loading a second copy into Podman's
 storage and needing a privileged nested container. The installed reference uses
 the local OCI directory transport rather than inventing a registry endpoint. After removal
 of the ISO that reference is unavailable; adoption configures the approved update

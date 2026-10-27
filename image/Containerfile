@@ -28,15 +28,31 @@ ADD --checksum=sha256:75404fd81031536d17a894f3a4cd3a3aa1c97d865107fbe4b7fd37a1f8
     /cloudflared-2026.10.5-1.x86_64.rpm
 
 # Fedora 44 (current stable); resolved with docker buildx imagetools inspect.
-FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c
+FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c AS host
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
-    dnf install -y incus incus-client lvm2 nftables podman openssh-server jq dracut-live systemd-boot-unsigned /mnt/cloudflared/cloudflared-2026.10.5-1.x86_64.rpm \
+    # Native VM support is explicit: Incus's weak dependencies must not decide it.
+    dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+      incus incus-client incus-agent qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
+      qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
+      qemu-device-display-virtio-vga qemu-device-usb-redirect \
+      lvm2 nftables podman openssh-server jq pciutils dracut-live systemd-boot-unsigned audit \
+      /mnt/cloudflared/cloudflared-2026.10.5-1.x86_64.rpm \
     # These Fedora-protected bootloaders are replaced by systemd-boot in this image only.
-    && dnf remove -y --setopt=protected_packages= bootupd 'grub2-*' shim-x64 \
+    && dnf remove -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+      --setopt=clean_requirements_on_remove=False --setopt=protected_packages= \
+      bootupd 'grub2-*' shim-x64 os-prober \
+      'sssd*' udisks2 mdadm libblockdev-mdraid nfs-utils rpm-ostree toolbox \
+      'qemu-user-static*' WALinuxAgent-udev NetworkManager-cloud-setup \
+      cloud-utils-growpart python3-boto3 python3-botocore \
     && rm -f /usr/lib/ostree/prepare-root.conf \
+    # Composefs does not consume the base's embedded OSTree repository. Its old
+    # hardlinked files would otherwise survive package removal and regeneration.
+    && rm -rf /sysroot/ostree \
     && dnf clean all \
     && systemctl enable sshd.service systemd-boot-update.service \
     && systemctl disable incus.service incus.socket \
+    && systemctl disable systemd-homed.service systemd-homed-activate.service \
+    && systemctl mask NetworkManager-wait-online.service systemd-homed.service systemd-homed-activate.service \
     # Row 3: no automatic OS updates; upgrades are passkey change sets.
     && systemctl mask bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service \
     && rm -rf /var/log/* /var/cache/* /var/lib/dnf /tmp/* \
@@ -58,3 +74,5 @@ RUN set -eu; \
     sh /tmp/checks/selinux.sh; \
     rm -rf /tmp/checks; \
     bootc container lint --fatal-warnings
+
+# cargo xtask image rechunks this merged tree with Fedora's pinned chunkah.
