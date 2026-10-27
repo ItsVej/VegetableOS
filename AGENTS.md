@@ -31,7 +31,8 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   unaffected.
 - **Fleet identities** (decisions 21 and 27, row 4).
   - `veg-xps-01` and `veg-probook-01` are appliances: no fleet apply, and no offloading builds to them.
-  - The ProBook (`192.168.1.222`) is the dev bench until week 8.
+  - Until week 8 the ProBook runs its normal OS (`lk-db-probook-01`) as the **dev bench**. Image builds and
+    the dev VM run there. From week 8 it boots VegetableOS as `veg-probook-01`, an appliance.
 - **Task intake is template-only** (decision 4, rows 15 and 21). `start_task` only names templates the owner
   defined. The fleet MCP never approves, raises budgets, edits policy, restores or thaws.
 - **Remote access is Cloudflare Tunnel plus Access** (decision 15, row 18). There is no Tailscale. Rakazo is

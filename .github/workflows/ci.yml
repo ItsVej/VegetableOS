@@ -1,6 +1,6 @@
 # CI is opt-in to save GitHub Actions minutes (free tier, private repo).
 # It runs only for non-draft PRs carrying the `ci` label (any base, so a stacked gate PR works), or on
-# manual dispatch. Adding unrelated labels does not trigger a run.
+# manual dispatch. Unrelated label events create a skipped run that cannot cancel a real one.
 # The local gate (`mise run check`, also run by the pre-commit hook) is the default; CI runs once per phase
 # gate. From Phase 7 these jobs move to the fleet's own GARM runners.
 name: ci
@@ -19,10 +19,6 @@ on:
 permissions:
   contents: read
 
-concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   check:
     if: >-
@@ -30,6 +26,11 @@ jobs:
       (github.event.pull_request.draft == false &&
        contains(github.event.pull_request.labels.*.name, 'ci') &&
        (github.event.action != 'labeled' || github.event.label.name == 'ci'))
+    # Job-level concurrency: skipped runs (e.g. unrelated label events) never enter the group, so they
+    # cannot cancel a real run.
+    concurrency:
+      group: ci-${{ github.ref }}
+      cancel-in-progress: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:

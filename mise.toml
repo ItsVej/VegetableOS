@@ -41,11 +41,15 @@ run = "cargo-deny check"
 
 [tasks."licenses:js"]
 description = "Check JS dependency licences against the Apache-compatible allow-list"
-run = "node scripts/check-js-licenses.mjs"
+run = ["node --test scripts/*.test.mjs", "node scripts/check-js-licenses.mjs"]
+
+[tasks.links]
+description = "Check relative links in Markdown"
+run = "node scripts/check-md-links.mjs"
 
 [tasks.check]
 description = "Full local gate; CI runs exactly this"
-depends = ["fmt:check", "lint", "typecheck", "test", "build", "deny", "licenses:js"]
+depends = ["fmt:check", "lint", "typecheck", "test", "build", "deny", "licenses:js", "links"]
 
 [tasks.pre-commit]
 description = "Fast pre-commit gate"
