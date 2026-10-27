@@ -38,6 +38,11 @@ These come from beta-conclusion §8. Change them only with a founder decision.
 - **Remote access is Cloudflare Tunnel plus Access** (decision 15, row 18). There is no Tailscale. Rakazo is
   the only Access-bypass exception, and it lives on the separate guest domain.
 - **The always-on bot is Rakazo** (decision 16). OpenClaw is only the kill-test-10 fallback.
+- **Nodes run Fedora's kernel** (decision 29; CachyOS was measured and rejected) and **boot with systemd-boot
+  on bootc's composefs backend from #VOBP1T11** (decision 31). Do not swap the kernel without a founder
+  decision; kill test 11 is the only pre-registered GRUB fallback.
+- **The host stays slim** (decision 32): only the operator kit. The agent toolkit
+  (`plans/agent-toolkit.md`) belongs in the **workspace template**, never in the host image (decision 33).
 
 ## Layout
 

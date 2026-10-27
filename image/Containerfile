@@ -18,16 +18,20 @@ RUN git init . \
     && git checkout --detach FETCH_HEAD \
     && CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags='-s -w' -o /smokescreen .
 
+# cloudflared from its GitHub release, pinned by SHA-256. pkg.cloudflare.com serves only the latest build
+# under one filename, so no pin against it is reproducible. image/README.md records the provenance check
+# against Cloudflare's signed RPM and the bump procedure. A separate stage keeps the RPM out of every
+# layer of the shipped image; the install step bind-mounts it.
+FROM scratch AS cloudflared
+ADD --checksum=sha256:75404fd81031536d17a894f3a4cd3a3aa1c97d865107fbe4b7fd37a1f87c13aa \
+    https://github.com/cloudflare/cloudflared/releases/download/2026.10.5/cloudflared-linux-x86_64.rpm \
+    /cloudflared-2026.10.5-1.x86_64.rpm
+
 # Fedora 44 (current stable); resolved with docker buildx imagetools inspect.
 FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c
-# Cloudflare's repo definition and signing key are committed (see image/README.md for the fingerprint);
-# the repo file is removed after install because nodes update only by switching bootc images.
-COPY image/repos/cloudflared.repo /etc/yum.repos.d/cloudflared.repo
-COPY image/keys/cloudflare-packaging-2025.asc /etc/pki/rpm-gpg/cloudflare-packaging-2025.asc
-RUN rpm --import /etc/pki/rpm-gpg/cloudflare-packaging-2025.asc \
-    && dnf install -y incus incus-client lvm2 nftables podman openssh-server jq dracut-live cloudflared-2026.10.4-1 \
+RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
+    dnf install -y incus incus-client lvm2 nftables podman openssh-server jq dracut-live /mnt/cloudflared/cloudflared-2026.10.5-1.x86_64.rpm \
     && dnf clean all \
-    && rm /etc/yum.repos.d/cloudflared.repo \
     && systemctl enable sshd.service \
     && systemctl disable incus.service incus.socket \
     # Row 3: no automatic OS updates; upgrades are passkey change sets.
