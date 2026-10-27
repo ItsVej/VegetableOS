@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { satisfiable } from "./check-js-licenses.mjs";
+import { satisfiable } from "./lib/licenses.mjs";
 
 test("simple and OR expressions", () => {
   assert.equal(satisfiable("MIT"), true);
