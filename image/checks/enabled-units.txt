@@ -4,7 +4,6 @@ NetworkManager.service
 authselect-apply-changes.service
 avahi-daemon.service
 avahi-daemon.socket
-bootloader-update.service
 chronyd.service
 clevis-luks-askpass.path
 dbus-broker.service
@@ -34,6 +33,7 @@ selinux-autorelabel-mark.service
 sshd.service
 sssd.service
 systemd-boot-clear-sysfail.service
+systemd-boot-update.service
 systemd-confext.service
 systemd-homed-activate.service
 systemd-homed.service

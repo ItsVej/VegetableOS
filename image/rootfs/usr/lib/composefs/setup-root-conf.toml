@@ -1,0 +1,3 @@
+# Select bootc's composefs backend; retain persistent per-deployment machine configuration.
+[etc]
+mount = "bind"

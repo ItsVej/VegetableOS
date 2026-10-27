@@ -1,0 +1,36 @@
+**NOT CLEAN.** There is one Low finding, which is a factual error in the review record. There is also one Info note. Nothing blocks the PR.
+
+## What I checked
+
+- **Tree provenance: confirmed.** `git rev-parse 'cd93fd9^{tree}'` (the head I reviewed in round 2) returns `e3023335119f372df76fe4467206844455275e19`. That matches the pre-amend tree the parent confirmed for bench commit `8b9c9e3`. `git diff --quiet e3023335 HEAD -- image crates xtask apps packages deploy` finds no differences. Compared with that tree, the amend changes only four files: `plans/beta-phased-plan.md`, `reviews/p1/VOBP1T11.md`, `VOBP1T11.round1.opus.txt` and `VOBP1T11.round2.opus.txt`. The code is byte-identical to what round 2 reviewed, so round-2 Low #1 is resolved.
+- **Plan handoffs: present.**
+  - #VOBP1T12 has the Layers bullet (`plans/beta-phased-plan.md:454`).
+  - #VOBP1T14's evidence lists `validate-iso.py`, the distinct `bootDigest`s, the BLS counts, the `systemd-boot-update.service` results, and nothing staged after rollback (`:509`).
+  - #VOBP1T15 has the removable-media fallback check on `veg-xps-01` (`:533`).
+  - The #VOBP1T11 Changed list now names the preset, `crates/veg-install/src/main.rs`, the plan and `reviews/p1/VOBP1T11*`, and no longer lists the untouched `bootc/install/*.toml`. That matches `git diff --stat a767e7c..HEAD`.
+  - Round-2 Lows #2 and #3 are resolved, apart from the Info note below.
+- **Evidence cross-check against `/tmp/VOBP1T11-suite/VOBP1T11-evidence.txt`:**
+  - These match: ISO size, sha256 `00971090…`, the `bootDigest`s `9995bc09…`/`66d0c3c2…`/`9995bc09…`, and `systemd-boot 259.10-1.fc44`.
+  - The #VOBP1T10 baseline of 2,646,777,856 bytes matches `reviews/p1/VOBP1T10.md:89`.
+  - The image digests do not match (see the finding).
+
+## Findings
+
+**Low: the S7 table's image digests aren't in the evidence** (`reviews/p1/VOBP1T11.md:49-51`)
+- The record gives A as `68b3b9b1…` and B as `623028a2…`.
+- The evidence (`VOBP1T11-evidence.txt:36,41,46`) gives A as `sha256:1b1d8b4b…` and B as `sha256:849a437a…`, with A again after rollback.
+- Neither `68b3b9b1` nor `623028a2` appears anywhere in `/tmp/VOBP1T11-suite/`. They may come from an earlier run or be a different kind of digest, but the durable record cites values its evidence doesn't contain.
+- **Fix:** replace them with `1b1d8b4b…`, `849a437a…` and `1b1d8b4b…`. Or, if they're meant as a different identifier, say what they are and where they come from.
+
+**Info: the `editor no` handoff has no task that will carry it out** (`reviews/p1/VOBP1T11.md:67-68`, `image/README.md:116`)
+- The handoff points to "adoption or Secure Boot work".
+- Secure Boot is out of scope for the beta (`plans/beta-phased-plan.md:49`), and neither #VOBP8T1 nor #VOBP8T2 mentions the bootloader editor. As written, the beta could ship with the editor open and no task would close it.
+- This is a small physical-console risk and it is documented. Consider adding a single line to #VOBP8T1 or #VOBP1T15 so a task owns it.
+
+## Security and invariants
+
+Nothing new: the amend changes no code. No credentials reach the guest, the documented limits haven't changed, and kill test 11 doesn't fire.
+
+I didn't rerun `mise run check` or the suite; I relied on the parent's report and the existing evidence. I didn't SSH to the bench (the call needed approval), so the `8b9c9e3` tree match rests on the parent's check. Locally, I confirmed that `cd93fd9`, the pre-amend tree and HEAD (outside `plans/` and `reviews/`) are all identical. I ran this on `db-xps-02`.
+
+Once the digest table is fixed, this is a clean review.
