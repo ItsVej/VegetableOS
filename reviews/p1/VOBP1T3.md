@@ -30,3 +30,5 @@ Opus raised two medium findings and three low ones. All are resolved by **#VOBP1
 | T2-L1: unrelated labels                    | Resolved in T4: job-level concurrency                                                                             |
 | T2-L2: JS licences                         | Resolved in T3 and hardened in T4 (an SPDX parser that fails closed, with tests)                                  |
 | T2-L3, L4                                  | Resolved in T3                                                                                                    |
+
+Final verdict for T3: **resolved.** The remediation chain ended with `CLEAN REVIEW` on #VOBP1T6 ([`VOBP1T6.md`](VOBP1T6.md)).

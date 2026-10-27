@@ -1,0 +1,62 @@
+**Verdict: NOT CLEAN.** `mise run check` passes at `d9338e9`, and the round-3 Medium (the dead link) and L1 (the licence CLI skipping itself) are both fixed. Two Low findings remain, and the first one means this commit doesn't achieve what its title says.
+
+## What I reviewed and ran
+
+I reviewed `git show d9338e9` on top of `cb7e615`, the commit message, `reviews/p1/VOBP1T4.opus.txt`, `VOBP1T4.md` and `VOBP1T5.md`, applying code-review and security-review on host `db-xps-02`.
+
+- **`mise run check` passed** at HEAD `d9338e98`. The only difference from the commit is the untracked, empty `reviews/p1/VOBP1T5.opus.txt`, so this result reflects the committed tree.
+  - `links`: "markdown links ok (31 files)".
+  - `licenses:js`: all tests pass, "12 licence expressions".
+  - `deny`: "advisories ok, bans ok, licenses ok, sources ok". The only warnings are `license-not-encountered`.
+- **Regex probes:** I ran the commit's exact regexes in `node -e` against sample inputs; the output is under each finding below.
+- **Not run:** I couldn't run the end-to-end probe in a scratch clone (an untracked link target, a checkout path with spaces). The sandbox blocked it, so L1's failure case is reasoned from the code, not observed.
+
+## Low
+
+**L1. The link checker still doesn't match the committed tree; it only reads more source files.**
+- `scripts/check-md-links.mjs:10` now reads untracked `.md` files too, but `:30` still checks each link target with `existsSync` on the working tree.
+- So a link to an untracked or gitignored file passes locally and fails in a clean checkout. M1 was exactly this kind of failure.
+- `:22` skips files deleted from the working tree but still in the index, which is a second gap of the same kind.
+- In the other direction, an untracked scratch `.md` with a bad link turns the local gate red when the committed tree is fine.
+- The commit title, `plans/beta-phased-plan.md:261` ("so the local gate matches the committed tree") and the M1 row in `reviews/p1/VOBP1T4.md` all claim this guarantee, and the code doesn't provide it. What protects the tree today is the manual rule "passes with all changes staged".
+- `VOBP1T4.md` also misdescribes the round-3 cause. At `cb7e615` the target `VOBP1T4.md` didn't exist anywhere, so the old tracked-only checker would have caught it; the gate simply wasn't re-run.
+- **Fix:** read the source files from `git ls-files --cached`. Check each target against that same set, counting a path as present if it is listed or is a directory above a listed path. Then the gate does equal the staged tree. Correct the wording in the record and the plan to match.
+
+**L2. The new link forms and the "fenced code is skipped" claim aren't fully true, and nothing tests them.**
+The fence stripper at `:23` only matches fences that start at column 0. The probe showed:
+
+| Input | Result |
+|---|---|
+| Fence indented inside a list item | Not skipped; `missing.md` reported as a link |
+| `[a](x.md 'title')` | Silently ignored |
+| `[a](x.md (title))` | Silently ignored |
+| Footnote `[^1]: See the plan.` | `See` reported as a broken link |
+| Link inside an inline code span | Reported as a link |
+
+- The indented-fence case matters because the plan's Mermaid blocks are all indented inside list items.
+- The two silently ignored title forms are the same kind of silent gap that L2 asked to document, and the header at `:3-5` doesn't list them.
+- The footnote and code-span cases fail loudly (they report false breaks), so they cost friction rather than safety. No file in the repo triggers any of these today.
+- There is no `check-md-links.test.mjs`, so the coverage claimed for round-3 L2 is untested.
+- **Fix:** allow up to 3 spaces of indentation before the fence (or strip fences line by line), list the single-quote, parenthesised-title and footnote cases in the header, and add a small `node:test` table covering these inputs. Switching to lychee, which T1-M2 originally named, would also close this.
+
+## Nits
+
+- `:37` reports `files.length` even when files were skipped at `:22`.
+- `scripts/check-js-licenses.mjs` passes if `pnpm licenses list` returns `{}`, printing "ok (0 licence expressions)". This predates the commit. A `bad === 0 && count === 0` guard would make it fail closed.
+- `VOBP1T5.md` still says "Pending", and `VOBP1T5.opus.txt` is untracked and empty. That's expected until this review is recorded.
+
+## Round-3 findings
+
+| Finding | Status |
+|---|---|
+| M1: dead link made the committed gate red | **Resolved:** `VOBP1T4.md` exists and the gate is green at the tip. The parity mechanism that's supposed to prevent a repeat doesn't work as described (L1 above). |
+| L1: licence CLI skipped itself on paths with spaces or symlinks | **Resolved:** the logic moved to `scripts/lib/licenses.mjs`, and the CLI runs at the top level with no guard. The test imports the library, so running tests doesn't spawn `pnpm`. The allow-list and SPDX parser are byte-identical to `cb7e615`. |
+| L2: link-form coverage | **Partly resolved:** double-quoted titles, angle-bracket targets and reference definitions are now checked. The fence handling and some limits are not as documented (L2 above). |
+| Nits | The LAN-address nit is deferred to #VOBP10T3, which is acceptable. The raw Opus output is committed for T4. |
+
+**Scope, security and plan:**
+- The changes stay within `scripts/**`, `reviews/p1/*` and the plan. There are no workflow, permission or credential changes, and no AGENTS.md invariant is touched.
+- `execFileSync` takes fixed arguments, so there is no injection surface.
+- The Phase 1 renumbering to T6–T10 (branch names, parents, "nine PRs", `T1..T9`) is consistent, and nothing outside Phase 1 refers to the old numbers.
+
+To reach CLEAN REVIEW, fix L1 (check targets against the tracked set and correct the claim). Fixing L2 or documenting its limits plus a small test would take minutes. I didn't write to `reviews/p1/VOBP1T5.opus.txt`.

@@ -6,8 +6,9 @@
 
 ## Verdict: NOT CLEAN
 
-**M1:** the new link gate was red at the tip. `VOBP1T3.md` linked to this file before it existed, and the
-link checker saw only tracked files, so the local run passed while the committed tree failed.
+**M1:** the new link gate was red at the tip. `VOBP1T3.md` linked to this file before it existed, and the gate
+was not re-run on the final staged tree before committing. (A tracked-only checker would have caught it.
+Corrected after the round-4 review.)
 
 ## Resolution of round-2 findings (on #VOBP1T3)
 
@@ -29,4 +30,4 @@ link checker saw only tracked files, so the local run passed while the committed
 | Nit: LAN address in the plan                                      | Deferred to the #VOBP10T3 pre-open scrub                                                                                                                                                          |
 | Nit: raw Opus output untracked                                    | Raw outputs are committed with each record                                                                                                                                                        |
 
-Final verdict for T4: superseded by the #VOBP1T5 re-review ([`VOBP1T5.md`](VOBP1T5.md)).
+Final verdict for T4: **resolved.** The remediation chain ended with `CLEAN REVIEW` on #VOBP1T6 ([`VOBP1T6.md`](VOBP1T6.md)).

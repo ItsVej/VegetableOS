@@ -20,4 +20,8 @@ for (const [license, pkgs] of Object.entries(report)) {
   }
 }
 if (bad > 0) process.exit(1);
+if (Object.keys(report).length === 0) {
+  console.error("no licences reported by pnpm; failing closed");
+  process.exit(1);
+}
 console.log(`js licences ok (${Object.keys(report).length} licence expressions)`);

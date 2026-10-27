@@ -12,4 +12,4 @@ by **#VOBP1T3**. The resolution table and the clean re-review are in [`VOBP1T3.m
 
 ## Final verdict
 
-Pending the #VOBP1T3 re-review. This record is updated when that review is clean.
+**Resolved.** All findings were fixed or explicitly deferred through the remediation chain, which ended with `CLEAN REVIEW` on #VOBP1T6 ([`VOBP1T6.md`](VOBP1T6.md)).
