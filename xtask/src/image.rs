@@ -1,9 +1,26 @@
 //! Build and lint the bootc image with Docker.
 
+use std::path::{Path, PathBuf};
 use std::process::Command;
+
+/// Workspace root, so `cargo xtask image` works from any subdirectory.
+fn workspace_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
+}
+
+fn parse_tag(args: &[String]) -> Result<&str, String> {
+    match args {
+        [] => Ok("veg:dev"),
+        [flag, tag] if flag == "--tag" && !tag.is_empty() && !tag.starts_with('-') => Ok(tag),
+        _ => Err("usage: cargo xtask image [--tag <tag>]".into()),
+    }
+}
 
 fn commands(tag: &str) -> [Command; 2] {
     let mut build = Command::new("docker");
+    build.current_dir(workspace_root());
     build.args(["build", "-f", "image/Containerfile", "-t", tag, "."]);
     let mut lint = Command::new("docker");
     lint.args([
@@ -19,11 +36,7 @@ fn commands(tag: &str) -> [Command; 2] {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let tag = match args {
-        [] => "veg:dev",
-        [flag, tag] if flag == "--tag" && !tag.is_empty() && !tag.starts_with('-') => tag,
-        _ => return Err("usage: cargo xtask image [--tag <tag>]".into()),
-    };
+    let tag = parse_tag(args)?;
     for mut command in commands(tag) {
         let status = command
             .status()
@@ -60,7 +73,16 @@ mod tests {
                 "--fatal-warnings"
             ]
         );
-        assert!(run(&["--tag".into()]).is_err());
-        assert!(run(&["--tag".into(), "--bad".into()]).is_err());
+        assert_eq!(build.get_current_dir(), Some(workspace_root().as_path()));
+        assert!(workspace_root().join("image/Containerfile").is_file());
+    }
+
+    #[test]
+    fn tag_parsing() {
+        assert_eq!(parse_tag(&[]), Ok("veg:dev"));
+        assert_eq!(parse_tag(&["--tag".into(), "veg:x".into()]), Ok("veg:x"));
+        assert!(parse_tag(&["--tag".into()]).is_err());
+        assert!(parse_tag(&["--tag".into(), "--bad".into()]).is_err());
+        assert!(parse_tag(&["veg:x".into()]).is_err());
     }
 }
