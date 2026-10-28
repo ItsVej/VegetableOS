@@ -8,11 +8,17 @@ creds() {
   if [[ -n ${DRILL_OWNER_KEY:-} ]]; then
     unit=$(echo "$unit" | base64 -d | sed '/LoadCredential=script/a LoadCredential=owner-key:hub.owner-key' | base64 -w0)
   fi
+  if [[ -n ${DRILL_SECRETS:-} ]]; then
+    unit=$(echo "$unit" | base64 -d | sed '/LoadCredential=script/a LoadCredential=fixture-secrets:drill.fixture-secrets' | base64 -w0)
+  fi
   script=$(base64 -w0 "$1")
   CREDS=(-smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.drill.service=$unit"
     -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target~drill=$drop"
     -smbios "type=11,value=io.systemd.credential.binary:drill.script=$script")
   if [[ -n ${DRILL_OWNER_KEY:-} ]]; then
     CREDS+=(-smbios "type=11,value=io.systemd.credential.binary:hub.owner-key=$(base64 -w0 "$DRILL_OWNER_KEY")")
+  fi
+  if [[ -n ${DRILL_SECRETS:-} ]]; then
+    CREDS+=(-smbios "type=11,value=io.systemd.credential.binary:drill.fixture-secrets=$(base64 -w0 "$DRILL_SECRETS")")
   fi
 }

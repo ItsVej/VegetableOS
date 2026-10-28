@@ -1,4 +1,4 @@
-//! Containerized S1–S8 installer regression suite.
+//! Containerized S1–S11 installer regression suite.
 use super::{SUITE_IMAGE, execute};
 use std::{fs, path::Path, process::Command};
 
@@ -9,6 +9,8 @@ fn command(root: &Path, out: &Path, iso: &Path, owner: &str) -> Command {
             "run",
             "--rm",
             "--init",
+            "--network",
+            "none",
             "--env",
             "TINI_KILL_PROCESS_GROUP=1",
             "--privileged",
@@ -33,10 +35,86 @@ fn command(root: &Path, out: &Path, iso: &Path, owner: &str) -> Command {
     command
 }
 
+// Test media only: normal config goes through the CLI; malformed media bypasses
+// its schema validation using exactly the FAT writer used by the product.
+fn personal_media(root: &Path, out: &Path, iso: &Path) -> Result<(), String> {
+    use std::io::Write;
+    execute(
+        Command::new("docker")
+            .args(["run", "--rm", "--network", "none"])
+            .args([
+                "--env",
+                &format!(
+                    "OWNER={}:{}",
+                    super::output(Command::new("id").arg("-u"))?,
+                    super::output(Command::new("id").arg("-g"))?
+                ),
+            ])
+            .arg("--mount")
+            .arg(format!("type=bind,src={},dst=/work", out.display()))
+            .arg("--mount")
+            .arg(format!(
+                "type=bind,src={},dst=/suite,readonly",
+                root.join("xtask/itest/installer").display()
+            ))
+            .args([SUITE_IMAGE, "bash", "/suite/prepare-personal.sh"]),
+    )?;
+    let cli = |config: &str, output: &str| {
+        let mut c = Command::new("cargo");
+        c.current_dir(root)
+            .args([
+                "run",
+                "--locked",
+                "-p",
+                "veg-cli",
+                "--",
+                "iso",
+                "personalize",
+                "--iso",
+            ])
+            .arg(iso)
+            .arg("--config")
+            .arg(out.join(config))
+            .arg("--out")
+            .arg(out.join(output));
+        c
+    };
+    execute(&mut cli("s9-config.toml", "s9-personal.iso"))?;
+    let refused = cli("s10-no-wipe.toml", "s10-refused.iso")
+        .output()
+        .map_err(|e| e.to_string())?;
+    fs::write(out.join("s10-cli.log"), &refused.stderr).map_err(|e| e.to_string())?;
+    if refused.status.success()
+        || out.join("s10-refused.iso").exists()
+        || !String::from_utf8_lossy(&refused.stderr).contains("invalid vegos.toml syntax or schema")
+    {
+        return Err("S10: CLI did not reject missing wipe consent".into());
+    }
+    let mut generic = fs::File::open(iso).map_err(|e| e.to_string())?;
+    let partition = veg_common::media::locate(&mut generic)?;
+    fs::write(
+        out.join("s9-config-extent.txt"),
+        format!("{} {}\n", partition.offset / 512, partition.size / 512),
+    )
+    .map_err(|e| e.to_string())?;
+    for name in ["s10-no-wipe", "s10-usb"] {
+        let text =
+            fs::read_to_string(out.join(format!("{name}.toml"))).map_err(|e| e.to_string())?;
+        let bytes = veg_common::media::fat::image(&text)?;
+        // Deliberately no InstallConfig::parse here: the live installer must
+        // reject an invalid config carried by otherwise valid GPT/FAT media.
+        let mut fat =
+            fs::File::create(out.join(format!("{name}.fat"))).map_err(|e| e.to_string())?;
+        fat.write_all(&bytes).map_err(|e| e.to_string())?;
+        fat.sync_all().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "usage: cargo xtask itest installer [--iso <path>]\nOutputs: target/itest/installer/ (scratch disks removed on exit)"
+            "usage: cargo xtask itest installer [--iso <path>]\nOutputs: target/itest/installer/ (scratch removed on success; retained on failure)"
         );
         return Ok(());
     }
@@ -56,6 +134,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         None => super::iso_path(&root, args)?,
     };
     super::build_suite(&root)?;
+    personal_media(&root, &out, &iso)?;
     execute(Command::new("docker").current_dir(&root).args([
         "build",
         "-f",
@@ -123,6 +202,8 @@ mod tests {
                 "run",
                 "--rm",
                 "--init",
+                "--network",
+                "none",
                 "--env",
                 "TINI_KILL_PROCESS_GROUP=1",
                 "--privileged",
