@@ -1,0 +1,39 @@
+**Verdict: not a clean review yet.** The round-2 L1 and both nits are fixed in the code, but the fix left `image/README.md` describing the old mechanism. That's one Low, plus one optional nit. Nothing is blocking.
+
+**What I checked:** `git diff a5cdd1f..HEAD`, plus `git diff 1d169d76 HEAD^{tree}` (the round-2 tree to this one, which touches only `image/Containerfile`, `image/restore-caps.sh` and `xtask/src/itest.rs`). HEAD's tree is `e5a11fe8…`, the same as the bench evidence. I read `VOBP1T14-evidence.txt` and `round2-rpm-comparison.log`. I ran `cargo test -p xtask` in this worktree, which is outside `_agent-work`: 16 passed. I did not rerun `mise run check`, the image build or QEMU.
+
+## Round-2 findings
+
+- **L1 (capabilities): fixed.**
+  - **Capabilities only:** `rpm --setcaps -a || echo …` is gone. `image/restore-caps.sh:16-25` reads `%{FILECAPS}`/`%{FILENAMES}` with a literal tab, skips empty and `(none)` values, and applies only `setcap`.
+  - **No swallowed errors:** under `set -eu`, a failed `setcap` aborts the build. Missing capability-bearing files are collected and then fail the build (`:26-30`). `rpm -Va` exit codes above 1 fail (`:8-12`).
+  - **Before/after comparison:** `rpm -Va --nofiledigest` is captured before and after. Only the `P` column is cleared from the "before" listing, and a line is dropped only if it becomes all dots (`:37-43`). The sorted listings must match exactly, because `diff -u` fails under `set -e` (`:46`). Any remaining `P` also fails (`:47-50`).
+  - **Evidence agrees:** in the build, only the `P` flags on newuidmap, newgidmap, arping and clockdiff disappeared, and their `T` flags stayed. The repair test covered `gst-ptp-helper` as well. Three negative tests (a failed `setcap`, a missing file, an injected mode change) each failed the build as expected.
+  - **`caps.sh` unchanged:** the round-2 tree diff doesn't touch it. It still runs in the image build (`Containerfile:90`), after rechunking (`verify-rechunk.sh:46`) and in S6.
+- **Fixture location nit: fixed.** `Fixture::new` now runs `fs::create_dir_all(parent)` first (`xtask/src/itest.rs:172`).
+- **Drop panic nit: fixed.** `Fixture::drop` now does `let _ = fs::remove_dir_all(...)` (`itest.rs:181`).
+- **Build context:** `.dockerignore` allows `image/`, so the bind mount for `restore-caps.sh` resolves.
+
+## Findings
+
+**Low 1: `image/README.md` still describes the old `rpm --setcaps -a` approach.**
+- **Where:** `image/README.md:601-613`.
+- **What it says:** that running `rpm --setcaps -a` restores capabilities, that "all-package RPM restoration can report errors… restoration errors cannot bypass it", and that RPM 6's full `--restore` is why it runs before cleanup, including removal of a recreated `/boot/efi`.
+- **Why it matters:** none of that is true anymore. The build now uses `restore-caps.sh`, which sets capabilities only and treats any error or other metadata change as fatal. Someone reading the README would believe every file's mode and owner are reset during the build, which is exactly what this round removed.
+- **Fix:** replace that paragraph with a short description of `image/restore-caps.sh`:
+  - it applies only the `setcap` values from `%{FILECAPS}`;
+  - a missing capability-bearing file fails the build;
+  - the before/after `rpm -Va --nofiledigest` comparison allows only `P` flags to disappear.
+
+  Keep the existing sentence about `caps.sh`.
+
+**Nit: `rm -rf /boot/*` (`image/Containerfile:79`) may no longer be needed.**
+- Its only stated reason (the README sentence above) was removing the `/boot/efi` that `--restore` recreated.
+- The new repair probe shows `/boot/efi` as `missing` before and after the step, so the line now looks like a no-op.
+- Keeping it as a guard for bootc lint is fine. Just give it a reason that doesn't depend on `--restore`, or drop it.
+
+## Rest of the diff
+
+Since round 2, only the three files above changed. Nothing new turned up in them beyond the README issue. The xtask refactor still matches production behaviour: `workspace()` and `iso_path()` take the agent root from `agent_root()?`, and the error messages still match the test checks. The evidence was run from a clean amended commit with the same tree as this one, and cleanup is recorded as complete.
+
+Once the README paragraph is fixed, I'd expect this to be a CLEAN REVIEW. A docs-only change shouldn't need the image or QEMU evidence rerun.

@@ -503,6 +503,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
   - Opus review: OPUS(#VOBP1T13; `code-review`, `security-review`, `ui-ux-pro-max`; information exposure, interactive-only gating, readability).
   - Commit: `#VOBP1T13: Add SSH overview with Vej logo and operator kit`
 - [ ] #VOBP1T14 Commit the #VOBP1T9 QEMU installer suite (S1–S6 plus the T11 upgrade/rollback drill) as `cargo xtask itest installer`, and add `cargo xtask devvm`, which boots the ISO in QEMU/KVM **inside a Docker container** with `/dev/kvm` passed through, on the ProBook bench at `192.168.1.222`. It uses UEFI with OVMF, nested KVM, a bridged NIC and about 11 GiB of RAM, and stores VM disks under `~/Projects/_agent-work/vegetableos/`. Add `docs/dev-bench.md` and the skeleton for `cargo xtask itest`. Also resolve the four deferred #VOBP1T9 nits: escape control characters in on-screen serials, add a fixture test for the `candidates()` table, fix the screen fallback wording, and remove a duplicate comment.
+  - **Implementation deviations:** xtask runs locally on the bench, not over SSH. QEMU uses user-mode networking with SSH forwarded to `127.0.0.1:2222` on the bench instead of a bridged NIC; a bridge needs owner-approved host network changes, which this task does not make. Nested KVM is inspected read-only and was found enabled (`kvm_intel nested=Y`); no module or host settings are changed.
   - Evidence:
     - `cargo xtask devvm up` boots the dev VM.
     - `IT smoke` reports the VM reachable and `/dev/kvm` present inside it.
@@ -511,16 +512,17 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - `cargo test -p veg-install` passes, including the new `candidates()` fixture test and the control-character escaping test.
   - PR: parent `vob/p1/t13-ssh-overview`.
     - **What:** a reproducible integration bench, the committed installer suite, and the deferred #VOBP1T9 nits.
-    - **Changed:** `xtask/src/devvm.rs`, `xtask/src/itest.rs`, `xtask/src/itest/installer.rs` (suite scripts and container definition), `crates/veg-install/src/{lib.rs,main.rs,tests.rs}`, `docs/dev-bench.md`.
+    - **Changed:** `xtask/src/{main.rs,devvm.rs,itest.rs}`, `xtask/src/itest/installer.rs`, `xtask/itest/installer/**` (suite scripts, validators and pinned container), `crates/veg-install/src/{lib.rs,main.rs,tests.rs}`, `crates/veg-install/fixtures/*` (new candidates fixtures), `image/checks/caps.sh`, `image/build-live-iso.sh`, `image/Containerfile`, `image/verify-rechunk.sh`, `image/README.md`, `docs/dev-bench.md`, `plans/beta-phased-plan.md` (this entry and deviations), `reviews/p1/VOBP1T14*` (review records maintained by the parent).
     - **Not changed:** no host package installs; QEMU runs in a container.
     - **Risks:** the bench must not touch anything outside `_agent-work`.
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        X[cargo xtask devvm] -->|ssh 192.168.1.222| Q[QEMU+OVMF nested KVM]
+        X[cargo xtask devvm on bench] --> D[local Docker]
+        D --> Q[QEMU+OVMF nested KVM]
         Q --> V[VegetableOS dev VM]
-        T[cargo xtask itest] --> V
-        I[cargo xtask itest installer] -->|S1–S7 in QEMU| ISO[generic ISO]
+        T[cargo xtask itest smoke on bench] -->|SSH 127.0.0.1:2222| V
+        I[cargo xtask itest installer on bench] -->|S1–S7 in Docker and QEMU| ISO[generic ISO]
       ```
   - Opus review: OPUS(#VOBP1T14; `code-review`, `tdd`, `security-review`; bench isolation, test harness design, installer suite fidelity, on-screen escaping).
   - Commit: `#VOBP1T14: Add dev VM bench and committed installer itest`

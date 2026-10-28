@@ -1,0 +1,58 @@
+{
+  "blockdevices": [
+    {
+      "name": "/dev/sda",
+      "type": "disk",
+      "size": 68719476736,
+      "serial": "BLANK",
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null]
+    },
+    {
+      "name": "/dev/sdb",
+      "type": "disk",
+      "size": 68719476736,
+      "serial": "DATA",
+      "fstype": null,
+      "pttype": "gpt",
+      "mountpoints": [null]
+    },
+    {
+      "name": "/dev/sdc",
+      "type": "disk",
+      "size": 68719476736,
+      "serial": "MOUNTED",
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": ["/mnt"]
+    },
+    {
+      "name": "/dev/sdd",
+      "type": "disk",
+      "size": 1,
+      "serial": "SMALL",
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null]
+    },
+    {
+      "name": "/dev/sr0",
+      "type": "rom",
+      "size": 68719476736,
+      "serial": null,
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null]
+    },
+    {
+      "name": "/dev/loop0",
+      "type": "disk",
+      "size": 68719476736,
+      "serial": "LOOP",
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null]
+    }
+  ]
+}

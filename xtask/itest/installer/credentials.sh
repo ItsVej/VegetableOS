@@ -1,0 +1,12 @@
+creds() {
+  local unit drop script
+  unit=$(printf '[Unit]\nDescription=Offline boot drill\nAfter=local-fs.target\n[Service]\nType=oneshot\nLoadCredential=script:drill.script\nExecStart=/usr/bin/bash %%d/script\nStandardOutput=tty\nStandardError=tty\nTTYPath=/dev/ttyS1\nTimeoutStartSec=1200\n' | base64 -w0)
+  drop=$(printf '[Unit]\nWants=drill.service\n' | base64 -w0)
+  if [ "${DRILL_SIMPLE:-0}" = 1 ]; then
+    unit=$(echo "$unit" | base64 -d | sed 's/Type=oneshot/Type=simple/' | base64 -w0)
+  fi
+  script=$(base64 -w0 "$1")
+  CREDS=(-smbios "type=11,value=io.systemd.credential.binary:systemd.extra-unit.drill.service=$unit"
+    -smbios "type=11,value=io.systemd.credential.binary:systemd.unit-dropin.multi-user.target~drill=$drop"
+    -smbios "type=11,value=io.systemd.credential.binary:drill.script=$script")
+}

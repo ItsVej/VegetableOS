@@ -1,0 +1,266 @@
+//! Explicit, slow integration tests. Never included in the local check gate.
+pub mod installer;
+
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
+const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke>\n  installer  Build the ISO (or use --iso), then run S1–S7 in Docker/KVM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
+
+pub fn run(args: &[String]) -> Result<(), String> {
+    match args.first().map(String::as_str) {
+        None | Some("help" | "--help" | "-h") => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        Some("installer") => installer::run(&args[1..]),
+        Some("smoke") if args.len() == 1 => super::devvm::smoke(),
+        _ => Err(USAGE.into()),
+    }
+}
+
+pub fn execute(command: &mut Command) -> Result<(), String> {
+    let status = command.status().map_err(|e| format!("{command:?}: {e}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("{command:?}: {status}"))
+    }
+}
+
+pub fn output(command: &mut Command) -> Result<String, String> {
+    let result = command.output().map_err(|e| format!("{command:?}: {e}"))?;
+    if !result.status.success() {
+        return Err(format!(
+            "{command:?}: {}",
+            String::from_utf8_lossy(&result.stderr)
+        ));
+    }
+    String::from_utf8(result.stdout)
+        .map(|s| s.trim().to_owned())
+        .map_err(|e| e.to_string())
+}
+
+pub fn agent_root() -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME").ok_or("HOME is unset")?;
+    fs::canonicalize(PathBuf::from(home).join("Projects/_agent-work")).map_err(|e| e.to_string())
+}
+
+/// Reject symlinks before creating anything, including a target/ link to elsewhere.
+pub fn directory(path: &Path, allowed: &Path) -> Result<PathBuf, String> {
+    if !path.starts_with(allowed) || path == allowed || path.to_string_lossy().contains(',') {
+        return Err(format!("output must be below {}", allowed.display()));
+    }
+    let suffix = path.strip_prefix(allowed).map_err(|e| e.to_string())?;
+    let mut cursor = allowed.to_path_buf();
+    for part in suffix.components() {
+        if !matches!(part, std::path::Component::Normal(_)) {
+            return Err("unsafe output path".into());
+        }
+        cursor.push(part);
+        match fs::symlink_metadata(&cursor) {
+            Ok(meta) if !meta.is_dir() || meta.is_symlink() => {
+                return Err(format!("unsafe output directory: {}", cursor.display()));
+            }
+            Ok(_) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    if path.is_dir() {
+        reject_symlinks(path)?;
+    }
+    fs::create_dir_all(path).map_err(|e| e.to_string())?;
+    fs::canonicalize(path).map_err(|e| e.to_string())
+}
+
+fn reject_symlinks(path: &Path) -> Result<(), String> {
+    for entry in fs::read_dir(path).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        if kind.is_symlink() {
+            return Err(format!(
+                "symlink in bench output: {}",
+                entry.path().display()
+            ));
+        }
+        if kind.is_dir() {
+            reject_symlinks(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn workspace() -> Result<PathBuf, String> {
+    workspace_path(&super::image::workspace_root(), &agent_root()?)
+}
+
+fn workspace_path(path: &Path, agent: &Path) -> Result<PathBuf, String> {
+    let root = fs::canonicalize(path).map_err(|e| e.to_string())?;
+    if !root.starts_with(agent) || root.to_string_lossy().contains(',') {
+        return Err(
+            "bench tooling requires a workspace under ~/Projects/_agent-work (no commas)".into(),
+        );
+    }
+    Ok(root)
+}
+
+pub fn build_suite(root: &Path) -> Result<(), String> {
+    execute(Command::new("docker").current_dir(root).args([
+        "build",
+        "-t",
+        SUITE_IMAGE,
+        "-f",
+        "xtask/itest/installer/Dockerfile",
+        "xtask/itest/installer",
+    ]))
+}
+
+pub fn iso_path(root: &Path, args: &[String]) -> Result<PathBuf, String> {
+    iso_path_in(root, args, &agent_root()?)
+}
+
+fn iso_path_in(root: &Path, args: &[String], agent: &Path) -> Result<PathBuf, String> {
+    let path = match args {
+        [] => {
+            directory(&root.join("target/iso"), root)?;
+            directory(&root.join("target/image"), root)?;
+            super::iso::run(&[])?;
+            root.join("target/iso/vegetableos-live.iso")
+        }
+        [flag, value] if flag == "--iso" && !value.is_empty() => root.join(value),
+        _ => return Err("usage: cargo xtask itest installer [--iso <path>]".into()),
+    };
+    let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
+    if !path.starts_with(agent) || !path.is_file() || path.to_string_lossy().contains(',') {
+        return Err("ISO must be a file below ~/Projects/_agent-work (no commas)".into());
+    }
+    Ok(path)
+}
+
+pub fn validate_iso_args(args: &[String]) -> Result<(), String> {
+    if args.is_empty() || matches!(args, [flag, value] if flag == "--iso" && !value.is_empty()) {
+        Ok(())
+    } else {
+        Err("usage: cargo xtask itest installer [--iso <path>]".into())
+    }
+}
+
+pub fn lock(directory: &Path) -> Result<fs::File, String> {
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(directory.join(".lock"))
+        .map_err(|e| e.to_string())?;
+    file.try_lock()
+        .map_err(|e| format!("{} is already in use: {e}", directory.display()))?;
+    Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Fixture(PathBuf);
+
+    impl Fixture {
+        fn new(parent: &Path, name: &str) -> Self {
+            fs::create_dir_all(parent).expect("fixture parent");
+            let path = parent.join(format!("xtask-{name}-test-{}", std::process::id()));
+            fs::create_dir(&path).expect("test directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn rejects_symlinked_output_and_files() {
+        use std::os::unix::fs::symlink;
+        let fixture = Fixture::new(
+            &super::super::image::workspace_root().join("target"),
+            "path",
+        );
+        let root = &fixture.0;
+        symlink("/tmp", root.join("escape")).expect("symlink fixture");
+        assert!(directory(&root.join("escape/sub"), root).is_err());
+        assert!(directory(&root.join("escape"), root).is_err());
+        fs::create_dir(root.join("out")).expect("output fixture");
+        symlink("/tmp/outside", root.join("out/file")).expect("file symlink fixture");
+        assert!(directory(&root.join("out"), root).is_err());
+    }
+
+    #[test]
+    fn workspace_rejects_commas() {
+        let fixture = Fixture::new(
+            &super::super::image::workspace_root().join("target"),
+            "workspace",
+        );
+        let agent = fs::canonicalize(&fixture.0).unwrap();
+        assert_eq!(workspace_path(&fixture.0, &agent), Ok(agent.clone()));
+        let comma = fixture.0.join("a,b");
+        fs::create_dir(&comma).unwrap();
+        assert!(
+            workspace_path(&comma, &agent)
+                .unwrap_err()
+                .contains("no commas")
+        );
+        let outside = Fixture::new(&std::env::temp_dir(), "outside-workspace");
+        assert!(
+            workspace_path(&outside.0, &agent)
+                .unwrap_err()
+                .contains("_agent-work")
+        );
+    }
+
+    #[test]
+    fn iso_resolves_from_root_and_rejects_commas_and_outside_agent_work() {
+        let fixture = Fixture::new(&super::super::image::workspace_root().join("target"), "iso");
+        fs::write(fixture.0.join("ok.iso"), []).unwrap();
+        fs::write(fixture.0.join("a,b.iso"), []).unwrap();
+        let agent = fs::canonicalize(&fixture.0).unwrap();
+        assert_eq!(
+            iso_path_in(&fixture.0, &["--iso".into(), "ok.iso".into()], &agent),
+            Ok(agent.join("ok.iso"))
+        );
+        assert!(
+            iso_path_in(&fixture.0, &["--iso".into(), "a,b.iso".into()], &agent)
+                .unwrap_err()
+                .contains("no commas")
+        );
+        let outside = Fixture::new(&std::env::temp_dir(), "outside-iso");
+        let path = outside.0.join("outside.iso");
+        fs::write(&path, []).unwrap();
+        assert!(
+            iso_path_in(
+                &fixture.0,
+                &["--iso".into(), path.to_string_lossy().into_owned()],
+                &agent
+            )
+            .unwrap_err()
+            .contains("below ~/Projects/_agent-work")
+        );
+    }
+
+    #[test]
+    fn rejects_unsafe_paths_without_writes() {
+        let root = Path::new("/nonexistent-t14");
+        for bad in [
+            "/tmp/escape",
+            "/nonexistent-t14/../escape",
+            "/nonexistent-t14/a,b",
+            "/nonexistent-t14",
+        ] {
+            assert!(directory(Path::new(bad), root).is_err());
+        }
+        assert!(!root.exists());
+    }
+}
