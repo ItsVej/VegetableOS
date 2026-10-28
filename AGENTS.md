@@ -43,6 +43,11 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   decision; kill test 11 is the only pre-registered GRUB fallback.
 - **The host stays slim** (decision 32): only the operator kit. The agent toolkit
   (`plans/agent-toolkit.md`) belongs in the **workspace template**, never in the host image (decision 33).
+- **Install media** (decisions 34–36): the default ISO stays generic and secret-free. Per-machine settings,
+  including any secrets, go only into the `VEGCONFIG` partition of a personalised copy, built by
+  `veg iso personalize` or the in-browser configurator; never build per-machine images or add a hosted build
+  service. Headless installs erase a disk only when the config names it by serial or matches it by an explicit `rule` with `wipe = true`.
+- **T3 Code** (decision 37) connects to workspace VMs through the hub jump host, never to node hosts.
 
 ## Layout
 

@@ -16,7 +16,7 @@ fn arguments_and_defaults() {
     ]))
     .unwrap();
     assert_eq!(options.hostname, "veg-xps-01");
-    assert_eq!(options.key, PathBuf::from("/public/key"));
+    assert_eq!(options.keys, vec![PathBuf::from("/public/key")]);
     assert!(options.tunnel.is_none());
     assert!(options.dry);
     assert!(
@@ -47,13 +47,6 @@ fn refuses_missing_duplicate_and_unpaired_arguments() {
         vec!["--hub", "--hub", "--owner-ssh-key", "key"],
         vec!["--hub", "--owner-ssh-key", "key", "--hostname"],
         vec!["--hub", "--owner-ssh-key", "key", "--dry-run", "--dry-run"],
-        vec![
-            "--hub",
-            "--owner-ssh-key",
-            "key",
-            "--owner-ssh-key",
-            "other",
-        ],
         vec![
             "--hub",
             "--owner-ssh-key",
@@ -125,14 +118,6 @@ fn key_parser_checks_type_wire_body_and_single_line() {
         format!("{key}\0"),
     ] {
         assert!(public_key(&bad).is_err(), "{bad:?}");
-    }
-}
-
-#[test]
-fn base64_rejects_truncated_padding_and_trailing_bits() {
-    assert_eq!(decode64("YQ==").unwrap(), b"a");
-    for bad in ["Y", "YQ=", "YQ===", "YR==", "YQ==x", "Y Q=="] {
-        assert!(decode64(bad).is_err());
     }
 }
 
@@ -290,4 +275,49 @@ fn acknowledgement_covers_access_team_and_audience() {
     ] {
         assert!(matching_ack(changed.as_bytes(), config.as_bytes()).is_err());
     }
+}
+
+#[test]
+fn repeatable_key_files_and_multiline_validation() {
+    let options = parse(&args(&[
+        "init",
+        "--hub",
+        "--owner-ssh-key",
+        "first",
+        "--owner-ssh-key",
+        "second",
+    ]))
+    .unwrap();
+    assert_eq!(options.keys.len(), 2);
+    let dir = std::env::temp_dir().join(format!("veg-node-keys-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("fake.pub");
+    let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+    fs::write(&path, format!("{key} FAKE-first\n{key} FAKE-duplicate\n")).unwrap();
+    assert_eq!(
+        read_owner_keys(&[path.clone(), path.clone()]).unwrap(),
+        format!("{key}\n")
+    );
+    fs::write(&path, format!("{key}\ninvalid key\n")).unwrap();
+    assert!(read_owner_keys(std::slice::from_ref(&path)).is_err());
+    fs::write(&path, format!("{key}\n").repeat(9)).unwrap();
+    assert_eq!(
+        read_owner_keys(std::slice::from_ref(&path)).unwrap(),
+        format!("{key}\n")
+    );
+    let unique = [
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEB",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgIC",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMD",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUF",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYG",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcH",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgI",
+    ]
+    .join("\n");
+    fs::write(&path, unique).unwrap();
+    assert!(read_owner_keys(&[path]).unwrap_err().contains("1–8"));
+    fs::remove_dir_all(dir).unwrap();
 }

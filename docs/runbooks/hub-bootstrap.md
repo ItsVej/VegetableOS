@@ -1,5 +1,9 @@
 # Bootstrap veg-xps-01 (owner at the console)
 
+For guided personal media and reusable `vegos.toml`, see
+[personalised installation](../personalised-install.md). Config consumption lands
+in #VOBP1T17; the procedure below uses the current generic installer.
+
 Every numbered step below needs the **owner**. This is a hardware procedure;
 software/QEMU evidence does not complete it. Keep the console and local key SSH
 available until Access SSH has been verified. No agent should create a tunnel,
@@ -37,7 +41,8 @@ request account tokens, copy credentials, or change this machine remotely.
    with `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. Reserve the new
    `veg-xps-01` DHCP identity separately from `lk-db-xps-01`.
 4. **Owner — install only the owner's public key from removable media.** Never
-   copy its private key. At the console run:
+   copy its private key. A file can contain several public keys, or repeat
+   `--owner-ssh-key` for multiple files (1–8 keys, deduplicated). At the console run:
 
    ```sh
    veg-node init --hub --owner-ssh-key /path/to/owner.pub --dry-run

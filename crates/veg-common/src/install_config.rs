@@ -1,0 +1,267 @@
+//! Version 1 install-media configuration. Parse through `InstallConfig::parse`
+//! to keep TOML diagnostics (which can quote secrets) out of user-visible errors.
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+use zeroize::{Zeroize, ZeroizeOnDrop};
+
+use crate::validation::{
+    owner_keys, safe_text, valid_aud, valid_disk_sizes, valid_dns, valid_github, valid_hostname,
+    valid_hub, valid_pairing_secret, valid_team, valid_uuid, valid_wifi_passphrase,
+};
+
+/// Secret text. Access is explicit; formatting always redacts; owned storage is
+/// zeroized on drop. This does not erase the caller's input or parser temporaries.
+#[derive(Clone, Deserialize, Serialize, Zeroize, ZeroizeOnDrop)]
+#[serde(transparent)]
+pub struct Secret(String);
+impl From<String> for Secret {
+    fn from(value: String) -> Self {
+        Self(value)
+    }
+}
+impl Secret {
+    #[must_use]
+    pub fn expose(&self) -> &str {
+        &self.0
+    }
+}
+impl fmt::Debug for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+impl fmt::Display for Secret {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("[REDACTED]")
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallConfig {
+    pub version: u32,
+    pub machine: Machine,
+    pub owner: Owner,
+    pub install: Install,
+    #[serde(default)]
+    pub network: Network,
+    pub cloudflare: Option<Cloudflare>,
+    pub adoption: Option<Adoption>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Machine {
+    pub hostname: String,
+    pub role: Role,
+}
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Hub,
+    Node,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Owner {
+    pub ssh_keys: Vec<String>,
+    pub github: Option<String>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Install {
+    pub target: Target,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Target {
+    Blank(Blank),
+    Serial(SerialTarget),
+    Rule(RuleTarget),
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Blank {
+    Blank,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SerialTarget {
+    pub serial: String,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RuleTarget {
+    pub rule: DiskRule,
+    pub wipe: bool,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DiskRule {
+    pub bus: Bus,
+    /// Inclusive disk sizes in bytes (1 GiB through 1 PiB).
+    pub min_size: u64,
+    pub max_size: u64,
+    /// Exact model match, not a pattern.
+    pub model: String,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Bus {
+    Usb,
+    Sata,
+    Nvme,
+    Scsi,
+    Virtio,
+}
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Network {
+    pub wifi: Option<Wifi>,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wifi {
+    pub ssid: String,
+    pub passphrase: Secret,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cloudflare {
+    pub tunnel_id: String,
+    pub credentials_json: Secret,
+    pub ssh_hostname: String,
+    pub access_team: String,
+    pub access_aud: String,
+}
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Adoption {
+    /// LAN hostname or IP, optionally followed by a port (IPv6 uses brackets).
+    pub hub: String,
+    pub pairing_secret: Secret,
+}
+
+impl InstallConfig {
+    /// Parse and validate without including source text in errors.
+    ///
+    /// # Errors
+    /// Returns a static diagnostic on invalid TOML, schema or field values.
+    pub fn parse(text: &str) -> Result<Self, &'static str> {
+        if text.len() > 1024 * 1024 {
+            return Err("vegos.toml exceeds 1 MiB");
+        }
+        let mut config: Self =
+            toml::from_str(text).map_err(|_| "invalid vegos.toml syntax or schema")?;
+        config.owner.ssh_keys = owner_keys(&config.owner.ssh_keys)?;
+        config.validate()?;
+        Ok(config)
+    }
+
+    /// # Errors
+    /// Returns a static diagnostic naming the invalid field, never its value.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.version != 1 {
+            return Err("unsupported vegos.toml version");
+        }
+        if !valid_hostname(&self.machine.hostname) {
+            return Err("invalid machine hostname");
+        }
+        owner_keys(&self.owner.ssh_keys)?;
+        if self
+            .owner
+            .github
+            .as_deref()
+            .is_some_and(|s| !valid_github(s))
+        {
+            return Err("invalid owner GitHub username");
+        }
+        match &self.install.target {
+            Target::Blank(_) => (),
+            Target::Serial(t) if safe_text(&t.serial, 256) => (),
+            Target::Rule(t)
+                if t.wipe
+                    && valid_disk_sizes(t.rule.min_size, t.rule.max_size)
+                    && safe_text(&t.rule.model, 256) => {}
+            _ => {
+                return Err(
+                    "invalid install target; rule requires wipe = true and sane size bounds",
+                );
+            }
+        }
+        if let Some(wifi) = &self.network.wifi {
+            let pass = wifi.passphrase.expose();
+            if !safe_text(&wifi.ssid, 32) || !valid_wifi_passphrase(pass) {
+                return Err("invalid Wi-Fi SSID or passphrase");
+            }
+        }
+        if let Some(cf) = &self.cloudflare {
+            if self.machine.role != Role::Hub
+                || !valid_uuid(&cf.tunnel_id)
+                || !valid_dns(&cf.ssh_hostname, true)
+                || !valid_team(&cf.access_team)
+                || !valid_aud(&cf.access_aud)
+            {
+                return Err("invalid Cloudflare settings (hub only; supply all fields)");
+            }
+            cf.validate_credentials()?;
+        }
+        match (&self.machine.role, &self.adoption) {
+            (Role::Hub, None) => (),
+            (Role::Node, Some(a))
+                if valid_hub(&a.hub) && valid_pairing_secret(a.pairing_secret.expose()) => {}
+            _ => return Err("node requires adoption hub and pairing secret; hub forbids adoption"),
+        }
+        Ok(())
+    }
+}
+impl Cloudflare {
+    /// # Errors
+    /// Rejects malformed credentials or a tunnel ID mismatch without exposing input.
+    pub fn validate_credentials(&self) -> Result<(), &'static str> {
+        let c = TunnelCredentials::parse(self.credentials_json.expose())?;
+        if c.tunnel_id != self.tunnel_id {
+            return Err("tunnel credentials UUID must match cloudflare.tunnel_id");
+        }
+        Ok(())
+    }
+}
+/// Locally managed tunnel credential file; parsing errors never quote input.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "PascalCase")]
+pub struct TunnelCredentials {
+    account_tag: String,
+    tunnel_secret: Secret,
+    #[serde(rename = "TunnelID")]
+    pub tunnel_id: String,
+    #[serde(default, rename = "Endpoint")]
+    _endpoint: Option<String>,
+}
+impl TunnelCredentials {
+    /// # Errors
+    /// Rejects malformed JSON and invalid fields, returning no source text.
+    pub fn parse(text: &str) -> Result<Self, &'static str> {
+        let c: Self = serde_json::from_str(text).map_err(|_| "Choose the original tunnel JSON (AccountTag, TunnelID, TunnelSecret; optional Endpoint).")?;
+        if !valid_uuid(&c.tunnel_id)
+            || c.account_tag.len() != 32
+            || !c.account_tag.bytes().all(|b| b.is_ascii_hexdigit())
+            || !valid_tunnel_secret(c.tunnel_secret.expose())
+        {
+            return Err(
+                "Tunnel JSON needs a lowercase UUID TunnelID, 32-hex AccountTag and a base64 32-byte TunnelSecret.",
+            );
+        }
+        Ok(c)
+    }
+}
+fn valid_tunnel_secret(s: &str) -> bool {
+    s.len() == 44
+        && s.ends_with('=')
+        && s.as_bytes()[..43]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || *b == b'+' || *b == b'/')
+        && s.as_bytes()[42].is_ascii()
+        && b"AEIMQUYcgkosw048".contains(&s.as_bytes()[42])
+}
+#[cfg(test)]
+mod tests;

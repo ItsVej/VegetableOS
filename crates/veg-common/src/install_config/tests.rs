@@ -1,0 +1,147 @@
+use super::*;
+use crate::validation::public_key;
+const BASE: &str = include_str!("../../tests/fixtures/vegos.toml");
+
+#[test]
+fn valid_roles_and_targets() {
+    for target in [
+        "\"blank\"",
+        "{ serial = \"FAKE-SSD\" }",
+        "{ rule = { bus = \"usb\", min_size = 1073741824, max_size = 1099511627776, model = \"FAKE MODEL\" }, wipe = true }",
+    ] {
+        let hub = BASE.replace("\"blank\"", target);
+        assert!(InstallConfig::parse(&hub).is_ok());
+        let node = hub.replace("role = \"hub\"", "role = \"node\"")
+            + "\n[adoption]\nhub = '192.0.2.1:443'\npairing_secret = 'FAKE-single-use-pairing-secret'\n";
+        assert!(InstallConfig::parse(&node).is_ok());
+    }
+}
+#[test]
+fn strict_schema_and_values() {
+    for bad in [
+        BASE.replace("version = 1", "version = 2"),
+        format!("unknown = true\n{BASE}"),
+        BASE.replace("role = \"hub\"", "role = \"guest\""),
+        BASE.replace("role = \"hub\"", "role = \"node\""),
+        BASE.replace("[owner]", "[owner]\nunknown = true"),
+        BASE.replace("[machine]", "[machine]\nunknown = true"),
+        BASE.replace("[install]", "[install]\nunknown = true"),
+        BASE.replace("\"blank\"", "{ serial = 'FAKE', extra = true }"),
+        BASE.replace("\"blank\"", "{ rule = { bus = 'usb', min_size = 1073741824, max_size = 1099511627776, model = 'FAKE' } }"),
+        BASE.replace("\"blank\"", "{ rule = { bus = 'usb', min_size = 1073741824, max_size = 1099511627776, model = 'FAKE' }, wipe = false }"),
+        BASE.replace("\"blank\"", "{ rule = { bus = 'usb', min_size = 2000000000, max_size = 1000000000, model = 'FAKE' }, wipe = true }"),
+        format!("{BASE}\n[cloudflare]\ntunnel_id = '00000000-0000-0000-0000-000000000000'"),
+        format!("{BASE}\n[network]\nunknown = true"),
+        format!("{BASE}\n[network.wifi]\nssid = 'FAKE'\npassphrase = 'short'"),
+    ] {
+        assert!(InstallConfig::parse(&bad).is_err(), "unexpected valid fixture");
+    }
+}
+#[test]
+fn keys_are_parsed_in_process() {
+    let key = InstallConfig::parse(BASE).unwrap().owner.ssh_keys[0].clone();
+    for bad in [
+        "ssh-rsa invalid",
+        "-----BEGIN PRIVATE KEY-----",
+        "ssh-ed25519 AAAA",
+        "command=FAKE ssh-ed25519 AAAA",
+        "ssh-dss AAAA",
+    ] {
+        assert!(InstallConfig::parse(&BASE.replace(&key, bad)).is_err());
+    }
+    assert!(public_key(&format!("{key}\n{key}")).is_err());
+    assert!(public_key(&key.replacen("ssh-ed25519", "ssh-rsa", 1)).is_err());
+}
+fn cloudflare() -> String {
+    format!(
+        "{BASE}\n[cloudflare]\ntunnel_id = '00000000-0000-0000-0000-000000000000'\nssh_hostname = 'ssh.example.invalid'\naccess_team = 'fake-team'\naccess_aud = '{}'\ncredentials_json = '{{\"AccountTag\":\"{}\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"{}=\"}}'\n",
+        "0".repeat(64),
+        "0".repeat(32),
+        "A".repeat(43)
+    )
+}
+#[test]
+fn complete_cloudflare_and_network() {
+    assert!(InstallConfig::parse(&cloudflare()).is_ok());
+    let mismatch = cloudflare().replacen(
+        "tunnel_id = '00000000-0000-0000-0000-000000000000'",
+        "tunnel_id = '00000000-0000-0000-0000-000000000001'",
+        1,
+    );
+    assert_eq!(
+        InstallConfig::parse(&mismatch).unwrap_err(),
+        "tunnel credentials UUID must match cloudflare.tunnel_id"
+    );
+    assert!(InstallConfig::parse(&cloudflare().replace("TunnelID", "Unknown")).is_err());
+    assert!(InstallConfig::parse(&cloudflare().replace("fake-team", "INVALID")).is_err());
+    assert!(
+        InstallConfig::parse(&format!(
+            "{BASE}\n[network.wifi]\nssid = 'FAKE SSID'\npassphrase = 'FAKE-passphrase'\n"
+        ))
+        .is_ok()
+    );
+}
+#[test]
+fn secrets_and_diagnostics_redact() {
+    let secret: Secret = serde_json::from_str("\"FAKE-DO-NOT-DISPLAY\"").unwrap();
+    assert_eq!(format!("{secret:?} {secret}"), "[REDACTED] [REDACTED]");
+    let config = InstallConfig::parse(&cloudflare()).unwrap();
+    assert!(!format!("{config:?}").contains("TunnelSecret"));
+    for text in [
+        format!(
+            "{BASE}\n[network.wifi]\nssid = 'FAKE'\npassphrase = 'FAKE-DO-NOT-DISPLAY'\nunknown = 'FAKE-DO-NOT-DISPLAY'"
+        ),
+        format!(
+            "{BASE}\n[network.wifi]\nssid = 'FAKE'\npassphrase = {{ secret = 'FAKE-DO-NOT-DISPLAY' }}"
+        ),
+        cloudflare().replace("AccountTag", "FAKE-DO-NOT-DISPLAY"),
+    ] {
+        let err = InstallConfig::parse(&text).unwrap_err();
+        assert!(!format!("{err:?} {err}").contains("FAKE-DO-NOT-DISPLAY"));
+    }
+}
+
+#[test]
+fn owner_key_count_dedup_and_github_provenance() {
+    let c = InstallConfig::parse(BASE).unwrap();
+    let key = c.owner.ssh_keys[0].clone();
+    let mut c = c;
+    c.owner.ssh_keys = vec![
+        key.clone(),
+        format!(
+            "{} another-comment",
+            key.split_whitespace().take(2).collect::<Vec<_>>().join(" ")
+        ),
+    ];
+    c.owner.github = Some("fake-owner".into());
+    let text = toml::to_string(&c).unwrap();
+    assert_eq!(InstallConfig::parse(&text).unwrap().owner.ssh_keys.len(), 1);
+    c.owner.github = Some("bad--user".into());
+    assert!(c.validate().is_err());
+    c.owner.github = None;
+    c.owner.ssh_keys.clear();
+    assert!(c.validate().is_err());
+    c.owner.ssh_keys = vec![key; 9];
+    assert!(c.validate().is_ok());
+    c.owner.ssh_keys = (0..9)
+        .map(|i| {
+            ssh_key::PublicKey::new(ssh_key::public::Ed25519PublicKey([i; 32]).into(), "FAKE")
+                .to_openssh()
+                .unwrap()
+        })
+        .collect();
+    assert!(c.validate().is_err());
+    assert!(InstallConfig::parse(&BASE.replace("ssh_keys = [", "ssh_key = [")).is_err());
+}
+
+#[test]
+fn tunnel_endpoint_is_supported_but_unknown_json_is_rejected() {
+    let with_endpoint = cloudflare().replace(
+        "{\"AccountTag\"",
+        "{\"Endpoint\":\"FAKE-ENDPOINT\",\"AccountTag\"",
+    );
+    assert!(InstallConfig::parse(&with_endpoint).is_ok());
+    assert!(InstallConfig::parse(&with_endpoint.replace("Endpoint", "Unknown")).is_err());
+    let c = InstallConfig::parse(&with_endpoint).unwrap();
+    assert!(!format!("{c:?}").contains("FAKE-ENDPOINT"));
+}

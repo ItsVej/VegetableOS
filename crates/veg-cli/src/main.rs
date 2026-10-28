@@ -1,5 +1,23 @@
-//! The veg command-line interface
+//! The veg command-line interface.
+mod fat;
+mod iso;
 
 fn main() {
-    println!("{}", veg_common::banner("veg"));
+    let args = std::env::args().skip(1).collect::<Vec<_>>();
+    if args.is_empty() || args == ["--version"] {
+        println!("{}", veg_common::banner("veg"));
+    } else if args == ["--licenses"] {
+        println!(
+            "TLS root certificate data (webpki-roots):\n{}",
+            include_str!("../../../docs/licenses/webpki-roots.txt")
+        );
+    } else if args.first().map(String::as_str) == Some("iso") {
+        if let Err(e) = iso::run(&args[1..]) {
+            eprintln!("veg: {e}");
+            std::process::exit(1);
+        }
+    } else {
+        eprintln!("{}", iso::USAGE);
+        std::process::exit(1);
+    }
 }

@@ -8,11 +8,13 @@ keydir=$(mktemp -d /run/veg-s8.XXXXXX)
 cleanup_s8() { if [[ -n ${qp:-} ]]; then kill "$qp" 2>/dev/null || :; wait "$qp" 2>/dev/null || :; fi; rm -rf "$keydir"; }
 trap cleanup_s8 EXIT
 ssh-keygen -q -t ed25519 -N '' -f "$keydir/owner"
+ssh-keygen -q -t ed25519 -N '' -f "$keydir/owner-second"
+cat "$keydir/owner.pub" "$keydir/owner-second.pub" > "$keydir/owners.pub"
 cat /suite/hub-init.sh > "$keydir/drill.sh"
 sed 's@/var/lib/veg-boot-drill@/var/lib/veg-hub-drill@g; s/S7-/S8-/g; /^  bootc switch /a\  s8_editor switched-before-reboot
 /^  bootc rollback$/a\  s8_editor rollback-before-reboot
 ' /suite/drill.sh >> "$keydir/drill.sh"
-DRILL_OWNER_KEY="$keydir/owner.pub" creds "$keydir/drill.sh"
+DRILL_OWNER_KEY="$keydir/owners.pub" creds "$keydir/drill.sh"
 cp s6.vars s8.vars
 # Clear stale readiness markers before spawning QEMU (which opens logs later).
 : > s8.drill.log
@@ -37,6 +39,7 @@ for boot in 1 2 3; do
   done
   [[ $ready = 1 ]] || { tail -80 s8.drill.log; exit 1; }
   ssh "${sshargs[@]}" -i "$keydir/owner" root@127.0.0.1 'test "$(hostname)" = veg-xps-01 && echo S8-OWNER-KEY-PASS' | tee -a s8.ssh.log
+  ssh "${sshargs[@]}" -i "$keydir/owner-second" root@127.0.0.1 'echo S8-SECOND-OWNER-KEY-PASS' | tee -a s8.ssh.log
   # Offer no key, explicitly request each disabled method, and check the server
   # advertises only publickey; no password, token, or real secret is supplied.
   for method in password keyboard-interactive; do

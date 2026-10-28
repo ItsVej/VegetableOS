@@ -10,3 +10,8 @@ coverage/
 *.iso
 *.qcow2
 .DS_Store
+
+# Personal installer answers and private staging files may contain secrets.
+**/.tmp*
+vegos.toml
+!crates/veg-common/tests/fixtures/vegos.toml

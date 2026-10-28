@@ -5,7 +5,7 @@ id=11111111-1111-4111-8111-111111111111
 team=veg-test
 aud=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
 key=$CREDENTIALS_DIRECTORY/owner-key
-init=(veg-node init --hub --owner-ssh-key "$key" --tunnel-id "$id" --ssh-hostname ssh.example.invalid --access-team "$team" --access-aud "$aud")
+init=(veg-node init --hub --owner-ssh-key "$key" --owner-ssh-key "$key" --tunnel-id "$id" --ssh-hostname ssh.example.invalid --access-team "$team" --access-aud "$aud")
 s8_editor() {
   local esp
   esp=$(bootctl --print-esp-path)
@@ -41,6 +41,8 @@ test "$(hostname)" = veg-xps-01
 test "$(hostnamectl --static)" = veg-xps-01
 test "$(cat /etc/vegetableos/role)" = hub
 test "$(stat -Lc %a /root/.ssh/authorized_keys)" = 600
+test "$(wc -l < /root/.ssh/authorized_keys)" = 2
+echo S8-MULTI-KEY-DEDUP-PASS
 test "$(stat -Lc %a /root/.ssh)" = 700
 matchpathcon -V /root/.ssh /root/.ssh/authorized_keys
 sshd -t

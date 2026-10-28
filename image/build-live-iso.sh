@@ -101,11 +101,21 @@ truncate -s "${esp_mib}M" /work/efiboot.img
 mformat -F -i /work/efiboot.img ::
 mcopy -s -i /work/efiboot.img "$esp/EFI" "$esp/loader" "$esp/images" ::/
 printf 'ISO ESP bytes=%s payload bytes=%s\n' "$(stat -c %s /work/efiboot.img)" "$bytes"
+# Generic media carry no machine settings or secrets. This third partition is
+# deliberately outside the ISO file tree; personalise only its GPT byte range.
+truncate -s 16M /work/vegconfig.img
+mformat -i /work/vegconfig.img -v VEGCONFIG -N 0x56454731 ::
+printf '%s\n' 'VegetableOS config partition (VEGCONFIG).' \
+    'Put a validated version 1 vegos.toml here using veg iso personalize.' \
+    'Treat personalised media as a key until installed. See docs/personalised-install.md.' \
+    > /work/README.txt
+mcopy -i /work/vegconfig.img /work/README.txt ::/README.txt
 # Hybrid image: the EFI system partition is appended as a real GPT partition so UEFI
 # firmware boots the ISO from a USB stick (El Torito alone only works as optical media).
 # Include the appended ESP in the outer volume size: OVMF uses that boundary
 # for El Torito EFI images larger than the catalog's 16-bit sector count.
 xorriso -as mkisofs -R -J -V VEGOS-LIVE -partition_offset 16 \
-    -append_partition 2 0xef /work/efiboot.img -appended_part_as_gpt \
+    -append_partition 2 0xef /work/efiboot.img \
+    -append_partition 3 0x0c /work/vegconfig.img -appended_part_as_gpt \
     -e --interval:appended_partition_2:all:: -no-emul-boot \
     -o /output/vegetableos-live.iso "$iso"
