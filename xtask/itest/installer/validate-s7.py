@@ -1,8 +1,12 @@
 import json
 import pathlib
 import re
+import sys
 
-text = pathlib.Path('/work/s7.drill.log').read_text(errors='replace')
+scenario = sys.argv[1] if len(sys.argv) == 2 else "s7"
+assert scenario in ("s7", "s8")
+
+text = pathlib.Path(f'/work/{scenario}.drill.log').read_text(errors='replace').replace('S8-', 'S7-')
 # Parse real bootc JSON emitted on each boot, then check the boot order and identities.
 statuses = []
 for match in re.finditer(r'^STATUS-JSON:', text, re.M):

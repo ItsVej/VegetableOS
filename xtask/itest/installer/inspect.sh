@@ -25,7 +25,7 @@ bootctl --print-esp-path | grep -qx /boot
 bootctl status | grep -E 'Product: +systemd-boot '
 bootc status --json
 bootc status --json | jq -e '.status.booted.composefs | . != null and .missingVerityAllowed == false and .bootloader == "systemd"'
-test ! -e /usr/share/vegetableos/drill-marker
+if test -e /usr/share/vegetableos/drill-marker; then echo "FAIL: unexpected drill marker"; exit 1; fi
 echo S6-RPM-VA-BEGIN
 # rpm -Va returns 1 for recorded differences; preserve the full output and code.
 set +e

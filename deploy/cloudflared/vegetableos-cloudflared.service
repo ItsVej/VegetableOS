@@ -1,0 +1,21 @@
+[Unit]
+Description=Owner Access SSH tunnel
+Wants=network-online.target
+After=network-online.target sshd.service
+ConditionPathExists=/etc/cloudflared/{{TUNNEL_ID}}.json
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/cmp -s /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED
+ExecStartPre=/usr/bin/veg-node check-tunnel-credentials {{TUNNEL_ID}}
+ExecStart=/usr/bin/cloudflared --no-autoupdate --config /etc/cloudflared/config.yml tunnel run
+Restart=on-failure
+RestartSec=10s
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

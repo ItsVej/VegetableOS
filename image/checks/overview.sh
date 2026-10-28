@@ -72,6 +72,13 @@ cat > "$work/bin/lvs" <<'MOCK'
 #!/bin/sh
 printf '%s\n' '{"report":[{"lv":[{"vg_name":"vms","lv_name":"pool","lv_size":"10737418240","data_percent":"12.5","metadata_percent":"1.0","secret":"SECRET"}]}]}'
 MOCK
+mkdir -p "$work/esp/loader"
+printf 'editor no\n' > "$work/esp/loader/loader.conf"
+cat > "$work/bin/bootctl" <<MOCK
+#!/bin/sh
+printf '%s\n' '$work/esp'
+MOCK
+chmod +x "$work/bin/bootctl"
 chmod +x "$work/bin/bootc" "$work/bin/lvs"
 PATH="$work/bin:$PATH" /usr/libexec/vegetableos-facts
 facts=/run/vegetableos/facts.json
@@ -106,6 +113,26 @@ assert "1;4;38;2;124;190;142mHardware" in raw, raw
 logo = Path("/usr/share/vegetableos/vej-pod.txt").read_text()
 assert set(re.findall(r"\x1b\[[0-9;]*m", logo)) == {"\x1b[38;2;124;190;142m", "\x1b[0m"}, repr(logo)
 PYWIDTH
+# Cache the ESP value through the real collector, then exercise hub-only warnings.
+for setting in no yes missing; do
+    if [ "$setting" = missing ]; then rm "$work/esp/loader/loader.conf"
+    else printf 'editor %s\n' "$setting" > "$work/esp/loader/loader.conf"; fi
+    PATH="$work/bin:$PATH" /usr/libexec/vegetableos-facts
+    expected=$setting
+    [ "$setting" != missing ] || expected=unknown
+    jq -e --arg expected "$expected" '.esp_editor == $expected' "$facts" >/dev/null
+    for role in hub unassigned; do
+        jq --arg role "$role" '.node_role = $role' "$facts" > "$work/facts"
+        cp "$work/facts" "$facts"
+        fastfetch --config /usr/share/vegetableos/fastfetch/config.jsonc --logo none > "$work/editor-out"
+        if [ "$role" = hub ] && [ "$setting" != no ]; then
+            grep -q 'hub boot editor is not disabled' "$work/editor-out"
+        elif grep -q 'Warning:' "$work/editor-out"; then
+            echo 'FAIL: unexpected boot editor warning'; exit 1
+        fi
+    done
+done
+echo 'OVERVIEW-EDITOR-PASS: cached no/yes/unknown; warning only on hub with editor not no'
 # Today's install and absent version use honest display fallbacks.
 jq '.install_time = now | .booted_image.version = null' "$facts" > "$work/facts"
 cp "$work/facts" "$facts"

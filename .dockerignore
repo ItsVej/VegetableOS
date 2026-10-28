@@ -1,4 +1,4 @@
-# Explicit allow-list: image assets and only the Rust installer build inputs.
+# Explicit allow-list: image assets, bootstrap/installer sources and tunnel templates.
 *
 !image/
 !Cargo.toml
@@ -10,3 +10,17 @@ crates/*
 crates/veg-install/*
 !crates/veg-install/Cargo.toml
 !crates/veg-install/src/
+
+!crates/veg-common/
+crates/veg-common/*
+!crates/veg-common/Cargo.toml
+!crates/veg-common/src/
+!crates/veg-node/
+crates/veg-node/*
+!crates/veg-node/Cargo.toml
+!crates/veg-node/src/
+!deploy/
+deploy/*
+!deploy/cloudflared/
+!deploy/cloudflared/ssh.yml
+!deploy/cloudflared/vegetableos-cloudflared.service

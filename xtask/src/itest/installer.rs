@@ -1,4 +1,4 @@
-//! Containerized S1–S7 installer regression suite.
+//! Containerized S1–S8 installer regression suite.
 use super::{SUITE_IMAGE, execute};
 use std::{fs, path::Path, process::Command};
 

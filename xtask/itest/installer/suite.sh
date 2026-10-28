@@ -73,7 +73,8 @@ qemu-img compare -q s4-before.qcow2 s4a.qcow2; S4_COMPARE=$?
 blank s5a.qcow2; cp "$ISO" s5-stick.img
 vm s5 1200 -device qemu-xhci -drive if=none,id=U,format=raw,file=s5-stick.img -device usb-storage,drive=U,bootindex=0 \
    $(disk s5a.qcow2 A TARGET-A)
-[ "$VM_RC" = 0 ] && grep -q 'installation complete' s5.serial.log && grep -q 'Remove the installer medium' s5.serial.log && grep -q 'Install VegetableOS' s5.serial.log && ! grep -qi 'GRUB' s5.serial.log && res S5-usb-stick-install PASS || res S5-usb-stick-install FAIL
+if grep -qi GRUB s5.serial.log; then res S5-usb-stick-install 'FAIL (GRUB found)'; exit 1; fi
+[ "$VM_RC" = 0 ] && grep -q 'installation complete' s5.serial.log && grep -q 'Remove the installer medium' s5.serial.log && grep -q 'Install VegetableOS' s5.serial.log && res S5-usb-stick-install PASS || res S5-usb-stick-install FAIL
 
 # S6 inspect the booted system through systemd's SMBIOS unit credentials.
 . /suite/credentials.sh
@@ -84,10 +85,13 @@ timeout --foreground 420 qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m
   -drive if=pflash,format=raw,readonly=on,file=$OVMF -drive if=pflash,format=raw,file=s6.vars \
   "${CREDS[@]}" $(disk s5a.qcow2 A TARGET-A)
 S6_RC=$?
-if [ "$S6_RC" = 0 ] && grep -q '^S6-INSPECT-PASS' s6.drill.log && grep -q 'systemd-boot' s6.drill.log && grep -q 'login:' s6.serial.log && ! grep -qi GRUB s6.serial.log; then
+if grep -qi GRUB s6.serial.log; then res S6-installed-systemd-boot-composefs 'FAIL (GRUB found)'; exit 1; fi
+if [ "$S6_RC" = 0 ] && grep -q '^S6-INSPECT-PASS' s6.drill.log && grep -q 'systemd-boot' s6.drill.log && grep -q 'login:' s6.serial.log; then
   res S6-installed-systemd-boot-composefs PASS
 else res S6-installed-systemd-boot-composefs FAIL; fi
 rm -f s5-stick.img
+cp --reflink=auto --sparse=always s5a.qcow2 s8a.qcow2 || exit 1
 bash /suite/suite-s7.sh || exit 1
+bash /suite/suite-s8.sh || exit 1
 echo DONE
-if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 7 ]; then exit 1; fi
+if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 8 ]; then exit 1; fi

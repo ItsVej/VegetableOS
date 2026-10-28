@@ -5,11 +5,14 @@ Incus and its client, LVM2, nftables, Podman (for future quadlets), OpenSSH serv
 jq, dracut-live and systemd-boot-unsigned. cloudflared 2026.10.5-1 is the GitHub release RPM, pinned by SHA-256 and checked
 against Cloudflare's signed RPM (see [Pinned trust](#pinned-trust)). Smokescreen is built statically from commit
 `68e7b8218e226bc47d09ce705fdb8fed82145ceb` in a separate pinned Go builder.
-A Rust installer is included but remains inactive on installed nodes. No out-of-tree kernel modules are added.
+Rust binaries `veg-install` and `veg-node` are built in the pinned Rust stage.
+The installer remains inactive on installed nodes; `veg-node init --hub` is the
+root-only console bootstrap. No out-of-tree kernel modules are added.
 
 The reviewed enabled units, including SSH, audit and systemd-boot updates, are listed in
-`image/checks/enabled-units.txt` (enforced at build time). Incus and cloudflared are left unconfigured and inactive
-for later tasks. No login users, passwords, SSH keys or credentials are added.
+`image/checks/enabled-units.txt` (enforced at build time). Incus and cloudflared are initially unconfigured and inactive. Hub bootstrap
+renders a conditional, disabled tunnel unit; the owner verifies Access, places
+tunnel-only credentials and explicitly activates it. No login users, passwords, SSH keys or credentials are added.
 
 From the repository root on the ProBook dev bench, using Docker without sudo
 and with `type=image` mount support:
@@ -116,12 +119,28 @@ BLS path, so the required screen and serial console arguments stay on the
 installer CLI. Secure Boot authentication and sealed UKIs remain future work;
 fs-verity alone does not authenticate an unsigned BLS entry's root digest.
 
-The systemd-boot editor is enabled by default: console users can edit the kernel
-command line. There is no Secure Boot yet, and physical access already permits
-USB boot. #VOBP1T15 sets `editor no` on the hub host. Installed nodes
-currently boot through the removable-media fallback path (`EFI/BOOT/BOOTX64.EFI`);
-`bootctl status` reports no EFI boot variables. #VOBP1T15 must confirm that path
-on veg-xps-01's firmware.
+`veg-node init --hub` sets `editor no` on the ESP discovered by bootctl, retaining
+bootc's default entry and other settings. S8 verifies it across a distinct-image
+switch/reboot and rollback/reboot. There is no Secure Boot yet; physical access
+still permits USB boot. Installed nodes use the removable-media fallback path
+(`EFI/BOOT/BOOTX64.EFI`); `bootctl status` reports no EFI boot variables. The owner
+must confirm fallback boot, full power-cycle boot and menu edit refusal on
+veg-xps-01's firmware. See the [hub bootstrap](../docs/runbooks/hub-bootstrap.md)
+and [rollback](../docs/runbooks/rollback.md) runbooks. Hardware evidence remains
+pending the owner.
+
+Bootstrap validates exactly one public key, stops SSH while changing its policy,
+checks `sshd -t`, effective settings and the actual fixed systemd command (so
+`$OPTIONS` cannot bypass validation), installs root-only authorized keys
+with SELinux relabeling, and sets hostname and overview role. Dry-run writes
+nothing and requires root too. Forwarding is disabled: a direct cloudflared SSH
+ProxyCommand needs none; future node jumps need a separately scoped policy.
+`deploy/cloudflared/ssh.yml` is compiled into veg-node and also shipped as
+`/usr/share/vegetableos/cloudflared-ssh.yml`. No account credential or owner
+private key is shipped. The local Access-verification marker is the owner's
+acknowledgement of the exact rendered config, not a remote policy check or
+operation authorization. Changed bootstrap settings disable any existing tunnel
+unit; a changed UUID/hostname also invalidates an earlier acknowledgement.
 
 ## Unit invariants
 
@@ -582,8 +601,13 @@ composefs root’s synthetic capacity is omitted. “Machine” uses the product
 field has its own coloured key; section headers are bold/underlined in the brand
 colour, and the first line gives the hostname in bold brand colour. Green usage
 percentages use the brand colour; yellow/red warning thresholds are retained.
-The S1–S7 QEMU harness is now committed under `xtask/itest/installer/`; run it
+The S1–S8 QEMU harness is now committed under `xtask/itest/installer/`; run it
 with `cargo xtask itest installer` (see [bench commands](../docs/dev-bench.md)).
+S8 additionally bootstraps the hub with a container-generated ephemeral test key,
+checks owner-only SSH over container loopback (including disabled authentication
+methods), overview role, the credential-gated inactive tunnel and byte/metadata
+idempotency, then checks `editor no` through A→B→A. Guest outbound networking is
+blocked for S8. All scratch disks and ephemeral private keys are removed on exit.
 The earlier SSH overview captures remain task evidence outside Git.
 
 The T13 ISO previously passed S1–S7: ambiguous/data-only aborts without disk changes,
