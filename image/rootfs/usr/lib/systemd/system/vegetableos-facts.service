@@ -1,0 +1,40 @@
+[Unit]
+Description=Cache non-secret VegetableOS overview facts
+After=local-fs.target
+ConditionPathExists=/sysroot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/vegetableos-facts
+RuntimeDirectory=vegetableos
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+UMask=0022
+ProtectSystem=strict
+ReadWritePaths=/run/vegetableos
+ProtectHome=yes
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# LVM status needs /dev and CAP_SYS_ADMIN for device-mapper ioctls.
+# bootc compares /proc/1/ns/mnt with its existing systemd sandbox: CAP_SYS_PTRACE.
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SYS_PTRACE
+SystemCallArchitectures=native
+# bootc status remounts /sysroot inside the existing service mount namespace.
+SystemCallFilter=@system-service @mount
+SystemCallErrorNumber=EPERM
+IPAddressDeny=any
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+TimeoutStartSec=30
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Unprivileged display only. Missing/invalid facts leave the native modules usable.
+# The release fallback follows the booted image, never a baked-in Fedora release.
+. /usr/lib/os-release
+exec jq -r --arg field "$1" --arg release "${VERSION_ID:-unknown}" '
+    def value: if . == null then "unknown" else tostring end;
+    def safe: value | gsub("[[:cntrl:]]"; "");
+    def digest: safe | .[:19];
+    if (($field == "pool" and .lvm_ok != true) or
+        ((["digest", "built", "staged", "rollback"] | index($field)) != null and .bootc_ok != true)) then "unknown"
+    elif $field == "pool" then
+        if (.pools | length) == 0 then "not configured"
+        else [.pools[] | "\(.name | safe): \((.size_bytes / 1073741824 * 10 | floor) / 10) GiB, data \(.data_percent | value)%, meta \(.metadata_percent | value)%"] | join("; ") end
+    elif $field == "version" then (.booted_image.version // $release) | safe
+    elif $field == "digest" then .booted_image.digest | digest
+    elif $field == "rollback" then if .rollback_available then "available" else "none" end
+    elif $field == "role" then .node_role | safe
+    elif $field == "age" then
+        if .install_time then
+            ((now - .install_time) / 86400 | floor | if . <= 0 then "today" else "\(.) days" end)
+        else "unknown" end
+    elif $field == "built" then
+        (.booted_image.timestamp | if . then try (fromdateiso8601 | strftime("%Y-%m-%d %H:%M UTC")) catch "unknown" else "unknown" end)
+    elif $field == "staged" then
+        if .staged_image_digest then .staged_image_digest | digest else "none" end
+    elif $field == "approval" then
+        if .bootc_ok and .staged_awaiting_approval then "passkey required; approval not checked here" else empty end
+    else empty end' /run/vegetableos/facts.json 2>/dev/null

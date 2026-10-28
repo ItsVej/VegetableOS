@@ -434,3 +434,162 @@ the installer loses its `install_exec_t` label.
 Upstream references: [bootc source-image installation](https://bootc-dev.github.io/bootc/bootc-install.html#using-bootc-install-to-filesystem---source-imgref-imgref),
 [bootc 1.17.1 installation implementation](https://github.com/bootc-dev/bootc/blob/v1.17.1/crates/lib/src/install.rs),
 and [dracut live module](https://github.com/dracut-ng/dracut-ng/tree/main/modules.d).
+
+## SSH overview and operator kit (#VOBP1T13)
+
+The host includes Fedora 44’s `tmux btop jq ripgrep fd-find bat eza fish fastfetch`
+(`fd-find` provides `fd`), plus the pinned Starship binary. Packages use the same
+no-weak-dependencies/no-docs DNF options as the rest of the host. Root’s login
+shell is unchanged. No global Starship initialization is installed. Operators can
+opt in in their own shell configuration:
+
+```sh
+# ~/.bashrc, inside its interactive section:
+eval "$(starship init bash)"
+# ~/.config/fish/config.fish:
+starship init fish | source
+```
+
+Starship **v1.27.0**, `starship-x86_64-unknown-linux-musl.tar.gz`, SHA-256
+`10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b286969df89`, is fetched
+with `ADD --checksum` into a scratch stage and bind-mounted for extraction. Its
+archive never enters a shipped layer. The hash was verified against the release’s
+[published .sha256](https://github.com/starship/starship/releases/download/v1.27.0/starship-x86_64-unknown-linux-musl.tar.gz.sha256).
+The tagged upstream [ISC licence](https://github.com/starship/starship/blob/v1.27.0/LICENSE)
+is installed at `/usr/share/licenses/starship/LICENSE`. To bump: download the new
+release archive and its `.sha256` from `starship/starship`, verify with
+`printf '%s  %s\n' "$(cat "$archive.sha256")" "$archive" | sha256sum --check`
+(the published file contains only a hash), recheck the tagged licence, and update
+the URL, checksum, licence and this record together. Rebuild and run the image and SSH checks.
+
+Interactive SSH shells show fastfetch using
+`/usr/share/vegetableos/fastfetch/config.jsonc` and the build-rendered Vej pod ANSI
+logo. See [brand provenance](brand/README.md). Only the text logo ships; `chafa`,
+ImageMagick and `rsvg-convert` stay in a digest-pinned builder. Render tools follow
+Fedora's repositories; the committed preview and SHA-256 checks fail the build on
+any rendering change. Hardware probes are native
+fastfetch modules. The custom fields read the facts cache without privileges.
+No model or network request runs on login.
+
+Both `/etc/profile.d/vegetableos-overview.sh` (bash/sh) and
+`/etc/fish/conf.d/vegetableos-overview.fish` require an interactive shell, a nonempty `SSH_TTY`, a TTY on stdout,
+and an **unset** `VEG_OVERVIEW_SHOWN`. `~/.hushlogin` opts out. Before rendering,
+they export `VEG_OVERVIEW_SHOWN=1`; nested bash/fish shells and tmux windows inherit
+it and stay quiet (including when an inherited guard is set to an empty value). Local
+logins, remote commands (even `ssh -t host command`), non-TTY sessions and scp/sftp
+print no overview. Missing facts suppress those fields without screen errors.
+The build-time `image/checks/overview.sh` exercises gates, opt-out, projection,
+missing probes and pool formatting; the QEMU evidence checks actual SSH and scp.
+
+### Non-secret facts cache
+
+`vegetableos-facts.service` runs once at boot; `vegetableos-facts.timer` refreshes
+it every five minutes. The root process runs bounded `bootc status --json` and
+reporting-only `lvs`, projects an explicit allow-list through jq, then atomically
+renames a 0644 temporary file to `/run/vegetableos/facts.json`. Its parent directory
+is root-owned 0755; no unprivileged writer can replace the cache. The unit uses
+`ProtectSystem=strict`, `ReadWritePaths=/run/vegetableos`, `ProtectHome`, private
+temporary files, no new privileges, kernel/control-group protections and AF_UNIX
+only. `IPAddressDeny=any` also blocks IP traffic. Device visibility and only
+`CAP_SYS_ADMIN` (LVM device-mapper status ioctls) and `CAP_SYS_PTRACE` (bootc’s
+readlink of `/proc/1/ns/mnt`) are retained. `lvs` is a reporting command; its
+`--readonly` flag is deliberately omitted because it suppresses live device-mapper
+data/metadata usage percentages. Native system
+calls are restricted to `@system-service` plus `@mount`: this bootc status
+implementation remounts `/sysroot` in the mount namespace already established by
+systemd’s filesystem sandbox. `RestrictNamespaces=yes` still prohibits new
+namespaces and namespace entry; bootc status succeeds without either. Clock and hostname
+changes are restricted. The installed VM verifies both bootc and real LVM thin-pool
+probes under these restrictions; see the task evidence for before/after exposure.
+
+| Field | Meaning |
+| --- | --- |
+| `bootc_ok`, `lvm_ok` | Whether each probe succeeded; failed probes display `unknown` for the corresponding deployment or VM pool fields |
+| `booted_image.digest`, `.timestamp`, `.version` | Full content digest, image build timestamp and optional image version; null when unavailable |
+| `staged_image_digest` | Staged image digest, or null |
+| `staged_awaiting_approval` | Conservative attention flag when bootc reports a staged deployment; null on probe failure, never proof of authorization |
+| `rollback_available` | Whether bootc reports a rollback deployment; null on probe failure |
+| `install_time` | Unix seconds from the installed root filesystem’s birth time; null if unsupported |
+| `pools` | Thin pools only: `name` (VG/LV), `size_bytes`, `data_percent`, `metadata_percent`; empty array means not configured only when `lvm_ok` is true |
+| `node_role` | First line of `/etc/vegetableos/role`, a maximum 48-character ASCII identifier (`A-Z a-z 0-9 _ -`), otherwise `unassigned` |
+
+No raw bootc/LVM output, credentials, arbitrary configuration contents or network
+addresses are persisted. Text fields have terminal control characters removed.
+“Image built: YYYY-MM-DD HH:MM UTC” is the booted image’s build timestamp.
+An “Updated” field is deliberately omitted: bootc status has no applied timestamp;
+its numbered BLS entries are rewritten when staging/rolling back, and composefs
+content can be reused on rollback. Their filesystem times cannot reliably name
+when the currently booted deployment was applied. Installation age uses root
+filesystem birth time and survives image switches; zero days displays as “today”.
+The OCI version label is committed as `0.1.0-beta` in the Containerfile.
+The rechunker derives the matching manifest annotation from that label because
+[composefs bootc 1.17.1 reads the annotation](https://github.com/bootc-dev/bootc/blob/v1.17.1/crates/lib/src/bootc_composefs/status.rs#L631).
+The ISO builder reads Docker save’s OCI layout via `oci-archive` rather than the
+`docker-archive` conversion that discards manifest annotations, and asserts the
+packaged label and annotation match. If bootc has no version, the display falls back to `/usr/lib/os-release`’s `VERSION_ID`.
+Overview digests use `sha256:` plus 12 hex digits; facts and bootc status retain
+full digests. Role and staged-update changes can be stale for up to five minutes
+(plus the timer’s 30-second accuracy window); `systemctl start vegetableos-facts.service`
+refreshes them immediately. Phase 1 has no passkey approval verifier: a staged
+update has a separate “Approval: passkey required; approval not checked here” row.
+The cache and fastfetch never approve or apply updates. Adoption
+and the later passkey workflow must supply authorization; automatic updates stay
+masked.
+
+### Measured kit and image size
+
+On `db-probook-01`, using the same pinned base and rechunker as T12:
+
+| Measurement | Bytes | Delta from T12 |
+| --- | ---: | ---: |
+| T12 image baseline | 3,297,168,075 | — |
+| T12 plus operator kit only | 3,386,615,034 | +89,446,959 |
+| T13 full image | 3,389,276,768 | +92,108,693 |
+| T12 ISO baseline | 2,031,865,856 | — |
+| T13 ISO | 2,068,975,616 | +37,109,760 |
+
+The isolated kit measurement adds only the requested Fedora packages (including
+their dependencies) and pinned Starship binary to the preserved T12 image, then
+rechunks it identically. It does not add the overview or regenerate the initramfs.
+Added RPM installed-size metadata totals 50,090,346 bytes, separately from
+Starship; that metric is not Docker image bytes. The full T13 delta also includes
+facts/configuration and the regenerated initramfs. Builder render tools and the
+Starship archive are absent from the shipped image.
+
+### Measured SSH cost and protocol checks
+
+On a fresh installation of this ISO in QEMU/KVM inside Docker on `db-probook-01`
+(q35, four vCPUs, 6 GiB RAM), five warm fastfetch runs writing the complete overview
+to an allocated SSH terminal, after one explicit warm-up, took **19 / 16 / 15 /
+17 / 16 ms** (mean 16.6 ms; maximum 19 ms, target <25 ms). An earlier unwarmed
+run took 44 ms; this is a warm-cache target, not a hard cold-start
+bound. This measures the overview process, excluding SSH transport,
+PAM and the shell’s own startup. Interactive bash and fish show the overview;
+`~/.hushlogin` and non-TTY stdout suppress it. `ssh host true` produced zero stdout
+and stderr bytes, `ssh host 'echo ok'` produced exactly `6f 6b 0a`, and an scp
+upload/download was byte-identical. A forced TTY command session (`ssh -tt host
+true`) was also silent. The installed facts service returned `Result=success`;
+the cache was `644 root:root`. A valid node-role identifier refreshed correctly;
+an invalid identifier fell back to `unassigned`. Nested `bash -i` and interactive
+fish inherited the marker, and both initial and new tmux windows showed no
+overview; captured panes confirmed `VEG_OVERVIEW_SHOWN=1`. The installed facts
+unit’s `systemd-analyze security` exposure fell from **6.7 MEDIUM to 2.6 OK**
+while bootc status and real LVM thin-pool usage queries remained functional.
+
+“System disk” reports only `/var`, the node’s writable system filesystem; the
+composefs root’s synthetic capacity is omitted. “Machine” uses the product name;
+“Board” uses `name (vendor)`. Missing QEMU hardware fields stay silent. Every
+field has its own coloured key; section headers are bold/underlined in the brand
+colour, and the first line gives the hostname in bold brand colour. Green usage
+percentages use the brand colour; yellow/red warning thresholds are retained.
+The QEMU harness and captures remain task evidence outside Git; #VOBP1T14 owns
+the committed integration harness.
+
+The T13 ISO previously passed S1–S7: ambiguous/data-only aborts without disk changes,
+automatic and explicit installs, real CD-ROM/USB firmware boots, installed
+systemd-boot/composefs inspection, and A→B→A switch/rollback with distinct boot
+digests. After the probe/display corrections, S6/S7 and the SSH checks passed
+again; S1–S5 were not rerun because the installer was unchanged. The installed
+service also exposed the staged digest and attention flag
+during S7. The four T12 RPM file-capability mismatches remain the documented T14
+follow-up; this task does not change them.

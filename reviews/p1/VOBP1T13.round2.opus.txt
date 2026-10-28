@@ -1,0 +1,47 @@
+**Round 2 for #VOBP1T13 (commit `037e875` against `f16ccff`): not a clean review, but there are no blockers and nothing medium.** All four round-1 mediums, all ten lows and the nits are fixed. The logo and key-colouring requests are met. Four new low findings and a few nits remain, all small edits.
+
+I read the diff, the round-1 record and the captures in `/tmp/VOBP1T13-suite/`. I applied the code-review, security-review and UI/UX criteria directly rather than running those skills as sub-agents. I did not re-run `mise run check` or any image build, so pass/fail results below are Sol's evidence, which I cross-checked against the raw captures.
+
+## Round-1 findings: all fixed
+
+| Item | Status | What I checked |
+|---|---|---|
+| M1 overview repeats in tmux and nested shells | Fixed | `profile.d/vegetableos-overview.sh:4-5` and the fish file both set and check `VEG_OVERVIEW_SHOWN`, and an empty value also counts as set. `overview.sh:243-265` tests bash→bash/fish and fish→bash/fish children, `guard=1` and `guard=''`. The QEMU captures show one overview per login, `BASH-CHILD-GUARD=1`, `FISH-CHILD-GUARD=1`, and quiet initial and new tmux windows. `sudo -i` and `su -` drop `SSH_TTY`, so they stay quiet too. |
+| M2 red `Disk (/) 100%` | Fixed | "System disk" now reads `/var` (`config.jsonc:595-599`), and `overview.sh:297-299` asserts it. |
+| M3 board/machine | Fixed | A `Machine` row (product name) comes before `Board`, which is formatted as `{name} ({vendor})`. QEMU leaves the board empty, so I'm not flagging that. |
+| M4 "last image update" label | Fixed | The row is relabelled "Image built". The README explains why there is no honest "applied" time. |
+| L1 digest wraps at 80 columns | Fixed | Digests show `sha256:` plus 12 hex digits, and an 80-column check runs at build time. |
+| L2 inverted hierarchy | Fixed | Each field has its own command module and key. Every key in the ANSI capture is bold `38;2;124;190;142`, and section headers are bold, underlined and the same colour. |
+| L3 hostname | Fixed | The title module is first. |
+| L4 hard-coded version | Fixed | The `0.1.0-beta` OCI label is propagated to the manifest annotation and asserted in the ISO build; the fallback reads `os-release` `VERSION_ID`. |
+| L5 service hardening | Fixed | Exposure drops from 6.7 to 2.6. The 2.6 result in `security-after.txt` and `hardening-mount-group-probe.txt` shows bootc status and real thin-pool percentages working under the final sandbox. The stricter "final-probe" (2.4) broke bootc, so it was correctly not adopted. |
+| L6 logo reproducibility | Fixed | The builder is pinned by digest and the render tools by exact version. The committed preview and the SHA-256 of the ANSI output are both checked at build. |
+| L7 logo legibility | Fixed | The logo is a crisp single-colour silhouette with no dithering. The output contains only `#7CBE8E` and reset codes (asserted in `overview.sh:304-305`). The pod and its three peas read as separate shapes. |
+| L8 brand provenance | Fixed | Links point to Vej's own LICENSE at `6e9e3c3`, with a trademark note. |
+| L9 facts up to 5 minutes stale | Accepted | Documented, with a manual refresh command. The optional path unit was not added. |
+| L10 unused `reference` field | Fixed | Dropped from the allow-list, and the build check asserts it. |
+| Nits | Fixed | The row shows `Rollback: available/none`, and a zero install age shows "today". |
+
+Security is still fine. The facts file holds only allow-listed fields, control characters are stripped both when facts are written and when they are displayed, the file is written atomically as 0644 under a root-owned 0755 directory, and the build test confirms no `SECRET` field leaks. The protocol gates still hold: `ssh host true` prints 0 bytes, `echo ok` returns exactly `6f 6b 0a`, scp round-trips byte-identical, and `-tt` sessions stay quiet.
+
+## Low
+
+1. **The plan's Changed list is missing two files** (`plans/beta-phased-plan.md:490`). The diff touches `image/rechunk.sh` (manifest version annotation) and `image/build-live-iso.sh` (switch from `docker-archive` to `oci-archive`, plus the version assertion), but the list doesn't name them. The archive switch changes how the installer's source image is packaged. S1–S7 passed on it, but it should be visible in the plan and the PR description.
+2. **The plan still says "last image update"** (`plans/beta-phased-plan.md:481`), while the overview now deliberately shows "Image built". Record the deviation in the plan bullet or the PR description so the spec and the implementation agree.
+3. **The exact version pins will eventually break the build for no real reason** (`image/Containerfile:17-19`). Fedora's updates repository only keeps the latest build. Once chafa, librsvg2 or ImageMagick gets an update, `dnf install <exact version>` fails even though the logo output might not change. ImageMagick updates often. The preview and SHA-256 checks already make any rendering change fail loudly.
+   - **Fix:** drop the version pins and rely on those two checks, or fetch the exact RPMs from Koji by URL with `--checksum`.
+4. **A failed probe is shown as a definite "none"** (`usr/libexec/vegetableos-facts:451-453,476-477`; `vegetableos-overview-facts:502,506,515`). If `bootc status` times out or fails, the facts become `{}`, and the overview says `Staged update: none` and `Rollback: none`. If `lvs` fails, it says `VM pool: not configured`. On an attention surface, that hides a pending update when the real answer is "unknown". `overview.sh:317-318` currently treats this as the expected behaviour.
+   - **Fix:** record a per-probe success flag (or keep the fields null) and display `unknown` when a probe failed.
+
+## Nits
+
+- **Hostname title is unstyled** (`config.jsonc:563-566`): it is plain text, so it looks weaker than the keys. Consider `"format": "{#1;38;2;124;190;142}{host-name}"`.
+- **Two greens side by side:** percentages use fastfetch's 16-colour `[32m` green next to the truecolour brand green. It's semantic colouring (it turns yellow and red at thresholds), so this is acceptable. Set `display.percent.color` if you want one palette.
+- **"Approval: passkey required (not verified)" is ambiguous:** it can read as "the passkey failed verification". Something like `passkey required; approval not checked here` would be clearer.
+- **README wording conflict** (`image/README.md:486`): it says "read-only LVM probes", but a few lines later it says `--readonly` is deliberately omitted. Say "reporting-only `lvs`" instead.
+- **The logo starts with a blank row** (`vej-pod-preview.txt:1`). It happens to line up with the hostname row, so it's harmless.
+- **Evidence commit doesn't exist here:** `VOBP1T13-evidence.txt` names commit `c6a9f56`, which isn't in this worktree. HEAD is `037e875`, with the same subject, author date and 23-file/655-line stats, and tree `e92c749`. Confirm that `c6a9f56^{tree}` is `e92c749` on db-probook-01 before writing the review record against `037e875`.
+
+## Verdict
+
+**Not clean.** No blockers and nothing medium. Fixing Low 1 and 2 (plan edits) and Low 4 (a small facts and display change), plus either option in Low 3, should give a clean round 3. Those changes don't need a new SSH capture, only a re-run of `overview.sh` and `mise run check`.
