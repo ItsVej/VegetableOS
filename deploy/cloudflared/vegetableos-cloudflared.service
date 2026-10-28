@@ -5,6 +5,7 @@ After=network-online.target sshd.service
 ConditionPathExists=/etc/cloudflared/{{TUNNEL_ID}}.json
 
 [Service]
+ExecCondition=/usr/libexec/vegetableos-firstboot-ready
 Type=simple
 ExecStartPre=/usr/bin/cmp -s /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED
 ExecStartPre=/usr/bin/veg-node check-tunnel-credentials {{TUNNEL_ID}}

@@ -1,0 +1,301 @@
+//! One-shot configuration. Commands never receive secret values and their output
+//! is discarded by the production runner. Only static step names reach facts.
+use rustix::fs::{Mode, OFlags};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    path::{Path, PathBuf},
+};
+use veg_common::install_config::{InstallConfig, Role};
+use zeroize::Zeroizing;
+
+pub const PENDING: &str = "var/lib/vegetableos/firstboot.toml";
+pub const RESULT: &str = "var/lib/vegetableos/firstboot-result";
+pub const ACCESS_CHECK_COMMAND: &str = "install -o root -g root -m 0600 /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED";
+type Result<T> = std::result::Result<T, &'static str>;
+
+/// Atomically publish private state; never leave a permissive intermediate file.
+/// # Errors
+/// Removes a stale staging file after power loss; fails on writes or sync errors.
+pub fn private_write(path: &Path, text: &str) -> std::io::Result<()> {
+    let parent = path.parent().ok_or(std::io::ErrorKind::InvalidInput)?;
+    no_symlink_ancestors(path)?;
+    fs::create_dir_all(parent)?;
+    let temp = path.with_extension("pending");
+    remove_stale(&temp)?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&temp)?;
+    let result = (|| {
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        fs::rename(&temp, path)?;
+        File::open(parent)?.sync_all()
+    })();
+    let _ = fs::remove_file(temp);
+    result
+}
+
+fn no_symlink_ancestors(path: &Path) -> std::io::Result<()> {
+    for ancestor in path.ancestors() {
+        if fs::symlink_metadata(ancestor).is_ok_and(|m| m.is_symlink()) {
+            return Err(std::io::ErrorKind::InvalidInput.into());
+        }
+    }
+    Ok(())
+}
+fn remove_stale(temp: &Path) -> std::io::Result<()> {
+    match fs::remove_file(temp) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+// Interrupted transactions do not reapply destinations, so remove their private
+// staging copies explicitly rather than waiting for another private_write.
+fn cleanup_staging(root: &Path) -> std::io::Result<()> {
+    for relative in [
+        RESULT,
+        "etc/hostname",
+        "etc/vegetableos/role",
+        "var/roothome/.ssh/authorized_keys",
+        "etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection",
+        "var/lib/vegetableos/adoption.json",
+    ] {
+        let dest = root.join(relative);
+        no_symlink_ancestors(&dest)?;
+        remove_stale(&dest.with_extension("pending"))?;
+    }
+    let cloudflared = root.join("etc/cloudflared");
+    no_symlink_ancestors(&cloudflared)?;
+    if cloudflared.exists() {
+        for entry in fs::read_dir(cloudflared)? {
+            let temp = entry?.path();
+            if temp.extension().is_some_and(|e| e == "pending") {
+                remove_stale(&temp)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn path(root: &Path, relative: &str) -> PathBuf {
+    root.join(relative)
+}
+fn write(root: &Path, relative: &str, text: &str) -> Result<()> {
+    private_write(&path(root, relative), text).map_err(|_| "write")
+}
+
+// NetworkManager's keyfile string escaping, including leading/trailing spaces.
+fn escape(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\\' => "\\\\".into(),
+            ' ' => "\\s".into(),
+            _ => c.to_string(),
+        })
+        .collect()
+}
+
+#[allow(clippy::too_many_lines, clippy::format_collect)] // Ordered transaction; SSID is <=32 bytes.
+fn apply(
+    c: &InstallConfig,
+    root: &Path,
+    run: &mut impl FnMut(&str, &[&str]) -> Result<()>,
+) -> Result<()> {
+    write(root, "etc/hostname", &format!("{}\n", c.machine.hostname))?;
+    write(
+        root,
+        "etc/vegetableos/role",
+        if c.machine.role == Role::Hub {
+            "hub\n"
+        } else {
+            "node\n"
+        },
+    )?;
+    for relative in ["etc/hostname", "etc/vegetableos/role"] {
+        fs::set_permissions(path(root, relative), fs::Permissions::from_mode(0o644))
+            .map_err(|_| "write")?;
+    }
+    fs::set_permissions(
+        path(root, "etc/vegetableos"),
+        fs::Permissions::from_mode(0o755),
+    )
+    .map_err(|_| "write")?;
+    let keys = c
+        .owner
+        .ssh_keys
+        .iter()
+        .map(|key| veg_common::validation::public_key(key).map_err(|_| "owner-keys"))
+        .collect::<Result<String>>()?;
+    write(root, "var/roothome/.ssh/authorized_keys", &keys)?;
+    fs::set_permissions(
+        path(root, "var/roothome/.ssh"),
+        fs::Permissions::from_mode(0o700),
+    )
+    .map_err(|_| "owner-keys")?;
+    if let Some(wifi) = &c.network.wifi {
+        let text = Zeroizing::new(format!(
+            "[connection]\nid=vegetableos-wifi\nuuid=bf665b11-5b77-4ff0-9705-b1c50fa2d017\ntype=wifi\nautoconnect=true\n[wifi]\nmode=infrastructure\nssid={}\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={}\n[ipv4]\nmethod=auto\n[ipv6]\nmethod=auto\n",
+            wifi.ssid
+                .as_bytes()
+                .iter()
+                .map(|b| format!("{b};"))
+                .collect::<String>(),
+            escape(wifi.passphrase.expose())
+        ));
+        write(
+            root,
+            "etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection",
+            &text,
+        )?;
+    }
+    run(
+        "restorecon",
+        &[
+            "-RF",
+            "/etc/hostname",
+            "/etc/vegetableos",
+            "/var/roothome/.ssh",
+        ],
+    )?;
+    if c.network.wifi.is_some() {
+        run(
+            "restorecon",
+            &["-RF", "/etc/NetworkManager/system-connections"],
+        )?;
+    }
+    run(
+        "hostnamectl",
+        &["set-hostname", "--transient", &c.machine.hostname],
+    )
+    .map_err(|_| "hostname")?;
+    if c.machine.role == Role::Hub {
+        let mut args = vec![
+            "init",
+            "--hub",
+            "--defer-services",
+            "--owner-ssh-key",
+            "/var/roothome/.ssh/authorized_keys",
+            "--hostname",
+            &c.machine.hostname,
+        ];
+        if let Some(cf) = &c.cloudflare {
+            write(
+                root,
+                &format!("etc/cloudflared/{}.json", cf.tunnel_id),
+                cf.credentials_json.expose(),
+            )?;
+            run("restorecon", &["-RF", "/etc/cloudflared"])?;
+            args.extend([
+                "--tunnel-id",
+                &cf.tunnel_id,
+                "--ssh-hostname",
+                &cf.ssh_hostname,
+                "--access-team",
+                &cf.access_team,
+                "--access-aud",
+                &cf.access_aud,
+            ]);
+        }
+        run("veg-node", &args).map_err(|_| "hub-init")?;
+        // A personalised config is not the owner's T15 Access acknowledgement.
+        // init leaves the tunnel disabled until the owner checks remote policy.
+        // init stops SSH while changing policy. Requeue it without waiting on
+        // this service's Before=sshd ordering; the result gate opens after commit.
+        run("systemctl", &["--no-block", "start", "sshd.service"]).map_err(|_| "hub-init")?;
+    } else if let Some(a) = &c.adoption {
+        // Phase 8 consumes this private JSON; it is not an adoption approval.
+        let adoption = Zeroizing::new(serde_json::to_string(a).map_err(|_| "adoption")?);
+        write(root, "var/lib/vegetableos/adoption.json", &adoption)?;
+        run("restorecon", &["-RF", "/var/lib/vegetableos"])?;
+    }
+    Ok(())
+}
+
+/// Run at most once, including after interruption. No retry can silently widen
+/// partially applied state. Interrupted runs are recorded as failed and cleaned.
+/// # Errors
+/// Returns only static step identifiers; never parser or command output.
+pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) -> Result<()> {
+    let pending = path(root, PENDING);
+    let result = path(root, RESULT);
+    // The installer's handoff may have lost power before its rename; the unit
+    // also starts when only this temp exists (see vegetableos-firstboot.service).
+    remove_stale(&pending.with_extension("pending")).map_err(|_| "cleanup")?;
+    if result.exists() {
+        if pending.exists() {
+            fs::remove_file(pending).map_err(|_| "cleanup")?;
+        }
+        if fs::read_to_string(&result).is_ok_and(|s| s == "ok\n") {
+            return Ok(());
+        }
+        // Only failed or interrupted runs can leave private staging copies.
+        cleanup_staging(root).map_err(|_| "cleanup")?;
+        return Err("interrupted");
+    }
+    if !pending.exists() {
+        return Ok(());
+    }
+    // Durable intent precedes all effects. On power loss this remains failed.
+    if private_write(&result, "failed:interrupted\n").is_err() {
+        // Destroy the secrets but keep the transport present, so the remote
+        // access gate stays closed; a later boot records a failure.
+        if !fs::symlink_metadata(&pending).is_ok_and(|m| m.is_file()) {
+            return Err("cleanup");
+        }
+        rustix::fs::open(
+            &pending,
+            OFlags::WRONLY | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            Mode::empty(),
+        )
+        .map_err(std::io::Error::from)
+        .and_then(|fd| File::from(fd).sync_all())
+        .map_err(|_| "cleanup")?;
+        return Err("result");
+    }
+    let applied = (|| {
+        let meta = fs::symlink_metadata(&pending).map_err(|_| "config")?;
+        if !meta.is_file() || meta.permissions().mode() & 0o777 != 0o600 {
+            return Err("config-permissions");
+        }
+        let mut text = Zeroizing::new(String::new());
+        File::open(&pending)
+            .map_err(|_| "config")?
+            .take(1024 * 1024 + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| "config")?;
+        let config = InstallConfig::parse(&text).map_err(|_| "config")?;
+        apply(&config, root, &mut run)
+    })();
+    // Always destroy the transport copy, including malformed and failed configs.
+    let applied = fs::remove_file(&pending)
+        .map_err(|_| "cleanup")
+        .and(applied);
+    if applied.is_err() {
+        // Disable remote entry points after a partial hub transaction.
+        let _ = run("systemctl", &["disable", "vegetableos-cloudflared.service"]);
+        let _ = run(
+            "systemctl",
+            &[
+                "--no-block",
+                "stop",
+                "vegetableos-cloudflared.service",
+                "sshd.service",
+            ],
+        );
+    }
+    let status = match &applied {
+        Ok(()) => "ok".into(),
+        Err(step) => format!("failed:{step}"),
+    };
+    private_write(&result, &format!("{status}\n")).map_err(|_| "result")?;
+    applied
+}
+
+#[cfg(test)]
+mod tests;

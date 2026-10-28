@@ -275,3 +275,120 @@ fn candidate_fields_escape_terminal_controls_even_for_rejected_names() {
     assert!(error.contains(r"disk\u{7}"), "{error}");
     assert!(!error.chars().any(|c| c.is_control() && c != '\n'));
 }
+
+fn rule() -> veg_common::install_config::Target {
+    use veg_common::install_config::*;
+    Target::Rule(RuleTarget {
+        rule: DiskRule {
+            bus: Bus::Sata,
+            min_size: 64 << 30,
+            max_size: 1024 << 30,
+            model: "FAKE MODEL".into(),
+        },
+        wipe: true,
+    })
+}
+#[test]
+fn rules_require_unique_match_and_wipe_and_exclude_boot() {
+    use veg_common::install_config::Target;
+    let mut snapshot = Snapshot::parse(include_str!("../fixtures/data.json")).unwrap();
+    for d in &mut snapshot.blockdevices {
+        d.tran = Some("sata".into());
+        d.model = Some("FAKE MODEL".into());
+    }
+    let t = rule();
+    assert_eq!(
+        select_target(&snapshot, &t, "/dev/sdb").unwrap().name,
+        "/dev/sda"
+    );
+    assert!(select_target(&snapshot, &t, "/dev/sda").is_err());
+    let mut duplicate = snapshot.blockdevices[0].clone();
+    duplicate.name = "/dev/sdc".into();
+    snapshot.blockdevices.push(duplicate);
+    assert!(
+        select_target(&snapshot, &t, "/dev/sdb")
+            .unwrap_err()
+            .0
+            .contains("found 2")
+    );
+    let mut t = rule();
+    if let Target::Rule(t) = &mut t {
+        t.wipe = false;
+    }
+    assert!(
+        select_target(&snapshot, &t, "/dev/sdb")
+            .unwrap_err()
+            .0
+            .contains("wipe = true")
+    );
+    let mut t = rule();
+    if let Target::Rule(t) = &mut t {
+        t.rule.model = "no match".into();
+    }
+    assert!(
+        select_target(&snapshot, &t, "/dev/sdb")
+            .unwrap_err()
+            .0
+            .contains("found 0")
+    );
+}
+#[test]
+fn config_serial_can_choose_a_data_disk() {
+    use veg_common::install_config::{SerialTarget, Target};
+    let snapshot = Snapshot::parse(include_str!("../fixtures/data.json")).unwrap();
+    let target = Target::Serial(SerialTarget {
+        serial: "INTERNAL".into(),
+    });
+    assert_eq!(
+        select_target(&snapshot, &target, "/dev/sdb").unwrap().name,
+        "/dev/sda"
+    );
+    assert!(select_target(&snapshot, &target, "/dev/sda").is_err());
+}
+#[test]
+fn optical_and_usb_boot_ancestry_is_whole_device() {
+    let mut snapshot = Snapshot::parse(include_str!("../fixtures/usb-stick.json")).unwrap();
+    let boot = boot_device(&snapshot).unwrap().name.clone();
+    assert_eq!(boot, "/dev/sdb");
+    let disk = snapshot
+        .blockdevices
+        .iter_mut()
+        .find(|d| d.name == boot)
+        .unwrap();
+    disk.name = "/dev/sr0".into();
+    disk.kind = "rom".into();
+    assert_eq!(boot_device(&snapshot).unwrap().name, "/dev/sr0");
+}
+
+#[test]
+fn rules_reject_usb_and_match_virtio_trimmed_model_and_inclusive_bounds() {
+    use veg_common::install_config::{Bus, Target};
+    let mut target = rule();
+    let mut snapshot = Snapshot::parse(include_str!("../fixtures/data.json")).unwrap();
+    snapshot.blockdevices.truncate(1);
+    let disk = &mut snapshot.blockdevices[0];
+    disk.name = "/dev/vda".into();
+    disk.tran = None;
+    disk.model = Some("  FAKE MODEL  ".into());
+    if let Target::Rule(t) = &mut target {
+        t.rule.bus = Bus::Usb;
+    }
+    assert!(
+        select_target(&snapshot, &target, "/dev/sdb")
+            .unwrap_err()
+            .0
+            .contains("external USB disks by serial")
+    );
+    if let Target::Rule(t) = &mut target {
+        t.rule.bus = Bus::Virtio;
+    }
+    let min = 64 << 30;
+    let max = 1024 << 30;
+    for size in [min - 1, min, max, max + 1] {
+        snapshot.blockdevices[0].size = size;
+        assert_eq!(
+            select_target(&snapshot, &target, "/dev/sdb").is_ok(),
+            (min..=max).contains(&size)
+        );
+    }
+}

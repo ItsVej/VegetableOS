@@ -23,11 +23,23 @@ if esp=$(timeout 5 bootctl --print-esp-path 2>/dev/null) && [ -r "$esp/loader/lo
     editor=$(awk 'tolower($1) == "editor" { value = tolower($2) }
         END { if (value ~ /^(no|yes|0|1|true|false|on|off)$/) print value; else print "unknown" }' "$esp/loader/loader.conf")
 fi
+firstboot=not-configured
+[ ! -e /var/lib/vegetableos/firstboot.toml ] || firstboot=failed:interrupted
+if [ -r /var/lib/vegetableos/firstboot-result ]; then
+    IFS= read -r firstboot < /var/lib/vegetableos/firstboot-result || :
+    case "$firstboot" in ok|failed:interrupted|failed:config|failed:config-permissions|failed:write|failed:owner-keys|failed:hostname|failed:hub-init|failed:adoption|failed:cleanup|failed:command|failed:result) ;; *) firstboot=failed:result ;; esac
+fi
+# This is local acknowledgement state, never a claim about remote Access policy.
+tunnel_access=not-configured
+if [ "$role" = hub ] && [ -f /etc/cloudflared/config.yml ]; then
+    tunnel_access=awaiting-owner-access-check
+    [ ! -f /etc/cloudflared/ACCESS-POLICY-VERIFIED ] || tunnel_access=acknowledged
+fi
 tmp=$(mktemp /run/vegetableos/.facts.XXXXXX)
 trap 'rm -f "$tmp"' EXIT HUP INT TERM
 jq -n --argjson status "$status" --argjson pools "$pools" \
     --argjson bootc_ok "$bootc_ok" --argjson lvm_ok "$lvm_ok" \
-    --argjson installed "$installed" --arg role "$role" --arg editor "$editor" '
+    --arg tunnel_access "$tunnel_access" --arg firstboot "$firstboot" --argjson installed "$installed" --arg role "$role" --arg editor "$editor" '
     def text: if type == "string" then gsub("[[:cntrl:]]"; "") else null end;
     def number: tonumber? // null;
     $status.status as $s |
@@ -46,6 +58,6 @@ jq -n --argjson status "$status" --argjson pools "$pools" \
           size_bytes: (.lv_size | number),
           data_percent: (.data_percent | number),
           metadata_percent: (.metadata_percent | number)} ],
-     node_role: $role, esp_editor: $editor}' > "$tmp"
+     tunnel_access: $tunnel_access, firstboot: $firstboot, node_role: $role, esp_editor: $editor}' > "$tmp"
 chmod 0644 "$tmp"
 mv -f "$tmp" /run/vegetableos/facts.json

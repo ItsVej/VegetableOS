@@ -1,0 +1,6 @@
+#!/bin/sh
+# Generic/manual bootstrap has no result. Personal installs must finish fully
+# before any remote entry point opens, including after an interrupted boot.
+result=/var/lib/vegetableos/firstboot-result
+[ ! -e /var/lib/vegetableos/firstboot.toml ] || exit 1
+[ ! -e "$result" ] || { IFS= read -r status < "$result" && [ "$status" = ok ]; }

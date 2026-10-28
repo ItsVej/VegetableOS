@@ -174,4 +174,24 @@ PATH="$work/bin:$PATH" /usr/libexec/vegetableos-facts
 jq -e '.bootc_ok == true and .lvm_ok == true and .staged_awaiting_approval == false and .rollback_available == false and .pools == []' "$facts" >/dev/null
 /usr/libexec/vegetableos-overview-facts pool | grep -qx 'not configured'
 echo 'OVERVIEW-PROBE-PASS: both probes empty -> staged, rollback none; VM pool not configured'
+# Pending owner Access check is visible without reading or projecting secrets.
+jq '.tunnel_access = "awaiting-owner-access-check"' "$facts" > "$work/facts"
+cp "$work/facts" "$facts"
+/usr/libexec/vegetableos-overview-facts tunnel > "$work/tunnel"
+grep -qx 'disabled until owner Access check (runbook step 6)' "$work/tunnel"
+python3 "$work/terminal-check.py" "fastfetch --config /usr/share/vegetableos/fastfetch/config.jsonc" > "$work/overview-tunnel.ansi"
+python3 - "$work/overview-tunnel.ansi" <<'PYTUNNEL'
+import re
+import sys
+from pathlib import Path
+plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", Path(sys.argv[1]).read_text()).replace("\r", "")
+assert "until owner Access check" in plain, plain
+assert all(len(line) <= 80 for line in plain.splitlines()), plain
+PYTUNNEL
+for state in not-configured acknowledged; do
+    jq --arg state "$state" '.tunnel_access = $state' "$facts" > "$work/facts"
+    cp "$work/facts" "$facts"
+    test -z "$(/usr/libexec/vegetableos-overview-facts tunnel)"
+done
+echo 'OVERVIEW-ACCESS-PASS: owner check pointer within 80 columns; no instruction without pending check'
 echo 'OVERVIEW-CHECK-PASS: protocol gates, inherited guard, nested shells, hushlogin, 80 columns, coloured keys, facts allow-list, pool, failed and empty probes'

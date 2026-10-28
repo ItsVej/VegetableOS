@@ -27,6 +27,7 @@ struct Options {
     hostname: String,
     tunnel: Option<(String, String, String, String)>,
     dry: bool,
+    defer_services: bool,
 }
 
 fn parse(args: &[String]) -> Result<Options> {
@@ -35,10 +36,12 @@ fn parse(args: &[String]) -> Result<Options> {
     }
     let (mut hub, mut dry, mut keys, mut hostname, mut tunnel, mut ssh) =
         (false, false, Vec::new(), None, None, None);
+    let mut defer_services = false;
     let (mut team, mut aud) = (None, None);
     let mut args = args[1..].iter();
     while let Some(flag) = args.next() {
         match flag.as_str() {
+            "--defer-services" if !defer_services => defer_services = true,
             "--hub" if !hub => hub = true,
             "--dry-run" if !dry => dry = true,
             "--owner-ssh-key" | "--hostname" | "--tunnel-id" | "--ssh-hostname"
@@ -86,6 +89,7 @@ fn parse(args: &[String]) -> Result<Options> {
         hostname,
         tunnel,
         dry,
+        defer_services,
     })
 }
 
@@ -519,7 +523,9 @@ fn bootstrap(options: &Options) -> Result<()> {
         output("systemctl", &["stop", "sshd.service"])?;
         return Err(error);
     }
-    output("systemctl", &["start", "sshd.service"])?;
+    if !options.defer_services {
+        output("systemctl", &["start", "sshd.service"])?;
+    }
     println!(
         "{}",
         if changed {

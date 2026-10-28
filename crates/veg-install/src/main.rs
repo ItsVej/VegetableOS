@@ -10,13 +10,14 @@ use std::{
     time::Duration,
 };
 
-use veg_install::{Device, Snapshot, parse_cmdline, select};
+use veg_install::{Device, Snapshot, boot_device, firstboot, parse_cmdline, select, select_target};
+mod media;
 
 /// OCI image *directory* layout on the read-only ISO. bootc reads blobs in place; an
 /// `oci-archive` would first be untarred into the live system's RAM-backed /var/tmp.
 const LAYOUT: &str = "/run/initramfs/live/veg/image";
 const LAYOUT_REF: &str = "/run/initramfs/live/veg/image:veg";
-const LSBLK_COLUMNS: &str = "NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE,MOUNTPOINTS";
+const LSBLK_COLUMNS: &str = "NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE,MOUNTPOINTS,TRAN,MODEL,MAJ:MIN";
 /// Seconds an abort diagnostic stays on screen before power-off (owner must read the serials).
 const DEFAULT_ABORT_WAIT: u64 = 600;
 
@@ -130,6 +131,7 @@ fn install_command(name: &str) -> Command {
     command
 }
 
+#[allow(clippy::too_many_lines)] // Keep validation and destructive write ordering together.
 fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     let dry_run = args.first().is_some_and(|a| a == "--dry-run");
     let (json, cmdline) = if dry_run {
@@ -163,7 +165,29 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     *candidates = snapshot.candidates();
     SELECTING.store(true, Ordering::SeqCst);
     let serial = parse_cmdline(&cmdline).map_err(|e| e.to_string())?;
-    let disk = select(&snapshot, serial).map_err(|e| e.to_string())?;
+    let boot = if dry_run {
+        None
+    } else {
+        Some(boot_device(&snapshot).map_err(|e| e.to_string())?.clone())
+    };
+    let config = boot.as_ref().map(media::read).transpose()?.flatten();
+    let choose = |snapshot: &Snapshot| match (&config, &boot) {
+        (Some(c), Some(boot)) => select_target(snapshot, &c.parsed.install.target, &boot.name),
+        _ => select(snapshot, serial),
+    };
+    let disk = choose(&snapshot).map_err(|e| e.to_string())?;
+    let reason = match config.as_ref().map(|c| &c.parsed.install.target) {
+        Some(veg_common::install_config::Target::Blank(_)) => "config: unique blank disk",
+        Some(veg_common::install_config::Target::Serial(_)) => {
+            "config: exact serial (data erase authorised)"
+        }
+        Some(veg_common::install_config::Target::Rule(_)) => {
+            "config: unique bus/size/model rule with wipe = true"
+        }
+        None if serial.is_some() => "explicit veg.disk serial",
+        None => "generic: unique blank disk",
+    };
+    log(&format!("Chosen disk {}: {reason}", disk.name));
     SELECTED.store(true, Ordering::SeqCst);
     log(&format!("Candidate disks: {candidates}"));
     if dry_run {
@@ -177,12 +201,14 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     // Re-probe and re-select immediately before the destructive step; the disk must be
     // the same device with the same serial and size, or we abort.
     execute(Command::new("udevadm").args(["settle", "--timeout=30"]))?;
-    let again = select(
-        &Snapshot::parse(&probe()?).map_err(|e| e.to_string())?,
-        serial,
-    )
-    .map_err(|e| e.to_string())?;
-    if again.name != disk.name || again.serial != disk.serial || again.size != disk.size {
+    let fresh = Snapshot::parse(&probe()?).map_err(|e| e.to_string())?;
+    if let Some(boot) = &boot
+        && boot_device(&fresh).map_err(|e| e.to_string())? != boot
+    {
+        return Err("boot device changed between probes".into());
+    }
+    let again = choose(&fresh).map_err(|e| e.to_string())?;
+    if again != disk {
         return Err(format!(
             "selected disk changed between probes ({} -> {}); refusing to write",
             disk.name, again.name
@@ -197,12 +223,77 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     ));
     WRITE_STARTED.store(true, Ordering::SeqCst);
     execute(&mut command)?;
+    if let (Some(config), Some(boot)) = (&config, &boot) {
+        execute(Command::new("udevadm").args(["settle", "--timeout=30"]))?;
+        media::carry(
+            &disk,
+            &Snapshot::parse(&probe()?).map_err(|e| e.to_string())?,
+            config,
+        )?;
+        log("private config carried to installed system for one-shot first boot");
+        let media_snapshot = Snapshot::parse(&probe()?).map_err(|e| e.to_string())?;
+        if boot_device(&media_snapshot).map_err(|e| e.to_string())? != boot {
+            return Err("boot device changed before config wipe".into());
+        }
+        if media::wipe(boot, &config.partition)? {
+            log("VEGCONFIG zeroed and readback verified");
+        } else {
+            log(
+                "WARNING: boot medium is read-only and STILL HOLDS SECRETS. Secure or destroy the personalised optical medium.",
+            );
+        }
+    }
     log("installation complete. Remove the installer medium, then power the machine on.");
     execute(Command::new("systemctl").arg("poweroff"))
 }
 
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["--firstboot"] {
+        LIVE.store(true, Ordering::SeqCst);
+        let root = fs::read_to_string("/proc/self/status").is_ok_and(|s| {
+            s.lines()
+                .find(|l| l.starts_with("Uid:"))
+                .and_then(|l| l.split_whitespace().nth(2))
+                == Some("0")
+        });
+        if !root {
+            log("firstboot: failed:requires-root");
+            return ExitCode::FAILURE;
+        }
+        let result = firstboot::consume(Path::new("/"), |program, args| {
+            // No child output is forwarded to the journal (including errors).
+            let out = Command::new(program)
+                .args(args)
+                .output()
+                .map_err(|_| "command")?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err("command")
+            }
+        });
+        match result {
+            Ok(()) => {
+                log("firstboot: ok");
+                if Path::new("/etc/cloudflared/config.yml").exists()
+                    && !Path::new("/etc/cloudflared/ACCESS-POLICY-VERIFIED").exists()
+                {
+                    log("Tunnel disabled: awaiting the owner's Access check (T15 step 6).");
+                    log(
+                        "At the console or over key-only LAN SSH, verify Access, then run as root:",
+                    );
+                    log(firstboot::ACCESS_CHECK_COMMAND);
+                    log("Then: systemctl enable --now vegetableos-cloudflared.service");
+                }
+                return ExitCode::SUCCESS;
+            }
+            Err(step) => {
+                log(&format!("firstboot: failed:{step}"));
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let mut candidates = "(probe unavailable)".into();
     match run(&args, &mut candidates) {
         Ok(()) => ExitCode::SUCCESS,

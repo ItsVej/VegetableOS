@@ -43,7 +43,7 @@ docker run --rm \
 docker run --rm --mount "type=bind,source=$PWD/image/checks,target=/checks,readonly" \
     "$after" bash -euo pipefail -c '
       bash /checks/overview.sh
-      for check in boot units selinux caps; do
+      for check in boot units selinux caps firstboot; do
         sh "/checks/$check.sh"
         echo "RECHUNK-CHECK-PASS: $check.sh"
       done

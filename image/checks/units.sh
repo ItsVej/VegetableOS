@@ -21,9 +21,25 @@ for unit in incus.service incus.socket incus-user.socket incus-startup.service; 
   case "$s" in disabled|masked|not-found|indirect) ;; *) echo "unit $unit must be disabled, is '${s:-<empty>}'"; fail=1 ;; esac
 done
 
+# Socket activation must not bypass the firstboot gate on sshd.service.
+# Cover packaged sshd sockets and systemd-ssh-generator's vsock/AF_UNIX units,
+# including instantiated sshd@ names. Runtime-generated sockets are ephemeral;
+# none may be enabled in the image.
+systemctl list-unit-files --type=socket --no-legend --no-pager > /tmp/ssh-sockets.txt
+while read -r unit _; do
+  case "$unit" in sshd*.socket|systemd-ssh*.socket)
+    s=$(state "$unit")
+    case "$s" in disabled|masked|static|not-found) ;; *) echo "SSH socket $unit must not be enabled, is '$s'"; fail=1 ;; esac
+  ;; esac
+done < /tmp/ssh-sockets.txt
+rm -f /tmp/ssh-sockets.txt
+
 # The live kernel explicitly requests this service; an installed node never does.
 s=$(state veg-install.service)
 [ "$s" = static ] || { echo "veg-install.service must stay static, is '$s'"; fail=1; }
+
+s=$(state vegetableos-firstboot.service)
+[ "$s" = static ] || { echo "vegetableos-firstboot.service must stay static, is '$s'"; fail=1; }
 
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
