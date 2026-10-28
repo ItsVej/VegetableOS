@@ -20,6 +20,8 @@ zeroize = { version = "1", features = ["derive"] }
 p256 = { version = "0.14", default-features = false, features = ["arithmetic"] }
 p384 = { version = "0.14", default-features = false, features = ["arithmetic"] }
 p521 = { version = "0.14", default-features = false, features = ["arithmetic"] }
+ring = "0.17.14"
+rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
 sha2 = "0.10"

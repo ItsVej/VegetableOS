@@ -27,6 +27,8 @@ fn nullable<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error>
 /// One lsblk node, including the descendants of whole disks.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct Device {
+    #[serde(default)]
+    pub ro: bool,
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
@@ -344,4 +346,48 @@ pub fn boot_device(snapshot: &Snapshot) -> Result<&Device, Diagnostic> {
             "cannot uniquely identify whole live boot device".into(),
         )),
     }
+}
+
+pub mod fleet;
+
+/// Apply at most one disk-serial or DMI override before ordinary safe selection.
+/// # Errors
+/// Ambiguous overrides or unsafe/ambiguous targets abort.
+pub fn select_fleet(
+    snapshot: &Snapshot,
+    c: &veg_common::install_config::fleet::FleetConfig,
+    dmi: &str,
+    boot: &str,
+) -> Result<Device, Diagnostic> {
+    let mut found = None;
+    for o in &c.fleet.overrides {
+        if o.dmi
+            .as_deref()
+            .is_some_and(|id| !dmi.is_empty() && id == dmi)
+            || o.serial.as_deref().is_some_and(|serial| {
+                snapshot
+                    .blockdevices
+                    .iter()
+                    .any(|d| d.name != boot && d.serial.as_deref() == Some(serial))
+            })
+        {
+            if found.is_some() {
+                return Err(Diagnostic("ambiguous machine overrides".into()));
+            }
+            found = Some(o);
+        }
+    }
+    let target = found
+        .and_then(|o| o.target.as_ref())
+        .unwrap_or(&c.fleet.install.target);
+    let disk = select_target(snapshot, target, boot)?;
+    if found
+        .and_then(|o| o.serial.as_deref())
+        .is_some_and(|serial| disk.serial.as_deref() != Some(serial))
+    {
+        return Err(Diagnostic(
+            "serial override target does not match its selector".into(),
+        ));
+    }
+    Ok(disk)
 }

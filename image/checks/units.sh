@@ -41,6 +41,28 @@ s=$(state veg-install.service)
 s=$(state vegetableos-firstboot.service)
 [ "$s" = static ] || { echo "vegetableos-firstboot.service must stay static, is '$s'"; fail=1; }
 
+# LAN-facing discovery reads public identifiers as an unprivileged dynamic user.
+discovery=/usr/lib/systemd/system/vegetableos-fleet-discovery.service
+for setting in 'Type=exec' 'DynamicUser=yes' 'CapabilityBoundingSet=' 'PrivateDevices=yes' 'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' 'ProtectKernelLogs=yes' 'SystemCallFilter=@system-service' 'MemoryDenyWriteExecute=yes' 'SystemCallArchitectures=native' 'RestrictNamespaces=yes' 'LockPersonality=yes' 'RestrictRealtime=yes' 'ProtectClock=yes' 'ProtectHostname=yes' 'ProtectProc=invisible'; do
+  grep -qxF "$setting" "$discovery" || { echo "discovery missing $setting"; fail=1; }
+done
+
+# Exercise the binary under the service's privilege class. The generic image has
+# no fleet public state, so advertisement must reach that check without root.
+unprivileged_node() {
+  setpriv --reuid=65534 --regid=65534 --clear-groups /usr/bin/veg-node "$@" 2>&1 || :
+}
+[ "$(unprivileged_node advertise-hub)" = 'veg-node: missing or unsafe fleet state' ] || {
+  echo "public discovery dispatcher must allow an unprivileged user"; fail=1;
+}
+root_error='veg-node: init requires effective uid 0 (including --dry-run)'
+[ "$(unprivileged_node hub-identity-public)" = "$root_error" ] &&
+[ "$(unprivileged_node check-tunnel-credentials 00000000-0000-4000-8000-000000000000)" = "$root_error" ] &&
+[ "$(unprivileged_node init --hub --owner-ssh-key /absent --dry-run)" = "$root_error" ] || {
+  echo "private identity, tunnel and bootstrap commands must still require root"; fail=1;
+}
+[ "$fail" != 0 ] || echo 'DISCOVERY-UNPRIVILEGED-DISPATCH-PASS: public state reachable; private commands remain root-only'
+
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
 systemctl list-unit-files --state=enabled --no-legend --no-pager | awk '{print $1}' | sort > /tmp/enabled-actual.txt

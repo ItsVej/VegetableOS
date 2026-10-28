@@ -1,4 +1,4 @@
-//! Containerized S1–S11 installer regression suite.
+//! Containerized S1–S12 installer regression suite.
 use super::{SUITE_IMAGE, execute};
 use std::{fs, path::Path, process::Command};
 
@@ -80,6 +80,8 @@ fn personal_media(root: &Path, out: &Path, iso: &Path) -> Result<(), String> {
         c
     };
     execute(&mut cli("s9-config.toml", "s9-personal.iso"))?;
+    execute(&mut cli("s12-config.toml", "s12-personal.iso"))?;
+    fs::copy(root.join("target/debug/veg"), out.join("veg-cli")).map_err(|e| e.to_string())?;
     let refused = cli("s10-no-wipe.toml", "s10-refused.iso")
         .output()
         .map_err(|e| e.to_string())?;
@@ -133,6 +135,27 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some(iso) => iso,
         None => super::iso_path(&root, args)?,
     };
+    // S12b/d are Phase 1 primitives, independent of the Phase 8 join protocol.
+    let primitives = Command::new("cargo")
+        .current_dir(&root)
+        .args([
+            "test",
+            "--locked",
+            "-p",
+            "veg-node",
+            "--test",
+            "fleet",
+            "--",
+            "--nocapture",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    let mut log = primitives.stdout;
+    log.extend(primitives.stderr);
+    fs::write(out.join("s12-primitives.log"), &log).map_err(|e| e.to_string())?;
+    if !primitives.status.success() {
+        return Err("S12b/S12d fleet primitive integration tests failed".into());
+    }
     super::build_suite(&root)?;
     personal_media(&root, &out, &iso)?;
     execute(Command::new("docker").current_dir(&root).args([

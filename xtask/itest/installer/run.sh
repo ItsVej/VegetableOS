@@ -5,6 +5,7 @@ set -euo pipefail
 trap 'find /work -xdev -type f -exec chown "$OWNER" {} +' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+python3 /suite/device-loop.py /work/veg-cli /work/s12-config.toml /iso/installer.iso | tee /work/device-loop.log
 set +e
 bash /suite/suite.sh /work 2>&1 | tee /work/suite.log
 rc=$?

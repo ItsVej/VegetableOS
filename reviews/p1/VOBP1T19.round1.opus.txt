@@ -1,0 +1,60 @@
+# Independent review: #VOBP1T19 (e302088 against a046840)
+
+**Verdict: not a clean review.** I found nothing blocking. There are four should-fix findings, and the main ones fall exactly where you pointed me: claim safeguards and secret lifetime. As instructed, I ran no builds or mise tasks; this review comes from reading the diff, the cited sources and `/tmp/VOBP1T19-evidence.txt`.
+
+**What holds up:**
+- **One write:** the claim replaces all 16 MiB of the config partition in a single write. A SHA-256 in the boot sector, plus a rebuild-and-compare-every-byte reader, makes any torn or mixed state abort.
+- **Claim states:** "hub block, or claim, never both or neither" is enforced in `FleetConfig::validate`.
+- **Ordering:** the target is selected and probed a second time before the lock; the original config is checked again under the lock before anything is consumed.
+- **Read-only stick:** it is refused when opened for writing, before a key is generated.
+- **Failed hub retry:** on the same disk, a retry stops with the recovery message (S12c), and nothing restores the hub block.
+- **v1 compatibility:** v1 FAT bytes and the 39 GPT rejection vectors are unchanged, and v1 keeps its wipe.
+- **Redaction:** errors are static strings, `Secret` hides itself in debug output and is wiped on drop, and `inspect` redacts.
+- **mDNS:** it can only cause a refusal, never grant anything. `mdns-sd` and its dependencies are Apache/MIT, from crates.io and checksum-locked.
+- **Challenge:** it is domain-separated by fleet ID, uses a 32-byte nonce from the system random source, and is consumed on verify.
+- **`--device`:** it takes a kernel-enforced exclusive open, refuses mounted devices, partitions and disks with mounted children, and probes again under the lock.
+
+## Should-fix
+
+1. **The install target is not checked for writability before the claim** (`crates/veg-install/src/main.rs:227-264`; lsblk parsing in `crates/veg-install/src/lib.rs`).
+   - Target validation never checks the read-only flag or whether the disk is in use. S12c itself relies on this: a `readonly=on` target (`xtask/itest/installer/suite-fleet.sh:67,73`) passes validation, the hub block is erased, and only then does bootc fail.
+   - Decision 39 says "validates its install target … before consuming the hub block". A write-protected, failing or busy disk (for example one held by auto-assembled LVM or md) needlessly burns the hub block and forces `veg cloudflare setup` again.
+   - Fix: before `claim_lock`, reject a target that is read-only (lsblk `RO` or `/sys/class/block/<dev>/ro`), and open it briefly with `O_RDWR|O_EXCL` and close it. S12c then needs another way to fail bootc after the erase, for example a fault injected after the claim.
+
+2. **The claim marker records the target disk serial, not a machine serial** (`crates/veg-install/src/fleet.rs:56`, `main.rs:246-255`).
+   - Decision 39 says "claim marker (machine serial and time)" and "a failed hub install … never turns into a node". Because the match is on the disk serial, retrying a failed hub install on the same machine with a replaced or different disk installs a node. That node pins a hub key whose private half was lost.
+   - The docs say "target disk serial", so the docs, the implementation and decision 39 (edited in this same commit) disagree.
+   - Fix: also record the DMI product UUID and refuse if either matches (DMI can be empty or duplicated, so keep the disk serial too), or amend decision 39 and the plan text to "target disk serial" and accept the gap explicitly.
+
+3. **`veg iso scrub` cannot clean the partial media it is recommended for** (`crates/veg-cli/src/iso/device.rs:138-160`).
+   - Scrub first has to locate the partition table, including the backup table at the end of the image. If a `--device` write is interrupted (Ctrl-C between 1 MiB chunks, or an error near the end), the config partition, which sits near the end, may already hold the secrets while the backup table was never written. Scrub then refuses, although the docs say "A failed direct write can leave sensitive partial media; scrub before reuse".
+   - Fix: on any error or interrupt after the device write has started, zero the known config extent before returning. Alternatively, let scrub fall back to the primary table only, or document wiping the whole device.
+
+4. **The new always-on, root, LAN-facing mDNS service has minimal hardening** (`image/rootfs/usr/lib/systemd/system/vegetableos-fleet-discovery.service:10-16`).
+   - It runs as root from first boot and parses untrusted multicast traffic, with only `NoNewPrivileges` and `ProtectSystem`. It needs only the non-secret fleet ID and public key, yet it reads the root-only `fleet.json`, which also holds the verifier and owner pin.
+   - Fix: drop root (`DynamicUser=`, with the two public values in a non-secret file), and add an empty `CapabilityBoundingSet=`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_NETLINK AF_UNIX`, `PrivateDevices`, `ProtectKernel*`, `SystemCallFilter=@system-service` and `MemoryDenyWriteExecute`.
+
+## Nits
+
+- **The RAM handoff file is never used** (`main.rs:258-275`). `/run/vegetableos-fleet-handoff` is written before the claim and deleted before bootc runs; nothing reads it. What actually reaches the installed disk after bootc is the copy in process memory. The decision is met literally, but the implementation note and docs ("stages a root-only RAM handoff … then persists") overstate it. Either drop the file and document "in-memory until carry", or keep it until `carry` succeeds.
+- **The claim lock is advisory** (`media.rs:226`). `try_lock` (flock) only excludes other cooperating installers. Opening the config partition device with `O_EXCL` would make "exclusive access" kernel-enforced, matching the CLI.
+- **The read-back is not guaranteed uncached** (`veg-common/src/media/mod.rs:162`). `POSIX_FADV_DONTNEED` is best-effort; an `O_DIRECT` read-back would guarantee it.
+- **Misleading recovery message.** `HUB_CLAIMED` is set before `claimed_text` and `fat::image` (`main.rs:264`). If either fails, nothing has been written, yet the log says "hub claim belongs to this machine; rerun veg cloudflare setup". Set it just before `replace_verified`.
+- **Test adequacy (tdd):**
+  - `read_only_claim_refuses…` (`media_tests.rs:226`) calls `claim` on a read-only handle; it never exercises `claim_lock`'s open failure, which is the real refusal path. No QEMU check uses a read-only stick, though a usb-storage drive with `readonly=on` would be cheap.
+  - No unit test rejects a tampered handoff (hub private and public keys that don't match, a node handoff carrying `cloudflare`).
+  - The block-device paths of `--device` and scrub are untested; a loop device in the Docker suite would cover them.
+- **mDNS interfaces.** `enable_addr_auto` announces on every interface. Restrict it to the LAN uplink before Phase 2 guest bridges exist, so host multicast doesn't reach guest bridges (invariant 4).
+- **Physical flash remnants.** The erase and scrub are logical. The docs should say USB flash may keep physical copies (wear levelling), so rotation remains the real remedy.
+- **DMI overrides.** Product UUIDs are often duplicated or placeholders on consumer boards; the docs should warn about this for `dmi` overrides.
+- **Erase prompt.** `erase_gate` shows only the device path. Show model, size and serial from the probe that was just taken.
+- **Fleet wizard with `--out`.** The "Next steps" screen drops the write-to-stick guidance and doesn't recommend `--device`.
+- **Scope:** the v1 personalised abort hint changed (`main.rs`, the `PERSONALISED` flag). It is a correct fix, but it contradicts "S1–S11 unchanged"; say so in the PR. The plan's "Changed" list omits the `image/rootfs` units, `Cargo.lock` and `xtask/src`.
+
+## Decision and plan text
+
+AGENTS.md, decisions 39–42 and the #VOBP1T19, #VOBP1T20 and Phase 8 plan edits match the implementation, except:
+- "machine serial" (finding 2);
+- "personalise writes the device directly", while `--out` is still offered for v2 (acceptable with its warning, but the wording could say "prefers").
+
+The deferrals you set (S12b and S12d as primitives, the join protocol in Phase 8, the tunnel staying gated on the Access acknowledgement) are respected. I'm not asking for more there.

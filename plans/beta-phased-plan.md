@@ -160,15 +160,19 @@ Rules for every Opus review:
   fired and the fallback is recorded.
 - The S7 upgrade/rollback drill passes in QEMU, and the slim-boot targets of #VOBP1T12 are measured and met.
 - SSH logins show the overview, and the operator kit is present (#VOBP1T13).
-- A personalised ISO (`veg iso personalize` + `vegos.toml`) installs and configures a node headlessly, including an
-  opt-in internal-disk install by rule, and wipes its config partition afterwards (#VOBP1T16–#VOBP1T18).
+- A personalised v1 ISO (`veg iso personalize` + `vegos.toml`) installs and configures one node headlessly, including
+  an opt-in internal-disk install by rule, and wipes its config partition afterwards (#VOBP1T16–#VOBP1T18); a v2 fleet
+  stick erases only its hub block and keeps the fleet profile (#VOBP1T19).
+- One personalised stick installs several machines: the first becomes the hub after erasing the hub block from the
+  stick, the rest install as nodes, and `veg cloudflare setup` produced the hub block without hand-copied values
+  (#VOBP1T19, #VOBP1T20).
 - `veg-xps-01` boots headless from its SSD and is reachable over `cloudflared access ssh`.
 - A `bootc rollback` drill has been recorded on `veg-xps-01`.
 - Every PR has a clean Opus review, and the council gate has approved the phase.
 
 Stack: `vob-p1-foundation`  
 Base: `master` after the bootstrap commits #VOBP1T1–#VOBP1T6  
-PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-image` -> `vob/p1/t8-image-hardening` -> `vob/p1/t9-generic-iso` -> `vob/p1/t10-kernel-eval` -> `vob/p1/t11-systemd-boot` -> `vob/p1/t12-slim-boot` -> `vob/p1/t13-ssh-overview` -> `vob/p1/t14-devvm` -> `vob/p1/t15-hub-host` -> `vob/p1/t16-config-media` -> `vob/p1/t17-headless-install` -> `vob/p1/t18-itest-personalised` -> `vob/p1/t19-gate`
+PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-image` -> `vob/p1/t8-image-hardening` -> `vob/p1/t9-generic-iso` -> `vob/p1/t10-kernel-eval` -> `vob/p1/t11-systemd-boot` -> `vob/p1/t12-slim-boot` -> `vob/p1/t13-ssh-overview` -> `vob/p1/t14-devvm` -> `vob/p1/t15-hub-host` -> `vob/p1/t16-config-media` -> `vob/p1/t17-headless-install` -> `vob/p1/t18-itest-personalised` -> `vob/p1/t19-fleet-media` -> `vob/p1/t20-cloudflare-setup` -> `vob/p1/t21-gate`
 
 - [ ] #VOBP1T1 Commit the research corpus, the council-approved beta plan and this phased plan, and add `AGENTS.md` (contributor and agent guidance) and `reviews/README.md` (review-record format).
   - Evidence:
@@ -652,10 +656,96 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
   - Opus review: OPUS(#VOBP1T18; `code-review`, `tdd`, `security-review`; scenario fidelity, no real secrets).
   - Commit: `#VOBP1T18: Test personalised headless installs in QEMU`
 
-- [ ] #VOBP1T19 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, **Sol and Grok**, neither of which authored this phase (Opus co-authors the commits). Depends on #VOBP1T1–#VOBP1T18.
+- [ ] #VOBP1T19 Turn the personalised stick into **fleet install media** (founder decision 39).
+  - **Schema v2** (`veg-common::install_config`, `version = 2`; v1 files keep today's explicit role and the full
+    `VEGCONFIG` wipe; S1–S11 otherwise unchanged except the deliberate #VOBP1T18 personalised abort-hint fix; only v2 takes the fleet path): a fleet
+    profile (fleet ID, owner keys, network, install rules, naming defaults, optional per-machine overrides keyed by disk
+    serial or DMI), a hub block (Cloudflare values from #VOBP1T20 or the wizard), and a fleet join credential
+    (256-bit, expiry, use cap) for #VOBP8T1.
+  - **Hub claim:** the first machine installed becomes the hub (decision 39). It validates its install target and writability, keeps
+    the join verifier and private identity in memory until carried, then, with exclusive access to the config partition,
+    erases the hub block and writes the non-secret claim marker (DMI product UUID (when present and not a known placeholder) and target disk serial, plus time) and its public identity key in one
+    write, flushes, and verifies both by O_DIRECT read-back, before any later node install is permitted;
+    a retry refuses with recovery guidance if either matches; missing or
+    incomplete claim metadata aborts. A read-only stick refuses the hub role and aborts; ambiguous or corrupt state aborts. A failed hub
+    install after the erase never becomes a node and never restores the hub block: the screen tells the owner to rerun
+    `veg cloudflare setup` (rotating the tunnel credential) and personalise again. Personalise prefers writing the device directly
+    and warns that a second stick or image copy would also try to become the hub; a hub refuses to start its tunnel if another hub answers for its
+    fleet ID. Every later machine installs as a node, pins the hub identity key, and keeps the fleet profile on the stick.
+  - **Phase boundary:** in Phase 1 nodes only store the join credential and wait; the join protocol, batch approval, name
+    allocation and Revoke remaining uses land in #VOBP8T1 and #VOBP8T2.
+  - **Identity and names:** every machine generates its own keys at first boot, except the hub identity key, which the
+    installer generates at claim time; nodes store the join credential and fleet
+    ID root-only and wait for the hub (#VOBP8T1). The hub allocates `veg-<model>-NN` names unless an override applies.
+  - **Wizard and CLI:** `veg iso personalize` asks how many machines and for how long the stick may join machines,
+    writes one fleet ISO, and shows that the stick stays sensitive until scrubbed (credential expiry does not erase
+    stored secrets); `veg iso scrub` wipes a stick.
+  - Evidence: unit tests (v1 compatibility, hub-claim erase and refusal on read-only media, overrides, expiry fields);
+    `IT installer` gains **S12**: one personalised fleet ISO installs a hub (hub block erased from the stick) and then a
+    node from the same stick, each with distinct keys; the node waits for adoption and never claims the hub role.
+    **S12b:** a second hub for the same fleet ID refuses to start its tunnel. **S12c:** after a hub install fails past
+    the erase, a retry on that machine stops with the recovery message instead of installing a node. **S12d:** a fake hub
+    holding the join credential but not the pinned identity key is rejected by a node. Unit tests cover the uncached
+    read-back and its failure, interruption between erase and claim-metadata persistence, and competing claims.
+  - PR: parent `vob/p1/t18-itest-personalised`.
+    - **What:** one stick for the whole fleet.
+    - **Changed:** `crates/veg-common/**` (schema, identity, media and fixtures), `crates/veg-cli/**`, `crates/veg-install/**`,
+      `crates/veg-node/**`, `Cargo.lock`, `xtask/src/**`, `xtask/itest/installer/**`,
+      `image/rootfs/**` (discovery, firstboot and tunnel units), `image/checks/**`, `docs/personalised-install.md`,
+      `research/council/beta-conclusion.md`, `AGENTS.md`, `plans/beta-phased-plan.md`, `reviews/p1/VOBP1T19*`.
+    - **Not changed:** the adoption protocol (#VOBP8T1, #VOBP8T2).
+    - **Risks:** a failed erase leaving two would-be hubs (verified erase or abort); a lost stick (expiry, use cap,
+      Revoke this stick in #VOBP8T2).
+    - **Mermaid:**
+      ```mermaid
+      flowchart TD
+        B[boot fleet stick] --> H{hub block on stick?}
+        H -->|yes, stick writable| E[erase hub block, verify] --> I1[install as hub]
+        H -->|yes, read-only| A[abort: cannot claim hub]
+        H -->|no| I2[install as node] --> W[wait for hub, join #VOBP8T1]
+      ```
+  - Opus review: OPUS(#VOBP1T19; `code-review`, `security-review`, `tdd`; hub-claim atomicity, secret lifetime on the stick, v1 compatibility).
+  - Commit: `#VOBP1T19: Install a fleet from one personalised stick`
+
+- [ ] #VOBP1T20 Add **`veg cloudflare setup`** (founder decision 41).
+  - **Spike first:** confirm whether Cloudflare's third-party OAuth (Authorization Code with S256 PKCE, CLI loopback
+    redirect) can grant Cloudflare Tunnel, DNS (one zone) and Access apps-and-policies permissions; record the result in
+    `reviews/p1/VOBP1T20-oauth-spike.md`. Use OAuth if it can; otherwise open a pre-filled API-token template link and
+    accept a short-lived, zone-scoped token pasted once into a hidden prompt.
+  - **Then, with that access:** create a locally managed tunnel, proxied DNS records for the UI and SSH hostnames
+    (decision 38), and two Access applications whose policy requires the owner's identity and a hardware key; read back
+    the team domain and AUD tags; check that an unauthenticated request to each hostname is redirected to Access; write
+    the hub block for personalise (0600) and, as the single writer, the workstation SSH entry for the hub jump host (no
+    secrets; never a T3 Code target). A pasted token is checked with `/user/tokens/verify` and rejected without a near
+    expiry; tunnel and Access permissions are account-level, DNS edit is limited to the one zone. If the identity provider
+    cannot enforce a hardware key, the command stops with an error instead of relaxing the policy. The token or OAuth grant is held in
+    memory only, and the command ends by linking to where the owner revokes it. `cloudflared tunnel login` is not used.
+  - Evidence: unit tests against a local mock of the Cloudflare API (permissions requested, idempotent reruns, partial
+    failure cleanup, no secret on disk except the 0600 hub block); a dry run against the real account only with the
+    founder present.
+  - PR: parent `vob/p1/t19-fleet-media`.
+    - **What:** no hand-copied tunnel JSON or AUD tags.
+    - **Changed:** `crates/veg-cli/src/cloudflare/**`, `docs/runbooks/hub-bootstrap.md`, `docs/personalised-install.md`,
+      `reviews/p1/VOBP1T20*`.
+    - **Not changed:** nodes (they never need Cloudflare, row 18).
+    - **Risks:** a powerful credential while it is alive (short life, memory only, revoke link); Access policy errors
+      (read-back plus redirect check).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A{OAuth covers scopes?} -->|yes| O[OAuth PKCE sign-in]
+        A -->|no| T[template link, paste short-lived token]
+        O --> C[create tunnel, DNS, Access apps]
+        T --> C
+        C --> V[read back AUD, check redirects] --> H[hub block for personalise]
+      ```
+  - Opus review: OPUS(#VOBP1T20; `code-review`, `security-review`; least privilege, credential lifetime, policy correctness).
+  - Commit: `#VOBP1T20: Add Cloudflare setup for the hub`
+
+- [ ] #VOBP1T21 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, **Sol and Grok**, neither of which authored this phase (Opus co-authors the commits). Depends on #VOBP1T1–#VOBP1T20.
   - Review:
     - Inspect the complete `vob-p1-foundation` stack diff and its evidence.
-    - Confirm each of the eighteen PRs/commits has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
+    - Confirm each of the twenty PRs/commits has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
     - Check that the phase meets the week-1 milestone in beta-conclusion §5.
   - Exit:
     - All blocking findings are resolved through remediation tasks and PRs above the affected PR.
@@ -676,12 +766,12 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P1 stack T1..T18] --> O[Opus CLEAN per PR]
+        S[P1 stack T1..T20] --> O[Opus CLEAN per PR]
         O --> G[Sol+Grok council gate]
         G -->|approve| N[Phase 2 base]
       ```
-  - Opus review: OPUS(#VOBP1T19; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP1T19: Record independent Phase 1 review`
+  - Opus review: OPUS(#VOBP1T21; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP1T21: Record independent Phase 1 review`
 
 ## Phase 2: Incus, LVM-thin, template, snapshots, containment drill 1 (week 2)
 
@@ -1243,7 +1333,9 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
 - [ ] #VOBP4T8 Add the **web configurator** (founder decision 35): a static page on the public site that asks for every
   `vegos.toml` field, explains each one (including headless installs and the internal-disk rule), downloads the published
   generic ISO, verifies its checksum and signature, and writes the config into `VEGCONFIG` **entirely in the browser**
-  (nothing is uploaded; no analytics on the page). It produces the same bytes as `veg iso personalize` for the same input.
+  (nothing is uploaded; no analytics on the page). It produces the same bytes as `veg iso personalize` for the same input,
+  including fleet profiles (decision 39). It never calls Cloudflare: it imports the hub block produced by
+  `veg cloudflare setup`.
   - Evidence:
     - Byte-identical output with the CLI for the same `vegos.toml` (test vectors shared with #VOBP1T16).
     - A network capture of the page shows only static asset and ISO downloads, no upload.
@@ -1265,7 +1357,9 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
 - [ ] #VOBP4T9 Add **T3 Code remote access to workspace VMs** (founder decision 37): a per-workspace SSH target reached with
   `cloudflared access ssh` through the hub as jump host, the T3 Code runtime prerequisites in the workspace template
   (Node is already there; any runtime T3 Code installs comes through the egress proxy allowlist or is baked into the
-  template), and `veg workspace ssh-config` that prints the owner's `~/.ssh/config` stanza.
+  template), and `veg workspace ssh-config` that prints the owner's `~/.ssh/config` stanza. Start with a spike proving
+  T3 Code's SSH launch honours `ProxyCommand`/`ProxyJump`; pin the T3 runtime version the template supports; T3 Connect
+  and T3 pairing tokens never run or live in a guest (decision 42).
   - Evidence:
     - T3 Code opens a session in a workspace VM from the workstation through Access and the hub jump host.
     - No credential is present in the guest (scan); Codex inside reaches models only through the broker.
@@ -1709,7 +1803,8 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
 ## Phase 8: Adoption and second node `veg-probook-01` (week 8)
 
 **Completion criteria:**
-- The ProBook boots the generic ISO from its SSD and is adopted using the pairing secret.
+- The ProBook boots the fleet stick that installed `veg-xps-01` (or the generic ISO) from its SSD and is adopted:
+  fleet media through the join credential and batch approval, the generic ISO through the pairing secret.
 - The UI and fleet MCP span both nodes.
 - The full containment suite passes on both nodes.
 - Kill test 6 is evaluated.
@@ -1719,7 +1814,12 @@ Stack: `vob-p8-adoption`
 Base: `master` at the approved Phase 7 tip  
 PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinode` -> `vob/p8/t4-probook` -> `vob/p8/t5-gate`
 
-- [ ] #VOBP8T1 Add the node side of adoption:
+- [ ] #VOBP8T1 Add the node side of adoption (generic ISO: console path; fleet media: join credential, decision 40):
+  - fleet media: find the hub by mDNS fleet ID, authenticate it by the hub identity key pinned from the stick, prove the
+    join credential (node to hub only) bound to the TLS channel; for an existing fleet, require the owner's WebAuthn
+    public key, exact RP ID and origin pinned from the stick and reject hub-supplied replacements; only for a new fleet,
+    whose owner passkey does not exist at personalise time, accept the owner key delivered under the pinned hub identity; verify batch membership, the own provisioning digest, expiry and the
+    single-use operation ID; the credential can never approve;
   - a first-boot adoption keypair;
   - the fingerprint and a single-use, high-entropy pairing secret shown on the console only;
   - an mDNS `_veg._tcp` advertisement and an adoption endpoint;
@@ -1746,13 +1846,18 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
   - Commit: `#VOBP8T1: Add node-side pairing-secret adoption`
 
 - [ ] #VOBP8T2 Add the hub and UI side of adoption:
+  - machine states **Discovered, Awaiting approval, Ready, Offline** (decision 42); joined machines listed with model,
+    disk serial and fingerprint; **batch approval**: one passkey assertion over the digest of exactly the selected
+    machines, verified by each node (decision 40); the hub atomically enforces the join credential's expiry, use cap
+    and revocation; **Revoke remaining uses of this stick's credential**;
   - the Discovered list, with the typed-code fallback;
   - fingerprint comparison and secret entry;
   - a passkey bound to the fingerprint and the payload digest;
   - an encrypted provisioning blob containing the node credential, the owner's SSH public key and the owner's COSE key.
   - Evidence:
     - `UI` and `RUST` pass.
-    - `IT adoption-spoofing` passes: spoofed discovery, intercepted provisioning and a racing adopter are all rejected.
+    - `IT adoption-spoofing` passes: spoofed discovery, intercepted provisioning, a racing adopter, an expired join
+      credential and one over its use cap are all rejected.
   - PR: parent `vob/p8/t1-adopt-node`.
     - **What:** the owner adoption flow.
     - **Changed:** `crates/veg-hub/src/adopt.rs`, `apps/apps/ui/src/routes/adopt/**`.
@@ -1762,6 +1867,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
       ```mermaid
       flowchart LR
         D[Discovered] --> F[compare fingerprint] --> S[enter pairing secret] --> PK[passkey bound to fp+digest] --> B[encrypted blob -> node]
+        J[fleet join: credential + pinned hub key] --> W[Awaiting approval list] --> BA[one passkey over selected set] --> B
       ```
   - Opus review: OPUS(#VOBP8T2; `code-review`, `security-review`, `ui-ux-pro-max`; binding, payload minimality, UX clarity).
   - Commit: `#VOBP8T2: Add hub and Canopy adoption flow`
@@ -1785,7 +1891,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
   - Opus review: OPUS(#VOBP8T3; `code-review`, `security-review`, `tdd`; cross-node authz, stolen-credential case).
   - Commit: `#VOBP8T3: Aggregate fleet across nodes`
 
-- [ ] #VOBP8T4 Bring up `veg-probook-01`. The ProBook leaves dev-bench duty, boots the generic ISO from its SSD, and gets its DHCP reservation and its own host key. The registry marks it skip-apply and no-offload; the founder confirms. Adopt it, then run the full containment suite on both nodes. Evaluate **kill test 6**.
+- [ ] #VOBP8T4 Bring up `veg-probook-01`. The ProBook leaves dev-bench duty, boots the same fleet stick that installed `veg-xps-01` (or the generic ISO) from its SSD, and gets its DHCP reservation and its own host key. The registry marks it skip-apply and no-offload; the founder confirms. Adopt it, then run the full containment suite on both nodes. Evaluate **kill test 6**.
   - Evidence:
     - `reviews/p8/probook.md` records the install, adoption, `IT containment-all` passing on both nodes, and the kill test 6 decision.
   - PR: parent `vob/p8/t3-multinode`.
@@ -1796,7 +1902,8 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        ISO[generic ISO on SSD] --> PB[veg-probook-01] --> AD[adopt] --> CT[containment-all both nodes] --> K6{kill test 6}
+        ST[fleet stick or generic ISO] --> PB[veg-probook-01 on SSD] --> AD[join + batch approval / pairing secret]
+        AD --> CT[containment-all both nodes] --> K6{kill test 6}
       ```
   - Opus review: OPUS(#VOBP8T4; `code-review`; evidence completeness).
   - Commit: `#VOBP8T4: Bring up veg-probook-01 and record containment`

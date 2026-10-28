@@ -1,0 +1,100 @@
+use super::*;
+const CONFIG: &str = include_str!("../../../tests/fixtures/fleet-v2.toml");
+#[test]
+fn v1_dispatch_is_unchanged_and_v2_roundtrips() {
+    let v1 = include_str!("../../../tests/fixtures/vegos.toml");
+    assert!(matches!(
+        MediaConfig::parse(v1).unwrap(),
+        MediaConfig::Single(_)
+    ));
+    let c = FleetConfig::parse(CONFIG).unwrap();
+    let encoded = toml::to_string(&c).unwrap();
+    assert!(matches!(
+        MediaConfig::parse(&encoded).unwrap(),
+        MediaConfig::Fleet(_)
+    ));
+    assert_eq!(c.join.use_cap, 2);
+    assert_eq!(c.join.expires_at, 2_000_000_000);
+    assert!(!format!("{c:?}").contains(c.join.secret.expose()));
+    assert!(!format!("{c:?}").contains("TunnelSecret"));
+}
+#[test]
+fn strict_claim_states_and_expiry_fields() {
+    let c = FleetConfig::parse(CONFIG).unwrap();
+    let (_, public) = crate::identity::generate().unwrap();
+    let text = c
+        .claimed_text(Claim {
+            dmi_uuid: None,
+            serial: "FAKE-A".into(),
+            claimed_at: 1,
+            hub_public_key: public,
+        })
+        .unwrap();
+    let claimed = FleetConfig::parse(&text).unwrap();
+    assert!(claimed.hub.is_none());
+    assert!(!text.contains("credentials_json"));
+    let mut cases = Vec::new();
+    let mut missing = claimed.clone();
+    missing.claim = None;
+    cases.push(missing);
+    let mut both = claimed.clone();
+    both.hub = c.hub.clone();
+    cases.push(both);
+    let mut no_key = claimed.clone();
+    no_key.claim.as_mut().unwrap().hub_public_key.clear();
+    cases.push(no_key);
+    for c in cases {
+        assert!(FleetConfig::parse(&toml::to_string(&c).unwrap()).is_err());
+    }
+    for change in [
+        CONFIG.replace("expires_at = 2000000000", "expires_at = 0"),
+        CONFIG.replace("use_cap = 2", "use_cap = 0"),
+        CONFIG.replace(c.join.secret.expose(), "FAKE-too-short"),
+        CONFIG.replace("use_cap = 2", "use_cap = -1"),
+        format!("unknown='FAKE'\n{CONFIG}"),
+    ] {
+        assert!(FleetConfig::parse(&change).is_err());
+    }
+}
+#[test]
+fn overrides_are_exact_unique_and_names_are_provisional() {
+    let mut c = FleetConfig::parse(CONFIG).unwrap();
+    c.fleet.overrides.push(Override {
+        serial: Some("FAKE-A".into()),
+        dmi: None,
+        hostname: Some("veg-xps-01".into()),
+        target: None,
+    });
+    assert!(c.validate().is_ok());
+    assert_eq!(c.hostname("FAKE-A", "", "XPS", true).unwrap(), "veg-xps-01");
+    assert_eq!(c.hostname("FAKE-B", "", "XPS", true).unwrap(), "veg-xps-01");
+    let provisional = c.hostname("FAKE-B", "", "XPS", false).unwrap();
+    assert!(provisional.starts_with("veg-xps-"));
+    assert_ne!(provisional, c.hostname("FAKE-C", "", "XPS", false).unwrap());
+    c.fleet.overrides.push(Override {
+        serial: None,
+        dmi: Some("FAKE-DMI".into()),
+        hostname: Some("veg-probook-01".into()),
+        target: None,
+    });
+    assert_eq!(
+        c.hostname("FAKE-B", "FAKE-DMI", "XPS", false).unwrap(),
+        "veg-probook-01"
+    );
+    assert!(c.machine_override("FAKE-A", "FAKE-DMI").is_err());
+    c.fleet.overrides.push(c.fleet.overrides[0].clone());
+    assert!(c.validate().is_err());
+}
+#[test]
+fn existing_owner_authority_is_pinned_without_normalising_origin() {
+    let mut c = FleetConfig::parse(CONFIG).unwrap();
+    c.fleet.owner_passkey = Some(OwnerPin {
+        cose_key: "a10102".into(),
+        rp_id: "example.invalid".into(),
+        origin: "https://hub.example.invalid".into(),
+    });
+    assert!(c.validate().is_ok());
+    let pin = c.fleet.owner_passkey.as_mut().unwrap();
+    pin.origin = "https://evil.invalid".into();
+    assert!(c.validate().is_err());
+}

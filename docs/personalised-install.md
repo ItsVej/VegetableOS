@@ -1,9 +1,10 @@
 # Make a personal installer
 
-The generic VegetableOS ISO is secret-free. A personal ISO is a copy for **one
-machine**, with a `vegos.toml` inside its `VEGCONFIG` partition. It can hold a
+The generic VegetableOS ISO is secret-free. A personal ISO carries a `vegos.toml` in its `VEGCONFIG` partition: version 1
+installs one machine; version 2 installs a fleet from one writable stick. It can hold a
 Wi-Fi password, a revocable tunnel credential and a single-use pairing secret.
-**Treat the ISO, saved config and USB stick like a password until installed.** Keep
+**Treat the ISO, saved config and USB stick like a password. Fleet sticks stay
+sensitive until scrubbed, including after credential expiry.** Keep
 copies on a trusted, encrypted disk; do not upload them or commit them to Git.
 Only SSH public keys belong here. Never supply a private SSH key or API token.
 
@@ -18,7 +19,7 @@ blank-disk install. Selection by serial or rule can erase existing data, require
 one exact match (rules accept internal disks only; external USB disks need a serial), always excludes the boot medium, and is checked again immediately
 before writing. The selected disk and reason appear on the screen and serial console.
 
-After bootc finishes, the installer writes the config mode 0600 into the new
+For version 1, after bootc finishes, the installer writes the config mode 0600 into the new
 system's mutable `/var/lib/vegetableos/firstboot.toml`, labelled `var_lib_t`.
 It is never part of the image, kernel command line or logs. It then zeroes the
 entire 16 MiB VEGCONFIG partition, drops the kernel's cached copy and reads it
@@ -65,6 +66,169 @@ Cloudflare to create or inspect policy. #VOBP1T20 (`veg cloudflare setup`) is
 expected to verify policy by API read-back and may carry a verified
 acknowledgement later.
 
+## One stick for the fleet (version 2)
+
+### What you do
+
+1. Run `veg iso personalize --fleet --iso generic.iso --device /dev/sdX` on
+   your trusted computer. Replace `/dev/sdX` with the unmounted whole USB device.
+   Check its model, size, transport and serial, then type `ERASE`. Everything on
+   that device is lost. The image is prepared and verified before this prompt.
+2. If you use `--out veg-fleet.iso` instead, write it to **ONE** stick with a disk
+   imager or `dd`. If you saved your answers, the wizard prints a ready
+   `veg iso personalize … --device /dev/sdX` command after it closes; the
+   automation form below adds `--erase ERASE` to skip the prompt.
+   Keep the image private too.
+3. Boot the machine you want as the hub first, in UEFI mode. It takes the
+   Cloudflare settings off the stick. Then boot every other machine from the
+   same stick. A second stick or image copy would also try to become the hub.
+   The second hub refuses to start its tunnel and you must rotate the tunnel
+   credential with `veg cloudflare setup`.
+4. Nodes wait in the hub until you approve them with your passkey (Phase 8).
+   Joining authenticates a node; it never approves it.
+5. Check the expiry shown in Review, Next steps and `veg iso inspect`. The
+   seven days start when you answer the wizard, not at first boot. A node
+   booted after that is refused; make a new stick.
+6. After the last install, run `veg iso scrub /dev/sdX`. Scrub saved image copies
+   too: `veg iso scrub veg-fleet.iso`. Until scrubbed, they hold the join
+   credential and any Wi-Fi passphrase, even after expiry. USB flash may retain
+   physical copies through wear levelling: revoking or rotating what the stick
+   held is the real remedy for exposure, even after a successful logical scrub.
+
+**Wizard notes:** the two fleet questions ask for machines, including the hub,
+and days. The use cap defaults to nodes (machines minus one, minimum one);
+edit it through Change an answer. Nodes use one each; the hub uses none. A cap
+below the node count warns that the rest will be refused. Change preserves
+answers; Quit can save private v2 answers. Use `--plain`, `VEG_PLAIN=1` or
+`NO_COLOR=1` as needed. Phase 8 enforces the join lifetime and cap.
+
+Automation can use an already prepared v2 config:
+
+```sh
+veg iso personalize --iso generic.iso --config fleet.toml --device /dev/sdX --erase ERASE
+```
+
+Personalisation never contacts Cloudflare. Import its settings from the separate
+`veg cloudflare setup` workflow (#VOBP1T20), or enter the wizard's existing fields.
+Only optional GitHub key lookup uses the network. Exact disk-serial targets apply
+on one machine; use a blank-disk target or explicit per-machine overrides for a
+fleet. Every owner key grants SSH access to every machine.
+
+Direct writes refuse partitions and devices with mounted descendants, take a
+kernel-exclusive open, and probe again before writing. Unmounted whole loop
+backing devices are also supported for local offline verification. Every byte
+written is flushed and verified. Regular ISO-file scrub can use buffered
+read-back when direct I/O is unsupported; block devices require O_DIRECT. On any error or caught interrupt after writing
+starts, the writer zeros the known VEGCONFIG extent and reports whether the
+cleanup verified. If cleanup fails, keep the device private and scrub it before
+reuse. Scrub validates the primary GPT's checksums, bounds and overlaps even if
+an interrupted write never reached the backup GPT. Erasure cannot complete when
+the hardware has failed or been unplugged; rotate exposed credentials.
+
+### How the claim works
+
+Before consuming Cloudflare settings, the installer validates the selected disk,
+checks its read-only flag, and briefly opens it with `O_RDWR | O_EXCL`. The
+verifier and generated private hub identity stay **in memory until carried** to
+the installed disk after bootc; a blank target has no filesystem to receive them
+before installation. No unused RAM handoff file is written.
+
+The installer takes a kernel-exclusive `O_EXCL` open on the unmounted config
+partition (the live ISO partition remains mounted), rechecks the original GPT
+and config, then replaces all 16 MiB in one write. The hub block is absent,
+including old clusters and slack. The claim marker records DMI product UUID
+(when present and not a known placeholder) **and** target disk serial, plus time
+and public hub identity. A retry refuses if **either** recorded identity
+matches, including a replacement disk in the same machine. Empty,
+all-zero, all-ones and the known AMI placeholder UUID are ignored. Firmware UUIDs
+can also be duplicated or misleading. For per-machine `dmi` overrides only,
+verify the UUID on each machine and prefer disk-serial overrides if it is
+unreliable. Claim matching always checks both recorded identities. A UUID-only
+match refuses with guidance for both cases, in this order:
+
+- If the hub is already running: this is a different machine with a duplicate
+  firmware UUID. Keep that hub and its tunnel credential. This stick will refuse
+  this machine on every boot; compare `/sys/class/dmi/id/product_uuid` on the hub
+  to confirm.
+- If no hub is running because the hub install failed: rerun
+  `veg cloudflare setup` and personalise again.
+
+A serial match gives hub recovery guidance.
+
+The write is flushed and every byte compared through aligned `O_DIRECT`
+read-back before bootc may run. Read-only media refuse the hub role. The config
+partition stays exclusively open through durable target handoff. A failed
+post-claim install never restores the settings: rerun `veg cloudflare setup` to
+rotate the tunnel credential, then personalise again. Incomplete or mixed claims,
+corrupt FAT and invalid TOML abort.
+
+Every other machine installs as a node. Its root-only `fleet.json` stores the
+fleet ID, join credential, expiry, cap and any existing-owner authority;
+`hub-identity.pub` pins the claim key (also root-only). The hub stores a SHA-256
+verifier of the credential's lowercase hex text, expiry and cap in `fleet.json`,
+and its hex PKCS#8 identity in `hub-identity.pkcs8`. Names use overrides or
+`veg-<model>-01` for the hub. Nodes use a provisional model/serial-derived name
+until the hub allocates their `veg-<model>-NN` names in Phase 8. Each installed
+machine generates its own SSH host keys and machine ID.
+
+**Install success is not adoption.** Phase 1 nodes wait. The join protocol,
+credential expiry/use/revocation enforcement, batch passkey approval and final
+name allocation belong to #VOBP8T1/#VOBP8T2. The identity primitive verifies a
+signature over a fresh, single-use challenge against the pinned hub key; a shared
+join credential cannot substitute for it. Joining never approves anything.
+
+The hub advertises `_veg._tcp.local.` with public fleet ID, role, identity and a
+per-boot instance ID. The service uses an unprivileged dynamic user, empty
+capabilities and systemd sandboxing. It reads only root-owned 0644
+`/etc/vegetableos/fleet-public.json` (fleet ID and public key), published readable
+only after firstboot succeeds; private verifier/owner state remains root-only.
+Both announcement and tunnel preflight restrict mDNS to the default-route LAN
+uplink, never guest bridges. Missing or ambiguous IPv4 default routes or a bridge
+uplink fail closed; IPv6-only routing is not yet supported. A VPN default route
+(such as `wg0`) can select a link without multicast: preflight may see no hub
+and pass. The uplink is chosen at process start; restart discovery after an
+uplink change. A bridge LAN uplink refuses the tunnel rather than choosing a
+bridge member. These limits need revisiting before Phase 2 networking.
+Each tunnel start checks for another hub answering for the same fleet and
+refuses even if it has the same public key. The existing Access
+acknowledgement remains required and the tunnel stays disabled after install.
+mDNS is a LAN safety check: a spoof can cause refusal, and a disconnected or
+multicast-filtered LAN cannot reveal another hub. It is never approval authority.
+
+V2 retains the profile, join credential and Wi-Fi secret on the stick after every
+install. `veg iso scrub` zeroes all 16 MiB, flushes, evicts the kernel cache and
+verifies the zeros. Scrub each saved image too. Expiry does not erase secrets.
+If the stick is lost, rotate its Wi-Fi secret and tunnel credential if present;
+revoking remaining join uses lands in #VOBP8T2.
+
+The v2 schema is strict at every level. See the deliberately fake
+[shared fixture](../crates/veg-common/tests/fixtures/fleet-v2.toml). Its fields are:
+
+- `version = 2`; `fleet.id` is a lowercase UUID.
+- `fleet.owner`, `fleet.install` and `fleet.network` reuse the v1 schemas.
+- `fleet.naming.prefix` defaults to `veg` (one lowercase DNS label, ≤16 bytes).
+- `fleet.overrides` is a list, each with exactly one `serial` (target disk serial)
+  or `dmi` (exact product UUID), and optional `hostname` and `target`. No patterns;
+  more than one matching selector aborts. Each target obeys normal erase rules.
+- Optional `fleet.owner_passkey` carries hex public `cose_key`, exact `rp_id` and
+  exact HTTPS `origin` for an existing fleet. Phase 8 validates the COSE authority
+  and rejects replacement by a hub. A new fleet omits this block.
+- `join.secret` is 64 lowercase hex digits (32 random bytes); `expires_at` is an
+  absolute UTC Unix timestamp; `use_cap` is 1–1,000,000. Live installer clocks do
+  not consume or extend this credential. Enforcement belongs to the hub in Phase 8.
+- An unclaimed stick has `hub` with all the v1 Cloudflare fields. A claimed stick
+  has `claim.serial`, positive `claim.claimed_at` and 64-hex `claim.hub_public_key`
+  instead. Having both or neither, or a missing key, aborts.
+
+For example, add an explicit dogfood override to a v2 profile:
+
+```toml
+[[fleet.overrides]]
+serial = "FAKE-EXTERNAL-SSD"
+hostname = "veg-xps-01"
+target = { serial = "FAKE-EXTERNAL-SSD" }
+```
+
 ## Guided setup
 
 Build a generic ISO on the dev bench with `cargo xtask iso`, then run the CLI on
@@ -73,6 +237,10 @@ your own trusted machine:
 ```sh
 cargo run -p veg-cli -- iso personalize
 ```
+
+Add `--fleet` for one stick that installs every machine. Fleet Step 1 explains
+hub-first installation and asks machine count and join days. The single-machine
+path retains its explicit role and hostname.
 
 The seven steps explain your choices: machine role and hostname; owner keys;
 installation target; Ethernet or Wi-Fi; hub remote access or node adoption;
@@ -129,7 +297,9 @@ files. Optionally save the same answers as `vegos.toml` (also 0600) for reuse.
 The config is saved before copying the ISO, so it remains available for retry
 if copying is cancelled. Hidden Wi-Fi passphrases must be entered twice.
 Use a disk imager to write the **whole ISO** to the positively identified USB
-stick, then boot the target in UEFI mode. For `dd`, use the owner procedure in
+stick, then boot the target in UEFI mode. If you saved your answers, the wizard
+also prints a ready `veg iso personalize … --device /dev/sdX` command after it
+closes. For `dd`, use the owner procedure in
 [hub bootstrap](runbooks/hub-bootstrap.md); the output device is destroyed.
 
 ## Non-interactive use
@@ -199,12 +369,14 @@ It performs no GitHub request.
 
 ## Editing and revoking
 
-You can mount the USB's FAT partition labelled `VEGCONFIG` on your trusted
+For v1, you can mount the USB's FAT partition labelled `VEGCONFIG` on your trusted
 machine and edit `vegos.toml`, then unmount cleanly. Validate by making a new
 personal ISO with `--config` before reusing edited settings. FAT has no Unix
 permissions: file mode 0600 protects the ISO on disk, not a mounted USB. A text
 editor may leave backup copies; keep the media physically secure. Never put
-secrets in command-line arguments or diagnostics.
+secrets in command-line arguments or diagnostics. V2 requires canonical FAT
+bytes and a checksum; regenerate the full partition with personalise instead of
+editing it in place. Never recreate a consumed hub block from an old saved copy.
 
 If media are lost, revoke the tunnel credential using your Cloudflare owner
 account: delete the locally managed tunnel and create a replacement with a new
@@ -222,8 +394,8 @@ only `README.txt`. Its position is fixed in each generic ISO's GPT; discover it
 from the validated GPT rather than assuming a release-wide numeric offset
 (the compressed OS and ESP sizes can change). Personalisation preserves ISO
 length and every byte before and after partition 3, including both GPTs and
-El Torito metadata. No root access, mounts, loop devices or external tools are
-used by the personaliser.
+El Torito metadata. The `--out` personaliser needs no root access, mounts or loop devices. Direct
+`--device` and device scrub need device permissions and use `lsblk` for safety.
 
 Version 1 replaces the entire config partition with zero-initialized FAT16:
 512-byte sectors, 32768 sectors, 4 sectors per cluster, 1 reserved sector,
@@ -267,3 +439,20 @@ each header checksum, and optionally truncates the file. Every vector must rejec
 with the specified diagnostic and leave neither output nor staging file. Header
 checksum repair uses the declared size capped at 512 (including malformed sizes).
 This compact contract avoids storing many 20 MiB malformed media images.
+
+### V2 browser byte contract
+
+V1 bytes and its 39 GPT rejection vectors are unchanged. V2 uses the same GPT,
+FAT geometry, directory layout, padding, timestamps and contiguous clusters, with
+OEM `VEGOS2  ` instead of `VEGOS1  `. Bytes 62–93 of the boot sector contain the
+raw SHA-256 of the exact UTF-8 `vegos.toml` bytes. After independent FAT reading,
+the reader reconstructs the entire canonical 16 MiB image and requires byte
+identity: nonzero slack, mismatched FAT copies, a missing file, a checksum change
+or an OEM downgrade is rejected. All 39 GPT rejection vectors run on both versions.
+The additional [v2 FAT vectors](../crates/veg-common/tests/fixtures/fat-rejections.v2.txt)
+patch one partition-relative byte; every vector must reject with its listed static
+diagnostic. The [v2 SHA-256](../crates/veg-common/tests/fixtures/fleet-fat16.sha256)
+is generated from the shared v2 fixture and checked by Rust tests. #VOBP4T8 must
+reproduce these bytes and validation, preserve supplied config bytes and render
+all sensitive values hidden. Claiming/scrubbing runs on the local installer or
+owner CLI, never on a hosted service.

@@ -1,0 +1,80 @@
+**Not clean.** SF1, SF2 and the optional nits are fixed correctly, and removing the guard is safe. One should-fix remains: the drill check that is meant to prove the discovery service runs can still pass when the service is not running. That is very likely how earlier rounds reported a pass, and my own round-3 review accepted that pass as proof.
+
+I reviewed `git diff 7fa2360..HEAD` and `/tmp/VOBP1T19-evidence-r4.txt`. I ran no builds or mise tasks, and I took the ProBook logs as given. I applied the code-review, security-review and TDD criteria inline rather than loading the skills or starting sub-agents.
+
+## Should-fix
+
+**SF1. The discovery service check can pass when the service is dead** (`xtask/itest/installer/fleet-inspect.sh:34-42`, unchanged in this round)
+
+```bash
+for attempt in $(seq 1 30); do systemctl is-active --quiet ... && break; sleep 1; done
+systemctl is-active --quiet vegetableos-fleet-discovery.service
+uid=$(systemctl show --property=MainPID --value ...)
+[[ $(awk '/^Uid:/{print $2}' /proc/"$uid"/status) != 0 ]]
+```
+
+- **First gap:** the unit sets no `Type=`, so it defaults to `simple`. systemd reports `active` as soon as it forks, before `veg-node` has even run.
+- **Second gap:** when the service crash-loops (`Restart=on-failure`, `RestartSec=5`), the poll can catch one of those brief `active` moments. The polling also starts just as the firstboot service finishes, which is exactly when the discovery service first starts. That timing makes a hit more likely.
+- **Third gap:** if the process has already exited, `MainPID` is `0` or a dead PID. Then `/proc/$pid/status` is missing, `awk` prints nothing, and `[[ "" != 0 ]]` is **true**. Inside `[[ ]]`, `set -e` ignores the failed command substitution, so the "not root" check passes without checking anything.
+
+**How the earlier rounds passed:** the unit file is byte-identical between 7fa2360 and HEAD, and 7fa2360 already had `require_root` on `advertise-hub`. So the round-2/3 builds could not have run the service. Their `DISCOVERY-UNPRIVILEGED-PUBLIC-ONLY-PASS` and `SERVICE-PASS` lines must have come from these gaps. I'm inferring this because I can't see the r2 or r3 logs. The r4 notes, which say attempt 1 failed S12 on the same check, fit a check that only sometimes catches the failure. My round-3 nit 6 ("so the service still runs") was wrong for the same reason.
+
+**Would the current assertions catch a non-running service?**
+- **This exact regression:** yes, deterministically. The new `units.sh` check runs `advertise-hub` as UID 65534 when the image is built.
+- **Any other startup failure:** no, not reliably. Examples are a sandbox option that breaks the mDNS socket, a missing or ambiguous default route, or a malformed public file. The drill would still pass.
+- **Why it matters:** this service is how a second hub notices that a hub for the fleet already exists. If it dies silently, that duplicate check weakens with no failing test.
+
+**Suggested fix (test only):**
+```bash
+for attempt in $(seq 1 30); do [[ $(systemctl show -P SubState $svc) == running ]] && break; sleep 1; done
+pid=$(systemctl show -P MainPID $svc); [[ $pid != 0 && -r /proc/$pid/status ]]
+sleep 7   # longer than RestartSec
+[[ $(systemctl show -P MainPID $svc) == "$pid" && $(systemctl show -P NRestarts $svc) == 0 ]]
+uid=$(awk '/^Uid:/{print $2; exit}' /proc/"$pid"/status); [[ -n $uid && $uid != 0 ]]
+```
+Setting `Type=exec` on the unit is optional extra hardening. The ideal check would also see the advertisement from the node VM, but that can wait.
+
+## The removed guard (`crates/veg-node/src/init.rs:414`): safe
+
+- **What it reads:** `fleet::serve` reads only four things:
+  - `/etc/vegetableos/fleet-public.json`. Before reading, it checks the file and every parent directory: no symlinks, owned by root, not group- or world-writable, mode exactly 0644, at most 16 KiB.
+  - `/proc/net/route`
+  - `/sys/class/net/<if>/bridge` (it only checks that this exists)
+  - `/proc/sys/kernel/random/boot_id`
+- **What it never touches:** it writes no files. It never reads `fleet.json` (`STATE`), the hub's private key, or `/etc/cloudflared`. The unit also makes `/var/lib/vegetableos` and `/etc/cloudflared` inaccessible, as a second layer.
+- **What it advertises:** only the fleet ID, the hub role, the public key and the boot ID, which are already public.
+- **Local users:** any local user can now run the command. They gain nothing new: they could already advertise mDNS from their own code, and a spoofed advertisement can only cause a refusal, never an approval.
+- **The other private commands are still root-only:**
+  - `check-tunnel-credentials`: guarded at :397.
+  - `hub-identity-public`: guarded at :403.
+  - The bootstrap path: `bootstrap` checks for root first, at :423. `parse` reads no files before that, which `units.sh` proves with `--owner-ssh-key /absent --dry-run`.
+  - `--version` and `--help` were never guarded, which is fine.
+  - `units.sh` checks all three root-only commands as UID 65534, and checks that `advertise-hub` gets past the root check and fails on the missing public file instead.
+
+## Round-3 findings: resolved
+
+**SF1 (UUID-only refusal):** resolved.
+- `DUPLICATE_UUID` now covers both cases. If a hub is running, it says keep that hub and its credential. If none is (a failed hub install), it says rerun `veg cloudflare setup` and personalise again. It never tells you to rotate a working credential.
+- The unit test, the S12c `grep`s (both clauses match the r4 serial log at line 135) and the docs all match.
+- The wiring is unchanged, and a serial match still gives `RECOVERY`.
+
+**SF2 (incomplete `--device` command):** resolved.
+- `saved_device_command` prints the full `veg iso personalize --iso … --config … --device /dev/sdX` and quotes paths safely for the shell (strips control characters, escapes `'`).
+- The `iso` it uses is the generic source path from `files_for`.
+- The new test splits the printed command with `sh`, checks the exact argv, and runs it through the real parser. It gets as far as opening the ISO, and stops there before any device I/O.
+- The docs now point to the automation command.
+
+**Optional nits:** resolved.
+- The fallback now keys on `io::ErrorKind` instead of an error string. It still applies only to regular files, and a mismatch is still fatal.
+- The gate title is sanitised with `terminal_text`.
+- The single-machine stick privacy wording is fixed.
+- The Scrub screen now opens with an intro.
+- The note about scrub output going to stderr was not taken up. That is acceptable for an optional nit.
+
+## Nits (optional)
+
+- `fleet.rs:214`: the doc comment on `serve` still says "Missing private hub state". It should say public state.
+- The root error for `hub-identity-public` and `check-tunnel-credentials` says "init requires effective uid 0". This was there before this PR.
+- `printed_saved_answers_command_passes_the_cli_parser` runs `run()`, which installs the process-wide interrupt handler inside the test process. It's harmless now, but worth knowing about.
+
+**Verdict:** not a CLEAN REVIEW. The one should-fix only changes the test, and a single re-run of S12 would cover it. After that, round 5 should be clean.

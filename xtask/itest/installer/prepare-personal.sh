@@ -5,7 +5,7 @@ cd /work
 trap 'find /work -xdev -type f -exec chown "$OWNER" {} +' EXIT
 # Only test credentials: no host keys or real accounts are used. Remove them on
 # success; retain failed-run scratch solely for diagnosis, like the VM disks.
-rm -f s9-owner s9-owner.pub s9-personal.iso s10-refused.iso
+rm -f s9-owner s9-owner.pub s9-personal.iso s10-refused.iso s12-personal.iso
 ssh-keygen -q -t ed25519 -N '' -C FAKE-T18-throwaway-test-key -f s9-owner
 python3 - <<'PY'
 import base64
@@ -26,3 +26,19 @@ assert all(p and '\n' not in p for p in patterns)
 Path('s9-secrets.txt').write_text('\n'.join(patterns) + '\n')
 PY
 chmod 600 s9-config.toml s10-*.toml s9-secrets.txt
+
+python3 - <<'PYFLEET'
+from pathlib import Path
+import json
+import base64
+import tomllib
+c = Path('/suite/fixture-s12.toml').read_text()
+fleet = tomllib.loads(c)
+c = c.replace(fleet['fleet']['owner']['ssh_keys'][0], Path('s9-owner.pub').read_text().strip())
+Path('s12-config.toml').write_text(c)
+tunnel = json.loads(fleet['hub']['credentials_json'])['TunnelSecret']
+Path('s12-secrets.txt').write_text('\n'.join([fleet['join']['secret'], tunnel, base64.b64decode(tunnel).decode()]) + '\n')
+# Created before the hub drill; overwritten by O_DIRECT claim proof.
+Path('s12-claim-public.txt').write_text('FAKE-not-yet-claimed')
+PYFLEET
+chmod 600 s12-config.toml s12-secrets.txt

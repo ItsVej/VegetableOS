@@ -283,3 +283,101 @@ fn intent_failure_refuses_a_symlinked_transport_and_leaves_its_target() {
     );
     assert_eq!(fs::read_to_string(target).unwrap(), "FAKE-untouched");
 }
+
+#[test]
+fn fleet_hub_and_node_private_destinations_and_recovery() {
+    use crate::fleet::{Handoff, PRIVATE_KEY, PUBLIC_KEY, RECOVERY, STATE};
+    use veg_common::install_config::fleet::FleetConfig;
+    let c = FleetConfig::parse(include_str!(
+        "../../../veg-common/tests/fixtures/fleet-v2.toml"
+    ))
+    .unwrap();
+    let (hub, marker) = Handoff::prepare(&c, "FAKE-HUB", "", "XPS", 1).unwrap();
+    let claimed = c.claimed_text(marker.unwrap()).unwrap();
+    let c = FleetConfig::parse(&claimed).unwrap();
+    assert_eq!(
+        Handoff::prepare(&c, "FAKE-HUB", "", "XPS", 2).unwrap_err(),
+        RECOVERY
+    );
+    let (node, marker) = Handoff::prepare(&c, "FAKE-NODE", "", "ProBook", 2).unwrap();
+    assert!(marker.is_none());
+    for h in [&hub, &node] {
+        let dir = prepare(&h.encode().unwrap());
+        consume(dir.path(), |_, _| Ok(())).unwrap();
+        for file in [STATE, PUBLIC_KEY] {
+            assert_eq!(
+                fs::metadata(dir.path().join(file))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+        }
+        assert_eq!(
+            dir.path().join(PRIVATE_KEY).exists(),
+            h.hub_private_key.is_some()
+        );
+        assert_eq!(
+            fs::read_to_string(dir.path().join(PUBLIC_KEY)).unwrap(),
+            hub.state.hub_public_key
+        );
+        let state = fs::read_to_string(dir.path().join(STATE)).unwrap();
+        assert_eq!(state.contains("secret"), h.hub_private_key.is_none());
+        assert!(!dir.path().join(PENDING).exists());
+    }
+}
+
+#[test]
+fn machine_identity_retry_and_tampered_handoff_fail_closed() {
+    use crate::fleet::{DISCOVERY, DUPLICATE_UUID, Handoff, RECOVERY};
+    use veg_common::install_config::fleet::{FleetConfig, machine_uuid};
+    let c = FleetConfig::parse(include_str!(
+        "../../../veg-common/tests/fixtures/fleet-v2.toml"
+    ))
+    .unwrap();
+    let uuid = "12345678-1234-1234-1234-123456789abc";
+    let (mut hub, marker) = Handoff::prepare(&c, "FAKE-HUB", uuid, "XPS", 1).unwrap();
+    let claimed = FleetConfig::parse(&c.claimed_text(marker.unwrap()).unwrap()).unwrap();
+    assert_eq!(
+        Handoff::prepare(&claimed, "REPLACED-DISK", uuid, "XPS", 2).unwrap_err(),
+        DUPLICATE_UUID
+    );
+    assert_eq!(
+        Handoff::prepare(&claimed, "FAKE-HUB", "", "XPS", 2).unwrap_err(),
+        RECOVERY
+    );
+    assert!(DUPLICATE_UUID.contains("If the hub is already running:"));
+    assert!(DUPLICATE_UUID.contains("Keep that hub and its tunnel credential"));
+    assert!(DUPLICATE_UUID.contains("This stick will refuse this machine on every boot; compare /sys/class/dmi/id/product_uuid on the hub to confirm."));
+    assert!(DUPLICATE_UUID.contains("If no hub is running because the hub install failed:"));
+    assert!(DUPLICATE_UUID.contains("rerun veg cloudflare setup and personalise again"));
+    assert_eq!(
+        Handoff::prepare(&claimed, "FAKE-HUB", uuid, "XPS", 2).unwrap_err(),
+        RECOVERY
+    );
+    for placeholder in [
+        "",
+        "00000000-0000-0000-0000-000000000000",
+        "ffffffff-ffff-ffff-ffff-ffffffffffff",
+        "03000200-0400-0500-0006-000700080009",
+    ] {
+        assert_eq!(machine_uuid(placeholder), None);
+    }
+    let dir = prepare(&hub.encode().unwrap());
+    consume(dir.path(), |_, _| Ok(())).unwrap();
+    let public = dir.path().join(DISCOVERY);
+    assert_eq!(
+        fs::metadata(&public).unwrap().permissions().mode() & 0o777,
+        0o644
+    );
+    let content = fs::read_to_string(public).unwrap();
+    assert!(
+        !content.contains("verifier") && !content.contains("join") && !content.contains("owner")
+    );
+    hub.state.hub_public_key = "ab".repeat(32);
+    assert!(Handoff::parse(&serde_json::to_string(&hub).unwrap()).is_err());
+    let (mut node, _) = Handoff::prepare(&claimed, "FAKE-NODE", "", "Node", 2).unwrap();
+    node.config.cloudflare = c.hub.clone();
+    assert!(Handoff::parse(&serde_json::to_string(&node).unwrap()).is_err());
+}

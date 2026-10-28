@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 use veg_common::{
-    install_config::InstallConfig,
+    install_config::fleet::MediaConfig,
     media::{self, Partition},
 };
 use veg_install::{
@@ -18,7 +18,7 @@ use zeroize::Zeroizing;
 
 pub struct Config {
     pub text: Zeroizing<String>,
-    pub parsed: InstallConfig,
+    pub parsed: MediaConfig,
     pub partition: Partition,
 }
 pub fn read(boot: &Device) -> Result<Option<Config>, String> {
@@ -27,7 +27,7 @@ pub fn read(boot: &Device) -> Result<Option<Config>, String> {
     let Some(text) = media::read_config(&mut file, &partition)? else {
         return Ok(None);
     };
-    let parsed = InstallConfig::parse(&text)?;
+    let parsed = MediaConfig::parse(&text)?;
     Ok(Some(Config {
         text,
         parsed,
@@ -49,7 +49,7 @@ fn command(program: &str, args: &[&str]) -> Result<(), String> {
 
 // bootc to-disk finalizes and unmounts its target. Reopen the one ext4 root
 // partition it created; never guess another disk or search by a global label.
-pub fn carry(disk: &Device, snapshot: &Snapshot, config: &Config) -> Result<(), String> {
+pub fn carry(disk: &Device, snapshot: &Snapshot, text: &str) -> Result<(), String> {
     let disks: Vec<_> = snapshot
         .blockdevices
         .iter()
@@ -82,7 +82,7 @@ pub fn carry(disk: &Device, snapshot: &Snapshot, config: &Config) -> Result<(), 
             return Err("installed stateroot var/lib must exist as a directory".into());
         }
         let dest = var.join(PENDING.strip_prefix("var/").ok_or("handoff path")?);
-        firstboot::private_write(&dest, &config.text)
+        firstboot::private_write(&dest, text)
             .map_err(|_| "cannot persist private firstboot config")?;
         // Label for the logical /var/lib/vegetableos path, not its temporary
         // mounted sysroot path. Fedora's file_contexts maps it to var_lib_t.
@@ -214,3 +214,106 @@ fn verify_zero(file: &mut (impl Read + Seek), partition: &Partition) -> Result<(
 #[cfg(test)]
 #[path = "media_tests.rs"]
 mod tests;
+
+/// Hold this open, exclusively locked handle through claim and installation.
+/// Revalidate both GPT and original text under the lock before consuming secrets.
+pub fn claim_lock(boot: &Device, config: &Config) -> Result<File, String> {
+    // The live ISO partition is mounted. Claim only the unmounted config
+    // partition, with a kernel-enforced exclusive open (not just flock).
+    let partition = boot
+        .children
+        .iter()
+        .find(|d| {
+            d.kind == "part"
+                && d.name
+                    .strip_prefix(&boot.name)
+                    .is_some_and(|v| v == "3" || v == "p3")
+        })
+        .ok_or("cannot identify config partition device")?;
+    let fd = rustix::fs::open(
+        &partition.name,
+        rustix::fs::OFlags::RDWR | rustix::fs::OFlags::EXCL | rustix::fs::OFlags::CLOEXEC,
+        rustix::fs::Mode::empty(),
+    )
+    .map_err(|_| "fleet hub requires writable exclusive media; refusing hub role")?;
+    let mut file = File::from(fd);
+    file.try_lock()
+        .map_err(|_| "boot medium is locked by another installer; refusing claim")?;
+    let meta = file
+        .metadata()
+        .map_err(|_| "cannot identify claim medium")?;
+    let identity = format!(
+        "{}:{}",
+        rustix::fs::major(meta.rdev()),
+        rustix::fs::minor(meta.rdev())
+    );
+    if !meta.file_type().is_block_device() || partition.major_minor.as_deref() != Some(&identity) {
+        return Err("opened claim medium major:minor changed".into());
+    }
+    validate_claim_source(
+        &mut File::open(&boot.name).map_err(|_| "cannot reopen boot medium")?,
+        boot.size,
+        config,
+    )?;
+    if media::read_config(
+        &mut file,
+        &Partition {
+            offset: 0,
+            size: config.partition.size,
+        },
+    )?
+    .as_deref()
+    .map(String::as_str)
+        != Some(config.text.as_str())
+    {
+        return Err("config partition changed before claim".into());
+    }
+    Ok(file)
+}
+fn validate_claim_source(file: &mut File, size: u64, config: &Config) -> Result<(), String> {
+    if media::locate_device(file, size)? != config.partition
+        || media::read_config(file, &config.partition)?
+            .as_deref()
+            .map(String::as_str)
+            != Some(config.text.as_str())
+    {
+        return Err("claim medium changed; abort and reboot".into());
+    }
+    Ok(())
+}
+/// No intermediate erase state: the full partition is replaced in ONE write.
+pub fn claim(
+    file: &mut File,
+    config: &Config,
+    marker: veg_common::install_config::fleet::Claim,
+    before_write: impl FnOnce(),
+) -> Result<(), String> {
+    let MediaConfig::Fleet(fleet) = &config.parsed else {
+        return Err("not fleet media".into());
+    };
+    let claimed = fleet.claimed_text(marker)?;
+    let bytes = media::fat::image(&claimed)?;
+    let partition = Partition {
+        offset: if file
+            .metadata()
+            .map_err(|_| "claim metadata")?
+            .file_type()
+            .is_block_device()
+        {
+            0
+        } else {
+            config.partition.offset
+        },
+        size: config.partition.size,
+    };
+    before_write();
+    media::replace_verified(file, &partition, &bytes)?;
+    if media::read_config(file, &partition)?
+        .as_deref()
+        .map(String::as_str)
+        != Some(claimed.as_str())
+    {
+        return Err("claim metadata readback failed; personalise again".into());
+    }
+    Ok(())
+}

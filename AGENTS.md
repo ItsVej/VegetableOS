@@ -43,11 +43,16 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   decision; kill test 11 is the only pre-registered GRUB fallback.
 - **The host stays slim** (decision 32): only the operator kit. The agent toolkit
   (`plans/agent-toolkit.md`) belongs in the **workspace template**, never in the host image (decision 33).
-- **Install media** (decisions 34–36): the default ISO stays generic and secret-free. Per-machine settings,
+- **Install media** (decisions 34–36, 39–41): the default ISO stays generic and secret-free. Per-fleet settings,
   including any secrets, go only into the `VEGCONFIG` partition of a personalised copy, built by
   `veg iso personalize` or the in-browser configurator; never build per-machine images or add a hosted build
-  service. Headless installs erase a disk only when the config names it by serial or matches it by an explicit `rule` with `wipe = true`.
-- **T3 Code** (decision 37) connects to workspace VMs through the hub jump host, never to node hosts.
+  service. One personalised stick installs many machines: the first one installed claims the hub role by erasing
+  the hub block (Cloudflare values) from the stick, verified, or aborts. Headless installs erase a disk only when
+  the config names it by serial or matches it by an explicit `rule` with `wipe = true`. Joining the fleet always
+  ends in a node-verified passkey approval (batch approval is allowed, decision 40). Cloudflare setup runs only in
+  `veg cloudflare setup` on the owner's computer.
+- **T3 Code** (decisions 37 and 42) connects to workspace VMs through the hub jump host, never to node hosts;
+  install media never carry T3 Code credentials and T3 Connect never runs in a guest.
 
 ## Layout
 

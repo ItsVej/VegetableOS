@@ -163,7 +163,7 @@ impl Theme for WizardTheme {
     }
     fn format_log_with_spacing(&self, text: &str, symbol: &str, spacing: bool) -> String {
         if self.plain {
-            format!("{}\n", ascii(text))
+            format!("{}\n{}", ascii(text), if spacing { "\n" } else { "" })
         } else {
             DefaultTheme.format_log_with_spacing(text, symbol, spacing)
         }

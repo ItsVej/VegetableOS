@@ -10,14 +10,17 @@ use std::{
     time::Duration,
 };
 
-use veg_install::{Device, Snapshot, boot_device, firstboot, parse_cmdline, select, select_target};
+use veg_common::install_config::fleet::MediaConfig;
+use veg_install::{
+    Device, Snapshot, boot_device, firstboot, parse_cmdline, select, select_fleet, select_target,
+};
 mod media;
 
 /// OCI image *directory* layout on the read-only ISO. bootc reads blobs in place; an
 /// `oci-archive` would first be untarred into the live system's RAM-backed /var/tmp.
 const LAYOUT: &str = "/run/initramfs/live/veg/image";
 const LAYOUT_REF: &str = "/run/initramfs/live/veg/image:veg";
-const LSBLK_COLUMNS: &str = "NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE,MOUNTPOINTS,TRAN,MODEL,MAJ:MIN";
+const LSBLK_COLUMNS: &str = "NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE,MOUNTPOINTS,TRAN,MODEL,MAJ:MIN,RO";
 /// Seconds an abort diagnostic stays on screen before power-off (owner must read the serials).
 const DEFAULT_ABORT_WAIT: u64 = 600;
 
@@ -29,6 +32,8 @@ static SELECTED: AtomicBool = AtomicBool::new(false);
 static SELECTING: AtomicBool = AtomicBool::new(false);
 /// Only a confirmed live installer (booted with `veg.install`) writes to the screen, waits
 /// and powers off. A bare invocation on a dev host never does.
+static HUB_CLAIMED: AtomicBool = AtomicBool::new(false);
+static PERSONALISED: AtomicBool = AtomicBool::new(false);
 static LIVE: AtomicBool = AtomicBool::new(false);
 
 /// A run is live only without `--dry-run` *and* when the kernel cmdline carries `veg.install`.
@@ -170,13 +175,25 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     } else {
         Some(boot_device(&snapshot).map_err(|e| e.to_string())?.clone())
     };
+    // Config read errors are personalised failures as well; never suggest
+    // overriding config policy with a generic kernel argument.
+    PERSONALISED.store(!dry_run, Ordering::SeqCst);
     let config = boot.as_ref().map(media::read).transpose()?.flatten();
+    PERSONALISED.store(config.is_some(), Ordering::SeqCst);
+    let dmi = fs::read_to_string("/sys/class/dmi/id/product_uuid").unwrap_or_default();
+    let dmi = dmi.trim();
     let choose = |snapshot: &Snapshot| match (&config, &boot) {
-        (Some(c), Some(boot)) => select_target(snapshot, &c.parsed.install.target, &boot.name),
+        (Some(c), Some(boot)) => match &c.parsed {
+            MediaConfig::Single(c) => select_target(snapshot, &c.install.target, &boot.name),
+            MediaConfig::Fleet(c) => select_fleet(snapshot, c, dmi, &boot.name),
+        },
         _ => select(snapshot, serial),
     };
     let disk = choose(&snapshot).map_err(|e| e.to_string())?;
-    let reason = match config.as_ref().map(|c| &c.parsed.install.target) {
+    let reason = match config.as_ref().map(|c| match &c.parsed {
+        MediaConfig::Single(c) => &c.install.target,
+        MediaConfig::Fleet(c) => &c.fleet.install.target,
+    }) {
         Some(veg_common::install_config::Target::Blank(_)) => "config: unique blank disk",
         Some(veg_common::install_config::Target::Serial(_)) => {
             "config: exact serial (data erase authorised)"
@@ -214,6 +231,63 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             disk.name, again.name
         ));
     }
+    if let Some(config) = &config
+        && let MediaConfig::Fleet(fleet) = &config.parsed
+        && let Some(claim) = &fleet.claim
+        && let Some(reason) =
+            veg_install::fleet::claim_refusal(claim, disk.serial.as_deref().unwrap_or(""), dmi)
+    {
+        return Err(reason.into());
+    }
+    if disk.ro {
+        return Err("install target is read-only; refusing to install".into());
+    }
+    // Brief kernel-enforced writable/exclusive probe, closed before bootc.
+    drop(
+        rustix::fs::open(
+            &disk.name,
+            rustix::fs::OFlags::RDWR | rustix::fs::OFlags::EXCL | rustix::fs::OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(|_| "install target is not writable or is busy; refusing to install")?,
+    );
+    // A failed claim never reaches bootc. Keep the exclusive device handle alive
+    // until all installed state has been carried and synced.
+    let mut claim_guard = None;
+    let mut handoff = None;
+    if let (Some(config), Some(boot)) = (&config, &boot)
+        && let MediaConfig::Fleet(fleet) = &config.parsed
+    {
+        if fleet.hub.is_some() {
+            claim_guard = Some(media::claim_lock(boot, config)?);
+        }
+        let serial = disk
+            .serial
+            .as_deref()
+            .ok_or("fleet target requires a disk serial")?;
+        let model = fs::read_to_string("/sys/class/dmi/id/product_name")
+            .unwrap_or_else(|_| "machine".into());
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "invalid clock")?
+            .as_secs();
+        let (prepared, marker) =
+            veg_install::fleet::Handoff::prepare(fleet, serial, dmi, model.trim(), now)?;
+        if let Some(marker) = marker {
+            // An attempted media replacement can have consumed the hub block
+            // even when its verification fails; recovery must never restore it.
+            media::claim(
+                claim_guard.as_mut().ok_or("missing claim lock")?,
+                config,
+                marker,
+                || HUB_CLAIMED.store(true, Ordering::SeqCst),
+            )?;
+            log("Fleet hub claimed: hub block erased; claim marker and identity readback verified");
+        } else {
+            log("Fleet stick already claimed: installing node; waiting for hub and owner approval");
+        }
+        handoff = Some(prepared.encode()?);
+    }
     let target = stable_path(&disk).unwrap_or_else(|| PathBuf::from(&disk.name));
     let target = target.to_str().ok_or("non-UTF-8 device path")?.to_owned();
     let mut command = install_command(&target);
@@ -228,14 +302,18 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
         media::carry(
             &disk,
             &Snapshot::parse(&probe()?).map_err(|e| e.to_string())?,
-            config,
+            handoff
+                .as_deref()
+                .map_or(config.text.as_str(), String::as_str),
         )?;
         log("private config carried to installed system for one-shot first boot");
         let media_snapshot = Snapshot::parse(&probe()?).map_err(|e| e.to_string())?;
         if boot_device(&media_snapshot).map_err(|e| e.to_string())? != boot {
             return Err("boot device changed before config wipe".into());
         }
-        if media::wipe(boot, &config.partition)? {
+        if matches!(config.parsed, MediaConfig::Fleet(_)) {
+            log("Fleet profile retained on VEGCONFIG; stick stays sensitive until veg iso scrub");
+        } else if media::wipe(boot, &config.partition)? {
             log("VEGCONFIG zeroed and readback verified");
         } else {
             log(
@@ -243,10 +321,12 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             );
         }
     }
+    drop(claim_guard);
     log("installation complete. Remove the installer medium, then power the machine on.");
     execute(Command::new("systemctl").arg("poweroff"))
 }
 
+#[allow(clippy::too_many_lines)] // Ordered console reporting and fail-closed poweroff.
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--firstboot"] {
@@ -276,6 +356,13 @@ fn main() -> ExitCode {
         match result {
             Ok(()) => {
                 log("firstboot: ok");
+                if Path::new("/var/lib/vegetableos/fleet.json").exists()
+                    && fs::read_to_string("/etc/vegetableos/role").is_ok_and(|s| s.trim() == "node")
+                {
+                    log(
+                        "Fleet node waiting for hub and owner approval; install success is not adoption.",
+                    );
+                }
                 if Path::new("/etc/cloudflared/config.yml").exists()
                     && !Path::new("/etc/cloudflared/ACCESS-POLICY-VERIFIED").exists()
                 {
@@ -306,6 +393,9 @@ fn main() -> ExitCode {
                     "installation aborted: {error}\nCandidate disks: {candidates}"
                 ));
             }
+            if HUB_CLAIMED.load(Ordering::SeqCst) {
+                log(veg_install::fleet::RECOVERY);
+            }
             // Dry runs are always safe on a development host, including bad args.
             let live = LIVE.load(Ordering::SeqCst);
             if live {
@@ -320,6 +410,8 @@ fn main() -> ExitCode {
                         || !SELECTING.load(Ordering::SeqCst)
                     {
                         ""
+                    } else if PERSONALISED.load(Ordering::SeqCst) {
+                        " Update the install target in vegos.toml and personalise the medium again."
                     } else {
                         " To install to a disk that holds data, reboot this medium, press `e` in the boot \
                          menu and append veg.disk=<serial> to the options, then press Enter."

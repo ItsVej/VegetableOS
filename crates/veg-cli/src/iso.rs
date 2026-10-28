@@ -4,7 +4,8 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
 };
-use veg_common::install_config::InstallConfig;
+use veg_common::install_config::{InstallConfig, fleet::MediaConfig};
+mod device;
 use zeroize::Zeroizing;
 
 use crate::fat;
@@ -42,23 +43,32 @@ fn save_config(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| e.error.to_string())?;
     Ok(())
 }
-pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--out <personal>] [--plain] | veg iso inspect <iso>";
+pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] | veg iso inspect <iso> | veg iso scrub <device|iso>";
 #[cfg(test)]
 use veg_common::media::{BASIC_DATA, number};
 use veg_common::media::{Partition, locate, read_config};
 
-fn personalize(input: &Path, config: &Path, output: &Path) -> Result<(), String> {
+fn personalize(input: &Path, config: &Path, output: &Path, fleet: bool) -> Result<(), String> {
     let mut text = Zeroizing::new(String::new());
     File::open(config)
         .map_err(|e| e.to_string())?
         .take(1024 * 1024 + 1)
         .read_to_string(&mut text)
         .map_err(|_| "cannot read UTF-8 vegos.toml")?;
+    let is_fleet = matches!(MediaConfig::parse(&text)?, MediaConfig::Fleet(_));
+    if fleet && !is_fleet {
+        return Err("--fleet needs a version 2 config".into());
+    }
     let p = personalize_text(input, &text, output)?;
     println!(
-        "Personalised ISO verified; VEGCONFIG bytes {}..{}. Treat media like a password until installed.",
+        "Personalised ISO verified; VEGCONFIG bytes {}..{}. Treat media like a password.{}",
         p.offset,
-        p.offset + p.size
+        p.offset + p.size,
+        if is_fleet {
+            " Fleet media stay sensitive until scrubbed. A second stick would also try to become the hub."
+        } else {
+            ""
+        }
     );
     Ok(())
 }
@@ -77,7 +87,7 @@ fn personalize_text_with_progress(
     if std::fs::symlink_metadata(output).is_ok() {
         return Err("Output already exists; choose a new path.".into());
     }
-    let _config = InstallConfig::parse(text)?;
+    let _config = MediaConfig::parse(text)?;
     let bytes = fat::image(text)?;
     if fat::config(&bytes)?.as_ref().map(|s| s.as_str()) != Some(text) {
         return Err("FAT verification failed".into());
@@ -162,14 +172,32 @@ fn verify_copy(
 }
 fn inspect(path: &Path) -> Result<(), String> {
     let mut file = File::open(path).map_err(|e| e.to_string())?;
-    let p = locate(&mut file)?;
+    let size = file.metadata().map_err(|e| e.to_string())?.len();
+    let p = veg_common::media::locate_device(&mut file, size)?;
     println!("VEGCONFIG: offset={} size={}", p.offset, p.size);
     match read_config(&mut file, &p)? {
         None => println!("Generic installer; no vegos.toml."),
-        Some(text) => {
-            let c = InstallConfig::parse(&text)?;
-            println!("{}", summary(&c));
-        }
+        Some(text) => match MediaConfig::parse(&text)? {
+            MediaConfig::Single(c) => println!("{}", summary(&c)),
+            MediaConfig::Fleet(c) => {
+                println!("Fleet installer, fleet ID {}.", c.fleet.id);
+                if let Some(claim) = c.claim {
+                    println!(
+                        "Cloudflare settings: claimed by {} on {}",
+                        claim.serial,
+                        utc_date(claim.claimed_at)
+                    );
+                } else {
+                    println!("Cloudflare settings: present (unclaimed)");
+                }
+                println!(
+                    "Join credential: {} {}, expires {}. Secrets redacted.",
+                    c.join.use_cap,
+                    if c.join.use_cap == 1 { "use" } else { "uses" },
+                    utc_date(c.join.expires_at)
+                );
+            }
+        },
     }
     Ok(())
 }
@@ -197,10 +225,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
     {
         return inspect(Path::new(path));
     }
+    if let [op, path] = args
+        && op == "scrub"
+    {
+        return device::scrub(Path::new(path));
+    }
     if args.first().map(String::as_str) != Some("personalize") {
         return Err(USAGE.into());
     }
     let plain = args[1..].iter().any(|arg| arg == "--plain");
+    let fleet = args[1..].iter().any(|arg| arg == "--fleet");
     if args[1..]
         .iter()
         .filter(|arg| arg.as_str() == "--plain")
@@ -211,9 +245,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     let options: Vec<_> = args[1..]
         .iter()
-        .filter(|arg| arg.as_str() != "--plain")
+        .filter(|arg| !matches!(arg.as_str(), "--plain" | "--fleet"))
         .collect();
-    let (mut iso, mut config, mut out) = (None, None, None);
+    let (mut iso, mut config, mut out, mut device, mut erase) = (None, None, None, None, None);
     for pair in options.chunks(2) {
         let [flag, value] = pair else {
             return Err(USAGE.into());
@@ -225,18 +259,62 @@ pub fn run(args: &[String]) -> Result<(), String> {
             "--iso" => &mut iso,
             "--config" => &mut config,
             "--out" => &mut out,
+            "--device" => &mut device,
+            "--erase" => &mut erase,
             _ => return Err(USAGE.into()),
         };
         if dest.replace(Path::new(value)).is_some() {
             return Err(USAGE.into());
         }
     }
+    if device.is_some() && out.is_some()
+        || erase.is_some_and(|s| s != Path::new("ERASE"))
+        || erase.is_some() && device.is_none()
+    {
+        return Err(USAGE.into());
+    }
     install_interrupt_handler()?;
     if let Some(config) = config {
-        personalize(iso.ok_or(USAGE)?, config, out.ok_or(USAGE)?)
+        if let Some(device) = device {
+            let mut text = Zeroizing::new(String::new());
+            File::open(config)
+                .map_err(|_| "cannot open config")?
+                .take(1024 * 1024 + 1)
+                .read_to_string(&mut text)
+                .map_err(|_| "cannot read config")?;
+            let is_fleet = matches!(MediaConfig::parse(&text)?, MediaConfig::Fleet(_));
+            if fleet && !is_fleet {
+                return Err("--fleet needs a version 2 config".into());
+            }
+            device::personalize(iso.ok_or(USAGE)?, &text, device, erase.is_some())
+        } else {
+            personalize(iso.ok_or(USAGE)?, config, out.ok_or(USAGE)?, fleet)
+        }
     } else {
-        wizard::run(iso, out, plain).map_err(|e| e.to_string())
+        wizard::run(iso, out, plain, fleet, device, erase.is_some()).map_err(|e| e.to_string())
     }
 }
 #[cfg(test)]
 mod tests;
+
+// The CLI targets Linux; use the native UTC formatter without another library.
+fn utc_date(seconds: u64) -> String {
+    std::process::Command::new("date")
+        .args(["-u", "-d", &format!("@{seconds}"), "+%Y-%m-%d %H:%M UTC"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map_or_else(
+            || format!("{seconds} seconds since Unix epoch (UTC)"),
+            |o| String::from_utf8_lossy(&o.stdout).trim().to_owned(),
+        )
+}
+
+#[cfg(test)]
+mod date_tests {
+    #[test]
+    fn expiry_display_is_absolute_utc() {
+        assert_eq!(super::utc_date(0), "1970-01-01 00:00 UTC");
+        assert_eq!(super::utc_date(1_793_836_800), "2026-11-05 00:00 UTC");
+    }
+}

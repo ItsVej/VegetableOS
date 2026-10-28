@@ -396,7 +396,23 @@ pub fn run(args: &[String]) -> Result<()> {
     {
         require_root(&effective_uid()?)?;
         check_credentials(id)?;
-        return check_access_acknowledgement();
+        check_access_acknowledgement()?;
+        return veg_node::fleet::check_tunnel();
+    }
+    if args == ["hub-identity-public"] {
+        require_root(&effective_uid()?)?;
+        let path = Path::new("/var/lib/vegetableos/hub-identity.pkcs8");
+        private_file(path)?;
+        println!(
+            "{}",
+            veg_common::identity::public_key(&zeroize::Zeroizing::new(
+                fs::read_to_string(path).map_err(|_| "hub identity unavailable")?
+            ))?
+        );
+        return Ok(());
+    }
+    if args == ["advertise-hub"] {
+        return veg_node::fleet::serve();
     }
     let options = parse(args)?;
     bootstrap(&options)

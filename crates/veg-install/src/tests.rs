@@ -392,3 +392,36 @@ fn rules_reject_usb_and_match_virtio_trimmed_model_and_inclusive_bounds() {
         );
     }
 }
+
+#[test]
+fn fleet_overrides_preserve_target_guards_and_reject_cross_disk_selection() {
+    use veg_common::install_config::{
+        SerialTarget, Target,
+        fleet::{FleetConfig, Override},
+    };
+    let mut c = FleetConfig::parse(include_str!(
+        "../../veg-common/tests/fixtures/fleet-v2.toml"
+    ))
+    .unwrap();
+    let snapshot = Snapshot::parse(include_str!("../fixtures/data.json")).unwrap();
+    c.fleet.overrides.push(Override {
+        serial: Some("INTERNAL".into()),
+        dmi: None,
+        hostname: Some("veg-xps-01".into()),
+        target: Some(Target::Serial(SerialTarget {
+            serial: "INTERNAL".into(),
+        })),
+    });
+    assert_eq!(
+        select_fleet(&snapshot, &c, "", "/dev/sdb").unwrap().name,
+        "/dev/sda"
+    );
+    assert!(select_fleet(&snapshot, &c, "", "/dev/sda").is_err());
+    c.fleet.overrides.push(Override {
+        serial: None,
+        dmi: Some("FAKE-DMI".into()),
+        hostname: None,
+        target: None,
+    });
+    assert!(select_fleet(&snapshot, &c, "FAKE-DMI", "/dev/sdb").is_err());
+}

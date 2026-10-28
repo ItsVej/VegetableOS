@@ -94,19 +94,34 @@ pub fn locate(file: &mut File) -> Result<Partition, String> {
 /// # Errors
 /// Rejects corrupt, overlapping or out-of-device GPT extents.
 pub fn locate_device(file: &mut File, len: u64) -> Result<Partition, String> {
+    locate_gpt(file, len, true)
+}
+/// Locate a bounded config extent using the primary GPT only, for erasure of
+/// interrupted device writes. Never used to install or personalise media.
+/// # Errors
+/// Rejects invalid primary checksums, bounds and overlaps.
+pub fn locate_for_scrub(file: &mut File, len: u64) -> Result<Partition, String> {
+    locate_gpt(file, len, false)
+}
+fn locate_gpt(file: &mut File, len: u64, backup_required: bool) -> Result<Partition, String> {
     if len < 4096 || !len.is_multiple_of(512) {
         return Err("invalid ISO size".into());
     }
     let sectors = len / 512;
     let h = header(file, 1, sectors)?;
     let backup = number(&h, 32, 8);
-    if file.metadata().is_ok_and(|m| m.is_file()) && backup != sectors - 1 {
+    if backup_required && file.metadata().is_ok_and(|m| m.is_file()) && backup != sectors - 1 {
         return Err("GPT backup is not at end of ISO".into());
     }
     let entries = table(file, &h, sectors)?;
-    let bh = header(file, backup, sectors)?;
-    if number(&bh, 32, 8) != 1 || h[40..72] != bh[40..72] || entries != table(file, &bh, sectors)? {
-        return Err("GPT primary and backup disagree".into());
+    if backup_required {
+        let bh = header(file, backup, sectors)?;
+        if number(&bh, 32, 8) != 1
+            || h[40..72] != bh[40..72]
+            || entries != table(file, &bh, sectors)?
+        {
+            return Err("GPT primary and backup disagree".into());
+        }
     }
     let e = &entries[256..384];
     let (start, end) = (number(e, 32, 8), number(e, 40, 8));
@@ -141,4 +156,84 @@ pub fn read_config(file: &mut File, p: &Partition) -> Result<Option<Zeroizing<St
         return Err("invalid config partition size".into());
     }
     fat::config(&Zeroizing::new(read_at(file, p.offset, fat::SIZE)?))
+}
+
+/// Replace the entire fixed partition with one write, fsync, evict cache, and
+/// compare every byte. A short write aborts; it is never retried as a claim.
+/// # Errors
+/// Any write, flush, cache eviction or read-back failure aborts.
+pub fn replace_verified(file: &mut File, p: &Partition, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    if p.size != fat::SIZE as u64 || bytes.len() != fat::SIZE {
+        return Err("invalid replacement extent".into());
+    }
+    file.seek(SeekFrom::Start(p.offset))
+        .map_err(|_| "config replacement seek failed")?;
+    if file.write(bytes).map_err(|_| "config replacement failed")? != bytes.len() {
+        return Err("short config replacement; abort and personalise again".into());
+    }
+    file.sync_all()
+        .map_err(|_| "config replacement sync failed")?;
+    rustix::fs::fadvise(&*file, 0, None, rustix::fs::Advice::DontNeed)
+        .map_err(|_| "config replacement cache eviction failed")?;
+    // Block devices must bypass the page cache. Regular files may live on a
+    // filesystem without O_DIRECT; they can use buffered verification instead.
+    let regular = file
+        .metadata()
+        .map_err(|_| "config readback metadata")?
+        .is_file();
+    let flags = rustix::fs::fcntl_getfl(&*file).map_err(|_| "config readback flags")?;
+    match rustix::fs::fcntl_setfl(&*file, flags | rustix::fs::OFlags::DIRECT) {
+        Ok(()) => {}
+        Err(e)
+            if regular && matches!(e, rustix::io::Errno::INVAL | rustix::io::Errno::OPNOTSUPP) =>
+        {
+            return verify_replacement(file, p, bytes).map_err(|e| e.to_string());
+        }
+        Err(_) => return Err("config direct readback unavailable".into()),
+    }
+    let result = verify_replacement(file, p, bytes);
+    rustix::fs::fcntl_setfl(&*file, flags).map_err(|_| "config readback flag restore")?;
+    let result = if regular
+        && matches!(&result, Err(e) if matches!(e.kind(), std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported))
+    {
+        verify_replacement(file, p, bytes)
+    } else {
+        result
+    };
+    result.map_err(|e| e.to_string())
+}
+
+/// # Errors
+/// Rejects any mismatch (including erased content with missing claim metadata).
+pub fn verify_replacement(
+    file: &mut (impl Read + Seek),
+    p: &Partition,
+    expected: &[u8],
+) -> std::io::Result<()> {
+    #[repr(align(4096))]
+    #[derive(zeroize::Zeroize)]
+    struct Block([u8; 4096]);
+    file.seek(SeekFrom::Start(p.offset))
+        .map_err(|_| std::io::Error::other("config readback seek failed"))?;
+    let mut block = Zeroizing::new(Block([0; 4096]));
+    for expected in expected.chunks(4096) {
+        let read = &mut block.0[..expected.len()];
+        file.read_exact(read).map_err(|e| {
+            if matches!(
+                e.kind(),
+                std::io::ErrorKind::InvalidInput | std::io::ErrorKind::Unsupported
+            ) {
+                std::io::Error::new(e.kind(), "config readback unsupported")
+            } else {
+                std::io::Error::other("config replacement readback failed")
+            }
+        })?;
+        if read != expected {
+            return Err(std::io::Error::other(
+                "config replacement verification failed; personalise again",
+            ));
+        }
+    }
+    Ok(())
 }

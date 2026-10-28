@@ -1,0 +1,63 @@
+**CLEAN REVIEW.** Nothing in round 2 is blocking or should-fix. Every round-1 finding is resolved, and I found no regressions or new holes.
+
+I reviewed `git diff e302088..HEAD` against the full `a046840..HEAD` PR, AGENTS.md, decisions 39–42, the #VOBP1T19 plan entry and `/tmp/VOBP1T19-evidence-r2.txt`. I ran no builds or mise tasks. The raw logs on the ProBook were not available to me, so I took the evidence excerpts as given.
+
+## Round-1 findings
+
+**S1: target checked before the claim.**
+- **Checks:** `main.rs:241-252` rejects a target whose lsblk `RO` flag is set. It then opens the target with `O_RDWR|O_EXCL` and closes it again. Both happen before `claim_lock`.
+- **S12c failure:** S12c now gets its post-claim failure from a QEMU `blkdebug` layer that fails `write_aio` (`suite-fleet.sh:806-826`). Opening and reading the disk still work, so the pre-claim open passes and bootc fails afterwards.
+- **No test hook:** I searched `veg-install` and found no production hook reachable from config or the kernel command line. The only command-line knobs are `veg.install`, `veg.disk` and `veg.abort_wait`.
+- **Proof:** the evidence shows "Fleet hub claimed" followed by a bootc failure, then the recovery message.
+
+**S2: claim marker identity.**
+- **Matching:** `Claim::matches_target` (`fleet.rs:80-89`) matches on the disk serial OR a usable DMI UUID. Placeholder UUIDs are dropped, and the UUID is stored lowercase.
+- **Validation:** `validate` rejects a stored UUID that is not canonical.
+- **Where it is checked:** both before the claim (`main.rs:234-240`) and in `Handoff::prepare`.
+- **Tests:** a unit test covers a replaced disk with the same UUID, and an empty DMI with the same serial. S12c retries with a replacement disk under the same UUID.
+- **Text:** decision 39, the plan and the docs all match the code.
+
+**S3: cleanup after a failed `--device` write, and primary-only scrub.**
+- **Cleanup:** after any error once writing has started, `write_image` zeroes and verifies the known config partition (`device.rs:254-269`).
+- **Signals:** `ctrlc` is built with `termination`, so SIGTERM and SIGHUP are caught as well as SIGINT.
+- **Scrub:** `locate_for_scrub` skips only the backup-table comparison. The checksum, partition type, 16 MiB size, bounds and overlap checks all stay.
+- **Proof:** a real SIGINT test and a scrub with the backup table removed, both on a loop device.
+
+**S4: discovery hardening.**
+- **Service:** it now runs as a dynamic user with an empty capability set and the full sandbox, and `/var/lib/vegetableos` and `/etc/cloudflared` are made inaccessible to it.
+- **Public file:** `fleet-public.json` holds only `fleet_id` and `hub_public_key`. Both are already advertised over mDNS, so nothing secret. It becomes 0644 only after firstboot succeeds, and S12 asserts its exact keys, mode, owner and a non-zero UID.
+- **No route or no network:** `lan_daemon` fails in both cases, as it does for a bridge or loopback default route. The discovery service keeps retrying every 5 s; at that pace it never hits systemd's start limit.
+- **Tunnel preflight:** it returns an error in those same cases, so **the tunnel refuses to start (fail-closed)**. If firstboot failed, the file stays 0600, the 0644 check fails, and the tunnel also refuses. The only fail-open case is the one already accepted: a quiet or multicast-filtered LAN.
+
+**Round-1 nits.** All are addressed:
+- **RAM handoff file:** removed.
+- **Claim lock:** now a kernel-enforced `O_EXCL` open of the config partition, with the partition's device number and contents rechecked.
+- **Read-back:** now `O_DIRECT`.
+- **`HUB_CLAIMED`:** set only immediately before the write.
+- **Tests:** S12e (read-only stick) and a tampered-handoff test added; loop-device coverage added.
+- **mDNS:** restricted to the uplink interface.
+- **Docs:** wear levelling and DMI caveats added.
+- **Prompt:** shows model, size, bus and serial.
+- **`--out` next steps:** fixed.
+- **Scope note and Changed list:** corrected.
+
+**Parent decisions.** These match the code:
+- **Use cap:** defaults to machines − 1, minimum 1 (`wizard.rs:1466-1468`).
+- **Expiry:** shown as an absolute UTC date in Review, Next steps and `inspect`.
+- **Discovery:** runs unprivileged on the uplink only.
+
+The S12b/S12d and Phase 8 scoping is respected.
+
+## Nits
+
+1. **Duplicate firmware UUIDs give misleading advice.** A node whose UUID collides with the hub's gets the hub `RECOVERY` text (`main.rs:239`, `fleet.rs:58-63`). The UUID is real but shared, not one of the listed placeholders. Following that text on a fleet whose hub works fine would rotate the working tunnel credential and create a second hub claim. The tunnel preflight would limit the damage. Suggest a separate message when only the DMI matches, for example "firmware UUID matches the hub's claim; if this is a different machine, its UUID is not unique…".
+2. **`verify_replacement` is now test-only** (`media/mod.rs:204`). `replace_verified` does its own inline `O_DIRECT` comparison, so `read_only_claim_refuses_and_readback_failure_is_fatal` (`media_tests.rs:250-265`) no longer exercises the production mismatch path (tdd). Either have the inline loop share the comparison helper, or drop the helper and its test.
+3. **The `O_DIRECT` read buffer is not zeroized** (`media/mod.rs:185-187`). It is a plain stack array and holds parts of the claimed config, including the join secret and any Wi-Fi passphrase. Wrap it or clear it before returning.
+4. **`O_DIRECT` can fail after a successful scrub.** For ISO files on filesystems without `O_DIRECT` support, `veg iso scrub file.iso` writes the zeros and then reports "config direct readback unavailable". It fails closed, but the message misleads. Consider falling back to a buffered read for regular files.
+5. **The new target check applies to every install, not just fleet installs** (`main.rs:241-252`). Its messages say "refusing before hub claim" even for v1 and generic installs. Reword to "refusing to install".
+6. **More sandbox options for the discovery unit:** `SystemCallArchitectures=native`, `RestrictNamespaces=yes`, `LockPersonality=yes`, `RestrictRealtime=yes`, `ProtectClock=yes`, `ProtectHostname=yes`, `ProtectProc=invisible`.
+7. **Discovery limits.** A VPN default route (for example `wg0`) puts mDNS on a link without multicast, so the preflight sees nothing and passes. The uplink is chosen once at start, so changing the uplink needs a restart. A host whose LAN uplink is a bridge will refuse the tunnel. Note these in the docs before Phase 2 networking.
+8. **Small cleanups:**
+   - Docs lines 137-138 say "prefer disk serials", but owners cannot opt out of DMI matching in the claim marker. Make clear this applies to `dmi` overrides only.
+   - `suite-fleet.sh:109` has a stray leading space.
+   - The evidence excerpt omits the `S12-HUB-DISCOVERY-UNPRIVILEGED-PUBLIC-ONLY-PASS` line. It must have run, because `fleet-inspect.sh` uses `set -e` and the next line passed, but include it in the evidence.
