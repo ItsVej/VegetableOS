@@ -78,7 +78,9 @@ acknowledgement later.
    imager or `dd`. If you saved your answers, the wizard prints a ready
    `veg iso personalize … --device /dev/sdX` command after it closes; the
    automation form below adds `--erase ERASE` to skip the prompt.
-   Keep the image private too.
+   Keep the image private too. A disk imager or `dd` may leave an earlier config
+   beyond the new image's end: if the stick was used before, run
+   `veg iso scrub --full` on it first.
 3. Boot the machine you want as the hub first, in UEFI mode. It takes the
    Cloudflare settings off the stick. Then boot every other machine from the
    same stick. A second stick or image copy would also try to become the hub.
@@ -479,8 +481,9 @@ erased. Both single-machine and fleet device writes use this path.
 Only the immediately preceding image’s config is searched for when its primary
 GPT is valid; older history requires `--full`.
 
-A stick written by another tool, or of unknown history, **must** be scrubbed
-with `veg iso scrub --full /dev/sdX` before reuse. This command requires the
+A stick written by another tool (including `dd` or a disk imager), by a `veg`
+build older than #VOBP1T21, or of unknown history, **must** be scrubbed with
+`veg iso scrub --full /dev/sdX` before reuse. This command requires the
 same `ERASE` confirmation as normal device scrub, reports progress, and zeroes
 and verifies every logical sector with uncached read-back. It destroys the
 installer too; write a generic installer afterwards. Normal `veg iso scrub`

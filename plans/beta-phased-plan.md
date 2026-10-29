@@ -87,7 +87,7 @@ Agents run on these machines in Incus VMs and never hold credentials. The founde
 ### Process assumptions
 
 - **Review skills.** Installed and applicable: `code-review`, `security-review`, `tdd`, `ui-ux-pro-max` and `design:accessibility-review`. No Rust- or React-specific review skills are installed. If any are installed before a PR is reviewed, add them to that PR's skill list.
-- **Implementers and reviewers.** Implementers are coding agents (Sol by default, per the model policy). Phase gates are reviewed by council members who did not author that phase. Opus co-authors the commits, so the gates are **Sol and Grok**. Per-PR Opus reviews remain, as the plan requires.
+- **Implementers and reviewers.** Implementers are coding agents (Sol by default, per the model policy). Phase gates are reviewed by council members who did not author that phase. Opus co-authors the commits and Sol implements them, so the Phase 1 gate is **Grok and Fable** (founder choice, 2026-10-29); later phases pick non-authoring council members the same way. Per-PR Opus reviews remain, as the plan requires.
 
 ## Conventions used by every task
 
@@ -794,7 +794,9 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - the verdict.
   - PR: top of the stack, review record only.
     - **What:** phase approval.
-    - **Changed:** `reviews/p1/gate.md`.
+    - **Changed:** `reviews/p1/gate.md`, `reviews/p1/gate-run2.*`, plus the gate's text-only changes:
+      `docs/personalised-install.md`, `docs/runbooks/hub-bootstrap.md`, `plans/beta-phased-plan.md`,
+      `reviews/p1/VOBP1T21.md`.
     - **Not changed:** code.
     - **Risks:** none.
     - **Mermaid:**
