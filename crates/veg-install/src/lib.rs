@@ -1,5 +1,7 @@
 //! Disk selection from a complete lsblk snapshot. No probes or writes here.
 
+pub mod firstboot;
+
 use std::fmt::{self, Write as _};
 
 use serde::{Deserialize, Deserializer};
@@ -29,8 +31,14 @@ pub struct Device {
     #[serde(rename = "type")]
     pub kind: String,
     pub size: u64,
+    #[serde(default, rename = "maj:min")]
+    pub major_minor: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub serial: Option<String>,
+    #[serde(default)]
+    pub tran: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
     #[serde(deserialize_with = "nullable")]
     pub fstype: Option<String>,
     /// Partition-table type (gpt/dos). A disk with any table holds data.
@@ -182,6 +190,27 @@ fn eligible(device: &Device) -> bool {
 /// # Errors
 /// Invalid names, absent/ambiguous matches and unsafe targets abort.
 pub fn select(snapshot: &Snapshot, serial: Option<&str>) -> Result<Device, Diagnostic> {
+    validate_snapshot(snapshot)?;
+    let matches: Vec<_> = snapshot
+        .blockdevices
+        .iter()
+        .filter(|d| match serial {
+            Some(s) => d.kind == "disk" && d.serial.as_deref() == Some(s),
+            None => eligible(d) && blank(d),
+        })
+        .collect();
+    finish_selection(
+        snapshot,
+        if serial.is_some() {
+            "exact serial match"
+        } else {
+            "blank eligible disk"
+        },
+        &matches,
+    )
+}
+
+fn validate_snapshot(snapshot: &Snapshot) -> Result<(), Diagnostic> {
     let fail = |message: String| {
         Diagnostic(format!(
             "{message}\nCandidate disks: {}",
@@ -199,21 +228,27 @@ pub fn select(snapshot: &Snapshot, serial: Option<&str>) -> Result<Device, Diagn
             return Err(fail("invalid disk snapshot: repeated device name".into()));
         }
     }
-    let matches: Vec<_> = snapshot
-        .blockdevices
-        .iter()
-        .filter(|d| match serial {
-            Some(s) => d.kind == "disk" && d.serial.as_deref() == Some(s),
-            None => eligible(d) && blank(d),
-        })
-        .collect();
-    let [device] = matches.as_slice() else {
+    Ok(())
+}
+
+fn finish_selection(
+    snapshot: &Snapshot,
+    match_kind: &str,
+    matches: &[&Device],
+) -> Result<Device, Diagnostic> {
+    let fail = |message: String| {
+        Diagnostic(format!(
+            "{message}\nCandidate disks: {}",
+            snapshot.candidates()
+        ))
+    };
+    let [device] = matches else {
         let holding_data = snapshot
             .blockdevices
             .iter()
             .filter(|d| eligible(d) && !blank(d))
             .count();
-        let hint = if serial.is_none() && holding_data > 0 {
+        let hint = if match_kind == "blank eligible disk" && holding_data > 0 {
             format!(
                 "; {holding_data} eligible disk(s) already hold data and are only installed to when named \
                  explicitly with veg.disk=<serial>"
@@ -223,17 +258,13 @@ pub fn select(snapshot: &Snapshot, serial: Option<&str>) -> Result<Device, Diagn
         };
         return Err(fail(format!(
             "expected exactly one {}; found {} (ambiguous or absent){hint}",
-            if serial.is_some() {
-                "exact serial match"
-            } else {
-                "blank eligible disk"
-            },
+            match_kind,
             matches.len()
         )));
     };
     if !eligible(device) {
         return Err(fail(
-            "serial matched a mounted, installer, virtual or undersized disk".into(),
+            "match is a mounted, installer, virtual or undersized disk".into(),
         ));
     }
     Ok((*device).clone())
@@ -241,3 +272,76 @@ pub fn select(snapshot: &Snapshot, serial: Option<&str>) -> Result<Device, Diagn
 
 #[cfg(test)]
 mod tests;
+
+/// Personal config selection; no fallback to cmdline or automatic mode on error.
+/// # Errors
+/// Rejects invalid snapshots, unsafe targets and any absent/ambiguous match.
+pub fn select_target(
+    snapshot: &Snapshot,
+    target: &veg_common::install_config::Target,
+    boot: &str,
+) -> Result<Device, Diagnostic> {
+    use veg_common::install_config::{Bus, Target};
+    validate_snapshot(snapshot)?;
+    let mut candidates = Snapshot {
+        blockdevices: snapshot
+            .blockdevices
+            .iter()
+            .filter(|d| d.name != boot)
+            .cloned()
+            .collect(),
+    };
+    match target {
+        Target::Blank(_) => select(&candidates, None),
+        Target::Serial(t) => select(&candidates, Some(&t.serial)),
+        Target::Rule(t) => {
+            if !t.wipe {
+                return Err(Diagnostic("disk rule requires wipe = true".into()));
+            }
+            let bus =
+                match t.rule.bus {
+                    Bus::Usb => return Err(Diagnostic(
+                        "disk rules require an internal disk; select external USB disks by serial"
+                            .into(),
+                    )),
+                    Bus::Sata => "sata",
+                    Bus::Nvme => "nvme",
+                    Bus::Scsi => "scsi",
+                    Bus::Virtio => "virtio",
+                };
+            candidates.blockdevices.retain(|d| {
+                let transport = d
+                    .tran
+                    .as_deref()
+                    .or_else(|| d.name.starts_with("/dev/vd").then_some("virtio"));
+                d.kind == "disk"
+                    && transport == Some(bus)
+                    && d.size >= t.rule.min_size
+                    && d.size <= t.rule.max_size
+                    && d.model.as_deref().map(str::trim) == Some(t.rule.model.as_str())
+            });
+            let matches: Vec<_> = candidates.blockdevices.iter().collect();
+            finish_selection(&candidates, "bus/size/model rule match", &matches)
+        }
+    }
+}
+
+/// Find the whole device backing dracut's live mount, never by config label.
+/// # Errors
+/// Missing or ambiguous live-media ancestry aborts before config or selection.
+pub fn boot_device(snapshot: &Snapshot) -> Result<&Device, Diagnostic> {
+    fn live(d: &Device) -> bool {
+        d.mountpoints
+            .iter()
+            .flatten()
+            .any(|m| m == "/run/initramfs/live")
+            || d.children.iter().any(live)
+    }
+    let matches: Vec<_> = snapshot.blockdevices.iter().filter(|d| live(d)).collect();
+    match matches.as_slice() {
+        [d] if valid_name(d) => Ok(d),
+        _ => Err(Diagnostic(
+            "cannot uniquely identify whole live boot device".into(),
+        )),
+    }
+}

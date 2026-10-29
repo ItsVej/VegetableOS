@@ -1,0 +1,70 @@
+# Review of #VOBP1T17 (`git diff a789a92..HEAD`, local `01d6e5c`, not pushed)
+
+**Verdict: NOT CLEAN.** I found no blocking defects, but six should-fix items remain. I reviewed the code by reading it only. Per your instructions I ran no builds, tests or mise tasks.
+
+Most of it holds up. No secret reaches a command argument, the journal or a log: commands get only non-secret values like tunnel ID, hostname, team and AUD, and their output is thrown away. An invalid config aborts and never falls back. The firstboot gate is fail-closed across every crash point I traced. Disk selection checks again before writing by comparing the whole device record, not just name, serial and size. The media wipe cannot reach the target disk: it requires the live-mount ancestry and an identical GPT entry 3 (16 MiB basic-data, no overlap), and the target's bootc GPT can't have that.
+
+## Blocking
+None.
+
+## Should-fix
+
+1. **Personalised config used as the T15 Access acknowledgement has no owner attestation and no recorded decision** (`crates/veg-install/src/firstboot.rs:154-170`).
+   - Step 6 of `docs/runbooks/hub-bootstrap.md:98-108` says the acknowledgement is a deliberate act at the console, done only after the owner checks: hardware key required, no bypass, no service-token policy.
+   - Here, firstboot copies the rendered config into `ACCESS-POLICY-VERIFIED` and enables the tunnel by itself. Neither the wizard nor the schema ever asks the owner to confirm the policy was checked (`rg` finds no such prompt in `wizard.rs` or `install_config.rs`). Decisions 34 and 36 allow the Access values on the stick but don't say they replace the acknowledgement.
+   - The two layers behind it still hold (the origin checks the Access JWT, and SSH accepts owner keys only), so this is not blocking.
+   - Fix: add the change to decision 36 in `beta-conclusion.md` and the plan with founder sign-off, plus an explicit wizard confirmation that names the step-6 checks. Otherwise, install the credentials but leave the tunnel disabled until the console acknowledgement.
+
+2. **The wipe's "readback verified" check can read the page cache instead of the stick** (`crates/veg-install/src/media.rs:157-176`).
+   - `zero()` writes through the buffered block device, calls `sync_all`, then reads the same range back. Those reads can be served from the cache, so a failing or fake USB stick that drops writes would still pass.
+   - Docs and the console say "verified". Your QEMU proof (zero bytes read from the image afterwards) checks the real bytes; the in-product check doesn't.
+   - Fix: drop the cache for that range before reading back (`posix_fadvise(DONTNEED)` or `BLKFLSBUF`), or read back with `O_DIRECT`.
+
+3. **A crash in one narrow window keeps the secret config on disk permanently** (`firstboot.rs:27-32`, `firstboot.rs:204`).
+   - `private_write` opens `firstboot-result.pending` with `create_new`. If power is lost after that file is created but before the rename, the next boot finds the stale temp file, fails with `Err("result")`, and returns before removing `PENDING`. Every later boot repeats this.
+   - SSH stays closed, so it is fail-closed. But the config, with its secrets, is never deleted, which contradicts the doc line "Power loss can leave the transport copy until the next boot's cleanup".
+   - Fix: remove a stale `.pending` temp file when its result file doesn't exist yet, or still delete `PENDING` when the intent write fails.
+   - The same kind of leftover can happen at `etc/cloudflared/<uuid>.pending`, which holds the credential. It is root-only, so that part is only worth knowing about.
+
+4. **Disk rules accept `bus = usb`, but decision 36 says rules match *internal* disks** (`crates/veg-install/src/lib.rs:300`).
+   - A rule with `wipe = true` can erase an external USB disk that matches on model and size, such as a backup drive.
+   - The schema enum belongs to T16, but T17 is the code that erases the disk.
+   - Fix: reject `Bus::Usb` in `select_target`, or get decision 36 widened. External targets like the XPS SSD already go by serial.
+
+5. **The evidence doesn't match the commit under review.**
+   - The evidence lists commit `7fdd0d1`, tree `9f41153`, parent `4f81274`. HEAD is `01d6e5c`, tree `ace6739`, parent `a789a92`.
+   - The trees differ, and `7fdd0d1` isn't in this repo, so I couldn't check what changed. It may only be the T16 author-email rewrite, but different trees mean some content changed too.
+   - Fix: show on the bench that the T17 changes are identical (`git range-diff` or a tree diff), or rerun S1–S8 plus the ad-hoc hub install against `01d6e5c`. The gate run in progress covers `check` but not the QEMU runs.
+   - `reviews/p1/VOBP1T17.md:9` also points at a `/tmp` evidence path, which won't last. That record should hold the evidence summary and the Opus review.
+
+6. **Some listed unit cases lack tests.**
+   - Covered: single match, ambiguity, boot medium excluded, `wipe` required, serial-to-data-disk, firstboot runs once, failure and interruption.
+   - Missing:
+     - `wipe()` refusing when the GPT has changed, and the read-only path.
+     - The virtio fallback by `/dev/vd*` name, min/max size limits (inclusive), model whitespace trimming.
+     - A hub without a Cloudflare block never enabling the tunnel (the first test doesn't assert this).
+     - `private_write` rejecting a symlinked ancestor on the firstboot side.
+     - The stale-temp case in item 3.
+
+## Nits
+
+- **Generic path changed slightly** (`main.rs:171-173`). A no-config install now needs a unique `/run/initramfs/live` ancestor and a valid hybrid GPT, or it aborts. Ventoy or Rufus "ISO mode" sticks and `rd.live.ram` boots would now abort. That's acceptable, but the docs should say raw `dd`-style writing is required. The plan said "Not changed: generic no-config path".
+- **File modes on nodes.** Firstboot writes `/etc/hostname` and `/etc/vegetableos/role` as 0600, and the directory as 0700 (`UMask=0077`). On hubs, `veg-node init` resets these to 0644. Nodes keep 0600, which differs from Fedora and the manual path. Use 0644 for the non-secret files.
+- **SELinux labels on created parent directories** (`media.rs:76-89`). `chcon` labels only `lib/vegetableos` and the file. Any parent directory that `create_dir_all` creates gets the live system's label for that path. It's harmless if the stateroot `var/lib` always exists; asserting that would make it explicit.
+- **Wipe opens the device by name only** (`media.rs:146`). You could also check the opened device's major:minor against the lsblk record. The GPT equality check already makes a wrong-device zeroing essentially impossible.
+- **SIGTERM no longer stops a wizard waiting at a prompt.** With the `termination` feature, SIGTERM only sets a flag. A wizard blocked on input keeps waiting until a key is pressed. Cleanup while copying works, as your evidence shows. Consider exiting right away when no staging file exists.
+- **Undocumented fact field.** `image/README.md:533` (the facts table) doesn't list the new `firstboot` field and its allowed values.
+- **Scope.** The plan's "Changed" list doesn't include `crates/veg-common/src/media/**`, `crates/veg-cli/**`, `deploy/cloudflared/…service`, the sshd drop-in, the facts and overview scripts, `fastfetch/config.jsonc`, `Containerfile`, `verify-rechunk.sh` or `docs/personalised-install.md`. Each is justified (shared reader, SSH and tunnel gating, staging cleanup), but the PR description should list them as additions.
+- **Socket-activated SSH isn't gated.** The `ExecCondition` drop-in only covers `sshd.service`. Any socket-activated sshd instance (an enabled `sshd.socket`, or systemd-ssh-generator's vsock and AF_UNIX sockets) gets around the gate. None of these is reachable from the LAN today. Worth one assertion in `units.sh`.
+
+## Checked and fine
+
+- **Path safety in the config handoff:** paths are resolved with `canonicalize`, must stay inside the target root, and duplicates are removed. An absolute symlink that escapes is rejected, and there's a regression test.
+- **Path inputs:** `tunnel_id` is validated as a UUID before it's used in a file path.
+- **Wi-Fi:** the passphrase must be printable ASCII. The SSID is written as a byte list.
+- **systemd ordering:**
+  - Firstboot runs before NetworkManager, sshd, facts and `network-online.target`.
+  - `--defer-services` together with `--no-block start` avoids the ordering deadlock.
+  - The `ExecCondition` gates are evaluated after the result is written.
+  - Partial or interrupted runs stay closed even when cloudflared is already enabled.
+- **Crash windows:** a crash before the install hand-off, before the wipe, or mid-firstboot is fail-closed and documented, except the case in item 3.

@@ -1565,12 +1565,16 @@ dependencies = [
 name = "veg-common"
 version = "0.0.0"
 dependencies = [
+ "crc32fast",
+ "fatfs",
  "p256 0.14.0",
  "p384 0.14.0",
  "p521 0.14.0",
  "serde",
  "serde_json",
+ "sha2",
  "ssh-key",
+ "tempfile",
  "toml",
  "zeroize",
 ]
@@ -1586,8 +1590,13 @@ dependencies = [
 name = "veg-install"
 version = "0.0.0"
 dependencies = [
+ "crc32fast",
+ "rustix",
  "serde",
  "serde_json",
+ "tempfile",
+ "veg-common",
+ "zeroize",
 ]
 
 [[package]]

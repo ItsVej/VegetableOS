@@ -14,6 +14,11 @@ exec jq -r --arg field "$1" --arg release "${VERSION_ID:-unknown}" '
     elif $field == "version" then (.booted_image.version // $release) | safe
     elif $field == "digest" then .booted_image.digest | digest
     elif $field == "rollback" then if .rollback_available then "available" else "none" end
+    elif $field == "firstboot" then (.firstboot // "not-configured") | safe
+    elif $field == "tunnel" then
+        if .tunnel_access == "awaiting-owner-access-check" then
+            "disabled until owner Access check (runbook step 6)"
+        else empty end
     elif $field == "role" then .node_role | safe
     elif $field == "age" then
         if .install_time then

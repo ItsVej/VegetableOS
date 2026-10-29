@@ -7,10 +7,63 @@ Wi-Fi password, a revocable tunnel credential and a single-use pairing secret.
 copies on a trusted, encrypted disk; do not upload them or commit them to Git.
 Only SSH public keys belong here. Never supply a private SSH key or API token.
 
-This task supplies the configuration tools. The installer starts reading and
-applying this config in #VOBP1T17; until then personal media boot with the generic
-installer's behaviour. Automatic config removal after successful installation
-lands with that work. Erasing local config cannot undo pushes, messages or spend.
+Write the stick raw with `dd` or the `veg iso` workflow, not Ventoy or an
+"ISO mode" file-copy tool. The installer needs the original hybrid GPT even
+without a personal config.
+
+The live installer reads the config through the whole boot device's GPT, including
+optical and virtual-CD boots. Empty media and the generic README use the usual
+blank-disk flow. An invalid config aborts visibly; it never falls back to a
+blank-disk install. Selection by serial or rule can erase existing data, requires
+one exact match (rules accept internal disks only; external USB disks need a serial), always excludes the boot medium, and is checked again immediately
+before writing. The selected disk and reason appear on the screen and serial console.
+
+After bootc finishes, the installer writes the config mode 0600 into the new
+system's mutable `/var/lib/vegetableos/firstboot.toml`, labelled `var_lib_t`.
+It is never part of the image, kernel command line or logs. It then zeroes the
+entire 16 MiB VEGCONFIG partition, drops the kernel's cached copy and reads it
+back. A counterfeit stick that fakes writes from its own cache can still pass, so
+scrub or destroy a stick you do not trust. **Read-only optical
+media still hold secrets:** the console warns you to secure or destroy them.
+An erase error aborts visibly; do not assume the stick is clean after an abort.
+Erasing local config cannot undo pushes, messages or spend.
+
+On the installed system's first boot, a static conditional oneshot applies the
+hostname, role, owner public keys and optional Wi-Fi keyfile (0600). Ethernet
+keeps DHCP. Hubs use the same `veg-node init --hub` hardening as manual setup;
+nodes retain a 0600 adoption JSON for Phase 8, without performing adoption.
+The carried config is deleted on both success and handled failure. A durable
+result records `firstboot: ok` or `firstboot: failed:<step>` in the console and
+overview. Interrupted runs retain `failed:interrupted`; configuration steps never
+retry automatically. SSH and the tunnel refuse to start while setup is incomplete
+or failed, including after reboot. Repair a failed installation from the local
+console or rebuild the personal media; changing the result file is an owner
+operation, not an automated retry. Power loss during the installer's handoff or
+first boot can leave a private copy until the next boot, which deletes it; keep
+the installed disk physically secure too.
+
+**Tunnel acknowledgement:** the personalised config is not the owner's T15
+acknowledgement. First boot stores the credentials at
+`/etc/cloudflared/<id>.json` (0600) and renders the origin Access policy through
+`veg-node init --hub`, but never writes `ACCESS-POLICY-VERIFIED` or enables the
+tunnel. `firstboot: ok` means local setup succeeded. The console and overview say
+that the disabled tunnel awaits the owner's Access check.
+
+Follow [T15 step 6](runbooks/hub-bootstrap.md): verify the exact SSH hostname,
+owner identity, required hardware key, short session, no bypass and no broad
+allow/service-token policy, including denied unauthenticated and other-identity
+requests. Then, as root at the console or over firstboot's key-only LAN SSH, run
+the exact acknowledgement command:
+
+```sh
+install -o root -g root -m 0600 /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED
+```
+
+Then run `systemctl enable --now vegetableos-cloudflared.service`. Without a
+Cloudflare block, firstboot never enables a tunnel either. No setup step contacts
+Cloudflare to create or inspect policy. #VOBP1T20 (`veg cloudflare setup`) is
+expected to verify policy by API read-back and may carry a verified
+acknowledgement later.
 
 ## Guided setup
 
@@ -26,8 +79,8 @@ installation target; Ethernet or Wi-Fi; hub remote access or node adoption;
 input/output files; and a final review with secrets redacted. Hub is the first
 machine managing owner access; nodes join an existing hub. The latest locally
 built generic ISO is suggested. Arrow keys select, space toggles multiple keys,
-and Enter continues. Invalid fields explain how to fix them. Ctrl-C cancels and
-removes any incomplete ISO. `NO_COLOR=1` disables colour. A terminal is required;
+and Enter continues. Invalid fields explain how to fix them. Ctrl-C, SIGTERM and SIGHUP cancel copying and
+remove any incomplete ISO. `NO_COLOR=1` disables colour. A terminal is required;
 automation must pass `--config`.
 
 Owner keys can come from:

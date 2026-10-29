@@ -107,6 +107,18 @@
       "text": "/usr/libexec/vegetableos-overview-facts role",
       "shell": "/bin/sh"
     },
+    {
+      "type": "command",
+      "key": "firstboot",
+      "text": "/usr/libexec/vegetableos-overview-facts firstboot",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "command",
+      "key": "Tunnel",
+      "text": "/usr/libexec/vegetableos-overview-facts tunnel",
+      "shell": "/bin/sh"
+    },
     "break",
     {
       "type": "custom",

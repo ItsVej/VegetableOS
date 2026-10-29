@@ -1,0 +1,19 @@
+[Unit]
+Description=Consume private VegetableOS personal install configuration once
+ConditionKernelCommandLine=!veg.install
+# Either the carried config or a temp left by an interrupted installer handoff.
+ConditionPathExists=|/var/lib/vegetableos/firstboot.toml
+ConditionPathExists=|/var/lib/vegetableos/firstboot.pending
+After=local-fs.target
+Before=NetworkManager.service network-online.target sshd.service vegetableos-facts.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/vegetableos-firstboot --firstboot
+UMask=0077
+TimeoutStartSec=120
+StandardInput=null
+StandardOutput=journal+console
+StandardError=journal+console
+
+# Static dependency: runs conditionally without enlarging the enabled-unit list.
