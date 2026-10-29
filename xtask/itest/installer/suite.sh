@@ -3,8 +3,14 @@
 set -uo pipefail
 [[ ${1:-} == /work && -f /work/.installer-output ]] || { echo "Refusing non-workspace scratch directory" >&2; exit 1; }
 cleanup() {
+  local rc=$?
   jobs -pr | xargs -r kill 2>/dev/null || :
   wait 2>/dev/null || :
+  if [[ $rc != 0 ]] || grep -q FAIL /work/results.txt 2>/dev/null; then
+    echo 'FAILURE: scratch retained in /work for diagnosis only'
+    return
+  fi
+  rm -f /work/s9-personal.iso /work/s9-owner /work/s9-owner.pub /work/s9-config.toml /work/s9-secrets.txt /work/s10-*.toml /work/s10-*.fat
   rm -f /work/*.qcow2 /work/*.qcow2.raw /work/*.vars /work/*.mon /work/*-stick.img /work/efiboot.img /work/image-b.ext4 /work/image-b.tar
   rm -f /work/pxe/vmlinuz /work/pxe/initrd.img
 }
@@ -93,5 +99,10 @@ rm -f s5-stick.img
 cp --reflink=auto --sparse=always s5a.qcow2 s8a.qcow2 || exit 1
 bash /suite/suite-s7.sh || exit 1
 bash /suite/suite-s8.sh || exit 1
+# The generic suite is complete. Release its successful scratch before the
+# personal installs; retain every disk if any generic scenario failed.
+if grep -q FAIL results.txt || [[ $(grep -c PASS results.txt) != 8 ]]; then exit 1; fi
+rm -f s[1-8]*.qcow2 s[1-8]*.vars image-b.ext4 image-b.tar efiboot.img
+bash /suite/suite-personal.sh || exit 1
 echo DONE
-if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 8 ]; then exit 1; fi
+if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 11 ]; then exit 1; fi

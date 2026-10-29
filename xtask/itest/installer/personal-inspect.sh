@@ -1,0 +1,95 @@
+#!/bin/bash
+# Assertions only: never initialise the hub or inject an authorised SSH key here.
+set -euo pipefail
+export SYSTEMD_COLORS=0 SYSTEMD_PAGER=cat
+for attempt in $(seq 1 120); do
+  [[ ! -e /var/lib/vegetableos/firstboot.toml && -e /var/lib/vegetableos/firstboot-result ]] && break
+  sleep 1
+done
+[[ $(cat /var/lib/vegetableos/firstboot-result) == ok ]]
+[[ ! -e /var/lib/vegetableos/firstboot.toml && ! -e /var/lib/vegetableos/firstboot.pending ]]
+[[ $(hostname) == veg-fake-t18 && $(hostnamectl --static) == veg-fake-t18 ]]
+[[ $(cat /etc/vegetableos/role) == hub ]]
+# firstboot canonicalises keys by stripping comments; compare key material.
+awk '{print $1, $2}' "$CREDENTIALS_DIRECTORY/owner-key" > /run/s9-owner.pub
+cmp /run/s9-owner.pub /root/.ssh/authorized_keys
+[[ $(stat -Lc '%a %u:%g' /root/.ssh/authorized_keys) == '600 0:0' ]]
+[[ $(stat -Lc %a /root/.ssh) == 700 ]]
+id=00000000-0000-0000-0000-000000000000
+for f in /etc/cloudflared/$id.json /etc/cloudflared/config.yml /etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection; do
+  [[ $(stat -Lc '%a %u:%g' "$f") == '600 0:0' ]]
+  matchpathcon -V "$f"
+done
+# Check destinations contain exactly the fake patterns, without printing them.
+sed -n '1p' "$CREDENTIALS_DIRECTORY/fixture-secrets" > /run/s9-wifi-pattern
+sed -n '2p' "$CREDENTIALS_DIRECTORY/fixture-secrets" > /run/s9-tunnel-pattern
+grep -Fq -f /run/s9-wifi-pattern /etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection
+jq -r .TunnelSecret /etc/cloudflared/$id.json | grep -Fxq -f /run/s9-tunnel-pattern
+sed -e "s/{{TUNNEL_ID}}/$id/g" -e 's/{{SSH_HOSTNAME}}/fake-t18.example.invalid/g' \
+  -e 's/{{ACCESS_TEAM}}/fake-t18-team/g' -e 's/{{ACCESS_AUD}}/0000000000000000000000000000000000000000000000000000000000000000/g' \
+  /usr/share/vegetableos/cloudflared-ssh.yml > /run/s9-expected.yml
+cmp /run/s9-expected.yml /etc/cloudflared/config.yml
+grep -A 7 'originRequest:' /etc/cloudflared/config.yml
+[[ ! -e /etc/cloudflared/ACCESS-POLICY-VERIFIED ]]
+[[ $(systemctl is-enabled vegetableos-cloudflared.service) == disabled ]]
+[[ $(systemctl is-active vegetableos-cloudflared.service) == inactive ]]
+if veg-node check-tunnel-credentials "$id" >/run/s9-preflight.txt 2>&1; then echo S9-UNEXPECTED-ACCESS-ACK; exit 1; fi
+# Credential/config validity is checked above, and only the acknowledgement is
+# absent. Require its ENOENT, not an arbitrary command/credential failure.
+grep -Fxq 'veg-node: No such file or directory (os error 2)' /run/s9-preflight.txt
+echo 'S9-TUNNEL-PROOF: credentials/config 0600; no acknowledgement; disabled; inactive; preflight refused with ENOENT'
+for attempt in $(seq 1 60); do systemctl is-active --quiet sshd.service && break; sleep 1; done
+systemctl is-active --quiet sshd.service
+sshd -t
+sshd -T > /run/s9-sshd.txt
+grep -qx 'passwordauthentication no' /run/s9-sshd.txt
+grep -qx 'kbdinteractiveauthentication no' /run/s9-sshd.txt
+systemctl start vegetableos-facts.service
+jq -e '.node_role == "hub" and .firstboot == "ok" and .tunnel_access == "awaiting-owner-access-check"' /run/vegetableos/facts.json
+[[ $(/usr/libexec/vegetableos-overview-facts tunnel) == 'disabled until owner Access check (runbook step 6)' ]]
+fastfetch --config /usr/share/vegetableos/fastfetch/config.jsonc --logo none > /run/s9-overview.txt
+cat /run/s9-overview.txt
+grep -Fq 'disabled until owner Access check (runbook step 6)' /run/s9-overview.txt
+echo 'S9-FIRSTBOOT-PROOF: veg-fake-t18; hub; firstboot: ok'
+echo S9-SSH-READY
+for attempt in $(seq 1 120); do [[ -e /run/s9-ssh-pass ]] && break; sleep 1; done
+[[ -e /run/s9-ssh-pass ]]
+# The immutable deployment is the mounted composefs root. Scan it separately
+# from mutable /etc and /var, where firstboot intentionally puts credentials.
+findmnt -rn -o TARGET,FSTYPE
+bootc status --json | jq -e '.status.booted.composefs != null'
+journalctl --sync
+journalctl --no-pager -a -o export > /run/s11-journal.txt
+scan() {
+  local name=$1; shift
+  # grep exit 2 is an error, never evidence of absence. Do not hide stderr.
+  set +e
+  # Scan regular image files, without following dangling package links or
+  # symlinks from the immutable image into mutable credential destinations.
+  grep -r -a -F -l -f "$CREDENTIALS_DIRECTORY/fixture-secrets" "$@"
+  local rc=$?
+  set -e
+  [[ $rc = 1 ]] || { echo "S11-$name-SECRET-SCAN-FAIL rc=$rc"; exit 1; }
+  echo "S11-$name-SECRET-SCAN-PASS"
+}
+scan JOURNAL /run/s11-journal.txt
+scan VAR-LOG /var/log
+# /usr is the actual booted immutable image; /sysroot/composefs holds the
+# stored image objects and metadata (no mutable firstboot credential files).
+scan IMAGE /usr /sysroot/composefs
+# Follow only starting-point links (Fedora's /root -> /var/roothome), never
+# nested links or other filesystems. Keep scan output outside all scan roots.
+# Batch grep calls accept only exit 1; find also fails on traversal/read errors.
+esp=$(bootctl --print-esp-path)
+[[ -n $esp && -d $esp ]]
+find -H /etc /var /root "$esp" -xdev -type f \
+  ! -name "$id.json" ! -name vegetableos-wifi.nmconnection \
+  -exec bash -c '
+    patterns=$1; shift
+    if grep -a -F -l -f "$patterns" "$@"; then exit 1; else rc=$?; fi
+    [[ $rc = 1 ]]
+  ' _ "$CREDENTIALS_DIRECTORY/fixture-secrets" {} + > /run/s11-mutable-scan.txt
+echo "S11-MUTABLE-SECRET-SCAN-PASS: /etc /var /root $esp"
+cat /run/s11-journal.txt
+echo S9-HUB-ASSERTIONS-PASS
+systemctl poweroff

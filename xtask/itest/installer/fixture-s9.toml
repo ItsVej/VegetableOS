@@ -1,0 +1,24 @@
+# Deliberately fake fixture. The runner replaces this public test vector with
+# a throwaway container-generated public key solely to prove SSH authentication.
+version = 1
+
+[machine]
+hostname = "veg-fake-t18"
+role = "hub"
+
+[owner]
+ssh_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key"]
+
+[install]
+target = { rule = { bus = "sata", min_size = 85899345920, max_size = 85899345920, model = "QEMU HARDDISK" }, wipe = true }
+
+[network.wifi]
+ssid = "FAKE-T18-WIFI"
+passphrase = "FAKE-T18-WIFI-PASSWORD"
+
+[cloudflare]
+tunnel_id = "00000000-0000-0000-0000-000000000000"
+credentials_json = '{"AccountTag":"00000000000000000000000000000000","TunnelID":"00000000-0000-0000-0000-000000000000","TunnelSecret":"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE="}'
+ssh_hostname = "fake-t18.example.invalid"
+access_team = "fake-t18-team"
+access_aud = "0000000000000000000000000000000000000000000000000000000000000000"
