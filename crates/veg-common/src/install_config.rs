@@ -1,4 +1,4 @@
-//! Version 1 install-media configuration. Parse through `InstallConfig::parse`
+//! Versioned install-media configuration. Parse through `InstallConfig::parse`
 //! to keep TOML diagnostics (which can quote secrets) out of user-visible errors.
 use std::fmt;
 
@@ -37,7 +37,7 @@ impl fmt::Display for Secret {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InstallConfig {
     pub version: u32,
@@ -49,53 +49,53 @@ pub struct InstallConfig {
     pub cloudflare: Option<Cloudflare>,
     pub adoption: Option<Adoption>,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Machine {
     pub hostname: String,
     pub role: Role,
 }
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     Hub,
     Node,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Owner {
     pub ssh_keys: Vec<String>,
     pub github: Option<String>,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Install {
     pub target: Target,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Target {
     Blank(Blank),
     Serial(SerialTarget),
     Rule(RuleTarget),
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Blank {
     Blank,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SerialTarget {
     pub serial: String,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleTarget {
     pub rule: DiskRule,
     pub wipe: bool,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DiskRule {
     pub bus: Bus,
@@ -105,7 +105,7 @@ pub struct DiskRule {
     /// Exact model match, not a pattern.
     pub model: String,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Bus {
     Usb,
@@ -114,18 +114,18 @@ pub enum Bus {
     Scsi,
     Virtio,
 }
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Network {
     pub wifi: Option<Wifi>,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Wifi {
     pub ssid: String,
     pub passphrase: Secret,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cloudflare {
     pub tunnel_id: String,
@@ -134,7 +134,7 @@ pub struct Cloudflare {
     pub access_team: String,
     pub access_aud: String,
 }
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Adoption {
     /// LAN hostname or IP, optionally followed by a port (IPv6 uses brackets).
@@ -265,3 +265,5 @@ fn valid_tunnel_secret(s: &str) -> bool {
 }
 #[cfg(test)]
 mod tests;
+
+pub mod fleet;

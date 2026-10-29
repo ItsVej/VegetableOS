@@ -10,3 +10,5 @@ enable systemd-boot-update.service
 
 enable vegetableos-facts.service
 enable vegetableos-facts.timer
+
+enable vegetableos-fleet-discovery.service

@@ -158,3 +158,174 @@ fn opened_device_must_match_lsblk_major_minor() {
     );
     assert_eq!(fs::metadata(file.path()).unwrap().len(), 0);
 }
+
+fn fleet_fixture() -> (tempfile::TempDir, std::path::PathBuf, Config) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("fleet.iso");
+    let partition = fixture(&path);
+    let text = include_str!("../../veg-common/tests/fixtures/fleet-v2.toml");
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.seek(SeekFrom::Start(partition.offset)).unwrap();
+    file.write_all(&media::fat::image(text).unwrap()).unwrap();
+    let parsed = MediaConfig::parse(text).unwrap();
+    (
+        dir,
+        path,
+        Config {
+            text: Zeroizing::new(text.into()),
+            parsed,
+            partition,
+        },
+    )
+}
+#[test]
+fn fleet_claim_is_one_replacement_uncached_and_removes_all_hub_bytes() {
+    let (_dir, path, config) = fleet_fixture();
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.try_lock().unwrap();
+    validate_claim_source(&mut file, 40000 * 512, &config).unwrap();
+    let marker = veg_common::install_config::fleet::Claim {
+        dmi_uuid: None,
+        serial: "FAKE-A".into(),
+        claimed_at: 1,
+        hub_public_key: "ab".repeat(32),
+    };
+    claim(&mut file, &config, marker, || {}).unwrap();
+    let bytes = Zeroizing::new(
+        media::read_at(&mut file, config.partition.offset, media::fat::SIZE).unwrap(),
+    );
+    assert!(
+        !bytes
+            .windows(b"TunnelSecret".len())
+            .any(|s| s == b"TunnelSecret")
+    );
+    let text = media::read_config(&mut file, &config.partition)
+        .unwrap()
+        .unwrap();
+    let fleet = veg_common::install_config::fleet::FleetConfig::parse(&text).unwrap();
+    assert!(fleet.hub.is_none());
+    assert_eq!(fleet.claim.unwrap().serial, "FAKE-A");
+    assert_eq!(fleet.join.use_cap, 2);
+    // A competing installer that read the old config cannot consume it again.
+    assert!(validate_claim_source(&mut file, 40000 * 512, &config).is_err());
+    let contender = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    assert!(contender.try_lock().is_err());
+}
+#[test]
+fn read_only_claim_refuses_and_readback_failure_is_fatal() {
+    let (_dir, path, config) = fleet_fixture();
+    let mut file = File::open(path).unwrap();
+    let marker = veg_common::install_config::fleet::Claim {
+        dmi_uuid: None,
+        serial: "FAKE-A".into(),
+        claimed_at: 1,
+        hub_public_key: "ab".repeat(32),
+    };
+    assert!(claim(&mut file, &config, marker, || {}).is_err());
+    assert!(
+        media::read_config(&mut file, &config.partition)
+            .unwrap()
+            .unwrap()
+            .contains("[hub]")
+    );
+    let expected = media::fat::image(include_str!(
+        "../../veg-common/tests/fixtures/fleet-v2.toml"
+    ))
+    .unwrap();
+    let partition = Partition {
+        offset: 0,
+        size: expected.len() as u64,
+    };
+    // An erased partition with missing metadata cannot pass the read-back.
+    assert!(
+        media::verify_replacement(
+            &mut std::io::Cursor::new(vec![0; expected.len()]),
+            &partition,
+            &expected
+        )
+        .is_err()
+    );
+    // Lost power partway through the one replacement leaves no usable claim.
+    let mut torn = expected.to_vec();
+    torn[50000..].fill(0);
+    assert!(media::fat::config(&torn).is_err());
+    let mut failed_read = std::io::Cursor::new(vec![0; 32]);
+    assert!(media::verify_replacement(&mut failed_read, &partition, &expected).is_err());
+}
+
+#[test]
+fn claim_lock_open_failure_refuses_before_any_write() {
+    let (_dir, _path, config) = fleet_fixture();
+    let mut boot = Snapshot::parse(include_str!("../fixtures/data.json"))
+        .unwrap()
+        .blockdevices
+        .remove(0);
+    boot.children = vec![boot.clone()];
+    boot.children[0].kind = "part".into();
+    boot.children[0].name = format!("{}3", boot.name);
+    assert!(
+        claim_lock(&boot, &config)
+            .unwrap_err()
+            .contains("refusing hub role")
+    );
+}
+
+#[test]
+fn scrub_accepts_valid_primary_gpt_when_backup_was_never_written() {
+    let (_dir, path, config) = fleet_fixture();
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(path)
+        .unwrap();
+    file.seek(SeekFrom::Start((40000 - 33) * 512)).unwrap();
+    file.write_all(&vec![0; 33 * 512]).unwrap();
+    assert!(media::locate_device(&mut file, 40000 * 512).is_err());
+    let extent = media::locate_for_scrub(&mut file, 40000 * 512).unwrap();
+    assert_eq!(extent, config.partition);
+    media::replace_verified(&mut file, &extent, &vec![0; media::fat::SIZE]).unwrap();
+    assert!(
+        media::read_at(&mut file, extent.offset, media::fat::SIZE)
+            .unwrap()
+            .iter()
+            .all(|b| *b == 0)
+    );
+}
+
+#[test]
+fn regular_file_readback_falls_back_when_direct_io_rejects_alignment() {
+    let mut file = tempfile::tempfile().unwrap();
+    // An unaligned regular-file extent forces O_DIRECT read to return EINVAL
+    // on Linux filesystems with direct-I/O alignment requirements.
+    let partition = Partition {
+        offset: 1,
+        size: media::fat::SIZE as u64,
+    };
+    let expected = vec![0x5a; media::fat::SIZE];
+    media::replace_verified(&mut file, &partition, &expected).unwrap();
+    assert!(
+        !rustix::fs::fcntl_getfl(&file)
+            .unwrap()
+            .contains(rustix::fs::OFlags::DIRECT)
+    );
+    media::verify_replacement(&mut file, &partition, &expected).unwrap();
+    let wrong = vec![0; media::fat::SIZE];
+    assert!(
+        media::verify_replacement(&mut file, &partition, &wrong)
+            .unwrap_err()
+            .to_string()
+            .contains("verification failed")
+    );
+}

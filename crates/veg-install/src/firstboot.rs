@@ -269,8 +269,15 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
             .take(1024 * 1024 + 1)
             .read_to_string(&mut text)
             .map_err(|_| "config")?;
-        let config = InstallConfig::parse(&text).map_err(|_| "config")?;
-        apply(&config, root, &mut run)
+        if text.starts_with('{') {
+            let handoff = crate::fleet::Handoff::parse(&text)?;
+            handoff.persist(root)?;
+            run("restorecon", &["-RF", "/var/lib/vegetableos"])?;
+            apply(&handoff.config, root, &mut run)
+        } else {
+            let config = InstallConfig::parse(&text).map_err(|_| "config")?;
+            apply(&config, root, &mut run)
+        }
     })();
     // Always destroy the transport copy, including malformed and failed configs.
     let applied = fs::remove_file(&pending)
@@ -294,6 +301,16 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
         Err(step) => format!("failed:{step}"),
     };
     private_write(&result, &format!("{status}\n")).map_err(|_| "result")?;
+    if applied.is_ok() && root.join(crate::fleet::DISCOVERY).exists() {
+        fs::set_permissions(
+            root.join(crate::fleet::DISCOVERY),
+            fs::Permissions::from_mode(0o644),
+        )
+        .map_err(|_| "fleet-public")?;
+        File::open(root.join(crate::fleet::DISCOVERY))
+            .and_then(|f| f.sync_all())
+            .map_err(|_| "fleet-public")?;
+    }
     applied
 }
 

@@ -1,0 +1,19 @@
+**CLEAN REVIEW.** Round 7 at `0464192` has no blocking or should-fix findings.
+
+I read `git diff 426413b..HEAD` (`crates/veg-cli/src/iso/wizard.rs`, `iso/tests.rs`, `docs/personalised-install.md`), the code it touches, and all five r8 recordings. I ran no builds, tests or mise tasks.
+
+**The single-machine command is valid.** A version 1 config is accepted by `veg iso personalize --iso … --config … --device …`:
+- In `crates/veg-cli/src/iso.rs:277-289`, the `--config` plus `--device` branch only parses the config. It rejects a version 1 config only when `--fleet` is also given, and the printed command never includes `--fleet`. It then calls `device::personalize`, which calls `prepare` and then `personalize_text`. That accepts either version, which is the same path the wizard uses when it writes to a device itself.
+- The test `printed_saved_answers_command_passes_the_cli_parser` (`iso/tests.rs:276`) already proves this. Its `CONFIG` is the `vegos.toml` fixture, which says `version = 1`. The test runs the printed command through `sh` to split it into arguments, then passes them to `run`. It fails only at opening the missing ISO, after the parser and config checks have passed.
+- In the `single-file` recording, `command-check.txt` shows one 161-character line. The break across three lines in the transcript is just the 80-column terminal wrapping it.
+
+**The other changes check out:**
+- **When the command prints.** `(None, Some(path)) = (device, save)` prints it after the outro in both modes, only when answers were saved and no device was given. The recordings match: the fleet run that saved answers prints it, the plain fleet run without saved answers doesn't, and the two quit runs end at the cancel message without it.
+- **stderr and stdout.** The dialog (cliclack, `note`, plain-mode messages) all goes to stderr. Now only the bare command goes to stdout (`wizard.rs:1505-1508`), so `veg iso personalize … | tail -1` or a redirect captures something you can run.
+- **No more `Result`.** `std::path::absolute(..).unwrap_or_else(|_| p.to_owned())` keeps quoting on the fallback path and drops the duplicate fallback `format!` that used to sit at the call site. `display_path` is still used elsewhere, so nothing is left dead.
+- **Copy.** The "or run the command printed at the end" wording now matches between the fleet and single-machine "Next steps" boxes, and only appears when answers were saved. The fleet version without saved answers lost its hard `\n`, so `note()` wraps it properly (the plain recording, lines 178-179, wraps cleanly). The docs paragraph in step 2 matches the new behaviour.
+
+**Nits (none block merging):**
+1. The single-machine part of `docs/personalised-install.md` (lines 295-301) doesn't mention the printed `--device` command, though the fleet steps now do. One clause would fix it, e.g. "If you saved your answers, the wizard prints a ready `veg iso personalize … --device /dev/sdX` command."
+2. TDD gap: no automated test checks *when* the command is printed (saved answers and no device, in both modes). Only the recordings cover it. The command's format and parseability are tested. A small test would need the print condition pulled out of `run`. Not worth doing in this round.
+3. The fallback when the working directory can't be resolved isn't tested. That's acceptable: it's very hard to trigger, and it can only weaken the hint, never fail the run.

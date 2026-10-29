@@ -1,0 +1,6 @@
+# name|partition byte offset|replacement byte|diagnostic
+checksum|62|0|incomplete or corrupt fleet VEGCONFIG
+slack|16000000|1|incomplete or corrupt fleet VEGCONFIG
+missing-file|33344|0|incomplete or corrupt fleet VEGCONFIG
+fat-copy-disagreement|16900|0|incomplete or corrupt fleet VEGCONFIG
+oem-downgrade|8|49|incomplete or corrupt fleet VEGCONFIG

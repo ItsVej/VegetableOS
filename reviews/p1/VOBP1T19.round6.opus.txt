@@ -1,0 +1,26 @@
+**CLEAN REVIEW.** I found no blocking or should-fix issues in `8001261..HEAD` (426413b). That diff touches only `crates/veg-cli/src/iso/{wizard,tests}.rs` and `docs/personalised-install.md`, so the QEMU evidence from 8001261 still stands.
+
+I read the code and the recordings but ran no builds, tests or mise tasks, as asked. I didn't load the `code-review` and `tdd` skills because they would have started sub-agents. I applied their two questions directly instead: is the change correct, and do the tests cover it?
+
+## Correctness
+- **`saved_device_command`** (`wizard.rs:783`) now builds one line. Paths are made absolute and control characters are stripped, so a path can't inject a newline. Paths that aren't plain ASCII are single-quoted with `'\''` escaping, as before.
+- **When the hint prints** (`wizard.rs:1499`): only for a fleet run with no `--device` and saved answers. It prints after `cliclack::outro`, with `println!` to stdout, while the wizard frame goes to stderr. The note at line 1475 now says "printed below" only when `save.is_some()`, so the two conditions match.
+- **No failure after the write:** the `unwrap_or_else` fallback means a successful image write can no longer be turned into an error by this hint. Before, a failing `saved_device_command(...)?` inside the note could do that. The `result.map_err` path, which adds "Your answers are in …", is unchanged.
+- **Quit wording:** both `quit` (line 1053) and `quit_fleet` (line 1630) now say "No ISO was written" only when an answers file was saved. "Nothing was written" stays for the no-save case, where it is true. The `'Nothing was written.'` that `xtask/itest/installer/suite-personal.sh:134` checks for comes from `veg-install`, not the wizard, so that test is unaffected.
+- **`note_body` extraction** is a straight refactor with the same wrapping logic. The note sentence is now one long line, which `note_body` wraps at the computed width. The decorated recording shows it wraps cleanly.
+
+## Recordings (all at 426413b)
+- **Decorated** (`terminal.raw:985–987`): the frame closes, then the hint line and the command appear as one raw line of 238 characters. `command-check.txt` shows it splits into the expected argv. The break in `transcript.txt:278–279` is only the 80-column terminal wrapping the line; the raw output has no newline there.
+- **Plain:** the run declined saving, so it correctly shows the no-save note and no command.
+- **Quit and single-quit:** both show "Setup cancelled. No ISO was written. Your answers are in answers.toml."
+- **Single-file:** unchanged, with no command printed, as expected for a non-fleet run.
+
+## Test adequacy
+`printed_saved_answers_command_passes_the_cli_parser` now checks that the command has no newline and ends with ` --device /dev/sdX`. It still runs the command through `sh` into the real CLI parser, which is the right end-to-end check for the property this change fixes. The gating in `run()` and the fallback branch have no unit tests. The recordings cover the gating, and the fallback is a trivial format, so this is acceptable.
+
+## Docs
+`personalised-install.md:78–80` says that after the wizard closes it prints the command on one line. That matches the code and the decorated recording.
+
+## Nits (non-blocking)
+1. **Fallback can print a broken command** (`wizard.rs:1501`). It uses `display_path`, which can produce an unquoted `~/…` and doesn't quote spaces, so a path with spaces would give a broken command. In practice it's almost unreachable: `std::path::absolute` only fails on an empty path or when the current directory can't be read.
+2. **"Printed below" can be wrong if stdout is redirected.** The hint goes to stdout while the frame goes to stderr, so with stdout redirected the screen says "printed below" and nothing appears. Keeping stdout is defensible, since it makes the command easy to capture; I'd leave it.

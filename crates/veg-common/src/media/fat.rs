@@ -14,6 +14,14 @@ fn word(b: &mut [u8], at: usize, n: u16) {
     b[at..at + 2].copy_from_slice(&n.to_le_bytes());
 }
 
+fn is_v2(text: &str) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Version {
+        version: u32,
+    }
+    toml::from_str::<Version>(text).is_ok_and(|v| v.version == 2)
+}
+
 /// # Errors
 /// Rejects configs exceeding 1 MiB.
 pub fn image(text: &str) -> Result<Zeroizing<Vec<u8>>, String> {
@@ -22,7 +30,12 @@ pub fn image(text: &str) -> Result<Zeroizing<Vec<u8>>, String> {
     }
     let mut b = Zeroizing::new(vec![0; SIZE]);
     b[..3].copy_from_slice(&[0xeb, 0x3c, 0x90]);
-    b[3..11].copy_from_slice(b"VEGOS1  ");
+    let v2 = is_v2(text);
+    b[3..11].copy_from_slice(if v2 { b"VEGOS2  " } else { b"VEGOS1  " });
+    if v2 {
+        b[62..94]
+            .copy_from_slice(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref());
+    }
     word(&mut b, 11, 512);
     b[13] = 4;
     word(&mut b, 14, 1);
@@ -112,7 +125,13 @@ pub fn config(bytes: &[u8]) -> Result<Option<Zeroizing<String>>, String> {
     }
     let mut file = match root.open_file("vegos.toml") {
         Ok(f) => f,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return if &bytes[3..11] == b"VEGOS2  " {
+                Err("incomplete or corrupt fleet VEGCONFIG".into())
+            } else {
+                Ok(None)
+            };
+        }
         Err(_) => return Err("cannot read vegos.toml".into()),
     };
     let mut text = Zeroizing::new(String::new());
@@ -122,6 +141,11 @@ pub fn config(bytes: &[u8]) -> Result<Option<Zeroizing<String>>, String> {
         .map_err(|_| "cannot read vegos.toml as UTF-8")?;
     if text.len() > 1024 * 1024 {
         return Err("vegos.toml exceeds 1 MiB".into());
+    }
+    if (&bytes[3..11] == b"VEGOS2  " || is_v2(&text))
+        && (!is_v2(&text) || image(&text)?.as_slice() != bytes)
+    {
+        return Err("incomplete or corrupt fleet VEGCONFIG".into());
     }
     Ok(Some(text))
 }
@@ -143,6 +167,16 @@ mod tests {
             format!("{:x}", Sha256::digest(bytes.as_slice())),
             include_str!("../../tests/fixtures/vegos-fat16.sha256").trim()
         );
+    }
+    #[test]
+    fn fleet_vector_is_byte_exact() {
+        let text = include_str!("../../tests/fixtures/fleet-v2.toml");
+        let bytes = image(text).unwrap();
+        assert_eq!(
+            format!("{:x}", Sha256::digest(bytes.as_slice())),
+            include_str!("../../tests/fixtures/fleet-fat16.sha256").trim()
+        );
+        assert_eq!(config(&bytes).unwrap().unwrap().as_str(), text);
     }
     #[test]
     fn multi_cluster_roundtrip_and_bounds() {

@@ -30,6 +30,9 @@ fn gpt(lba: u64, backup: u64, table: u64, sectors: u64, crc: u32) -> Vec<u8> {
     h
 }
 fn fixture(path: &Path) -> Partition {
+    fixture_text(path, CONFIG)
+}
+fn fixture_text(path: &Path, text: &str) -> Partition {
     let sectors = 40000;
     let mut f = File::create(path).unwrap();
     f.set_len(sectors * 512).unwrap();
@@ -47,7 +50,7 @@ fn fixture(path: &Path) -> Partition {
         ),
         (1024, table.clone()),
         ((sectors - 33) * 512, table),
-        (start * 512, fat::image(CONFIG).unwrap().to_vec()),
+        (start * 512, fat::image(text).unwrap().to_vec()),
     ] {
         f.seek(SeekFrom::Start(at)).unwrap();
         f.write_all(&bytes).unwrap();
@@ -166,66 +169,146 @@ fn shared_gpt_rejection_vectors_leave_no_output() {
     const TABLE_BYTES: usize = 128 * 128;
     let dir = tempfile::tempdir().unwrap();
     let iso = dir.path().join("rejected.iso");
+    for text in [
+        CONFIG,
+        include_str!("../../../veg-common/tests/fixtures/fleet-v2.toml"),
+    ] {
+        fixture_text(&iso, text);
+        let original = fs::read(&iso).unwrap();
+        let vectors = include_str!("../../../veg-common/tests/fixtures/iso-rejections.v1.txt");
+        for line in vectors
+            .lines()
+            .filter(|line| !line.starts_with('#') && !line.is_empty())
+        {
+            let fields: Vec<_> = line.split('|').collect();
+            let [name, patches, repair, length, expected] = fields.as_slice() else {
+                panic!("bad rejection vector")
+            };
+            let mut bytes = original.clone();
+            if *patches != "-" {
+                for patch in patches.split(',') {
+                    let values: Vec<usize> = patch.split(':').map(|v| v.parse().unwrap()).collect();
+                    put(
+                        &mut bytes,
+                        values[0],
+                        u64::try_from(values[2]).unwrap(),
+                        values[1],
+                    );
+                }
+            }
+            if repair.contains("tables") {
+                for (header, table) in [(512, 1024), ((SECTORS - 1) * 512, (SECTORS - 33) * 512)] {
+                    let crc = crc32fast::hash(&bytes[table..table + TABLE_BYTES]);
+                    put(&mut bytes, header + 88, u64::from(crc), 4);
+                }
+            }
+            if repair.contains("headers") {
+                for header in [512, (SECTORS - 1) * 512] {
+                    put(&mut bytes, header + 16, 0, 4);
+                    let size = usize::try_from(number(&bytes, header + 12, 4))
+                        .unwrap()
+                        .min(512);
+                    let crc = crc32fast::hash(&bytes[header..header + size]);
+                    put(&mut bytes, header + 16, u64::from(crc), 4);
+                }
+            }
+            let length: usize = length.parse().unwrap();
+            if length != 0 {
+                bytes.truncate(length);
+            }
+            fs::write(&iso, bytes).unwrap();
+            let out = dir.path().join(format!("{name}.iso"));
+            assert_eq!(
+                locate(&mut File::open(&iso).unwrap()).unwrap_err(),
+                *expected,
+                "{name}"
+            );
+            assert_eq!(
+                personalize_text(&iso, text, &out).unwrap_err(),
+                *expected,
+                "{name}"
+            );
+            assert!(!out.exists(), "{name} created output");
+            assert_eq!(
+                fs::read_dir(dir.path()).unwrap().count(),
+                1,
+                "{name} left a staging file"
+            );
+        }
+    }
+}
+
+#[test]
+fn v2_personalisation_scrub_and_corrupt_fat_contract() {
+    let dir = tempfile::tempdir().unwrap();
+    let iso = dir.path().join("generic.iso");
     fixture(&iso);
-    let original = fs::read(&iso).unwrap();
-    let vectors = include_str!("../../../veg-common/tests/fixtures/iso-rejections.v1.txt");
+    let out = dir.path().join("fleet.iso");
+    let text = include_str!("../../../veg-common/tests/fixtures/fleet-v2.toml");
+    let p = personalize_text(&iso, text, &out).unwrap();
+    let image = fat::image(text).unwrap();
+    assert_eq!(fat::config(&image).unwrap().unwrap().as_str(), text);
+    let vectors = include_str!("../../../veg-common/tests/fixtures/fat-rejections.v2.txt");
     for line in vectors
         .lines()
-        .filter(|line| !line.starts_with('#') && !line.is_empty())
+        .filter(|s| !s.is_empty() && !s.starts_with('#'))
     {
         let fields: Vec<_> = line.split('|').collect();
-        let [name, patches, repair, length, expected] = fields.as_slice() else {
-            panic!("bad rejection vector")
+        let [name, offset, value, expected] = fields.as_slice() else {
+            panic!("bad FAT rejection vector");
         };
-        let mut bytes = original.clone();
-        if *patches != "-" {
-            for patch in patches.split(',') {
-                let values: Vec<usize> = patch.split(':').map(|v| v.parse().unwrap()).collect();
-                put(
-                    &mut bytes,
-                    values[0],
-                    u64::try_from(values[2]).unwrap(),
-                    values[1],
-                );
-            }
-        }
-        if repair.contains("tables") {
-            for (header, table) in [(512, 1024), ((SECTORS - 1) * 512, (SECTORS - 33) * 512)] {
-                let crc = crc32fast::hash(&bytes[table..table + TABLE_BYTES]);
-                put(&mut bytes, header + 88, u64::from(crc), 4);
-            }
-        }
-        if repair.contains("headers") {
-            for header in [512, (SECTORS - 1) * 512] {
-                put(&mut bytes, header + 16, 0, 4);
-                let size = usize::try_from(number(&bytes, header + 12, 4))
-                    .unwrap()
-                    .min(512);
-                let crc = crc32fast::hash(&bytes[header..header + size]);
-                put(&mut bytes, header + 16, u64::from(crc), 4);
-            }
-        }
-        let length: usize = length.parse().unwrap();
-        if length != 0 {
-            bytes.truncate(length);
-        }
-        fs::write(&iso, bytes).unwrap();
-        let out = dir.path().join(format!("{name}.iso"));
-        assert_eq!(
-            locate(&mut File::open(&iso).unwrap()).unwrap_err(),
-            *expected,
-            "{name}"
-        );
-        assert_eq!(
-            personalize_text(&iso, CONFIG, &out).unwrap_err(),
-            *expected,
-            "{name}"
-        );
-        assert!(!out.exists(), "{name} created output");
-        assert_eq!(
-            fs::read_dir(dir.path()).unwrap().count(),
-            1,
-            "{name} left a staging file"
-        );
+        let mut bytes = image.to_vec();
+        bytes[offset.parse::<usize>().unwrap()] = value.parse().unwrap();
+        assert_eq!(fat::config(&bytes).unwrap_err(), *expected, "{name}");
     }
+    device::scrub(&out).unwrap();
+    let mut scrubbed = File::open(&out).unwrap();
+    assert!(read_config(&mut scrubbed, &p).unwrap().is_none());
+    assert!(
+        veg_common::media::read_at(&mut scrubbed, p.offset, fat::SIZE)
+            .unwrap()
+            .iter()
+            .all(|b| *b == 0)
+    );
+}
+
+#[test]
+fn printed_saved_answers_command_passes_the_cli_parser() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let iso = dir.path().join("generic source's.iso");
+    let saved = dir.path().join("saved answer's.toml");
+    // A missing input stops execution before any device can be inspected/written.
+    fs::write(&saved, CONFIG).unwrap();
+    let command = wizard::saved_device_command(&iso, &saved);
+    assert!(!command.contains('\n'), "{command}");
+    assert!(command.ends_with(" --device /dev/sdX"), "{command}");
+    let absolute_iso = std::path::absolute(&iso).unwrap();
+    let absolute_saved = std::path::absolute(&saved).unwrap();
+    let output = std::process::Command::new("sh")
+        .args(["-c", &format!("set -- {command}; printf '%s\\0' \"$@\"")])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let argv: Vec<String> = output
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|s| !s.is_empty())
+        .map(|s| String::from_utf8(s.to_vec()).unwrap())
+        .collect();
+    assert_eq!(
+        argv,
+        [
+            "veg",
+            "iso",
+            "personalize",
+            "--iso",
+            absolute_iso.to_str().unwrap(),
+            "--config",
+            absolute_saved.to_str().unwrap(),
+            "--device",
+            "/dev/sdX"
+        ]
+    );
+    let error = run(&argv[2..]).unwrap_err();
+    assert_eq!(error, File::open(&iso).unwrap_err().to_string());
 }

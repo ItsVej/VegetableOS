@@ -1,0 +1,52 @@
+Round 5 review of the fleet mode of `veg iso personalize`, read-only. Evidence: the diff from 17ae250, the six round-5 sessions compared line by line against the round-4 recordings, and the current wizard.rs, fleet.rs, main.rs, tests and docs. No row in any round-5 transcript exceeds 80 columns.
+
+**All five round-4 items are fixed as proposed.** Plain mode is back to one blank line after each spinner result (plain line 175 to 177, single-device lines 90 to 92 and 105 to 107). The duplicate-UUID refusal now states the consequence and splits the two cases onto their own lines, and the test asserts and docs lines 146 to 153 mirror it in the same order. The printed command uses a deliberate continuation with absolute paths (decorated lines 201 to 204) and the parser test checks both. Single-machine Quit says "Nothing was written." while the Ctrl-C path keeps "No partial ISO was kept." Docs lines 77 to 80 now explain the `--erase ERASE` difference.
+
+**No regressions.** Decorated, device, scrub-complete and scrub-incomplete are identical to round 4 apart from the intended changes and the timestamp. The deferred key-paste redraw is still visible in the device run at lines 31 to 34. One verification gap: round 5 did not re-record the `quit` and `single-file` sessions, so item 4 is verified in code only, at wizard.rs:1044.
+
+**Score for the fleet path: 9/10.** The item-3 fix is correct but moved the wrap hazard rather than removing it, item 1 below.
+
+## Must-fix
+
+None.
+
+## Should-fix
+
+1. **The note wrapper can still split a flag from its value, now on long absolute paths.** `note` at wizard.rs:70 runs every line through textwrap at min(columns minus 8, 72). Round 4 showed what that does to a command line: decorated lines 201 to 202 split `--device` from `/dev/sdX`. The absolute paths make that case reachable again. With a path longer than 62 characters for `--iso`, or 59 for `--config`, the line overflows and textwrap moves the path, or the trailing backslash, to its own line. The repo's own default output path on this worktree is 78 characters:
+   ```
+   /home/lode/.t3/projects/vegetableos-wt/VOBP1T19/target/iso/vegetableos-live.iso
+   ```
+   Pasted, that gives `veg iso personalize --iso` on one line, which clap rejects, and then the shell tries to execute the ISO path as a program. Harmless but broken, and it hits anyone whose repo lives a few directories deep or who runs in a terminal narrower than 80 columns. Exempt the command's own lines from wrapping, the same way review rows are exempt, so a long path soft-wraps in the terminal without an inserted newline:
+   ```rust
+   let command = line.starts_with("veg iso personalize") || line.starts_with("  --");
+   if paths || command {
+       return line.to_owned();
+   }
+   ```
+   Add one assertion to `printed_saved_answers_command_passes_the_cli_parser` with a 100-character temp directory name, checking the rendered note keeps `--iso` and its path on one line.
+
+## Polish
+
+2. **The refusal's second line is 213 characters and the kernel console wraps it mid-word.** `log` at main.rs:47 preserves embedded newlines, so pre-wrap the constant at 80 columns. Replace `DUPLICATE_UUID` with:
+   ```
+   firmware UUID matches the hub's claim.
+   If the hub is already running: this is a different machine with a duplicate
+   firmware UUID. Keep that hub and its tunnel credential. This stick will refuse
+   this machine on every boot; compare /sys/class/dmi/id/product_uuid on the hub
+   to confirm.
+   If no hub is running because the hub install failed: rerun veg cloudflare setup
+   and personalise again.
+   ```
+   The first line stays under 80 columns with the `VegetableOS: installation aborted: ` prefix. The assert at tests.rs:352 must then match a phrase that does not cross a line break, for example `"refuse\nthis machine on every boot"`, and the docs bullets need no change.
+
+3. **A failure in `saved_device_command` now aborts after the ISO was written.** The `?` at wizard.rs:1470 can only fire on an empty path, which the prompt already rejects, but the failure mode is the worst one: a verified image on disk and no Next steps. Fall back to the relative paths instead of propagating:
+   ```rust
+   saved_device_command(&iso, path).unwrap_or_else(|_| format!("veg iso personalize --iso {} --config {} --device /dev/sdX", display_path(&iso), display_path(path)))
+   ```
+
+4. **Re-record `quit` and `single-file` in the next round** so the wizard.rs:1044 wording change has a transcript behind it. Expected single-machine Quit line:
+   ```
+   └  Setup cancelled. Nothing was written. Your answers are in answers.toml.
+   ```
+
+With item 1 applied, the printed command is valid on every terminal width and every path length, and the fleet path has no open copy issues beyond the deferred key-paste redraw.
