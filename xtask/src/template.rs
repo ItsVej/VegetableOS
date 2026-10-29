@@ -132,7 +132,29 @@ mod tests {
         let actual: Inventory =
             serde_json::from_str(include_str!("../../templates/ubuntu-26.04/tools.json")).unwrap();
         assert_eq!(actual, expected);
-        assert_eq!(actual.tools.len(), 42);
+        assert_eq!(actual.tools.len(), 60);
+        for name in [
+            "uv",
+            "uvx",
+            "mise",
+            "volta",
+            "node",
+            "npm",
+            "pnpm",
+            "bun",
+            "ruff",
+            "python",
+            "rustup",
+            "rustc",
+            "cargo",
+            "clippy",
+            "rustfmt",
+            "rust-analyzer",
+            "dotnet",
+            "sccache",
+        ] {
+            assert!(actual.tools.iter().any(|t| t.name == name));
+        }
         for invalid in [
             d.replace("\"schema_version\": 1", "\"schema_version\": 2"),
             d.replace("\"purpose\":", "\"unknown\":"),

@@ -24,14 +24,21 @@ try:
     for name in ('smoke.py', 'tools.json'):
         shutil.copyfile(root / 'templates/ubuntu-26.04' / name, stage / name)
     assert hashlib.sha256((stage / 'tools.json').read_bytes()).hexdigest() == record['tools_sha256']
+    # The runtime image exceeds mke2fs -d's large-file population limit in the
+    # pinned suite image. Use a normal filesystem copy inside offline Docker.
     size = sum(f.stat().st_size for f in stage.iterdir()) + 256 * 1024 * 1024
+    size = (size + 4095) // 4096 * 4096
     with (out / 'template-input.raw').open('xb') as stream:
         stream.truncate(size)
-    subprocess.run(['docker', 'run', '--rm', '--pull=never', '--network', 'none',
+    subprocess.run(['docker', 'run', '--rm', '--pull=never', '--privileged', '--network', 'none',
                     '--mount', f'type=bind,src={out},dst=/work',
                     '--env', f'OWNER={os.getuid()}:{os.getgid()}',
                     'vegetableos-itest:t14', 'bash', '-ec',
-                    'mkfs.ext4 -q -F -d /work/input-stage /work/template-input.raw; '
+                    'mkfs.ext4 -q -F -b 4096 /work/template-input.raw; '
+                    'mkdir /transport; loop=$(losetup --find --show /work/template-input.raw); '
+                    "trap 'umount /transport 2>/dev/null || :; losetup -d \"$loop\"' EXIT; "
+                    'mount "$loop" /transport; cp /work/input-stage/* /transport/; '
+                    'umount /transport; losetup -d "$loop"; trap - EXIT; '
                     'chown "$OWNER" /work/template-input.raw'], check=True)
 finally:
     shutil.rmtree(stage)

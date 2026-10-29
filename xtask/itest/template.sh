@@ -59,12 +59,19 @@ echo 'TEMPLATE-DEVICES PASS: one pool-backed root disk; no NIC or host-path disk
 incus start template-smoke
 ready=0
 for _ in {1..180}; do
-    if incus exec template-smoke -- true 2>/dev/null; then ready=1; break; fi
+    if incus exec template-smoke -- systemctl start dbus.service 2>/dev/null &&
+       incus exec template-smoke -- systemctl is-active --quiet dbus.service 2>/dev/null; then
+        ready=1; break
+    fi
     sleep 2
 done
 [[ $ready == 1 ]]
 incus exec template-smoke -- cat /usr/share/vegetableos/tools.json > /run/guest-tools.json
 cmp tools.json /run/guest-tools.json
+# A system service explicitly imports the template environment. Incus itself
+# bypasses PAM and does not promise to source /etc/environment.
+incus exec template-smoke -- systemd-run --quiet --wait --pipe --collect --uid=ubuntu \
+    --property=EnvironmentFile=/etc/environment /usr/bin/python3 - --environment-only < smoke.py
 incus exec template-smoke -- python3 - < smoke.py
 # No persistent task data: deterministic teardown does not depend on guest ACPI.
 incus stop template-smoke --force

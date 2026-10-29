@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """No network: prove verified-cache reuse and fail-closed corruption handling."""
 import hashlib
+import io
+import tarfile
+from urllib.parse import urlsplit
+
+from runtimes import install
 import json
 import pathlib
 import tempfile
@@ -11,6 +16,61 @@ from build import DEFINITION, fetch, install_debs, verify_cloud_signature, verif
 
 
 class CacheTest(unittest.TestCase):
+    def test_runtime_fake_archive_and_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory) / 'root'
+            cache = pathlib.Path(directory) / 'cache'
+            for path in ('usr/local/bin', 'opt', 'etc/profile.d', 'etc/fish/conf.d'):
+                (root / path).mkdir(parents=True)
+            cache.mkdir()
+            with tarfile.open(cache / 'uv.tar.gz', 'w:gz') as archive:
+                for name in ('uv', 'uvx'):
+                    data = ('fake-' + name).encode()
+                    member = tarfile.TarInfo('release/' + name)
+                    member.size = len(data)
+                    archive.addfile(member, io.BytesIO(data))
+            with tarfile.open(cache / 'rust.tar.gz', 'w:gz') as archive:
+                member = tarfile.TarInfo('rust-test/install.sh')
+                member.size = 4
+                archive.addfile(member, io.BytesIO(b'fake'))
+            (cache / 'channel-rust-1.2.3.toml').write_text('fake channel manifest')
+            lib = root / 'home/ubuntu/.rustup/toolchains/1.2.3-x86_64-unknown-linux-gnu/lib/rustlib'
+            def chroot(command, **_):
+                if command[2] == 'bash':
+                    lib.mkdir(parents=True)
+                    (lib / 'components').write_text('rustc\nclippy-preview\nrust-std-x86_64-unknown-linux-gnu\n')
+                    for name in (lib / 'components').read_text().splitlines():
+                        (lib / ('manifest-' + name)).write_text(name)
+            with patch('runtimes.subprocess.run', side_effect=chroot) as run:
+                install(root, cache, [dict(name='uv.tar.gz', runtime='uv', version='1.2.3'),
+                                      dict(name='rust.tar.gz', runtime='rust', version='1.2.3')])
+            self.assertEqual((lib / 'components').read_text().splitlines(), [
+                'rustc-x86_64-unknown-linux-gnu', 'clippy-preview-x86_64-unknown-linux-gnu',
+                'rust-std-x86_64-unknown-linux-gnu'])
+            self.assertEqual((lib / 'manifest-clippy-preview-x86_64-unknown-linux-gnu').read_text(), 'clippy-preview')
+            self.assertEqual((lib / 'multirust-channel-manifest.toml').read_text(), 'fake channel manifest')
+            self.assertIn('pkg = "rustfmt-preview"', (lib / 'multirust-config.toml').read_text())
+            self.assertFalse((lib / 'manifest-rustc').exists())
+            self.assertEqual((root / 'usr/local/bin/uvx').read_bytes(), b'fake-uvx')
+            self.assertEqual((root / 'usr/local/bin/uv').stat().st_mode & 0o777, 0o755)
+            home = root / 'home/ubuntu'
+            self.assertTrue((home / '.cargo/bin').is_dir())
+            self.assertEqual((home / '.npmrc').read_text(), 'update-notifier=false\n')
+            self.assertEqual((home / '.config/pnpm/config.yaml').read_text(),
+                             'packageImportMethod: clone\npmOnFail: ignore\nupdateNotifier: false\n')
+            env = (root / 'etc/environment').read_text()
+            self.assertEqual(env, (root / 'etc/environment.d/60-vegetableos-runtimes.conf').read_text())
+            for key in ('DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=1', 'DO_NOT_TRACK=1',
+                        'MISE_OFFLINE=1', 'MISE_DISABLE_UPDATE_WARNING=1',
+                        'PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS=false', 'VOLTA_HOME=/home/ubuntu/.volta'):
+                self.assertIn(key + '\n', env)
+            self.assertNotIn('$HOME', env)
+            fish = (root / 'etc/fish/conf.d/vegetableos-runtimes.fish').read_text()
+            self.assertIn('fish_add_path -g -p ', fish)
+            self.assertIn('export DO_NOT_TRACK="1"', (root / 'etc/profile.d/vegetableos-runtimes.sh').read_text())
+            self.assertEqual(run.call_args_list[-2].args[0][-2:],
+                             ['/home/ubuntu/.volta/bin/node', '--version'])
+
     def test_root_growth_preserves_all_other_partition_fields(self):
         before = dict(partitiontable=dict(label='gpt', id='disk-uuid', device='root.raw',
                       unit='sectors', firstlba=34, lastlba=999, sectorsize=512, partitions=[
@@ -61,12 +121,26 @@ class CacheTest(unittest.TestCase):
         tools = {t['name']: t['version'] for t in
                  json.loads((DEFINITION / 'template.json').read_text())['tools'] if 'package' not in t}
         artifacts = json.loads((DEFINITION / 'downloads.json').read_text())['artifacts']
-        upstreams = {a['tool']: a for a in artifacts if 'tool' in a}
+        upstreams = {}
+        for artifact in artifacts:
+            provided = artifact.get('provides', {})
+            if 'tool' in artifact:
+                provided = {artifact['tool']: artifact['version']}
+            for name, version in provided.items():
+                self.assertNotIn(name, upstreams)
+                self.assertEqual(tools[name], version)
+                parts = urlsplit(artifact['url']).path.split('/')
+                if 'download' in parts:
+                    tag = parts[parts.index('download') + 1]
+                    self.assertIn(tag, (artifact['version'], 'v' + artifact['version'],
+                                        'bun-v' + artifact['version']))
+                elif 'nodejs.org' in artifact['url']:
+                    self.assertEqual(parts[2], 'v' + artifact['version'])
+                else:
+                    self.assertIn(artifact['version'], parts[-1])
+                self.assertRegex(artifact['sha256'], '^[0-9a-f]{64}$')
+                upstreams[name] = artifact
         self.assertEqual(tools.keys(), upstreams.keys())
-        for name, artifact in upstreams.items():
-            tag = artifact['url'].split('/releases/download/')[1].split('/')[0]
-            self.assertEqual(tag.removeprefix('v'), tools[name])
-            self.assertEqual(artifact['version'], tools[name])
 
     def test_unlocked_deb_prevents_install_from_cache_or_staging(self):
         for location in ('cache', 'root/opt/template-debs'):

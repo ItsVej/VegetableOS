@@ -476,6 +476,419 @@
       "package": "rust-coreutils",
       "version": "0.10.0-1ubuntu2~26.04.1",
       "kind": "deb"
+    },
+    {
+      "name": "dotnet-host-10.0_10.0.13-0ubuntu1~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dotnet10/dotnet-host-10.0_10.0.13-0ubuntu1%7e26.04.1_amd64.deb",
+      "sha256": "53f73b638ef7ec6dcaf419d8d133999f60a3693a53c142f11c621c58cf3ff10d",
+      "kind": "deb",
+      "package": "dotnet-host-10.0",
+      "version": "10.0.13-0ubuntu1~26.04.1"
+    },
+    {
+      "name": "dotnet-hostfxr-10.0_10.0.13-0ubuntu1~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dotnet10/dotnet-hostfxr-10.0_10.0.13-0ubuntu1%7e26.04.1_amd64.deb",
+      "sha256": "eaef0c03d7f793ba61874e35c6c78ce0196e7931861b8a947d65bb8e0211c6fc",
+      "kind": "deb",
+      "package": "dotnet-hostfxr-10.0",
+      "version": "10.0.13-0ubuntu1~26.04.1"
+    },
+    {
+      "name": "liblttng-ust-common1t64_2.14.0-1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/u/ust/liblttng-ust-common1t64_2.14.0-1.1_amd64.deb",
+      "sha256": "413cbba2b458cb291224adf766efd517b68a7d619de01f3146d37ff0a5697bf2",
+      "kind": "deb",
+      "package": "liblttng-ust-common1t64",
+      "version": "2.14.0-1.1"
+    },
+    {
+      "name": "liblttng-ust-ctl6_2.14.0-1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/u/ust/liblttng-ust-ctl6_2.14.0-1.1_amd64.deb",
+      "sha256": "56623ea800840f230fe7b79b5af918fdb5ad28ba0a9ba23e66f0ac68afdfb11c",
+      "kind": "deb",
+      "package": "liblttng-ust-ctl6",
+      "version": "2.14.0-1.1"
+    },
+    {
+      "name": "liblttng-ust1t64_2.14.0-1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/u/ust/liblttng-ust1t64_2.14.0-1.1_amd64.deb",
+      "sha256": "b9f7b2c93f0db3c0428878eff494ab749f9606d83db01df840976faf29a3272b",
+      "kind": "deb",
+      "package": "liblttng-ust1t64",
+      "version": "2.14.0-1.1"
+    },
+    {
+      "name": "dotnet-runtime-10.0_10.0.13-0ubuntu1~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dotnet10/dotnet-runtime-10.0_10.0.13-0ubuntu1%7e26.04.1_amd64.deb",
+      "sha256": "2add620e3fd21d04602ed04a19542996a364bd54e6549667da244a0518f743f8",
+      "kind": "deb",
+      "package": "dotnet-runtime-10.0",
+      "version": "10.0.13-0ubuntu1~26.04.1"
+    },
+    {
+      "name": "aspnetcore-runtime-10.0_10.0.13-0ubuntu1~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dotnet10/aspnetcore-runtime-10.0_10.0.13-0ubuntu1%7e26.04.1_amd64.deb",
+      "sha256": "c6b5208a4eb1d108ceede95edb224571f32435b576c068c390347cdc2e758034",
+      "kind": "deb",
+      "package": "aspnetcore-runtime-10.0",
+      "version": "10.0.13-0ubuntu1~26.04.1"
+    },
+    {
+      "name": "aspnetcore-targeting-pack-10.0_10.0.13-0ubuntu1~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dotnet10/aspnetcore-targeting-pack-10.0_10.0.13-0ubuntu1%7e26.04.1_amd64.deb",
+      "sha256": "946f92e600b1d8b77e3a23508433c5b8e6bb72d1b67dce456f2ba0010545925a",
+      "kind": "deb",
+      "package": "aspnetcore-targeting-pack-10.0",
+      "version": "10.0.13-0ubuntu1~26.04.1"
+    },
+    {
+      "name": "gcc-15-base_15.2.0-16ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-15/gcc-15-base_15.2.0-16ubuntu1_amd64.deb",
+      "sha256": "5a302d705d562fb7e150415b00651c00fed58b633faadff0b332eac1b73fadb3",
+      "kind": "deb",
+      "package": "gcc-15-base",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "name": "libisl23_0.27-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/i/isl/libisl23_0.27-1build1_amd64.deb",
+      "sha256": "02ea5de2ab6ddba978606ad58647bf6371ea68c0ed63aa5d6d0d3b8c1fe77ea3",
+      "kind": "deb",
+      "package": "libisl23",
+      "version": "0.27-1build1"
+    },
+    {
+      "name": "libmpc3_1.3.1-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/m/mpclib3/libmpc3_1.3.1-3_amd64.deb",
+      "sha256": "a95c75b486f26fe8b140a632fd9e2883b7e2efc21f7586e155d27d2d2ff0ddc0",
+      "kind": "deb",
+      "package": "libmpc3",
+      "version": "1.3.1-3"
+    },
+    {
+      "name": "cpp-15-x86-64-linux-gnu_15.2.0-16ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-15/cpp-15-x86-64-linux-gnu_15.2.0-16ubuntu1_amd64.deb",
+      "sha256": "1649aa71c45b047feda5b9ca303c94799bdba5befa5c9de9735cbfc59c3ef93f",
+      "kind": "deb",
+      "package": "cpp-15-x86-64-linux-gnu",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "name": "cpp-15_15.2.0-16ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-15/cpp-15_15.2.0-16ubuntu1_amd64.deb",
+      "sha256": "baacc9086e17c8cadc3603365e660f907bca483de4446e56e6f1bc25da4c02be",
+      "kind": "deb",
+      "package": "cpp-15",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "name": "cpp-x86-64-linux-gnu_4%3a15.2.0-5ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-defaults/cpp-x86-64-linux-gnu_15.2.0-5ubuntu1_amd64.deb",
+      "sha256": "18b35148f64d0bb17b5c34efa6bdeefa4df9ca122ba12130f7245bccd65a950a",
+      "kind": "deb",
+      "package": "cpp-x86-64-linux-gnu",
+      "version": "4:15.2.0-5ubuntu1"
+    },
+    {
+      "name": "cpp_4%3a15.2.0-5ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-defaults/cpp_15.2.0-5ubuntu1_amd64.deb",
+      "sha256": "05a64873a18fb10d52ba2c8ee1fd0a605a974d75264d824ef2771c799f49ea63",
+      "kind": "deb",
+      "package": "cpp",
+      "version": "4:15.2.0-5ubuntu1"
+    },
+    {
+      "name": "dotnet-apphost-pack-10.0_10.0.13-0ubuntu1~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dotnet10/dotnet-apphost-pack-10.0_10.0.13-0ubuntu1%7e26.04.1_amd64.deb",
+      "sha256": "75c084fdb70915f7a30be7c1ae6e5c2971e5db80745d8c4b418b21e6dc71d8e2",
+      "kind": "deb",
+      "package": "dotnet-apphost-pack-10.0",
+      "version": "10.0.13-0ubuntu1~26.04.1"
+    },
+    {
+      "name": "dotnet-targeting-pack-10.0_10.0.13-0ubuntu1~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dotnet10/dotnet-targeting-pack-10.0_10.0.13-0ubuntu1%7e26.04.1_amd64.deb",
+      "sha256": "459b8f38b9ceb6e065da3435eb41bcb3ef0b4f8f6ab7f04d765fbdf5648a5866",
+      "kind": "deb",
+      "package": "dotnet-targeting-pack-10.0",
+      "version": "10.0.13-0ubuntu1~26.04.1"
+    },
+    {
+      "name": "dotnet-templates-10.0_10.0.113-0ubuntu1~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dotnet10/dotnet-templates-10.0_10.0.113-0ubuntu1%7e26.04.1_amd64.deb",
+      "sha256": "663571b760dea6f9bbfa200a39182373414361e35f8d31d924ae86212d37cd6d",
+      "kind": "deb",
+      "package": "dotnet-templates-10.0",
+      "version": "10.0.113-0ubuntu1~26.04.1"
+    },
+    {
+      "name": "dotnet-sdk-10.0_10.0.113-0ubuntu1~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dotnet10/dotnet-sdk-10.0_10.0.113-0ubuntu1%7e26.04.1_amd64.deb",
+      "sha256": "95d2c3aae97ce554fc3bc908acabf8ef9ab0c93d0d44e6ff8f91da554207a726",
+      "kind": "deb",
+      "package": "dotnet-sdk-10.0",
+      "version": "10.0.113-0ubuntu1~26.04.1"
+    },
+    {
+      "name": "libcc1-0_16-20260322-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-16/libcc1-0_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "484ac5fd30a19bfade8db336fe70f3c046beccd1c9a9ac327fcd89d29dd5a125",
+      "kind": "deb",
+      "package": "libcc1-0",
+      "version": "16-20260322-1ubuntu1"
+    },
+    {
+      "name": "libgomp1_16-20260322-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-16/libgomp1_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "add19738c63794d2aa9ac529d3b8aebe2e88980faecb6c1c59f07aefd6c3c314",
+      "kind": "deb",
+      "package": "libgomp1",
+      "version": "16-20260322-1ubuntu1"
+    },
+    {
+      "name": "libitm1_16-20260322-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-16/libitm1_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "ef841c269b5e9f324e38b1069f712a13c29237051f037847d1de79441dc3a9a2",
+      "kind": "deb",
+      "package": "libitm1",
+      "version": "16-20260322-1ubuntu1"
+    },
+    {
+      "name": "libasan8_16-20260322-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-16/libasan8_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "d59b3a851c0b58759e9f940fa407f68a6ef46401381e5389c74e5ded5419262d",
+      "kind": "deb",
+      "package": "libasan8",
+      "version": "16-20260322-1ubuntu1"
+    },
+    {
+      "name": "liblsan0_16-20260322-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-16/liblsan0_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "c90895d3b6cd164fcb54def68c7dff74419f869c837fa607e3f54c1a0e742263",
+      "kind": "deb",
+      "package": "liblsan0",
+      "version": "16-20260322-1ubuntu1"
+    },
+    {
+      "name": "libtsan2_16-20260322-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-16/libtsan2_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "95b7a9b63096840cb960562d190a802a541055366eb4bc756c763d7de6e174d8",
+      "kind": "deb",
+      "package": "libtsan2",
+      "version": "16-20260322-1ubuntu1"
+    },
+    {
+      "name": "libubsan1_16-20260322-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-16/libubsan1_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "cde09806b1b60d0ab8ab96033177cb21a0290333a946f25572de8f72b4403695",
+      "kind": "deb",
+      "package": "libubsan1",
+      "version": "16-20260322-1ubuntu1"
+    },
+    {
+      "name": "libhwasan0_16-20260322-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-16/libhwasan0_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "6bd25c936289463c6472290d3b4377edf8dd4f5e3a07f356fb0adf2de04a8055",
+      "kind": "deb",
+      "package": "libhwasan0",
+      "version": "16-20260322-1ubuntu1"
+    },
+    {
+      "name": "libquadmath0_16-20260322-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-16/libquadmath0_16-20260322-1ubuntu1_amd64.deb",
+      "sha256": "420e777fef436f397a85ddedde53fbb44f92c7ca8e87d581f9d86573859e1aa4",
+      "kind": "deb",
+      "package": "libquadmath0",
+      "version": "16-20260322-1ubuntu1"
+    },
+    {
+      "name": "libgcc-15-dev_15.2.0-16ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-15/libgcc-15-dev_15.2.0-16ubuntu1_amd64.deb",
+      "sha256": "32fa5bde1891f46fd4f422e466c863fb78e834b634e1aa08211c8eea68870af5",
+      "kind": "deb",
+      "package": "libgcc-15-dev",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "name": "gcc-15-x86-64-linux-gnu_15.2.0-16ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-15/gcc-15-x86-64-linux-gnu_15.2.0-16ubuntu1_amd64.deb",
+      "sha256": "df0e5375c9e981b18e396c2e9ec1e359f226576a9b94a311bf07603f3ca6023a",
+      "kind": "deb",
+      "package": "gcc-15-x86-64-linux-gnu",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "name": "gcc-15_15.2.0-16ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-15/gcc-15_15.2.0-16ubuntu1_amd64.deb",
+      "sha256": "28da225c111d3ce9d230209cca24db46ec645f631f593f188bef718d8a1e4711",
+      "kind": "deb",
+      "package": "gcc-15",
+      "version": "15.2.0-16ubuntu1"
+    },
+    {
+      "name": "gcc-x86-64-linux-gnu_4%3a15.2.0-5ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-defaults/gcc-x86-64-linux-gnu_15.2.0-5ubuntu1_amd64.deb",
+      "sha256": "7393f33be5584941bcfbd03a25901058c708046ee5dded01c21d56652a2d0eb7",
+      "kind": "deb",
+      "package": "gcc-x86-64-linux-gnu",
+      "version": "4:15.2.0-5ubuntu1"
+    },
+    {
+      "name": "gcc_4%3a15.2.0-5ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gcc-defaults/gcc_15.2.0-5ubuntu1_amd64.deb",
+      "sha256": "d780844418b745c432a5d6c85f055625f37e27523b026baee0c87d386a0aab0a",
+      "kind": "deb",
+      "package": "gcc",
+      "version": "4:15.2.0-5ubuntu1"
+    },
+    {
+      "name": "python-is-python3_3.13.3-1+build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/w/what-is-python/python-is-python3_3.13.3-1%2bbuild1_all.deb",
+      "sha256": "733e1cc5816c66e0abc0b5adab1ffa7acb29cae3a87ae8d4f2f8f50c2b5127d2",
+      "kind": "deb",
+      "package": "python-is-python3",
+      "version": "3.13.3-1+build1"
+    },
+    {
+      "name": "python3-pip-whl_25.1.1+dfsg-1ubuntu2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python-pip/python3-pip-whl_25.1.1%2bdfsg-1ubuntu2_all.deb",
+      "sha256": "ee08bb36dcd86a0e0aa96611d4da8b87a3253c8220b535def261e91631bb47bd",
+      "kind": "deb",
+      "package": "python3-pip-whl",
+      "version": "25.1.1+dfsg-1ubuntu2"
+    },
+    {
+      "name": "python3-setuptools-whl_78.1.1-0.1build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/s/setuptools/python3-setuptools-whl_78.1.1-0.1build1_all.deb",
+      "sha256": "e945108f14dab1ed9ac2ebe813286cca2073c962097bcc8a796bd141c8d15fcb",
+      "kind": "deb",
+      "package": "python3-setuptools-whl",
+      "version": "78.1.1-0.1build1"
+    },
+    {
+      "name": "python3.14-venv_3.14.4-1ubuntu0.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python3.14/python3.14-venv_3.14.4-1ubuntu0.2_amd64.deb",
+      "sha256": "cad2456bf3cb57cb18d2c82b48b549e5b4ac6eee9b3e14e65334209387e3d0ae",
+      "kind": "deb",
+      "package": "python3.14-venv",
+      "version": "3.14.4-1ubuntu0.2"
+    },
+    {
+      "name": "python3-venv_3.14.3-0ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python3-defaults/python3-venv_3.14.3-0ubuntu2_amd64.deb",
+      "sha256": "17a2d766fd1d46b7ab2a8b0f7bb576f3956ea001f9ab58ec79ea8983cd85c13f",
+      "kind": "deb",
+      "package": "python3-venv",
+      "version": "3.14.3-0ubuntu2"
+    },
+    {
+      "name": "rustup_1.27.1-8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/r/rustup/rustup_1.27.1-8_amd64.deb",
+      "sha256": "70f27f9d4f2fa640f21eb1a9d921a0747234efd575b56c3f58e708ed7ed4c830",
+      "kind": "deb",
+      "package": "rustup",
+      "version": "1.27.1-8"
+    },
+    {
+      "name": "sccache_0.13.0+ds-3build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/s/sccache/sccache_0.13.0%2bds-3build1_amd64.deb",
+      "sha256": "9f4705a0b12f285e0632dff38fc0c3790ad2507874dcba2bc5f74ab91546adcd",
+      "kind": "deb",
+      "package": "sccache",
+      "version": "0.13.0+ds-3build1"
+    },
+    {
+      "name": "uv-x86_64-unknown-linux-gnu.tar.gz",
+      "url": "https://github.com/astral-sh/uv/releases/download/0.13.5/uv-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "f68d291c75783122dad58ab77def0e13f3233f358731db5d6d7e8715603b928f",
+      "runtime": "uv",
+      "version": "0.13.5",
+      "provides": {
+        "uv": "0.13.5",
+        "uvx": "0.13.5"
+      }
+    },
+    {
+      "name": "mise-v2026.10.22-linux-x64.tar.gz",
+      "url": "https://github.com/jdx/mise/releases/download/v2026.10.22/mise-v2026.10.22-linux-x64.tar.gz",
+      "sha256": "b8c44caa1ff2f7c417e0d40efc9235839e84bb9f55a13f93c128d48941c145a9",
+      "runtime": "mise",
+      "version": "2026.10.22",
+      "provides": {
+        "mise": "2026.10.22"
+      }
+    },
+    {
+      "name": "volta-2.0.2-linux.tar.gz",
+      "url": "https://github.com/volta-cli/volta/releases/download/v2.0.2/volta-2.0.2-linux.tar.gz",
+      "sha256": "6cec054c911fb925b629a09455775af6e95dc0f5694a4c28b63979ab9ef18037",
+      "runtime": "volta",
+      "version": "2.0.2",
+      "provides": {
+        "volta": "2.0.2"
+      }
+    },
+    {
+      "name": "node-v24.19.0-linux-x64.tar.gz",
+      "url": "https://nodejs.org/dist/v24.19.0/node-v24.19.0-linux-x64.tar.gz",
+      "sha256": "f625d97cd707df4ff96254916fbc5ff014f09c09effe5a1e0ca8f6d41a8789d4",
+      "runtime": "node",
+      "version": "24.19.0",
+      "provides": {
+        "node": "24.19.0",
+        "npm": "11.17.0"
+      }
+    },
+    {
+      "name": "pnpm-linux-x64.tar.gz",
+      "url": "https://github.com/pnpm/pnpm/releases/download/v12.15.0/pnpm-linux-x64.tar.gz",
+      "sha256": "55b5ed0092bd11176c1669598e231ae52e7cedac59de6efd0d415730f37d0598",
+      "runtime": "pnpm",
+      "version": "12.15.0",
+      "provides": {
+        "pnpm": "12.15.0"
+      }
+    },
+    {
+      "name": "bun-linux-x64-baseline.zip",
+      "url": "https://github.com/oven-sh/bun/releases/download/bun-v1.4.4/bun-linux-x64-baseline.zip",
+      "sha256": "e0446eb55995772eb9894bebae9a6be368d985a8b9271ee124486f9946eedd76",
+      "runtime": "bun",
+      "version": "1.4.4",
+      "provides": {
+        "bun": "1.4.4"
+      }
+    },
+    {
+      "name": "ruff-x86_64-unknown-linux-gnu.tar.gz",
+      "url": "https://github.com/astral-sh/ruff/releases/download/0.17.2/ruff-x86_64-unknown-linux-gnu.tar.gz",
+      "sha256": "7b2e6a6e132ecf7b5fe726163b186d5d209befe93bb25f83767b2d97fbdf14e5",
+      "runtime": "ruff",
+      "version": "0.17.2",
+      "provides": {
+        "ruff": "0.17.2"
+      }
+    },
+    {
+      "name": "rust-1.98.0-x86_64-unknown-linux-gnu.tar.xz",
+      "url": "https://static.rust-lang.org/dist/rust-1.98.0-x86_64-unknown-linux-gnu.tar.xz",
+      "sha256": "ed8ee2df70909c88cbaf87a6cfa3920dac00b537de12a6abe6906641e0f5952f",
+      "runtime": "rust",
+      "version": "1.98.0",
+      "provides": {
+        "rustc": "1.98.0",
+        "cargo": "1.98.0",
+        "clippy": "0.1.98",
+        "rustfmt": "1.9.0",
+        "rust-analyzer": "1.98.0"
+      }
+    },
+    {
+      "name": "channel-rust-1.98.0.toml",
+      "url": "https://static.rust-lang.org/dist/channel-rust-1.98.0.toml",
+      "sha256": "3f7d139b73bbbd0004ef6e58b430831c68cdad2b1f64ee2eb35d54c09199489a",
+      "kind": "rust-manifest",
+      "version": "1.98.0"
     }
   ]
 }
