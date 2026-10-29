@@ -313,6 +313,7 @@ All of the following must hold.
     - its app works through the bypass hostname.
 
     If it doesn't, **OpenClaw** takes the slot. OpenClaw is a native Access client and scored 8.5 on fit.
+11. **composefs fallback.** If composefs-backend install, `bootc switch` or `bootc rollback` fails the QEMU drill (#VOBP1T11 S7), installed nodes revert to ostree + GRUB. The live ISO keeps systemd-boot.
 
 ## 8. Founder decisions (recorded 2026-10-27)
 
@@ -344,6 +345,11 @@ All of the following must hold.
 26. **Phased plan with stacked PRs** and a council review gate per phase (row 29).
 27. **ProBook as the dev bench** in a VM with nested KVM until week 8, then the real second node on an external SSD. QEMU is installed through the fleet registry (row 4).
 28. **Garden vocabulary** in the UI and docs only; code stays plain (row 28).
+29. **Kernel: Fedora's.** The CachyOS server kernel (7.3.0-4 from the `bieszczaders/kernel-cachyos` COPR) was adopted on 2026-10-27, evaluated in #VOBP1T10, and **reversed by the founder the same day on measured evidence**: on installed images in QEMU, crypto, block I/O and boot time matched Fedora's 7.2.12 kernel, but starting ordinary programs cost about 2.5x as much, even with CachyOS's `sched_poc_selector` disabled (`reviews/p1/VOBP1T10.md`). Nodes keep the kernel from the pinned Fedora bootc base.
+30. **Filesystems:** LVM-thin for VM disks on the host, **btrfs** for the workspace volume inside each VM. The guest-local `veg-guest worktree new` snapshots warm worktrees instantly; pnpm, uv and cargo use reflinks (#VOBP2T6, #VOBP2T7).
+31. **systemd-boot everywhere:** the live ISO, plus installed nodes on bootc's **composefs backend** (upstream now documents it as stable: [bootc-composefs(7)](https://bootc.dev/bootc/bootc-composefs.7.html)). Accepted: no boot counting. Kill test 11 is the pre-registered fallback to ostree + GRUB (#VOBP1T11).
+32. **Slim, fast-booting host** with a **small operator kit** (`tmux btop jq ripgrep fd bat eza fish starship fastfetch`), plus an **SSH overview** (`fastfetch` with the Vej pod logo) shown only on interactive logins (#VOBP1T12, #VOBP1T13).
+33. **Agent toolkit:** the founder's full list (`plans/agent-toolkit.md`) is preinstalled in the **workspace template**, never on the host, and listed in each VM's `AGENTS.md` together with the preferred libraries. The **tenant MCP** is pre-registered in every in-VM agent, and the **fleet MCP** in the OpenCode operator (#VOBP2T2–T5, #VOBP4T5, #VOBP6T1). This refines row 22: the tenant MCP is one in-guest stdio server, `veg-mcp`, that serves `worktree` locally and forwards row 22's six tools plus `metrics` (the calling workspace's own usage only) to the broker; the broker gains no in-guest execution path. Terraform (BUSL-1.1) is a founder licence exception: installed as a binary in the template, never linked or vendored in our source.
 
 **Prerequisites the founder provides:**
 - **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.

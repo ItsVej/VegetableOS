@@ -1,0 +1,44 @@
+**Round 6 review: #VOBP1T10 at 240f3cb (on c2be80a). CLEAN REVIEW.** All three round-5 findings are fixed, and the full PR diff has nothing new at minor severity or above.
+
+## Round-5 findings
+
+**M1 (README intro): fixed.** `image/README.md:6-7` now reads "cloudflared 2026.10.5-1 is the GitHub release RPM, pinned by SHA-256 and checked against Cloudflare's signed RPM (see Pinned trust)."
+- It agrees with `:44-62` and with the "no Cloudflare repository" paragraph at `:147-148`.
+- The only remaining mentions of `2026.10.4` or `pkg.cloudflare.com` are historical (`README:47`, `plans/beta-phased-plan.md:396`) or describe the provenance check (`README:50, 63-64`, `Containerfile:21`). All of them are correct.
+
+**M2 (RPM left in a shipped layer): fixed.**
+- `image/Containerfile:25-28`: the `ADD --checksum` now lands in a `FROM scratch AS cloudflared` stage.
+- `:34` bind-mounts that stage read-only at `/mnt/cloudflared`, and `:41` installs from that mount.
+- No layer of the final stage ever contains the file. This matches your evidence: no ADD layer in `docker history`, `/tmp` and `/mnt` are empty, and the image is about 40 MB smaller.
+- Nothing else depends on the old `/tmp` path, and `units.sh`/`selinux.sh` don't touch `/mnt`.
+- The local-file install doesn't need `gpgcheck`: the `--checksum` pin is the integrity control, and rpm still checks the payload digest at install.
+
+**N1 (provenance conditions): fixed.** `README:49-62` now states the three conditions:
+1. The repo copy verifies against a clean `--dbpath` keyring that holds only the committed key.
+2. Both copies have equal `%{SHA256HEADER}`.
+3. Both have equal `%{PAYLOADSHA256}`, and `rpm -Kv` on the GitHub copy shows `Payload SHA256 digest: OK`.
+
+The bump procedure requires all three and says to skip a release if the window is missed. Switching to `PAYLOADSHA256` is right for rpm 6, and the values written into the README match the evidence you gave (`de1c9f04…`, `c4c6be66…`, key `cc94b39c…5e73`, sha256 `75404fd8…`). With these conditions, the chain holds: the payload is covered by the payload digest, that digest sits in the header, and the header is the one Cloudflare signed.
+
+## Whole-diff re-check
+
+- **Kernel swap** (`Containerfile:30-49`, `checks/kernel.sh`, `kernel-rpms.sha256header`, `repos/kernel-cachyos.repo`): unchanged since round 4 and still sound.
+  - Key, NEVRA and header-digest pins are in place.
+  - `includepkgs=kernel-cachyos-server*` and `skip_if_unavailable=0` are set.
+  - The repo file is removed in the same layer.
+  - The `kernel.sh` count guard and its ownership and non-empty checks are intact.
+- **Cloudflare key** (`image/keys/cloudflare-packaging-2025.asc`): it is no longer copied into the image and is now documented as used only for the provenance check. That's consistent.
+- **Docs**: the decision records (`beta-conclusion.md` §7 item 11 and decisions 29–33) and the `AGENTS.md` scope bullets match each other. The plan's Changed list (`plans/beta-phased-plan.md:404`) covers every file in the diff.
+- **Security**: invariants 1–6 are untouched. No credentials are involved, and the image's repo set is Fedora only.
+
+## Notes (none of these block)
+
+- **Review records:** `reviews/p1/` has rounds 1–4 of VOBP1T10 but not round 5. Add the round-5 record and this round-6 record before pushing, so the PR's review trail is complete.
+- **Mermaid diagram:** `plans/beta-phased-plan.md:411-417` doesn't show the cloudflared stage. That's fine for a kernel-focused diagram; adding it is optional.
+- **Runtime evidence:** the plan's evidence at `plans/beta-phased-plan.md:400-401` is still outstanding, as in rounds 2–4: the ISO rebuild, the QEMU `uname -r` check showing `*cachyserver*`, and the benchmark. It has to land before the task's checkbox is ticked.
+
+## What I didn't verify
+
+I didn't rebuild the image, download either RPM, or run `mise run check`. For the layer history, the rpm digests and signature, the image size and the gate, I'm relying on your ProBook results.
+
+**Verdict: CLEAN REVIEW.**

@@ -1,0 +1,50 @@
+I've checked the Nit 3 fix and re-read the whole diff. Here is the round-4 result.
+
+# Round 4 review: #VOBP1T10 (05035eb on c2be80a)
+
+**CLEAN REVIEW.** I found nothing new at any severity.
+
+## Round-3 finding
+
+- **Nit 3 is fixed.** In `#VOBP4T5`, the Changed list (`plans/beta-phased-plan.md:1084`) now includes `crates/veg-node/src/metrics.rs`. It is described as "own-instance Incus state for the broker; extended in #VOBP5T4".
+- The Mermaid diagram (`:1094`) now has the edge `BR -->|metrics, own workspace| NA[node agent: own instance Incus state]`. The broker reaches Incus only through the node agent, which matches the scoping in decision 33.
+- The prose at `:1078`, the `IT guest-mcp` refusal evidence at `:1081` and `#VOBP5T4` all agree. `#VOBP5T4` still lists `veg-node/src/metrics.rs` under Changed at `:1248`, which fits "extended".
+
+## The typo correction
+
+- The old `apps/apps/ui` typo in `#VOBP5T4` is fixed: `:1248` now reads `apps/ui/src/routes/monitoring/**`.
+- **Not a finding:** the same typo is still in five other places, at `:1063` (#VOBP4T4), `:1270`, `:1379`, `:1608` and `:1625`. I checked them against `c2be80a` and all five predate this PR, at old lines 863, 1067, 1176, 1405 and 1422. They are outside T10's scope. A separate one-line sweep would fix them, or you could fold them into this PR if you want it tidier.
+
+## Whole diff, checked again
+
+- **`image/Containerfile`:**
+  - The `dnf do` kernel swap is pinned to the three exact package versions (NEVRAs).
+  - The initramfs is rebuilt against that same kernel version.
+  - The repo file is removed after install.
+  - The leftover `/boot/symvers` file and RPM state are deleted in the same layer.
+  - `kernel.sh` runs before `bootc container lint --fatal-warnings`.
+- **`image/checks/kernel.sh`:**
+  - It requires exactly one module directory, named with the pinned version, and that version must match the installed RPM.
+  - `vmlinuz` and `initramfs.img` must be non-empty, and `vmlinuz` must be owned by `kernel-cachyos-server-core`.
+  - If an `rpm` call fails, its empty output fails the check under `set -eu`.
+  - The digest loop skips comment lines, and the digest file ends with a newline, so its last line is read.
+  - The exact count of 3 stops a truncated digest file from passing.
+- **Supply chain:**
+  - `kernel-cachyos.repo` has `gpgcheck=1`, a local `file://` key, `includepkgs=kernel-cachyos-server*` and `skip_if_unavailable=0`.
+  - The README says plainly that the key is trust-on-first-use and that the repo metadata is unsigned.
+  - The header-digest pin makes up for that, so a rebuild under the same version can't slip in silently.
+- **Docs:**
+  - AGENTS.md (`:41-45`) agrees with the project CLAUDE.md on decisions 29, 31, 32 and 33.
+  - Kill test 11 (`beta-conclusion.md:316`) agrees with decision 31.
+  - Decision 33 scopes `metrics` to the calling workspace.
+  - No Claude recipe, model or routing appears anywhere in the diff.
+- **Security:** nothing here adds attack surface or touches invariants 1–6. No credentials reach the guest, and the tenant `metrics` path goes guest → broker → node agent, limited to the workspace's own instance.
+
+## What I didn't run
+
+I didn't rebuild the image or run `mise run check`. For those I'm relying on your results:
+- `kernel.sh` passes in `veg:dev` and exits 1 when a digest is changed.
+- The gate passes at 05035eb.
+- `bootc-composefs(7)` describes the composefs backend as stable.
+
+The ISO, QEMU and boot-timing evidence is still outstanding, as you noted.

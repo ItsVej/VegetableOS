@@ -1,0 +1,49 @@
+**Round 5 review: #VOBP1T10 at 11aa6eb (on c2be80a). The cloudflared pin repair is not clean: 2 minor findings and 1 nit.**
+
+The approach is right. Moving from a repo that keeps only the latest build to a SHA-256-pinned GitHub asset fixes the reproducibility defect, and the build now fails if the asset is replaced. But two things should be fixed before merge.
+
+## Minor
+
+**M1. The README intro still describes the old cloudflared setup** (`image/README.md:6-7`).
+- It still says: "Cloudflared 2026.10.4-1 comes from Cloudflare's RPM repository, using a committed repo file (`image/repos/`) and a committed signing key … with `gpgcheck=1`."
+- That contradicts `:44-53` (the GitHub RPM pinned by SHA-256) and `:138-139` (no Cloudflare repo in the image). `image/repos/cloudflared.repo` no longer exists, and the key is no longer used during the build.
+- **Fix:** replace those lines with something like: "cloudflared 2026.10.5-1 is the GitHub release RPM, pinned by SHA-256 and checked against Cloudflare's signed RPM (see Pinned trust)."
+
+**M2. The unsigned RPM stays in a shipped image layer** (`image/Containerfile:26-28` and the later `rm -rf … /tmp/*`).
+- `ADD … /tmp/cloudflared-2026.10.5-1.x86_64.rpm` creates its own layer in the final stage.
+- The later `rm -rf /tmp/*` only adds a whiteout in a higher layer. The RPM blob (tens of MB) is still pushed to ghcr and pulled by every node on every image switch.
+- `bootc container lint` won't catch this, because the merged filesystem is clean.
+- **Fix:** use the stage pattern the file already uses for smokescreen and the installer:
+  ```dockerfile
+  FROM scratch AS cloudflared
+  ADD --checksum=sha256:75404fd8… https://github.com/…/cloudflared-linux-x86_64.rpm /cloudflared-2026.10.5-1.x86_64.rpm
+  …
+  RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
+      … && dnf install -y … /mnt/cloudflared/cloudflared-2026.10.5-1.x86_64.rpm \
+  ```
+  Then no layer of the final stage ever contains the file. Both `xtask image` and `image.yml` use `docker build` (BuildKit), so `--mount` is available.
+- **Verify:** `docker history --no-trunc veg:dev` should show no ADD layer for the RPM in the final stage.
+
+## Nit
+
+**N1. The provenance argument holds only under a condition the README doesn't state** (`image/README.md:48-53`).
+- Equal `%{SHA256HEADER}` means the two headers are byte-identical, and Cloudflare's header-only RSA/SHA512 signature covers that header. That carries over to the payload only if the header contains a payload digest (`%{PAYLOADDIGEST}`) and rpm checks the payload against it at install.
+- The README says "The header records the payload digest" as a fact. Your evidence ("digests OK") probably includes a `Payload SHA256 digest: OK` line, but the bump procedure doesn't require it. Some RPM builders don't write that tag, and then the argument falls back to the file digests in the header.
+- The `ADD --checksum` pin protects the build either way. This only affects the one-time human attestation.
+- **Fix:** make two steps of the bump procedure explicit:
+  1. `rpm -Kv` on the GitHub copy must show `Payload SHA256 digest: OK`, and `%{PAYLOADDIGEST}` must match between the two copies.
+  2. Run the signature check on the repo copy against a temporary rpmdb or keyring that holds only the committed key (for example `rpmkeys --dbpath "$tmp" --import …` then `rpm --dbpath "$tmp" -Kv`), so a key already on the host can't make it pass.
+- Optionally, say what happens if the "while it's still the latest" window is missed: skip to the next release instead of pinning without the check.
+
+## Checked and fine
+
+- **Supply chain:** pinning the full file by SHA-256 plus a one-time match against the signed header is a sound provenance argument, given N1. Removing the Cloudflare repo also removes a third-party resolution path from the image. The README states openly that the TOFU key is still the root of trust.
+- **Reproducibility:** GitHub assets can be replaced, but `--checksum` makes the build fail if that happens rather than install something else. The build's network requirements (`README:30-31`) correctly drop pkg.cloudflare.com. GitHub was already listed.
+- **Scope:** the repair is in scope. It fixes an inherited #VOBP1T8 defect that blocks this task's own build evidence. It is declared at `plans/beta-phased-plan.md:396`, and the Changed list at `:404` includes the removed repo file. The historical #VOBP1T8 text (`:333-347`) correctly stays as written.
+- **Security:** invariants 1–6 are untouched and no credentials are involved. The image's yum repo set is now Fedora only, which matches your observation.
+
+## Not verified by me
+
+The sandbox blocked downloading the GitHub RPM, so I couldn't confirm the SHA-256 `75404fd8…`, the presence of `PAYLOADDIGEST`, or the header digest myself; I'm relying on your ProBook results. I also didn't rebuild the image, inspect its layers, or run `mise run check`.
+
+**Verdict: not clean.** Fix M1 and M2; N1 is optional but recommended.

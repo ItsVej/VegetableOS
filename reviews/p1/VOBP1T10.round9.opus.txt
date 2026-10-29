@@ -1,0 +1,28 @@
+**Round 9 verdict: NOT CLEAN (one nit).** All four round-8 findings are fixed. The only new problem is one stale comment line, a one-line fix.
+
+I read `git diff c2be80a..HEAD`, the round-8 record, `image/checks/kernel.sh`, `60-vegetableos-sched.conf`, `image/README.md:129-139`, and the T15 and P2T6 entries in the plan. I applied the code-review and security-review criteria myself. I ran no builds. For the built-image `kernel.sh` pass/fail runs and `mise run check`, I relied on your evidence. I also did not check the ProBook's hostname myself: this session ran on `db-xps-02`, and I took `db-probook-01` from you.
+
+## Round-8 findings
+
+| R8 | Status | Where |
+| --- | --- | --- |
+| L1 (T15 needed a phase-2 workspace VM) | **Fixed.** T15 now keeps only the bare-metal exec loop at 0 and then 1, and points ahead to #VOBP2T6. #VOBP2T6 gains the in-VM, guest-visible measurement and lists `60-vegetableos-sched.conf` in its Changed list "only if the measurement changes the default". | `plans/beta-phased-plan.md:533`, `:701`, `:704` |
+| N1 (README wording for T15) | **Fixed.** It now reads "#VOBP1T15 measures the bare-host effect and #VOBP2T6 the effect on workspace VMs". | `image/README.md:137-138` |
+| N2 (slashed and glob keys) | **Fixed.** The `sed` pattern matches `kernel[./]sched_poc_selector` and keeps the optional leading `-`. The comment says glob keys aren't matched and that #VOBP1T14 checks the live value. Trailing whitespace or other junk in the value doesn't compare equal to `0`, so the check fails safe. | `image/checks/kernel.sh:27-31` |
+| N3 (hostname) | **Fixed.** The heading names both the alias and the real hostname: "ProBook `lk-db-probook-01`, hostname `db-probook-01`". | `reviews/p1/VOBP1T10.md:35` |
+
+The round-8 row in the review record (`:18`) matches what round 8 found. As you asked, I didn't look at the Final evidence or Final verdict sections.
+
+## New finding
+
+**N1. The sysctl file's comment wasn't updated for the T15/P2T6 split** (`image/rootfs/usr/lib/sysctl.d/60-vegetableos-sched.conf:4`)
+- It still says the effect of the kernel scheduling "QEMU vCPU threads, Incus and the broker" is "unmeasured until #VOBP1T15".
+- The bare-host exec loop in T15 doesn't measure vCPU-thread scheduling; the in-VM measurement in #VOBP2T6 does.
+- The README (`:137-138`) already makes this split correctly, so the comment now disagrees with it.
+- **Fix:** "…and the effect there is unmeasured until #VOBP1T15 (bare host) and #VOBP2T6 (workspace VMs)."
+
+## Rest of the PR diff
+
+Only the four target files changed since round 8. Nothing in them affects the points round 8 cleared: the Containerfile's single-transaction install and the order of its checks, the three-digest content pin, the cloudflared scratch stage, the consistency of the docs and invariants, and the security notes. The "~2.4x" figure in plan `:401` matches the README. There are no security changes: the sysctl file doesn't widen the guest envelope, and no credential paths are touched.
+
+With N1 fixed, this round is a CLEAN REVIEW.

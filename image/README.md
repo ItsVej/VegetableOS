@@ -2,8 +2,8 @@
 
 The image extends Fedora 44 bootc, pinned by OCI digest. Fedora packages provide
 Incus and its client, LVM2, nftables, Podman (for future quadlets), OpenSSH server
-jq and dracut-live. Cloudflared 2026.10.4-1 comes from Cloudflare's RPM repository, using a **committed**
-repo file (`image/repos/`) and a **committed signing key** (`image/keys/`), with `gpgcheck=1`. Smokescreen is built statically from commit
+jq and dracut-live. cloudflared 2026.10.5-1 is the GitHub release RPM, pinned by SHA-256 and checked
+against Cloudflare's signed RPM (see [Pinned trust](#pinned-trust)). Smokescreen is built statically from commit
 `68e7b8218e226bc47d09ce705fdb8fed82145ceb` in a separate pinned Go builder.
 A Rust installer is included but remains inactive on installed nodes. No out-of-tree kernel modules are added.
 
@@ -26,7 +26,7 @@ docker run --rm veg:dev bootc container lint --fatal-warnings
 ```
 
 The Containerfile also runs lint as its last build step. Building requires network
-access to the pinned images, GitHub, Fedora repositories and pkg.cloudflare.com.
+access to the pinned images, GitHub and Fedora repositories.
 Fedora RPM dependencies follow the release repositories; the base, Rust and Go builders,
 Smokescreen commit and cloudflared version are pinned. To update the base, resolve
 `docker buildx imagetools inspect quay.io/fedora/fedora-bootc:44` and review the new
@@ -39,13 +39,41 @@ Local builds do not publish anything.
 
 ## Pinned trust
 
-- **Cloudflare packaging key** (`image/keys/cloudflare-packaging-2025.asc`). Fetched 2026-10-27 from
+- **cloudflared 2026.10.5** comes from its GitHub release
+  (`cloudflared-linux-x86_64.rpm`, sha256 `75404fd81031536d17a894f3a4cd3a3aa1c97d865107fbe4b7fd37a1f87c13aa`),
+  fetched with `ADD --checksum` into a separate build stage and bind-mounted for the install, so the file
+  never lands in a shipped layer. The first pin (`2026.10.4-1` from pkg.cloudflare.com, #VOBP1T8) stopped
+  resolving the day 2026.10.5 shipped: that repo serves only the latest build under a single filename.
+  The GitHub RPM is unsigned, so provenance was checked on 2026-10-27 (rpm 6.0.2):
+  - the pkg.cloudflare.com copy's header signature verifies against a keyring holding **only** the key
+    below (`rpmkeys --dbpath "$tmp" --import`, then `rpm --dbpath "$tmp" -Kv`);
+  - both copies have the same `%{SHA256HEADER}`
+    (`de1c9f04bd90fc851f2270b9438e0c82432b65eb19aaacd0c5d0e472ee6bc6e5`), so the signed header is
+    byte-identical;
+  - that header carries `%{PAYLOADSHA256}`
+    (`c4c6be665c6ca7a3ab93bdf63c7f7c331a6bd1bde15aa0117356cb4fbf1eecb4`, equal in both), and `rpm -Kv` on
+    the GitHub copy reports `Payload SHA256 digest: OK`, so its payload is the one Cloudflare signed.
+
+  **Bump procedure**, in one reviewed diff: while the new version is still the repo's latest, download
+  both RPMs; verify the repo copy against a clean keyring holding only the committed key; require equal
+  `%{SHA256HEADER}` and `%{PAYLOADSHA256}` and `Payload SHA256 digest: OK` on the GitHub copy; then commit
+  the GitHub file's SHA-256. If the window is missed, skip to the next release rather than pin unchecked.
+- **Cloudflare packaging key** (`image/keys/cloudflare-packaging-2025.asc`), used for that check. Fetched 2026-10-27 from
   `https://pkg.cloudflare.com/cloudflare-ascii-pubkey.gpg`. It is "CloudFlare Software Packaging 2025", rsa4096,
   created 2025-10-23, fingerprint `CC94 B39C 77AE 7342 A68B 8962 8A68 2D30 8D4E 5E73`, sha256
   `13cd7aecdf37b445eb5135e967c7913c7fd66f3bd7408a97630e2db257b86281`. No independent publication of this
   fingerprint was found, so it is trust-on-first-use. Any key rotation must arrive as a reviewed diff.
 - **smokescreen** commit `68e7b82` was verified on 2026-10-27 as the tip of `stripe/smokescreen` `master`
   (GitHub compare: `identical`), not a fork-only commit.
+
+## Kernel
+
+Nodes run **Fedora's kernel** from the pinned base image. The CachyOS server kernel (decision 29) was built,
+installed and benchmarked in #VOBP1T10 and **rejected by the founder on measured evidence** (2026-10-27).
+With the installed image running in QEMU (4 vCPUs), crypto throughput, block I/O and boot time matched
+Fedora's kernel, but starting ordinary programs (`head`, `mkdir`, `dd`) cost about 2.5x as much, even after
+disabling CachyOS's wakeup CPU selector. Measurements and the root-cause bisection are in
+`reviews/p1/VOBP1T10.md`.
 
 ## Unit invariants
 
@@ -61,9 +89,8 @@ Local builds do not publish anything.
 cloudflared ships no unit file. It is configured in a later task. `image/rootfs/usr/lib/systemd/system-preset/40-vegetableos.preset`
 also keeps the Incus units disabled when the first-boot `preset-all` runs.
 
-The Cloudflare repo uses `includepkgs=cloudflared`, so no Fedora package can resolve from it. It does not
-set `repo_gpgcheck`, because the metadata is unsigned. Integrity comes from the exact version pin plus the
-RPM signature check against the committed key.
+No Cloudflare repository is configured in the image: cloudflared is a single local RPM pinned by SHA-256,
+so no Fedora package can resolve from a third-party Cloudflare repo.
 
 ## Generic live installer ISO (Docker only)
 

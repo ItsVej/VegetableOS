@@ -156,13 +156,17 @@ Rules for every Opus review:
 **Completion criteria:**
 - The generic ISO builds in CI.
 - The dev VM boots on the ProBook.
+- Installed nodes boot with systemd-boot on bootc's composefs backend (#VOBP1T11), or kill test 11 has
+  fired and the fallback is recorded.
+- The S7 upgrade/rollback drill passes in QEMU, and the slim-boot targets of #VOBP1T12 are measured and met.
+- SSH logins show the overview, and the operator kit is present (#VOBP1T13).
 - `veg-xps-01` boots headless from its SSD and is reachable over `cloudflared access ssh`.
-- A `bootc rollback` drill has been recorded.
+- A `bootc rollback` drill has been recorded on `veg-xps-01`.
 - Every PR has a clean Opus review, and the council gate has approved the phase.
 
 Stack: `vob-p1-foundation`  
 Base: `master` after the bootstrap commits #VOBP1T1–#VOBP1T6  
-PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-image` -> `vob/p1/t8-image-hardening` -> `vob/p1/t9-generic-iso` -> `vob/p1/t10-devvm` -> `vob/p1/t11-hub-host` -> `vob/p1/t12-gate`
+PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-image` -> `vob/p1/t8-image-hardening` -> `vob/p1/t9-generic-iso` -> `vob/p1/t10-kernel-eval` -> `vob/p1/t11-systemd-boot` -> `vob/p1/t12-slim-boot` -> `vob/p1/t13-ssh-overview` -> `vob/p1/t14-devvm` -> `vob/p1/t15-hub-host` -> `vob/p1/t16-gate`
 
 - [ ] #VOBP1T1 Commit the research corpus, the council-approved beta plan and this phased plan, and add `AGENTS.md` (contributor and agent guidance) and `reviews/README.md` (review-record format).
   - Evidence:
@@ -386,13 +390,126 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
   - Opus review: OPUS(#VOBP1T9; `code-review`, `security-review`, `tdd`; disk-wipe safety, hybrid USB boot, test coverage).
   - Commit: `#VOBP1T9: Build generic live installer ISO without Anaconda`
 
-- [ ] #VOBP1T10 Add `cargo xtask devvm`, which boots the ISO in QEMU/KVM **inside a Docker container** with `/dev/kvm` passed through, on the ProBook bench at `192.168.1.222`. It uses UEFI with OVMF, nested KVM, a bridged NIC and about 11 GiB of RAM, and stores VM disks under `~/Projects/_agent-work/vegetableos/`. Add `docs/dev-bench.md` and the skeleton for `cargo xtask itest`.
+- [ ] #VOBP1T10 **Evaluate the CachyOS server kernel and keep Fedora's** (founder decision 29, reversed on measured evidence).
+  - **Evaluation:** build the image with `kernel-cachyos-server` 7.3.0-4 from the `bieszczaders/kernel-cachyos` COPR (key, version and RPM header digests pinned), run the QEMU suite, and benchmark it against Fedora's 7.2.12 kernel on installed images. Result: crypto, block I/O and boot time at parity; starting ordinary programs (`head`, `mkdir`, `dd`) about 2.5x slower, even after disabling CachyOS's `sched_poc_selector` (which alone made fork+exec ~2.4x slower). The founder reverted to Fedora's kernel on 2026-10-27, so none of the kernel swap ships; the record keeps the measurements and the bisection.
+  - **cloudflared pin repair:** #VOBP1T8's `2026.10.4-1` pin stopped resolving when 2026.10.5 shipped, because pkg.cloudflare.com serves only the latest build. The image now fetches the GitHub release RPM with `ADD --checksum` (sha256-pinned) from a separate build stage, and its header and payload digests are checked against Cloudflare's signed RPM; the repo file is removed.
+  - **Docs:** this PR also records decisions 29–33 in beta-conclusion §8 (29 as reversed) and adds the agent toolkit spec (`plans/agent-toolkit.md`).
+  - Evidence:
+    - `cargo xtask image` passes the unit and SELinux checks and the fatal lint, on Fedora's kernel.
+    - The ISO is rebuilt, and the QEMU suite S1–S6 passes.
+    - The CachyOS benchmark and bisection, recorded in `reviews/p1/VOBP1T10.md`.
+  - PR: parent `vob/p1/t9-generic-iso`.
+    - **What:** a measured answer on the kernel, the cloudflared pin repair, and the decision and plan records.
+    - **Changed:** `image/Containerfile`, `image/repos/cloudflared.repo` (removed), `image/README.md`, `AGENTS.md`, `research/council/beta-conclusion.md`, `plans/beta-phased-plan.md`, `plans/agent-toolkit.md`, `reviews/p1/VOBP1T10*`.
+    - **Not changed:** the kernel (Fedora's, from the pinned base), the bootloader (T11).
+    - **Risks:** GitHub release assets can be replaced (the build then fails on the checksum rather than installing something else); the provenance check must be repeated on every cloudflared bump.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        GH[GitHub release RPM] -->|ADD --checksum sha256| ST[scratch stage]
+        SIG[pkg.cloudflare.com signed RPM] -.->|header + payload digest match, clean keyring| ST
+        ST -->|bind mount| D[dnf install in the bootc image]
+        D --> L[units, selinux, bootc lint]
+      ```
+  - Opus review: OPUS(#VOBP1T10; `code-review`, `security-review`; cloudflared provenance, revert completeness, decision records).
+  - Commit: `#VOBP1T10: Evaluate the CachyOS kernel and keep Fedora's`
+- [ ] #VOBP1T11 Boot with **systemd-boot everywhere** (founder decision 31).
+  - **Live ISO:** boots systemd-boot, so the GRUB config and GRUB EFI binary are removed.
+  - **Installed nodes:** use bootc's **composefs backend**. The image ships `/usr/lib/composefs/setup-root-conf.toml` and no ostree `prepare-root.conf`, includes systemd-boot (`bootctl`), and `veg-install` installs systemd-boot entries on the ESP.
+  - **Unit list:** the reviewed enabled-unit list changes (bootupd/GRUB units out, systemd-boot in) in a reviewed diff.
+  - **Pre-registered fallback (kill test 11):** if install, upgrade or rollback fails on composefs, installed nodes return to ostree + GRUB. The ISO keeps systemd-boot either way.
+  - Evidence:
+    - The QEMU suite passes S1–S6 on systemd-boot.
+    - **S7, the upgrade/rollback drill:**
+      1. Install image A.
+      2. `bootc switch` to image B and reboot; `bootc status` shows B booted.
+      3. `bootc rollback` and reboot; A is booted again.
+    - The serial logs show systemd-boot, with no GRUB.
+  - PR: parent `vob/p1/t10-kernel-eval`.
+    - **What:** a single, simple UEFI boot path, ready for UKIs, Secure Boot and sealed images later.
+    - **Changed:** `image/Containerfile`, `image/rootfs/usr/lib/composefs/**`, `image/rootfs/usr/lib/bootc/install/*.toml`, `image/checks/*`, `image/build-live-iso.sh`, `crates/veg-install`, `image/README.md`.
+    - **Not changed:** no Secure Boot signing or sealed UKIs yet.
+    - **Risks:**
+      - the composefs backend is newer than ostree;
+      - no automatic boot counting or rollback on boot failure (documented upstream limitation);
+      - only the first ESP is used.
+    - **Mermaid:**
+      ```mermaid
+      flowchart TD
+        ISO[live ISO: systemd-boot] --> VI[veg-install]
+        VI --> BI[bootc install to-disk, composefs backend]
+        BI --> SB[systemd-boot BLS entries on ESP]
+        SB --> N[node boots composefs deployment]
+        N --> U[bootc switch B -> reboot]
+        U --> R[bootc rollback -> reboot -> A]
+      ```
+  - Opus review: OPUS(#VOBP1T11; `code-review`, `security-review`, `tdd`; composefs install correctness, upgrade/rollback evidence, fallback readiness).
+  - Commit: `#VOBP1T11: Boot with systemd-boot and the composefs backend`
+- [ ] #VOBP1T12 Make the host image and ISO **slim and fast-booting** for headless agent hosts (founder request).
+  - **Packages:**
+    - `install_weak_deps=False` and `tsflags=nodocs`;
+    - remove host-irrelevant base packages (`sssd`, `systemd-homed`, `udisks2`, Plymouth and others found by audit);
+    - mask `NetworkManager-wait-online`.
+  - **ISO:** zstd-compress the OCI payload blobs, and tune squashfs compression.
+  - **Units:** the reviewed enabled-unit list shrinks in a reviewed diff.
+  - **Targets are measured, not assumed:** record before and after.
+  - Evidence:
+    - ISO size before/after (target well under 2 GiB).
+    - `systemd-analyze` and `systemd-analyze blame` boot-to-login in the same QEMU profile before/after.
+    - Image size before/after.
+    - The QEMU suite still passes.
+  - PR: parent `vob/p1/t11-systemd-boot`.
+    - **What:** a headless appliance that boots fast.
+    - **Changed:** `image/Containerfile`, `image/checks/enabled-units.txt`, `image/build-live-iso.sh`, `image/README.md`.
+    - **Not changed:** the agent toolkit, which lives in workspace VMs (phase 2).
+    - **Risks:** removing a package something depends on. Any removal that fails the suite is restored.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[audit installed + enabled] --> R[remove/mask host-irrelevant]
+        R --> M[measure: ISO size, image size, boot time]
+        M --> S[suite still green]
+      ```
+  - Opus review: OPUS(#VOBP1T12; `code-review`, `security-review`; removals are safe, measurements honest).
+  - Commit: `#VOBP1T12: Slim the host image and ISO for fast headless boot`
+- [ ] #VOBP1T13 Add the **SSH overview** and the **operator kit** (founder requests).
+  - **Overview:** interactive SSH logins (`SSH_TTY` set and stdout a TTY) show a `fastfetch` overview with the Vej pod logo, rendered at build time from the committed brand SVG with `chafa`. Agents and scripts never see it. Sections:
+    - Hardware: board, CPU, GPU, memory, disks and VM pool usage;
+    - Software: VegetableOS version and image digest, kernel, deployment state, shell;
+    - Fleet: node role;
+    - Age / Uptime / Update: install age, uptime, last image update, staged update awaiting a passkey.
+  - **Facts source:** root-only facts (`bootc status`) come from a small boot-time facts service that writes a world-readable file.
+  - **Operator kit:** `tmux btop jq ripgrep fd-find bat eza fish fastfetch` from the Fedora 44 repositories (all present, checked 2026-10-27). Starship is not packaged in Fedora 44, so it comes from its upstream GitHub release, pinned by version and SHA-256 like smokescreen.
+  - Evidence:
+    - A QEMU SSH session shows the overview, captured as text.
+    - A non-interactive `ssh host true` prints nothing extra.
+    - Image size delta for the kit.
+  - PR: parent `vob/p1/t12-slim-boot`.
+    - **What:** a clear at-a-glance machine overview for the owner.
+    - **Changed:** `image/rootfs/etc/profile.d/vegetableos-overview.sh`, `image/rootfs/usr/share/vegetableos/**`, `image/brand/vej-pod.svg`, facts service, `image/Containerfile`, `image/checks/enabled-units.txt`.
+    - **Not changed:** the workspace toolkit.
+    - **Risks:**
+      - leaking sensitive facts into a world-readable file (only non-secret facts);
+      - login slowdown (target < 150 ms).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        F[vegetableos-facts.service at boot] --> J[/run/vegetableos/facts.json]
+        L[interactive SSH login] --> P[profile.d: SSH_TTY + tty?]
+        P -->|yes| FF[fastfetch + Vej pod logo + facts]
+        P -->|no| N[nothing]
+      ```
+  - Opus review: OPUS(#VOBP1T13; `code-review`, `security-review`, `ui-ux-pro-max`; information exposure, interactive-only gating, readability).
+  - Commit: `#VOBP1T13: Add SSH overview with Vej logo and operator kit`
+- [ ] #VOBP1T14 Commit the #VOBP1T9 QEMU installer suite (S1–S6 plus the T11 upgrade/rollback drill) as `cargo xtask itest installer`, and add `cargo xtask devvm`, which boots the ISO in QEMU/KVM **inside a Docker container** with `/dev/kvm` passed through, on the ProBook bench at `192.168.1.222`. It uses UEFI with OVMF, nested KVM, a bridged NIC and about 11 GiB of RAM, and stores VM disks under `~/Projects/_agent-work/vegetableos/`. Add `docs/dev-bench.md` and the skeleton for `cargo xtask itest`. Also resolve the four deferred #VOBP1T9 nits: escape control characters in on-screen serials, add a fixture test for the `candidates()` table, fix the screen fallback wording, and remove a duplicate comment.
   - Evidence:
     - `cargo xtask devvm up` boots the dev VM.
     - `IT smoke` reports the VM reachable and `/dev/kvm` present inside it.
-  - PR: parent `vob/p1/t9-generic-iso`.
-    - **What:** a reproducible integration bench.
-    - **Changed:** `xtask/src/devvm.rs`, `xtask/src/itest.rs`, `docs/dev-bench.md`.
+    - `IT installer` passes S1–S7 from a clean checkout.
+    - `cargo test -p veg-install` passes, including the new `candidates()` fixture test and the control-character escaping test.
+  - PR: parent `vob/p1/t13-ssh-overview`.
+    - **What:** a reproducible integration bench, the committed installer suite, and the deferred #VOBP1T9 nits.
+    - **Changed:** `xtask/src/devvm.rs`, `xtask/src/itest.rs`, `xtask/src/itest/installer.rs` (suite scripts and container definition), `crates/veg-install/src/{lib.rs,main.rs,tests.rs}`, `docs/dev-bench.md`.
     - **Not changed:** no host package installs; QEMU runs in a container.
     - **Risks:** the bench must not touch anything outside `_agent-work`.
     - **Mermaid:**
@@ -401,17 +518,18 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
         X[cargo xtask devvm] -->|ssh 192.168.1.222| Q[QEMU+OVMF nested KVM]
         Q --> V[VegetableOS dev VM]
         T[cargo xtask itest] --> V
+        I[cargo xtask itest installer] -->|S1–S7 in QEMU| ISO[generic ISO]
       ```
-  - Opus review: OPUS(#VOBP1T10; `code-review`, `tdd`; bench isolation, test harness design).
-  - Commit: `#VOBP1T10: Add ProBook dev VM bench and itest harness`
+  - Opus review: OPUS(#VOBP1T14; `code-review`, `tdd`, `security-review`; bench isolation, test harness design, installer suite fidelity, on-screen escaping).
+  - Commit: `#VOBP1T14: Add dev VM bench and committed installer itest`
 
-- [ ] #VOBP1T11 Add the hub-host bootstrap. `veg-node init --hub` sets the hostname `veg-xps-01` and writes `deploy/cloudflared/ssh.yml` to publish SSH behind Access. Add `docs/runbooks/rollback.md`.
+- [ ] #VOBP1T15 Add the hub-host bootstrap. `veg-node init --hub` sets the hostname `veg-xps-01` and writes `deploy/cloudflared/ssh.yml` to publish SSH behind Access. Add `docs/runbooks/rollback.md`.
   - Evidence:
     - `veg-xps-01` boots headless from its SSD.
     - `cloudflared access ssh` works from the workstation.
     - A `bootc upgrade` followed by `bootc rollback` has been recorded in `reviews/p1/rollback-drill.md`.
     - The internal CachyOS disk is untouched; `lsblk` evidence shows this.
-  - PR: parent `vob/p1/t10-devvm`.
+  - PR: parent `vob/p1/t14-devvm`.
     - **What:** the first real node and remote SSH.
     - **Changed:** `crates/veg-node/src/init.rs`, `deploy/cloudflared/ssh.yml`, `docs/runbooks/rollback.md`.
     - **Not changed:** no UI or MCP exposure yet.
@@ -425,13 +543,13 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
         CF --> T[cloudflared on veg-xps-01]
         T --> S[sshd owner key only]
       ```
-  - Opus review: OPUS(#VOBP1T11; `code-review`, `security-review`; Access policy, SSH hardening, hostname and identity).
-  - Commit: `#VOBP1T11: Bootstrap veg-xps-01 hub host with Access SSH`
+  - Opus review: OPUS(#VOBP1T15; `code-review`, `security-review`; Access policy, SSH hardening, hostname and identity).
+  - Commit: `#VOBP1T15: Bootstrap veg-xps-01 hub host with Access SSH`
 
-- [ ] #VOBP1T12 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, **Sol and Grok**, neither of which authored this phase (Opus co-authors the commits). Depends on #VOBP1T1–#VOBP1T11.
+- [ ] #VOBP1T16 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, **Sol and Grok**, neither of which authored this phase (Opus co-authors the commits). Depends on #VOBP1T1–#VOBP1T15.
   - Review:
     - Inspect the complete `vob-p1-foundation` stack diff and its evidence.
-    - Confirm each of the eleven PRs/commits has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
+    - Confirm each of the fifteen PRs/commits has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
     - Check that the phase meets the week-1 milestone in beta-conclusion §5.
   - Exit:
     - All blocking findings are resolved through remediation tasks and PRs above the affected PR.
@@ -452,17 +570,20 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P1 stack T1..T11] --> O[Opus CLEAN per PR]
+        S[P1 stack T1..T15] --> O[Opus CLEAN per PR]
         O --> G[Sol+Grok council gate]
         G -->|approve| N[Phase 2 base]
       ```
-  - Opus review: OPUS(#VOBP1T12; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP1T12: Record independent Phase 1 review`
+  - Opus review: OPUS(#VOBP1T16; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP1T16: Record independent Phase 1 review`
 
 ## Phase 2: Incus, LVM-thin, template, snapshots, containment drill 1 (week 2)
 
 **Completion criteria:**
 - A project VM can be created from the template with **no model access**.
+- The template carries the agent toolkit tiers from `plans/agent-toolkit.md` (#VOBP2T2–T5), each install
+  recorded in `tools.json` and smoke-tested.
+- `IT worktree` passes on the btrfs workspace volume (#VOBP2T6, #VOBP2T7).
 - Clean and crash-consistent snapshots work, with expiry.
 - Restore is passkey-ready. It is CLI-only until phase 4.
 - Restore hashes match.
@@ -471,7 +592,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
 
 Stack: `vob-p2-workspaces`  
 Base: `master` at the approved Phase 1 tip  
-PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `vob/p2/t4-snapshots` -> `vob/p2/t5-drill1` -> `vob/p2/t6-gate`
+PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `vob/p2/t4-containers-infra` -> `vob/p2/t5-browser-docs-ai` -> `vob/p2/t6-workspace` -> `vob/p2/t7-worktrees` -> `vob/p2/t8-snapshots` -> `vob/p2/t9-drill1` -> `vob/p2/t10-gate`
 
 - [ ] #VOBP2T1 In `veg-node`, add an Incus REST client over the unix socket. It provisions an idempotent, Incus-owned LVM-thin volume group on a dedicated SSD partition, with data and metadata reserves. Admission alerts at 80% and refuses new VMs at 85%.
   - Evidence:
@@ -493,10 +614,13 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `
   - Opus review: OPUS(#VOBP2T1; `code-review`, `tdd`; idempotency, thresholds, socket confinement).
   - Commit: `#VOBP2T1: Provision LVM-thin pool and VM admission`
 
-- [ ] #VOBP2T2 Add a versioned Ubuntu 24.04 guest template in `templates/ubuntu-24.04/`. It contains cloud-init plus mise, uv, rustup, pnpm, Bun, Docker and git, is built by `cargo xtask template`, and has no network credentials.
+- [ ] #VOBP2T2 Add a versioned Ubuntu 24.04 guest template in `templates/ubuntu-24.04/`, built by `cargo xtask template`, with no network credentials.
+  - **Toolkit:** the base system and the **core CLI** tier of `plans/agent-toolkit.md` (T2 rows), at pinned versions with checksums.
+  - **Manifest:** a generated `tools.json` lists every tool, its version and its purpose. It is the single source for the `AGENTS.md` tool section (#VOBP4T5) and the smoke test.
   - Evidence:
     - `cargo xtask template` produces an image with a version tag.
-    - `IT template` boots the image and reports the expected toolchain versions offline.
+    - `IT template` boots the image and runs `--version` for every `tools.json` entry offline.
+    - Template size is recorded.
   - PR: parent `vob/p2/t1-pool`.
     - **What:** a reproducible guest base.
     - **Changed:** `templates/ubuntu-24.04/**`, `xtask/src/template.rs`.
@@ -512,11 +636,67 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `
   - Opus review: OPUS(#VOBP2T2; `code-review`, `security-review`; pinning and checksums, absence of secrets).
   - Commit: `#VOBP2T2: Add versioned Ubuntu 24.04 guest template`
 
-- [ ] #VOBP2T3 Add the project workspace lifecycle: `veg workspace create|start|stop|delete`, with one persistent VM per project. Each VM has no host mounts, no Docker or Incus socket, and sits on a per-node `vegbr-ws` bridge whose nftables policy is **deny all**.
+- [ ] #VOBP2T3 Add the **languages and runtimes** tier of `plans/agent-toolkit.md` (T3 rows) to the template: uv/uvx, mise, Volta, Node.js, pnpm, Bun, Ruff, rustup with Cargo, Clippy, rustfmt and rust-analyzer, the .NET SDK, and sccache (conditional). Pnpm is configured with `package-import-method=clone`, and cargo and uv use reflink-friendly settings.
+  - Evidence: `IT template` smoke-tests every new `tools.json` entry offline; template size delta recorded.
+  - PR: parent `vob/p2/t2-template`.
+    - **What:** language toolchains preinstalled for agents.
+    - **Changed:** `templates/ubuntu-24.04/**`, `tools.json` generator.
+    - **Not changed:** project-local libraries (listed in `AGENTS.md` only).
+    - **Risks:** supply chain of upstream installers; pin versions and checksums, no `curl | sh` without a checksum.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        P[pinned installers + checksums] --> T[template layer: runtimes]
+        T --> J[tools.json entries]
+        J --> S[offline --version smoke]
+      ```
+  - Opus review: OPUS(#VOBP2T3; `code-review`, `security-review`; pinning, checksums, manager coexistence of mise and Volta).
+  - Commit: `#VOBP2T3: Add language runtimes to the workspace template`
+- [ ] #VOBP2T4 Add the **containers, infrastructure and security** tier (T4 rows) to the template:
+  - **Containers:** Docker Engine with Compose and Buildx, inside the VM only, with no host socket;
+  - **Infrastructure:** Ansible, OpenTofu, Terraform (with a BUSL third-party notice), kubectl, Helm, kubeconform;
+  - **Security:** Gitleaks, Trivy, and SOPS/age (conditional).
+  - Evidence: smoke tests pass; `docker run hello-world` works from a local image tarball without network; third-party notices are generated.
+  - PR: parent `vob/p2/t3-runtimes`.
+    - **What:** container and infra tooling for agents.
+    - **Changed:** `templates/ubuntu-24.04/**`, `templates/ubuntu-24.04/THIRD_PARTY_NOTICES.md`.
+    - **Not changed:** the host has no Docker.
+    - **Risks:** licence obligations for redistributed binaries; Docker-in-VM is fine, Docker on the host is forbidden.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        D[docker engine in guest] --> C[compose/buildx]
+        I[tofu/terraform/ansible/kubectl/helm] --> N[notices]
+        S[gitleaks/trivy] --> N
+      ```
+  - Opus review: OPUS(#VOBP2T4; `code-review`, `security-review`; licences, isolation assumptions).
+  - Commit: `#VOBP2T4: Add container, infra and security tools to the template`
+- [ ] #VOBP2T5 Add the **browser, documents, media and local AI** tier (T5 rows) to the template: Playwright with Chromium, Poppler, Pandoc, Tesseract, OCRmyPDF, libvips, FFmpeg/ffprobe, LibreOffice headless (conditional) and llama.cpp.
+  - Evidence:
+    - smoke tests pass;
+    - a headless Playwright Chromium test renders a local page;
+    - OCRmyPDF processes a sample;
+    - the template size total is recorded.
+  - PR: parent `vob/p2/t4-containers-infra`.
+    - **What:** document, media and browser capabilities for agents.
+    - **Changed:** `templates/ubuntu-24.04/**`.
+    - **Not changed:** GPU passthrough (out of scope); llama.cpp is CPU-only in workspaces.
+    - **Risks:** template size growth, mitigated by thin LVM clones that share blocks.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        B[Playwright + Chromium] --> T[template]
+        D[poppler/pandoc/tesseract/ocrmypdf] --> T
+        M[libvips/ffmpeg/libreoffice] --> T
+        L[llama.cpp CPU] --> T
+      ```
+  - Opus review: OPUS(#VOBP2T5; `code-review`, `security-review`; sandboxing of Chromium, sizes, licences).
+  - Commit: `#VOBP2T5: Add browser, document, media and local AI tools to the template`
+- [ ] #VOBP2T6 Add the project workspace lifecycle: `veg workspace create|start|stop|delete`, with one persistent VM per project. Each VM gets a dedicated **btrfs workspace volume** (`zstd:1`, `noatime`; founder decision 30) on its LVM-thin disk. Each VM has no host mounts, no Docker or Incus socket, and sits on a per-node `vegbr-ws` bridge whose nftables policy is **deny all**.
   - Evidence:
     - `RUST` passes.
     - `IT workspace` passes: create, stop, start and delete work, and the VM config has no disk devices with a host-path source.
-  - PR: parent `vob/p2/t2-template`.
+  - PR: parent `vob/p2/t5-browser-docs-ai`.
     - **What:** isolated persistent VMs.
     - **Changed:** `crates/veg-node/src/{workspace.rs,net.rs}`, `crates/veg-cli/src/workspace.rs`.
     - **Not changed:** no egress paths, which come in P3.
@@ -528,10 +708,30 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `
         N --> VM[Incus VM from template]
         VM --- BR[vegbr-ws nft: deny all]
       ```
-  - Opus review: OPUS(#VOBP2T3; `code-review`, `security-review`; isolation config, nftables default deny).
-  - Commit: `#VOBP2T3: Add isolated project workspace lifecycle`
+  - Opus review: OPUS(#VOBP2T6; `code-review`, `security-review`; isolation config, nftables default deny).
+  - Commit: `#VOBP2T6: Add isolated project workspace lifecycle`
 
-- [ ] #VOBP2T4 Add snapshots and restore:
+- [ ] #VOBP2T7 Add **instant worktrees** (founder decision 30).
+  - **Guest-local helper:** `veg-guest worktree new <name> [--from <worktree>]` runs **inside the VM** and creates a btrfs subvolume snapshot of a warm worktree inside the workspace volume. Repository, `node_modules`, `target/` and `.venv` are included, and git worktree metadata is fixed up. `veg-guest worktree list|rm` manage the rest. `veg-guest` is a new guest-only crate (`crates/veg-guest`) installed into the template; it holds no credentials and never runs on the host. The host `veg` CLI and the broker gain **no** in-guest execution channel.
+  - **MCP:** the in-guest `veg-mcp` (#VOBP4T5) serves `worktree` locally by calling this helper.
+  - Evidence:
+    - `IT worktree`: a new worktree of a warmed repository appears in under 1 s and builds incrementally.
+    - Benchmark against ext4, over clone, worktree and dependency install, recorded with `hyperfine`.
+  - PR: parent `vob/p2/t6-workspace`.
+    - **What:** parallel agents on one repository without re-installing dependencies.
+    - **Changed:** `crates/veg-guest/**` (new guest-only crate), `Cargo.toml` (workspace member), template install in `templates/ubuntu-24.04/**`.
+    - **Not changed:** host storage (LVM-thin); the broker and host `veg` CLI (no in-guest exec path).
+    - **Risks:** git worktree metadata correctness after snapshot; btrfs space accounting.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        W[warm worktree subvolume] -->|btrfs subvolume snapshot| N[new worktree]
+        N --> G[git worktree metadata fix-up]
+        G --> A[agent starts with deps + build cache]
+      ```
+  - Opus review: OPUS(#VOBP2T7; `code-review`, `tdd`; git correctness, snapshot semantics, benchmark honesty).
+  - Commit: `#VOBP2T7: Add instant btrfs worktrees`
+- [ ] #VOBP2T8 Add snapshots and restore:
   - clean snapshots taken with the VM stopped, kept 7 days;
   - crash-consistent snapshots every 30 minutes, kept 24 hours;
   - `veg restore`, which takes a pre-restore clean snapshot and then rolls back.
@@ -541,7 +741,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `
     - `RUST` passes.
     - `IT restore` passes: write files, run `find -delete`, restore, and the file hashes match.
     - Expiry is pruned on schedule.
-  - PR: parent `vob/p2/t3-workspace`.
+  - PR: parent `vob/p2/t7-worktrees`.
     - **What:** undo for the local disk.
     - **Changed:** `crates/veg-node/src/snapshot.rs`, `crates/veg-cli/src/restore.rs`.
     - **Not changed:** no external-effect compensation.
@@ -554,14 +754,14 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `
         Running --> Crash: 30min timer (24h)
         Clean --> Restored: veg restore (pre-snapshot first)
       ```
-  - Opus review: OPUS(#VOBP2T4; `code-review`, `tdd`; retention, pre-restore snapshot, honest scope wording in CLI output).
-  - Commit: `#VOBP2T4: Add clean and crash snapshots with restore`
+  - Opus review: OPUS(#VOBP2T8; `code-review`, `tdd`; retention, pre-restore snapshot, honest scope wording in CLI output).
+  - Commit: `#VOBP2T8: Add clean and crash snapshots with restore`
 
-- [ ] #VOBP2T5 Add the itest suite `containment-1`. Run as root inside a guest, it asserts that the guest cannot reach the host, the LAN (RFC1918 and CGNAT ranges), metadata addresses, peer VMs or the internet, over IPv4 and IPv6.
+- [ ] #VOBP2T9 Add the itest suite `containment-1`. Run as root inside a guest, it asserts that the guest cannot reach the host, the LAN (RFC1918 and CGNAT ranges), metadata addresses, peer VMs or the internet, over IPv4 and IPv6.
   - Evidence:
     - `IT containment-1` passes on the dev VM and on `veg-xps-01`.
     - Results are recorded in `reviews/p2/containment-1.md`.
-  - PR: parent `vob/p2/t4-snapshots`.
+  - PR: parent `vob/p2/t8-snapshots`.
     - **What:** the first containment proof.
     - **Changed:** `xtask/src/itest/containment1.rs`, `reviews/p2/containment-1.md`.
     - **Not changed:** product code.
@@ -574,10 +774,10 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `
         G -.x.- P[peer VM]
         G -.x.- I[internet v4/v6]
       ```
-  - Opus review: OPUS(#VOBP2T5; `code-review`, `security-review`, `tdd`; probe completeness, false-pass risks).
-  - Commit: `#VOBP2T5: Add containment drill 1 suite`
+  - Opus review: OPUS(#VOBP2T9; `code-review`, `security-review`, `tdd`; probe completeness, false-pass risks).
+  - Commit: `#VOBP2T9: Add containment drill 1 suite`
 
-- [ ] #VOBP2T6 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP2T1–#VOBP2T5.
+- [ ] #VOBP2T10 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP2T1–#VOBP2T9.
   - Review:
     - Inspect the complete `vob-p2-workspaces` stack and its evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -592,10 +792,10 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-workspace` -> `
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P2 T1..T5] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 3 base]
+        S[P2 T1..T9] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 3 base]
       ```
-  - Opus review: OPUS(#VOBP2T6; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP2T6: Record independent Phase 2 review`
+  - Opus review: OPUS(#VOBP2T10; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP2T10: Record independent Phase 2 review`
 
 ## Phase 3: Ledger, broker, egress, publisher, live Codex (week 3)
 
@@ -875,20 +1075,23 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
   - Opus review: OPUS(#VOBP4T4; `code-review`, `security-review`, `ui-ux-pro-max`, `design:accessibility-review`; approval-screen integrity, XSS, accessibility).
   - Commit: `#VOBP4T4: Add Canopy PWA v0 with passkey approvals`
 
-- [ ] #VOBP4T5 Add the in-guest MCP, served through the broker, with six tools: `status`, `checkpoint`, `request_egress`, `request_publish`, `ask_owner` and `budget`. Add an `AGENTS.md` generator, symlinked as `CLAUDE.md`, that contains no authorisation material.
+- [ ] #VOBP4T5 Add the **system-level tenant MCP** as one in-guest stdio server, `veg-guest mcp` (registered as `veg-mcp`), with eight tools. `worktree` runs locally through the #VOBP2T7 helper. `status`, `checkpoint`, `request_egress`, `request_publish`, `ask_owner`, `budget` and `metrics` are forwarded to the broker's tenant endpoint over the guest's only permitted path, scoped by the task token; the broker never executes anything inside the guest. `metrics` returns **only the calling workspace's** CPU, memory, disk and network usage, read by the node agent from that instance's Incus state; #VOBP5T4 later backs it with rollups. It never exposes other VMs, the node or the pool. It is **pre-registered automatically** in every agent configuration in each VM (Codex `config.toml`, OpenCode, generic MCP JSON). Add an `AGENTS.md` generator, symlinked as `CLAUDE.md` and containing no authorisation material, that lists the tenant MCP, the **tool inventory** from `tools.json`, and the **preferred libraries** from `plans/agent-toolkit.md`.
   - Evidence:
     - `RUST` passes.
-    - `IT guest-mcp` passes: Codex lists the six tools, and `request_publish` creates a pending approval.
+    - `IT guest-mcp` passes: Codex and OpenCode each list all eight tools from the pre-registered `veg-mcp`, `worktree` creates a worktree locally, `metrics` returns the calling workspace's usage while a request naming another workspace is refused, and `request_publish` creates a pending approval.
   - PR: parent `vob/p4/t4-ui`.
     - **What:** the agent's front door.
-    - **Changed:** `crates/veg-broker/src/mcp.rs`, `templates/ubuntu-24.04/agents-md.rs.tmpl`.
+    - **Changed:** `crates/veg-guest/src/mcp.rs`, `crates/veg-broker/src/tenant.rs` (broker-side tenant endpoint), `crates/veg-node/src/metrics.rs` (own-instance Incus state for the broker; extended in #VOBP5T4), `templates/ubuntu-24.04/agents-md.rs.tmpl`, and the template's agent configuration generators (Codex `config.toml`, OpenCode config, generic MCP JSON).
     - **Not changed:** the fleet MCP.
     - **Risks:** tool scoping by task token.
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        AG[agent in VM] -->|MCP via broker| T6[6 tenant tools]
-        T6 --> PEND[pending approvals]
+        AG[agent in VM] -->|stdio| VM[veg-mcp in guest: 8 tools]
+        VM -->|worktree, local| WT[veg-guest worktree]
+        VM -->|7 tools + task token| BR[broker tenant endpoint]
+        BR --> PEND[pending approvals]
+        BR -->|metrics, own workspace| NA[node agent: own instance Incus state]
         AGM[AGENTS.md] --> AG
       ```
   - Opus review: OPUS(#VOBP4T5; `code-review`, `security-review`; tenant scoping, absence of fleet capabilities).
@@ -1042,7 +1245,7 @@ PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> 
     - `IT metrics` passes: rollups are produced and the alerts fire on synthetic thresholds.
   - PR: parent `vob/p5/t3-rakazo`.
     - **What:** fleet visibility.
-    - **Changed:** `crates/veg-node/src/metrics.rs`, `crates/veg-hub/src/{rollup.rs,alerts.rs}`, `apps/apps/ui/src/routes/monitoring/**`.
+    - **Changed:** `crates/veg-node/src/metrics.rs`, `crates/veg-hub/src/{rollup.rs,alerts.rs}`, `apps/ui/src/routes/monitoring/**`.
     - **Not changed:** Prometheus or Grafana.
     - **Risks:** collection cost on a 30 GiB host.
     - **Mermaid:**
@@ -1124,7 +1327,7 @@ Stack: `vob-p6-assistant`
 Base: `master` at the approved Phase 5 tip  
 PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` -> `vob/p6/t4-vej-shadow` -> `vob/p6/t5-killtest10` -> `vob/p6/t6-gate`
 
-- [ ] #VOBP6T1 Add the operator VM recipe in `recipes/opencode-operator/`. OpenCode Server runs on the `vegbr-op` bridge, where the host proxies only the fleet MCP and the broker's model endpoint. Verify the OpenCode server API version (the founder's "v2") and record it in `docs/decisions/opencode-api.md`.
+- [ ] #VOBP6T1 Add the operator VM recipe in `recipes/opencode-operator/`. OpenCode Server runs on the `vegbr-op` bridge, where the host proxies only the fleet MCP and the broker's model endpoint. The **fleet MCP is pre-registered** in the operator's OpenCode configuration, so the web UI agent speaks to the OS out of the box. Verify the OpenCode server API version (the founder's "v2") and record it in `docs/decisions/opencode-api.md`.
   - Evidence:
     - `IT operator` passes. From the operator VM, only the fleet MCP and the broker are reachable.
     - OpenCode `/doc` is fetched and the version recorded.

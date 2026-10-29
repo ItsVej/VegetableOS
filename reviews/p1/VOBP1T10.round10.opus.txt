@@ -1,0 +1,14 @@
+**Round 10: CLEAN REVIEW.** No findings at any severity.
+
+**What I checked.** I ran this locally in the worktree. I confirmed the host's kernel only from the environment (`7.2.9-1-cachyos-server`), because the `hostname` part of my first command was blocked. I read `git diff c2be80a..HEAD` for the sysctl file and the review record. I also compared the round-9 tip with the current tip. The reflog puts round 9 at `5e83be4`, which matches round 9's own description of its diff (its four target files plus the round-8 raw output). I ran no builds and did not run `mise run check` myself; for that I'm relying on your evidence.
+
+**Round-9 N1 is fixed.** `image/rootfs/usr/lib/sysctl.d/60-vegetableos-sched.conf:4-5` now reads "…and the effect there is unmeasured until #VOBP1T15 (bare host) and #VOBP2T6 (workspace VMs)." That is the wording round 9 proposed, and it now agrees with `image/README.md:137-138`.
+
+**Nothing else changed since round 9.** `git diff --stat 5e83be4 a39c35e` shows exactly three files:
+- `60-vegetableos-sched.conf`: the comment is now split over two lines, and the active line `kernel.sched_poc_selector = 0` is unchanged. The new line starts with `#`, so the `sed` key match in `image/checks/kernel.sh:29` can't pick it up. The merged-config check behaves as before.
+- `reviews/p1/VOBP1T10.md:19`: one new round-9 row. Its verdict and summary match the raw output.
+- `reviews/p1/VOBP1T10.round9.opus.txt`: the round-9 raw output, added in full.
+
+**Security.** Nothing new. Only a comment changed, so the guest envelope isn't widened and no credential paths are touched.
+
+As you asked, I didn't review the Final evidence and Final verdict sections. When you fill in Final verdict, it still says "CLEAN REVIEW (round 6)", so it should become round 10.
