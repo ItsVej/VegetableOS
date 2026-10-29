@@ -24,7 +24,7 @@ done
 s=$(state veg-install.service)
 [ "$s" = static ] || { echo "veg-install.service must stay static, is '$s'"; fail=1; }
 
-# The full enabled set must equal the reviewed list (base defaults + sshd). Any package preset that
+# The full enabled set must equal the reviewed list (base defaults + sshd + systemd-boot-update). Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
 systemctl list-unit-files --state=enabled --no-legend --no-pager | awk '{print $1}' | sort > /tmp/enabled-actual.txt
 if ! diff -u "$here/enabled-units.txt" /tmp/enabled-actual.txt; then

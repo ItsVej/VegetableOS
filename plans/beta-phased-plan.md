@@ -427,7 +427,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - The serial logs show systemd-boot, with no GRUB.
   - PR: parent `vob/p1/t10-kernel-eval`.
     - **What:** a single, simple UEFI boot path, ready for UKIs, Secure Boot and sealed images later.
-    - **Changed:** `image/Containerfile`, `image/rootfs/usr/lib/composefs/**`, `image/rootfs/usr/lib/bootc/install/*.toml`, `image/checks/*`, `image/build-live-iso.sh`, `crates/veg-install`, `image/README.md`.
+    - **Changed:** `image/Containerfile`, `image/rootfs/usr/lib/composefs/**`, `image/rootfs/usr/lib/systemd/system-preset/40-vegetableos.preset`, `image/checks/*`, `image/build-live-iso.sh`, `crates/veg-install/src/main.rs`, `image/README.md`, `plans/beta-phased-plan.md` (#VOBP1T12, #VOBP1T14 and #VOBP1T15 handoffs), `reviews/p1/VOBP1T11*`.
     - **Not changed:** no Secure Boot signing or sealed UKIs yet.
     - **Risks:**
       - the composefs backend is newer than ostree;
@@ -451,6 +451,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - remove host-irrelevant base packages (`sssd`, `systemd-homed`, `udisks2`, Plymouth and others found by audit);
     - mask `NetworkManager-wait-online`.
   - **ISO:** zstd-compress the OCI payload blobs, and tune squashfs compression.
+  - **Layers:** flatten or rechunk the image so the base layer's original initramfs (replaced by #VOBP1T11's regenerated one) and files removed in later layers stop shipping; #VOBP1T11 left the ISO at 2,892,953,600 bytes against 2,646,777,856 at #VOBP1T10.
   - **Units:** the reviewed enabled-unit list shrinks in a reviewed diff.
   - **Targets are measured, not assumed:** record before and after.
   - Evidence:
@@ -505,7 +506,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
   - Evidence:
     - `cargo xtask devvm up` boots the dev VM.
     - `IT smoke` reports the VM reachable and `/dev/kvm` present inside it.
-    - `IT installer` passes S1–S7 from a clean checkout.
+    - `IT installer` passes S1–S7 from a clean checkout, including #VOBP1T11's checks: the CD-ROM firmware boot with the El Torito boundary validator (`validate-iso.py`), distinct A/B `bootDigest`s, BLS entry counts, `systemd-boot-update.service` results, and nothing staged after rollback.
     - `cargo test -p veg-install` passes, including the new `candidates()` fixture test and the control-character escaping test.
   - PR: parent `vob/p1/t13-ssh-overview`.
     - **What:** a reproducible integration bench, the committed installer suite, and the deferred #VOBP1T9 nits.
@@ -529,6 +530,8 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - `cloudflared access ssh` works from the workstation.
     - A `bootc upgrade` followed by `bootc rollback` has been recorded in `reviews/p1/rollback-drill.md`.
     - The internal CachyOS disk is untouched; `lsblk` evidence shows this.
+    - The SSD boots through the firmware's removable-media fallback path (`EFI/BOOT/BOOTX64.EFI`; bootc registers no EFI boot variable), confirmed on `veg-xps-01`'s firmware across a power cycle and after a `bootc switch`.
+    - systemd-boot's `editor no` is set in the ESP's `loader/loader.conf` and survives a `bootc switch`; pressing `e` at the menu is refused (#VOBP1T11 handoff).
   - PR: parent `vob/p1/t14-devvm`.
     - **What:** the first real node and remote SSH.
     - **Changed:** `crates/veg-node/src/init.rs`, `deploy/cloudflared/ssh.yml`, `docs/runbooks/rollback.md`.

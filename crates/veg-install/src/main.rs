@@ -110,6 +110,8 @@ fn install_command(name: &str) -> Command {
         "install",
         "to-disk",
         "--wipe",
+        "--bootloader",
+        "systemd",
         "--filesystem",
         "ext4",
         "--source-imgref",
@@ -230,7 +232,7 @@ fn main() -> ExitCode {
                         ""
                     } else {
                         " To install to a disk that holds data, reboot this medium, press `e` in the boot \
-                         menu and append veg.disk=<serial> to the linux line."
+                         menu and append veg.disk=<serial> to the options, then press Enter."
                     };
                     let minutes = wait.div_ceil(60);
                     let unit = if minutes == 1 { "minute" } else { "minutes" };
@@ -281,6 +283,8 @@ mod tests {
                 "install",
                 "to-disk",
                 "--wipe",
+                "--bootloader",
+                "systemd",
                 "--filesystem",
                 "ext4",
                 "--source-imgref",

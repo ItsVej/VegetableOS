@@ -30,9 +30,12 @@ ADD --checksum=sha256:75404fd81031536d17a894f3a4cd3a3aa1c97d865107fbe4b7fd37a1f8
 # Fedora 44 (current stable); resolved with docker buildx imagetools inspect.
 FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
-    dnf install -y incus incus-client lvm2 nftables podman openssh-server jq dracut-live /mnt/cloudflared/cloudflared-2026.10.5-1.x86_64.rpm \
+    dnf install -y incus incus-client lvm2 nftables podman openssh-server jq dracut-live systemd-boot-unsigned /mnt/cloudflared/cloudflared-2026.10.5-1.x86_64.rpm \
+    # These Fedora-protected bootloaders are replaced by systemd-boot in this image only.
+    && dnf remove -y --setopt=protected_packages= bootupd 'grub2-*' shim-x64 \
+    && rm -f /usr/lib/ostree/prepare-root.conf \
     && dnf clean all \
-    && systemctl enable sshd.service \
+    && systemctl enable sshd.service systemd-boot-update.service \
     && systemctl disable incus.service incus.socket \
     # Row 3: no automatic OS updates; upgrades are passkey change sets.
     && systemctl mask bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service \
@@ -45,4 +48,13 @@ COPY --from=smokescreen /smokescreen /usr/bin/smokescreen
 COPY --from=installer /src/target/release/veg-install /usr/bin/veg-install
 COPY image/rootfs/ /
 COPY image/checks/ /tmp/checks/
-RUN sh /tmp/checks/units.sh && sh /tmp/checks/selinux.sh && rm -rf /tmp/checks && bootc container lint --fatal-warnings
+RUN set -eu; \
+    set -- /usr/lib/modules/*; \
+    if [ "$#" -ne 1 ]; then echo 'Expected exactly one kernel for initramfs regeneration'; exit 1; fi; \
+    kver=${1##*/}; \
+    DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible -f "$1/initramfs.img" "$kver"; \
+    sh /tmp/checks/boot.sh; \
+    sh /tmp/checks/units.sh; \
+    sh /tmp/checks/selinux.sh; \
+    rm -rf /tmp/checks; \
+    bootc container lint --fatal-warnings

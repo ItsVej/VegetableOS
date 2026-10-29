@@ -1,13 +1,13 @@
 # VegetableOS bootc image
 
 The image extends Fedora 44 bootc, pinned by OCI digest. Fedora packages provide
-Incus and its client, LVM2, nftables, Podman (for future quadlets), OpenSSH server
-jq and dracut-live. cloudflared 2026.10.5-1 is the GitHub release RPM, pinned by SHA-256 and checked
+Incus and its client, LVM2, nftables, Podman (for future quadlets), OpenSSH server,
+jq, dracut-live and systemd-boot-unsigned. cloudflared 2026.10.5-1 is the GitHub release RPM, pinned by SHA-256 and checked
 against Cloudflare's signed RPM (see [Pinned trust](#pinned-trust)). Smokescreen is built statically from commit
 `68e7b8218e226bc47d09ce705fdb8fed82145ceb` in a separate pinned Go builder.
 A Rust installer is included but remains inactive on installed nodes. No out-of-tree kernel modules are added.
 
-This image enables `sshd` and adds nothing else beyond the reviewed Fedora base defaults listed in
+This image enables `sshd` and `systemd-boot-update.service` and adds nothing else beyond the reviewed Fedora base defaults listed in
 `image/checks/enabled-units.txt` (enforced at build time). Incus and cloudflared are left unconfigured and inactive
 for later tasks. No login users, passwords, SSH keys or credentials are added.
 
@@ -28,7 +28,8 @@ docker run --rm veg:dev bootc container lint --fatal-warnings
 The Containerfile also runs lint as its last build step. Building requires network
 access to the pinned images, GitHub and Fedora repositories.
 Fedora RPM dependencies follow the release repositories; the base, Rust and Go builders,
-Smokescreen commit and cloudflared version are pinned. To update the base, resolve
+Smokescreen commit and cloudflared version are pinned. `systemd-boot-unsigned` follows
+the Fedora release repositories like the other Fedora RPMs; it has no separate version pin. To update the base, resolve
 `docker buildx imagetools inspect quay.io/fedora/fedora-bootc:44` and review the new
 digest before replacing it.
 
@@ -75,6 +76,48 @@ Fedora's kernel, but starting ordinary programs (`head`, `mkdir`, `dd`) cost abo
 disabling CachyOS's wakeup CPU selector. Measurements and the root-cause bisection are in
 `reviews/p1/VOBP1T10.md`.
 
+## Installed boot path
+
+The image selects bootc's composefs backend with
+`/usr/lib/composefs/setup-root-conf.toml` (`[etc] mount = "bind"`, the persistent
+per-deployment default) and removes the base's ostree `prepare-root.conf`.
+The generic initramfs is regenerated after that file is copied, so the `51bootc`
+dracut module embeds it. `image/checks/boot.sh` checks both the image and initramfs
+before fatal-warning container lint.
+
+`veg-install` explicitly chooses `--bootloader systemd`. bootc writes Type 1 BLS
+entries, kernels and initramfs files on the ESP. We retain `--filesystem ext4`:
+it supports fs-verity and is covered by upstream composefs CI (btrfs is expected
+to work but is not covered there). Verity stays mandatory; no
+`--allow-missing-verity` is passed. The image selects the backend, so no redundant
+`--composefs-backend` override is needed.
+
+bootupd, all GRUB packages and shim are removed with DNF, along with their sole
+extra dependent package, os-prober; bootc stays installed. Fedora protects GRUB
+and shim, so only that image-build transaction clears `protected_packages`.
+No host package policy changes. The reviewed enabled-unit list drops
+`bootloader-update.service`, which belongs to bootupd, and adds
+`systemd-boot-update.service`. bootc manages BLS entries and boot payloads, but
+loader binary updates need a separate service (see the image's
+`bootc-bootloaders(7)` and `bootc-composefs(7)`). The systemd unit runs
+`bootctl --variables=no --graceful update` at boot to update systemd-boot on the ESP.
+Our preset keeps it enabled on first boot, overriding Fedora's default that relies
+on RPM update scriptlets; installed immutable nodes do not run those scriptlets.
+
+Accepted bootc 1.17.1 limitations: no boot counting or automatic rollback on boot
+failure; only the first ESP is used (no XBOOTLDR); no in-place ostree-to-composefs
+transition. Install-config kernel arguments are silently ignored on the composefs
+BLS path, so the required screen and serial console arguments stay on the
+installer CLI. Secure Boot authentication and sealed UKIs remain future work;
+fs-verity alone does not authenticate an unsigned BLS entry's root digest.
+
+The systemd-boot editor is enabled by default: console users can edit the kernel
+command line. There is no Secure Boot yet, and physical access already permits
+USB boot. #VOBP1T15 sets `editor no` on the hub host. Installed nodes
+currently boot through the removable-media fallback path (`EFI/BOOT/BOOTX64.EFI`);
+`bootctl status` reports no EFI boot variables. #VOBP1T15 must confirm that path
+on veg-xps-01's firmware.
+
 ## Unit invariants
 
 `image/checks/units.sh` runs during the build. It fails the build if any of these hold:
@@ -83,7 +126,7 @@ disabling CachyOS's wakeup CPU selector. Measurements and the root-cause bisecti
 - an Incus unit is in any state other than `disabled`, `masked`, `not-found` or `indirect` (not enabled
   itself; `incus.service` is only reachable through its disabled socket);
 - the full set of enabled unit files differs from `image/checks/enabled-units.txt`, the reviewed Fedora base
-  defaults plus `sshd`. A package preset that enables something new fails until that list is updated in a
+  defaults plus `sshd` and `systemd-boot-update.service`. A package preset that enables something new fails until that list is updated in a
   reviewed diff.
 
 cloudflared ships no unit file. It is configured in a later task. `image/rootfs/usr/lib/systemd/system-preset/40-vegetableos.preset`
@@ -131,11 +174,14 @@ workspace lints and locked dependencies.
    OverlayFS. Skopeo converts the saved image into an OCI image **directory** layout at `veg/image`
    (tag `veg`), so the installer reads blobs in place from the ISO. An `oci-archive` would first be
    untarred into the live system's RAM-backed `/var/tmp`, which exhausted a 6 GiB machine during testing.
-4. The image's Fedora GRUB EFI binary and configuration go into a FAT
-   `efiboot.img`, built with `mformat`/`mcopy`. No build-time loop device
-   is used. Xorriso creates a UEFI hybrid ISO (El Torito plus a GPT-appended EFI system partition, so it boots from USB) labelled `VEGOS-LIVE`.
+4. The image's systemd-boot EFI binary becomes `EFI/BOOT/BOOTX64.EFI` in a FAT
+   `efiboot.img`, together with `loader/loader.conf` (10-second timeout),
+   `loader/entries/veg-install.conf`, the kernel and live initramfs. systemd-boot
+   reads only the ESP, so those boot files live there rather than on ISO9660.
+   The FAT image is sized from their actual bytes plus 25% and 32 MiB of margin,
+   and built with `mformat`/`mcopy`, without build-time loop devices. Xorriso creates a UEFI hybrid ISO (El Torito plus a GPT-appended EFI system partition, so it boots from USB) labelled `VEGOS-LIVE`.
 
-GRUB passes:
+The systemd-boot entry passes:
 
 ```text
 root=live:CDLABEL=VEGOS-LIVE rd.live.image veg.install systemd.wants=veg-install.service console=tty0 console=ttyS0,115200
@@ -194,7 +240,7 @@ lsblk --json --bytes --paths --tree --output NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE
 After selection, the exact invocation is:
 
 ```sh
-bootc install to-disk --wipe --filesystem ext4 \
+bootc install to-disk --wipe --bootloader systemd --filesystem ext4 \
   --source-imgref oci:/run/initramfs/live/veg/image:veg \
   --target-transport oci \
   --target-imgref /run/initramfs/live/veg/image:veg \
@@ -205,7 +251,7 @@ We choose `--source-imgref` because bootc explicitly supports installation
 outside Podman when the caller already runs in the source image's root. The
 booted live root is that image. This avoids loading a second copy into Podman's
 storage and needing a privileged nested container. The installed reference uses
-the archive transport rather than inventing a registry endpoint. After removal
+the local OCI directory transport rather than inventing a registry endpoint. After removal
 of the ISO that reference is unavailable; adoption configures the approved update
 source in a later task, and automatic updates remain masked. Consequence: `bootc upgrade` fails
 closed on an installed node until adoption. Adoption must `bootc switch` to a
@@ -218,12 +264,13 @@ passwords, keys or secrets.
 
 The ISO is a hybrid image: the EFI system partition is appended as a GPT partition,
 so it boots from a **USB stick** as well as optical media (write it with `dd`, or
-any raw image writer). GRUB waits 10 seconds. With exactly one blank disk attached
+any raw image writer). The outer ISO volume covers the appended ESP (partition
+offset 16), so OVMF can determine the full size of the large El Torito EFI image.
+systemd-boot waits 10 seconds. With exactly one blank disk attached
 (the external SSD), just let it boot. To install onto a disk that already holds
 data, or to pick one of several, press `e` on the menu entry, append
-`veg.disk=<serial>` to the `linux` line, and press Ctrl-x. The serials are on the
+`veg.disk=<serial>` to the options, and press Enter. The serials are on the
 abort screen, or in `lsblk -o NAME,SERIAL` on any Linux. Installation covers the local disk only and cannot undo external
-writes, messages or spending. Installation covers local disk only and cannot undo external
 writes, messages or spending.
 
 The original 18 selector cases are ported to Rust tests with committed JSON

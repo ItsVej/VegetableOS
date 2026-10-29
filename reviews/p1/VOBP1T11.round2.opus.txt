@@ -1,0 +1,36 @@
+**Not a clean review, but there are no blocking findings.** All six round-1 findings are resolved, and the harness proves each claim. Three Low items remain; the first is a provenance gap you can close in a minute.
+
+## Round-1 findings: verification
+
+| # | Finding | Status | Evidence |
+|---|---|---|---|
+| 1 | S7 drill never changed the kernel or initramfs | **Resolved** | `Containerfile.B:6-8` rebuilds the initramfs with `--add systemd-ac-power` and asserts that module is present with `lsinitrd -m`. `drill.sh:50,62` checks in the guest that B's `bootDigest` differs from A's and that A's returns exactly. `validate-s7.py:17-21` re-checks this from the raw `bootc status --json`, including `imageDigest == image-b-inspect.json`. The BLS checks are `drill.sh:16-30`: entry count 1, 2, 2 (both on disk and through `bootctl list`), exactly one entry that is both default and selected, and its options contain the booted `verity`. In the evidence, `bootDigest` goes `9995bc09…` → `66d0c3c2…` → `9995bc09…`, and the ESP holds two distinct `bootc_composefs-<digest>` payload directories. |
+| 2 | ISO stored the ESP twice | **Resolved** | `build-live-iso.sh:64-73` builds `/work/efiboot.img` outside `$iso`. `suite.sh:8-14` extracts the kernel and initrd only from GPT partition 2. |
+| 3 | Nothing updated systemd-boot after bootupd was removed | **Resolved** | Enabled in `Containerfile:38`, the preset (`40-vegetableos.preset:5`) and `enabled-units.txt:36`. `inspect.sh:3-5` (S6) and `drill.sh:9-11` (each S7 boot) assert `Result=success` and `ActiveState=active`; `validate-s7.py:30-31` counts three of each. |
+| 4 | `boot.sh` gaps | **Resolved** | `boot.sh:5-10` covers package state, telling "not installed" (exit 1) apart from a failed RPM query. `boot.sh:24-28` checks that `prepare-root.conf` is absent from the initramfs; the listing regex is correctly anchored. |
+| 5 | No firmware boot of the ISO as a CD-ROM | **Resolved, and it caught a real bug** | `suite.sh:33` boots S1 from OVMF with `media=cdrom`, without `-kernel`, and asserts the menu title appears on serial. The probe exposed the zero-length El Torito partition, fixed by `-partition_offset 16` (`build-live-iso.sh:69-71`). `validate-iso.py:18` asserts the volume-size boundary. S5 still passes over USB, so the hybrid layout survived the change. |
+| 6 | Missing README limitations | **Resolved** | `image/README.md:114-119` covers the editor, `editor no` as future work, the removable-media fallback and #VOBP1T15. |
+
+## Findings
+
+**Low: the evidence names a commit that isn't HEAD** (`VOBP1T11-evidence.txt:4,22`)
+- The evidence says `Commit: 8b9c9e32…` and "mise run check: PASS before amend". The PR head is `cd93fd9`, and `8b9c9e3` doesn't exist in this repository, so I couldn't confirm the trees match. The SSH check to the bench needed approval.
+- **Fix:** on the bench, run `git diff --stat 8b9c9e3 cd93fd9 -- image crates` and record that it's empty in `reviews/p1/VOBP1T11.md`. If it isn't empty, rerun `cargo xtask image iso` and S1–S7.
+
+**Low: some deferred work exists only in the README or chat**
+- No plan task carries the #VOBP1T15 firmware-fallback check (`README.md:117-119`), `editor no`, or the #VOBP1T12 items: flattening the base layer's original initramfs, and the ISO growth from 2,646,777,856 to 2,892,953,600 bytes.
+- #VOBP1T15's "boots headless from its SSD" (`plans/beta-phased-plan.md:528`) only covers the firmware fallback implicitly.
+- **Fix:** list these handoffs explicitly in the review record the parent is rewriting, so #VOBP1T12 and #VOBP1T15 pick them up.
+
+**Low: the ISO boundary check lives only in the uncommitted harness** (`validate-iso.py:18`)
+- The CD-ROM boot depends on `-partition_offset 16`, and only the suite enforces it. A builder change that drops the flag would ship an ISO that fails to boot as a CD until someone reruns the suite.
+- That's acceptable for now, since #VOBP1T14 commits the suite. Make sure `validate-iso.py` goes with it.
+
+**Info (no action needed):**
+- With `--graceful`, `bootctl` exits 0 even when it fails. So `Result=success` proves the update unit is enabled and ran, not that it updated anything. B ships the same systemd-boot, so an actual loader update is never exercised. That matches what was claimed.
+- The rolled-back state no longer asserts `.status.staged == null` (round 1 checked this by hand). It's cheap to add to `drill.sh:59-64`.
+- After rollback, bootc rewrote the entry names and sort keys from `bootc_fedora-44-*` to `bootc_bootc-44-*`. It's cosmetic: the default and selected entry is still correct and asserted. Worth watching in #VOBP1T15's real upgrade drill.
+
+Security and invariants: nothing new. No credentials reach the guest, and the drill uses only SMBIOS credentials for test scripts. Clearing `protected_packages` is now guarded by `boot.sh`. The editor and unsigned-BLS limits are documented. Kill test 11 doesn't fire on this evidence.
+
+I reviewed the diff and the harness files only; I didn't rerun any validation.
