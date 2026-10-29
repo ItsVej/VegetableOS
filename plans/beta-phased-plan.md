@@ -478,7 +478,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - Hardware: board, CPU, GPU, memory, disks and VM pool usage;
     - Software: VegetableOS version and image digest, kernel, deployment state, shell;
     - Fleet: node role;
-    - Age / Uptime / Update: install age, uptime, last image update, staged update awaiting a passkey.
+    - Age / Uptime / Update: install age, uptime, “Image built” (image build time instead of last image update; no honest applied time is available), staged update awaiting a passkey.
   - **Facts source:** root-only facts (`bootc status`) come from a small boot-time facts service that writes a world-readable file.
   - **Operator kit:** `tmux btop jq ripgrep fd-find bat eza fish fastfetch` from the Fedora 44 repositories (all present, checked 2026-10-27). Starship is not packaged in Fedora 44, so it comes from its upstream GitHub release, pinned by version and SHA-256 like smokescreen.
   - Evidence:
@@ -487,7 +487,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - Image size delta for the kit.
   - PR: parent `vob/p1/t12-slim-boot`.
     - **What:** a clear at-a-glance machine overview for the owner.
-    - **Changed:** `image/rootfs/etc/profile.d/vegetableos-overview.sh`, `image/rootfs/usr/share/vegetableos/**`, `image/brand/vej-pod.svg`, facts service, `image/Containerfile`, `image/checks/enabled-units.txt`.
+    - **Changed:** `image/Containerfile`, `image/brand/**`, `image/rootfs/etc/{profile.d,fish/conf.d}/vegetableos-overview.*`, `image/rootfs/usr/libexec/vegetableos-*`, `image/rootfs/usr/share/{vegetableos,licenses/starship}/**`, `image/rootfs/usr/lib/systemd/system/vegetableos-facts.{service,timer}`, `image/rootfs/usr/lib/systemd/system-preset/40-vegetableos.preset`, `image/checks/{boot.sh,overview.sh,enabled-units.txt}`, `image/rechunk.sh` (version annotation), `image/build-live-iso.sh` (`docker-archive` → `oci-archive` and version assertion), `image/verify-rechunk.sh`, `image/README.md`, `plans/beta-phased-plan.md` (this Changed list and Overview deviation), `reviews/p1/VOBP1T13*`.
     - **Not changed:** the workspace toolkit.
     - **Risks:**
       - leaking sensitive facts into a world-readable file (only non-secret facts);

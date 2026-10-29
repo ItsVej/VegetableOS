@@ -27,14 +27,30 @@ ADD --checksum=sha256:75404fd81031536d17a894f3a4cd3a3aa1c97d865107fbe4b7fd37a1f8
     https://github.com/cloudflare/cloudflared/releases/download/2026.10.5/cloudflared-linux-x86_64.rpm \
     /cloudflared-2026.10.5-1.x86_64.rpm
 
+# Starship v1.27.0, verified against the release .sha256; ISC licence shipped below.
+FROM scratch AS starship
+ADD --checksum=sha256:10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b286969df89 \
+    https://github.com/starship/starship/releases/download/v1.27.0/starship-x86_64-unknown-linux-musl.tar.gz \
+    /starship.tar.gz
+
+# Render tools never enter the host. Same pinned Fedora builder as the ISO.
+FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 AS logo
+RUN dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
+      chafa librsvg2-tools ImageMagick && dnf clean all
+COPY image/brand/ /brand/
+RUN sh /brand/render.sh && cd / && sha256sum --check /brand/vej-pod.sha256
+
 # Fedora 44 (current stable); resolved with docker buildx imagetools inspect.
 FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c AS host
+LABEL org.opencontainers.image.version="0.1.0-beta"
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
+    --mount=type=bind,from=starship,target=/mnt/starship \
     # Native VM support is explicit: Incus's weak dependencies must not decide it.
     dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
       incus incus-client incus-agent qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
       qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
       qemu-device-display-virtio-vga qemu-device-usb-redirect \
+      tmux btop ripgrep fd-find bat eza fish fastfetch \
       lvm2 nftables podman openssh-server jq pciutils dracut-live systemd-boot-unsigned audit \
       /mnt/cloudflared/cloudflared-2026.10.5-1.x86_64.rpm \
     # These Fedora-protected bootloaders are replaced by systemd-boot in this image only.
@@ -44,6 +60,8 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
       'sssd*' udisks2 mdadm libblockdev-mdraid nfs-utils rpm-ostree toolbox \
       'qemu-user-static*' WALinuxAgent-udev NetworkManager-cloud-setup \
       cloud-utils-growpart python3-boto3 python3-botocore \
+    && tar -xzf /mnt/starship/starship.tar.gz -C /usr/bin starship \
+    && chmod 0755 /usr/bin/starship \
     && rm -f /usr/lib/ostree/prepare-root.conf \
     # Composefs does not consume the base's embedded OSTree repository. Its old
     # hardlinked files would otherwise survive package removal and regeneration.
@@ -63,12 +81,15 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
 COPY --from=smokescreen /smokescreen /usr/bin/smokescreen
 COPY --from=installer /src/target/release/veg-install /usr/bin/veg-install
 COPY image/rootfs/ /
+COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt
 COPY image/checks/ /tmp/checks/
 RUN set -eu; \
+    bash /tmp/checks/overview.sh; \
     set -- /usr/lib/modules/*; \
     if [ "$#" -ne 1 ]; then echo 'Expected exactly one kernel for initramfs regeneration'; exit 1; fi; \
     kver=${1##*/}; \
     DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible -f "$1/initramfs.img" "$kver"; \
+    systemctl enable vegetableos-facts.service vegetableos-facts.timer; \
     sh /tmp/checks/boot.sh; \
     sh /tmp/checks/units.sh; \
     sh /tmp/checks/selinux.sh; \

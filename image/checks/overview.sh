@@ -1,0 +1,150 @@
+#!/bin/bash
+# Run in the image at build time: exercise the protocol gates and facts projection.
+set -euo pipefail
+work=$(mktemp -d)
+trap 'rm -rf "$work" /run/vegetableos' EXIT
+export HOME=$work SSH_TTY=/dev/test TERM=xterm-256color
+unset VEG_OVERVIEW_SHOWN
+# Python is already in Fedora bootc; no test-only RPM enters the host.
+cat > "$work/terminal-check.py" <<'PYPTY'
+import errno
+import os
+import pty
+import sys
+pid, fd = pty.fork()
+if pid == 0:
+    os.execl("/bin/sh", "sh", "-c", sys.argv[1])
+while True:
+    try:
+        data = os.read(fd, 65536)
+        if not data:
+            break
+        sys.stdout.buffer.write(data)
+    except OSError as error:
+        if error.errno != errno.EIO:
+            raise
+        break
+_, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))
+PYPTY
+profile=/etc/profile.d/vegetableos-overview.sh
+fishconf=/etc/fish/conf.d/vegetableos-overview.fish
+# A noninteractive command with an allocated TTY must still be quiet.
+python3 "$work/terminal-check.py" "bash --noprofile --norc -c '. $profile'" > "$work/out"
+test ! -s "$work/out"
+# Interactive shell without stdout TTY must be quiet.
+bash --noprofile --norc -ic ". $profile" > "$work/out" 2>/dev/null
+test ! -s "$work/out"
+# Genuine interactive SSH context shows the native modules and the ANSI mark.
+python3 "$work/terminal-check.py" "bash --noprofile --norc -ic '. $profile'" > "$work/out"
+grep -q Hardware "$work/out"
+grep -q Software "$work/out"
+# Both shells must inherit the one-shot guard, including an explicitly empty value.
+for shell in bash fish; do
+    if [ "$shell" = bash ]; then command="bash --noprofile --norc -ic '. $profile'"
+    else command="fish --no-config -ic 'source $fishconf'"; fi
+    for guard in 1 ''; do
+        VEG_OVERVIEW_SHOWN=$guard python3 "$work/terminal-check.py" "$command" > "$work/out"
+        test ! -s "$work/out"
+    done
+    # First render exports the marker; bash and fish children must emit no overview.
+    if [ "$shell" = bash ]; then
+        nested="bash --noprofile --norc -ic '. $profile; echo NESTED; bash --noprofile --norc -ic \". $profile\"; fish --no-config -ic \"source $fishconf\"'"
+    else
+        nested="fish --no-config -ic 'source $fishconf; echo NESTED; bash --noprofile --norc -ic \". $profile\"; fish --no-config -ic \"source $fishconf\"'"
+    fi
+    python3 "$work/terminal-check.py" "$nested" > "$work/out"
+    test "$(grep -c Hardware "$work/out")" = 1
+    test "$(sed '1,/NESTED/d' "$work/out" | tr -d '\r' | wc -c)" = 0
+    env -u SSH_TTY python3 "$work/terminal-check.py" "$command" > "$work/out"
+    test ! -s "$work/out"
+    touch "$HOME/.hushlogin"
+    python3 "$work/terminal-check.py" "$command" > "$work/out"
+    test ! -s "$work/out"
+    rm "$HOME/.hushlogin"
+done
+mkdir -p "$work/bin" /run/vegetableos
+cat > "$work/bin/bootc" <<'MOCK'
+#!/bin/sh
+printf '%s\n' '{"status":{"booted":{"image":{"image":{"image":"test:booted","password":"SECRET"},"imageDigest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","timestamp":"2026-10-28T00:00:00Z","version":"0.1.0-beta"}},"staged":{"image":{"imageDigest":"sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}},"rollback":{}},"token":"SECRET"}'
+MOCK
+cat > "$work/bin/lvs" <<'MOCK'
+#!/bin/sh
+printf '%s\n' '{"report":[{"lv":[{"vg_name":"vms","lv_name":"pool","lv_size":"10737418240","data_percent":"12.5","metadata_percent":"1.0","secret":"SECRET"}]}]}'
+MOCK
+chmod +x "$work/bin/bootc" "$work/bin/lvs"
+PATH="$work/bin:$PATH" /usr/libexec/vegetableos-facts
+facts=/run/vegetableos/facts.json
+test "$(stat -c %a "$facts")" = 644
+jq -e '.bootc_ok and .lvm_ok and (.booted_image | has("reference") | not) and .staged_image_digest == "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" and .booted_image.version == "0.1.0-beta" and .staged_awaiting_approval and .rollback_available and .pools[0].size_bytes == 10737418240 and .pools[0].data_percent == 12.5' "$facts" >/dev/null
+if grep -q SECRET "$facts"; then echo "facts leaked an unselected field" >&2; exit 1; fi
+/usr/libexec/vegetableos-overview-facts pool | grep -q '10 GiB, data 12.5%'
+# Expected content stays within an 80-column terminal with the 20-cell logo.
+python3 "$work/terminal-check.py" "fastfetch --config /usr/share/vegetableos/fastfetch/config.jsonc" > "$work/overview.ansi"
+python3 - "$work/overview.ansi" <<'PYWIDTH'
+import json
+import re
+import sys
+from pathlib import Path
+raw = Path(sys.argv[1]).read_text()
+plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", raw).replace("\r", "")
+assert all(len(line) <= 80 for line in plain.splitlines()), plain
+assert "sha256:aaaaaaaaaaaa" in plain and "sha256:bbbbbbbbbbbb" in plain, plain
+assert "a" * 13 not in plain and "b" * 13 not in plain, plain
+assert "2026-10-28 00:00 UTC" in plain, plain
+assert "passkey required; approval not checked here" in plain, plain
+assert "Rollback: available" in plain, plain
+assert "Disk (/):" not in plain, plain
+config = json.loads(Path("/usr/share/vegetableos/fastfetch/config.jsonc").read_text())
+assert [m["folders"] for m in config["modules"] if isinstance(m, dict) and m["type"] == "disk"] == ["/var"]
+assert config["display"]["percent"]["color"] == {"green": "38;2;124;190;142", "yellow": "light_yellow", "red": "light_red"}
+assert "\x1b[1;38;2;124;190;142m" in raw.splitlines()[0], raw
+for key in ("VM pool", "VegetableOS", "Image digest", "Rollback", "Node role", "Image built", "Staged update", "Approval"):
+    line = next(line for line in raw.splitlines() if key + ":" in re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", line))
+    assert "38;2;124;190;142m" in line.split(key)[0], line
+assert "1;4;38;2;124;190;142mHardware" in raw, raw
+logo = Path("/usr/share/vegetableos/vej-pod.txt").read_text()
+assert set(re.findall(r"\x1b\[[0-9;]*m", logo)) == {"\x1b[38;2;124;190;142m", "\x1b[0m"}, repr(logo)
+PYWIDTH
+# Today's install and absent version use honest display fallbacks.
+jq '.install_time = now | .booted_image.version = null' "$facts" > "$work/facts"
+cp "$work/facts" "$facts"
+test "$(/usr/libexec/vegetableos-overview-facts age)" = today
+. /usr/lib/os-release
+test "$(/usr/libexec/vegetableos-overview-facts version)" = "$VERSION_ID"
+# Each failed probe stays unknown, independently of the other probe.
+printf '#!/bin/sh\nexit 1\n' > "$work/bin/bootc"
+PATH="$work/bin:$PATH" /usr/libexec/vegetableos-facts
+for field in digest built staged rollback; do
+    test "$(/usr/libexec/vegetableos-overview-facts "$field")" = unknown
+done
+jq -e '.bootc_ok == false and .lvm_ok == true and .staged_awaiting_approval == null and .rollback_available == null' "$facts" >/dev/null
+/usr/libexec/vegetableos-overview-facts pool | grep -q '10 GiB, data 12.5%'
+test -z "$(/usr/libexec/vegetableos-overview-facts approval)"
+echo 'OVERVIEW-PROBE-PASS: bootc failed -> digest, built, staged, rollback unknown; LVM still available'
+printf '#!/bin/sh\nexit 1\n' > "$work/bin/lvs"
+PATH="$work/bin:$PATH" /usr/libexec/vegetableos-facts
+jq -e '.bootc_ok == false and .lvm_ok == false and .booted_image.digest == null and .staged_image_digest == null and .pools == []' "$facts" >/dev/null
+/usr/libexec/vegetableos-overview-facts pool | grep -qx unknown
+echo 'OVERVIEW-PROBE-PASS: both probes failed -> VM pool unknown too'
+# Successful empty probes report absence, not failure; LVM failure remains independent.
+cat > "$work/bin/bootc" <<'MOCK'
+#!/bin/sh
+printf '%s\n' '{"status":{}}'
+MOCK
+PATH="$work/bin:$PATH" /usr/libexec/vegetableos-facts
+jq -e '.bootc_ok == true and .lvm_ok == false' "$facts" >/dev/null
+for field in staged rollback; do
+    test "$(/usr/libexec/vegetableos-overview-facts "$field")" = none
+done
+/usr/libexec/vegetableos-overview-facts pool | grep -qx unknown
+echo 'OVERVIEW-PROBE-PASS: bootc empty -> staged, rollback none; failed LVM -> VM pool unknown'
+cat > "$work/bin/lvs" <<'MOCK'
+#!/bin/sh
+printf '%s\n' '{"report":[{"lv":[]}]}'
+MOCK
+PATH="$work/bin:$PATH" /usr/libexec/vegetableos-facts
+jq -e '.bootc_ok == true and .lvm_ok == true and .staged_awaiting_approval == false and .rollback_available == false and .pools == []' "$facts" >/dev/null
+/usr/libexec/vegetableos-overview-facts pool | grep -qx 'not configured'
+echo 'OVERVIEW-PROBE-PASS: both probes empty -> staged, rollback none; VM pool not configured'
+echo 'OVERVIEW-CHECK-PASS: protocol gates, inherited guard, nested shells, hushlogin, 80 columns, coloured keys, facts allow-list, pool, failed and empty probes'

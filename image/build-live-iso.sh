@@ -58,10 +58,17 @@ started=$(date +%s)
 mksquashfs "$root" "$iso/LiveOS/squashfs.img" -noappend -comp xz -b 1M -Xbcj x86 -processors 4
 printf 'ISO squashfs xz -b 1M -Xbcj x86 bytes=%s seconds=%s\n' \
     "$(stat -c %s "$iso/LiveOS/squashfs.img")" "$(( $(date +%s) - started ))"
+# Docker save includes an OCI layout. Read that manifest rather than rebuilding
+# it via docker-archive, which drops the composefs bootc version annotation.
 # OCI *directory* layout: the installer reads blobs in place from the ISO (no RAM-backed untar).
 started=$(date +%s)
 skopeo copy --dest-compress --dest-compress-format zstd --dest-compress-level 19 \
-    docker-archive:/output/source-image.tar "oci:$iso/veg/image:veg"
+    oci-archive:/output/source-image.tar "oci:$iso/veg/image:veg"
+# Fail if packaging loses the version composefs bootc status reads.
+version=$(skopeo inspect --format '{{ index .Labels "org.opencontainers.image.version" }}' "oci:$iso/veg/image:veg")
+skopeo inspect --raw "oci:$iso/veg/image:veg" | chroot "$root" jq -e --arg version "$version" \
+    '.annotations["org.opencontainers.image.version"] == $version and $version != ""'
+printf 'ISO-BOOTC-VERSION-PASS: %s\n' "$version"
 printf 'ISO OCI zstd level19 bytes=%s seconds=%s\n' \
     "$(du -sb "$iso/veg/image" | cut -f1)" "$(( $(date +%s) - started ))"
 

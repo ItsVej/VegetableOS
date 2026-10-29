@@ -10,6 +10,9 @@ builder=$(sed -nE 's/^FROM (quay[.]io\/fedora\/fedora-bootc:44@sha256:[0-9a-f]{6
     echo 'Expected exactly one digest-pinned Fedora host FROM in image/Containerfile' >&2; exit 1;
 }
 config=$(docker image inspect --format '{{json .Config}}' "$image")
+# Composefs bootc status reads the manifest annotation, while other consumers
+# read the config label. Derive both from the committed Containerfile label.
+version=$(jq -er '.Labels["org.opencontainers.image.version"] | select(length > 0)' <<< "$config")
 mkdir -p target/image
 archive=$(mktemp target/image/rechunk.XXXXXX.tar)
 trap 'rm -f "$archive"' EXIT
@@ -20,6 +23,7 @@ docker run --rm --mount "type=image,source=$image,target=/chunkah" \
     --env "CHUNKAH_CONFIG_STR=$config" \
     "$builder" chunkah build --rootfs=/chunkah --prune=/sysroot/ \
         --label ostree.commit- --label ostree.final-diffid- \
+        --annotation "org.opencontainers.image.version=$version" \
         --threads 4 --compressed > "$archive"
 # Untagged OCI avoids Docker's inconsistent normalization of short OCI tag
 # annotations. Tag the single loaded manifest through Docker's own parser.

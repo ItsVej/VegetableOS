@@ -1,0 +1,45 @@
+#!/bin/sh
+# Root-only probes; project explicit non-secret fields, never persist raw output.
+set -eu
+export LC_ALL=C
+umask 022
+bootc_ok=true
+lvm_ok=true
+status=$(timeout 10 bootc status --json 2>/dev/null) || { status='{}'; bootc_ok=false; }
+pools=$(timeout 10 lvs --reportformat json --units b --nosuffix \
+    --select 'segtype=thin-pool' -o vg_name,lv_name,lv_size,data_percent,metadata_percent 2>/dev/null) || { pools='{}'; lvm_ok=false; }
+# Filesystem birth time survives upgrades; no mutable install marker is needed.
+installed=$(stat -c %W /sysroot 2>/dev/null) || installed=0
+role=unassigned
+if [ -r /etc/vegetableos/role ]; then
+    IFS= read -r role < /etc/vegetableos/role || :
+    # A role is a short identifier, never arbitrary file contents or terminal codes.
+    case "$role" in ''|*[!a-zA-Z0-9_-]*) role=unassigned ;; esac
+    [ "${#role}" -le 48 ] || role=unassigned
+fi
+tmp=$(mktemp /run/vegetableos/.facts.XXXXXX)
+trap 'rm -f "$tmp"' EXIT HUP INT TERM
+jq -n --argjson status "$status" --argjson pools "$pools" \
+    --argjson bootc_ok "$bootc_ok" --argjson lvm_ok "$lvm_ok" \
+    --argjson installed "$installed" --arg role "$role" '
+    def text: if type == "string" then gsub("[[:cntrl:]]"; "") else null end;
+    def number: tonumber? // null;
+    $status.status as $s |
+    {bootc_ok: $bootc_ok, lvm_ok: $lvm_ok,
+     booted_image: {digest: ($s.booted.image.imageDigest | text),
+                    timestamp: ($s.booted.image.timestamp | text),
+                    version: ($s.booted.image.version | text)},
+     staged_image_digest: ($s.staged.image.imageDigest | text),
+     # Conservative attention flag, not an authorization record. No approval
+     # verifier exists in phase 1; this service cannot authorize an update.
+     staged_awaiting_approval: (if $bootc_ok then $s.staged != null else null end),
+     rollback_available: (if $bootc_ok then $s.rollback != null else null end),
+     install_time: (if $installed > 0 then $installed else null end),
+     pools: [ $pools.report[]?.lv[]? |
+         {name: ((.vg_name + "/" + .lv_name) | text),
+          size_bytes: (.lv_size | number),
+          data_percent: (.data_percent | number),
+          metadata_percent: (.metadata_percent | number)} ],
+     node_role: $role}' > "$tmp"
+chmod 0644 "$tmp"
+mv -f "$tmp" /run/vegetableos/facts.json

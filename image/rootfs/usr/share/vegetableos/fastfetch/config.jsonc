@@ -1,0 +1,144 @@
+{
+  "logo": {
+    "type": "file-raw",
+    "source": "/usr/share/vegetableos/vej-pod.txt",
+    "padding": {
+      "right": 3
+    }
+  },
+  "display": {
+    "color": {
+      "keys": "38;2;124;190;142"
+    },
+    "percent": {
+      "color": {
+        "green": "38;2;124;190;142",
+        "yellow": "light_yellow",
+        "red": "light_red"
+      }
+    },
+    "showErrors": false,
+    "hideCursor": false,
+    "disableLinewrap": false
+  },
+  "modules": [
+    {
+      "type": "title",
+      "format": "\u001b[1;38;2;124;190;142m{host-name}\u001b[0m"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mHardware\u001b[0m"
+    },
+    {
+      "type": "host",
+      "key": "Machine",
+      "format": "{name}"
+    },
+    {
+      "type": "board",
+      "key": "Board",
+      "format": "{name} ({vendor})"
+    },
+    {
+      "type": "cpu",
+      "key": "CPU"
+    },
+    {
+      "type": "gpu",
+      "key": "GPU"
+    },
+    {
+      "type": "memory",
+      "key": "Memory"
+    },
+    {
+      "type": "disk",
+      "key": "System disk",
+      "folders": "/var",
+      "format": "{size-used} / {size-total} ({size-percentage})"
+    },
+    {
+      "type": "command",
+      "key": "VM pool",
+      "text": "/usr/libexec/vegetableos-overview-facts pool",
+      "shell": "/bin/sh"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mSoftware\u001b[0m"
+    },
+    {
+      "type": "command",
+      "key": "VegetableOS",
+      "text": "/usr/libexec/vegetableos-overview-facts version",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "command",
+      "key": "Image digest",
+      "text": "/usr/libexec/vegetableos-overview-facts digest",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "command",
+      "key": "Rollback",
+      "text": "/usr/libexec/vegetableos-overview-facts rollback",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "kernel",
+      "key": "Kernel"
+    },
+    {
+      "type": "shell",
+      "key": "Shell"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mFleet\u001b[0m"
+    },
+    {
+      "type": "command",
+      "key": "Node role",
+      "text": "/usr/libexec/vegetableos-overview-facts role",
+      "shell": "/bin/sh"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mAge / Uptime / Update\u001b[0m"
+    },
+    {
+      "type": "command",
+      "key": "Install age",
+      "text": "/usr/libexec/vegetableos-overview-facts age",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "command",
+      "key": "Image built",
+      "text": "/usr/libexec/vegetableos-overview-facts built",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "command",
+      "key": "Staged update",
+      "text": "/usr/libexec/vegetableos-overview-facts staged",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "command",
+      "key": "Approval",
+      "text": "/usr/libexec/vegetableos-overview-facts approval",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "uptime",
+      "key": "Uptime"
+    }
+  ]
+}

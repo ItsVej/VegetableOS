@@ -1,0 +1,25 @@
+                     fedora
+         ▄▄
+    ▄█  ████  █▄     Hardware
+  ▄███   ▄▄   ███▄   Machine: KVM/QEMU Standard PC (Q35 + ICH9, 2009)
+  ████  ████  ████   CPU: Intel(R) Core(TM) i5-10210U (4) @ 2.11 GHz
+  ████  ▀▀▀▀  ████   GPU: QEMU Virtual Video Controller
+  ▀████ ▄██▄ ████▀   Memory: 425.55 MiB / 5.77 GiB (7%)
+   ▀▀██▄▀██▀▄██▀▀    System disk: 2.39 GiB / 76.22 GiB (3%)
+      ▀▀▄  ▄▀▀       VM pool: not configured
+
+                     Software
+                     VegetableOS: 0.1.0-beta
+                     Image digest: sha256:1907548cc666
+                     Rollback: none
+                     Kernel: Linux 7.2.12-200.fc44.x86_64
+                     Shell: bash 5.3.9
+
+                     Fleet
+                     Node role: unassigned
+
+                     Age / Uptime / Update
+                     Install age: today
+                     Image built: 2026-10-28 02:25 UTC
+                     Staged update: none
+                     Uptime: 19 seconds

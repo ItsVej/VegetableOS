@@ -1,0 +1,39 @@
+**Round 3 for #VOBP1T13 (f2d63e4 against f16ccff): CLEAN REVIEW for the commit.** The four round-2 lows and all the nits are fixed. There are no blockers, mediums or lows in the code. One sentence in the evidence file overclaims the RPM capability result. Don't copy it into `reviews/p1/VOBP1T13.md` or the PR description.
+
+I read the diff and the evidence directly, applying the code-review, security-review and UI/UX criteria myself rather than running those skills as sub-agents. I did not rerun `mise run check` or any build.
+
+## Provenance (verified)
+- HEAD tree is `4689ce60…` and its parent is `f16ccff`, which matches the bench commit 5d1a357 named in the evidence.
+- The round-2 commit `037e875` (tree `e92c749`) is still here. `git diff --stat 037e875 HEAD` exactly matches the evidence's "c6a9f56→HEAD" stat: 8 files, +84/−35.
+- No installer paths changed (crates/veg-install, xtask, build-live-iso.sh, rechunk.sh, veg-install.service). Not rerunning S1–S5 is justified, and this closes the round-2 "evidence tree" nit.
+
+## Round-2 findings
+| Item | Status | Where |
+|---|---|---|
+| L1 Changed list | Fixed. It now names rechunk.sh (annotation), build-live-iso.sh (`docker-archive`→`oci-archive` plus the assertion), verify-rechunk.sh, README, preset and licences | `plans/beta-phased-plan.md:490` |
+| L2 "Image built" deviation | Fixed. The plan bullet records it | `plans/beta-phased-plan.md:481` |
+| L3 exact render-tool pins | Fixed. The pins are gone; the builder digest, preview check and SHA-256 check stay. Brand README and image README agree | `image/Containerfile:37-39`, `image/brand/README.md:16-18` |
+| L4 failed probe shown as a definite value | Fixed. `bootc_ok`/`lvm_ok` are recorded; on failure the attention flags are null. Digest, built, staged and rollback show `unknown` when bootc fails; VM pool shows `unknown` when LVM fails. Approval is hidden on failure. Empty probes that succeed still show none / not configured. All four combinations are tested | `usr/libexec/vegetableos-facts:5-10,34-35`; `vegetableos-overview-facts:9-10`; `checks/overview.sh:115-149` |
+| Nit: hostname style | Fixed. The ANSI capture line 3 shows `1;38;2;124;190;142mfedora` | `config.jsonc:27-29` |
+| Nit: percent colours | Fixed. `7%` and `3%` render in brand truecolour; yellow/red thresholds are kept; the config is asserted | `config.jsonc:14-20` |
+| Nit: approval wording | Fixed: "passkey required; approval not checked here" (README and test agree) | `vegetableos-overview-facts:26` |
+| Nit: README lvs wording | Fixed: "reporting-only `lvs`" | `image/README.md` facts section |
+
+Security is unchanged since round 2:
+- The facts allow-list and control-character stripping are still in place.
+- The cache is written as a 0644 file through an atomic rename.
+- The SECRET-leak assertion is still there.
+- The SSH protocol gates were rerun and pass: `true` prints 0 bytes, `echo ok` returns exactly `6f 6b 0a`, scp round-trips byte-identical, and nested shells and tmux stay quiet.
+
+## Evidence wording (fix before writing the record)
+- **`VOBP1T13-evidence.txt:149-150` overclaims.** It says S6 rpm -Va "retains the four pre-existing T12 file-capability differences on newgidmap/newuidmap/arping/clockdiff". But the rerun's `S6-RPM-CAPS` block (lines 57-58) is empty while `S6-RPM-VA-EXIT=1`. This run therefore shows neither which four differences there are nor what made `rpm -Va` fail.
+  - In the record, say: "rpm -Va exited 1; the capability capture was empty in this rerun; the T12 capability gap stays with #VOBP1T14, unverified here."
+  - The committed README line ("remain the documented T14 follow-up; this task does not change them") makes no new claim, so it is fine.
+
+## Nits (optional, not blocking)
+- **The version fallback can show Fedora's release as the VegetableOS version.** In `vegetableos-overview-facts:11`, `version` is not gated on `bootc_ok`. When bootc fails, the overview shows `VegetableOS: 44` (Fedora's `VERSION_ID`), which is the same kind of definite-looking value L4 removed.
+  - Fix: add `"version"` to the `bootc_ok`-gated list. The existing test at `overview.sh:111-114` keeps `bootc_ok` true, so it still passes.
+- **Output that exits 0 but isn't valid JSON leaves the old cache in place.** If bootc or lvs exits 0 with output that isn't valid JSON, `jq --argjson` aborts under `set -e` and the previous `facts.json` stays. This is unlikely in practice. You could close it by falling back to `{}` with the probe marked failed when `jq -e . >/dev/null <<<"$status"` fails.
+
+## Verdict
+**CLEAN REVIEW** for commit f2d63e4 (tree `4689ce60`). The only required action is the evidence-wording correction above when writing `reviews/p1/VOBP1T13.md`.

@@ -7,3 +7,6 @@ disable systemd-homed-activate.service
 
 # Immutable images do not run RPM update scriptlets on the installed node.
 enable systemd-boot-update.service
+
+enable vegetableos-facts.service
+enable vegetableos-facts.timer
