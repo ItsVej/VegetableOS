@@ -40,7 +40,9 @@ if [[ $role == hub ]]; then
   pid=$(systemctl show --property=MainPID --value "$service")
   [[ $pid =~ ^[1-9][0-9]*$ && -r /proc/$pid/status ]]
   kill -0 "$pid"
-  # RestartSec is 5 seconds: a startup crash must not pass during a brief fork.
+  # Discovery waits in-process for its route. Any startup crash must fail too.
+  [[ $(systemctl show --property=NRestarts --value "$service") == 0 ]]
+  # Require the SAME process for longer than RestartSec to catch later crashes.
   [[ $(systemctl show --property=RestartUSec --value "$service") == 5s ]]
   echo "S12-HUB-DISCOVERY-INITIAL: PID=$pid SubState=running; waiting 7s > RestartSec=5s"
   sleep 7

@@ -156,7 +156,10 @@ unit; a changed UUID/hostname also invalidates an earlier acknowledgement.
 NetworkManager-wait-online is masked, so `network-online.target` is reached immediately
 without waiting for connectivity. Later cloudflared, hub, node API and GARM services
 must retry network operations and must not rely on `After=network-online.target`
-for readiness.
+for readiness. Hub discovery polls once a second without advertising while the
+IPv4 default route is missing or ambiguous; a selected bridge or loopback fails
+immediately. Tunnel preflight does not wait: it refuses without a single safe
+LAN uplink.
 
 cloudflared ships no unit file. It is configured in a later task. `image/rootfs/usr/lib/systemd/system-preset/40-vegetableos.preset`
 also keeps the Incus units disabled when the first-boot `preset-all` runs.

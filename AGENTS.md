@@ -76,9 +76,10 @@ The tools are pinned: `rust-toolchain.toml` (rustup), `mise.toml` (node), and `p
 (pnpm). Use mise tasks:
 
 - `mise run install`: install JS dependencies
-- `mise run check`: the full gate, the same one CI runs (fmt, lint, typecheck, test, build)
+- `mise run check`: the full gate, the same one CI runs (fmt, lint, typecheck, test, build, `cargo-deny`,
+  JS licences, Markdown links, script tests)
 - `mise run fmt`: format everything
-- `mise run deny`: licence and advisory check (CI runs `cargo-deny`)
+- `mise run deny`: the licence and advisory check on its own (also part of `check`)
 
 Image and ISO builds use **Docker** on the ProBook dev bench. The custom live ISO builder runs in a
 privileged, digest-pinned Fedora container. GitHub Actions builds images only on tags or manual dispatch.

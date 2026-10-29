@@ -139,7 +139,7 @@ fn device_description(disk: &Disk) -> String {
 fn open_device(
     path: &Path,
     confirmed: bool,
-    scrub: bool,
+    scrub: Option<bool>,
     saved: Option<&Path>,
 ) -> Result<Option<(File, u64)>, String> {
     let path = fs::canonicalize(path).map_err(|_| {
@@ -200,7 +200,17 @@ pub fn prepare(
 }
 pub fn personalize(input: &Path, text: &str, device: &Path, confirmed: bool) -> Result<(), String> {
     let (_dir, image) = prepare(input, text)?;
-    if write_image(&image, device, confirmed, None, |_, _| {})? {
+    if write_image(&image, device, confirmed, None, |phase, done, total| {
+        let interval = if phase == "Scanning for previous config" {
+            256
+        } else {
+            16
+        } * 1024
+            * 1024;
+        if done == 0 || done == total || done.is_multiple_of(interval) {
+            eprintln!("{phase}: {done}/{total} bytes");
+        }
+    })? {
         Ok(())
     } else {
         Err("Device write cancelled. Nothing was written.".into())
@@ -211,15 +221,27 @@ pub fn write_image(
     device: &Path,
     confirmed: bool,
     saved: Option<&Path>,
-    mut progress: impl FnMut(u64, u64),
+    progress: impl FnMut(&str, u64, u64),
 ) -> Result<bool, String> {
     let mut source = File::open(image).map_err(|e| e.to_string())?;
-    let len = source.metadata().map_err(|e| e.to_string())?.len();
     let partition = media::locate(&mut source)?;
     source.rewind().map_err(|_| "ISO seek failed")?;
-    let Some((mut dest, size)) = open_device(device, confirmed, false, saved)? else {
+    let Some((mut dest, size)) = open_device(device, confirmed, None, saved)? else {
         return Ok(false);
     };
+    write_prepared(&mut source, &mut dest, size, device, &partition, progress)
+}
+// Keep the opened-device transaction together so interruption/failure tests use
+// the same scan, pre-erasure, write and cleanup path as real block devices.
+pub(super) fn write_prepared(
+    source: &mut File,
+    dest: &mut File,
+    size: u64,
+    device: &Path,
+    partition: &media::Partition,
+    mut progress: impl FnMut(&str, u64, u64),
+) -> Result<bool, String> {
+    let len = source.metadata().map_err(|e| e.to_string())?.len();
     if size < len {
         return Err(format!(
             "{} is too small: the image needs {}.",
@@ -227,7 +249,14 @@ pub fn write_image(
             gib(len)
         ));
     }
-    progress(0, len * 2);
+    // The old GPT must be inspected before the new image destroys its pointers.
+    check_interrupted()?;
+    erase_previous(dest, size, |done, total| {
+        progress("Scanning for previous config", done, total);
+        check_interrupted()
+    })?;
+    dest.rewind().map_err(|_| "Device seek failed")?;
+    progress("Writing and verifying", 0, len * 2);
     let mut started = false;
     let result = (|| {
         let mut buffer = Zeroizing::new(vec![0; 1024 * 1024]);
@@ -242,7 +271,7 @@ pub fn write_image(
             dest.write_all(&buffer[..n])
                 .map_err(|_| "Device write failed")?;
             done += n as u64;
-            progress(done, len * 2);
+            progress("Writing and verifying", done, len * 2);
         }
         dest.sync_all().map_err(|_| "Device sync failed")?;
         rustix::fs::fadvise(&dest, 0, None, rustix::fs::Advice::DontNeed)
@@ -264,14 +293,14 @@ pub fn write_image(
                 return Err("Device verification failed".into());
             }
             remaining -= n as u64;
-            progress(len * 2 - remaining, len * 2);
+            progress("Writing and verifying", len * 2 - remaining, len * 2);
         }
         Ok(())
     })();
     if let Err(error) = result {
         if started {
             // Do not check the interrupt flag while erasing: finish this cleanup.
-            let scrub = media::replace_verified(&mut dest, &partition, &vec![0; media::fat::SIZE]);
+            let scrub = media::replace_verified(dest, partition, &vec![0; media::fat::SIZE]);
             return Err(format!(
                 "Writing to {} failed: {error}. {}",
                 device.display(),
@@ -286,17 +315,39 @@ pub fn write_image(
     }
     Ok(true)
 }
-pub fn scrub(path: &Path) -> Result<(), String> {
+pub(super) fn erase_previous(
+    file: &mut File,
+    size: u64,
+    progress: impl FnMut(u64, u64) -> Result<(), String>,
+) -> Result<(), String> {
+    // Complete the read-only scan before erasing any candidate.
+    for old in media::previous_configs(file, size, progress)? {
+        media::zero_verified(file, &old, |_, _| {})?;
+    }
+    Ok(())
+}
+pub fn scrub(path: &Path, full: bool) -> Result<(), String> {
     cliclack::intro("VegetableOS · Scrub installer").map_err(|e| e.to_string())?;
     let meta = fs::symlink_metadata(path).map_err(|_| "Could not inspect the scrub target.")?;
     let (mut file, len) = if meta.file_type().is_block_device() || meta.is_symlink() {
-        let Some(opened) = open_device(path, false, true, None)? else {
+        let Some(opened) = open_device(path, false, Some(full), None)? else {
             cliclack::outro_cancel("Scrub cancelled. Nothing was written.")
                 .map_err(|e| e.to_string())?;
             return Ok(());
         };
         opened
     } else if meta.is_file() {
+        if full
+            && !super::wizard::device_gate(
+                &path.display().to_string(),
+                "ISO file: erase and verify the entire file.",
+                Some(true),
+                None,
+            )
+            .map_err(|e| e.to_string())?
+        {
+            return Ok(());
+        }
         let fd = rustix::fs::open(
             path,
             OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
@@ -313,6 +364,22 @@ pub fn scrub(path: &Path) -> Result<(), String> {
     } else {
         return Err("Scrub needs a whole device or an ISO file.".into());
     };
+    if full {
+        media::zero_verified(
+            &mut file,
+            &media::Partition {
+                offset: 0,
+                size: len,
+            },
+            |done, total| {
+                eprint!("\rErasing and verifying whole device: {done}/{total} bytes");
+            },
+        )?;
+        eprintln!();
+        cliclack::outro("Scrubbed. All logical sectors were zeroed and verified. Write a generic installer before booting it.")
+            .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
     let intact = media::locate_device(&mut file, len).is_ok();
     let partition = media::locate_for_scrub(&mut file, len)?;
     media::replace_verified(&mut file, &partition, &vec![0; media::fat::SIZE])?;
@@ -320,12 +387,12 @@ pub fn scrub(path: &Path) -> Result<(), String> {
         .map_err(|_| "Could not read back the scrubbed extent.")?;
     let message = if intact {
         format!(
-            "Scrubbed. {} is a generic, secret-free installer again.",
+            "Scrubbed. {} has its current settings zeroed and verified. Use veg iso scrub --full for older or unknown media history.",
             super::wizard::terminal_text(&path.display().to_string())
         )
     } else {
         format!(
-            "Scrubbed. The settings on {} were zeroed and verified.\n   The installer on it is incomplete: write a generic installer\n   before booting it.",
+            "Scrubbed. The settings on {} were zeroed and verified.\n   The installer on it is incomplete: write a generic installer\n   before booting it. Use veg iso scrub --full for older or unknown media history.",
             super::wizard::terminal_text(&path.display().to_string())
         )
     };

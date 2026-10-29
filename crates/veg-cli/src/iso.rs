@@ -43,7 +43,7 @@ fn save_config(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| e.error.to_string())?;
     Ok(())
 }
-pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] | veg iso inspect <iso> | veg iso scrub <device|iso>";
+pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
 #[cfg(test)]
 use veg_common::media::{BASIC_DATA, number};
 use veg_common::media::{Partition, locate, read_config};
@@ -265,7 +265,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if let [op, path] = args
         && op == "scrub"
     {
-        return device::scrub(Path::new(path));
+        return device::scrub(Path::new(path), false);
+    }
+    if let [op, a, b] = args
+        && op == "scrub"
+        && (a == "--full" || b == "--full")
+    {
+        return device::scrub(Path::new(if a == "--full" { b } else { a }), true);
     }
     if args.first().map(String::as_str) != Some("personalize") {
         return Err(USAGE.into());

@@ -14,7 +14,7 @@ base=(-accel kvm -machine q35 -cpu host -m 6144 -smp 4 -display none -monitor no
 stick=(-device qemu-xhci -drive if=none,id=U,format=raw,file=s12-stick.img -device usb-storage,drive=U,bootindex=0)
 # Positive control without exposing the credential values.
 python3 /suite/fleet-proof.py before s12-personal.iso | tee s12-before-proof.txt
-cp --reflink=auto --sparse=always s12-personal.iso s12-stick.img
+python3 /suite/reuse-loop.py prepare /work/veg-cli /work/s12-config.toml /iso/installer.iso /work/s12-stick.img | tee s12-reuse-proof.txt
 for role in hub node; do
   qemu-img create -q -f qcow2 "s12-$role.qcow2" 80G
   cp "$ovmf/OVMF_VARS.fd" "s12-$role.vars"
@@ -26,6 +26,7 @@ for role in hub node; do
   if [[ $role == hub ]]; then
     grep -q 'Fleet hub claimed: hub block erased; claim marker and identity readback verified' s12-hub-install.serial.log
     python3 /suite/fleet-proof.py after s12-stick.img | tee s12-after-proof.txt
+    python3 /suite/reuse-loop.py claim /work/veg-cli /work/s12-config.toml /iso/installer.iso /work/s12-stick.img | tee -a s12-reuse-proof.txt
     sha256sum s12-stick.img > s12-claimed-stick.sha256
   else
     grep -q 'Fleet stick already claimed: installing node' s12-node-install.serial.log
@@ -55,6 +56,7 @@ assert Path('s12-claim-public.txt').read_text() in hub
 print('S12d-QEMU: node pinned public key and hub matching private key root-only')
 PY
 if grep -a -F -l -f s12-secrets.txt /work/s12*.serial.log /work/s12*.drill.log; then false; else [[ $? = 1 ]]; fi
+python3 /suite/reuse-loop.py finish /work/veg-cli /work/s12-config.toml /iso/installer.iso /work/s12-stick.img | tee -a s12-reuse-proof.txt
 res S12-fleet-hub-then-node PASS
 
 # Real post-erase failure: target is writable/exclusively openable, but QEMU

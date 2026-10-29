@@ -60,6 +60,10 @@ fn remove_stale(temp: &Path) -> std::io::Result<()> {
 fn cleanup_staging(root: &Path) -> std::io::Result<()> {
     for relative in [
         RESULT,
+        crate::fleet::STATE,
+        crate::fleet::PRIVATE_KEY,
+        crate::fleet::PUBLIC_KEY,
+        crate::fleet::DISCOVERY,
         "etc/hostname",
         "etc/vegetableos/role",
         "var/roothome/.ssh/authorized_keys",

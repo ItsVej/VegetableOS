@@ -172,7 +172,7 @@ Rules for every Opus review:
 
 Stack: `vob-p1-foundation`  
 Base: `master` after the bootstrap commits #VOBP1T1–#VOBP1T6  
-PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-image` -> `vob/p1/t8-image-hardening` -> `vob/p1/t9-generic-iso` -> `vob/p1/t10-kernel-eval` -> `vob/p1/t11-systemd-boot` -> `vob/p1/t12-slim-boot` -> `vob/p1/t13-ssh-overview` -> `vob/p1/t14-devvm` -> `vob/p1/t15-hub-host` -> `vob/p1/t16-config-media` -> `vob/p1/t17-headless-install` -> `vob/p1/t18-itest-personalised` -> `vob/p1/t19-fleet-media` -> `vob/p1/t20-cloudflare-setup` -> `vob/p1/t21-gate`
+PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-image` -> `vob/p1/t8-image-hardening` -> `vob/p1/t9-generic-iso` -> `vob/p1/t10-kernel-eval` -> `vob/p1/t11-systemd-boot` -> `vob/p1/t12-slim-boot` -> `vob/p1/t13-ssh-overview` -> `vob/p1/t14-devvm` -> `vob/p1/t15-hub-host` -> `vob/p1/t16-config-media` -> `vob/p1/t17-headless-install` -> `vob/p1/t18-itest-personalised` -> `vob/p1/t19-fleet-media` -> `vob/p1/t20-cloudflare-setup` -> `vob/p1/t21-gate-fixes` -> `vob/p1/t22-gate`
 
 - [ ] #VOBP1T1 Commit the research corpus, the council-approved beta plan and this phased plan, and add `AGENTS.md` (contributor and agent guidance) and `reviews/README.md` (review-record format).
   - Evidence:
@@ -741,10 +741,45 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
   - Opus review: OPUS(#VOBP1T20; `code-review`, `security-review`; least privilege, credential lifetime, policy correctness).
   - Commit: `#VOBP1T20: Add Cloudflare setup for the hub`
 
-- [ ] #VOBP1T21 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, **Sol and Grok**, neither of which authored this phase (Opus co-authors the commits). Depends on #VOBP1T1–#VOBP1T20.
+- [ ] #VOBP1T21 Close the first Phase 1 gate findings (remediation; the first gate run, 2026-10-29: Sol REJECT, Grok
+  APPROVE WITH CHANGES; raw outputs in `reviews/p1/gate-run1.*.txt`).
+  - **Reused media (Sol, blocking, #VOBP1T19):** a stick that held a larger image can keep that image's config
+    partition, with its tunnel credential, beyond the end of a new image. `veg iso personalize --device` finds any
+    existing config extent (primary GPT, else the old image's backup GPT) and zeroes and verifies it before writing;
+    `veg iso scrub --full` zeroes and verifies the whole device for sticks of unknown history; the docs say a stick
+    written by another tool must be scrubbed with `--full` before reuse.
+  - **Interrupted fleet handoff (Sol, should-fix, #VOBP1T19):** first-boot cleanup also removes the fleet staging
+    files (`fleet.pending`, `hub-identity.pending`) after an interrupted handoff.
+  - **v1 wipe read-back (Grok, should-fix, #VOBP1T17):** the single-machine `VEGCONFIG` wipe verifies with the same
+    `O_DIRECT` read-back as the fleet claim and fails closed on a block device that cannot do it.
+  - Evidence: unit tests (larger-to-smaller image through rewrite, claim and scrub; interrupted fleet handoff; direct
+    read-back failure); `mise run check`, `mise run deny`, `cargo xtask image`, `cargo xtask iso`,
+    `cargo xtask itest installer` S1–S12 PASS.
+  - PR: parent `vob/p1/t20-cloudflare-setup`.
+    - **What:** close the gate's media and cleanup findings.
+    - **Changed:** `crates/veg-cli/src/iso*`, `crates/veg-common/src/media/**`, `crates/veg-install/**`,
+      `crates/veg-node/src/fleet.rs` (discovery waits for a LAN route), `crates/veg-cli/src/cloudflare/tests.rs` (mock
+      ignores foreign local connections), `xtask/itest/installer/**`,
+      `docs/personalised-install.md`, `plans/beta-phased-plan.md`, `reviews/p1/VOBP1T21*`, `reviews/p1/gate-run1.*`;
+      carried-over early-task sign-off fixes: `reviews/p1/early-signoff.opus.txt`, the #VOBP7T3 tag ruleset in the plan,
+      `AGENTS.md`'s gate description and `reviews/p1/VOBP1T6.md`'s gate pointer.
+    - **Not changed:** schema, Cloudflare setup.
+    - **Risks:** a wrong extent zeroes the wrong sectors (only the located config partition, after GPT validation).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        D[--device write] --> L{old config extent?}
+        L -->|yes| Z[zero + O_DIRECT verify] --> W[write new image]
+        L -->|no| W
+        S[scrub --full] --> A[zero whole device + verify]
+      ```
+  - Opus review: OPUS(#VOBP1T21; `code-review`, `security-review`, `tdd`; erasure completeness on reused media).
+  - Commit: `#VOBP1T21: Erase old config extents and verify every wipe`
+- [ ] #VOBP1T22 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, **Grok and Fable**, neither of which authored this phase (Sol implemented it and Opus co-authors the commits; founder choice 2026-10-29). Depends on #VOBP1T1–#VOBP1T21.
   - Review:
     - Inspect the complete `vob-p1-foundation` stack diff and its evidence.
-    - Confirm each of the twenty PRs/commits has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
+    - Confirm each of the twenty-one tasks has a final `CLEAN REVIEW` from Opus in `reviews/p1/`; #VOBP1T1–T5 and
+      #VOBP1T7, whose own records end in remediation, need an explicit cumulative Opus sign-off on their remediated state.
     - Check that the phase meets the week-1 milestone in beta-conclusion §5.
   - Exit:
     - All blocking findings are resolved through remediation tasks and PRs above the affected PR.
@@ -765,12 +800,12 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P1 stack T1..T20] --> O[Opus CLEAN per PR]
-        O --> G[Sol+Grok council gate]
+        S[P1 stack T1..T21] --> O[Opus CLEAN per PR]
+        O --> G[Grok+Fable council gate]
         G -->|approve| N[Phase 2 base]
       ```
-  - Opus review: OPUS(#VOBP1T21; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP1T21: Record independent Phase 1 review`
+  - Opus review: OPUS(#VOBP1T22; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP1T22: Record independent Phase 1 review`
 
 ## Phase 2: Incus, LVM-thin, template, snapshots, containment drill 1 (week 2)
 
@@ -1740,9 +1775,10 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
 
 - [ ] #VOBP7T3 Add the workflow policy:
   - `.github/workflows/review.yml`: the OpenCode GitHub Action with `use_github_token: true`, `contents: read` plus PR write, `persist-credentials: false`, no OIDC, models via the broker;
-  - org settings documented in `docs/runbooks/github-org.md`: default `GITHUB_TOKEN` read-only, a `master` ruleset requiring a PR with no Actions bypass;
+  - org settings documented in `docs/runbooks/github-org.md`: default `GITHUB_TOKEN` read-only, a `master` ruleset requiring a PR with no Actions bypass, and a `v*` tag ruleset that restricts tag creation, updates and deletion to the owner with no Actions bypass (the real control behind #VOBP1T7's publish guard, which `image.yml` names as defence in depth only);
   - build and publish workflows on `master` and tags only.
   - Evidence:
+    - The `v*` tag ruleset is active: a non-owner push of a `v*` tag, and moving an existing one, are both refused.
     - A VegetableOS PR gets an OpenCode review from a fleet runner.
     - `IT workflow-escalation` passes: a guest-authored workflow or script change cannot run with write permissions or reach `master`.
   - PR: parent `vob/p7/t2-runner-vm`.

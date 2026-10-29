@@ -123,11 +123,14 @@ fn locate_gpt(file: &mut File, len: u64, backup_required: bool) -> Result<Partit
             return Err("GPT primary and backup disagree".into());
         }
     }
+    config_extent(&h, &entries)
+}
+fn config_extent(h: &[u8], entries: &[u8]) -> Result<Partition, String> {
     let e = &entries[256..384];
     let (start, end) = (number(e, 32, 8), number(e, 40, 8));
     if e[..16] != BASIC_DATA
-        || start < number(&h, 40, 8)
-        || end > number(&h, 48, 8)
+        || start < number(h, 40, 8)
+        || end > number(h, 48, 8)
         || end < start
         || end - start + 1 != (fat::SIZE as u64) / 512
     {
@@ -138,7 +141,7 @@ fn locate_gpt(file: &mut File, len: u64, backup_required: bool) -> Result<Partit
             continue;
         }
         let (a, b) = (number(other, 32, 8), number(other, 40, 8));
-        if a > b || a < number(&h, 40, 8) || b > number(&h, 48, 8) || a <= end && b >= start {
+        if a > b || a < number(h, 40, 8) || b > number(h, 48, 8) || a <= end && b >= start {
             return Err("GPT config partition overlaps another partition or invalid extent".into());
         }
     }
@@ -148,6 +151,65 @@ fn locate_gpt(file: &mut File, len: u64, backup_required: bool) -> Result<Partit
     };
     Ok(p)
 }
+/// Find old config extents before replacing a device image. A valid primary is
+/// authoritative. If it is lost, scan every sector-aligned header: an old ISO's
+/// backup can be anywhere before the physical end of a larger USB stick.
+/// Signatures are candidates only; header/table CRCs, reciprocal primary pointer,
+/// table placement, config type/size/bounds and partition overlaps must validate.
+/// # Errors
+/// Read errors or cancellation from the per-MiB progress callback abort before any
+/// write; malformed candidates never authorise erasure.
+pub fn previous_configs(
+    file: &mut File,
+    len: u64,
+    mut progress: impl FnMut(u64, u64) -> Result<(), String>,
+) -> Result<Vec<Partition>, String> {
+    if len < 4096 || !len.is_multiple_of(512) {
+        return Err("invalid device size".into());
+    }
+    if let Ok(p) = locate_for_scrub(file, len) {
+        return Ok(vec![p]);
+    }
+    progress(0, len)?;
+    let mut found = Vec::new();
+    let mut offset = 0;
+    while offset < len {
+        let n =
+            usize::try_from((len - offset).min(1024 * 1024)).map_err(|_| "device scan range")?;
+        let bytes = Zeroizing::new(read_at(file, offset, n)?);
+        for (i, sector) in bytes.as_chunks::<512>().0.iter().enumerate() {
+            if &sector[..8] != b"EFI PART" {
+                continue;
+            }
+            let lba = offset / 512 + i as u64;
+            if let Ok(p) = backup_config(file, lba, len / 512)
+                && !found.contains(&p)
+            {
+                found.push(p);
+            }
+        }
+        offset += n as u64;
+        progress(offset, len)?;
+    }
+    Ok(found)
+}
+fn backup_config(file: &mut File, lba: u64, sectors: u64) -> Result<Partition, String> {
+    let h = header(file, lba, sectors)?;
+    let table_start = number(&h, 72, 8);
+    let table_sectors = (number(&h, 80, 4) * number(&h, 84, 4)).div_ceil(512);
+    if lba <= 1
+        || number(&h, 32, 8) != 1
+        || number(&h, 40, 8) < 34
+        || number(&h, 48, 8) >= table_start
+        || table_start >= lba
+        || table_sectors > lba - table_start
+    {
+        return Err("invalid backup GPT placement".into());
+    }
+    let entries = table(file, &h, sectors)?;
+    config_extent(&h, &entries)
+}
+
 /// Read at most the fixed 16 MiB partition and 1 MiB config.
 /// # Errors
 /// Rejects invalid filesystems, unexpected entries and oversized files.
@@ -163,14 +225,51 @@ pub fn read_config(file: &mut File, p: &Partition) -> Result<Option<Zeroizing<St
 /// # Errors
 /// Any write, flush, cache eviction or read-back failure aborts.
 pub fn replace_verified(file: &mut File, p: &Partition, bytes: &[u8]) -> Result<(), String> {
-    use std::io::Write;
     if p.size != fat::SIZE as u64 || bytes.len() != fat::SIZE {
         return Err("invalid replacement extent".into());
     }
+    replace_range(file, p, bytes)
+}
+
+/// Zero and verify a sector-aligned extent, with bounded memory and progress.
+/// Callers must authorise the extent (validated config or confirmed whole device).
+/// # Errors
+/// Any write, sync or direct read-back failure aborts.
+pub fn zero_verified(
+    file: &mut File,
+    p: &Partition,
+    mut progress: impl FnMut(u64, u64),
+) -> Result<(), String> {
+    if !p.offset.is_multiple_of(512)
+        || !p.size.is_multiple_of(512)
+        || p.offset.checked_add(p.size).is_none()
+    {
+        return Err("invalid zero extent".into());
+    }
+    let zeros = vec![0; fat::SIZE];
+    let mut done = 0;
+    progress(0, p.size);
+    while done < p.size {
+        let n = (p.size - done).min(zeros.len() as u64);
+        replace_range(
+            file,
+            &Partition {
+                offset: p.offset + done,
+                size: n,
+            },
+            &zeros[..usize::try_from(n).map_err(|_| "zero range")?],
+        )?;
+        done += n;
+        progress(done, p.size);
+    }
+    Ok(())
+}
+fn replace_range(file: &mut File, p: &Partition, bytes: &[u8]) -> Result<(), String> {
+    use std::io::Write;
     file.seek(SeekFrom::Start(p.offset))
         .map_err(|_| "config replacement seek failed")?;
     if file.write(bytes).map_err(|_| "config replacement failed")? != bytes.len() {
-        return Err("short config replacement; abort and personalise again".into());
+        return Err("short media write; erasure or replacement is incomplete".into());
     }
     file.sync_all()
         .map_err(|_| "config replacement sync failed")?;
@@ -182,8 +281,19 @@ pub fn replace_verified(file: &mut File, p: &Partition, bytes: &[u8]) -> Result<
         .metadata()
         .map_err(|_| "config readback metadata")?
         .is_file();
+    direct_readback(file, p, bytes, regular, |file, flags| {
+        rustix::fs::fcntl_setfl(file, flags)
+    })
+}
+fn direct_readback(
+    file: &mut File,
+    p: &Partition,
+    bytes: &[u8],
+    regular: bool,
+    set_direct: impl FnOnce(&File, rustix::fs::OFlags) -> Result<(), rustix::io::Errno>,
+) -> Result<(), String> {
     let flags = rustix::fs::fcntl_getfl(&*file).map_err(|_| "config readback flags")?;
-    match rustix::fs::fcntl_setfl(&*file, flags | rustix::fs::OFlags::DIRECT) {
+    match set_direct(file, flags | rustix::fs::OFlags::DIRECT) {
         Ok(()) => {}
         Err(e)
             if regular && matches!(e, rustix::io::Errno::INVAL | rustix::io::Errno::OPNOTSUPP) =>
@@ -231,9 +341,42 @@ pub fn verify_replacement(
         })?;
         if read != expected {
             return Err(std::io::Error::other(
-                "config replacement verification failed; personalise again",
+                "media verification failed; erasure or replacement is incomplete",
             ));
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn direct_readback_is_uncached_restores_flags_and_fails_closed() {
+        // /tmp may be tmpfs, which accepts O_DIRECT without enforcing alignment.
+        let mut file = tempfile::tempfile_in(std::env::current_dir().unwrap()).unwrap();
+        file.write_all(&vec![0; 8192]).unwrap();
+        file.sync_all().unwrap();
+        let flags = rustix::fs::fcntl_getfl(&file).unwrap();
+        let p = Partition {
+            offset: 0,
+            size: 4096,
+        };
+        let direct = |file: &File, flags: rustix::fs::OFlags| {
+            assert!(flags.contains(rustix::fs::OFlags::DIRECT));
+            rustix::fs::fcntl_setfl(file, flags)
+        };
+        direct_readback(&mut file, &p, &[0; 4096], false, direct).unwrap();
+        assert_eq!(rustix::fs::fcntl_getfl(&file).unwrap(), flags);
+        let unsupported = |_: &File, _: rustix::fs::OFlags| Err(rustix::io::Errno::OPNOTSUPP);
+        assert_eq!(
+            direct_readback(&mut file, &p, &[0; 4096], false, unsupported).unwrap_err(),
+            "config direct readback unavailable"
+        );
+        direct_readback(&mut file, &p, &[0; 4096], true, unsupported).unwrap();
+        assert!(direct_readback(&mut file, &p, &[1; 4096], false, direct).is_err());
+        assert_eq!(rustix::fs::fcntl_getfl(&file).unwrap(), flags);
+    }
 }

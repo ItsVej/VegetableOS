@@ -1,0 +1,47 @@
+I can't sign off on all six. **#VOBP1T1–#VOBP1T5 are CLEAN REVIEW in their remediated state at `e73306d`.** **#VOBP1T7 is not clean in its remediated state at `646b138`:** one should-fix finding remains, and it's a one-line plan edit.
+
+I reviewed read-only on `db-xps-02` (this worktree). I applied the code-review and security-review criteria myself rather than spawning the skills' sub-agents, as the original reviewers did. I ran no builds, no mise tasks and nothing over the network. Beyond reading files, the only check I ran was a sha256 of the committed Cloudflare key, which matches `image/README.md` (`13cd7aec…6281`). My attempt to also check the key's fingerprint with `gpg --show-keys` was denied permission, so the fingerprint is unverified.
+
+## Findings
+
+### Should-fix
+
+**S1. The real control behind #VOBP1T7's H2 fix (publishing from any branch) is promised but not planned anywhere.**
+- `.github/workflows/image.yml:13-16` keeps the guard (`master` or `v*` refs only) and says outright that it is only defence in depth. It names "a tag ruleset restricting who can create v* tags (docs/runbooks/github-org.md, #VOBP7T3)" as the real control, and `reviews/p1/VOBP1T7.md:16` relies on that.
+- The plan's #VOBP7T3 entry (`plans/beta-phased-plan.md:1772-1775`; same text at `646b138`) lists only a `master` ruleset and "build and publish workflows on `master` and tags only". Its evidence has no tag-ruleset item, and nothing else in the repo outside `reviews/` mentions one.
+- **What could go wrong:** anyone or anything with push access pushes `v9` pointing at an unreviewed commit. That commit's own `image.yml` (with the guard edited out, if it likes) runs with `packages: write` and publishes `ghcr.io/itsvej/vegetableos:v9`. Re-pushing an existing tag overwrites a published image the same way.
+- This is the same "deferral recorded only at its source" pattern that #VOBP1T3's review raised for shadcn/ui (L1), and that was treated as needing a fix.
+- **Fix:** add "a `v*` tag ruleset that restricts tag creation and updates, with no Actions bypass" to #VOBP7T3's scope and evidence. Exposure today is low: the repo is private, only the owner can push, and no agent has `contents: write`.
+
+### Nits (non-blocking)
+
+- **N1. `AGENTS.md:64` (also `CLAUDE.md`) undersells the gate.** It says `mise run check` covers "(fmt, lint, typecheck, test, build)", but `mise.toml` `check` also runs `deny`, `licenses:js`, `links` and `test:scripts`. Line 66's "(CI runs `cargo-deny`)" dates from before CI ran it through `mise run check`. This is left over from #VOBP1T2's M3; the behaviour is right, only the wording is stale.
+- **N2. `reviews/p1/VOBP1T6.md:13` points at the wrong gate.** It says the deferred nits are "tracked for #VOBP1T16 gate awareness", but the gate is now #VOBP1T22 (`plans/beta-phased-plan.md:774`). #VOBP1T16 is the personalised-config task, so the five #VOBP1T6 nits could miss the gate.
+- **N3. The Cloudflare key stays trusted after the repo is removed.** `image/Containerfile:16` imports it into the image's RPM database, and it remains there after the repo file is deleted. The impact is negligible because nodes update by switching bootc images, not with dnf, but it could be noted next to the README's trust-on-first-use paragraph.
+- **Info, outside the task's scope:** published images carry no signature or provenance, and the plan has no task for one. Consider raising it at the gate, depending on whether nodes will always switch by an owner-approved digest.
+
+## Every recorded finding against its remediated state
+
+| Task | Findings recorded (raw Opus) | Closed by | Still open? |
+| --- | --- | --- | --- |
+| **T1** `e7f3fab` | M1: §8 decisions missing from AGENTS.md; M2: link check and evidence; L1 "tailnet"; L2 "8 rounds"; L3 Podman vs Docker; L4 licence now vs at exit; L5 Mermaid label `main`; L6 CI token wording; L7 process | T3 (M1, L1–L3, L5, L6, L4 README note, L7 Sol+Grok gates); T4–T6 (M2: `mise run links`, which checks against the git index) | **No.** Confirmed at `e73306d`: `AGENTS.md:24-40,12-14,18-19,68`, `research/README.md:5`, plan `:1254`. The author email was raised with the founder, and new commits now use a repo-local override; T1–T6 on `master` keep the old address. |
+| **T2** `d73aaee` | H1: wildcard path deps fail cargo-deny; M1: CI branch filter blocks the stacked gate; M2: no dispatch run or deny result; M3: deny not in the local gate; M4: shadcn/ui missing; L1: label events; L2: no JS licence check; L3: clippy and tests; L4: route code-splitting; 5 nits | T3, T4 | **No.** Checked at `e73306d`: `deny.toml:12` `allow-wildcard-paths`; `ci.yml` has no base filter and job-level concurrency; dispatch run 40496036712 is recorded; `check` includes `deny`; shadcn/ui is in #VOBP4T4's scope and evidence (plan `:812,815`); `scripts/lib/licenses.mjs` is a fail-closed SPDX parser; `clippy.toml` has the test allowances; `Home` lives in `components/`. The nits were "no action required"; `ubuntu-latest` is still unpinned. |
+| **T3** `a70dde4` | M1: an unrelated label cancels a real run; M2: resolution record, dead links, dispatch evidence; L1: shadcn deferral half-recorded; L2: SPDX precedence fails open; L3: allow-list wider than `deny.toml` | T4 (T5 for the dead link) | **No.** Concurrency is job-level (`ci.yml:29-33`); the parser handles AND before OR and parentheses, with tests; the allow-list is narrowed and each extra entry is justified (`licenses.mjs:2-7`). |
+| **T4** `cb7e615` | M1: link gate red at the tip; L1: licence CLI skips itself on paths with spaces or symlinks; L2: link forms; nits: LAN address, raw output untracked | T5, T6 | **No.** The CLI has no `import.meta.url` guard; the link forms are covered by `md-links.test.mjs`; the LAN scrub is in #VOBP10T3 (plan `:1581`); raw outputs are committed. |
+| **T5** `d9338e9` | L1: no parity with the committed tree; L2: indented fences, title forms, footnotes, no tests; nits: file count, empty licence report passes | T6 (Opus CLEAN REVIEW at `c3e69cc`) | **No.** Sources come from `git show :path` and targets are checked against the `ls-files --cached` set (`check-md-links.mjs:8-27`); the fence and code-span stripper is tested; the empty-report check fails closed (`check-js-licenses.mjs:23-26`). T6's own five nits are deferred and none hides a failure (see N2). |
+| **T7** `655e1ad` | H1: bootc auto-update timer enabled; H2: dispatch from any branch; M1: cloudflared repo trust fetched at build time; L1–L5 | T8 (Opus CLEAN REVIEW round 4 at `caa2f8e`) | **H2 partly open (S1).** H1: masked at `Containerfile:23`, asserted by `units.sh:9-13`, the full enabled set is diffed against the reviewed list, and the preset uses `disable incus*`. M1: committed repo file and key, `includepkgs=cloudflared`, `gpgcheck=1`, exact version, repo removed after install. L1: `.dockerignore`. L2: `workspace_root()`. L3: smokescreen pin documented as the upstream tip. L4: `/run` cleanup narrowed. L5: `parse_tag` tests. **H2's guard is present, but the control it defers to isn't in #VOBP7T3.** |
+
+**Other things I checked that hold up:**
+- **CI token scope:** `contents: read` at the top level, `packages: write` only on the image job, `persist-credentials: false`, and every action pinned by SHA.
+- **Workflow inputs:** no `pull_request_target`, and the image tag is checked against a regex before it reaches `GITHUB_ENV`.
+- **Image contents:** no credentials or users in the image, and the Go builder stays out of the final image.
+- **Gate scripts:** they call git and pnpm with argument arrays and fixed arguments, so there is no shell or injection surface.
+- **Licence gate:** it fails closed on `WITH`, unknown syntax and an empty report.
+- **Invariants:** none is touched by either diff.
+
+## Verdict
+
+- **#VOBP1T1, #VOBP1T2, #VOBP1T3, #VOBP1T4, #VOBP1T5: CLEAN REVIEW.** Every recorded finding is closed or explicitly deferred to a named task in the `e73306d` state, and there are no blocking or should-fix findings, only nits N1 and N2.
+- **#VOBP1T7: not clean.** S1 has to be fixed first: record the `v*` tag ruleset in #VOBP7T3's scope and evidence. Once that line is in, I'd consider #VOBP1T7 clean at `646b138` plus that edit; everything else recorded against it is closed.
+
+I didn't modify any files.

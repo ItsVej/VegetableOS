@@ -1,0 +1,31 @@
+**CLEAN REVIEW.** There are no blocking or should-fix findings. The verdict line naming round 5 is accurate.
+
+I read `git diff ec0ac25..HEAD`, `reviews/p1/VOBP1T21.md`, the round 4 output and the `respond` body around the change. I did not run any builds or mise tasks.
+
+## Round 4's should-fix is resolved
+- **What changed after `ec0ac25`:** the "Final evidence" section now lists all five things that changed, which matches the diff stat:
+  - one docs sentence (`docs/personalised-install.md`, the uplink-selection wording);
+  - the plan's Changed list (it adds `crates/veg-cli/src/cloudflare/tests.rs`);
+  - the record itself;
+  - the raw outputs for rounds 3 and 4;
+  - `cloudflare/tests.rs`, correctly called test code only.
+
+  The claim that none of these is in the OS image holds, so the bench evidence at `ec0ac25` still covers the image and QEMU paths.
+- **What evidence covers the change:** the record says the final-tree evidence comes from `lk-db-xps-02` at the final commit: `check`, `deny`, 12 isolated runs and 4 full `veg-cli` runs. Naming the host also resolves round 4's nit 1.
+- **Rounds table and verdict line:** the round 4 row ("NOT CLEAN (record only)") matches the round 4 output. The verdict line splits the credit correctly: round 3 cleared the remediation at `ec0ac25`, and round 5 covers the final tree.
+
+## The new body-loop assertion is correct
+The new assertion is `crates/veg-cli/src/cloudflare/tests.rs:256`.
+- It runs only after the request has passed the prefix check. So it fires only for the client under test that closes before sending its full `Content-Length` body, never for a foreign probe. For that client, failing loudly is better than returning quietly. It is stricter than round 4's suggested early return, and the record describes it accurately ("now an assertion").
+- It checks `n > 0` before `extend_from_slice`, so the loop can no longer spin.
+- It fires before `state.lock()`, so the mutex is not poisoned. The panic ends the server thread, and `Drop`'s `join().unwrap()` turns it into a test failure.
+- A read error still fails through `.unwrap()` under the 5 s read timeout, as before.
+- No test closes mid-body on purpose: `redirect_disconnects` drops the connection on the server side, after the body has been read. So the assertion cannot fail a passing test.
+
+## Nits (optional)
+1. **Wrong direction in "Final evidence":** it calls the test change "the mock fix below", but the flaky-mock section comes *before* that section. Change it to "above", or name the section.
+2. **No round 5 row yet:** the verdict line cites round 5, but the Rounds table stops at round 4. Add a row for this round, pointing at its raw output, when you record it.
+3. **Timing of the rerun evidence:** the assertion was added after round 4. If the 12 isolated and 4 full `veg-cli` runs on `lk-db-xps-02` were made before it went in, "at the final commit" overstates them slightly. The risk is very low because the change only affects a path that should never run. If the runs predate the assertion, rerun once, or say which commit they ran at. I can't check this from the repository.
+4. **Round 4 nit 2 is still open:** a client-under-test request whose head is slow or not valid UTF-8 is still dropped silently. It was optional and the exact trace checks reduce the risk, so it's fine to leave.
+
+**Summary:** 0 blocking, 0 should-fix, 4 nits.

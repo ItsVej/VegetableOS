@@ -381,3 +381,30 @@ fn machine_identity_retry_and_tampered_handoff_fail_closed() {
     node.config.cloudflare = c.hub.clone();
     assert!(Handoff::parse(&serde_json::to_string(&node).unwrap()).is_err());
 }
+
+#[test]
+fn interrupted_fleet_handoff_removes_every_staging_destination_without_reapply() {
+    for relative in [
+        crate::fleet::STATE,
+        crate::fleet::PRIVATE_KEY,
+        crate::fleet::PUBLIC_KEY,
+        crate::fleet::DISCOVERY,
+    ] {
+        let dir = prepare(CONFIG);
+        private_write(&dir.path().join(RESULT), "failed:interrupted\n").unwrap();
+        let dest = dir.path().join(relative);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(&dest, "FAKE-published").unwrap();
+        let temp = dest.with_extension("pending");
+        fs::write(&temp, "FAKE-private-staging").unwrap();
+        for _ in 0..2 {
+            assert_eq!(
+                consume(dir.path(), |_, _| panic!("must not reapply")),
+                Err("interrupted")
+            );
+            assert!(!temp.exists(), "{relative}");
+            assert!(!dir.path().join(PENDING).exists());
+            assert_eq!(fs::read_to_string(&dest).unwrap(), "FAKE-published");
+        }
+    }
+}

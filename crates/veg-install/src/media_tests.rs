@@ -132,8 +132,14 @@ fn mock_readback_mismatch_fails_verification() {
     let mut bytes = vec![0; 512 + 64 * 1024];
     bytes[512 + 123] = 7;
     assert_eq!(
-        verify_zero(&mut std::io::Cursor::new(bytes), &p).unwrap_err(),
-        "config wipe verification failed"
+        media::verify_replacement(
+            &mut std::io::Cursor::new(bytes),
+            &p,
+            &vec![0; usize::try_from(p.size).unwrap()]
+        )
+        .unwrap_err()
+        .to_string(),
+        "media verification failed; erasure or replacement is incomplete"
     );
 }
 #[test]

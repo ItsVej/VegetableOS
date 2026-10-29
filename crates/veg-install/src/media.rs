@@ -1,7 +1,6 @@
 //! Live-only transport. Filesystem contents are never mounted or logged.
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Seek, SeekFrom, Write},
     os::unix::fs::{FileTypeExt, MetadataExt},
     path::Path,
     process::Command,
@@ -184,33 +183,10 @@ fn wipe_partition(file: &mut File, size: u64, expected: &Partition) -> Result<()
     zero(file, expected)
 }
 fn zero(file: &mut File, partition: &Partition) -> Result<(), String> {
-    file.seek(SeekFrom::Start(partition.offset))
-        .map_err(|_| "config wipe seek failed")?;
-    let buffer = vec![0u8; 64 * 1024];
-    for _ in 0..partition.size / buffer.len() as u64 {
-        file.write_all(&buffer).map_err(|_| "config wipe failed")?;
-    }
-    file.sync_all().map_err(|_| "config wipe sync failed")?;
-    // Evict clean cached pages only after fsync: the subsequent read must
-    // observe the medium, not our just-written page cache. GPT extents are
-    // sector-aligned; advise the whole device to cover partial boundary pages.
-    rustix::fs::fadvise(&*file, 0, None, rustix::fs::Advice::DontNeed)
-        .map_err(|_| "config wipe cache eviction failed")?;
-    verify_zero(file, partition)
+    media::replace_verified(file, partition, &vec![0; media::fat::SIZE])
 }
-fn verify_zero(file: &mut (impl Read + Seek), partition: &Partition) -> Result<(), String> {
-    file.seek(SeekFrom::Start(partition.offset))
-        .map_err(|_| "config verify seek failed")?;
-    let mut read = Zeroizing::new(vec![0; 64 * 1024]);
-    for _ in 0..partition.size / read.len() as u64 {
-        file.read_exact(&mut read)
-            .map_err(|_| "config wipe readback failed")?;
-        if read.iter().any(|b| *b != 0) {
-            return Err("config wipe verification failed".into());
-        }
-    }
-    Ok(())
-}
+#[cfg(test)]
+use std::io::{Read, Seek, SeekFrom, Write};
 #[cfg(test)]
 #[path = "media_tests.rs"]
 mod tests;

@@ -22,8 +22,8 @@ before writing. The selected disk and reason appear on the screen and serial con
 For version 1, after bootc finishes, the installer writes the config mode 0600 into the new
 system's mutable `/var/lib/vegetableos/firstboot.toml`, labelled `var_lib_t`.
 It is never part of the image, kernel command line or logs. It then zeroes the
-entire 16 MiB VEGCONFIG partition, drops the kernel's cached copy and reads it
-back. A counterfeit stick that fakes writes from its own cache can still pass, so
+entire 16 MiB VEGCONFIG partition, flushes it and verifies it with `O_DIRECT`
+read-back (or aborts if direct block-device I/O is unavailable). A counterfeit stick that fakes writes from its own cache can still pass, so
 scrub or destroy a stick you do not trust. **Read-only optical
 media still hold secrets:** the console warns you to secure or destroy them.
 An erase error aborts visibly; do not assume the stick is clean after an abort.
@@ -183,11 +183,13 @@ capabilities and systemd sandboxing. It reads only root-owned 0644
 `/etc/vegetableos/fleet-public.json` (fleet ID and public key), published readable
 only after firstboot succeeds; private verifier/owner state remains root-only.
 Both announcement and tunnel preflight restrict mDNS to the default-route LAN
-uplink, never guest bridges. Missing or ambiguous IPv4 default routes or a bridge
-uplink fail closed; IPv6-only routing is not yet supported. A VPN default route
+uplink, never guest bridges. When the IPv4 default route is missing or ambiguous,
+discovery polls once a second without advertising until a single uplink is
+available. Tunnel preflight instead fails closed immediately. A selected bridge
+or loopback uplink immediately fails both paths; IPv6-only routing is not yet supported. A VPN default route
 (such as `wg0`) can select a link without multicast: preflight may see no hub
-and pass. The uplink is chosen at process start; restart discovery after an
-uplink change. A bridge LAN uplink refuses the tunnel rather than choosing a
+and pass. The uplink is chosen once, when a single default route first appears;
+restart discovery after an uplink change. A bridge LAN uplink refuses the tunnel rather than choosing a
 bridge member. These limits need revisiting before Phase 2 networking.
 Each tunnel start checks for another hub answering for the same fleet and
 refuses even if it has the same public key. The existing Access
@@ -463,3 +465,28 @@ is generated from the shared v2 fixture and checked by Rust tests. #VOBP4T8 must
 reproduce these bytes and validation, preserve supplied config bytes and render
 all sensitive values hidden. Claiming/scrubbing runs on the local installer or
 owner CLI, never on a hosted service.
+
+### Reusing installer media
+
+`veg iso personalize --device` validates the previous config extent before
+replacing the GPT. It zeroes and verifies every validated previous config extent
+with `O_DIRECT` before writing any of the new image, even when the extent lies
+inside the new image’s range. The scan reports progress and can be cancelled
+with Ctrl-C before anything is written. A damaged primary GPT
+falls back to validated, sector-aligned backup GPT headers, including an old
+image's backup before the physical end of the stick. No unvalidated extent is
+erased. Both single-machine and fleet device writes use this path.
+Only the immediately preceding image’s config is searched for when its primary
+GPT is valid; older history requires `--full`.
+
+A stick written by another tool, or of unknown history, **must** be scrubbed
+with `veg iso scrub --full /dev/sdX` before reuse. This command requires the
+same `ERASE` confirmation as normal device scrub, reports progress, and zeroes
+and verifies every logical sector with uncached read-back. It destroys the
+installer too; write a generic installer afterwards. Normal `veg iso scrub`
+clears only the current validated config partition. Neither operation promises
+to erase inaccessible flash cells hidden by a device's wear levelling.
+
+The single-machine installer wipe and fleet claim both require `O_DIRECT`
+read-back on block devices and abort if unavailable. Regular ISO files may use
+the buffered fallback on filesystems that do not support direct I/O.

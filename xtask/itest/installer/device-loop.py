@@ -20,6 +20,33 @@ with tempfile.TemporaryDirectory(dir='/work', prefix='device-loop-') as director
         file.truncate(size + 16 * 1024 * 1024)
     loop = subprocess.check_output(['losetup', '--find', '--show', str(image)], text=True).strip()
     try:
+        # Interrupt the read-only fallback scan after its first visible chunk
+        # update. The device has no GPT, so scanning must precede every write.
+        stat = Path('/sys/class/block') / Path(loop).name / 'stat'
+        baseline = int(stat.read_text().split()[6])
+        scanner = subprocess.Popen([binary, 'iso', 'personalize', '--iso', generic,
+                                    '--config', config, '--device', loop, '--erase', 'ERASE'],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        output = bytearray()
+        try:
+            deadline = time.monotonic() + 120
+            while b'Scanning for previous config: 268435456/' not in output:
+                assert scanner.poll() is None, 'scan finished before interruption'
+                assert time.monotonic() < deadline, 'scan progress never appeared'
+                if select.select([scanner.stderr], [], [], .01)[0]:
+                    output.extend(os.read(scanner.stderr.fileno(), 65536))
+            scanner.send_signal(signal.SIGINT)
+            _, error = scanner.communicate(timeout=30)
+            output.extend(error)
+            assert scanner.returncode != 0 and b'cancelled' in output, output
+            assert b'Writing and verifying:' not in output, output
+            assert int(stat.read_text().split()[6]) == baseline
+            print('T21-SCAN-INTERRUPT-PASS: visible scan progress; actual SIGINT during scan; '
+                  'no image phase and zero device writes; all original bytes untouched')
+        finally:
+            if scanner.poll() is None:
+                scanner.kill()
+                scanner.wait()
         subprocess.run([binary, 'iso', 'personalize', '--iso', generic, '--config', config,
                         '--device', loop, '--erase', 'ERASE'], check=True)
         with image.open('r+b') as file:
@@ -34,17 +61,18 @@ with tempfile.TemporaryDirectory(dir='/work', prefix='device-loop-') as director
             original = file.read((end - start + 1) * 512)
         # Interrupt a real write, including an already-sensitive config extent.
         stat = Path('/sys/class/block') / Path(loop).name / 'stat'
-        before = int(stat.read_text().split()[6])
         writer = subprocess.Popen([binary, 'iso', 'personalize', '--iso', generic,
                                    '--config', config, '--device', loop, '--erase', 'ERASE'],
                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # Pre-erasure writes are now deliberately before the image copy. Wait
+        # for the image-writing phase so SIGINT tests the started-write cleanup.
+        output = bytearray()
         deadline = time.monotonic() + 90
-        while int(stat.read_text().split()[6]) == before:
-            assert writer.poll() is None, 'writer finished before interrupt'
-            if time.monotonic() > deadline:
-                writer.terminate()
-                raise RuntimeError('write never started')
-            time.sleep(.001)
+        while b'Writing and verifying: 16777216/' not in output:
+            assert writer.poll() is None, 'writer finished before copy phase'
+            assert time.monotonic() < deadline, 'copy phase never started'
+            if select.select([writer.stderr], [], [], .01)[0]:
+                output.extend(os.read(writer.stderr.fileno(), 65536))
         writer.send_signal(signal.SIGINT)
         _, error = writer.communicate(timeout=30)
         assert writer.returncode != 0 and b'VEGCONFIG was zeroed and verified' in error

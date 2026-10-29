@@ -33,11 +33,13 @@ fn fixture(path: &Path) -> Partition {
     fixture_text(path, CONFIG)
 }
 fn fixture_text(path: &Path, text: &str) -> Partition {
-    let sectors = 40000;
+    fixture_geometry(path, text, 40000, 2048)
+}
+fn fixture_geometry(path: &Path, text: &str, sectors: u64, start: u64) -> Partition {
     let mut f = File::create(path).unwrap();
     f.set_len(sectors * 512).unwrap();
     let mut table = vec![0; 128 * 128];
-    let start = 2048;
+
     table[256..272].copy_from_slice(&BASIC_DATA);
     put(&mut table, 256 + 32, start, 8);
     put(&mut table, 256 + 40, start + fat::SIZE as u64 / 512 - 1, 8);
@@ -261,7 +263,7 @@ fn v2_personalisation_scrub_and_corrupt_fat_contract() {
         bytes[offset.parse::<usize>().unwrap()] = value.parse().unwrap();
         assert_eq!(fat::config(&bytes).unwrap_err(), *expected, "{name}");
     }
-    device::scrub(&out).unwrap();
+    device::scrub(&out, false).unwrap();
     let mut scrubbed = File::open(&out).unwrap();
     assert!(read_config(&mut scrubbed, &p).unwrap().is_none());
     assert!(
@@ -378,4 +380,303 @@ fn setup_hub_block_import_round_trips_into_fleet_media() {
     fs::write(&block, "credentials_json = 'FAKE-DO-NOT-ECHO'").unwrap();
     let error = load_config(&config, Some(&block)).unwrap_err();
     assert!(!error.contains("FAKE-DO-NOT-ECHO"));
+}
+
+#[test]
+fn reused_larger_media_erases_only_validated_old_config_before_smaller_rewrite() {
+    use veg_common::media;
+    for primary in ["intact", "bad-checksum", "missing", "bad-pointer"] {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join("old.iso");
+        let text = include_str!("../../../veg-common/tests/fixtures/fleet-v2.toml");
+        let old_p = fixture_geometry(&old, text, 100_000, 60000);
+        let mut file = File::options().read(true).write(true).open(&old).unwrap();
+        file.set_len(120_000 * 512).unwrap(); // backup is not at device EOF
+        if primary == "bad-pointer" {
+            // Valid CRC, but alternate points at an unrelated sector. The
+            // primary's own validated entries remain authoritative for erasure.
+            let mut h = media::read_at(&mut file, 512, 512).unwrap();
+            put(&mut h, 32, 42, 8);
+            h[16..20].fill(0);
+            let crc = crc32fast::hash(&h[..92]);
+            put(&mut h, 16, u64::from(crc), 4);
+            file.seek(SeekFrom::Start(512)).unwrap();
+            file.write_all(&h).unwrap();
+        } else if primary != "intact" {
+            let at = match primary {
+                "missing" => 512,
+                _ => 512 + 16,
+            };
+            file.seek(SeekFrom::Start(at)).unwrap();
+            file.write_all(&[0xff]).unwrap();
+        }
+        let before = fs::read(&old).unwrap();
+        assert_eq!(
+            media::previous_configs(&mut file, 120_000 * 512, |_, _| Ok(())).unwrap(),
+            vec![Partition {
+                offset: old_p.offset,
+                size: old_p.size
+            }]
+        );
+        device::erase_previous(&mut file, 120_000 * 512, |_, _| Ok(())).unwrap();
+        let after = fs::read(&old).unwrap();
+        let a = usize::try_from(old_p.offset).unwrap();
+        let b = a + usize::try_from(old_p.size).unwrap();
+        assert!(after[a..b].iter().all(|v| *v == 0));
+        assert_eq!(&before[..a], &after[..a]);
+        assert_eq!(&before[b..], &after[b..]);
+        let small = dir.path().join("small.iso");
+        let p = fixture_text(&small, text);
+        file.rewind().unwrap();
+        std::io::copy(&mut File::open(&small).unwrap(), &mut file).unwrap();
+        // Same claimed bytes as the installer, followed by normal scrub.
+        let fleet = veg_common::install_config::fleet::FleetConfig::parse(text).unwrap();
+        let claimed = fleet
+            .claimed_text(veg_common::install_config::fleet::Claim {
+                dmi_uuid: None,
+                serial: "FAKE-HUB".into(),
+                claimed_at: 1,
+                hub_public_key: "ab".repeat(32),
+            })
+            .unwrap();
+        media::replace_verified(&mut file, &p, &fat::image(&claimed).unwrap()).unwrap();
+        let scrub = media::locate_for_scrub(&mut file, 120_000 * 512).unwrap();
+        media::replace_verified(&mut file, &scrub, &vec![0; fat::SIZE]).unwrap();
+        let final_bytes = fs::read(&old).unwrap();
+        assert!(final_bytes[a..b].iter().all(|v| *v == 0));
+        assert_eq!(&before[40000 * 512..a], &final_bytes[40000 * 512..a]);
+        assert_eq!(&before[b..], &final_bytes[b..]);
+    }
+}
+
+#[test]
+fn invalid_backup_never_authorises_old_extent_erasure() {
+    use veg_common::media;
+    for damage in [
+        "header-crc",
+        "table-crc",
+        "type",
+        "size",
+        "bounds",
+        "overlap",
+        "alternate",
+        "my-lba",
+        "table-at-header",
+        "table-after-header",
+        "first-usable",
+        "last-usable",
+        "table-overruns-header",
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("old.iso");
+        fixture_geometry(&path, CONFIG, 100_000, 60000);
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.resize(120_000 * 512, 0); // candidate before physical EOF
+        bytes[512..1024].fill(0);
+        let h = 99_999 * 512;
+        let t = 99_967 * 512;
+        match damage {
+            "header-crc" => bytes[h + 16] ^= 1,
+            "table-crc" => bytes[t] ^= 1,
+            "alternate"
+            | "my-lba"
+            | "table-at-header"
+            | "table-after-header"
+            | "first-usable"
+            | "last-usable"
+            | "table-overruns-header" => {
+                let (at, value) = match damage {
+                    "alternate" => (32, 2),
+                    "my-lba" => (24, 99_998),
+                    "table-at-header" => (72, 99_999),
+                    "table-after-header" => (72, 100_000),
+                    "first-usable" => (40, 33),
+                    "last-usable" => (48, 99_967),
+                    _ => (72, 99_998),
+                };
+                put(&mut bytes, h + at, value, 8);
+                bytes[h + 16..h + 20].fill(0);
+                let crc = crc32fast::hash(&bytes[h..h + 92]);
+                put(&mut bytes, h + 16, u64::from(crc), 4);
+            }
+            _ => {
+                match damage {
+                    "type" => bytes[t + 256] ^= 1,
+                    "size" => put(&mut bytes, t + 256 + 40, 90000, 8),
+                    "bounds" => put(&mut bytes, t + 256 + 40, 100_001, 8),
+                    _ => {
+                        bytes[t..t + 16].copy_from_slice(&BASIC_DATA);
+                        put(&mut bytes, t + 32, 60000, 8);
+                        put(&mut bytes, t + 40, 60001, 8);
+                    }
+                }
+                let crc = crc32fast::hash(&bytes[t..t + 16_384]);
+                put(&mut bytes, h + 88, u64::from(crc), 4);
+                bytes[h + 16..h + 20].fill(0);
+                let crc = crc32fast::hash(&bytes[h..h + 92]);
+                put(&mut bytes, h + 16, u64::from(crc), 4);
+            }
+        }
+        fs::write(&path, &bytes).unwrap();
+        let mut file = File::options().read(true).write(true).open(&path).unwrap();
+        assert!(
+            media::previous_configs(&mut file, bytes.len() as u64, |_, _| Ok(()))
+                .unwrap()
+                .is_empty(),
+            "{damage}"
+        );
+        device::erase_previous(&mut file, bytes.len() as u64, |_, _| Ok(())).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), bytes, "{damage}");
+    }
+}
+
+#[test]
+fn full_zero_covers_last_partial_chunk_and_reports_verified_progress() {
+    use veg_common::media;
+    let mut file = tempfile::tempfile().unwrap();
+    let len = fat::SIZE + 512;
+    file.write_all(&vec![7; len]).unwrap();
+    let mut progress = Vec::new();
+    media::zero_verified(
+        &mut file,
+        &Partition {
+            offset: 0,
+            size: len as u64,
+        },
+        |done, total| progress.push((done, total)),
+    )
+    .unwrap();
+    assert_eq!(
+        progress,
+        vec![
+            (0, len as u64),
+            (fat::SIZE as u64, len as u64),
+            (len as u64, len as u64)
+        ]
+    );
+    assert!(
+        media::read_at(&mut file, 0, fat::SIZE)
+            .unwrap()
+            .iter()
+            .all(|v| *v == 0)
+    );
+    assert_eq!(
+        media::read_at(&mut file, fat::SIZE as u64, 512).unwrap(),
+        vec![0; 512]
+    );
+}
+
+#[test]
+fn smaller_to_larger_pre_erasure_preserves_all_unrelated_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old.iso");
+    let p = fixture(&old);
+    let mut file = File::options().read(true).write(true).open(&old).unwrap();
+    let size = 160_000 * 512;
+    file.set_len(size).unwrap();
+    let before = fs::read(&old).unwrap();
+    device::erase_previous(&mut file, size, |_, _| Ok(())).unwrap();
+    let after = fs::read(&old).unwrap();
+    let a = usize::try_from(p.offset).unwrap();
+    let b = a + fat::SIZE;
+    assert!(after[a..b].iter().all(|v| *v == 0));
+    assert_eq!(&before[..a], &after[..a]);
+    assert_eq!(&before[b..], &after[b..]);
+}
+
+#[test]
+fn failed_started_larger_write_leaves_old_config_zero_and_unrelated_bytes_untouched() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old.iso");
+    let old_p = fixture(&old);
+    let new = dir.path().join("new.iso");
+    let new_p = fixture_geometry(&new, CONFIG, 160_000, 100_000);
+    let size = 180_000 * 512;
+    let mut dest = File::options().read(true).write(true).open(&old).unwrap();
+    dest.set_len(size).unwrap();
+    // Nonzero unrelated bytes also test the tail beyond both images.
+    dest.seek(SeekFrom::Start(size - 512)).unwrap();
+    dest.write_all(&[7; 512]).unwrap();
+    let before = fs::read(&old).unwrap();
+    let mut source = File::open(&new).unwrap();
+    let truncate = File::options().write(true).open(&new).unwrap();
+    let mut failed = false;
+    let error = device::write_prepared(
+        &mut source,
+        &mut dest,
+        size,
+        &old,
+        &new_p,
+        |phase, done, _| {
+            if phase == "Writing and verifying" && done == 1024 * 1024 && !failed {
+                // The next source read fails verification after the write started.
+                truncate.set_len(done).unwrap();
+                failed = true;
+            }
+        },
+    )
+    .unwrap_err();
+    assert!(
+        failed && error.contains("ISO verification read failed"),
+        "{error}"
+    );
+    assert!(error.contains("VEGCONFIG was zeroed and verified"));
+    let after = fs::read(&old).unwrap();
+    let old_range = old_p.offset..old_p.offset + old_p.size;
+    let cleanup = new_p.offset..new_p.offset + new_p.size;
+    for (i, (&a, &b)) in before.iter().zip(&after).enumerate() {
+        let at = i as u64;
+        if old_range.contains(&at) || cleanup.contains(&at) {
+            assert_eq!(b, 0);
+        } else if at >= 1024 * 1024 {
+            assert_eq!(a, b, "unrelated byte at {at}");
+        }
+    }
+}
+
+#[test]
+fn valid_primary_skips_scan_progress() {
+    use veg_common::media;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("primary.iso");
+    fixture_text(&path, CONFIG);
+    let mut file = File::open(&path).unwrap();
+    let len = file.metadata().unwrap().len();
+    let expected = media::locate_for_scrub(&mut file, len).unwrap();
+    assert_eq!(
+        media::previous_configs(&mut file, len, |_, _| {
+            panic!("valid primary must not display a scan bar")
+        })
+        .unwrap(),
+        vec![expected]
+    );
+}
+
+#[test]
+fn interrupted_scan_reports_each_mib_and_writes_nothing_even_after_finding_an_extent() {
+    let dir = tempfile::tempdir().unwrap();
+    let old = dir.path().join("old.iso");
+    fixture(&old);
+    let mut file = File::options().read(true).write(true).open(&old).unwrap();
+    file.set_len(60 * 1024 * 1024).unwrap();
+    file.seek(SeekFrom::Start(512)).unwrap();
+    file.write_all(&[0; 512]).unwrap(); // scan past the valid backup at ~20 MiB
+    let before = fs::read(&old).unwrap();
+    let mut progress = Vec::new();
+    let error = device::erase_previous(&mut file, before.len() as u64, |done, total| {
+        progress.push((done, total));
+        if done == 21 * 1024 * 1024 {
+            Err("test interrupt".into())
+        } else {
+            Ok(())
+        }
+    })
+    .unwrap_err();
+    assert_eq!(error, "test interrupt");
+    assert_eq!(progress.len(), 22);
+    for (i, &(done, total)) in progress.iter().enumerate() {
+        assert_eq!(done, i as u64 * 1024 * 1024);
+        assert_eq!(total, before.len() as u64);
+    }
+    assert_eq!(fs::read(&old).unwrap(), before);
 }
