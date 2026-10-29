@@ -108,9 +108,15 @@ diagnose disabled nesting. No AMD module setting is changed.
 
 - Image/ISO archives: `target/iso/`.
 - Installer logs, `results.txt`, and S3 VGA screenshot: `target/itest/installer/`.
-  S1–S7 run sequentially, with 6 GiB/four vCPUs and no NIC; exactly seven PASS
-  lines are required. Setup errors or a failed scenario cause nonzero exit.
-  S8 SSH overview captures remain T13 evidence; smoke checks real dev VM SSH.
+  S1–S8 run sequentially, with 6 GiB/four vCPUs; exactly eight PASS lines are
+  required. S1–S7 have no NIC. S8 uses restricted QEMU user networking with SSH
+  forwarded only to the container's loopback, no published Docker port, and no
+  guest outbound access. Its test-only private keys are generated under the
+  container's `/run` and removed on exit; only the public owner key enters the
+  VM through a credential. S8 tests hub bootstrap, SSH, tunnel gating, idempotency
+  and editor persistence through switch/rollback. Setup errors or a failed
+  scenario cause nonzero exit. Earlier T13 SSH overview captures remain separate
+  evidence; smoke checks real dev VM SSH.
 - Persistent dev VM: `~/Projects/_agent-work/vegetableos/devvm/`: `base.qcow2`,
   `firmware.vars`, `installed`, `id_ed25519{,.pub}`, `known_hosts`,
   `install.serial.log`, and `boot.serial.log` (replaced each boot).

@@ -1,0 +1,293 @@
+use super::*;
+const AUD: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn args(values: &[&str]) -> Vec<String> {
+    values.iter().map(|s| (*s).into()).collect()
+}
+
+#[test]
+fn arguments_and_defaults() {
+    let options = parse(&args(&[
+        "init",
+        "--hub",
+        "--owner-ssh-key",
+        "/public/key",
+        "--dry-run",
+    ]))
+    .unwrap();
+    assert_eq!(options.hostname, "veg-xps-01");
+    assert_eq!(options.key, PathBuf::from("/public/key"));
+    assert!(options.tunnel.is_none());
+    assert!(options.dry);
+    assert!(
+        parse(&args(&[
+            "init",
+            "--hub",
+            "--owner-ssh-key",
+            "key",
+            "--tunnel-id",
+            "11111111-1111-4111-8111-111111111111",
+            "--ssh-hostname",
+            "ssh.example.invalid",
+            "--access-team",
+            "veg-test",
+            "--access-aud",
+            AUD
+        ]))
+        .is_ok()
+    );
+}
+
+#[test]
+fn refuses_missing_duplicate_and_unpaired_arguments() {
+    for tail in [
+        vec![],
+        vec!["--hub"],
+        vec!["--owner-ssh-key", "key"],
+        vec!["--hub", "--hub", "--owner-ssh-key", "key"],
+        vec!["--hub", "--owner-ssh-key", "key", "--hostname"],
+        vec!["--hub", "--owner-ssh-key", "key", "--dry-run", "--dry-run"],
+        vec![
+            "--hub",
+            "--owner-ssh-key",
+            "key",
+            "--owner-ssh-key",
+            "other",
+        ],
+        vec![
+            "--hub",
+            "--owner-ssh-key",
+            "key",
+            "--tunnel-id",
+            "11111111-1111-4111-8111-111111111111",
+        ],
+        vec![
+            "--hub",
+            "--owner-ssh-key",
+            "key",
+            "--ssh-hostname",
+            "ssh.example.invalid",
+        ],
+        vec!["--hub", "--owner-ssh-key", "key", "--unknown"],
+    ] {
+        let mut values = vec!["init"];
+        values.extend(tail);
+        assert!(parse(&args(&values)).is_err(), "{values:?}");
+    }
+}
+
+#[test]
+fn validates_names_and_uuid_without_yaml_injection() {
+    for value in [
+        "",
+        "-host",
+        "host-",
+        "A",
+        "host\nroot",
+        "host_name",
+        "x..y",
+        "127.0.0.1",
+        "x/y",
+        "x: y",
+        "a.",
+    ] {
+        assert!(!valid_dns(value, false), "{value}");
+    }
+    assert!(valid_dns("veg-xps-01", false));
+    assert!(!valid_dns("localhost", true));
+    assert!(valid_dns("ssh.example.invalid", true));
+    assert!(!valid_uuid("11111111-1111-4111-8111-111111111111\n"));
+    assert!(!valid_uuid("../credentials"));
+    assert!(!valid_uuid("AAAAAAAA-1111-4111-8111-111111111111"));
+    assert!(valid_uuid("11111111-1111-4111-8111-111111111111"));
+}
+
+#[test]
+fn key_parser_checks_type_wire_body_and_single_line() {
+    // Synthetic public bytes, never an owner/test-run credential or private key.
+    let key = format!("ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI{}A", "A".repeat(42));
+    let canonical = public_key(&key).unwrap();
+    assert_eq!(canonical, format!("{key}\n"));
+    assert_eq!(
+        public_key(&format!("{key} comment\r\n")).unwrap(),
+        canonical
+    );
+    for bad in [
+        String::new(),
+        "-----BEGIN OPENSSH PRIVATE KEY-----".into(),
+        format!("command=foo {key}"),
+        format!("{key}\n{key}"),
+        format!("{key}\n\n"),
+        "ssh-dss AAAA".into(),
+        key.replacen("ssh-ed25519", "ssh-rsa", 1),
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5".into(),
+        "ssh-ed25519 invalid%%%".into(),
+        format!("{key}\0"),
+    ] {
+        assert!(public_key(&bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn base64_rejects_truncated_padding_and_trailing_bits() {
+    assert_eq!(decode64("YQ==").unwrap(), b"a");
+    for bad in ["Y", "YQ=", "YQ===", "YR==", "YQ==x", "Y Q=="] {
+        assert!(decode64(bad).is_err());
+    }
+}
+
+#[test]
+fn render_is_byte_identical_and_uses_committed_template() {
+    let id = "11111111-1111-4111-8111-111111111111";
+    let config = render_tunnel(id, "ssh.example.invalid", "veg-test", AUD);
+    assert_eq!(
+        config,
+        render_tunnel(id, "ssh.example.invalid", "veg-test", AUD)
+    );
+    assert!(!config.contains("{{"));
+    assert!(config.contains(
+        "credentials-file: /etc/cloudflared/11111111-1111-4111-8111-111111111111.json\n"
+    ));
+    assert!(config.contains("    service: ssh://localhost:22\n    originRequest:\n      access:\n        required: true\n        teamName: \"veg-test\"\n        audTag:\n          - \""));
+    assert!(config.contains(&format!(
+        "          - \"{AUD}\"\n  - service: http_status:404\n"
+    )));
+    assert!(
+        SERVICE
+            .replace("{{TUNNEL_ID}}", id)
+            .contains(&format!("ConditionPathExists=/etc/cloudflared/{id}.json\n"))
+    );
+}
+
+#[test]
+fn editor_preserves_bootc_default_and_is_idempotent() {
+    let config = editor_config("# comment\ndefault bootc-*\ntimeout 5\neditor yes\nEDITOR true\n");
+    assert_eq!(config, "# comment\ndefault bootc-*\ntimeout 5\neditor no\n");
+    assert_eq!(editor_config(&config), config);
+    assert_eq!(editor_config(""), "editor no\n");
+}
+
+#[test]
+fn refuses_nonroot_conditional_or_overridden_ssh_policy() {
+    assert!(require_root("1000\n").is_err());
+    assert!(require_root("0\n").is_ok());
+    assert!(check_ssh_text("Match Address 1.2.3.4\nPasswordAuthentication yes\n").is_err());
+    assert!(check_ssh_text("Include /unreviewed/*.conf\n").is_err());
+    assert!(check_ssh_text("Match=Address 1.2.3.4\n").is_err());
+    assert!(check_ssh_text("# Match User foo\nInclude /etc/ssh/sshd_config.d/*.conf\n").is_ok());
+    let effective = SSH
+        .lines()
+        .filter(|l| !l.starts_with('#'))
+        .map(|l| {
+            let (k, v) = l.split_once(' ').unwrap();
+            format!(
+                "{} {}\n",
+                k.to_ascii_lowercase(),
+                if v == "prohibit-password" {
+                    "without-password"
+                } else {
+                    v
+                }
+            )
+        })
+        .collect::<Vec<_>>()
+        .concat();
+    assert!(check_effective(&effective).is_ok());
+    assert!(check_effective(&effective.replace("without-password", "prohibit-password")).is_ok());
+    assert!(check_effective(&effective.replace("without-password", "yes")).is_err());
+    assert!(
+        check_effective(
+            &effective.replace("passwordauthentication no", "passwordauthentication yes")
+        )
+        .is_err()
+    );
+    assert!(check_effective("").is_err());
+}
+
+#[test]
+fn refuses_unsafe_filesystem_targets_and_credentials() {
+    assert!(safe_path(Path::new("/tmp/writable-ancestor/keys")).is_err());
+    assert!(check_credentials("../secret").is_err());
+}
+
+#[test]
+fn refuses_runtime_sshd_command_overrides() {
+    let command = "{ path=/usr/sbin/sshd ; argv[]=/usr/sbin/sshd -D -f /etc/ssh/sshd_config ; ignore_errors=no ; pid=0 }";
+    assert!(check_ssh_command(command).is_ok());
+    assert!(
+        check_ssh_command(&command.replace(" -D -f", " -D -o AuthorizedKeysFile=/other -f"))
+            .is_err()
+    );
+    assert!(
+        check_ssh_command(&command.replace("path=/usr/sbin/sshd", "path=/usr/bin/other")).is_err()
+    );
+    assert!(check_ssh_command(&format!("{command} ; argv[]=/other")).is_err());
+    assert!(check_ssh_command("").is_err());
+}
+
+#[test]
+fn rejects_incomplete_or_invalid_access_configuration() {
+    let good = [
+        "init",
+        "--hub",
+        "--owner-ssh-key",
+        "key",
+        "--tunnel-id",
+        "11111111-1111-4111-8111-111111111111",
+        "--ssh-hostname",
+        "ssh.example.invalid",
+        "--access-team",
+        "veg-test",
+        "--access-aud",
+        AUD,
+    ];
+    for index in [4, 6, 8, 10] {
+        let mut incomplete = good.to_vec();
+        incomplete.drain(index..index + 2);
+        assert!(parse(&args(&incomplete)).is_err());
+    }
+    for (index, bad) in [
+        (9, ""),
+        (9, "-team"),
+        (9, "team-"),
+        (9, "Team"),
+        (9, "team.cloudflareaccess.com"),
+        (9, "team_name"),
+        (9, "x\nrequired: false"),
+        (11, "a"),
+        (
+            11,
+            "0123456789ABCDEF0123456789abcdef0123456789abcdef0123456789abcdef",
+        ),
+    ] {
+        let mut invalid = good;
+        invalid[index] = bad;
+        assert!(parse(&args(&invalid)).is_err(), "{bad:?}");
+    }
+    assert!(valid_team("0"));
+    assert!(valid_team(&"a".repeat(63)));
+    assert!(!valid_team(&"a".repeat(64)));
+    assert!(!valid_aud(&"a".repeat(63)));
+    assert!(!valid_aud(&"a".repeat(65)));
+    assert!(!valid_aud(&"g".repeat(64)));
+    let mut duplicate = good.to_vec();
+    duplicate.extend(["--access-team", "other"]);
+    assert!(parse(&args(&duplicate)).is_err());
+}
+
+#[test]
+fn acknowledgement_covers_access_team_and_audience() {
+    let config = render_tunnel(
+        "11111111-1111-4111-8111-111111111111",
+        "ssh.example.invalid",
+        "veg-test",
+        AUD,
+    );
+    assert!(matching_ack(config.as_bytes(), config.as_bytes()).is_ok());
+    for changed in [
+        config.replace("veg-test", "other-team"),
+        config.replace(AUD, &"a".repeat(64)),
+    ] {
+        assert!(matching_ack(changed.as_bytes(), config.as_bytes()).is_err());
+    }
+}

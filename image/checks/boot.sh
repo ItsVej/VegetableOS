@@ -11,7 +11,7 @@ rpm -q bootc composefs systemd-boot-unsigned incus incus-client lvm2 \
     incus-agent qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
     qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
     qemu-device-display-virtio-vga qemu-device-usb-redirect || fail 'required host package missing'
-for bin in /usr/bin/starship /usr/bin/smokescreen /usr/bin/veg-install /usr/lib/systemd/systemd-oomd; do
+for bin in /usr/bin/starship /usr/bin/smokescreen /usr/bin/veg-install /usr/bin/veg-node /usr/lib/systemd/systemd-oomd; do
     [ -x "$bin" ] || fail "missing host executable: $bin"
 done
 if rpm -q bootupd; then fail 'bootupd is installed'; else [ "$?" -eq 1 ] || fail 'bootupd RPM query failed'; fi

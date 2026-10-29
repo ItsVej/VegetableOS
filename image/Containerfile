@@ -5,9 +5,18 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates/veg-install/Cargo.toml crates/veg-install/Cargo.toml
 COPY crates/veg-install/src/ crates/veg-install/src/
 # Narrow workspace membership in this builder only; retain the workspace lints,
-# dependency versions and lockfile without shipping other crates as build context.
+# dependency versions and lockfile without compiling unrelated crates.
 RUN sed -i 's@members = .*@members = ["crates/veg-install"]@' Cargo.toml \
     && cargo build --locked --release -p veg-install
+
+# Reuse the installer cache, but allow fetching veg-node dependencies not used by
+# veg-install (a cold build must not depend on an already-populated Cargo cache).
+FROM installer AS node
+COPY crates/veg-common/ crates/veg-common/
+COPY crates/veg-node/ crates/veg-node/
+COPY deploy/cloudflared/ deploy/cloudflared/
+RUN sed -i 's@members = .*@members = ["crates/veg-install", "crates/veg-common", "crates/veg-node"]@' Cargo.toml \
+    && cargo build --locked --release -p veg-node
 
 # Go 1.27.3; the builder never enters the OS image.
 FROM golang:1.27.3@sha256:9048d5e7751706200eb1719c7dae0436950d362f29a1da91fa05e5c63867c60f AS smokescreen
@@ -83,6 +92,8 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     && find /run/systemd -mindepth 1 -maxdepth 1 ! -name resolve -exec rm -rf {} +
 COPY --from=smokescreen /smokescreen /usr/bin/smokescreen
 COPY --from=installer /src/target/release/veg-install /usr/bin/veg-install
+COPY --from=node /src/target/release/veg-node /usr/bin/veg-node
+COPY deploy/cloudflared/ssh.yml /usr/share/vegetableos/cloudflared-ssh.yml
 COPY image/rootfs/ /
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt
 COPY image/checks/ /tmp/checks/

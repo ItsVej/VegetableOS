@@ -31,7 +31,7 @@ bls() {
 stage=$(cat "$state" 2>/dev/null || echo start)
 case "$stage" in
 start)
-  test ! -e "$marker"
+  if test -e "$marker"; then echo "FAIL: unexpected drill marker"; exit 1; fi
   echo "$status" | jq -e '.status.staged == null'
   echo "$boot_digest" > "$state.a-boot-digest"
   bls 1
@@ -68,7 +68,7 @@ staged)
   systemctl reboot
   ;;
 rolled-back)
-  test ! -e "$marker"
+  if test -e "$marker"; then echo "FAIL: unexpected drill marker"; exit 1; fi
   echo "$status" | jq -e '.status.booted.image.image.image == "/run/initramfs/live/veg/image:veg"'
   test "$boot_digest" = "$(cat "$state.a-boot-digest")"
   bls 2

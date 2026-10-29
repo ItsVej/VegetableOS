@@ -17,11 +17,17 @@ if [ -r /etc/vegetableos/role ]; then
     case "$role" in ''|*[!a-zA-Z0-9_-]*) role=unassigned ;; esac
     [ "${#role}" -le 48 ] || role=unassigned
 fi
+# Only the non-secret menu editor setting is cached, never arbitrary ESP content.
+editor=unknown
+if esp=$(timeout 5 bootctl --print-esp-path 2>/dev/null) && [ -r "$esp/loader/loader.conf" ]; then
+    editor=$(awk 'tolower($1) == "editor" { value = tolower($2) }
+        END { if (value ~ /^(no|yes|0|1|true|false|on|off)$/) print value; else print "unknown" }' "$esp/loader/loader.conf")
+fi
 tmp=$(mktemp /run/vegetableos/.facts.XXXXXX)
 trap 'rm -f "$tmp"' EXIT HUP INT TERM
 jq -n --argjson status "$status" --argjson pools "$pools" \
     --argjson bootc_ok "$bootc_ok" --argjson lvm_ok "$lvm_ok" \
-    --argjson installed "$installed" --arg role "$role" '
+    --argjson installed "$installed" --arg role "$role" --arg editor "$editor" '
     def text: if type == "string" then gsub("[[:cntrl:]]"; "") else null end;
     def number: tonumber? // null;
     $status.status as $s |
@@ -40,6 +46,6 @@ jq -n --argjson status "$status" --argjson pools "$pools" \
           size_bytes: (.lv_size | number),
           data_percent: (.data_percent | number),
           metadata_percent: (.metadata_percent | number)} ],
-     node_role: $role}' > "$tmp"
+     node_role: $role, esp_editor: $editor}' > "$tmp"
 chmod 0644 "$tmp"
 mv -f "$tmp" /run/vegetableos/facts.json

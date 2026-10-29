@@ -137,6 +137,12 @@
       "shell": "/bin/sh"
     },
     {
+      "type": "command",
+      "key": "Warning",
+      "text": "/usr/libexec/vegetableos-overview-facts editor",
+      "shell": "/bin/sh"
+    },
+    {
       "type": "uptime",
       "key": "Uptime"
     }
