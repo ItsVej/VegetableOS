@@ -485,18 +485,23 @@ pub(super) fn erase_gate(target: &str) -> Result<bool> {
 pub(super) fn device_gate(
     target: &str,
     description: &str,
-    scrub: bool,
+    scrub: Option<bool>,
     saved: Option<&Path>,
 ) -> Result<bool> {
     let target = terminal_text(target);
     note(
-        &format!("This {} {target}", if scrub { "scrubs" } else { "erases" }),
+        &format!(
+            "This {} {target}",
+            if scrub.is_some() { "scrubs" } else { "erases" }
+        ),
         format!(
             "{description}\n{}",
-            if scrub {
-                "Only the settings area is zeroed: settings and secrets are erased.\nAn intact generic installer stays bootable."
-            } else {
-                "Everything on it is lost. Nothing else is touched."
+            match scrub {
+                Some(true) =>
+                    "Every logical sector is zeroed and verified. Everything on it is lost, including the installer.",
+                Some(false) =>
+                    "Only the settings area is zeroed: settings and secrets are erased.\nAn intact generic installer stays bootable.",
+                None => "Everything on it is lost. Nothing else is touched.",
             }
         ),
     )?;
@@ -512,7 +517,7 @@ pub(super) fn device_gate(
     prompt(|| {
         input(format!(
             "Type ERASE to {} {target}\n{hint}",
-            if scrub { "scrub" } else { "write" }
+            if scrub.is_some() { "scrub" } else { "write" }
         ))
         .required(false)
         .validate(|v: &String| {
@@ -1465,18 +1470,22 @@ pub(super) fn run(
                 prepared.is_err(),
             );
             let (_dir, image) = prepared?;
-            let mut spinner = None;
+            let mut spinner: Option<cliclack::ProgressBar> = None;
             let mut last_percent = 0;
             let written = super::device::write_image(
                 &image,
                 device,
                 erased,
                 save.as_deref(),
-                |done, total| {
+                |phase, done, total| {
                     if done == 0 {
+                        if let Some(bar) = spinner.take() {
+                            bar.clear();
+                        }
+                        last_percent = 0;
                         spinner = start_progress(
                             plain,
-                            &format!("Writing {} and verifying it", display_path(device)),
+                            &format!("{phase}: {}", display_path(device)),
                             true,
                         );
                     }
@@ -1484,7 +1493,7 @@ pub(super) fn run(
                     if let Some(bar) = &spinner {
                         bar.set_position(percent);
                     } else if percent >= last_percent + 25 {
-                        eprintln!("Writing and verifying: {percent}%");
+                        eprintln!("{phase}: {percent}%");
                         last_percent = percent;
                     }
                 },

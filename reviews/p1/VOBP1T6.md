@@ -10,7 +10,7 @@
 
 Round-4 L1 (true parity with the committed index), L2 (link forms and tests) and both nits are resolved.
 
-## Deferred non-blocking nits (tracked for #VOBP1T16 gate awareness; the gate was #VOBP1T12 before the #VOBP1T10 renumbering)
+## Deferred non-blocking nits (tracked for the Phase 1 gate, now #VOBP1T22; it was #VOBP1T12, then #VOBP1T16 and #VOBP1T21 before later renumbering)
 
 1. A link to the repository root (`.`) is falsely flagged. It fails loud, not silent.
 2. An intent-to-add entry (`git add -N`) passes the gate but is not committed. This is niche.

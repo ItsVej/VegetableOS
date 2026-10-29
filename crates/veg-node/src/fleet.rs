@@ -144,13 +144,38 @@ fn public_state() -> Result<serde_json::Value, String> {
     }
     serde_json::from_str(&text).map_err(|_| "invalid fleet state".into())
 }
-// Fail closed without a single LAN uplink. Never join guest bridge multicast.
-fn lan_daemon() -> Result<ServiceDaemon, String> {
+// Route absence/ambiguity is transient; an unsafe selected uplink is fatal.
+fn lan_interface() -> Result<Option<String>, String> {
     let routes = fs::read_to_string("/proc/net/route").map_err(|_| "LAN route unavailable")?;
-    let iface = default_interface(&routes).ok_or("LAN default route unavailable or ambiguous")?;
-    if Path::new(&format!("/sys/class/net/{iface}/bridge")).exists() || iface == "lo" {
-        return Err("default route must use a LAN uplink, not a bridge".into());
+    select_lan_interface(&routes, |iface| {
+        Path::new(&format!("/sys/class/net/{iface}/bridge")).exists()
+    })
+}
+fn select_lan_interface(
+    routes: &str,
+    is_bridge: impl FnOnce(&str) -> bool,
+) -> Result<Option<String>, String> {
+    let Some(iface) = default_interface(routes) else {
+        return Ok(None);
+    };
+    if iface == "lo" || is_bridge(iface) {
+        return Err("default route must use a LAN uplink, not a bridge or loopback".into());
     }
+    Ok(Some(iface.to_owned()))
+}
+fn wait_for_lan_interface(
+    mut read: impl FnMut() -> Result<Option<String>, String>,
+    mut wait: impl FnMut(),
+) -> Result<String, String> {
+    loop {
+        if let Some(iface) = read()? {
+            return Ok(iface);
+        }
+        wait();
+    }
+}
+// Never join guest bridge multicast, including while waiting for a LAN route.
+fn lan_daemon(iface: &str) -> Result<ServiceDaemon, String> {
     let daemon = ServiceDaemon::new().map_err(|_| "hub discovery unavailable")?;
     daemon
         .disable_interface(mdns_sd::IfKind::All)
@@ -200,7 +225,8 @@ pub fn check_tunnel() -> Result<(), String> {
     }
     let state = public_state()?;
     let fleet = state["fleet_id"].as_str().ok_or("missing fleet ID")?;
-    let daemon = lan_daemon()?;
+    let iface = lan_interface()?.ok_or("LAN default route unavailable or ambiguous")?;
+    let daemon = lan_daemon(&iface)?;
     let result = preflight(&daemon, fleet, &boot_id()?, Duration::from_secs(4));
     let shutdown = daemon
         .shutdown()
@@ -212,10 +238,14 @@ pub fn check_tunnel() -> Result<(), String> {
 }
 /// Long-running advertisement used by the installed hub service.
 /// # Errors
-/// Missing public state or daemon errors terminate the service.
+/// Missing public state, unsafe uplinks or daemon errors terminate the service.
+/// Absent/ambiguous default routes are polled each second without advertising.
 pub fn serve() -> Result<(), String> {
     let state = public_state()?;
-    let daemon = lan_daemon()?;
+    let iface = wait_for_lan_interface(lan_interface, || {
+        std::thread::sleep(Duration::from_secs(1));
+    })?;
+    let daemon = lan_daemon(&iface)?;
     advertise(
         &daemon,
         state["fleet_id"].as_str().ok_or("missing fleet ID")?,
@@ -240,6 +270,64 @@ pub fn serve() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    const ROUTE_HEADER: &str = "Iface Destination Gateway Flags RefCnt Use Metric Mask\n";
+    const LAN_ROUTE: &str = "eth0 00000000 0100000A 0003 0 0 100 00000000\n";
+
+    // Exercise serve's polling barrier with a changing route source. Nothing can
+    // reach daemon creation/advertisement until the barrier returns an uplink.
+    fn delayed_route(initial: &str) {
+        use std::sync::{Mutex, mpsc};
+        let routes = Mutex::new(initial.to_owned());
+        let (waiting_tx, waiting_rx) = mpsc::channel();
+        let (advertise_tx, advertise_rx) = mpsc::channel();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let mut first_wait = Some(waiting_tx);
+                let result = wait_for_lan_interface(
+                    || select_lan_interface(&routes.lock().unwrap(), |_| false),
+                    || {
+                        if let Some(tx) = first_wait.take() {
+                            tx.send(()).unwrap();
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    },
+                );
+                advertise_tx.send(result).unwrap();
+            });
+            waiting_rx.recv_timeout(Duration::from_secs(1)).unwrap();
+            std::thread::sleep(Duration::from_millis(20));
+            assert!(matches!(
+                advertise_rx.try_recv(),
+                Err(mpsc::TryRecvError::Empty)
+            ));
+            *routes.lock().unwrap() = format!("{ROUTE_HEADER}{LAN_ROUTE}");
+            assert_eq!(
+                advertise_rx.recv_timeout(Duration::from_secs(1)).unwrap(),
+                Ok("eth0".to_owned())
+            );
+        });
+    }
+    #[test]
+    fn discovery_waits_without_exiting_or_advertising_until_route_appears() {
+        delayed_route(ROUTE_HEADER);
+    }
+    #[test]
+    fn discovery_waits_until_ambiguous_routes_resolve() {
+        delayed_route(&format!(
+            "{ROUTE_HEADER}{LAN_ROUTE}eth1 00000000 0100000A 0003 0 0 100 00000000\n"
+        ));
+    }
+    #[test]
+    fn bridge_and_loopback_fail_immediately_without_waiting() {
+        for iface in ["incusbr0", "lo"] {
+            let routes = format!("{ROUTE_HEADER}{iface} 00000000 0100000A 0003 0 0 100 00000000\n");
+            let result = wait_for_lan_interface(
+                || select_lan_interface(&routes, |name| name == "incusbr0"),
+                || panic!("unsafe uplink must fail immediately"),
+            );
+            assert!(result.unwrap_err().contains("not a bridge or loopback"));
+        }
+    }
     #[test]
     fn only_default_lan_uplink_is_selected() {
         assert_eq!(

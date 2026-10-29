@@ -1,0 +1,92 @@
+I'll review Phase 1 read-only against the plan, the recorded Opus reviews, and the code on this branch. First I'll read the gate documents and confirm each task's review record matches its commit.The review records and the phase plan are the gate. I'll pull verdicts, commit identities, and the completion criteria before judging the code.Several review records name trees that are not the current task commits. I'll diff those trees against the PR heads to see whether only the review write-up changed, or the code did too.Phase 1 has no blocking defect. The twenty tasks all have an Opus record, the shipped code matches the commit Opus marked clean, and the hardware, CI, and real Cloudflare checks stay pending as decided. One software change should land before a personalised stick is treated as wiped on real hardware.
+
+Reviewed read-only on `db-xps-02` at `0e3b412` (`vob/p1/t21-gate`, same commit as `vob/p1/t20-cloudflare-setup`). No builds, tests, or external calls. `master` (`e73306d`) is an ancestor. The twenty commits are linear, one per task.
+
+## Review records
+
+A task counts as clean only when its own final Opus verdict is `CLEAN REVIEW` and the code on that PR head is the tree that verdict covers. "Not a clean review" is not a pass. A later task closing findings is recorded as a remediation chain.
+
+| Task | PR head | Final Opus verdict | Code versus the reviewed tree |
+| --- | --- | --- | --- |
+| T1 `e7f3fab` | matches the record | Own review **not clean**. Closed by T6. | The commit named in `reviews/p1/VOBP1T1.md` is this head. |
+| T2 `d73aaee` | matches the record | Own review **not clean**. Closed by T6. | Same. |
+| T3 `a70dde4` | matches the record | Own review **not clean**. Closed by T6. | Same. |
+| T4 `cb7e615` | matches the record | Own review **not clean**. Closed by T6. | Same. |
+| T5 `d9338e9` | matches the record | Own review **not clean**. Closed by T6. | Same. |
+| T6 `e73306d` | `reviews/p1/VOBP1T6.opus.txt` | **CLEAN REVIEW** at `c3e69cc` | Head differs only by the review record added after that run. |
+| T7 `655e1ad` | matches the record | Own review **not clean**. Closed by T8. | Findings are fixed in T8, which is stacked on this commit. |
+| T8 `646b138` | round 4 at `caa2f8e` | **CLEAN REVIEW** | Head differs only by review files. |
+| T9 `c2be80a` | round 5 at `d05d013` | **CLEAN REVIEW** | Head differs only by review files. Evidence commit `1968645` is the same code. |
+| T10 `a767e7c` | round 12 at `f524a78` | **CLEAN REVIEW** | Head differs only by review files. |
+| T11 `6e62f25` | round 4 at `c40d8e4` | **CLEAN REVIEW** | Head differs only by review files. See the record nit below. |
+| T12 `f16ccff` | record tree `4403021d` | **CLEAN REVIEW** (round 2) | Head adds the review record and a plan Changed-list line. Bench SHA `ee918ab` is not in this clone. |
+| T13 `a5cdd1f` | round 3 at `f2d63e4`, tree `4689ce60` | **CLEAN REVIEW** | Head adds the review record and a plan Changed-list line. Bench SHA `5d1a357` is not in this clone; the named tree is. |
+| T14 `780adc0` | round 4 at `3aefa5d` | **CLEAN REVIEW** | Head differs only by review files. The README change described in the record is inside `3aefa5d`. |
+| T15 `d8bebe4` | record tree `f13fa06e` | **CLEAN REVIEW** for the software half. Hardware still open; PR stays draft. | Head adds the review record and a plan Changed-list line. |
+| T16 `a789a92` | round 4 at `6b86705`, tree `676bc039` | **CLEAN REVIEW** | Head differs only by review files. |
+| T17 `4804129` | rounds 4–5 at `983bd1f` | **CLEAN REVIEW** | Head differs only by review files. Parent is T16 `a789a92`. |
+| T18 `a046840` | round 3 at `9043f4e` | **CLEAN REVIEW** | Head differs only by review files. |
+| T19 `772f56b` | round 7 at `0464192` | **CLEAN REVIEW** | Head adds review files and one docs paragraph. |
+| T20 `0e3b412` | round 9 at `2f17c5d` | **CLEAN REVIEW** | Head differs only by review files. The markdown names an earlier bench commit. |
+
+No task is missing a record. No PR head contains executable code that the final Opus transcript did not review. T1–T5 and T7 do not themselves say `CLEAN REVIEW`; their blocking findings are closed by T6 and T8, and those fixes are in the phase tip.
+
+## Findings
+
+### Blocking
+
+None.
+
+### Should-fix
+
+**#VOBP1T17, still at the tip.** A v1 personalised stick's config wipe can report success from the page cache. `crates/veg-install/src/media.rs:186-212` writes zeros, calls `fadvise(DONTNEED)`, then reads them back on the same buffered file. `DONTNEED` is advisory. The fleet claim path does not trust that: `crates/veg-common/src/media/mod.rs:179-194` turns on `O_DIRECT` for a block device and fails closed if it cannot. Decision 34 requires the v1 `VEGCONFIG` wipe, which removes the tunnel credential and Wi-Fi passphrase, to be verified. The QEMU suite's host-side `O_DIRECT` check passed (`reviews/p1/VOBP1T18.md`), so this is unverified on hardware, where the in-guest read-back is the only check. Use the same direct read-back as claim before a real stick is treated as wiped. This does not block Phase 2 on the dev VM.
+
+### Nit
+
+- **#VOBP1T11 record.** `reviews/p1/VOBP1T11.md:26-27` says bench tree `e3023335` is identical to the reviewed commit. Round 4 reviewed `c40d8e4`. That tree also contains the README sentence at `image/README.md` (the `editor no` handoff) and the plan handoff text. The PR head matches `c40d8e4` apart from review files. Bench SHA `8b9c9e3` is not in this clone.
+- **#VOBP1T19.** Opus round 7 reviewed `0464192`. The PR head adds `docs/personalised-install.md:300-301`, the sentence about the printed `veg iso personalize … --device` command. It matches the wizard. It was not in the commit the transcript names.
+- **#VOBP1T20.** `reviews/p1/VOBP1T20.md:45` records bench checks at `4b1e5ce`, which still differs in `crates/veg-cli/src/cloudflare/` from the PR head. Round 9 reviewed `2f17c5d` (`reviews/p1/VOBP1T20.round9.opus.txt:1`), and that code matches `0e3b412`. The markdown never cites `2f17c5d`.
+- **Author email.** T1–T15 are `ldoe@lodekennes.com`. T16–T20 are `lode@lodekennes.com`. Squash-merge can repair the open PRs T7–T15. T1–T6 are already on `master`, so that merge does not rewrite them. Force-push stays forbidden.
+- **#VOBP1T18.** One S9 run stalled in UEFI firmware before Linux; the rerun passed (`reviews/p1/VOBP1T18.md:50-55`). Worth watching on the next suite run. Not a product defect.
+
+### Invariants and scope
+
+Checked against `AGENTS.md` and the phase tip. No breach in what Phase 1 ships.
+
+- The model is not on an enforcement path. Broker, passkey verification, guest egress, and restore are not implemented, and nothing in this phase pretends they are.
+- Credentials that exist are host or owner-machine material: tunnel JSON and Wi-Fi on the hub, the join secret in the node handoff for Phase 8. `crates/veg-install/src/fleet.rs:1` and `crates/veg-install/src/firstboot.rs:212` keep that join secret from being an approval. `docs/dev-bench.md:72-73` keeps model, owner, and GitHub credentials out of the dev VM. The setup token is memory-only (`crates/veg-cli/src/cloudflare/mod.rs:24`, `crates/veg-cli/src/cloudflare/mod.rs:656-685`).
+- Passkey widening is not implemented. Fleet join stores state and waits. `veg-node init` does not approve adoption.
+- Incus is installed and preset-disabled (`image/rootfs/usr/lib/systemd/system-preset/40-vegetableos.preset:3`). No guest network policy is opened. `bootc-fetch-apply-updates` is masked (`image/Containerfile:81`).
+- Restore is not claimed.
+- Garden words appear in the UI skeleton (`apps/ui/src/components/home.tsx:4-5`: "Canopy", "garden", "planted"). Rust APIs, units, and MCP names stay plain. `vej-pod` is the logo asset path.
+- Disk choice refuses a non-unique match, a mounted or installer disk, and a rule without `wipe = true` or with bus `usb` (`crates/veg-install/src/lib.rs:281-327`). The hub erases the hub block and checks the read-back before `bootc` (`crates/veg-install/src/main.rs:254-298`). SSH for the hub is public-key only (`crates/veg-node/src/init.rs:21`). Access setup refuses to relax hardware-key MFA (`crates/veg-cli/src/cloudflare/provision.rs:567-594`). The workstation SSH entry sets `ForwardAgent no` (`crates/veg-cli/src/cloudflare/files.rs:100`).
+- CI permissions stay `contents: read` plus `persist-credentials: false` (`.github/workflows/ci.yml:19-39`). Image publish is limited to `master` or a `v*` tag (`.github/workflows/image.yml:16`).
+
+## Criteria
+
+| Criterion | Status | Evidence |
+| --- | --- | --- |
+| Week 1: QEMU installed on the ProBook through the fleet registry | Not met as written in §5 | Plan P0 runs QEMU inside Docker and installs no host packages (`plans/beta-phased-plan.md:74`, `docs/dev-bench.md:14-15`). The founder "skip apply" registry edit is not in this repo. |
+| Week 1: a VegetableOS VM runs on the ProBook | Met | `cargo xtask devvm up` and smoke passed (`reviews/p1/VOBP1T14.md:43-44`). `xtask/src/devvm.rs` has not changed since `780adc0`. The tip image booted in the same QEMU profile through S1–S12 (`reviews/p1/VOBP1T19.md:61-66` at `8001261`). T20 does not change the image. |
+| Week 1: the image pipeline produces the generic ISO | Met locally | ISO builds are recorded from T9 onward, including the T19 suite. The CI build was not run. |
+| Week 1: the founder registers the guest domain | Pending founder | Named as a prerequisite in `research/council/beta-conclusion.md` §8. No registration evidence in this repo. |
+| Week 1: XPS-01 boots headless from the external SSD and is the hub | Pending hardware | `reviews/p1/VOBP1T15.md:35-41`. Software bootstrap is reviewed. |
+| Week 1: `cloudflared` plus Access reaches the owner's devices | Pending hardware | Software and the mock setup exist (T15, T20). No real-account or workstation session is recorded. |
+| Week 1: `bootc rollback` has been drilled | Met in QEMU | S7 in `reviews/p1/VOBP1T11.md:42-54`, recommitted in the T14 suite and included in the T19 S1–S12 run. The hardware drill is the separate phase criterion below. |
+| Generic ISO builds in CI | Pending CI | `.github/workflows/image.yml:49-64` builds it only on manual dispatch, and the job requires `master` or a `v*` tag (line 16). No `ci` label and no dispatch for this phase. |
+| Dev VM boots on the ProBook | Met | Same evidence as the week-1 VM row. |
+| Installed nodes use systemd-boot on composefs, or kill test 11 is recorded | Met in QEMU | `reviews/p1/VOBP1T11.md:41-54`. `bootctl` reports systemd-boot, `bootc` reports composefs, no GRUB in the logs. Kill test 11 did not fire. Firmware confirmation on `veg-xps-01` is still the T15 hardware item. |
+| S7 passes in QEMU, and the T12 slim-boot targets are measured and met | Met at the last recorded measurement | S7 as above. T12: ISO 2,031,865,856 bytes (1.892 GiB), boot-to-login about 9.4–10.8 s (`reviews/p1/VOBP1T12.md:31-38`). T14 remeasured 2,068,981,760 bytes, still under 2 GiB. No ISO size is recorded after the T15–T19 image additions. |
+| SSH logins show the overview, and the operator kit is present | Met | `reviews/p1/VOBP1T13.md`, overview units and `image/rootfs/usr/share/vegetableos/fastfetch/config.jsonc`. |
+| A v1 personalised ISO installs headlessly, including an internal-disk rule, and wipes `VEGCONFIG` | Met in QEMU | `reviews/p1/VOBP1T17.md` and `reviews/p1/VOBP1T18.md` (S1–S11, host `O_DIRECT` zero proof). In-guest verification is the should-fix above. |
+| A v2 stick erases only the hub block and keeps the fleet profile | Met in QEMU | `reviews/p1/VOBP1T19.md:61-66` (S12, including read-only refusal). |
+| One stick installs the hub and later nodes, and `veg cloudflare setup` produced the hub block | Software met; real account pending | Hub-then-node behaviour is S12. Setup is covered by unit tests and 21 mock sessions (`reviews/p1/VOBP1T20.md:50-58`). The founder-present dry run has not been done (same file, lines 57-58 and 64-70). |
+| `veg-xps-01` boots headless from its SSD and is reachable with `cloudflared access ssh` | Pending hardware | `reviews/p1/VOBP1T15.md:35-41`. |
+| A `bootc rollback` drill is recorded on `veg-xps-01` | Pending hardware | The plan asks for `reviews/p1/rollback-drill.md`. That file is not in the tree. QEMU S7 is the drill that does exist. |
+| Every task has a clean Opus review, and the council gate has approved | Opus chain met; council not recorded | T6 and T8–T20 are clean on the shipped code. T1–T5 and T7 are clean only through those later remediations. `reviews/p1/gate.md` does not exist. This report is the Grok half of the gate. |
+
+## Verdict
+
+**APPROVE WITH CHANGES.**
+
+The change is the v1 `VEGCONFIG` read-back in `crates/veg-install/src/media.rs:186-212`: verify the wipe with the same direct block-device read the fleet claim already uses. No blocking finding. The pending CI run, the three `veg-xps-01` hardware checks, and the real Cloudflare dry run stay founder work and block only that hardware and the real account. Phase 2 can start on the dev VM.

@@ -51,7 +51,13 @@ struct Mock {
 impl Mock {
     fn new() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let base = format!("http://{}", listener.local_addr().unwrap());
+        // Other local processes may probe loopback ports. A per-mock path prefix
+        // lets the mock ignore them instead of failing on a foreign request.
+        let prefix = format!(
+            "/mock-{}",
+            veg_common::identity::random_hex(8).unwrap().as_str()
+        );
+        let base = format!("http://{}{prefix}", listener.local_addr().unwrap());
         let state = Arc::new(Mutex::new(State::default()));
         let stop = Arc::new(AtomicBool::new(false));
         let server_state = state.clone();
@@ -61,7 +67,7 @@ impl Mock {
                 if server_stop.load(Ordering::Relaxed) {
                     break;
                 }
-                respond(stream.unwrap(), &server_state);
+                respond(stream.unwrap(), &server_state, &prefix);
             }
         });
         Self {
@@ -84,7 +90,8 @@ impl Mock {
 impl Drop for Mock {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        let _ = TcpStream::connect(self.base.strip_prefix("http://").unwrap());
+        let address = self.base.strip_prefix("http://").unwrap();
+        let _ = TcpStream::connect(address.split('/').next().unwrap());
         self.task.take().unwrap().join().unwrap();
     }
 }
@@ -201,14 +208,18 @@ fn shaped(mut value: Value, path: &str, s: &State) -> Value {
     value
 }
 #[allow(clippy::too_many_lines)]
-fn respond(mut stream: TcpStream, state: &Mutex<State>) {
+fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
     stream
         .set_read_timeout(Some(std::time::Duration::from_secs(5)))
         .unwrap();
     let mut request = Vec::new();
     let mut buf = [0; 4096];
+    // A connection that sends no complete request head (a foreign port probe or
+    // an idle socket) is dropped; only prefixed client requests are checked below.
     let head_end = loop {
-        let n = stream.read(&mut buf).unwrap();
+        let Ok(n) = stream.read(&mut buf) else {
+            return;
+        };
         if n == 0 {
             return;
         }
@@ -217,11 +228,21 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>) {
             break n + 4;
         }
     };
-    let headers = String::from_utf8(request[..head_end].to_vec()).unwrap();
-    let mut parts = headers.lines().next().unwrap().split_whitespace();
-    let method = parts.next().unwrap();
-    let full = parts.next().unwrap();
-    let path = full.split('?').next().unwrap();
+    let Ok(headers) = String::from_utf8(request[..head_end].to_vec()) else {
+        return;
+    };
+    let mut parts = headers
+        .lines()
+        .next()
+        .unwrap_or_default()
+        .split_whitespace();
+    let (Some(method), Some(full)) = (parts.next(), parts.next()) else {
+        return;
+    };
+    let Some(path) = full.split('?').next().unwrap().strip_prefix(prefix) else {
+        // Not from the client under test (for example a local port probe).
+        return;
+    };
     let len = headers
         .lines()
         .find_map(|l| {
@@ -232,6 +253,8 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>) {
         .unwrap_or(0);
     while request.len() < head_end + len {
         let n = stream.read(&mut buf).unwrap();
+        // A client that closes before its whole body must not spin this loop.
+        assert!(n > 0, "client closed before the request body ended");
         request.extend_from_slice(&buf[..n]);
     }
     let body: Value =

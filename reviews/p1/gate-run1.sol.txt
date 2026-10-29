@@ -1,0 +1,69 @@
+
+codex
+**Blocking**
+
+1. **#VOBP1T19 — Reusing a stick can preserve live credentials after claim or scrub.**  
+   [device.rs:235](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/crates/veg-cli/src/iso/device.rs:235) overwrites only the new ISO’s length. If an older, larger ISO placed VEGCONFIG beyond that boundary, its plaintext config survives. Reusing the same fleet config can leave the same live tunnel credential in both locations. Hub claim clears only the new partition; [scrub at line 316](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/crates/veg-cli/src/iso/device.rs:316) also clears only the current GPT extent, then reports “secret-free.”
+
+   This breaks decision 39’s verified removal of the tunnel credential from the stick. These are directly readable logical sectors, beyond the documented wear-levelling limitation. Clear and verify the previous config extent before replacing its GPT, or provide equivalent logical erasure. Add a larger-to-smaller-image regression covering rewrite, claim and scrub. The existing device test rewrites the same image size.
+
+**Should-fix**
+
+2. **#VOBP1T19 — Interrupted fleet provisioning leaves secret staging files.**  
+   [fleet.rs:181](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/crates/veg-install/src/fleet.rs:181) introduces writes that can leave `fleet.pending` containing the node join credential, or `hub-identity.pending` containing the hub private key. After interruption, [firstboot.rs:61](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/crates/veg-install/src/firstboot.rs:61) omits these destinations from cleanup, while the failed transaction prevents reapplication. The copies remain root-only but persist indefinitely. Extend cleanup to the fleet destinations and test interrupted handoffs.
+
+3. **#VOBP1T21 — The records do not establish twenty task-specific final clean verdicts.**  
+   All twenty records exist. **T1, T2, T3, T4, T5 and T7** finish as “Resolved,” referring to later remediation reviews; they do not contain their own final Opus `CLEAN REVIEW`. See, for example, [T1:15](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T1.md:15) and [T7:24](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T7.md:24). Preserve those historical verdicts and obtain explicit cumulative Opus sign-off covering their remediated state. The recorded commands also use prompt placeholders rather than the exact commands required by `reviews/README.md`.
+
+**Nit**
+
+4. **#VOBP1T21 — Normalize reviewed revisions in the gate record.**  
+   Many reviews cite intermediate commits or bench trees. These differ from the final task heads, but the comparisons below revealed **no unreviewed implementation changes**. Record these mappings explicitly:
+
+| Task | Reviewed revision → task head | Subsequent changes |
+|---|---|---|
+| T6 | `c3e69cc` → `e73306d` | Reviews |
+| T8 | `caa2f8e` → `646b138` | Reviews |
+| T9 | `d05d013` → `c2be80a` | Reviews |
+| T10 | `f524a78` → `a767e7c` | Reviews |
+| T11 | `c40d8e4` → `6e62f25` | Reviews |
+| T12 | `5dfc88f` → `f16ccff` | Plan and reviews |
+| T13 | `f2d63e4` → `a5cdd1f` | Plan and reviews |
+| T14 | `3aefa5d` → `780adc0` | Reviews |
+| T15 | tree `f13fa06e…` → `d8bebe4` | Plan and reviews |
+| T16 | `6b86705` → `a789a92` | Reviews |
+| T17 | `983bd1f` → `4804129` | Reviews |
+| T18 | `9043f4e` → `a046840` | Reviews |
+| T19 | `0464192` → `772f56b` | Documentation and reviews |
+| T20 | `2f17c5d` → `0e3b412` | Reviews |
+
+T6 and T8–T20 have explicit final clean verdicts; T15’s verdict covers its software half. Several bench commit objects are unavailable locally, but their recorded tree objects permitted comparison.
+
+**Criteria**
+
+“Met” below means supported by repository evidence; I did not rerun validation.
+
+| Source | Criterion | Status and evidence |
+|---|---|---|
+| Week 1 / Phase 1 | ProBook dev VM runs | **Met.** T14 records successful VM startup, SSH and nested-KVM smoke checks ([evidence](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T14.md:43)). QEMU runs in Docker under the documented implementation approach. |
+| Week 1 | Image pipeline produces generic ISO | **Met.** Image/ISO builds and S1–S12 recorded in [T19](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T19.md:61). |
+| Week 1 | Founder registers guest domain | **Pending — founder.** Registration evidence is absent from the required records. |
+| Week 1 / Phase 1 | XPS boots headlessly from external SSD as hub; internal disk preserved | **Pending — hardware.** Explicitly listed in [T15](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T15.md:35). |
+| Week 1 / Phase 1 | XPS reachable through Access SSH | **Pending — hardware/account validation.** T15 records software checks, not a successful real connection. |
+| Week 1 / Phase 1 | XPS hardware rollback drill | **Pending — hardware.** `rollback-drill.md` has not been recorded. |
+| Phase 1 | Generic ISO builds in CI | **Pending — accepted CI decision.** Local builds do not establish this criterion. |
+| Phase 1 | Installed systemd-boot and composefs | **Met.** T11 S6/S7 and subsequent suite results; kill test 11 did not fire ([T11 evidence](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T11.md:34)). |
+| Phase 1 | QEMU S7 upgrade/rollback | **Met.** Distinct A/B boot digests, return to A, BLS defaults and no staged deployment are checked; later S1–S12 evidence includes S7. |
+| Phase 1 | Slim-boot targets measured and met | **Met for recorded T12 measurements.** ISO 1.892 GiB, smaller image and faster login; the record leaves the adjective “well under” to founder judgment ([measurements](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T12.md:31)). These are historical T12 measurements, not fresh HEAD measurements. |
+| Phase 1 | SSH overview and operator kit | **Met.** Interactive/non-interactive checks, kit size and capture recorded in [T13](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T13.md:28). |
+| Phase 1 | v1 headless rule install and config wipe | **Met for the tested current extent.** S9–S11 cover target preservation, configuration and zeroed VEGCONFIG ([T18](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T18.md:35)). |
+| Phase 1 | v2 hub block erased while profile remains | **Not met generally.** S12 proves the fresh-media path; finding 1 defeats the guarantee on reused media. |
+| Phase 1 | One stick installs hub then nodes | **Not met generally.** Normal-path S12 passes, but the required credential-erasure guarantee has the blocker above. Adoption remains explicitly deferred. |
+| Phase 1 | Setup produces hub block without copied values | **Met against mocks; pending real-account dry run.** [T20](/home/lode/.t3/projects/vegetableos-wt/VOBP1T21/reviews/p1/VOBP1T20.md:45) explicitly states real API behaviour is unproven. |
+| Phase 1 | Every task clean-reviewed and council gate approved | **Not met.** Six indirect verdicts need explicit coverage, and this review finds a blocker. |
+
+The reviewed Phase 1 implementation otherwise preserves the intended boundaries: model decisions authorize nothing; install success does not imply adoption; credentials remain host-side; and rollback documentation limits recovery to local state. Production guest containment and passkey authorization remain later-phase work, so this phase does not establish those guarantees through execution.
+
+Review performed read-only on `db-xps-02`, branch `vob/p1/t21-gate`, HEAD `0e3b412`. No builds, tests, mise tasks, external requests, SSH or writes were performed.
+
+**Verdict: REJECT.** Resolve the media-erasure blocker, fix interrupted fleet staging cleanup, complete the review coverage, and rerun affected validation and Opus review. The accepted CI, hardware and founder-present dry-run deferrals remain pending as instructed.
