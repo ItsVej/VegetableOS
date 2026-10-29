@@ -708,18 +708,19 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
   - Commit: `#VOBP1T19: Install a fleet from one personalised stick`
 
 - [ ] #VOBP1T20 Add **`veg cloudflare setup`** (founder decision 41).
-  - **Spike first:** confirm whether Cloudflare's third-party OAuth (Authorization Code with S256 PKCE, CLI loopback
-    redirect) can grant Cloudflare Tunnel, DNS (one zone) and Access apps-and-policies permissions; record the result in
-    `reviews/p1/VOBP1T20-oauth-spike.md`. Use OAuth if it can; otherwise open a pre-filled API-token template link and
-    accept a short-lived, zone-scoped token pasted once into a hidden prompt.
+  - **Spike (done, `reviews/p1/VOBP1T20-oauth-spike.md`):** OAuth with S256 PKCE exists but needs a registered client,
+    and the Tunnel, Access and DNS-edit scopes are unconfirmed. Founder choice (2026-10-29): token now, OAuth later. The
+    command opens a pre-filled API-token template link and accepts a short-lived, zone-scoped user token pasted once
+    into a hidden prompt. The founder-present dry run lists the account's OAuth scopes; if they cover the task, OAuth
+    becomes a follow-up task.
   - **Then, with that access:** create a locally managed tunnel, proxied DNS records for the UI and SSH hostnames
     (decision 38), and two Access applications whose policy requires the owner's identity and a hardware key; read back
     the team domain and AUD tags; check that an unauthenticated request to each hostname is redirected to Access; write
     the hub block for personalise (0600) and, as the single writer, the workstation SSH entry for the hub jump host (no
     secrets; never a T3 Code target). A pasted token is checked with `/user/tokens/verify` and rejected without a near
-    expiry; tunnel and Access permissions are account-level, DNS edit is limited to the one zone. If the identity provider
-    cannot enforce a hardware key, the command stops with an error instead of relaxing the policy. The token or OAuth grant is held in
-    memory only, and the command ends by linking to where the owner revokes it. `cloudflared tunnel login` is not used.
+    expiry (15 minutes to 48 hours remaining; TTL end date today, or tomorrow late in the day); tunnel and Access permissions are account-level, DNS edit is limited to the one zone. If the identity provider
+    cannot enforce a hardware key (Access MFA restricted to security keys), the command stops with an error instead of
+    relaxing the policy. The token is held in memory only, and the command ends by linking to where the owner revokes it (self-deletion needs API Tokens Edit, which is not requested). `cloudflared tunnel login` is not used.
   - Evidence: unit tests against a local mock of the Cloudflare API (permissions requested, idempotent reruns, partial
     failure cleanup, no secret on disk except the 0600 hub block); a dry run against the real account only with the
     founder present.
@@ -733,10 +734,8 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        A{OAuth covers scopes?} -->|yes| O[OAuth PKCE sign-in]
-        A -->|no| T[template link, paste short-lived token]
-        O --> C[create tunnel, DNS, Access apps]
-        T --> C
+        T[template link, paste short-lived token] --> VF[verify token and expiry]
+        VF --> C[create tunnel, DNS, Access apps]
         C --> V[read back AUD, check redirects] --> H[hub block for personalise]
       ```
   - Opus review: OPUS(#VOBP1T20; `code-review`, `security-review`; least privilege, credential lifetime, policy correctness).

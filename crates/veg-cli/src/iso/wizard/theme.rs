@@ -165,7 +165,11 @@ impl Theme for WizardTheme {
         if self.plain {
             format!("{}\n{}", ascii(text), if spacing { "\n" } else { "" })
         } else {
-            DefaultTheme.format_log_with_spacing(text, symbol, spacing)
+            DefaultTheme.format_log_with_spacing(
+                text,
+                symbol,
+                spacing && text != crate::cloudflare::SUCCESS,
+            )
         }
     }
     fn spinner_chars(&self) -> String {
@@ -196,7 +200,7 @@ impl Theme for WizardTheme {
         }
     }
 }
-pub(super) fn install(plain: bool) {
+pub(crate) fn install(plain: bool) {
     if plain || std::env::var_os("NO_COLOR").is_some() {
         console::set_colors_enabled(false);
         console::set_colors_enabled_stderr(false);

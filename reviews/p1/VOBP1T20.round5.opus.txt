@@ -1,0 +1,47 @@
+**Not clean.** Round 5 fixes everything round 4 raised, but I found two should-fix problems. The first is that an interactive `--force` run can still overwrite another fleet's `hub.toml`.
+
+I reviewed `git diff 8a29a04..HEAD` without changing or running anything: no builds, mise tasks or tests. I applied the code-review, security-review and tdd criteria myself. Pass counts come from `/tmp/VOBP1T20-evidence-r5.txt`. There are 17 sessions under `/tmp/VOBP1T20-sessions-r5`, and I opened the `revision.txt` for `rotation-wrong-fleet-id`: it reads 46d23a1.
+
+## Blocking
+None.
+
+## Should-fix
+
+1. **Interactive `--force` can still overwrite another fleet's `hub.toml`** (`crates/veg-cli/src/cloudflare/mod.rs:140-160` and `:240-247`).
+   - **The cause:** the fleet-ID check reads the `--hub-out` flag, or the default `hub.toml` if there is no flag. But in interactive mode, "Private hub block output" is still asked later when the flag is missing. The path typed there is never checked against the fleet ID. `Output::prepare(&o.hub, o.force, …)` then accepts any existing regular file, because `--force` is set.
+   - **Scenario A:** run `veg cloudflare setup --force` in a folder with no `hub.toml`. The check finds nothing to compare, so a new fleet ID is offered. At the output prompt, type `~/fleets/a/hub.toml`. After every Cloudflare check passes, fleet A's hub block, which holds its only local copy of the tunnel credential, is replaced with the new fleet's block.
+   - **Scenario B:** run it in a folder whose `hub.toml` belongs to fleet A, press Enter to rotate A, then type fleet B's file as the output. B's file is overwritten with A's rotated credential. A's own `hub.toml` is left holding the old credential, which is now deleted.
+   - **Coverage:** the new `rotation-wrong-fleet-id` session and the `existing_hub_refuses_…` test only cover the flag and default path, so neither catches this.
+   - **The same gap, harmless:** the early "already exists" refusal also checks only the flag path. For a typed path it fires later, in `prepare`, which still runs before the token prompt.
+   - **Fix:** run the existence and fleet-ID checks on the path that was actually chosen. One way is to check `read_block(&hub)?.fleet_id == fleet` after the `hub` field whenever `force && hub.exists()`. Another is to ask for the output path before the fleet ID, so the existing file can set the default.
+   - **Test:** move the check into a small function and unit-test it. Then add a PTY session that types another fleet's file at the output prompt and asserts identical bytes and zero requests.
+
+2. **The rewritten "damaged hub block" advice can't work** (`files.rs:40-45`, `mod.rs:147-148`).
+   - **The problem:** with `--force` and an existing output file, `options()` calls `files::read_block(&hub_path)?`. If the file is damaged, that returns "Run veg cloudflare setup --force --hub-out <same path> …". Doing exactly that hits the same `read_block` call and prints the same message. Personalise shows the same message and sends the owner into the same loop.
+   - **Why now:** the round-4 text had the same flaw, but this round's rewrite (Fable polish 10) spells out the exact command, so the advice is now precisely wrong.
+   - **Fix, either of:**
+     - Under `--force`, treat an unreadable or damaged block as having no bound fleet ID. Then require an explicit `--fleet-id` or a typed ID, and keep the overwrite warning.
+     - Change the advice to "move or delete the file, or choose a new `--hub-out`".
+   - **Test:** add one for the case you choose.
+
+## Nits
+1. **The fleet-ID hint says "Press Enter to rotate it", but Enter resubmits the wrong ID** (`mod.rs:192-195`). By then the field holds the mistyped ID, so the owner must clear it first. Suggested copy: "Clear the field and press Enter to rotate it."
+2. **Display tweaks match on exact copy strings** (`theme.rs:168-172`, `wizard.rs:429`). The theme compares against the literal "Cloudflare set up; hub.toml written", and the placeholder matches on the label's opening words. If either string changes, the tweak silently stops applying. The decorated-first PTY assertion does catch the first one.
+
+## Round-4 items and what you asked me to check
+- **Nit 1 (legacy reusable policy plus app reference): fixed, and tested.**
+  - `provision.rs:489` now sets `policies = vec![full]`, so the caller's `.next()` gets the fetched full policy.
+  - Mock shape 4 returns a legacy summary marked `reusable:true` with no `app_count`, alongside the app reference. Fetched on its own, the full policy has `app_count: 1`.
+  - `legacy_reusable_summary_with_app_reference_uses_only_full_policy` first confirms that the mock really has this shape, then requires a forced rotation to succeed. Under the old append behaviour that rotation would refuse, and `gates-r5/policy-regression-red.log` shows it failing.
+  - Shape 4 is also covered by the setup/rotation test, the rollback-body metadata test and the shared-policy refusal test.
+- **Interactive `--force` fleet-ID check:** it now matches the flag path. The prompt only accepts a UUID equal to the existing block's ID. The recorded session shows the refusal before any token, field or API request, with hub, SSH and mock state unchanged. It does not yet meet "never overwrites another fleet's `hub.toml`", because of should-fix 1.
+- **"Nothing was changed" is true wherever it appears.**
+  - `extra_policies` adds it only when `!self.changed()`. During readback, after changes, it is left out and the rollback message is used instead; `extra_reusable_attachment_during_readback_rolls_back` asserts this.
+  - The hard-coded sentence in the shared or missing-`app_count` refusal is reached only in the read-only checks before "Creating the tunnel", where nothing has been written yet.
+  - `hub.toml` is only staged at that point and the SSH config is untouched. `preflight_refuses` asserts the message ends with the sentence, that only GET requests were made, and that remote, hub and SSH state are unchanged.
+- **Round-4 nits 2 and 3:** fixed. The evidence names the kept `sessions-r5` path, and the runbook line is wrapped.
+- **Regressions:** none found.
+  - The Fable copy changes are consistent across the code, the runbook and the tests.
+  - `ask` now takes `&str`, and the only effect is an owned copy of the error text.
+  - The empty-ID adoption, mismatch and Review paths from round 4 are unchanged in logic.
+  - The error path's "Setup stopped" / "What went wrong" split is asserted in the MFA-stop sessions.

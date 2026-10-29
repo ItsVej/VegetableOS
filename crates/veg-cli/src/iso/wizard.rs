@@ -3,7 +3,7 @@
 use super::github;
 use cliclack::{confirm, input, select};
 use zeroize::Zeroizing;
-mod theme;
+pub(crate) mod theme;
 use std::{
     fs,
     io::{self, IsTerminal, Read},
@@ -12,16 +12,16 @@ use std::{
 use veg_common::{
     install_config::{
         Adoption, Blank, Bus, Cloudflare, DiskRule, Install, InstallConfig, Machine, Network,
-        Owner, Role, RuleTarget, Secret, SerialTarget, Target, TunnelCredentials, Wifi,
+        Owner, Role, RuleTarget, Secret, SerialTarget, Target, Wifi,
     },
     validation::{
-        owner_keys, public_key, safe_text, valid_aud, valid_disk_sizes, valid_dns, valid_github,
-        valid_hostname, valid_hub, valid_pairing_secret, valid_team, valid_wifi_passphrase,
+        owner_keys, public_key, safe_text, valid_disk_sizes, valid_github, valid_hostname,
+        valid_hub, valid_pairing_secret, valid_wifi_passphrase,
     },
 };
 
 #[derive(Debug)]
-pub(super) enum SetupError {
+pub(crate) enum SetupError {
     Terminal(io::Error),
     Invalid(String),
 }
@@ -51,7 +51,7 @@ fn prompt<T>(operation: impl FnOnce() -> io::Result<T>) -> Result<T> {
     super::check_interrupted()?;
     operation().map_err(SetupError::Terminal)
 }
-fn note(title: &str, body: impl std::fmt::Display) -> Result<()> {
+pub(crate) fn note(title: &str, body: impl std::fmt::Display) -> Result<()> {
     let width = usize::from(console::Term::stderr().size().1)
         .saturating_sub(8)
         .clamp(20, 72);
@@ -82,28 +82,42 @@ fn note_body(title: &str, body: &str, width: usize) -> String {
         .collect::<Vec<_>>()
         .join("\n")
 }
-fn ask(label: &str, default: &str, valid: fn(&str) -> bool, error: &'static str) -> Result<String> {
+pub(crate) fn ask(
+    label: &str,
+    default: &str,
+    valid: impl Fn(&str) -> bool + 'static,
+    error: &str,
+) -> Result<String> {
+    ask_with_placeholder(label, default, "", valid, error)
+}
+fn ask_with_placeholder(
+    label: &str,
+    default: &str,
+    placeholder: &str,
+    valid: impl Fn(&str) -> bool + 'static,
+    error: &str,
+) -> Result<String> {
+    let error = error.to_owned();
     prompt(|| {
-        let field = input(label);
+        let field = input(label).required(false);
         let field = if default.is_empty() {
-            field.placeholder(match label {
-                "Input generic ISO" => "Path to the generic ISO from cargo xtask iso",
-                "SSH hostname routed to this tunnel" => "for example ssh.example.com",
-                _ => "",
-            })
+            field.placeholder(placeholder)
         } else {
             field.default_input(default)
         };
         field
-            .validate(move |s: &String| if valid(s) { Ok(()) } else { Err(error) })
+            .validate(move |s: &String| {
+                if valid(s) {
+                    Ok(())
+                } else {
+                    Err(textwrap::fill(&error, 72))
+                }
+            })
             .interact()
     })
 }
 fn text(s: &str) -> bool {
     safe_text(s, 256)
-}
-fn fqdn(s: &str) -> bool {
-    valid_dns(s, true)
 }
 fn size(s: &str) -> bool {
     s.parse::<u64>().is_ok_and(|n| (1..=1_048_576).contains(&n))
@@ -568,7 +582,7 @@ fn network(current: Option<&Network>) -> Result<Network> {
 fn cloudflare(current: Option<&Cloudflare>) -> Result<Option<Cloudflare>> {
     note(
         "Step 5 of 7 · Hub remote access",
-        "Cloudflare Tunnel carries SSH; Access restricts who can connect.\nThis wizard never contacts Cloudflare. You can set this up later.",
+        "Cloudflare Tunnel carries SSH; Access restricts who can connect.\nRun veg cloudflare setup on your own machine first, then choose its\nprivate hub.toml file; no JSON or AUD copying is needed.\nThis wizard never contacts Cloudflare. You can set this up later.",
     )?;
     if !prompt(|| {
         confirm("Configure Cloudflare now?")
@@ -577,82 +591,115 @@ fn cloudflare(current: Option<&Cloudflare>) -> Result<Option<Cloudflare>> {
     })? {
         return Ok(None);
     }
-    cloudflare_fields(current).map(Some)
+    cloudflare_fields(current, None).map(Some)
 }
-fn cloudflare_fields(current: Option<&Cloudflare>) -> Result<Cloudflare> {
+fn cloudflare_fields(current: Option<&Cloudflare>, fleet: Option<&str>) -> Result<Cloudflare> {
+    if let Some(current) = current
+        && prompt(|| {
+            confirm("Keep the imported hub block? (values hidden)")
+                .initial_value(true)
+                .interact()
+        })?
+    {
+        return Ok(current.clone());
+    }
     loop {
-        note(
-            "Tunnel credentials",
-            "Use the JSON file from `cloudflared tunnel create` on your own machine.\nIt contains the tunnel ID and a revocable secret; never share it.",
+        let path = ask(
+            "Hub block file",
+            "hub.toml",
+            |s| expand_path(s).is_file(),
+            "Choose the hub block written by veg cloudflare setup.",
         )?;
-        let json = if let Some(cf) = current {
-            if prompt(|| {
-                confirm("Keep the current tunnel credentials? (hidden)")
-                    .initial_value(true)
-                    .interact()
-            })? {
-                Some(Zeroizing::new(cf.credentials_json.expose().to_owned()))
-            } else {
-                None
+        match crate::cloudflare::files::import(&expand_path(&path), fleet) {
+            Ok(hub) => return Ok(hub),
+            Err(error) if error.starts_with("This hub block was made for fleet") => {
+                return Err(error.into());
             }
-        } else {
-            None
-        };
-        let json = if let Some(json) = json {
-            Ok(json)
-        } else {
-            let path = ask(
-                "Tunnel credentials JSON file",
-                "",
-                |s| expand_path(s).is_file(),
-                "Choose an existing readable JSON file.",
-            )?;
-            read_limited(&expand_path(&path))
-        };
-        let result = json.and_then(|json| {
-            let credentials = TunnelCredentials::parse(&json)?;
-            let id = credentials.tunnel_id.clone();
-            drop(credentials);
-            let cf = Cloudflare {
-                tunnel_id: id,
-                credentials_json: json.to_string().into(),
-                ssh_hostname: ask(
-                    "SSH hostname routed to this tunnel",
-                    current.map_or("", |cf| cf.ssh_hostname.as_str()),
-                    fqdn,
-                    "Use a lowercase fully qualified DNS hostname.",
-                )?,
-                access_team: ask(
-                    "Access team name (prefix of <team>.cloudflareaccess.com)",
-                    current.map_or("", |cf| cf.access_team.as_str()),
-                    valid_team,
-                    "Use 1–63 lowercase letters/digits/hyphens; no edge hyphen.",
-                )?,
-                access_aud: ask(
-                    "Access AUD tag (Zero Trust > Access > application > Overview)",
-                    current.map_or("", |cf| cf.access_aud.as_str()),
-                    valid_aud,
-                    "Paste the application's 64 lowercase hexadecimal AUD tag.",
-                )?,
-            };
-            cf.validate_credentials().map_err(SetupError::from)?;
-            Ok(cf)
-        });
-        match result {
-            Ok(cf) => return Ok(cf),
-            Err(e @ SetupError::Terminal(_)) => {
-                return Err(e);
-            }
-            Err(e) => prompt(|| cliclack::log::warning(e))?,
+            Err(error) => note("Choose a hub block", error)?,
         }
     }
 }
-fn required_hub_block(current: Option<&Cloudflare>) -> Result<Cloudflare> {
+fn use_hub_fleet(block: &crate::cloudflare::files::HubBlock, fleet: &mut String) -> Result<bool> {
+    if fleet.is_empty() {
+        fleet.clone_from(&block.fleet_id);
+        note(
+            "Fleet ID from hub.toml",
+            format!("{fleet} taken from {}.", display_path(&block.source)),
+        )?;
+        return Ok(true);
+    }
+    if block.fleet_id == *fleet {
+        return Ok(true);
+    }
+    note(
+        "Fleet ID mismatch",
+        format!(
+            "{} was made for fleet {}.\nStep 1 has {}.",
+            display_path(&block.source),
+            block.fleet_id,
+            fleet
+        ),
+    )?;
+    if prompt(|| {
+        confirm("Use that file's fleet ID instead?")
+            .initial_value(true)
+            .interact()
+    })? {
+        fleet.clone_from(&block.fleet_id);
+        note("Fleet ID", format!("Step 1 fleet ID is now {fleet}."))?;
+        Ok(true)
+    } else {
+        note(
+            "Choose another hub block",
+            format!("Keeping Step 1's fleet ID {fleet}. Choose a hub block made for that fleet."),
+        )?;
+        Ok(false)
+    }
+}
+fn required_hub_block(
+    current: Option<&crate::cloudflare::files::HubBlock>,
+    fleet: &mut String,
+) -> Result<crate::cloudflare::files::HubBlock> {
     note(
         "Step 5 of 7 · Hub remote access",
-        "The first machine becomes the hub, so the stick needs its Cloudflare\nsettings now.\nGet them from veg cloudflare setup, or from cloudflared tunnel create\nand the Zero Trust dashboard.\nThis wizard never contacts Cloudflare.",
+        "The first machine becomes the hub. Import the hub block\nfrom veg cloudflare setup. Choose its private hub.toml file; no JSON\nor AUD copying is needed. This wizard never contacts Cloudflare.",
     )?;
-    cloudflare_fields(current)
+    if let Some(current) = current
+        && prompt(|| {
+            confirm(format!(
+                "Keep the imported hub block for fleet {}?\n(values hidden)",
+                current.fleet_id
+            ))
+            .initial_value(true)
+            .interact()
+        })?
+        && use_hub_fleet(current, fleet)?
+    {
+        return Ok(current.clone());
+    }
+    choose_hub_block(fleet)
+}
+fn choose_hub_block(fleet: &mut String) -> Result<crate::cloudflare::files::HubBlock> {
+    loop {
+        let path = ask(
+            "Hub block file",
+            "hub.toml",
+            |s| expand_path(s).is_file(),
+            "Choose the hub block written by veg cloudflare setup.",
+        )?;
+        match crate::cloudflare::files::read_block(&expand_path(&path)) {
+            Ok(block) if use_hub_fleet(&block, fleet)? => return Ok(block),
+            Ok(_) => (), // No returns to this file prompt, retaining the Step 1 ID.
+            Err(error) => note("Choose a hub block", error)?,
+        }
+    }
+}
+fn check_hub_fleet(block: Option<&crate::cloudflare::files::HubBlock>, fleet: &str) -> Result<()> {
+    if block.is_some_and(|block| block.fleet_id == fleet) {
+        Ok(())
+    } else {
+        Err("Imported hub block and fleet ID differ; refusing to write media.".into())
+    }
 }
 
 fn adoption(current: Option<&Adoption>) -> Result<Adoption> {
@@ -967,9 +1014,10 @@ fn files_for(
         let default = iso
             .filter(|p| p.is_file())
             .map_or_else(latest_iso, |p| p.display().to_string());
-        let path = expand_path(&ask(
+        let path = expand_path(&ask_with_placeholder(
             "Input generic ISO",
             &default,
+            "Path to the generic ISO from cargo xtask iso",
             |s| expand_path(s).is_file(),
             "Choose an existing ISO file.",
         )?);
@@ -1116,7 +1164,11 @@ fn change_answer(
     }
     Ok(())
 }
-fn start_progress(plain: bool, message: &str, write: bool) -> Option<cliclack::ProgressBar> {
+pub(crate) fn start_progress(
+    plain: bool,
+    message: &str,
+    write: bool,
+) -> Option<cliclack::ProgressBar> {
     if plain {
         eprintln!("{message}");
         return None;
@@ -1129,7 +1181,7 @@ fn start_progress(plain: bool, message: &str, write: bool) -> Option<cliclack::P
     bar.start(message);
     Some(bar)
 }
-fn finish_progress(bar: Option<cliclack::ProgressBar>, message: &str, error: bool) {
+pub(crate) fn finish_progress(bar: Option<cliclack::ProgressBar>, message: &str, error: bool) {
     // cliclack 0.4 prints before clearing its ticker; clear first to prevent a stale frame.
     if let Some(bar) = bar {
         bar.clear();
@@ -1143,7 +1195,7 @@ fn finish_progress(bar: Option<cliclack::ProgressBar>, message: &str, error: boo
     }
 }
 #[allow(clippy::too_many_lines)]
-pub fn run(
+pub(super) fn run(
     iso: Option<&Path>,
     out: Option<&Path>,
     plain: bool,
@@ -1168,7 +1220,7 @@ pub fn run(
         if fleet_mode {
             "Create the installer for a whole fleet: one stick installs every machine.\nIt will hold secrets: treat the ISO and the stick like a password until you scrub it.\nYou will need: owner public keys, Wi-Fi details if not Ethernet, disk rules if the machines are not blank, and the Cloudflare settings from veg cloudflare setup.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
         } else {
-            "Create a personal copy of the generic ISO for ONE machine.\nIt may hold secrets: treat the resulting stick like a password until installed.\nYou will need: an owner public key, the target disk's serial or model if not using a blank disk, Wi-Fi details, and for a hub the tunnel JSON, team name and AUD tag.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
+            "Create a personal copy of the generic ISO for ONE machine.\nIt may hold secrets: treat the resulting stick like a password until installed.\nYou will need: an owner public key, the target disk's serial or model if not using a blank disk, Wi-Fi details, and for a hub the private hub block from veg cloudflare setup.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
         },
     )?;
     let mut fleet = if fleet_mode {
@@ -1198,10 +1250,21 @@ pub fn run(
         target: target_for(None, fleet_mode)?,
     };
     let initial_network = network(None)?;
+    let mut imported_hub = if let Some(f) = &mut fleet {
+        Some(required_hub_block(None, &mut f.id)?)
+    } else {
+        None
+    };
     let (initial_cloudflare, initial_adoption) = if initial_machine.role == Role::Hub {
         (
             if fleet_mode {
-                Some(required_hub_block(None)?)
+                Some(
+                    imported_hub
+                        .as_ref()
+                        .ok_or("missing hub block")?
+                        .cloudflare
+                        .clone(),
+                )
             } else {
                 cloudflare(None)?
             },
@@ -1233,8 +1296,9 @@ pub fn run(
                 format!("{} {uses}", f.cap)
             };
             body = format!(
-                "Fleet        {} machines: 1 hub, {nodes} {node_label}\nJoin         {join}, expires {}\nHostnames    veg-<model>-NN, assigned by the hub\n{}{}",
+                "Fleet        {} machines: 1 hub, {nodes} {node_label}\nFleet ID     {}\nJoin         {join}, expires {}\nHostnames    veg-<model>-NN, assigned by the hub\n{}{}",
                 f.count,
+                f.id,
                 super::utc_date(f.created_at + u64::from(f.days) * 86400),
                 if device.is_none() {
                     "Stick        Write to ONE stick; keep private until veg iso scrub\n"
@@ -1297,7 +1361,15 @@ pub fn run(
                             .interact()
                     })?;
                     match choice {
-                        0 => *f = fleet_settings(Some(f))?,
+                        0 => {
+                            *f = fleet_settings(Some(f))?;
+                            if let Some(block) = &imported_hub
+                                && !use_hub_fleet(block, &mut f.id)?
+                            {
+                                imported_hub = Some(choose_hub_block(&mut f.id)?);
+                            }
+                            config.cloudflare = imported_hub.as_ref().map(|b| b.cloudflare.clone());
+                        }
                         6 => {
                             note(
                                 "Join credential use cap",
@@ -1327,8 +1399,9 @@ pub fn run(
                         }
                         3 => config.network = network(Some(&config.network))?,
                         4 => {
-                            config.cloudflare =
-                                Some(required_hub_block(config.cloudflare.as_ref())?);
+                            imported_hub =
+                                Some(required_hub_block(imported_hub.as_ref(), &mut f.id)?);
+                            config.cloudflare = imported_hub.as_ref().map(|b| b.cloudflare.clone());
                         }
                         _ => {
                             (iso, out, save) = files_for(
@@ -1354,6 +1427,7 @@ pub fn run(
         }
     }
     let text = if let Some(f) = &fleet {
+        check_hub_fleet(imported_hub.as_ref(), &f.id)?;
         fleet_text(&config, f)?
     } else {
         Zeroizing::new(toml::to_string_pretty(&config).map_err(|_| "Could not encode config.")?)
@@ -1363,6 +1437,9 @@ pub fn run(
     }
     // Once saved, all later errors (including Ctrl-C) identify the reusable config.
     let result = (|| {
+        if let Some(f) = &fleet {
+            check_hub_fleet(imported_hub.as_ref(), &f.id).map_err(|e| e.to_string())?;
+        }
         if let Some(device) = device {
             let spinner = start_progress(
                 plain,
@@ -1553,20 +1630,17 @@ fn fleet_settings(current: Option<&FleetAnswers>) -> Result<FleetAnswers> {
     let cap = current
         .filter(|f| f.count == count)
         .map_or(count.saturating_sub(1).max(1), |f| f.cap);
-    let raw = veg_common::identity::random_hex(16)?;
-    let id = current.map_or_else(
-        || {
-            format!(
-                "{}-{}-{}-{}-{}",
-                &raw[..8],
-                &raw[8..12],
-                &raw[12..16],
-                &raw[16..20],
-                &raw[20..]
-            )
+    let id = ask_with_placeholder(
+        if current.is_some() {
+            "Fleet ID from veg cloudflare setup\n(clear it to take it from hub.toml at Step 5)"
+        } else {
+            "Fleet ID from veg cloudflare setup\n(leave empty to take it from hub.toml at Step 5)"
         },
-        |f| f.id.clone(),
-    );
+        current.map_or("", |f| f.id.as_str()),
+        "empty: use the ID in hub.toml",
+        |s| s.is_empty() || veg_common::validation::valid_uuid(s),
+        "Enter the lowercase UUID printed by veg cloudflare setup, or leave this empty.",
+    )?;
     Ok(FleetAnswers {
         id,
         secret: if let Some(f) = current {
@@ -1638,6 +1712,21 @@ fn quit_fleet(c: &InstallConfig, f: &FleetAnswers, out: &Path, save: Option<&Pat
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn media_write_requires_retained_import_fleet_binding() {
+        let c = veg_common::install_config::fleet::FleetConfig::parse(include_str!(
+            "../../../veg-common/tests/fixtures/fleet-v2.toml"
+        ))
+        .unwrap();
+        let block = crate::cloudflare::files::HubBlock {
+            fleet_id: "00000000-0000-0000-0000-000000000020".into(),
+            cloudflare: c.hub.unwrap(),
+            source: "hub.toml".into(),
+        };
+        assert!(check_hub_fleet(Some(&block), &block.fleet_id).is_ok());
+        assert!(check_hub_fleet(Some(&block), "00000000-0000-0000-0000-000000000099").is_err());
+        assert!(check_hub_fleet(None, &block.fleet_id).is_err());
+    }
     #[test]
     fn steps_validate_and_review_redacts() {
         assert!(valid_hostname("veg-hub-01"));

@@ -1,0 +1,65 @@
+**Score: 9/10.** All eight round-6 items are fixed, six with the proposed copy verbatim, and the two added sessions (default-first, not-a-hub-block) pass their checks. The default no-flag run reads cleanly end to end. No must-fix. Three should-fix items, all in refusals that the new early file check either introduced or moved to the first prompt, plus three polish items.
+
+Sources: the diff from 9492efe to 4b1e5ce for `crates/veg-cli` and `docs`, all twenty-one transcripts plus `args.json` and `checks.txt` under `/tmp/VOBP1T20-sessions-r7` (revision 4b1e5ce), and `mod.rs`, `files.rs`, `wizard.rs` and the runbook for strings no transcript shows.
+
+## Round-6 verification
+
+| # | Item | Status |
+| --- | --- | --- |
+| 1 | Empty Enter at the damaged-force Fleet ID prompt said "Input required" | Fixed the recommended way: `ask_with_placeholder` now passes `.required(false)` (`wizard.rs:102`) and the validator owns the empty case. damaged-hub-force 129–132 shows the real hint on an empty Enter, and the hint has the proposed copy. Every other `ask` caller has a hint that reads correctly for an empty answer, so the shared change is safe. |
+| 2 | Damaged-block message talked like setup inside personalise | Fixed with the proposed copy (`files.rs:51`), test at `tests.rs:1539` updated. No r7 session exercises it (see polish 6). |
+| 3 | Early "already exists" refusal only offered `--force` | Fixed with the proposed copy (`mod.rs:132`). No r7 session shows it (polish 6). |
+| 4 | No default happy-path session | Fixed: default-first runs `["setup"]`, decorated, accepts `hub.toml` at the first prompt and ends with the next-steps box naming the absolute path (549). |
+| 5 | "from chosen file" label | Fixed (decorated-rotation 122, rotation-wrong-fleet-id 122). |
+| 6 | Damaged addendum pointed at the wrong prompt | Fixed with the proposed copy (damaged-hub-force 27–28). |
+| 7 | Rotation hint said "--hub-out" | Fixed with the proposed copy (rotation-wrong-fleet-id 346–348). |
+| 8 | Runbook dangling fragment | Fixed (`hub-bootstrap.md:95–97`). |
+
+## What changed beyond the fixes
+
+The early check now reads the file's bytes once and refuses an unrelated readable file under `--force` before any other prompt (not-a-hub-block 22–31, zero API requests per its checks). It also re-verifies that the file is unchanged just before staging, before the SSH config and token prompts. Both are good behaviour; the copy they surface is where the remaining findings sit.
+
+## Should-fix
+
+**1. The new "not a hub block" refusal does not say why `--force` was ignored, and it is the only error that is not a sentence.** The owner typed `--force` to replace that file, accepted the default path, and gets `hub.toml is not a hub block from veg cloudflare setup; choose another file name` (not-a-hub-block 27–28). It has no full stop, the semicolon splice matches nothing else in the command, and "choose another file name" arrives after the prompt is gone. It also hides the rule that matters: `--force` replaces only hub blocks. Note that a hand-edited block with a misspelled key lands here too (the fixture at `tests.rs:1697`), so "move it away yourself" is the exit those owners need. Replace at `mod.rs:148` and the assertion at `tests.rs:1709`:
+
+```
+hub.toml is not a hub block from veg cloudflare setup, so --force will not
+replace it. Run setup again and enter a different file name at the first
+prompt, or move this file away yourself.
+```
+
+**2. Three terse errors now surface at the first prompt in a "What went wrong" box.** `check_hub_output` (`mod.rs:124–128`) returns `output exceeds 1 MiB`, `output must be a regular file, never a symlink` and `cannot inspect output`. In round 6 these only came from `Output::prepare` after the token. Now an owner who types `.` or `~/fleet/` at the output prompt sees the symlink line for a directory (the test at `tests.rs:1718–1726` confirms that pairing), lowercase, with no path and no next step. Replace the three strings in `mod.rs`:
+
+```
+hub.toml is not a regular file (a directory or a symlink, for example).
+Run setup again and enter a file name.
+```
+```
+hub.toml is larger than 1 MiB, so it cannot be a hub block. Run setup
+again and enter a different file name.
+```
+```
+Cannot inspect hub.toml. Check the path and permissions.
+```
+
+The copies in `files.rs:171–197` serve both hub.toml and the SSH config and only fire if the early check was bypassed, so they can stay generic.
+
+**3. "output changed during setup; refusing to overwrite" names nothing and says nothing about what was kept.** `prepare_hub_output` (`mod.rs:170`) fires between the last answer and the SSH-config inspection, so nothing has been created yet. Say so, and name the file:
+
+```
+hub.toml changed while setup was asking questions. Nothing was written
+or created; run setup again.
+```
+
+The matching assertion is at `tests.rs:1767`. The SSH-config twin at `mod.rs:624` fires after the token is pasted, so leave it.
+
+## Polish
+
+4. **The no-force "already exists" message presumes the file is a hub block.** An owner with an unrelated `hub.toml` in the working directory is told to "rerun with --force" and then, under item 1, that `--force` will not. Add one clause so the first message covers both: "To rotate this fleet's tunnel credential and replace the file, rerun with --force (this replaces only a hub block from setup); the credential on any installed hub stops working, and that hub must be reinstalled or updated by hand."
+
+5. **The runbook does not mention the unrelated-file refusal.** After "Existing output is refused unless `--force`." at `hub-bootstrap.md:87` add: "`--force` replaces only a hub block from setup, valid or damaged; any other file at that path is refused."
+
+6. **Coverage.** No r7 transcript shows the no-force "already exists" box in the default path, and no personalise session chooses a damaged block, so the round-6 item 2 and item 3 copy has only been checked in tests. One `setup` run against an existing valid `hub.toml` and one `personalize` run choosing a damaged file would close that.
+
+With items 1 to 3 done this is ready for the founder-present dry run. Item 2 is the one most likely to be hit by someone typing a directory at the first prompt.

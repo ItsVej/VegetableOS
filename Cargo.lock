@@ -1630,11 +1630,13 @@ dependencies = [
 name = "veg-cli"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "cliclack",
  "console",
  "crc32fast",
  "ctrlc",
  "fatfs",
+ "percent-encoding",
  "rustix",
  "serde",
  "serde_json",

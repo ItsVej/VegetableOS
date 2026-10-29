@@ -312,3 +312,70 @@ fn printed_saved_answers_command_passes_the_cli_parser() {
     let error = run(&argv[2..]).unwrap_err();
     assert_eq!(error, File::open(&iso).unwrap_err().to_string());
 }
+
+#[test]
+fn setup_hub_block_import_round_trips_into_fleet_media() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("generic.iso");
+    fixture(&source);
+    let config = dir.path().join("profile.toml");
+    let fixture = include_str!("../../../veg-common/tests/fixtures/fleet-v2.toml");
+    let mut fleet = veg_common::install_config::fleet::FleetConfig::parse(fixture).unwrap();
+    let hub = fleet.hub.take().unwrap();
+    let block = dir.path().join("hub.toml");
+    fs::write(
+        &block,
+        format!(
+            "fleet_id = {:?}\n[cloudflare]\n{}",
+            fleet.fleet.id,
+            toml::to_string(&hub).unwrap()
+        ),
+    )
+    .unwrap();
+    fs::write(&config, toml::to_string(&fleet).unwrap()).unwrap();
+    let merged = load_config(&config, Some(&block)).unwrap();
+    let MediaConfig::Fleet(imported) = MediaConfig::parse(&merged).unwrap() else {
+        panic!("fleet expected");
+    };
+    assert_eq!(imported.fleet.id, fleet.fleet.id);
+    let imported_hub = imported.hub.unwrap();
+    assert_eq!(
+        toml::to_string(&hub).unwrap(),
+        toml::to_string(&imported_hub).unwrap()
+    );
+    let output = dir.path().join("fleet.iso");
+    personalize(&source, &config, &output, true, Some(&block)).unwrap();
+    let mut file = File::open(output).unwrap();
+    let partition = locate(&mut file).unwrap();
+    assert_eq!(
+        *read_config(&mut file, &partition).unwrap().unwrap(),
+        *merged
+    );
+    let original_output = fs::read(dir.path().join("fleet.iso")).unwrap();
+    let original_source = fs::read(&source).unwrap();
+    let expected_id = fleet.fleet.id.clone();
+    fleet.fleet.id = "00000000-0000-0000-0000-000000000099".into();
+    fs::write(&config, toml::to_string(&fleet).unwrap()).unwrap();
+    let error = personalize(
+        &source,
+        &config,
+        &dir.path().join("fleet.iso"),
+        true,
+        Some(&block),
+    )
+    .unwrap_err();
+    assert_eq!(
+        error,
+        format!(
+            "This hub block was made for fleet {expected_id}, but the config file names fleet 00000000-0000-0000-0000-000000000099. Choose the hub block made for that fleet, or change the config file's fleet ID to {expected_id}."
+        )
+    );
+    assert_eq!(fs::read(&source).unwrap(), original_source);
+    assert_eq!(
+        fs::read(dir.path().join("fleet.iso")).unwrap(),
+        original_output
+    );
+    fs::write(&block, "credentials_json = 'FAKE-DO-NOT-ECHO'").unwrap();
+    let error = load_config(&config, Some(&block)).unwrap_err();
+    assert!(!error.contains("FAKE-DO-NOT-ECHO"));
+}

@@ -46,8 +46,8 @@ class Fixture(http.server.BaseHTTPRequestHandler):
 
 server = http.server.HTTPServer(("127.0.0.1", 0), Fixture)
 threading.Thread(target=server.serve_forever, daemon=True).start()
-credentials = output / "FAKE-tunnel.json"
-credentials.write_text(json.dumps({"AccountTag": "0" * 32, "TunnelID": "00000000-0000-0000-0000-000000000000", "TunnelSecret": "A" * 43 + "="}))
+credentials = output / "FAKE-hub.toml"
+credentials.write_text("fleet_id = '00000000-0000-0000-0000-000000000020'\n[cloudflare]\ntunnel_id = '00000000-0000-0000-0000-000000000000'\ncredentials_json = '" + json.dumps({"AccountTag": "0" * 32, "TunnelID": "00000000-0000-0000-0000-000000000000", "TunnelSecret": "A" * 43 + "="}) + "'\nssh_hostname = 'ssh.example.com'\naccess_team = 'fake-team'\naccess_aud = '" + "0" * 64 + "'\n")
 os.chmod(credentials, 0o600)
 fixture_home = output / "home"
 (fixture_home / ".ssh").mkdir(parents=True, exist_ok=True)
@@ -149,10 +149,7 @@ try:
         send("Wi-Fi passphrase", b"FAKE-WIFI-PASSWORD\r")
         send("Confirm Wi-Fi passphrase", b"FAKE-WIFI-PASSWORD\r")
         send("Configure Cloudflare now?", b"y")
-        send("Tunnel credentials JSON file", str(credentials).encode() + b"\r")
-        send("SSH hostname routed", b"ssh.example.com\r")
-        send("Access team name", b"fake-team\r")
-        send("Access AUD tag", b"0" * 64 + b"\r")
+        send("Hub block file", replace(str(credentials)))
     send("Input generic ISO", replace(str(iso)))
     send("Personal ISO output path", b"\r" if derived else replace(str(output / "wizard-personal.iso")))
     send("Also save these answers", b"y" if save_initially else b"n")
