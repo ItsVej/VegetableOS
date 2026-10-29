@@ -45,6 +45,7 @@ FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d11697
 LABEL org.opencontainers.image.version="0.1.0-beta"
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     --mount=type=bind,from=starship,target=/mnt/starship \
+    --mount=type=bind,source=image/restore-caps.sh,target=/mnt/restore-caps.sh \
     # Native VM support is explicit: Incus's weak dependencies must not decide it.
     dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
       incus incus-client incus-agent qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
@@ -60,6 +61,8 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
       'sssd*' udisks2 mdadm libblockdev-mdraid nfs-utils rpm-ostree toolbox \
       'qemu-user-static*' WALinuxAgent-udev NetworkManager-cloud-setup \
       cloud-utils-growpart python3-boto3 python3-botocore \
+    # Apply only capabilities; RPM 6's --setcaps also restores modes/ownership.
+    && sh /mnt/restore-caps.sh \
     && tar -xzf /mnt/starship/starship.tar.gz -C /usr/bin starship \
     && chmod 0755 /usr/bin/starship \
     && rm -f /usr/lib/ostree/prepare-root.conf \
@@ -73,7 +76,7 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     && systemctl mask NetworkManager-wait-online.service systemd-homed.service systemd-homed-activate.service \
     # Row 3: no automatic OS updates; upgrades are passkey change sets.
     && systemctl mask bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service \
-    && rm -rf /var/log/* /var/cache/* /var/lib/dnf /tmp/* \
+    && rm -rf /boot/* /var/log/* /var/cache/* /var/lib/dnf /tmp/* \
     # Docker bind-mounts resolv.conf at /run/systemd/resolve during builds; keep only that directory
     # and the container marker, remove everything else in /run.
     && find /run -mindepth 1 -maxdepth 1 ! -name systemd ! -name .containerenv -exec rm -rf {} + \
@@ -84,6 +87,7 @@ COPY image/rootfs/ /
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt
 COPY image/checks/ /tmp/checks/
 RUN set -eu; \
+    sh /tmp/checks/caps.sh; \
     bash /tmp/checks/overview.sh; \
     set -- /usr/lib/modules/*; \
     if [ "$#" -ne 1 ]; then echo 'Expected exactly one kernel for initramfs regeneration'; exit 1; fi; \

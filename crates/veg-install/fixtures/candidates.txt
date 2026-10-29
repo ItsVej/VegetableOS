@@ -1,0 +1,7 @@
+
+  /dev/sda       disk       64.0 GiB  serial BLANK                blank
+  /dev/sdb       disk       64.0 GiB  serial DATA                 holds data
+  /dev/sdc       disk       64.0 GiB  serial MOUNTED              in use (mounted or installer medium)
+  /dev/sdd       disk        0.0 GiB  serial SMALL                too small (< 64 GiB)
+  /dev/sr0       rom        64.0 GiB  serial -                    not a disk target
+  /dev/loop0     disk       64.0 GiB  serial LOOP                 not a disk target

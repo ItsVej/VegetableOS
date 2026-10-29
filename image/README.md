@@ -582,8 +582,9 @@ composefs root’s synthetic capacity is omitted. “Machine” uses the product
 field has its own coloured key; section headers are bold/underlined in the brand
 colour, and the first line gives the hostname in bold brand colour. Green usage
 percentages use the brand colour; yellow/red warning thresholds are retained.
-The QEMU harness and captures remain task evidence outside Git; #VOBP1T14 owns
-the committed integration harness.
+The S1–S7 QEMU harness is now committed under `xtask/itest/installer/`; run it
+with `cargo xtask itest installer` (see [bench commands](../docs/dev-bench.md)).
+The earlier SSH overview captures remain task evidence outside Git.
 
 The T13 ISO previously passed S1–S7: ambiguous/data-only aborts without disk changes,
 automatic and explicit installs, real CD-ROM/USB firmware boots, installed
@@ -591,5 +592,50 @@ systemd-boot/composefs inspection, and A→B→A switch/rollback with distinct b
 digests. After the probe/display corrections, S6/S7 and the SSH checks passed
 again; S1–S5 were not rerun because the installer was unchanged. The installed
 service also exposed the staged digest and attention flag
-during S7. The four T12 RPM file-capability mismatches remain the documented T14
-follow-up; this task does not change them.
+during S7. The four T12 RPM file-capability mismatches are addressed by T14 below.
+
+## RPM file capabilities (#VOBP1T14)
+
+The pinned Fedora bootc base records capabilities for `newuidmap`, `newgidmap`,
+`arping` and `clockdiff` in its RPM database, but its materialized Docker root has
+none: the registry layers carry `security.capability` on the OSTree objects that
+`/usr/bin` hardlinks to, and Docker drops those xattrs when it materializes
+hardlinked layer entries. `image/restore-caps.sh` repairs this during the image
+build for **all installed packages**, and changes nothing else:
+
+- it applies only the `setcap` values recorded in each package's `%{FILECAPS}`;
+  any `setcap` error fails the build, and so does a capability-bearing file that
+  the RPM database lists but the image lacks;
+- it captures `rpm -Va --nofiledigest` before and after, and fails unless the only
+  difference is that `P` (capability) flags disappeared.
+
+`image/checks/caps.sh` then checks the four exact `getcap` values
+(`cap_setuid=ep`, `cap_setgid=ep`, `cap_net_raw=p` twice) as a positive check and
+rejects **any** `P` mismatch in `rpm -Va`, before and after rechunking. Other RPM
+differences, such as normalized timestamps, are not capability failures.
+
+The installed-system assertion is S6 in the committed installer suite:
+`rpm -Va` output and exit status are captured in `s6.drill.log`; any `P` mismatch
+fails S6. The suite also checks actual bootc/systemd-boot state, updater success,
+CD-ROM firmware boot/ISO boundaries, USB boot, and A→B→A with distinct boot
+digests, BLS counts/defaults and no staged deployment after rollback. Scratch
+disks are removed on exit and logs remain under `target/itest/installer/`.
+
+Docker **export** is a separate path used for the live squashfs. Its tar retains
+`security.capability` in PAX headers, but plain GNU tar extraction ignores those
+xattrs by default. The ISO builder now explicitly extracts with `--xattrs
+--xattrs-include=security.capability` and checks the same four exact capability
+values. SELinux labels still require relabeling. The installed payload uses
+Docker **save**, skopeo's
+OCI transport and bootc, independently of the exported live root.
+
+The registry layers contain the capabilities on regular OSTree object files;
+`/usr/bin` entries hardlink to those objects. Extracting both entries with GNU
+tar and xattrs retains all four capabilities. Docker's materialized base lacks
+them on both paths (confirmed with a read-only image mount, independently of
+container startup). The first observed loss is Docker layer materialization of
+these hardlinks, before the VegetableOS build. An isolated Docker import of the
+same files reproduces the loss with OSTree-style hardlinks; an otherwise
+equivalent regular-file archive retains all four capabilities. Rechunking, Docker save, skopeo
+conversion and bootc installation preserve the repaired capabilities, verified
+separately in the task evidence.

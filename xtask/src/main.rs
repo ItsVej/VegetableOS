@@ -1,7 +1,9 @@
 //! Repository automation entrypoint: `cargo xtask <command>`.
 
+mod devvm;
 mod image;
 mod iso;
+mod itest;
 
 use std::process::ExitCode;
 
@@ -10,14 +12,15 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None | Some("help" | "--help" | "-h") => {
             println!(
-                "usage: cargo xtask <command>\n\n  image [--tag <tag>]  Build and lint the bootc image (default: veg:dev)\n  iso [--image <image>] [--out <directory>]  Build the generic installer ISO"
+                "usage: cargo xtask <command>\n\n  image [--tag <tag>]  Build and lint the bootc image (default: veg:dev)\n  iso [--image <image>] [--out <directory>]  Build the generic installer ISO\n  devvm up|down|status|ssh  Manage the local Docker/KVM bench\n  itest installer|smoke    Run explicit integration tests"
             );
             ExitCode::SUCCESS
         }
-        Some(command @ ("image" | "iso")) => match if command == "image" {
-            image::run(&args[1..])
-        } else {
-            iso::run(&args[1..])
+        Some(command @ ("image" | "iso" | "devvm" | "itest")) => match match command {
+            "image" => image::run(&args[1..]),
+            "iso" => iso::run(&args[1..]),
+            "devvm" => devvm::run(&args[1..]),
+            _ => itest::run(&args[1..]),
         } {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {

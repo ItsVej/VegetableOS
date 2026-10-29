@@ -80,14 +80,28 @@ impl Snapshot {
             let _ = write!(
                 out,
                 "\n  {:<14} {:<5} {:>9.1} GiB  serial {:<20} {state}",
-                d.name,
-                d.kind,
+                terminal_text(&d.name),
+                terminal_text(&d.kind),
                 gib,
-                d.serial.as_deref().unwrap_or("-")
+                terminal_text(d.serial.as_deref().unwrap_or("-"))
             );
         }
         out
     }
+}
+
+// Escape untrusted probe fields without changing the table's own line breaks.
+fn terminal_text(value: &str) -> String {
+    value
+        .chars()
+        .flat_map(|c| {
+            if c.is_control() {
+                c.escape_default().collect::<Vec<_>>()
+            } else {
+                vec![c]
+            }
+        })
+        .collect()
 }
 
 /// Read an optional, literal, case-sensitive veg.disk serial.

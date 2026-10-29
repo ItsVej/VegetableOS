@@ -1,0 +1,27 @@
+**CLEAN REVIEW.** Round 4 of #VOBP1T14 at 3aefa5d has no findings of Low severity or higher. There is one optional nit about wording in the review record.
+
+## What I checked
+- **Scope:** `git diff --stat e5a11fe8 HEAD` lists only `image/README.md` and the four `reviews/p1/VOBP1T14*` files. The working tree is clean. No code, scripts, Containerfile or tests changed since the tree the bench tested.
+- **README against `image/restore-caps.sh`:** the capability section now matches the script.
+  - Root cause: the README says Docker drops `security.capability` on OSTree hardlinked layer entries.
+  - It applies only `%{FILECAPS}` values with `setcap`, and any error fails the build. This matches `restore-caps.sh:16-25` (`set -eu`). The build-step call is `Containerfile:65`.
+  - A capability-bearing file that is missing from the image fails the build (`:18-30`).
+  - It compares `rpm -Va --nofiledigest` before and after, and only `P` flags may disappear (`:8-14`, `:31-53`, including the check that no `P` remains at `:47-50`).
+  - The `caps.sh` paragraph and its four exact `getcap` values were kept.
+  - Nothing in `image/` mentions `rpm --setcaps -a`, `--restore` or the recreated `/boot/efi` any more. The remaining `--setcaps` hit is the `Containerfile:64` comment explaining why the script avoids it, which is accurate.
+- **Round-3 Low:** fixed.
+- **Round-3 nit (`rm -rf /boot/*`, `Containerfile:79`):** still in the code, and recorded as a follow-up in `reviews/p1/VOBP1T14.md:58-59`. That is acceptable.
+
+## Review record vs. evidence (`reviews/p1/VOBP1T14.md`)
+These claims match `/tmp/VOBP1T14-suite/VOBP1T14-evidence.txt` and its logs:
+- **Host and commit:** host `db-probook-01`, Docker 29.9.2 (`round2-run-context.txt:28`), nested `Y`, commit 9c28eaa with tree e5a11fe8.
+- **Tests:** 53 Rust, 6 script and 1 UI test. The targeted run had 52 tests (33, 3 and 16). The 33 are the disk-selector tests in `crates/veg-install/src/tests.rs`, so "selector" is a fair label.
+- **Image and ISO:** `RPM-CAPS-ONLY-PASS` and `RPM-CAPS-PASS`. The ISO is 2,068,981,760 bytes. The five `getcap` entries include `gst-ptp-helper`.
+- **Installer suite:** S1–S7 PASS. S6 exited 1 with no `P` flag. The El Torito, BLS and `systemd-boot-update.service` checks appear in `iso-layout.txt` and `s7.drill.log`.
+- **Dev VM:** 11 GiB comes from `devvm.rs:355` (`-m 11264`). SSH ran on `127.0.0.1:2222`, and the smoke-test SSH and KVM checks passed.
+- **Round 1–3 summaries:** they match the raw review files.
+
+## Findings
+**Nit (optional): `reviews/p1/VOBP1T14.md:43`.** It says "`cargo xtask devvm up` (installed dev VM, …)". The evidence says this run "reused the existing base disk, no reinstall" and "No claim is made that the retained base was reinstalled" (evidence.txt:26, 30-31). A reader could take the current line to mean the dev VM was reinstalled from the reviewed image. The rebuilt image was tested on an installed system by S6/S7, so nothing is actually uncovered. Possible wording: "`devvm up` (reused the retained installed base; 11 GiB, …)".
+
+I did not rerun `mise run check`, the image build or QEMU; I relied on the bench evidence and your note that the check passes. I wrote no files, so the ROUND4 and VERDICT placeholders are still yours to fill.

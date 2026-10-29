@@ -251,3 +251,27 @@ rejects!(
     "",
     "already hold data"
 );
+
+#[test]
+fn candidates_table_matches_fixture_and_all_state_labels() {
+    let snapshot = Snapshot::parse(include_str!("../fixtures/candidates.json")).expect("fixture");
+    assert_eq!(
+        snapshot.candidates(),
+        include_str!("../fixtures/candidates.txt").trim_end()
+    );
+}
+
+#[test]
+fn candidate_fields_escape_terminal_controls_even_for_rejected_names() {
+    let mut snapshot = Snapshot::parse(ONE).expect("fixture");
+    snapshot.blockdevices[0].name = "/dev/evil\x1b[2J\n".into();
+    snapshot.blockdevices[0].serial = Some("SER\r\t\x1b[31m\u{009b}red".into());
+    snapshot.blockdevices[0].kind = "disk\x07".into();
+    let error = select(&snapshot, None)
+        .expect_err("unsafe name")
+        .to_string();
+    assert!(error.contains(r"/dev/evil\u{1b}[2J\n"), "{error}");
+    assert!(error.contains(r"SER\r\t\u{1b}[31m\u{9b}red"), "{error}");
+    assert!(error.contains(r"disk\u{7}"), "{error}");
+    assert!(!error.chars().any(|c| c.is_control() && c != '\n'));
+}

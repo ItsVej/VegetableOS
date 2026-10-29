@@ -158,7 +158,7 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     };
     // The raw probe goes to the journal and serial console only; the screen gets the summary.
     eprintln!("VegetableOS: Full disk snapshot: {json}");
-    "(see the full disk snapshot above)".clone_into(candidates);
+    "(see the full disk snapshot in the journal and serial console)".clone_into(candidates);
     let snapshot = Snapshot::parse(&json).map_err(|e| e.to_string())?;
     *candidates = snapshot.candidates();
     SELECTING.store(true, Ordering::SeqCst);
@@ -207,7 +207,6 @@ fn main() -> ExitCode {
     match run(&args, &mut candidates) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            // Selection errors already carry the candidate list; never print it twice.
             // Selection errors carry the list; after selection it was already printed.
             if error.contains("Candidate disks:") || SELECTED.load(Ordering::SeqCst) {
                 log(&format!("installation aborted: {error}"));

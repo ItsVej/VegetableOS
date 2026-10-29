@@ -11,7 +11,14 @@ mkdir -p /work/rootfs /work/iso/LiveOS /work/iso/veg /work/esp/EFI/BOOT /work/es
 root=/work/rootfs
 iso=/work/iso
 esp=/work/esp
-tar --numeric-owner -xf /output/rootfs.tar -C "$root"
+# Docker export retains security.capability in PAX headers. GNU tar ignores
+# those headers unless explicitly enabled; retain them in the live squashfs.
+tar --xattrs --xattrs-include=security.capability --numeric-owner -xf /output/rootfs.tar -C "$root"
+[ "$(chroot "$root" getcap /usr/bin/newuidmap)" = '/usr/bin/newuidmap cap_setuid=ep' ]
+[ "$(chroot "$root" getcap /usr/bin/newgidmap)" = '/usr/bin/newgidmap cap_setgid=ep' ]
+[ "$(chroot "$root" getcap /usr/bin/arping)" = '/usr/bin/arping cap_net_raw=p' ]
+[ "$(chroot "$root" getcap /usr/bin/clockdiff)" = '/usr/bin/clockdiff cap_net_raw=p' ]
+printf 'ISO-LIVE-CAPS-PASS: four RPM capabilities preserved after Docker export\n'
 # docker create adds runtime markers; this tree will boot on real hardware.
 rm -f "$root/.dockerenv" "$root/run/.containerenv"
 # Docker export does not retain SELinux xattrs. Label the live tree with its own
