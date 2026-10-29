@@ -1,0 +1,37 @@
+#!/usr/bin/env python3
+"""Create a read-only transport disk; never forward a socket, key or host path."""
+import hashlib
+import json
+import os
+import pathlib
+import shutil
+import subprocess
+import sys
+
+root = pathlib.Path(__file__).resolve().parents[2]
+artifacts = root / 'target/template'
+out = pathlib.Path(sys.argv[1])
+record = json.loads((artifacts / 'artifacts.json').read_text())
+stage = out / 'input-stage'
+stage.mkdir()
+try:
+    for artifact in record['artifacts']:
+        source = artifacts / artifact['file']
+        with source.open('rb') as stream:
+            assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
+        shutil.copyfile(source, stage / artifact['file'])
+    shutil.copyfile(artifacts / 'artifacts.json', stage / 'artifacts.json')
+    for name in ('smoke.py', 'tools.json'):
+        shutil.copyfile(root / 'templates/ubuntu-26.04' / name, stage / name)
+    assert hashlib.sha256((stage / 'tools.json').read_bytes()).hexdigest() == record['tools_sha256']
+    size = sum(f.stat().st_size for f in stage.iterdir()) + 256 * 1024 * 1024
+    with (out / 'template-input.raw').open('xb') as stream:
+        stream.truncate(size)
+    subprocess.run(['docker', 'run', '--rm', '--pull=never', '--network', 'none',
+                    '--mount', f'type=bind,src={out},dst=/work',
+                    '--env', f'OWNER={os.getuid()}:{os.getgid()}',
+                    'vegetableos-itest:t14', 'bash', '-ec',
+                    'mkfs.ext4 -q -F -d /work/input-stage /work/template-input.raw; '
+                    'chown "$OWNER" /work/template-input.raw'], check=True)
+finally:
+    shutil.rmtree(stage)

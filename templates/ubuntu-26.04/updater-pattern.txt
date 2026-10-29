@@ -1,0 +1,1 @@
+^(apt-daily|apt-news|motd-news|ua-|esm-|ubuntu-advantage|ubuntu-pro|fwupd|snapd|unattended-upgrades|update-notifier|pollinate).*[.](service|timer|socket)$

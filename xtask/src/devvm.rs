@@ -316,16 +316,42 @@ pub fn run(args: &[String]) -> Result<(), String> {
 /// A disposable devvm profile: preserves the ordinary bench's disks and keys.
 /// The guest has no outbound access. Only the root test script sees its disk.
 pub fn pool_test() -> Result<(), String> {
+    offline_test(false)
+}
+
+pub fn template_test() -> Result<(), String> {
+    offline_test(true)
+}
+
+fn offline_test(template: bool) -> Result<(), String> {
     let root = itest::workspace()?;
-    let dir = itest::directory(&root.join("target/itest/pool/pool-devvm"), &root)?;
+    let suite = if template { "template" } else { "pool" };
+    let dir = itest::directory(
+        &root.join(format!("target/itest/{suite}/pool-devvm")),
+        &root,
+    )?;
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     let _lock = itest::lock(&dir)?;
     if state(&dir)? != "stopped" || dir.join("base.qcow2").exists() {
-        return Err("pool test VM already exists; inspect its state before cleanup/retry".into());
+        return Err(format!(
+            "{suite} test VM already exists; inspect its state before cleanup/retry"
+        ));
     }
     let iso = root.join("target/iso/vegetableos-live.iso");
-    fs::write(dir.join("pool-test.sh"), include_bytes!("../itest/pool.sh"))
-        .map_err(|e| e.to_string())?;
+    let script: &[u8] = if template {
+        include_bytes!("../itest/template.sh")
+    } else {
+        include_bytes!("../itest/pool.sh")
+    };
+    fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
+    if template {
+        execute(
+            Command::new("python3")
+                .current_dir(&root)
+                .arg(root.join("templates/ubuntu-26.04/test-input.py"))
+                .arg(&dir),
+        )?;
+    }
     let result = up(&dir, &["--iso".into(), iso.to_string_lossy().into_owned()]);
     // The existing offline boot-drill service runs the real CLI and powers off
     // even on assertion failure. QEMU also has a 20-minute outer deadline.
@@ -336,7 +362,9 @@ pub fn pool_test() -> Result<(), String> {
         thread::sleep(Duration::from_secs(2));
     }
     if state(&dir)? != "stopped" {
-        return Err("pool VM still active; disks retained for inspection".into());
+        return Err(format!(
+            "{suite} VM still active; disks retained for inspection"
+        ));
     }
     let log = fs::read_to_string(dir.join("pool.drill.log")).unwrap_or_default();
     print!("{log}");
@@ -355,12 +383,24 @@ pub fn pool_test() -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .contains("reboot: Power down")
     {
-        return Err("pool VM did not confirm graceful poweroff; inspect serial logs".into());
+        return Err(format!(
+            "{suite} VM did not confirm graceful poweroff; inspect serial logs"
+        ));
     }
-    if !log.lines().any(|l| l.trim() == "POOL-SUITE-COMPLETE") {
-        return Err("pool guest assertions failed; inspect pool.drill.log".into());
+    let marker = if template {
+        "TEMPLATE-SUITE-COMPLETE"
+    } else {
+        "POOL-SUITE-COMPLETE"
+    };
+    if !log.lines().any(|l| l.trim() == marker) {
+        return Err(format!(
+            "{suite} guest assertions failed; inspect pool.drill.log"
+        ));
     }
-    println!("POOL PASS: disposable dev VM and scratch disks removed");
+    println!(
+        "{} PASS: disposable dev VM and scratch disks removed",
+        if template { "template" } else { "POOL" }
+    );
     Ok(())
 }
 

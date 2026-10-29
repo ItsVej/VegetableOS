@@ -1,0 +1,62 @@
+[
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-security/InRelease",
+    "sha256": "118b62a4c8cfb3f0326867f38f163bd904b385a086f1f8c3cdf11b1d9d784149"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-security/universe/binary-amd64/Packages.xz",
+    "sha256": "eb49764b59f6a8086f992e0c2bb98e6c211913a500a073b04a6c2798bba24773"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-security/main/binary-amd64/Packages.xz",
+    "sha256": "7810a08ea76f8601a1431449b4422b667fd1e88998a2c4b2a7768a2f7c155a09"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-security/restricted/binary-amd64/Packages.xz",
+    "sha256": "62d2c6c804fe06fe344bffefd84eaad74f5aba06f5f974aad29224f6e0393a02"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-security/multiverse/binary-amd64/Packages.xz",
+    "sha256": "94870f8cc13dd7606dab2d8ec411b0a3bda858454594a11404a0413c06c00b40"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute/InRelease",
+    "sha256": "45f95ce276cdba3e41870516a130e03c58b8b7a79e9546b0efe9e526d255740c"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute/multiverse/binary-amd64/Packages.xz",
+    "sha256": "649e6c37f2c1fa6b2d5081bc7714c9e2ad66083005bb80fab34c3c537781a1c9"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute/main/binary-amd64/Packages.xz",
+    "sha256": "ed9ac41cb263efaecc5a06a0742dc56570e2fb5ff94c4f2e4b2fbdcddd73cf24"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute/universe/binary-amd64/Packages.xz",
+    "sha256": "1587be86d66d38542325215e0e109f75bd695c8f24d793ace2762038a6ad581e"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute/restricted/binary-amd64/Packages.xz",
+    "sha256": "147c90b597ef6c1d1480f9cfe44f49201e9c2c0a1071f3ebec9e4de51690ccbd"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-updates/InRelease",
+    "sha256": "e0d0032c70285061f7ddac8bfa09498c6de13c68756a55f608247e46becbb7ab"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-updates/restricted/binary-amd64/Packages.xz",
+    "sha256": "fcac63f21536af0804e4ea9e09509bf67c8f05b8af88aa5b1565e732a57f95ee"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-updates/multiverse/binary-amd64/Packages.xz",
+    "sha256": "badafaf56a17a0e36cd156e6dadbd156942c78c044674c6f43c0e0889cc33eed"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-updates/main/binary-amd64/Packages.xz",
+    "sha256": "a058074729c51818740d46ba1df6e3b0a5fe9a914d442244d25efd9a7d71782d"
+  },
+  {
+    "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/dists/resolute-updates/universe/binary-amd64/Packages.xz",
+    "sha256": "8f95cf8b7044a2bacb6d9544d1b894df730f7cd0451aedd8b732b73c4e9eeed3"
+  }
+]

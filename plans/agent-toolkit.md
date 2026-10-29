@@ -1,6 +1,6 @@
 # Agent toolkit (founder list, 2026-10-27)
 
-This is the founder's required toolkit for **agent workspaces**. It installs into the Ubuntu 24.04 workspace
+This is the founder's required toolkit for **agent workspaces**. It installs into the Ubuntu 26.04 workspace
 **template**, not the host image. The host stays slim, with only the operator kit (decision 32). Each
 entry is one of three kinds:
 
@@ -10,6 +10,8 @@ entry is one of three kinds:
 - **conditional:** installed, but `AGENTS.md` keeps the founder's "use when" note.
 
 The template is built in phase 2 tasks #VOBP2T2–#VOBP2T5.
+
+On Ubuntu 26.04 the unprefixed coreutils are uutils (Ubuntu's default, founder decision 2026-10-29), and GNU coreutils is installed as gnu* commands.
 
 **Workspace context.** Every tool runs inside a guest VM and is installed **without credentials**. No model,
 GitHub, SSH, cloud or production credential is ever provisioned (invariant 2). The guest reaches only the

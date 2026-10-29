@@ -1,0 +1,69 @@
+**Not a clean review.** Every security and pinning item checks out, and F1, F2 and the round-2 nits are fixed. One should-fix finding remains, about coreutils (question 4). I read `git diff d78a7d7..HEAD`, the full PR `git diff 0a650a3..HEAD`, the template sources and lockfiles, the image checks, the itest scripts and the r3 evidence. I applied the code-review, security-review and tdd lenses. I ran no builds or mise tasks.
+
+## Should-fix
+
+**S1. Plain coreutils commands are uutils, but `tools.json` says "coreutils 9.7"** (`templates/ubuntu-26.04/template.json`, coreutils entry)
+- **What happens:** the inventory checks `gnuls --version` and pins `gnu-coreutils 9.7-3ubuntu2.1`. The commands agents actually run (`ls`, `cp`, `sort`, `date`, `timeout`) are uutils from the base image. Their version is not recorded or checked anywhere.
+- **Why it matters:** `tools.json` is the single source for the AGENTS.md tool section (#VOBP4T5). Agents would be told GNU coreutils 9.7 is installed and then get uutils behaviour, with its known edge-case differences from GNU. A wrong manifest is worse than either choice.
+- **My judgement:** for agent workspaces, GNU should be the default.
+  - Agents' habits and repository scripts assume GNU.
+  - The fleet hosts and CI runners run GNU.
+  - The toolkit row says "GNU coreutils" for "standard file operations", which describes the default commands, not a `gnu*`-prefixed side install.
+- **The toolkit plan is not explicit.** It says GNU but never says "unprefixed default", because on 24.04 nobody had to ask. Add one sentence to `plans/agent-toolkit.md` either way.
+- **Fix, in order of preference:**
+  1. Make GNU the default through Ubuntu's own switch package, if the snapshot has one. I believe it is called `coreutils-from-gnu`, but I have not checked that it exists in 26.04. It must be hash-locked, and dpkg must install it without `--force-remove-essential` or any other force flag. Then point the inventory at `ls --version` and keep the GNU 9.7 pattern.
+  2. If that needs a force flag, keep uutils as the default. Have the founder confirm that, add uutils and its version to `template.json`/`tools.json` with an `ls --version` check, and record the decision.
+
+  Do not try to fix this with PATH. It misses absolute `/usr/bin/*` paths and systemd units, so it would only half-fix it.
+
+## Nits
+
+1. **There is no evidence the partitions were preserved.** `build.sh` is safe by construction:
+   - `sfdisk -N 1 ',+'` keeps partition 1's start, type and UUID, and sfdisk cannot overlap other partitions.
+   - `--relocate gpt-bak-std` keeps the disk GUID.
+   - `resize2fs` keeps the filesystem UUID.
+   - The loop device is bounded by `--sizelimit`, and `e2fsck` must return 1 or less.
+
+   But the evidence table cites "sfdisk/e2fsck/resize2fs logs", and the evidence file contains none. The `cloudimg-rootfs` name check also runs only after the partition was resized. Dump `sfdisk --json` before and after, and assert that only partition 1's size changed and that partition 1 ends last on disk. This is low risk, because a wrong edit would only damage the scratch copy and then fail the name check.
+2. **Decision 43 says "runner VMs all use it".** The runner image is a separate template (`templates/runner/**`, #VOBP7T2) with no base stated. Either reword decision 43 or note in #VOBP7T2 that the runner image builds on this template.
+
+## Verified
+
+**(1) The 26.04 rebuild keeps every round-2 guarantee.**
+- **Cloud image:**
+  - Serial `release-20261016`, with the image, `SHA256SUMS` and `.gpg` each locked by SHA-256.
+  - The signer `D2EB44626FDDC30B…` is enforced by `verify_cloud_signature`. It needs a full 40-hex fingerprint and a line starting with `[GNUPG:] VALIDSIG`.
+  - Negative tests cover a wrong fingerprint, a GOODSIG-only status, an empty status and a malformed status. This closes round-2 nit 6.
+- **Packages:**
+  - All 51 debs come from snapshot `20261029T000000Z`, with exact versions and hashes.
+  - The new test ties every distro tool to an exact hash lock.
+  - Index resolution against the signed InRelease files is recorded in `resolution-metadata.json`, as an audit record.
+  - Only locked debs are installed.
+- **Upstream binaries:** four (ast-grep, yq, duckdb, watchexec), each fetched by a versioned URL and checked by SHA-256.
+- **No unpinned fetches:** the only other input is the hash-locked keyring deb. The build runs with `--network=none`, and nothing is fetched at first boot.
+- **Updaters:** 31 updater units are masked and inactive after boot. The smoke test also requires `apt-news`, both `update-notifier` timers and the earlier set. The build fails on an empty match. Both `.list` and `.sources` apt entries are removed.
+- **libsystemd-shared ordering:** it is configured in a first `dpkg --install` batch, and everything else follows. There are no force flags, and a unit test checks the order.
+
+**(2) F1, F2 and the nits are resolved.**
+- **F1:** S6 now uses `[ -z "$(find …)" ]`. The red run shows it exits 1 when a socket file is planted. The zero-listener check also exits 1 when a real Incus listener exists. Both pass again after cleanup.
+- **F2:**
+  - The `/usr` generator is now a symlink to `/dev/null`, and the `/etc` file stays as the visible marker.
+  - `units.sh` checks the symlink before and after rechunking, and S6 checks it on the installed system.
+  - The #VOBP2T6 precondition is in the plan.
+- **Nit 1:** `ss` stderr, and whether `vsock_diag` is loaded, are now checked in both S6 and the template suite.
+- **Nit 2:** the vsock probe now requires the errno to be `ECONNREFUSED` or `ECONNRESET`. The run printed `errno=104 (ECONNRESET)`.
+- **Nit 3:** after Incus starts, every listener must belong to incusd's actual PID. The run shows `pid=811` matching.
+- **Nit 4:** the updater list is now kept once, in `updater-pattern.txt`.
+- **Nit 5:** pollinate is now in the updater pattern.
+
+**(3) The decision and plan edits are accurate.**
+- Decision 43 correctly amends row 6. Apart from the "runner VMs" wording in nit 2, it is accurate.
+- Kill test 1 (`beta-conclusion.md:295`, the Ubuntu 24.04 host fallback) is unchanged.
+- The plan and toolkit path renames are complete, and no `ubuntu-24.04` paths remain outside the historical reviews and research.
+
+**Evidence:**
+- Both template builds produced the same `tools_sha256` (`9d0d073c…`).
+- The installer suite passed all 16 scenarios, and the template itest passed all 41 tools.
+- The template is 1.054 GiB on a 6 GiB virtual disk.
+
+**Verdict:** not clean, because of S1. If it is resolved either way, with option 1 or with a founder decision plus an accurate manifest, I would expect a clean review. The nits are optional.

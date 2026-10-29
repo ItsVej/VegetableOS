@@ -107,7 +107,7 @@ These paths are created in Phase 1.
 | `xtask/` | Build, devvm and itest commands |
 | `apps/ui/` | React, Vite and TanStack PWA (pnpm) |
 | `image/` | Containerfile, kickstart, systemd units, quadlets |
-| `templates/ubuntu-24.04/` | Guest VM template |
+| `templates/ubuntu-26.04/` | Guest VM template |
 | `recipes/` | Catalog recipes |
 | `deploy/` | cloudflared, GARM and OpenCode configs |
 | `docs/` | Documentation |
@@ -846,33 +846,39 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
   - Opus review: OPUS(#VOBP2T1; `code-review`, `tdd`; idempotency, thresholds, socket confinement).
   - Commit: `#VOBP2T1: Provision LVM-thin pool and VM admission`
 
-- [ ] #VOBP2T2 Add a versioned Ubuntu 24.04 guest template in `templates/ubuntu-24.04/`, built by `cargo xtask template`, with no network credentials.
+- [ ] #VOBP2T2 Add a versioned Ubuntu 26.04 guest template in `templates/ubuntu-26.04/`, built by `cargo xtask template`, with no network credentials.
   - **Toolkit:** the base system and the **core CLI** tier of `plans/agent-toolkit.md` (T2 rows), at pinned versions with checksums.
   - **Manifest:** a generated `tools.json` lists every tool, its version and its purpose. It is the single source for the `AGENTS.md` tool section (#VOBP4T5) and the smoke test.
   - Evidence:
     - `cargo xtask template` produces an image with a version tag.
     - `IT template` boots the image and runs `--version` for every `tools.json` entry offline.
     - Template size is recorded.
+    - Guest updaters are masked/inactive and apt sources are absent.
+    - Node SSH generator is masked; installed-system S6 has no AF_VSOCK listener
+      or loaded/active sshd-vsock unit, and the guest refuses host-vsock SSH without
+      test-only masking. Production networking is still covered by containment drill 1.
   - PR: parent `vob/p2/t1-pool`.
     - **What:** a reproducible guest base.
-    - **Changed:** `templates/ubuntu-24.04/**`, `xtask/src/template.rs`.
+    - **Changed:** `templates/ubuntu-26.04/**`, `xtask/src/template.rs`, `xtask/itest/template.sh`,
+      `image/Containerfile`, `image/rootfs/etc/systemd/system-generators/systemd-ssh-generator`, `image/checks/units.sh`,
+      `xtask/itest/installer/inspect.sh`, `image/README.md`, `docs/dev-bench.md`.
     - **Not changed:** no harness installs, which come with recipes in P3 and P5.
     - **Risks:** supply chain. Pin versions and checksums.
     - **Mermaid:**
       ```mermaid
       flowchart LR
         CI[cloud-init + pinned tools] --> X[cargo xtask template]
-        X --> IMG[ubuntu-24.04 vN image]
+        X --> IMG[ubuntu-26.04 vN image]
         IMG --> INC[Incus image store]
       ```
   - Opus review: OPUS(#VOBP2T2; `code-review`, `security-review`; pinning and checksums, absence of secrets).
-  - Commit: `#VOBP2T2: Add versioned Ubuntu 24.04 guest template`
+  - Commit: `#VOBP2T2: Add versioned Ubuntu 26.04 guest template`
 
 - [ ] #VOBP2T3 Add the **languages and runtimes** tier of `plans/agent-toolkit.md` (T3 rows) to the template: uv/uvx, mise, Volta, Node.js, pnpm, Bun, Ruff, rustup with Cargo, Clippy, rustfmt and rust-analyzer, the .NET SDK, and sccache (conditional). Pnpm is configured with `package-import-method=clone`, and cargo and uv use reflink-friendly settings.
   - Evidence: `IT template` smoke-tests every new `tools.json` entry offline; template size delta recorded.
   - PR: parent `vob/p2/t2-template`.
     - **What:** language toolchains preinstalled for agents.
-    - **Changed:** `templates/ubuntu-24.04/**`, `tools.json` generator.
+    - **Changed:** `templates/ubuntu-26.04/**`, `tools.json` generator.
     - **Not changed:** project-local libraries (listed in `AGENTS.md` only).
     - **Risks:** supply chain of upstream installers; pin versions and checksums, no `curl | sh` without a checksum.
     - **Mermaid:**
@@ -891,7 +897,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
   - Evidence: smoke tests pass; `docker run hello-world` works from a local image tarball without network; third-party notices are generated.
   - PR: parent `vob/p2/t3-runtimes`.
     - **What:** container and infra tooling for agents.
-    - **Changed:** `templates/ubuntu-24.04/**`, `templates/ubuntu-24.04/THIRD_PARTY_NOTICES.md`.
+    - **Changed:** `templates/ubuntu-26.04/**`, `templates/ubuntu-26.04/THIRD_PARTY_NOTICES.md`.
     - **Not changed:** the host has no Docker.
     - **Risks:** licence obligations for redistributed binaries; Docker-in-VM is fine, Docker on the host is forbidden.
     - **Mermaid:**
@@ -911,7 +917,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
     - the template size total is recorded.
   - PR: parent `vob/p2/t4-containers-infra`.
     - **What:** document, media and browser capabilities for agents.
-    - **Changed:** `templates/ubuntu-24.04/**`.
+    - **Changed:** `templates/ubuntu-26.04/**`.
     - **Not changed:** GPU passthrough (out of scope); llama.cpp is CPU-only in workspaces.
     - **Risks:** template size growth, mitigated by thin LVM clones that share blocks.
     - **Mermaid:**
@@ -925,6 +931,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
   - Opus review: OPUS(#VOBP2T5; `code-review`, `security-review`; sandboxing of Chromium, sizes, licences).
   - Commit: `#VOBP2T5: Add browser, document, media and local AI tools to the template`
 - [ ] #VOBP2T6 Add the project workspace lifecycle: `veg workspace create|start|stop|delete`, with one persistent VM per project. Each VM gets a dedicated **btrfs workspace volume** (`zstd:1`, `noatime`; founder decision 30) on its LVM-thin disk. Each VM has no host mounts, no Docker or Incus socket, and sits on a per-node `vegbr-ws` bridge whose nftables policy is **deny all**.
+  - **Precondition:** `veg-node` refuses to start a workspace while the node has any AF_VSOCK listener other than Incus's own.
   - Evidence:
     - `RUST` passes.
     - `IT workspace` passes: create, stop, start and delete work, and the VM config has no disk devices with a host-path source.
@@ -951,7 +958,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
     - Benchmark against ext4, over clone, worktree and dependency install, recorded with `hyperfine`.
   - PR: parent `vob/p2/t6-workspace`.
     - **What:** parallel agents on one repository without re-installing dependencies.
-    - **Changed:** `crates/veg-guest/**` (new guest-only crate), `Cargo.toml` (workspace member), template install in `templates/ubuntu-24.04/**`.
+    - **Changed:** `crates/veg-guest/**` (new guest-only crate), `Cargo.toml` (workspace member), template install in `templates/ubuntu-26.04/**`.
     - **Not changed:** host storage (LVM-thin); the broker and host `veg` CLI (no in-guest exec path).
     - **Risks:** git worktree metadata correctness after snapshot; btrfs space accounting.
     - **Mermaid:**
@@ -1166,7 +1173,7 @@ PR order: `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `v
     - The live Codex task is recorded in `reviews/p3/codex-live.md`, including ledger rows and the published `agent/<task>` branch.
   - PR: parent `vob/p3/t5-publisher`.
     - **What:** the first live agent.
-    - **Changed:** `templates/ubuntu-24.04/codex.yaml`, `xtask/src/itest/containment2.rs`, `reviews/p3/*`.
+    - **Changed:** `templates/ubuntu-26.04/codex.yaml`, `xtask/src/itest/containment2.rs`, `reviews/p3/*`.
     - **Not changed:** catalog formalisation (P5).
     - **Risks:** Codex config must not fall back to `api.openai.com` directly.
     - **Mermaid:**
@@ -1313,7 +1320,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
     - `IT guest-mcp` passes: Codex and OpenCode each list all eight tools from the pre-registered `veg-mcp`, `worktree` creates a worktree locally, `metrics` returns the calling workspace's usage while a request naming another workspace is refused, and `request_publish` creates a pending approval.
   - PR: parent `vob/p4/t4-ui`.
     - **What:** the agent's front door.
-    - **Changed:** `crates/veg-guest/src/mcp.rs`, `crates/veg-broker/src/tenant.rs` (broker-side tenant endpoint), `crates/veg-node/src/metrics.rs` (own-instance Incus state for the broker; extended in #VOBP5T4), `templates/ubuntu-24.04/agents-md.rs.tmpl`, and the template's agent configuration generators (Codex `config.toml`, OpenCode config, generic MCP JSON).
+    - **Changed:** `crates/veg-guest/src/mcp.rs`, `crates/veg-broker/src/tenant.rs` (broker-side tenant endpoint), `crates/veg-node/src/metrics.rs` (own-instance Incus state for the broker; extended in #VOBP5T4), `templates/ubuntu-26.04/agents-md.rs.tmpl`, and the template's agent configuration generators (Codex `config.toml`, OpenCode config, generic MCP JSON).
     - **Not changed:** the fleet MCP.
     - **Risks:** tool scoping by task token.
     - **Mermaid:**
@@ -1402,7 +1409,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
     - The host runs no T3 Code runtime and no agent.
   - PR: parent `vob/p4/t8-web-configurator`.
     - **What:** use T3 Code against the fleet's workspaces.
-    - **Changed:** `crates/veg-hub/src/ssh_jump.rs`, `crates/veg-cli/src/workspace.rs`, `templates/ubuntu-24.04/**`, `docs/runbooks/t3-code.md`.
+    - **Changed:** `crates/veg-hub/src/ssh_jump.rs`, `crates/veg-cli/src/workspace.rs`, `templates/ubuntu-26.04/**`, `docs/runbooks/t3-code.md`.
     - **Not changed:** host access (needs its own decision).
     - **Risks:** inbound SSH widening guest exposure (owner key only, via the hub; guest egress rules unchanged).
     - **Mermaid:**
@@ -1756,7 +1763,7 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
   - Opus review: OPUS(#VOBP7T1; `code-review`, `security-review`; scoping, credential handling).
   - Commit: `#VOBP7T1: Add GARM with Incus provider and admission`
 
-- [ ] #VOBP7T2 Add the ephemeral runner image and lifecycle. Each job runs in a fresh VM on the `vegbr-ci` bridge, separate from workspaces, with broker and proxy egress only, no fleet MCP, and destruction after the job.
+- [ ] #VOBP7T2 Add the ephemeral runner image and lifecycle. The CI runner image builds on the versioned Ubuntu 26.04 guest template (#VOBP2T2, decision 43). Each job runs in a fresh VM on the `vegbr-ci` bridge, separate from workspaces, with broker and proxy egress only, no fleet MCP, and destruction after the job.
   - Evidence:
     - `IT runner-escape` passes: a runner cannot reach workspace VMs, the LAN or the fleet MCP.
     - The VM is gone after the job.

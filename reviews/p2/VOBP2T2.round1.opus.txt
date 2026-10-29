@@ -1,0 +1,74 @@
+# Review of #VOBP2T2 (4a9394a, against 0a650a3): not clean
+
+I read `git diff 0a650a3..HEAD`, the #VOBP2T2–T5 and #VOBP4T5 entries in `plans/beta-phased-plan.md`, the T2 rows in `plans/agent-toolkit.md`, `image/checks/units.sh` and `/tmp/VOBP2T2-evidence.txt`. I applied the code-review, security-review and tdd lenses. I ran no builds or mise tasks.
+
+There is one blocking finding (the parent's must-fix, confirmed) and three should-fix findings, so this is **not a clean review**.
+
+## Blocking
+
+**B1. The smoke test probes a real fleet host** (`templates/ubuntu-24.04/smoke.py:27`)
+- `192.168.1.200` is the founder's workstation, used as a "must be unreachable" target. A committed test must not name a real fleet machine. If the guest ever gets a route, CI or a bench run would send SSH SYNs to that workstation.
+- `1.1.1.1` is a real public Cloudflare address, so it has the same problem in a weaker form.
+- `10.0.2.2` is QEMU's generic user-net gateway, not a fleet host, so it is fine to keep.
+- Fix: replace those two with reserved documentation addresses: `192.0.2.1`, `198.51.100.1`, `203.0.113.1` and `2001:db8::1`. Keep `169.254.169.254` (the cloud metadata address), `::1` and `fd00::1`.
+- I found no other fleet addresses or hostnames anywhere in the diff. The only hits are the existing bench-identity lines in `docs/dev-bench.md:4-6`, which are correct.
+
+## Should-fix
+
+**S1. The build installs every `.deb` in the cache, not just the locked ones** (`templates/ubuntu-24.04/build.sh:62-64`)
+- `cp cache/*.deb` followed by `dpkg --install root/opt/template-debs/*.deb` picks up any `.deb` in `target/template/cache/`. The re-hash at `build.sh:16-21` only checks files named in `downloads.json`.
+- Failure case: after a pin bump renames or drops a package, the older file stays in the cache. It then gets installed alongside, or instead of, the new pin. dpkg may pick either version, and `packages.txt` would show drift the lock does not explain. Any stray file dropped into the cache would be installed the same way.
+- This breaks the README's claim that every input is locked and rehashed (`README.md:117-120`).
+- Fix: build the deb list from `downloads.json`. Add a `"kind": "deb"` field, or select `.deb` entries without a `tool` key and exclude the keyring by name. Copy only those. Optionally, fail if the cache holds anything unlocked.
+- Add a case to `test_cache.py`, or a small shell assertion, that an unlocked `.deb` in the cache is never installed.
+
+**S2. Background package updates are left enabled** (`templates/ubuntu-24.04/build.sh`, no handling anywhere)
+- The focus requires no unpinned fetch at build or first boot, including apt updates.
+- The build deletes `/var/lib/apt/lists/*` but keeps Ubuntu's archive sources. It also does nothing to the stock noble cloud image's background updaters:
+  - `apt-daily.timer` and `apt-daily-upgrade.timer` with `unattended-upgrades`
+  - `snapd` auto-refresh
+  - `motd-news.timer`
+  - the Ubuntu Pro (`ua`/`esm`) timers
+  - `fwupd-refresh.timer`
+- This is my inference from the standard image; please confirm against `packages.txt` and `systemctl list-unit-files` in a built image.
+- With no NIC in T2 these fail harmlessly. From T6, once workspaces get proxy egress, the first boot would install unpinned packages, and template version N would stop meaning one fixed tool set.
+- Fix:
+  - Mask the timers and services listed above.
+  - Purge `unattended-upgrades`, and `snapd` if present, using a locked removal step.
+  - Either drop the archive sources or point them at the pinned snapshot.
+  - Add a smoke assertion that none of these units is enabled.
+
+**S3. The vsock SSH hole in the node image needs tracking in the plan, not just in this PR's docs** (`README.md:162-168`, `docs/dev-bench.md:25-27`, `reviews/p2/VOBP2T2.md:13-15`, `xtask/itest/template.sh:613-621`)
+- The implementer found a real invariant-4 problem in the shipped node image. systemd's SSH generator creates an `sshd-vsock.socket` at runtime, and a guest with no NIC could reach the node's sshd over host CID 2.
+- `image/checks/units.sh:40-50` only checks the *enabled* state of these sockets. Its comment says runtime-generated sockets are ephemeral, so the live listener slips past the check.
+- The itest works around it by masking the socket inside the disposable dev VM. That is acceptable for this task, and the vsock refusal probe at `smoke.py:33-36` is good.
+- The trouble is that the deferral to "T6/T9" exists only in prose. The plan says nothing about it.
+- Fix: add an explicit item or evidence line to #VOBP2T6 and #VOBP2T9 in `plans/beta-phased-plan.md`. Better still, file a small Phase-1 follow-up so the node image disables it, for example with `systemd.ssh_auto=no` or by masking the generator's units, and extend `units.sh` to check at runtime. Raise this with the founder before any T6 workspace boots on a real node.
+
+## Nits
+
+1. **Redundant serial field** (`template.json` `serial` vs `downloads.json` URLs; `xtask/src/template.rs:868-869`): the serial is only checked to be 8 digits. Nothing ties it to `release-20261017` in the lock. Either check them against each other or drop the field.
+2. **Upstream versions recorded in two places**: versions for upstream tools are in `template.json` and again in the `downloads.json` URLs. Only the smoke run would catch a mismatch. A unit test that the release tag in the URL contains `tool.version` would catch it at `check` time.
+3. **No negative test for signature verification**: nothing covers a wrong `cloud_signer` or a missing `VALIDSIG` (`build.sh:42-47`). The hash lock on `SHA256SUMS` already covers tampering, so this is low risk.
+4. **Credential scan misses some directories** (`smoke.py:57`): `/opt`, `/usr/local`, `/srv` and `/var/cache` are skipped. Scanning at least `/opt` and `/usr/local/etc` would cover where later tiers install things.
+5. **No-NIC network probes prove little** (`smoke.py:27-31`): with no NIC, `connect_ex != 0` only shows there is no route (`ENETUNREACH`). That is fine for T2, but the README should not suggest these probes stand in for containment drill 1.
+6. **Stray unmount** (`build.sh:8`): cleanup unmounts `root/dev/pts`, which is never mounted. Harmless.
+7. **Generated file checked by meaning, not bytes** (`xtask/src/template.rs:953-958`): the test compares `tools.json` to the definition after parsing. A hand edit that changes formatting or key order without changing content would pass. That is acceptable, since Biome normalises it.
+
+## What's sound
+
+- **Pinning:**
+  - The cloud image is pinned to serial 20261017 by its full SHA-256 and must also match the signed `SHA256SUMS` entry.
+  - The signature is checked with `gpgv` against a keyring taken from a hash-locked `ubuntu-keyring` deb, with the signer fingerprint pinned.
+  - The 19 extra debs come from snapshot `20261018T000000Z` with exact revisions and hashes, and are installed with `dpkg` only: no apt update and no online dependency resolution.
+  - The six upstream binaries are fetched from versioned release URLs over HTTPS only (redirects included), with `curl -q` and SHA-256 checks.
+  - A hash mismatch fails the build both in `fetch` and again inside the offline container.
+- **No secrets baked in:**
+  - No keys, tokens or authorized_keys are installed, and no Claude tooling.
+  - SSH host keys, machine IDs and cloud-init state are cleared, and `ssh` is masked.
+  - cloud-init is limited to the `None` datasource with no SSH key generation, and Atuin sync is disabled.
+  - Assembly runs in Docker with no network, no Docker socket and no home mount.
+- **Inventory:** `tools.json` is generated by `xtask/src/template.rs` with a strict schema (rejects unknown fields and duplicate names) and is checked against the definition. It covers exactly the 41 T2 rows of the toolkit plan. The exceptions (ca-certificates checked with `dpkg-query`, jq reporting `jq-1.7`, the coreutils/util-linux/procps/systemd proxy commands) are documented.
+- **Integration test:** it checks there is exactly one pool-backed root disk and no NIC, both through the Incus API and in `/sys/class/net`. It runs every inventory command offline and asserts exact package revisions. The reproducibility claims are honest: identical inventory and metadata, and no byte-identical qcow2 claimed.
+
+**Verdict:** not clean. B1 must be fixed. S1–S3 should be fixed or explicitly tracked before merge, and S2 must be fixed before #VOBP2T6 gives workspaces egress.

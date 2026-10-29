@@ -51,6 +51,9 @@ boot)
         touch pool.drill.log
         chown "$OWNER" pool.drill.log
         extra=(-serial file:pool.drill.log -drive if=none,id=P,format=qcow2,file=pool.qcow2 -device virtio-blk-pci,drive=P,serial=POOL-TEST)
+        if [[ -f template-input.raw ]]; then
+            extra+=(-drive if=none,id=T,format=raw,readonly=on,file=template-input.raw -device virtio-blk-pci,drive=T,serial=TEMPLATE-INPUT)
+        fi
         network=none
         runner=(timeout --foreground 1200)
     else

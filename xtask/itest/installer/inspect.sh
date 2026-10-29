@@ -3,6 +3,24 @@ export SYSTEMD_COLORS=0 SYSTEMD_PAGER=cat
 systemctl show -p Result,ActiveState systemd-boot-update.service
 systemctl show -p Result --value systemd-boot-update.service | grep -qx success
 systemctl show -p ActiveState --value systemd-boot-update.service | grep -qx active
+# Check the installed image before test services or Incus can add listeners.
+test -f /etc/systemd/system-generators/systemd-ssh-generator
+test ! -s /etc/systemd/system-generators/systemd-ssh-generator
+test "$(readlink /usr/lib/systemd/system-generators/systemd-ssh-generator)" = /dev/null
+ss --listen --vsock --no-header > /run/s6-vsock-listeners.txt 2>/run/s6-vsock-errors.txt
+test -d /sys/module/vsock_diag
+cat /run/s6-vsock-errors.txt
+test ! -s /run/s6-vsock-errors.txt
+cat /run/s6-vsock-listeners.txt
+test ! -s /run/s6-vsock-listeners.txt
+systemctl list-units --all --plain --no-legend 'sshd*vsock*' > /run/s6-vsock-units.txt
+cat /run/s6-vsock-units.txt
+test ! -s /run/s6-vsock-units.txt
+test "$(systemctl show --value --property=LoadState sshd-vsock.socket)" = not-found
+test "$(systemctl show --value --property=ActiveState sshd-vsock.socket)" = inactive
+# No sockets from the masked generator may have been generated at boot.
+[ -z "$(find /run/systemd/generator* -name 'sshd*.socket' 2>/dev/null)" ]
+echo S6-NO-VSOCK-LISTENER-PASS
 # Real device-mapper thin pool, so hardening must permit more than an empty probe.
 truncate -s 512M /var/tmp/overview-pool.img
 loop=$(losetup --find --show /var/tmp/overview-pool.img)

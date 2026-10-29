@@ -1,0 +1,481 @@
+{
+  "schema_version": 1,
+  "snapshot": "20261029T000000Z",
+  "cloud_signer": "D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81",
+  "artifacts": [
+    {
+      "name": "ubuntu.img",
+      "url": "https://cloud-images.ubuntu.com/releases/resolute/release-20261016/ubuntu-26.04-server-cloudimg-amd64.img",
+      "sha256": "5645d0318ad21f643ebb1ac4567514620e9893380b07b0201fda163baa5b7eb5"
+    },
+    {
+      "name": "SHA256SUMS",
+      "url": "https://cloud-images.ubuntu.com/releases/resolute/release-20261016/SHA256SUMS",
+      "sha256": "489dd5ab1206aba5cb21769e8095e911feb01a313aec448e4bdc291f918b6549"
+    },
+    {
+      "name": "SHA256SUMS.gpg",
+      "url": "https://cloud-images.ubuntu.com/releases/resolute/release-20261016/SHA256SUMS.gpg",
+      "sha256": "65b9916fdb6776bd0a740bb010123e6589f0790adf504a4c961289b1146c6df3"
+    },
+    {
+      "name": "ubuntu-keyring.deb",
+      "url": "https://archive.ubuntu.com/ubuntu/pool/main/u/ubuntu-keyring/ubuntu-keyring_2023.11.28.1_all.deb",
+      "sha256": "36de43b15853ccae0028e9a767613770c704833f82586f28eb262f0311adb8a8",
+      "kind": "keyring"
+    },
+    {
+      "name": "bash_5.3-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/b/bash/bash_5.3-2ubuntu1_amd64.deb",
+      "sha256": "82d4aba3490578089d399921bf6444ad848468a23f2cb37262625b28e3615a76",
+      "package": "bash",
+      "version": "5.3-2ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "findutils_4.10.0-3build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/findutils/findutils_4.10.0-3build2_amd64.deb",
+      "sha256": "546d6b0c2b2f5c61494ee5d11aa1b49476213af27a66edd9e05bb3ef00940557",
+      "package": "findutils",
+      "version": "4.10.0-3build2",
+      "kind": "deb"
+    },
+    {
+      "name": "grep_3.12-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/grep/grep_3.12-1_amd64.deb",
+      "sha256": "fc23170281e0455ab02ab8b0041eac4b3f46a3ae9df165c117999260ccbc093a",
+      "package": "grep",
+      "version": "3.12-1",
+      "kind": "deb"
+    },
+    {
+      "name": "gzip_1.14-1~exp2ubuntu1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gzip/gzip_1.14-1%7eexp2ubuntu1.1_amd64.deb",
+      "sha256": "b08620d8fdb83fdc8a5e32bb066c43ab0fd68f467faf6148374dc94b15f2810b",
+      "package": "gzip",
+      "version": "1.14-1~exp2ubuntu1.1",
+      "kind": "deb"
+    },
+    {
+      "name": "sed_4.9-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/sed/sed_4.9-2ubuntu1_amd64.deb",
+      "sha256": "e3b921e79a03d1d63a0bc404b5ea7d529b7ac2bc6778a131d22058b7e981a7e7",
+      "package": "sed",
+      "version": "4.9-2ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "tar_1.35+dfsg-4ubuntu0.4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/t/tar/tar_1.35%2bdfsg-4ubuntu0.4_amd64.deb",
+      "sha256": "9737a6cce092902c6808caee114d2e8179f7b003dbf41ae71fdb96b2c76f2057",
+      "package": "tar",
+      "version": "1.35+dfsg-4ubuntu0.4",
+      "kind": "deb"
+    },
+    {
+      "name": "util-linux_2.41.3-3ubuntu2.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/u/util-linux/util-linux_2.41.3-3ubuntu2.2_amd64.deb",
+      "sha256": "11fd410b1d3797b1e9127b68302160213c15e1553745fb6982e270b1e32d1f2a",
+      "package": "util-linux",
+      "version": "2.41.3-3ubuntu2.2",
+      "kind": "deb"
+    },
+    {
+      "name": "gnu-coreutils_9.7-3ubuntu2.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/c/coreutils/gnu-coreutils_9.7-3ubuntu2.1_amd64.deb",
+      "sha256": "d9a6724f507759ac06d8b0214e4d31d67a4e6647be4d770a70a1d43041be5fa3",
+      "package": "gnu-coreutils",
+      "version": "9.7-3ubuntu2.1",
+      "kind": "deb"
+    },
+    {
+      "name": "libsystemd0_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/libsystemd0_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "b255521b18a289d40149e93aef1ee881fb8d25c16fa0993db97c4168f4f82bb1",
+      "package": "libsystemd0",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb"
+    },
+    {
+      "name": "libpam-systemd_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/libpam-systemd_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "872c0c6ffe9ce1f8c0574d8629834f17d1f0f1741fc371e9aa62cb282de9c47a",
+      "package": "libpam-systemd",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb"
+    },
+    {
+      "name": "systemd-sysv_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/systemd-sysv_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "23944d67a293918a2eecb4e3f0de747c8f0ad434805d638850f7bab50dff2923",
+      "package": "systemd-sysv",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb"
+    },
+    {
+      "name": "systemd-resolved_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/systemd-resolved_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "e6f8f287f6c094d0999f6ed78018e9763d5450d8efa28fc30c64650e8c92de4f",
+      "package": "systemd-resolved",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb"
+    },
+    {
+      "name": "libsystemd-shared_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/libsystemd-shared_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "c9b8ee0c0dff4f25a3d27b3d8ac344e7cc31d2f02fd65c75d818562a86aea8ab",
+      "package": "libsystemd-shared",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb",
+      "preinstall": true
+    },
+    {
+      "name": "systemd_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/systemd_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "f4189a9737929afa8c7e9fcb3cc86ec4d93982477d272c55e67fb4e34a0a13b8",
+      "package": "systemd",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb"
+    },
+    {
+      "name": "systemd-cryptsetup_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/systemd-cryptsetup_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "8fb5cdacd68b3f6ab91ae621f953c859868c641d9aa07c6910da1a489393b2bf",
+      "package": "systemd-cryptsetup",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb"
+    },
+    {
+      "name": "udev_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/udev_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "8b7e29109bf3d0e32199b1f2111535740c9cb81e9d4273ec6f05682459cfc3f4",
+      "package": "udev",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb"
+    },
+    {
+      "name": "libudev1_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/libudev1_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "578af34e1b720ffdf3e816e168dd4719d06f2efd15cc0c193a34b9d9ee6237ca",
+      "package": "libudev1",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb"
+    },
+    {
+      "name": "gawk_1%3a5.3.2-1ubuntu1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gawk/gawk_5.3.2-1ubuntu1.1_amd64.deb",
+      "sha256": "125782ea78a32a9df4e9b7ef49f458dc57f2b81473658c73a5a5930f950ea330",
+      "package": "gawk",
+      "version": "1:5.3.2-1ubuntu1.1",
+      "kind": "deb"
+    },
+    {
+      "name": "procps_2%3a4.0.4-9ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/procps/procps_4.0.4-9ubuntu1_amd64.deb",
+      "sha256": "471b02803d2ff240a28d03059ac9bd676b1f9e25bfd84b8feef95171bbf1da90",
+      "package": "procps",
+      "version": "2:4.0.4-9ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "ca-certificates_20260816ubuntu0.26.04.1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/c/ca-certificates/ca-certificates_20260816ubuntu0.26.04.1_all.deb",
+      "sha256": "5b6326f1932cfd7be57130561dc78192f09ed9f58bfbe6606ed0c50510c3b6cd",
+      "package": "ca-certificates",
+      "version": "20260816ubuntu0.26.04.1",
+      "kind": "deb"
+    },
+    {
+      "name": "libnss-systemd_259.9-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/systemd/libnss-systemd_259.9-0ubuntu0.1_amd64.deb",
+      "sha256": "9dedf0a0680089779e1ea439b435f4793f8d477620b9ef430e00169e0d1540c3",
+      "package": "libnss-systemd",
+      "version": "259.9-0ubuntu0.1",
+      "kind": "deb"
+    },
+    {
+      "name": "file_1%3a5.46-5build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/file/file_5.46-5build2_amd64.deb",
+      "sha256": "968b0e503f877a81c67bf82b634973e73901f6c4f4c741b5ec09824120791cd3",
+      "package": "file",
+      "version": "1:5.46-5build2",
+      "kind": "deb"
+    },
+    {
+      "name": "man-db_2.13.1-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/m/man-db/man-db_2.13.1-1build1_amd64.deb",
+      "sha256": "8f5f22abe63c90c76363f9ce182671bc2ced4a7259170f2c634cd96b4ad3acfe",
+      "package": "man-db",
+      "version": "2.13.1-1build1",
+      "kind": "deb"
+    },
+    {
+      "name": "git-man_1%3a2.53.0-1ubuntu1.1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/git/git-man_2.53.0-1ubuntu1.1_all.deb",
+      "sha256": "eb1cee09de463a9fbc6ec6fb4e418c7a1d20c222ede95cc66667b1aef31255eb",
+      "package": "git-man",
+      "version": "1:2.53.0-1ubuntu1.1",
+      "kind": "deb"
+    },
+    {
+      "name": "git_1%3a2.53.0-1ubuntu1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/git/git_2.53.0-1ubuntu1.1_amd64.deb",
+      "sha256": "5d3bbbb8e5bee7ddeb1d023b9a9d2063633e30c3ec404fd1d75136d9c6e48603",
+      "package": "git",
+      "version": "1:2.53.0-1ubuntu1.1",
+      "kind": "deb"
+    },
+    {
+      "name": "openssh-client_1%3a10.2p1-2ubuntu3.8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/o/openssh/openssh-client_10.2p1-2ubuntu3.8_amd64.deb",
+      "sha256": "81770282e1e007b399aca7de4e4e9f72e39a10ad65abaf83ef727c28cadfb22f",
+      "package": "openssh-client",
+      "version": "1:10.2p1-2ubuntu3.8",
+      "kind": "deb"
+    },
+    {
+      "name": "rsync_3.4.1+ds1-7ubuntu0.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/r/rsync/rsync_3.4.1%2bds1-7ubuntu0.3_amd64.deb",
+      "sha256": "e2712c0117f031f8a5a68fe500871a48d22c9f28b48a22e8e03a27ebd4876d97",
+      "package": "rsync",
+      "version": "3.4.1+ds1-7ubuntu0.3",
+      "kind": "deb"
+    },
+    {
+      "name": "strace_6.19+ds-0ubuntu5_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/strace/strace_6.19%2bds-0ubuntu5_amd64.deb",
+      "sha256": "aa530bb652e46beaf92d5c916403182a5ac6b2ba79a94f18e5b9da45d1799ee5",
+      "package": "strace",
+      "version": "6.19+ds-0ubuntu5",
+      "kind": "deb"
+    },
+    {
+      "name": "atuin_18.8.0-1.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/a/atuin/atuin_18.8.0-1.3_amd64.deb",
+      "sha256": "da0b443f2fc94f4d6551a51fc7992998ff0e087de7cc1a7fae0d4a5cd40d7de8",
+      "package": "atuin",
+      "version": "18.8.0-1.3",
+      "kind": "deb"
+    },
+    {
+      "name": "libgit2-1.9_1.9.1+ds-1ubuntu1.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libg/libgit2/libgit2-1.9_1.9.1%2bds-1ubuntu1.3_amd64.deb",
+      "sha256": "de4fdaf97cc1b3902a8d8ee7bb5ef7b7c9e26bf25752c73fc20db38cb1d5912c",
+      "package": "libgit2-1.9",
+      "version": "1.9.1+ds-1ubuntu1.3",
+      "kind": "deb"
+    },
+    {
+      "name": "bat_0.25.0-5ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/r/rust-bat/bat_0.25.0-5ubuntu1_amd64.deb",
+      "sha256": "2bb9007b842debbf9766498128e3ecc28d6fe20d7fb46b346ffb13e09d2a24d1",
+      "package": "bat",
+      "version": "0.25.0-5ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "btop_1.4.6-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/b/btop/btop_1.4.6-2_amd64.deb",
+      "sha256": "6152015914c291404798f92653406fcdf4d9b67a7e4bfdb561ea49b2b088ebff",
+      "package": "btop",
+      "version": "1.4.6-2",
+      "kind": "deb"
+    },
+    {
+      "name": "curl_8.18.0-1ubuntu2.8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/c/curl/curl_8.18.0-1ubuntu2.8_amd64.deb",
+      "sha256": "2c418a61d7165d0cde01d9cb05ae025cc41fc75ef6d3f095996bd045ba0945dc",
+      "package": "curl",
+      "version": "8.18.0-1ubuntu2.8",
+      "kind": "deb"
+    },
+    {
+      "name": "eza_0.23.4-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/r/rust-eza/eza_0.23.4-1ubuntu1_amd64.deb",
+      "sha256": "b7fb0b45293ee5c45d165074ed1ff1f58df57f655fa26b4b37b27eaf4a54ea45",
+      "package": "eza",
+      "version": "0.23.4-1ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "fd-find_10.3.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/r/rust-fd-find/fd-find_10.3.0-2ubuntu1_amd64.deb",
+      "sha256": "cad0c40ef4b8beb4250fb4d7fa9cbe458f0c9d2994163a5e255e9be016023f2b",
+      "package": "fd-find",
+      "version": "10.3.0-2ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "fish-common_4.2.1-3.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/fish/fish-common_4.2.1-3.2_all.deb",
+      "sha256": "6048d375aa4928f43f954fb178bdae6acfed3d01c614ac2c40d0a44af28bd518",
+      "package": "fish-common",
+      "version": "4.2.1-3.2",
+      "kind": "deb"
+    },
+    {
+      "name": "libpcre2-32-0_10.46-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/pcre2/libpcre2-32-0_10.46-1build1_amd64.deb",
+      "sha256": "a385713732a7411d39ba5c057f8e5727d0cdf3bf8afa36cbe1104c66ae2acd5b",
+      "package": "libpcre2-32-0",
+      "version": "10.46-1build1",
+      "kind": "deb"
+    },
+    {
+      "name": "fish_4.2.1-3.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/fish/fish_4.2.1-3.2_amd64.deb",
+      "sha256": "548bff3c10daf951e0b4b356a258f0fed49cf98443575a7fb0e9ed976600ad13",
+      "package": "fish",
+      "version": "4.2.1-3.2",
+      "kind": "deb"
+    },
+    {
+      "name": "fzf_0.67.0-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/fzf/fzf_0.67.0-1_amd64.deb",
+      "sha256": "ce101eefa71b357c777a3fc53fc08ff61133333d8eca58609b42efdd3bb070fc",
+      "package": "fzf",
+      "version": "0.67.0-1",
+      "kind": "deb"
+    },
+    {
+      "name": "gh_2.46.0-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/g/gh/gh_2.46.0-4_amd64.deb",
+      "sha256": "7fac1b0a1a18397c67a8fc3c454d0556db36cb3b274ad3fbab2e936bce83b39b",
+      "package": "gh",
+      "version": "2.46.0-4",
+      "kind": "deb"
+    },
+    {
+      "name": "hyperfine_1.19.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/r/rust-hyperfine/hyperfine_1.19.0-2ubuntu1_amd64.deb",
+      "sha256": "2abd1ada5888698949992a8eda67147abd551c284b88b571a8e10e935ac9e65c",
+      "package": "hyperfine",
+      "version": "1.19.0-2ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "incus-agent_6.0.5-8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/i/incus/incus-agent_6.0.5-8_amd64.deb",
+      "sha256": "fd1b47f6ca921bf7b0bc1c961155748ff6f986de28139fcf2160c86a8b1d9ddd",
+      "package": "incus-agent",
+      "version": "6.0.5-8",
+      "kind": "deb"
+    },
+    {
+      "name": "jq_1.8.1-4ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/j/jq/jq_1.8.1-4ubuntu2_amd64.deb",
+      "sha256": "bb7f69de12414f6e52eea1da952ed7226b8e3fd9db74f93bb8ea3f2f39f4836f",
+      "package": "jq",
+      "version": "1.8.1-4ubuntu2",
+      "kind": "deb"
+    },
+    {
+      "name": "make_4.4.1-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/m/make-dfsg/make_4.4.1-3_amd64.deb",
+      "sha256": "a86f39d57a32b7c919c0ad721fc2f17ab533a42fda348c8d81a4eea1577a014f",
+      "package": "make",
+      "version": "4.4.1-3",
+      "kind": "deb"
+    },
+    {
+      "name": "ripgrep_15.1.0-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/r/rust-ripgrep/ripgrep_15.1.0-1ubuntu1_amd64.deb",
+      "sha256": "80a254cd0471985cc712bac42a8b5809d4a58932ef9a50e64a1f7cdb224b7a90",
+      "package": "ripgrep",
+      "version": "15.1.0-1ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "sqlite3_3.46.1-9ubuntu0.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/sqlite3/sqlite3_3.46.1-9ubuntu0.3_amd64.deb",
+      "sha256": "e577fe01329894b3ade9a51787265985f7dc9eb8c8612657dd77353bdd55dc9a",
+      "package": "sqlite3",
+      "version": "3.46.1-9ubuntu0.3",
+      "kind": "deb"
+    },
+    {
+      "name": "starship_1.22.1-9ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/s/starship/starship_1.22.1-9ubuntu1_amd64.deb",
+      "sha256": "c3b9f260fb1d54fe4793d4c3c313d9358082b0b0e557a158117b27ea740cc1e9",
+      "package": "starship",
+      "version": "1.22.1-9ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "tmux_3.6a-2ubuntu0.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/t/tmux/tmux_3.6a-2ubuntu0.2_amd64.deb",
+      "sha256": "59190339beb7b7327384a4258b8d40aded25eee8a876207b8d6ddd8fe9e28e71",
+      "package": "tmux",
+      "version": "3.6a-2ubuntu0.2",
+      "kind": "deb"
+    },
+    {
+      "name": "unzip_6.0-29ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/u/unzip/unzip_6.0-29ubuntu1_amd64.deb",
+      "sha256": "1f6f2bdcde84641e89c9367a7a99d90e990efa3e487a8d625241c2f9c55db5f4",
+      "package": "unzip",
+      "version": "6.0-29ubuntu1",
+      "kind": "deb"
+    },
+    {
+      "name": "zoxide_0.9.8-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/r/rust-zoxide/zoxide_0.9.8-1_amd64.deb",
+      "sha256": "bdb83a311f7297237b6beffd020ae88ac82c85fb88954305c59a33d17b7c15d5",
+      "package": "zoxide",
+      "version": "0.9.8-1",
+      "kind": "deb"
+    },
+    {
+      "name": "zstd_1.5.7+dfsg-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libz/libzstd/zstd_1.5.7%2bdfsg-3_amd64.deb",
+      "sha256": "032bf3699c23d653caeadf1d97521af9cc09401035164637e64ad79997947d6a",
+      "package": "zstd",
+      "version": "1.5.7+dfsg-3",
+      "kind": "deb"
+    },
+    {
+      "name": "app-x86_64-unknown-linux-gnu.zip",
+      "url": "https://github.com/ast-grep/ast-grep/releases/download/0.38.7/app-x86_64-unknown-linux-gnu.zip",
+      "sha256": "96f96336dd715674dd46b4d68f5b9ae1bb0e8d728e65da00a87f31b66d7caf2e",
+      "tool": "ast-grep",
+      "version": "0.38.7"
+    },
+    {
+      "name": "yq_linux_amd64",
+      "url": "https://github.com/mikefarah/yq/releases/download/v4.45.1/yq_linux_amd64",
+      "sha256": "654d2943ca1d3be2024089eb4f270f4070f491a0610481d128509b2834870049",
+      "tool": "yq",
+      "version": "4.45.1"
+    },
+    {
+      "name": "duckdb_cli-linux-amd64.zip",
+      "url": "https://github.com/duckdb/duckdb/releases/download/v1.3.2/duckdb_cli-linux-amd64.zip",
+      "sha256": "682ff48f988cb6f054fe42e755b7037ade3441e7a406cce3180b05ac0287279d",
+      "tool": "duckdb",
+      "version": "1.3.2"
+    },
+    {
+      "name": "watchexec-2.3.2-x86_64-unknown-linux-gnu.tar.xz",
+      "url": "https://github.com/watchexec/watchexec/releases/download/v2.3.2/watchexec-2.3.2-x86_64-unknown-linux-gnu.tar.xz",
+      "sha256": "21ac2d0825225e14f7d7c1de0b33d55f657c4bd64bdab6908d773396283c75ba",
+      "tool": "watchexec",
+      "version": "2.3.2"
+    },
+    {
+      "name": "coreutils-from-uutils_0.0.0~ubuntu25_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/c/coreutils-from/coreutils-from-uutils_0.0.0~ubuntu25_all.deb",
+      "sha256": "fd89943a93fdb3e2746faff8fe1bb23106dbdd6c891df0f50fe2f8b42d6f089d",
+      "package": "coreutils-from-uutils",
+      "version": "0.0.0~ubuntu25",
+      "kind": "deb"
+    },
+    {
+      "name": "rust-coreutils_0.10.0-1ubuntu2~26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/r/rust-coreutils/rust-coreutils_0.10.0-1ubuntu2~26.04.1_amd64.deb",
+      "sha256": "963dbc5efa92141e7056a9e9f3431ec7f352f2a7c762f2b3242443df39be9115",
+      "package": "rust-coreutils",
+      "version": "0.10.0-1ubuntu2~26.04.1",
+      "kind": "deb"
+    }
+  ]
+}
