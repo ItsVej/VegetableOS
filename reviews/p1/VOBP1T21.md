@@ -59,10 +59,11 @@ describes everything `mise run check` runs, and the #VOBP1T6 record points at #V
   larger-to-smaller; a real hub claim afterwards; normal scrub; `scrub --full`; SIGINT during the scan with zero writes.
   In each case the old config extent reads back as zero with `O_DIRECT` and unrelated bytes are unchanged.
 - **After `ec0ac25`** the parent changed one docs sentence, the plan's Changed list, this record, the raw review
-  outputs and `crates/veg-cli/src/cloudflare/tests.rs` (test code only: the mock fix below). None of these is in the OS
+  outputs and `crates/veg-cli/src/cloudflare/tests.rs` (test code only: the mock fix above). None of these is in the OS
   image, so the bench evidence covers the image and QEMU paths.
-- **On `lk-db-xps-02`, at the final commit:** `mise run check` and `mise run deny` pass (fresh advisory database); the
-  flaky test passes twelve isolated runs and the full `veg-cli` suite passes four times.
+- **On `lk-db-xps-02`:** `mise run check` and `mise run deny` pass at `f50ff56` (fresh advisory database). The twelve
+  isolated runs of the flaky test and four full `veg-cli` runs were before the body-loop assertion (at `899b5fe`,
+  since amended away); the gate reran the suite at the stack top (see [`gate.md`](gate.md)).
 
 ## Final verdict
 

@@ -1,0 +1,39 @@
+**CLEAN REVIEW.** Nothing is blocking and there is nothing to should-fix. All three round-1 should-fixes are fixed accurately, and so are three of the four nits. I ran no builds or mise tasks. One thing I couldn't confirm: `gh pr view` needed approval, so I haven't checked the PR #16 number against GitHub.
+
+## Round-1 items
+
+**Should-fix 1, the T21 commit for the flaky-test runs: resolved.**
+- `reviews/p1/VOBP1T21.md:64-66` now names `899b5fe` and says it was amended away.
+- `899b5fe` is still in the object store but on no branch (`git branch -a --contains` returns nothing).
+- At `899b5fe`, `cloudflare/tests.rs` has no `assert!(n > 0, …)`. At `e34cec6` the assertion is at line 257. So "before the body-loop assertion" is correct.
+- `check` and `deny` are now pinned to `f50ff56`, and the record points to the gate's rerun.
+
+**Should-fix 2, gate.md's branch, PR number and own review: resolved.**
+- `gate.md:4-5` now reads "PR #16 on `vob/p1/t22-gate`, stacked on `vob/p1/t21-gate-fixes` (PR #15)". That matches the local branch and the plan's PR order.
+- The new "This record's review" section (`gate.md:12-19`) gives the Opus command form, the `code-review` skill, and a round-1 row that links the raw output with the correct verdict.
+
+**Should-fix 3, T7's Opus citation: resolved.**
+- The T7 coverage row (`gate.md:54`) and the findings row (`gate.md:39`) both cite T21 round 2, line 37.
+- Line 37 of `VOBP1T21.round2.opus.txt` reads "this resolves the early sign-off's S1 completely".
+- Both rows also cite round 3, and that file starts with "**CLEAN REVIEW.**".
+
+**Nit, the "remediated in" wording: resolved.**
+- T1–T5 now read "remediated in T3–T6". That matches the early sign-off's table, where T1–T5's fixes land in T3, T4, T5 and T6.
+- T7 now reads "remediated in T8", which matches "T8 (Opus CLEAN REVIEW round 4 at `caa2f8e`)" for T7 in the sign-off.
+
+**Nit, the `dd`/imager sentence: resolved.**
+- `personalised-install.md:81-83` now says "may leave an earlier config beyond the new image's end" and says to scrub first.
+- The reuse section names `dd`, disk imagers and pre-#VOBP1T21 builds.
+- `hub-bootstrap.md` says "overwrites the ISO's length", which is precise.
+
+**Nit, the checks-rerun wording: mostly resolved.**
+- `gate.md:84` now says "at this record's code tree (text-only over `f50ff56`)". You can check that: `git diff f50ff56..HEAD` touches only `docs/`, `plans/` and `reviews/`. It still gives no tree SHA, and that's fine for a text-only commit.
+
+**Nit, the Phase 2–10 gate lines: still tracked** as a follow-up (`gate.md:117-118`), and the plan's process note now names Grok and Fable for Phase 1.
+
+## New nits (optional)
+
+1. **The T22 Changed list in the plan (`plans/beta-phased-plan.md:797`)** leaves out `reviews/p1/VOBP1T22.round*.opus.txt`, which this commit adds. Something like `reviews/p1/VOBP1T22.round*.opus.txt` would cover the round-2 file as well.
+2. **`gate.md:84` is longer than the record's wrapping width.** Re-wrap it if the formatter doesn't do it.
+
+Once you've added the round-2 row and the verdict line to `gate.md`, the record is complete.

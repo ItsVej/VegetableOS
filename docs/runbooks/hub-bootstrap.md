@@ -238,8 +238,10 @@ request account tokens, copy credentials, or change this machine remotely.
    `lsblk -o NAME,MODEL,SERIAL,SIZE,TRAN,MOUNTPOINTS` and positively identify the
    disposable USB stick. Unmount its partitions, then write the whole device:
    `sudo dd if=target/iso/vegetableos-live.iso of=/dev/disk/by-id/<USB-ID> bs=4M conv=fsync status=progress`.
-   This destroys that USB stick. Never select the internal CachyOS disk or the
-   external target SSD as the `dd` output. Record the ISO hash.
+   This overwrites the ISO's length of that USB stick; if the stick held a
+   personalised image before, run `veg iso scrub --full` on it first. Never select
+   the internal CachyOS disk or the external target SSD as the `dd` output. Record
+   the ISO hash.
 2. **Owner — attach the external SSD to XPS-01 and identify its serial.** Record
    the internal disk's identity and partition layout before installation. The
    internal CachyOS disk must never be selected. For the strongest protection,
