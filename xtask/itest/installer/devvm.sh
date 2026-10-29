@@ -37,15 +37,34 @@ boot)
     test -f installed
     touch boot.serial.log
     chown "$OWNER" boot.serial.log
-    # This public, dev-only key is the only SSH material passed to the VM.
-    public=$(base64 -w0 id_ed25519.pub)
-    exec qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 11264 -smp 4 \
+    extra=()
+    CREDS=()
+    runner=()
+    network='user,model=virtio-net-pci,hostfwd=tcp:0.0.0.0:2222-:22'
+    if [[ ${POOL_DISK:-0} == 1 ]]; then
+        # Reuse the installer suite's offline boot drill: no NIC or SSH keys.
+        . /suite/credentials.sh
+        creds /work/pool-test.sh
+        test ! -e pool.qcow2
+        qemu-img create -q -f qcow2 pool.qcow2 20G
+        chown "$OWNER" pool.qcow2
+        touch pool.drill.log
+        chown "$OWNER" pool.drill.log
+        extra=(-serial file:pool.drill.log -drive if=none,id=P,format=qcow2,file=pool.qcow2 -device virtio-blk-pci,drive=P,serial=POOL-TEST)
+        network=none
+        runner=(timeout --foreground 1200)
+    else
+        # This public, dev-only key is the only SSH material passed to the VM.
+        public=$(base64 -w0 id_ed25519.pub)
+        CREDS=(-smbios "type=11,value=io.systemd.credential.binary:ssh.authorized_keys.root=$public")
+    fi
+    exec "${runner[@]}" qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 11264 -smp 4 \
         -display none -monitor none -serial file:boot.serial.log \
-        -nic user,model=virtio-net-pci,hostfwd=tcp:0.0.0.0:2222-:22 \
+        -nic "$network" \
         -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE.fd" \
         -drive if=pflash,format=raw,file=firmware.vars \
         -drive if=none,id=A,format=qcow2,file=base.qcow2 -device virtio-blk-pci,drive=A,serial=DEVVM-BASE \
-        -smbios "type=11,value=io.systemd.credential.binary:ssh.authorized_keys.root=$public"
+        "${extra[@]}" "${CREDS[@]}"
     ;;
 *) exit 2 ;;
 esac

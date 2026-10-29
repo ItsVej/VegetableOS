@@ -1,0 +1,67 @@
+**Verdict: not a clean review.** I found one blocking issue, two should-fix issues and a few nits.
+
+The core logic holds up. The thresholds, refusal of conflicting pools and VGs, the second-run proof and the guards on the Incus socket are all correct. The blocking issue is that the "blank, unmounted partition" check also runs on every later `ensure` and `admit`. Once a VM is running, both commands will refuse.
+
+## Blocking
+
+**B1. Both commands refuse as soon as any Incus volume is mounted.** (`crates/veg-node/src/pool.rs:664`, `:697`, `:420-436`, `:356-358`)
+- `ensure` calls `device(requested)` before it looks for an existing pool. `admit` calls `device(source)` on the pool's own partition. `device()` runs `validate_device`, and `mounted()` walks every lsblk child. Once the pool exists, the thin pool and its LVs show up under the partition as children.
+- When an Incus VM runs on an LVM pool, its small filesystem volume (config and agent drive) is mounted on the host under `/var/lib/incus/storage-pools/workspaces/virtual-machines/<name>`. Container rootfs volumes are mounted the same way.
+- So once #VOBP2T6 starts one VM:
+  - `admit` errors with "require an unmounted writable dedicated partition". Every later VM is refused for the wrong reason. It fails closed, but admission stops working.
+  - A second `ensure` errors instead of printing `POOL-UNCHANGED`, so the idempotency guarantee only holds on an empty pool.
+- The itest misses this because `pool-test-fill` is never mounted.
+- **Fix:**
+  - Split `device()` into two steps. The first resolves identity: canonicalize, check it is a block device, check the lsblk type is `part`. The second checks the partition is blank and not in use: mounted, sibling or parent mounted, read-only, `O_EXCL`, holders, signatures.
+  - Run the second step only on the create path. For an existing pool, rely on `matching()`, which already checks config, the single PV and the thin-pool metadata.
+  - Add a unit fixture where a mounted dm child sits under the partition: the create path must refuse, the existing-pool path must accept.
+  - In `xtask/itest/pool.sh`, mount a filesystem on a thin LV before the second `ensure` and before the first `admit`.
+
+## Should-fix
+
+**S1. The check that refuses a non-local Incus server has no test.** (`pool.rs:538-563`)
+- `local_server()` is the code-level part of socket confinement, which the plan names as a focus. Nothing tests its refusal side: not the unit tests, and not the itest, which only checks that `core.https_address` is empty.
+- **Fix:** make it a pure `fn check_local(&Server)`. Table-test every key listed, plus a non-empty `addresses`, `server_clustered = true` and a non-string config value. That last case fails closed today; a test would keep it that way.
+
+**S2. `veg-node` now depends on `/usr/bin/curl`, but the image doesn't require or check it.** (`crates/veg-node/src/incus.rs:162`, `image/checks/boot.sh:6`)
+- curl only arrives through the Fedora bootc base. If the base ever drops it, the client breaks at runtime and no build check notices.
+- **Fix:** add `curl` to the `rpm -q` list in `boot.sh`, or to the explicit install in `image/Containerfile`.
+
+## Nits
+
+- **N1. Thin-pool exhaustion is not protected against.** (`docs/storage-pool.md:857-865`) The only data "reserve" is admission headroom, and the doc says so honestly. The pool can still be overcommitted (the itest's LVM warnings show this), and running VMs can fill it to 100%. Name this in the PR's Risks section so #VOBP2T6/T8 or the gate decides on monitoring or a VG reserve. It shouldn't stay buried in the docs.
+- **N2. The socket check only covers the path.** (`image/checks/units.sh:25`) It doesn't check `SocketMode=0660`, `SocketGroup=incus-admin`, or that `incus-admin` has no members. Those are what actually keep other users off the socket.
+- **N3. Partial state if the create request times out.** (`incus.rs:177`) With the 120 s `--max-time` on the POST, a timeout can leave Incus still creating the pool. The documented "operator inspection" path covers this; consider saying so explicitly in the doc.
+- **N4. A long merged line.** `docs/storage-pool.md:845` runs two sentences together ("…to Incus. This requires a separate storage disk…") — reflow it.
+- **N5. Pool-mode detection keys off a directory name.** (`xtask/src/devvm.rs:5-11`) `container_name()` detects pool mode from the `pool-devvm` directory name. This works, but an explicit profile flag would be less fragile.
+- **N6. Duplicated expression.** `admission.rs:20-24` computes `data.max(metadata)` twice; a local would do.
+
+## Confirmed good
+
+- **Thresholds:**
+  - It takes `max(data, metadata)`, alerts from 80 (inclusive) and refuses from 85 (inclusive).
+  - NaN, ±∞ and values outside 0–100 fail closed.
+  - Both counters are tested just below, at and just above each boundary.
+- **Idempotency and conflict refusal:**
+  - An existing VG, existing PV, signatures, or a pool with the wrong driver, config, source or PV set are each refused without changes.
+  - The itest also diffs `incus storage show` before and after.
+  - The second-run proof includes `vg_seqno`, LV UUIDs and allocations.
+- **Device selection:**
+  - Only `/dev/disk/by-partuuid` or `/dev/disk/by-id` paths are accepted, with path components and characters checked; there is no default or discovery.
+  - Whole disks, read-only devices and mounted siblings are refused. So are busy devices (`O_EXCL` open), devices with holders, and anything under 16 GiB.
+  - The path is re-resolved just before the create request.
+- **Incus client:**
+  - It uses a fixed socket, `curl -q` first, proxies disabled and `--proto =http`.
+  - Limits: 3 s to connect, 120 s per request, 1 MiB responses.
+  - Responses are typed: a 404 is distinct from an error or a malformed reply.
+  - It refuses clustered or TCP-listening servers. There are no remotes, trust passwords or credentials.
+- **Root only:** the euid check runs before argument parsing. A lock in `/run/vegetableos` serializes runs, with `safe_path` on the path. `units.sh` asserts both subcommands refuse non-root.
+- **Image units:** Incus stays preset-disabled and nothing new is enabled. The enabled-unit list is unchanged, and the new socket-path check is sound.
+- **Itest fidelity:**
+  - Pressure comes from real thin data writes (81% → alert, 86% → refusal), with no production injection hook.
+  - The VM has no NIC, no published ports and no SSH keys, and powers off on any exit.
+  - The harness requires both the completion marker and a graceful power-off.
+- **Scope:** the extra changes in `xtask/devvm.rs` and `itest/installer/devvm.sh` are justified by the itest. No VMs are created and no Claude or credential paths are touched.
+- **Evidence** (`/tmp/VOBP2T1-evidence.txt`): check and deny pass, 205 Rust tests, image/iso, the pool itest and S1–S12 all pass on the ProBook. The cargo-deny advisory run used the cached database offline, so state that in the PR.
+
+I reviewed the diff statically and ran no builds, tests or mise tasks. B1 depends on Incus mounting a running VM's filesystem volume on the host. That is Incus's documented LVM behaviour, but I didn't reproduce it here. The itest change in B1 would prove it either way.

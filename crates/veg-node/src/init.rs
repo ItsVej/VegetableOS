@@ -132,7 +132,7 @@ fn output(program: &str, args: &[&str]) -> Result<String> {
     String::from_utf8(result.stdout).map_err(|e| e.to_string())
 }
 
-fn effective_uid() -> Result<String> {
+pub(crate) fn effective_uid() -> Result<String> {
     fs::read_to_string("/proc/self/status")
         .map_err(|e| e.to_string())?
         .lines()
@@ -180,7 +180,7 @@ fn editor_config(old: &str) -> String {
 
 // Reject links and non-root/writable ancestors instead of following attacker-owned
 // paths during privileged writes. /root is a Fedora symlink to /var/roothome.
-fn safe_path(path: &Path) -> Result<()> {
+pub(crate) fn safe_path(path: &Path) -> Result<()> {
     for part in path.ancestors() {
         match fs::symlink_metadata(part) {
             Ok(m)

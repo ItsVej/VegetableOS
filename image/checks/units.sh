@@ -21,6 +21,22 @@ for unit in incus.service incus.socket incus-user.socket incus-startup.service; 
   case "$s" in disabled|masked|not-found|indirect) ;; *) echo "unit $unit must be disabled, is '${s:-<empty>}'"; fail=1 ;; esac
 done
 
+# veg-node's private REST client is pinned to Fedora's packaged local socket.
+for setting in 'ListenStream=/run/incus/unix.socket' 'SocketMode=0660' 'SocketGroup=incus-admin'; do
+  grep -qxF "$setting" /usr/lib/systemd/system/incus.socket || {
+    echo "Incus socket missing $setting"; fail=1;
+  }
+done
+group=$(getent group incus-admin) || group=''
+if printf '%s\n' "$group" | grep -qxE 'incus-admin:[^:]*:[0-9]+:'; then
+  gid=$(printf '%s\n' "$group" | cut -d: -f3)
+  getent passwd | awk -F: -v gid="$gid" '$4 == gid { found=1 } END { exit found }' || {
+    echo 'incus-admin must have no primary members'; fail=1;
+  }
+else
+  echo 'incus-admin must exist and have no supplementary members'; fail=1;
+fi
+
 # Socket activation must not bypass the firstboot gate on sshd.service.
 # Cover packaged sshd sockets and systemd-ssh-generator's vsock/AF_UNIX units,
 # including instantiated sshd@ names. Runtime-generated sockets are ephemeral;
@@ -62,6 +78,12 @@ root_error='veg-node: init requires effective uid 0 (including --dry-run)'
   echo "private identity, tunnel and bootstrap commands must still require root"; fail=1;
 }
 [ "$fail" != 0 ] || echo 'DISCOVERY-UNPRIVILEGED-DISPATCH-PASS: public state reachable; private commands remain root-only'
+
+# Pool administration is root-only even before Incus has been started.
+[ "$(unprivileged_node pool admit)" = 'veg-node: pool requires effective uid 0' ] &&
+[ "$(unprivileged_node pool ensure --device /dev/disk/by-id/absent-part1)" = 'veg-node: pool requires effective uid 0' ] || {
+  echo "pool commands must require root"; fail=1;
+}
 
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.

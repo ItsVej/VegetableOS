@@ -44,6 +44,8 @@ cargo xtask devvm status
 cargo xtask devvm ssh
 cargo xtask devvm ssh -- uname -a
 cargo xtask itest smoke
+# Disposable profile and extra virtual storage disk (ordinary dev VM untouched):
+cargo xtask itest pool
 cargo xtask devvm down
 ```
 
@@ -140,3 +142,8 @@ checkout's directory or container. Logs can be removed when no suite is active.
 
 S6 also captures `rpm -Va` and fails on any capability (`P`) mismatch; see
 [image capability checks](../image/README.md#rpm-file-capabilities-vobp1t14).
+
+The [pool suite](storage-pool.md#integration-proof) uses a separate disposable dev
+VM profile, a dedicated virtual disk, no guest networking, and real LVM
+usage to verify storage provisioning and admission. Do not run it concurrently
+with the installer suite or ordinary dev VM on this 15 GiB bench.
