@@ -1,0 +1,13 @@
+{
+  "blockdevices": [
+    {
+      "name": "/dev/sda",
+      "type": "disk",
+      "size": 68719476736,
+      "serial": "TARGET",
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null]
+    }
+  ]
+}

@@ -1,0 +1,60 @@
+{
+  "blockdevices": [
+    {
+      "name": "/dev/sdb",
+      "type": "disk",
+      "size": 137438953472,
+      "serial": "INSTALLER",
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null],
+      "children": [
+        {
+          "name": "/dev/sdb1",
+          "type": "part",
+          "size": 137438953472,
+          "serial": null,
+          "fstype": "iso9660",
+          "pttype": null,
+          "mountpoints": ["/run/initramfs/live"]
+        }
+      ]
+    },
+    {
+      "name": "/dev/sdc",
+      "type": "disk",
+      "size": 68719476735,
+      "serial": "SMALL",
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null]
+    },
+    {
+      "name": "/dev/zram0",
+      "type": "disk",
+      "size": 137438953472,
+      "serial": null,
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null]
+    },
+    {
+      "name": "/dev/sr0",
+      "type": "rom",
+      "size": 85899345920,
+      "serial": null,
+      "fstype": "iso9660",
+      "pttype": null,
+      "mountpoints": [null]
+    },
+    {
+      "name": "/dev/loop0",
+      "type": "loop",
+      "size": 85899345920,
+      "serial": null,
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null]
+    }
+  ]
+}

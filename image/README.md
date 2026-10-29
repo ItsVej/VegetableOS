@@ -2,10 +2,10 @@
 
 The image extends Fedora 44 bootc, pinned by OCI digest. Fedora packages provide
 Incus and its client, LVM2, nftables, Podman (for future quadlets), OpenSSH server
-and jq. Cloudflared 2026.10.4-1 comes from Cloudflare's RPM repository, using a **committed**
+jq and dracut-live. Cloudflared 2026.10.4-1 comes from Cloudflare's RPM repository, using a **committed**
 repo file (`image/repos/`) and a **committed signing key** (`image/keys/`), with `gpgcheck=1`. Smokescreen is built statically from commit
 `68e7b8218e226bc47d09ce705fdb8fed82145ceb` in a separate pinned Go builder.
-No out-of-tree kernel modules or VegetableOS daemons are added.
+A Rust installer is included but remains inactive on installed nodes. No out-of-tree kernel modules are added.
 
 This image enables `sshd` and adds nothing else beyond the reviewed Fedora base defaults listed in
 `image/checks/enabled-units.txt` (enforced at build time). Incus and cloudflared are left unconfigured and inactive
@@ -27,7 +27,7 @@ docker run --rm veg:dev bootc container lint --fatal-warnings
 
 The Containerfile also runs lint as its last build step. Building requires network
 access to the pinned images, GitHub, Fedora repositories and pkg.cloudflare.com.
-Fedora RPM dependencies follow the release repositories; the base, Go builder,
+Fedora RPM dependencies follow the release repositories; the base, Rust and Go builders,
 Smokescreen commit and cloudflared version are pinned. To update the base, resolve
 `docker buildx imagetools inspect quay.io/fedora/fedora-bootc:44` and review the new
 digest before replacing it.
@@ -64,3 +64,148 @@ also keeps the Incus units disabled when the first-boot `preset-all` runs.
 The Cloudflare repo uses `includepkgs=cloudflared`, so no Fedora package can resolve from it. It does not
 set `repo_gpgcheck`, because the metadata is unsigned. Integrity comes from the exact version pin plus the
 RPM signature check against the committed key.
+
+## Generic live installer ISO (Docker only)
+
+Founder decision, 2026-10-27: a tiny Rust installer, **no Anaconda and no Python
+in the installer path**. One identical, secret-free ISO boots VegetableOS itself
+and installs the embedded image without registry access. UEFI x86-64 only;
+Secure Boot is outside this task.
+
+```sh
+cargo xtask iso
+cargo xtask iso --image veg:dev --out target/iso
+cargo test -p veg-install
+cargo run -p veg-install -- --dry-run --snapshot crates/veg-install/fixtures/two.json --cmdline 'veg.disk=TARGET'
+```
+
+The image compiles `veg-install` using Rust 1.98.0, matching
+`rust-toolchain.toml`, in a digest-pinned builder. Only the binary enters the
+image. The Docker context allow-list adds only the workspace manifest, lockfile,
+toolchain file, and installer manifest/source; it excludes other crates, target
+artifacts, Git state, credentials and the owner's home directory. Inside the
+builder the workspace membership is narrowed to this crate, preserving its
+workspace lints and locked dependencies.
+
+`cargo xtask iso` reuses the image build/lint path, then:
+
+1. `docker save` writes `source-image.tar`; `docker create` and
+   `docker export` write `rootfs.tar`. The stopped container is removed even
+   if export fails.
+2. A privileged `fedora:44` container, pinned to digest
+   `sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80`,
+   installs its build tools inside the container. It extracts the exported root,
+   restores SELinux labels using the image's own policy, and builds an initramfs
+   with `dracut --no-hostonly --add 'dmsquash-live qemu'` in that root.
+   The kernel and modules come from the image, never the host. The live initramfs
+   omits the installed-system `ostree` and `bootc` root setup modules.
+3. `mksquashfs` compresses the root directly into `LiveOS/squashfs.img`.
+   Dracut recognizes the squashfs's `/usr` and supplies a writable tmpfs
+   OverlayFS. Skopeo converts the saved image into an OCI image **directory** layout at `veg/image`
+   (tag `veg`), so the installer reads blobs in place from the ISO. An `oci-archive` would first be
+   untarred into the live system's RAM-backed `/var/tmp`, which exhausted a 6 GiB machine during testing.
+4. The image's Fedora GRUB EFI binary and configuration go into a FAT
+   `efiboot.img`, built with `mformat`/`mcopy`. No build-time loop device
+   is used. Xorriso creates a UEFI hybrid ISO (El Torito plus a GPT-appended EFI system partition, so it boots from USB) labelled `VEGOS-LIVE`.
+
+GRUB passes:
+
+```text
+root=live:CDLABEL=VEGOS-LIVE rd.live.image veg.install systemd.wants=veg-install.service console=tty0 console=ttyS0,115200
+```
+
+The output is `target/iso/vegetableos-live.iso`, alongside the Docker and
+rootfs archives. Allow tens of GiB for intermediates. The builder mounts only
+the output directory, never the Docker socket, host container storage or home.
+Docker removes the privileged builder on exit; output ownership returns to the
+caller even on failure. No host packages or configuration are changed. Run this
+trusted privileged tooling on the ProBook dev bench. The image workflow builds
+and uploads the ISO only on manual dispatch, guarded to master or v* refs; tag
+builds publish only the container image.
+
+### Disk selection and destructive scope
+
+The static (never enabled) `veg-install.service` runs only with
+`ConditionKernelCommandLine=veg.install`. The live command line requests it
+explicitly; installed disks have neither installer argument. Systemd also powers
+off if the service crashes. The reviewed enabled-unit list is unchanged.
+The image labels `/usr/bin/veg-install` as `install_exec_t`, like Fedora's bootc
+binary, so systemd starts it in `install_t`. This grants the installation domain's
+label-writing capability while keeping SELinux enforcing.
+
+The installer settles udev and takes this snapshot:
+
+```sh
+lsblk --json --bytes --paths --tree --output NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE,MOUNTPOINTS
+```
+
+- An eligible target is a whole disk of at least 64 GiB, excluding zram, loop,
+  RAM and optical devices. ISO9660/UDF filesystems and any mounted descendant
+  exclude a disk. This also excludes the live medium.
+- With `veg.disk=<serial>`, exactly one whole disk must match literally and
+  case-sensitively. Duplicate serials count even on ineligible disks. The matched
+  disk must pass all safety checks. There is no automatic fallback.
+- Without a serial, exactly one eligible **blank** disk is required: no partition
+  table (`PTTYPE`), no filesystem signature and no partitions. A disk that already
+  holds data, such as an internal drive with an OS or a previous install, is **never** wiped
+  automatically; name it with `veg.disk=<serial>` to choose it deliberately. This
+  also stops a reboot loop: once installed, the new disk is no longer blank. Empty,
+  bare or repeated serial parameters abort. Malformed/incomplete JSON, invalid device
+  names, invalid byte sizes and missing descendant probe fields abort.
+- The full snapshot and candidate list are logged to the console before any
+  installation. Every error prints the diagnostic and candidates to
+  the serial console (journal) and the screen (`tty0`), **keeps them on screen for 10 minutes** so the owner can read
+  the serials (`veg.abort_wait=<seconds>` overrides this; the tests use 0), then
+  requests `systemctl poweroff`.
+- Immediately before writing, the installer probes and selects again. The disk must be
+  the same device with the same serial and size. bootc then receives the stable
+  `/dev/disk/by-id/...` path, so a USB bridge reset that renumbers `/dev/sdX`
+  cannot redirect the wipe. If a disk has no by-id link, the validated `/dev/...` name is
+  used after the same re-check. If poweroff itself
+  fails, the installer stays stopped forever. Dry runs never write or power off.
+
+After selection, the exact invocation is:
+
+```sh
+bootc install to-disk --wipe --filesystem ext4 \
+  --source-imgref oci:/run/initramfs/live/veg/image:veg \
+  --target-transport oci \
+  --target-imgref /run/initramfs/live/veg/image:veg \
+  --skip-fetch-check --karg=console=tty0 --karg=console=ttyS0,115200 /dev/disk/by-id/SELECTED
+```
+
+We choose `--source-imgref` because bootc explicitly supports installation
+outside Podman when the caller already runs in the source image's root. The
+booted live root is that image. This avoids loading a second copy into Podman's
+storage and needing a privileged nested container. The installed reference uses
+the archive transport rather than inventing a registry endpoint. After removal
+of the ISO that reference is unavailable; adoption configures the approved update
+source in a later task, and automatic updates remain masked. Consequence: `bootc upgrade` fails
+closed on an installed node until adoption. Adoption must `bootc switch` to a
+signature-verified image (`--enforce-container-sigpolicy`), never leave it on an
+`ostree-unverified-*` origin. On success the installer **powers off** and asks the
+owner to remove the installer medium. It never reboots back into the installer. It adds no users,
+passwords, keys or secrets.
+
+### Booting it and choosing a disk
+
+The ISO is a hybrid image: the EFI system partition is appended as a GPT partition,
+so it boots from a **USB stick** as well as optical media (write it with `dd`, or
+any raw image writer). GRUB waits 10 seconds. With exactly one blank disk attached
+(the external SSD), just let it boot. To install onto a disk that already holds
+data, or to pick one of several, press `e` on the menu entry, append
+`veg.disk=<serial>` to the `linux` line, and press Ctrl-x. The serials are on the
+abort screen, or in `lsblk -o NAME,SERIAL` on any Linux. Installation covers the local disk only and cannot undo external
+writes, messages or spending. Installation covers local disk only and cannot undo external
+writes, messages or spending.
+
+The original 18 selector cases are ported to Rust tests with committed JSON
+fixtures, with additional strict-schema, descendant, case-sensitivity and
+ineligible-duplicate checks. More fixtures cover a disk holding data (automatic mode refuses
+it; an explicit serial is accepted) and the real USB live-stick layout (whole-disk ISO9660 plus a
+mounted partition, never selectable). `image/checks/selinux.sh` fails the image build if
+the installer loses its `install_exec_t` label.
+
+Upstream references: [bootc source-image installation](https://bootc-dev.github.io/bootc/bootc-install.html#using-bootc-install-to-filesystem---source-imgref-imgref),
+[bootc 1.17.1 installation implementation](https://github.com/bootc-dev/bootc/blob/v1.17.1/crates/lib/src/install.rs),
+and [dracut live module](https://github.com/dracut-ng/dracut-ng/tree/main/modules.d).

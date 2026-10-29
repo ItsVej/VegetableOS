@@ -1,0 +1,51 @@
+{
+  "blockdevices": [
+    {
+      "name": "/dev/sda",
+      "type": "disk",
+      "size": 1073741824000,
+      "serial": "TARGET-SSD",
+      "fstype": null,
+      "pttype": null,
+      "mountpoints": [null]
+    },
+    {
+      "name": "/dev/sdb",
+      "type": "disk",
+      "size": 69793218560,
+      "serial": "STICK",
+      "fstype": "iso9660",
+      "pttype": "gpt",
+      "mountpoints": [null],
+      "children": [
+        {
+          "name": "/dev/sdb1",
+          "type": "part",
+          "size": 3221225472,
+          "serial": null,
+          "fstype": "iso9660",
+          "pttype": "gpt",
+          "mountpoints": ["/run/initramfs/live"]
+        },
+        {
+          "name": "/dev/sdb2",
+          "type": "part",
+          "size": 16777216,
+          "serial": null,
+          "fstype": "vfat",
+          "pttype": "gpt",
+          "mountpoints": [null]
+        }
+      ]
+    },
+    {
+      "name": "/dev/loop0",
+      "type": "loop",
+      "size": 1186246656,
+      "serial": null,
+      "fstype": "squashfs",
+      "pttype": null,
+      "mountpoints": [null]
+    }
+  ]
+}
