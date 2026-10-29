@@ -1,0 +1,25 @@
+# Go 1.27.3; the builder never enters the OS image.
+FROM golang:1.27.3@sha256:9048d5e7751706200eb1719c7dae0436950d362f29a1da91fa05e5c63867c60f AS smokescreen
+WORKDIR /src
+RUN git init . \
+    && git remote add origin https://github.com/stripe/smokescreen.git \
+    && git fetch --depth=1 origin 68e7b8218e226bc47d09ce705fdb8fed82145ceb \
+    && git checkout --detach FETCH_HEAD \
+    && CGO_ENABLED=0 go build -mod=vendor -trimpath -ldflags='-s -w' -o /smokescreen .
+
+# Fedora 44 (current stable); resolved with docker buildx imagetools inspect.
+FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c
+RUN dnf install -y incus incus-client lvm2 nftables podman openssh-server jq \
+    && curl --fail --silent --show-error https://pkg.cloudflare.com/cloudflared.repo \
+        -o /etc/yum.repos.d/cloudflared.repo \
+    && dnf install -y cloudflared-2026.10.4-1 \
+    && dnf clean all \
+    && systemctl enable sshd.service \
+    && systemctl disable incus.service incus.socket \
+    && rm -rf /var/log/* /var/cache/* /var/lib/dnf /tmp/* \
+    # Docker bind-mounts resolv.conf under /run during builds, so one busy mount cannot be removed;
+    # `bootc container lint --fatal-warnings` below is the real gate for leftover /run content.
+    && (rm -rf /run/* 2>/dev/null || true)
+COPY --from=smokescreen /smokescreen /usr/bin/smokescreen
+COPY image/rootfs/ /
+RUN bootc container lint --fatal-warnings
