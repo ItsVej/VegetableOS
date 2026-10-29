@@ -1,0 +1,32 @@
+
+running 1 test
+┌  VegetableOS · Cloudflare setup
+│
+◇  Welcome ───────────────────────────────────────────────────────────────────╮
+│                                                                             │
+│  This creates the hub's remote access in your Cloudflare account: one       │
+│  tunnel, two DNS names and two Access applications that admit only you      │
+│  with a hardware security key. Run it once per fleet on your own            │
+│  computer.                                                                  │
+│  You will need: a domain on Cloudflare, Zero Trust enabled for that         │
+│  account, and about ten minutes. hub.toml and your SSH config are written   │
+│  only after every Cloudflare check passes.                                  │
+├─────────────────────────────────────────────────────────────────────────────╯
+│
+◆  Private hub block output
+│  hub.toml (default)
+└  
+
+
+
+◇  Private hub block output
+│  hub.toml
+│
+◇  What went wrong ─────────────────────────────────────────────────────────╮
+│                                                                           │
+│  hub.toml is not a hub block from veg cloudflare setup, so --force will   │
+│  not replace it. Run setup again and choose a different file name, or     │
+│  move this file away yourself.                                            │
+├───────────────────────────────────────────────────────────────────────────╯
+│
+└  Cloudflare setup stopped.

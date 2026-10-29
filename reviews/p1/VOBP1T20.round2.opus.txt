@@ -1,0 +1,55 @@
+I'm not marking this round clean. I found nothing blocking, but there are 3 should-fix findings and 3 nits. All of round 1's 9 should-fix findings and 8 nits are addressed, and the new code opens no hole that lets a weakened policy or a hijacked record get through. The remaining problems either stop real runs at a dead end or let the wizard skip the fleet-ID check.
+
+I reviewed `git diff 5209918..HEAD` (the fixes) and `git diff 772f56b..HEAD` (the full PR), read-only, in this worktree. I didn't run builds, mise tasks or Cloudflare calls. The check, deny and test results come from `/tmp/VOBP1T20-evidence-r2.txt`, not from my own runs. Statements about Cloudflare's real API are from memory, and I give my confidence for each.
+
+## Blocking
+None.
+
+## Should-fix
+
+1. **The organisation-MFA check probably doesn't match the real API shape** (`provision.rs:457-466`; the test at `tests.rs:955` pins the behaviour).
+   - `require_org_mfa` refuses unless the organisation's `mfa_config` contains `mfa_disabled: false`.
+   - As far as I know, Cloudflare documents `mfa_disabled` as a field on applications and policies only. The organisation's `mfa_config` has `allowed_authenticators` and `session_duration`, and there is a separate `mfa_required_for_all_apps`.
+   - If that's right, every real run stops at preflight. That's safe (only GETs are made, nothing is created), but it's a dead end, and the dry-run checklist only checks the "disabled → stops" side.
+   - It's also inconsistent with `mfa_matches` (`:468`), which accepts a missing `mfa_disabled`.
+   - Fix: refuse only when `mfa_disabled` is `true`; require a non-empty `allowed_authenticators` that contains `security_key`, plus a `session_duration`. Add a dry-run item that saves the organisation's redacted response with independent MFA both on and off, and confirms setup tells them apart.
+   - Confidence: moderate.
+
+2. **A rerun against existing apps may drop reusable policy attachments, and rollback can't put them back** (`provision.rs:287, 41-62`).
+   - The app PUT body has no `policies` field, and the restore body strips `policies`.
+   - In the reusable-policy model, a PUT without `policies` probably replaces the attachment list. The read-back then sees no policy and rolls back. The restored app still has no policy, which denies everyone, so it fails closed. But setup prints "Nothing from this run was kept. Pre-existing resources restored." when that isn't true.
+   - The mock stores policies separately from apps, so `cloudflare_response_shapes_allow_first_setup_and_rotation` can't exercise this.
+   - The dry-run checklist doesn't include a real-account rerun with `--force`.
+   - Fix: when an owner policy already exists, send `"policies":[{"id":…,"precedence":1}]` in the app PUT. Keep `policies` in the restore body as ID and precedence references. Add a `--force` rotation to the founder dry run.
+   - Confidence: plausible.
+
+3. **The wizard can bypass the fleet-ID binding, and its mismatch message is wrong** (`wizard.rs:583-607, 1263, 1292-1294, 1409`).
+   - The CLI `--hub-block` path and the `--device` path both refuse a mismatch before writing anything; the test checks the ISO is unchanged. The wizard doesn't hold the same line:
+     - Import at Step 5, then change the fleet ID from the review menu (choice 0). Nothing re-checks the block, and the wizard writes the media through `personalize_text_with_progress` without calling `load_config`. Picking "Keep the imported hub block?" at choice 4 also skips the check. The imported `Cloudflare` value no longer carries `fleet_id`.
+     - On a mismatch the wizard exits completely (the PTY session asserts failure), yet the message says "Go back and enter the same ID."
+   - Fix: keep the block's `fleet_id` alongside the imported value, check it again whenever the fleet ID changes and before writing, and on a mismatch either return to Step 1 or reword the message to "Run personalise again and enter fleet ID …".
+
+## Nits
+- **Conflict preflight only matches an exact `domain`** (`provision.rs:215-220`). It ignores `self_hosted_domains`, `destinations`, apps scoped to a path (`host/path`, which is more specific) and wildcard apps. A pre-existing bypass app at `vegos-ssh.<zone>/x` is the case to worry about. The hub's own Access JWT check (`access.required` with the AUD) limits the damage. Still, refuse any app whose domain or destinations equal the hostname or start with `hostname/`.
+- **The reusable-policy PUT** (`provision.rs:298-299`) edits a policy that unrelated apps may share. The edit only tightens it, and rollback restores it, but setup could refuse unless the policy's `app_count` is no more than the number of managed apps.
+- **Restore bodies for reusable policies** keep read-only fields such as `reusable` and `app_count`. If Cloudflare rejects that with a 400, setup reports "Rollback incomplete", which at least is honest.
+
+## Round-1 items checked and resolved
+- **Token link:** decodes to `[{"key":"dns","type":"edit"},{"key":"zone","type":"read"},{"key":"access","type":"edit"},{"key":"access_acct","type":"read"}]` with `name=VegetableOS setup`. That matches the documented `permissionGroupKeys` format. Tunnel is added by hand, and the instructions say so.
+- **Token lifetime:** 15 minutes to 48 hours remaining, with boundary tests. Expiry is parsed with toml's RFC 3339 parser, and `date` is no longer run. The real end-of-day expiry is on the dry-run checklist.
+- **Read-back strictness:**
+  - App MFA must be exactly `["security_key"]` and not disabled.
+  - Each policy must have the ID that was just written, be named "VegetableOS owner", allow, last 15 minutes, include exactly the owner's email, have `require` and `exclude` missing or empty, and use security-key-only MFA.
+  - An empty policy list fails, and a second attached policy fails in either policy model.
+  - The unit test covers the weakening variants (a different include, a require or exclude rule, a 24-hour session, bypass, an extra authenticator, MFA disabled). I found no weakened policy that would pass.
+- **DNS ownership:** only a single CNAME at the exact name, pointing to the one previous managed tunnel's `<id>.cfargotunnel.com`, is updated. There are tests for an unrelated CNAME, a CNAME with no previous tunnel, a wrong record type and multiple records, and each makes only GETs and leaves state unchanged.
+- **Redirect retry:** only I/O errors, connection failures, timeouts and 5xx responses are retried, at most three attempts. A 3xx response with the wrong location, or any other status, is refused straight away, with a test.
+- **Specific errors:** MFA failures now have their own message (tested in `api.rs`), and 401/403 errors mention a possible plan or feature limit.
+- **Preflight refusal tests:** 17 tests, each asserting GET-only traffic and unchanged remote and local state. The mock now also returns realistic response shapes.
+- **Rollback bodies:** `created_on`, `modified_on`, `meta` and the other metadata fields are stripped, apart from point 2 above.
+- **Fleet ID:** `hub.toml` now holds `fleet_id` alongside `[cloudflare]` and rejects unknown fields. It is still the only file holding a secret: the evidence's scan of 88 files found no token or tunnel secret anywhere else.
+- **Docs:**
+  - The runbook explains stopping a live hub before rotating, and deferring retirement while the old tunnel has active connections.
+  - It also documents writing `hub.toml` by hand, the symlinked `~/.ssh/config` workaround, and that zeroing memory can't clear every copy.
+  - Decision 41's amendment now explains why setup doesn't delete the token itself.
+  - The founder dry-run checklist covers the three real-account uncertainties.

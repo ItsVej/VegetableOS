@@ -1,0 +1,66 @@
+Evidence is complete. Writing the review now.
+
+**Score: 9/10.** Both round-5 should-fix items and all four polish items are fixed, three of them with the proposed copy verbatim. The reordered flow reads naturally: the Welcome box ends on "hub.toml ... written only after every Cloudflare check passes", and the very next prompt asks where that file goes. The two new sessions show the guard refusing before any other field, token or API call. No must-fix. Three should-fix items, all in copy that the reorder created or newly exposed, and one coverage gap in the session suite.
+
+Sources: the diff from 46d23a1 to 9492efe for `crates/veg-cli` and `docs`, all nineteen transcripts plus their `args.json` and `checks.txt` under `/tmp/VOBP1T20-sessions-r6`, and `mod.rs`, `files.rs`, `wizard.rs` and the runbook for the strings and paths transcripts cannot show.
+
+## Round-5 verification
+
+| # | Item | Status |
+| --- | --- | --- |
+| 1 | Rotation hint told the owner to press Enter with the wrong value still in the field | Fixed with the proposed copy (rotation-wrong-fleet-id 346–348). The file name replaces "This file". |
+| 2 | Import mismatch repeated the ID and sent the owner to a prompt they would not see | Fixed with the proposed copy (`files.rs:27`); both tests updated. The wizard guard at `wizard.rs:615` still matches the opening words. |
+| 3 | Next steps item 3 orphaned "step:" | Fixed, "Check this fleet ID in Review:" fits on one line in both modes (decorated-first 586, plain-first 551). |
+| 4 | Flag-path mismatch said the file "belongs to another fleet" | Fixed with the proposed copy (output-other-fleet 129–132). |
+| 5 | Gutter fix keyed on a literal | Fixed, `SUCCESS` constant shared by `mod.rs` and `theme.rs`. |
+| 6 | Answering No at the mismatch re-printed the Step 5 intro on the change path | Fixed, `choose_hub_block` goes straight to "Hub block file" (change-fleet-no-keep 914–918). |
+
+## The reordered flow
+
+The order is now Welcome, output path, optional "Replace existing hub block" note, domain, fleet ID, hostnames, email, SSH user, SSH config, token. This works. The output path is the only prompt whose answer can end the session, so asking it first means a refusal costs the owner nothing but one line of typing, as output-other-fleet shows. The new "Replace existing hub block" note is a real improvement: under `--force` the owner now sees the rotation consequence before typing anything, instead of discovering it from the Fleet ID label.
+
+Two things keep it from reading perfectly, both covered below: the damaged-file note tells the owner to "enter the fleet's ID explicitly" and then asks for the domain first, and the one Fleet ID state with an empty field answers an empty Enter with a library string.
+
+## Should-fix
+
+**1. The damaged-force Fleet ID prompt answers an empty Enter with "Input required".** The note has just said "Enter the fleet's ID explicitly; no ID can be recovered from this file", and the label says "required". The owner presses Enter to see what happens and gets `Error: Input required` (damaged-hub-force 129–131), while a non-UUID gets the real hint (155–156). This is cliclack's `required` check firing before the validator (`wizard.rs:102`). It is pre-existing for every required field, but this is the first Fleet ID state with no default, and it sits right after a note telling the owner what to type. Make the validator own the empty case by passing `.required(false)` in `ask_with_placeholder` and letting `valid` reject the empty string; every existing hint already describes what to enter. If you would rather not change the shared helper, at least this hint should match what the owner sees in both cases:
+
+```
+Enter the fleet's lowercase UUID. This file is unreadable or damaged, so
+setup cannot read the ID from it.
+```
+
+**2. The damaged-block message is only ever shown inside personalise, but it talks like setup.** `read_block` returns the damaged message (`files.rs:42`) to three callers: `check_hub_output` swallows it with `.ok()`, and the other two are the personalise wizard (`wizard.rs:690`, shown in a "Choose a hub block" note) and the `--config --hub-block` import. So the owner reads "run setup with --force ..." while inside `veg iso personalize`, where "setup" is not the command they are in, and "or move the file away" does not get them a hub block to choose. Say which command, and what to do afterwards:
+
+```
+/path/to/hub.toml is a damaged hub block. Recover it with
+veg cloudflare setup --force --hub-out /path/to/hub.toml --fleet-id <fleet ID>,
+then choose it here again.
+```
+
+The assertion at `cloudflare/tests.rs:1538` needs the new text. The runbook sentence at `hub-bootstrap.md:92–93` can keep "or move the file away", since there the reader is operating setup.
+
+**3. The early "already exists" refusal now follows a prompt but only offers `--force`.** In the default run (no `--hub-out`) the owner types or accepts a path, and if it exists they are told to rerun with `--force` to rotate (`mod.rs:123`). An existing `hub.toml` in the working directory is at least as likely to mean "I am making a second fleet" as "I want to rotate", and the owner is sitting at the prompt that would fix it. Offer both ways out:
+
+```
+hub.toml already exists. For a new fleet, run setup again and choose a
+different file name. To rotate this fleet's tunnel credential and replace
+the file, rerun with --force; the credential on any installed hub stops
+working, and that hub must be reinstalled or updated by hand.
+```
+
+Looping back to the output prompt instead of stopping would be nicer still, but the copy change alone is enough for the dry run. The assertions on "already exists" in `cloudflare/tests.rs` keep matching.
+
+**4. Coverage: no session runs the default happy path.** Both first-run sessions pass `--hub-out hub.toml` (`decorated-first/args.json`, `plain-first/args.json`), so the output prompt only appears in a refusal (output-other-fleet) and a damaged-force run (plain). The founder-present dry run will type `veg cloudflare setup` with no flags, and nobody has looked at that transcript. Add one decorated first run without `--hub-out`.
+
+## Polish
+
+5. **"Fleet ID (from chosen file; press Enter to rotate this fleet)"** drops the article and "chosen" is odd when the path came from a flag (decorated-rotation 122). Use "Fleet ID (from the existing file; press Enter to rotate this fleet)".
+
+6. **The damaged addendum in the Replace note asks for the ID before the next prompt asks for the domain** (damaged-hub-force 27–30). Point it at the right prompt: "The existing block is unreadable or damaged, so its fleet ID cannot be read. At the Fleet ID prompt, enter that fleet's ID yourself."
+
+7. **The interactive rotation hint still says "run setup again with --hub-out and a new file name"** (rotation-wrong-fleet-id 348). The owner may have reached this prompt without any flags. "For a new fleet, run setup again and enter a new file name at the first prompt." The flag-path error at `mod.rs:133` can keep its `--hub-out` wording, since that message already speaks in flags.
+
+8. **Runbook line 95 wraps "A rerun with the same fleet ID" onto its own line** before "**rotates**", which renders fine but reads as a dangling fragment in the source. Join it to the previous line.
+
+With items 1 to 3 done, this is ready for the founder-present dry run; item 4 should be run before it rather than after.

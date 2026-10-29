@@ -1,0 +1,54 @@
+**CLEAN REVIEW.** Round 4 has no blocking or should-fix findings, just three nits.
+
+I reviewed `git diff 65dbbe0..HEAD` read-only and ran no builds, mise tasks or tests. I applied the code-review, security-review and tdd checks myself rather than launching those skills. Pass counts come from `/tmp/VOBP1T20-evidence-r4.txt`. All 16 sessions exist under `/tmp/VOBP1T20-sessions-r4`, and their `revision.txt` matches 8a29a04. What I say about Cloudflare's real API is from memory, not checked against the API.
+
+## Blocking
+None.
+
+## Should-fix
+None.
+
+## Nits
+1. **Legacy and reusable policy lists returned together** (`provision.rs:449-483`).
+   - **What happens:** if the per-app policy list returns a policy marked `reusable:true` and the app also carries a reference to it, the code fetches the full policy. It then *appends* it, giving `[legacy copy, full copy]`. The caller at `:255` takes `.next()`, which is the legacy copy, not the copy just fetched.
+   - **Why it is only a nit:** the `app_count` check uses the legacy copy. If that copy has no `app_count`, setup now refuses because of `is_none_or`, so the result fails closed rather than opening a hole. Restore bodies are also built from the legacy copy.
+   - **Fix:** in that branch use `policies = vec![full]`, as the no-reference branch at `:496` already does.
+   - **Missing test:** no mock shape covers it. Shapes 2 and 3 return an empty legacy list, and shape 1 has no reusable flag.
+2. **The review record points at a different evidence path.** `reviews/p1/VOBP1T20.md` cites `/tmp/VOBP1T20-suite`, but the evidence and your brief use `/tmp/VOBP1T20-sessions-r4`. Name the path that will actually be kept.
+3. **Runbook line length** (`hub-bootstrap.md` around line 130). The new line "whether absent, false or true: … Do not force MFA on unrelated apps." is much longer than the lines around it. This is cosmetic.
+
+## Round-3 items: what was asked, and what I found
+- **SF1, the `mfa_required_for_all_apps` dead end: resolved.**
+  - `require_org_mfa` no longer reads the field.
+  - The remaining requirements are intact: `mfa_disabled` is not `true`, `security_key` is allowed, and `session_duration` is non-empty.
+  - The test now asserts that `false` succeeds, and the `mfa_disabled: true` case still fails.
+  - The error text and runbook no longer push the owner to require MFA on unrelated apps.
+- **SF2, the `app_count` bypass: resolved.**
+  - The check is now `is_none_or`, so a missing `app_count` refuses.
+  - A policy is fetched individually from `/access/policies/{id}` whenever it is known to be reusable. That covers an app reference with no legacy list, any reference marked `reusable`, a legacy entry marked `reusable`, and a reusable legacy entry with no reference.
+  - A new check that the fetched ID equals the attached ID stops a mismatched response from being accepted.
+  - Mock shape 3 embeds the full policy without `app_count`, and the refusal test asserts that only GET requests are made and that state is unchanged.
+  - **Remaining assumption (unchanged from round 3):** a reusable policy that arrives embedded with an `include` field but no `reusable:true` flag, with a non-empty legacy list, would skip the check. That only matters if Cloudflare omits the flag on reusable policies, which I don't expect.
+- **Nit 1, the wizard's random default:** removed. Step 1 now defaults to empty, or to the current ID when editing from Review.
+- **Nit 2, `--force` with another fleet's ID:** it now refuses inside `options()` before any prompt, and the test compares the `hub.toml` bytes before and after.
+- **Nit 3, the late refusal:** an existing `--hub-out` without `--force` now refuses before any prompt, token link or API call.
+- **Nit 4, wildcards in the middle of a label:** documented as deliberately unsupported, with no speculative matcher added.
+- **Nit 5, the double space in prose:** now quoted as the exact table row, and the test matches the full message.
+
+## Personalise: can media be written with a missing or mismatched fleet ID?
+No. These are the paths I checked:
+
+- **Empty Step 1:** an empty ID is accepted only by `fleet_settings`' own validator, `s.is_empty() || valid_uuid(s)`.
+  - **Effect on other prompts:** `ask` now uses `required(!valid(""))`, which only changes prompts whose validator accepts an empty string. I checked every `ask` caller, plus `safe_text`, `valid_uuid` and the path validators. None of them accept empty, so no other prompt changed.
+- **Step 5 can't return early:** `required_hub_block` returns only after `use_hub_fleet` returns true.
+  - **An empty ID is filled in:** the code copies `block.fleet_id`, which `read_block` has already checked is a valid UUID.
+  - **A different ID gets a choice:** the owner either adopts the file's ID or keeps theirs and picks another file. "No" loops back to the file prompt.
+  - So the ID can't stay empty or mismatched once Step 5 is done.
+- **Review → "Fleet size and join lifetime":** clearing the ID adopts it from the file again. Typing a different UUID goes back through `use_hub_fleet`, then `required_hub_block`. `config.cloudflare` is reset from `imported_hub` in both cases.
+- **Review → "Hub remote access":** the "keep" prompt now names the block's fleet ID and still goes through `use_hub_fleet`.
+- **Before writing:** `check_hub_fleet` runs before the saved config is written and again inside the write closure. It requires `block.fleet_id == f.id`, and the block's ID is always a valid UUID. An empty or mismatched ID therefore can't reach `--device` output, the ISO or the saved `vegos.toml`. `fleet_text` also runs `FleetConfig::validate()`.
+- **Quitting:** `quit_fleet` is reachable only from Review, which is after Step 5, so the ID is already set.
+- **Review row:** the Fleet ID row shows `f.id` after it has been set.
+- **Hub-file error copy:** it names only the chosen path and never shows file contents. Credential-validation errors collapse to the generic "damaged" message. The new `#[serde(skip)] source` field never enters the serialised block.
+
+Your evidence also covers this flow: the `personalize-empty-fleet-id` and `wrong-hub-file` sessions both pass at 8a29a04. I did not re-run them.

@@ -1,0 +1,42 @@
+**CLEAN REVIEW. Score 9/10.** Round 8 at 84ebf4c has no must-fix or should-fix findings. Opus's round-7 nit 1 is fixed the suggested way, and all five of my round-7 copy items landed verbatim. The remaining items are polish.
+
+I read the diff from 4b1e5ce to HEAD, the surrounding code in `mod.rs` and `files.rs`, the three affected tests, the runbook paragraph, the recorder script, and the damaged-hub-force and not-a-hub-block transcripts under `/tmp/VOBP1T20-sessions-final`. I ran no builds, tests or mise tasks. The 21/21 pass count comes from the recorded sessions, not my own run.
+
+## Correctness
+
+- **Unreadable output is refused at the first check.** With `--force`, a file that exists but cannot be opened or read now returns "Cannot read <path>. Check its permissions." from `check_hub_output` before the "Replace existing hub block" note and before any prompt. Without `--force`, the "already exists" refusal still fires first, which is accurate.
+- **No path got more permissive.** Every `Ok` from `check_hub_output` with `exists: true` now carries `bytes: Some`, so byte comparison in `prepare_hub_output` is always possible. The second read in `Output::prepare` (NOFOLLOW, size cap, byte match) is unchanged. Nothing can be replaced that could not be replaced before, and the unreadable case can no longer reach the warning.
+- **"Nothing was written or created" is true.** `prepare_hub_output` runs right after `options`, before the SSH config inspection and the token prompt. The staging temp file is dropped on the error path, and the test checks the directory entry count is unchanged.
+- **Tests assert the new messages** for unreadable (exact string, mode 000, with a guard that the fixture is really unreadable), not-a-hub-block via `options`, not-regular via both entry points, and changed-during-setup via `prepare_hub_output`. The recorder asserts the narrowed "damaged" note, the hint, the label, and the new not-a-hub-block opening.
+
+## Polish
+
+1. **The not-a-hub-block refusal assumes a prompt.** `mod.rs:166` says "enter a different file name at the first prompt", but the same string fires when the path came from `--hub-out`, where there is no prompt. The oversize message at line 125 and the not-regular message at line 132 say "enter", while the already-exists message says "choose". One flag-neutral verb fits both entry points. Replace at `mod.rs:166` and `tests.rs:1708`:
+
+```
+hub.toml is not a hub block from veg cloudflare setup, so --force will not
+replace it. Run setup again and choose a different file name, or move this
+file away yourself.
+```
+
+   And at `mod.rs:125` / `mod.rs:132`: "Run setup again and choose a different file name." / "Run setup again and choose a file name."
+
+2. **"Damaged" is still slightly over-claiming for a non-UTF-8 file.** `parse_block` returns `BlockError::Unreadable` for invalid UTF-8, and `check_hub_output` at `mod.rs:170` folds that into the damaged case, so a binary file named `hub.toml` gets "The existing block is damaged" and can be replaced after the warning and a typed ID. Setup writes ASCII-only TOML, so non-UTF-8 content can never be a block from setup. Mapping `Some(Err(files::BlockError::Unreadable))` into the not-a-hub-block refusal would make the new copy strictly true and close Opus's round-7 nit 2. The fixtures at `tests.rs:1606` and `tests.rs:1751` use `\xff` as a damaged block and would move to the refusal test. Related: `files.rs:49` tells a personalise user "Cannot open" for the same case, although the file opened fine.
+
+3. **Stale comment and dead guard.** `mod.rs:192` still says "If the original was unreadable, byte equality cannot be established", and the `current.bytes.is_none()` clause at line 193 can no longer be true. Keep the guard if you like, but reword the comment: "Defensive: an existing file always has bytes after check_hub_output." The second `changed.clone()` at line 198 can be a move.
+
+4. **Runbook sentence is a run-on.** `hub-bootstrap.md:87–90` uses `--force` three times across one sentence and a half. Replace lines 87–91 with:
+
+```
+Existing output is refused unless `--force`. `--force` replaces only a hub
+block from setup, valid or damaged; any other file, or one setup cannot read,
+is refused. A valid existing hub block supplies the fleet ID; press Enter to
+rotate that fleet. A different typed or explicit ID is refused; choose a new
+`--hub-out` file for a new fleet.
+```
+
+5. **Two new strings have no exact-text assertion.** The oversize message and "Cannot inspect <path>" are not asserted anywhere in `tests.rs`. The inspect case is cheap to trigger with a path whose parent is a regular file. The already-exists parenthetical is only covered by `.contains("already exists")`. The unreadable case is asserted on `check_hub_output` only; one `options(&args, true)` assertion in the mode-000 block would prove it fires before the "Replace existing hub block" note.
+
+6. **Coverage carried from round 7.** No transcript shows the no-force "already exists" box, a personalise run choosing a damaged block, or the unreadable refusal. Each of the three new refusals is unit-tested, so this is not blocking.
+
+Ready for the founder-present dry run as it stands. Item 2 is the only one that changes behaviour, and it is a tightening.

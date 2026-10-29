@@ -1,0 +1,135 @@
+
+running 1 test
+┌  VegetableOS · Cloudflare setup
+│
+◇  Welcome ───────────────────────────────────────────────────────────────────╮
+│                                                                             │
+│  This creates the hub's remote access in your Cloudflare account: one       │
+│  tunnel, two DNS names and two Access applications that admit only you      │
+│  with a hardware security key. Run it once per fleet on your own            │
+│  computer.                                                                  │
+│  You will need: a domain on Cloudflare, Zero Trust enabled for that         │
+│  account, and about ten minutes. hub.toml and your SSH config are written   │
+│  only after every Cloudflare check passes.                                  │
+├─────────────────────────────────────────────────────────────────────────────╯
+│
+◆  Private hub block output
+│  hub.toml (default)
+└  
+
+
+
+◆  Private hub block output
+│  . 
+└  
+
+
+
+◆  Private hub block output
+│  .. 
+└  
+
+
+
+◆  Private hub block output
+│  ../ 
+└  
+
+
+
+◆  Private hub block output
+│  ../o 
+└  
+
+
+
+◆  Private hub block output
+│  ../ot 
+└  
+
+
+
+◆  Private hub block output
+│  ../oth 
+└  
+
+
+
+◆  Private hub block output
+│  ../othe 
+└  
+
+
+
+◆  Private hub block output
+│  ../other 
+└  
+
+
+
+◆  Private hub block output
+│  ../other- 
+└  
+
+
+
+◆  Private hub block output
+│  ../other-h 
+└  
+
+
+
+◆  Private hub block output
+│  ../other-hu 
+└  
+
+
+
+◆  Private hub block output
+│  ../other-hub 
+└  
+
+
+
+◆  Private hub block output
+│  ../other-hub. 
+└  
+
+
+
+◆  Private hub block output
+│  ../other-hub.t 
+└  
+
+
+
+◆  Private hub block output
+│  ../other-hub.to 
+└  
+
+
+
+◆  Private hub block output
+│  ../other-hub.tom 
+└  
+
+
+
+◆  Private hub block output
+│  ../other-hub.toml 
+└  
+
+
+
+◇  Private hub block output
+│  ../other-hub.toml
+│
+◇  What went wrong ───────────────────────────────────────────────────────────╮
+│                                                                             │
+│  ../other-hub.toml belongs to fleet 00000000-0000-0000-0000-000000000099,   │
+│  not the --fleet-id you gave. To rotate that fleet, drop --fleet-id or      │
+│  pass 00000000-0000-0000-0000-000000000099. For a new fleet, choose a new   │
+│  --hub-out file name.                                                       │
+├─────────────────────────────────────────────────────────────────────────────╯
+│
+└  Cloudflare setup stopped.

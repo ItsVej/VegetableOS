@@ -18,6 +18,7 @@ serde.workspace = true
 serde_json.workspace = true
 rustix = { version = "1", features = ["fs"] }
 zeroize = "1"
+base64 = "0.23"
 crc32fast = "1"
 fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 cliclack = "0.4"
@@ -31,6 +32,7 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 textwrap = { version = "0.16", default-features = false, features = ["unicode-width"] }
 
 [dev-dependencies]
+percent-encoding = "2"
 sha2 = "0.10"
 
 [lints]

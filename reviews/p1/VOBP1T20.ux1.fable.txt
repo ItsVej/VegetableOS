@@ -1,0 +1,141 @@
+**Score: 6/10.** The flow is honest, calm and free of garden words, and the rotation and MFA-stop sessions behave as the runbook promises. It is not yet at the T19 bar. A first-time owner is likely to stall at three points: inventing a fleet UUID, the token form, and a confirm prompt whose default answer aborts the run. The ending never mentions personalize, and every Cloudflare 4xx error ends with the same security-key sentence whether or not MFA was involved.
+
+Sources inspected: the diff of `crates/veg-cli` and `docs` since 772f56b, all nine transcripts under `/tmp/VOBP1T20-sessions`, decision 41, the OAuth spike, both docs pages and the T19 round-7 review.
+
+## Must-fix
+
+**1. The token instructions do not say what "done" looks like.** `crates/veg-cli/src/cloudflare/mod.rs:40` prints five permission names, then two sentences of exceptions. The owner lands on a form with some rows pre-filled and has to guess which to add, which to keep, where "restrict to this one zone" lives, and that the account picker and the TTL picker are separate sections. One line is 82 columns. Replace the whole block with a numbered walk of the form in its own order, using the real values already answered:
+
+```
+Create the setup token
+
+1. Open this link. It pre-fills part of a user API token:
+   https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=dns,zone,access,access_acct
+2. Under Permissions, make the rows match this list exactly. Add
+   missing rows with "+ Add more" and remove any other row.
+     Account  Cloudflare Tunnel                                   Edit
+     Account  Access: Apps and Policies                           Edit
+     Account  Access: Organizations, Identity Providers, and Groups  Read
+     Zone     DNS                                                 Edit
+     Zone     Zone                                                Read
+3. Under Account Resources, choose the account that holds example.invalid.
+4. Under Zone Resources, choose "Specific zone" and example.invalid.
+5. Under TTL, set the end date to today. Setup refuses a token that
+   lasts longer than 24 hours.
+6. Continue to summary, then Create Token, then copy it.
+
+Paste it below. It is held in memory only and never written to disk.
+Setup then creates in your account: one tunnel, two DNS records and
+two Access applications that admit only owner@example.invalid with a
+hardware security key.
+```
+
+One thing to confirm at the founder-present dry run: Cloudflare's TTL picker is date-based. If "end date today" expires at end of day, a token created in the morning passes, but one created late at night may fail the 24-hour check at `mod.rs:208` for a reason the owner cannot see. Either accept "end of the chosen day" in `verify_at`, or have step 5 say exactly which date to pick.
+
+**2. A first-time owner cannot answer the fleet ID prompt.** `mod.rs:103` asks "Fleet ID (reuse on every run)" with no default and rejects anything that is not a UUID, so a new owner has to leave the wizard and run `uuidgen`. The runbook example passes `<FLEET-UUID>` without saying where it comes from. Generate one when the answer is empty and print it in the ending (see item 4). Replacement label and hint:
+
+```
+Fleet ID (new fleet: press Enter to create one; rerun: paste the same ID)
+```
+
+**3. The default answer to the SSH prompt aborts the whole run.** `mod.rs:284` asks "Write this managed SSH block after setup succeeds?" with No selected. A cautious owner takes the default expecting to skip the SSH file and gets "setup cancelled; nothing provisioned" after answering seven prompts. Either make No skip the SSH block and continue, or state the consequence in the question. Preferred, with the skip behaviour:
+
+```
+Add this block to /home/x/.ssh/config when setup succeeds?
+No skips the SSH alias; setup still continues.
+```
+
+**4. The ending never points at personalize and never names the hub file.** `mod.rs:330` prints "Hub block saved (0600). SSH block written. Keep the installed tunnel disabled until the owner's Access acknowledgement." It is 118 columns, says nothing about where the file went (the path only appears if it was prompted), and uses "acknowledgement" as if the owner already knows the runbook. T19 ends with a Next steps note and one pasteable command. Mirror that:
+
+```
+Next steps
+1. Revoke the setup token now:
+   https://dash.cloudflare.com/profile/api-tokens
+   The tunnel keeps working without it.
+2. Keep /home/x/hub.toml private. It holds the tunnel credential;
+   treat it like a password and never commit it.
+3. Run veg iso personalize --fleet and choose hub.toml at Step 5.
+   Enter fleet ID 00000000-0000-0000-0000-000000000020 at Step 1.
+4. After install the hub's tunnel stays off until you have checked the
+   Access policy yourself. See docs/runbooks/hub-bootstrap.md.
+
+Cloudflare setup complete. SSH alias: veg-hub-00000000-0000-0000-0000-000000000020
+```
+
+**5. Every non-2xx error claims an MFA problem.** `crates/veg-cli/src/cloudflare/api.rs:77` and `:94` append "Access MFA must support security_key; policy is never relaxed." to every failed call, including DNS and tunnel creation. The MFA-rejected transcript shows the result: a 400 with a permission name and a sentence the owner cannot act on. Pass a short description of the step into `call` and write the messages per case:
+
+```
+Cloudflare refused the Access policy that requires a security key
+(HTTP 400). Setup never relaxes this policy. Check that Zero Trust is
+enabled for this account, then run setup again.
+Nothing from this run was kept.
+```
+
+```
+Cloudflare refused creating the tunnel (HTTP 400). Run setup again; if it
+repeats, inspect the account's tunnels in the dashboard.
+```
+
+For 401 and 403 at `api.rs:74`, "your token lacks X" is right but stops short:
+
+```
+Cloudflare denied creating the tunnel (HTTP 403). The token needs
+Account: Cloudflare Tunnel Edit for this account. Create a new token
+with the list above, revoke this one, and run setup again.
+```
+
+## Should-fix
+
+**6. Field validation happens only at the end, and ends the run.** `mod.rs:154` validates all seven answers at once and returns "invalid setup fields: use a fleet UUID, owner email, and two distinct hostnames one level below the zone". A typo in the email means starting over. The T19 wizard validates per field and loops. Reuse that `ask` with these hints:
+
+```
+Zone / personal domain        Use the domain exactly as it appears in Cloudflare, e.g. example.com.
+UI hostname                   One label below the zone, e.g. vegos.example.com.
+SSH hostname                  One label below the zone and different from the UI hostname.
+Owner Access email            The email you sign in to Cloudflare Access with.
+Hub SSH user                  Letters, digits, - or _; at most 32 characters.
+```
+
+**7. The personalize fleet ID default invites a silent mismatch.** `crates/veg-cli/src/iso/wizard.rs:1527` offers a fresh random UUID as the default while asking the owner to reuse setup's ID, and `hub.toml` does not carry the fleet ID (the `Cloudflare` struct at `crates/veg-common/src/install_config.rs:130` has no such field), so Step 5 cannot catch it. The stick then installs under one ID while the SSH alias and tunnel name use another, and a later rotation looks for the wrong prefix. Write the fleet ID into `hub.toml` as a sibling of the Cloudflare block and have Step 5 refuse a mismatch with: "This hub block was made for fleet 0000…0020, not the ID entered at Step 1. Go back and enter the same ID." Until then, change the label to:
+
+```
+Fleet ID from veg cloudflare setup (press Enter only for a fleet without one)
+```
+
+**8. Decorated mode breaks its own frame.** `mod.rs:282`, `:293` and `:327` use bare `println!`, so the diff, the token instructions and the revoke line sit outside the `│` gutter (decorated-first lines 149 to 177 and 265), and on error the frame is never closed (decorated-mfa-rejected line 266 onward). T19 routes everything through `note`, which also wraps to the terminal. Use `cliclack::note` for the two blocks and `outro_cancel` on the error path.
+
+**9. Rotation shows an 18-line diff that changes nothing.** decorated-rotation lines 149 to 168: identical lines removed then added. When old equals new, print one line instead: "SSH block already present; unchanged." Also name the file in the header at `files.rs:81`: `--- /home/x/.ssh/config (current managed block)` and `+++ proposed managed block`.
+
+**10. The rerun refusal does not mention rotation.** `files.rs:104` says "output exists; use --force to replace the hub block". The runbook says a rerun rotates and invalidates the installed credential. Say so where the owner decides:
+
+```
+hub.toml already exists. Rerun with --force to rotate the tunnel
+credential and replace it; the credential on any installed hub stops
+working and that hub must be reinstalled or updated by hand.
+```
+
+**11. Token verify errors use API field names.** `mod.rs:190` says "token needs an expires_on within 24 hours". Replace with: "This token has no expiry. Create a new one with the TTL end date set to today, then revoke this one." And at `:210`: "This token lasts longer than 24 hours or has already expired. Create a new one with the TTL end date set to today, then revoke this one."
+
+**12. No welcome.** The intro is one title. T19 opens with what the wizard does, what it needs and how long it takes. Add after the intro:
+
+```
+Welcome
+This creates the hub's remote access in your Cloudflare account: one
+tunnel, two DNS names and two Access applications that admit only you
+with a hardware security key. Run it once per fleet on your own computer.
+You will need: a domain on Cloudflare, Zero Trust enabled for that
+account, and about ten minutes. Nothing is written until every cloud
+check passes.
+```
+
+## Polish
+
+**13. The incomplete-rollback message does not say what to inspect.** `mod.rs:243`. Replace with: "Rollback incomplete. In the Cloudflare dashboard check tunnels named vegetableos-<fleet>-hub-*, Access applications vegetableos-<fleet>-ui and -ssh, and DNS records for both hostnames. Also check hub.toml and your SSH config. Keep the tunnel disabled until this is clean."
+
+**14. The SSH block comments are written for the team, not the owner.** `files.rs:46`. "never a T3 Code session target" and a bare `Host *` read as alarming to someone opening their own config. Use "# VegetableOS hub jump host. Do not point T3 Code or editors at it." and add "# Host * closes this entry; your own entries below are unchanged." above `Host *`.
+
+**15. Step 5 of personalize prints two notes back to back** (personalize-wizard-import lines 189 to 196), both ending "This wizard never contacts Cloudflare." Merge the "Import hub block" note into the step note and keep the sentence once.
+
+**16. The non-interactive ending** at `mod.rs:333` still says "Owner Access acknowledgement still required." Use the same wording as item 4's line 4 so scripts and humans read the same thing.
+
+Items 1 through 5 are the ones that keep a first-time owner from finishing without help. With those done and 6 through 9 addressed, this reaches the T19 bar.

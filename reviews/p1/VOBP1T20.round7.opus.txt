@@ -1,0 +1,50 @@
+**CLEAN REVIEW.** Round 7 at 4b1e5ce has no blocking or should-fix findings. All three round-6 nits you asked about are fixed and tested. Letting the validator handle empty answers did not weaken any prompt, and I found no regressions. There are three new nits.
+
+I read `git diff 9492efe..HEAD`, the cliclack 0.4.1 source for `Input`, the evidence file, and the `not-a-hub-block` and `damaged-hub-force` transcripts. I ran no builds, tests or mise tasks. The pass counts (check and deny passing, 187 Rust tests, 21/21 sessions) come from the evidence file, not from my own runs.
+
+## Blocking
+None.
+
+## Should-fix
+None.
+
+## The round-6 nits
+
+**Nit 1 (any regular file could be replaced under `--force`): fixed.**
+- `parse_block` now sorts a bad file into one of three cases: unreadable, damaged, or not a hub block.
+- `check_hub_output` (`mod.rs:144-149`) refuses the "not a hub block" case before any warning or prompt, even with `--force`.
+- A file only counts as a damaged hub block if it is invalid TOML and still has both a `fleet_id =` line and a `[cloudflare]` header. Commented-out lines don't count. Valid TOML with the wrong keys counts as "not a hub block".
+- **Tests:** `force_refuses_unrelated_readable_files_and_directories_before_prompts` covers unrelated TOML, plain text, `damaged = [` and wrong keys. Each case checks the exact error, unchanged bytes, no SSH output and zero requests.
+- The damaged fixture now looks like a truncated hub block, and the `not-a-hub-block` session stops straight after the output prompt.
+
+**Nit 2 (the file could change between the check and `Output::prepare`): fixed.**
+- `prepare_hub_output` (`mod.rs:168-180`) checks the file again just before `prepare`. It compares the fleet binding, whether the file exists, and its bytes against the early check.
+- After `prepare`, it also compares the bytes `prepare` read. `publish` still has its own check for edits made later.
+- Without `--force`, a file that appears in the meantime is still refused, with "already exists".
+- **Tests:** `chosen_output_must_match_early_existence_and_bytes_before_prepare` covers five changes: missing→existing, existing→missing, same fleet with new bytes, damaged→damaged and damaged→valid. Each refusal leaves the bytes, the folder's entries, the SSH config and the mock trace unchanged. It also checks that unchanged missing and unchanged existing files both prepare successfully.
+
+**Nit 3 (directories got a misleading warning): fixed.**
+- `symlink_metadata` now refuses directories and other non-regular files early.
+- A symlink as the last part of the path is also refused at this point, instead of later in `prepare`. That is an improvement.
+- **Tests:** directories are covered with and without `--force`, and through `options`.
+
+**Nit 4 (extra blank lines in the review record): fixed.**
+
+## Empty answers in `ask_with_placeholder`: no prompt weakened
+- With `required(false)`, cliclack never shows "Input required". On Enter it uses the default if there is one. Otherwise it still runs `validate_on_enter` on the empty string (`input.rs:205-228`).
+- So an empty answer passes only when `valid("")` is true, exactly as before. The only change is that the owner now sees the field's own error message instead of "Input required".
+- Prompts that have a default behave the same as before. The optional personalise fleet ID still accepts an empty answer, as intended.
+- The recorder checks that "Input required" never appears (`record-cloudflare-setup.py:404`).
+
+## Regressions
+None that affect safety. Nit A below is a new UX dead end.
+
+## Nits (non-blocking)
+1. **A file setup can't read now hits a dead end, with a wrong message.** For example, a `hub.toml` with mode 000.
+   - Under `--force`, the early check accepts it (`exists: true`, `bytes: None`). The owner sees the "unreadable or damaged… enter that fleet's ID" warning and answers every prompt.
+   - Then `prepare_hub_output` always refuses (`mod.rs:172`) with "output changed during setup", although nothing changed. Before this round, the refusal said "cannot read output", which was accurate.
+   - The runbook's recovery advice (`--force --hub-out … --fleet-id`) can never work for this case.
+   - It fails safe: no token is asked for, no request is made and nothing is written.
+   - Suggestion: refuse early when the file exists but can't be read, with "Cannot read <path>. Check its permissions." Add a test for the `bytes.is_none()` branch, which nothing covers yet. The existing mode-000 test only checks that `check_hub_output` accepts the file.
+2. **A small file that isn't valid UTF-8 is still treated as a damaged block.** It goes through the same arm as an unreadable file (`_ => None`, `mod.rs:151`). Under `--force`, a binary file under 1 MiB can be replaced once the owner confirms the warning and types an ID. This is what remains of round-6 nit 1. It's unlikely, and the warning plus the typed ID make it a deliberate act.
+3. **`read_block` behaves slightly differently for files over 1 MiB.** The size check now runs after TOML parsing. A truncated file over 1 MiB usually fails to parse, so `import` reports "not a hub block" rather than "damaged". Setup itself refuses these files earlier on their size, so only the personalise error text is affected.

@@ -10,7 +10,7 @@ use zeroize::Zeroizing;
 
 use crate::fat;
 mod github;
-mod wizard;
+pub(crate) mod wizard;
 use std::sync::atomic::{AtomicBool, Ordering};
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 fn install_interrupt_handler() -> Result<(), String> {
@@ -43,18 +43,55 @@ fn save_config(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| e.error.to_string())?;
     Ok(())
 }
-pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] | veg iso inspect <iso> | veg iso scrub <device|iso>";
+pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] | veg iso inspect <iso> | veg iso scrub <device|iso>";
 #[cfg(test)]
 use veg_common::media::{BASIC_DATA, number};
 use veg_common::media::{Partition, locate, read_config};
 
-fn personalize(input: &Path, config: &Path, output: &Path, fleet: bool) -> Result<(), String> {
+#[derive(serde::Deserialize)]
+struct Version {
+    version: u32,
+}
+fn load_config(path: &Path, hub: Option<&Path>) -> Result<Zeroizing<String>, String> {
     let mut text = Zeroizing::new(String::new());
-    File::open(config)
-        .map_err(|e| e.to_string())?
+    File::open(path)
+        .map_err(|_| "cannot open config")?
         .take(1024 * 1024 + 1)
         .read_to_string(&mut text)
-        .map_err(|_| "cannot read UTF-8 vegos.toml")?;
+        .map_err(|_| "cannot read UTF-8 config")?;
+    if text.len() > 1024 * 1024 {
+        return Err("config exceeds 1 MiB".into());
+    }
+    let Some(path) = hub else {
+        return Ok(text);
+    };
+    let version: Version = toml::from_str(&text).map_err(|_| "invalid config schema")?;
+    let encoded = match version.version {
+        1 => {
+            let mut config: InstallConfig = toml::from_str(&text).map_err(|_| "invalid config schema")?;
+            config.cloudflare = Some(crate::cloudflare::files::import(path, None)?);
+            toml::to_string(&config)
+        }
+        2 => {
+            let mut config: veg_common::install_config::fleet::FleetConfig = toml::from_str(&text).map_err(|_| "invalid fleet config schema")?;
+            if config.claim.is_some() { return Err("cannot import a hub block into claimed media; start from an unclaimed fleet profile".into()); }
+            config.hub = Some(crate::cloudflare::files::import(path, Some(&config.fleet.id))?);
+            toml::to_string(&config)
+        }
+        _ => return Err("unsupported config version".into()),
+    }.map_err(|_| "cannot encode imported config")?;
+    let encoded = Zeroizing::new(encoded);
+    MediaConfig::parse(&encoded)?;
+    Ok(encoded)
+}
+fn personalize(
+    input: &Path,
+    config: &Path,
+    output: &Path,
+    fleet: bool,
+    hub: Option<&Path>,
+) -> Result<(), String> {
+    let text = load_config(config, hub)?;
     let is_fleet = matches!(MediaConfig::parse(&text)?, MediaConfig::Fleet(_));
     if fleet && !is_fleet {
         return Err("--fleet needs a version 2 config".into());
@@ -247,7 +284,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .iter()
         .filter(|arg| !matches!(arg.as_str(), "--plain" | "--fleet"))
         .collect();
-    let (mut iso, mut config, mut out, mut device, mut erase) = (None, None, None, None, None);
+    let (mut iso, mut config, mut out, mut device, mut erase, mut hub) =
+        (None, None, None, None, None, None);
     for pair in options.chunks(2) {
         let [flag, value] = pair else {
             return Err(USAGE.into());
@@ -258,6 +296,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let dest = match flag.as_str() {
             "--iso" => &mut iso,
             "--config" => &mut config,
+            "--hub-block" => &mut hub,
             "--out" => &mut out,
             "--device" => &mut device,
             "--erase" => &mut erase,
@@ -266,6 +305,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
         if dest.replace(Path::new(value)).is_some() {
             return Err(USAGE.into());
         }
+    }
+    if hub.is_some() && config.is_none() {
+        return Err("--hub-block requires --config; the wizard imports at Step 5".into());
     }
     if device.is_some() && out.is_some()
         || erase.is_some_and(|s| s != Path::new("ERASE"))
@@ -276,19 +318,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     install_interrupt_handler()?;
     if let Some(config) = config {
         if let Some(device) = device {
-            let mut text = Zeroizing::new(String::new());
-            File::open(config)
-                .map_err(|_| "cannot open config")?
-                .take(1024 * 1024 + 1)
-                .read_to_string(&mut text)
-                .map_err(|_| "cannot read config")?;
+            let text = load_config(config, hub)?;
             let is_fleet = matches!(MediaConfig::parse(&text)?, MediaConfig::Fleet(_));
             if fleet && !is_fleet {
                 return Err("--fleet needs a version 2 config".into());
             }
             device::personalize(iso.ok_or(USAGE)?, &text, device, erase.is_some())
         } else {
-            personalize(iso.ok_or(USAGE)?, config, out.ok_or(USAGE)?, fleet)
+            personalize(iso.ok_or(USAGE)?, config, out.ok_or(USAGE)?, fleet, hub)
         }
     } else {
         wizard::run(iso, out, plain, fleet, device, erase.is_some()).map_err(|e| e.to_string())

@@ -1,0 +1,79 @@
+All inputs are read. I'm now writing up the round-3 verdict with the verification table, new findings, replacement copy, and the score.
+
+**Score: 9/10.** All seventeen round-2 items are fixed, fifteen exactly as proposed and two better. There is no must-fix left. A first-time owner finishes the happy path, both stop paths, rotation, and the personalise import without help, and the mismatch now heals itself. What remains is one visible regression from a round-2 polish item, a misleading Step 1 label in personalise, and a handful of copy gaps.
+
+Sources: the diff since cb8427e for `crates/veg-cli` and `docs`, all fourteen transcripts under `/tmp/VOBP1T20-sessions-r3`, and `wizard.rs`, `files.rs`, `mod.rs` for the prompts the transcripts cannot show.
+
+## Round-2 verification
+
+| # | Item | Status |
+| --- | --- | --- |
+| 1 | Token link wrapped in frame | Fixed; one unframed logical line in both modes (decorated-first 396, plain-first 369), with a test asserting a single line. The frame gutter breaks at that line, which is an acceptable cost. |
+| 2 | Mismatch said "go back" but quit | Fixed better than proposed. Yes rewrites Step 1 and continues (mismatch-yes 489–502); No returns to the file prompt (mismatch-no 500–503). The binding is rechecked after Change an answer (both change-fleet transcripts) and before writing. |
+| 3 | Rerun default was a new random fleet | Fixed; `--force` reads `hub.toml`, label says "from hub.toml; press Enter to rotate this fleet" (both rotation transcripts 115), and `--non-interactive` requires `--fleet-id` unless the file supplies it (tested). |
+| 4 | Silence after the token | Fixed; seven stages in both modes (decorated-first 568–577, plain-first 535–542). |
+| 5 | Rotation asked to add a present block | Fixed; one line "already configured; nothing to write" (decorated-rotation 341). |
+| 6 | Pre-check stops claimed a rollback | Fixed; org-mfa-off and dns-conflict end on the message alone; the real rollback says "Changes were undone." |
+| 7 | DNS conflict had no next action | Fixed as proposed, plus "or SSH hostname". |
+| 8 | Organisation MFA switch location | Fixed as proposed; the runbook flags the menu path for the dry run. |
+| 9 | 401/403 pre-broken, spelling mismatch | Fixed; see polish 12 for the inline form. |
+| 10–16 | Welcome, TTL, hints, zone label, "private" twice, revoke note, absolute path | All fixed. The absolute path creates should-fix 1. |
+| 17 | Fleet ID not RFC 4122 | Fixed in setup. The personalise wizard's own default generator still is not (polish 11). |
+
+## Should-fix
+
+**1. Next steps wraps into fragments once the path is absolute.** decorated-first 584–589: "Keep /tmp/…/hub.toml private. It holds the / tunnel credential; / treat it like a password". The body has hard line breaks inside each item, and `wrap` in `mod.rs` refills every fragment, so a path longer than a few characters leaves a dangling fragment and an un-indented continuation. A real `~/Projects/…/hub.toml` triggers it too. Put the path and the ID on their own lines and remove the inner breaks:
+
+```
+1. Revoke the setup token now:
+   https://dash.cloudflare.com/profile/api-tokens
+   The tunnel keeps working without it.
+2. Keep this file private. It holds the tunnel credential; treat it
+   like a password and never commit it.
+   /home/you/vegetableos/hub.toml
+3. Run veg iso personalize --fleet. Enter this fleet ID at Step 1 and
+   choose the file above at Step 5.
+   2a8ab149-e550-431c-a590-ad748ff4798f
+4. After install the hub's tunnel stays off until you have checked the
+   Access policy yourself. See docs/runbooks/hub-bootstrap.md.
+```
+
+Also give the `mod.rs` wrapper `break_words(false)` and `WordSplitter::NoHyphenation`, otherwise a long path on its own line still splits at a hyphen as in line 587.
+
+**2. Personalise Step 1 offers a random ID as the default and tells the owner to press Enter "for a fleet without one".** personalize-import 41–43: "Fleet ID from veg cloudflare setup / (press Enter only for a fleet without one) / 482841d6-… (default)". In `--fleet` mode a hub block is always required at Step 5, so no fleet is "without one", and the plausible-looking default suggests the wizard already knows the ID. An owner who presses Enter now lands in the mismatch prompt and recovers, but the label sends them there. Allow an empty answer and fill it from the file at Step 5:
+
+```
+Fleet ID from veg cloudflare setup
+(leave empty to take it from hub.toml at Step 5)
+```
+
+Validation hint: "Enter the lowercase UUID printed by veg cloudflare setup, or leave this empty." When Step 1 is empty, adopt the file's ID without the mismatch prompt and log one line: "Fleet ID 2a8ab149-… taken from ../d/hub.toml."
+
+**3. The Review step never shows the fleet ID.** Step 7 lists Fleet, Join, Hostnames, Stick, Owner keys, Install, Network, Remote SSH, files (personalize-import 520–536). The ID is written to the stick (`fleet_text` sets `Profile.id`), and after "Use the fleet ID from hub.toml instead? Yes" it has been silently rewritten, so the owner has nowhere to confirm what the stick carries. Add a row directly under Fleet:
+
+```
+Fleet ID     2a8ab149-e550-431c-a590-ad748ff4798f
+```
+
+and after Yes log: "Step 1 fleet ID is now 2a8ab149-e550-431c-a590-ad748ff4798f."
+
+**4. Rollback runs under a stale spinner stage.** decorated-mfa-rejected 564–565: the spinner still says "Creating two Access applications" while the transaction deletes the tunnel and both apps with retries, then flips to "Cloudflare checks stopped". The error branch in `execute_progress` never calls `progress`. Add `progress("Undoing this run's changes")` before `transaction.rollback()`, and use "Setup stopped" as the finish label on error so the owner is not told that "checks" stopped when provisioning did.
+
+**5. Wrong-file errors at Step 5 are internal strings.** `read_block` in `files.rs` returns "cannot open hub block", "invalid hub block schema", "invalid hub block fields", and these are printed verbatim by the retry loop in `required_hub_block` and as the stop message when `--force` finds a damaged `hub.toml`. An owner who picks `vegos.toml` by mistake reads "invalid hub block schema". Replace with:
+
+- Cannot open: "Cannot open ../d/hub.toml. Check the path and permissions."
+- Schema: "../d/vegos.toml is not a hub block from veg cloudflare setup. Choose the hub.toml it wrote."
+- Fields, fleet ID, credentials: "../d/hub.toml is a damaged hub block. Run veg cloudflare setup --force to rewrite it."
+
+## Polish
+
+6. **After No at the mismatch**, the file prompt reappears with no explanation (mismatch-no 500–503). Precede it with: "Keeping Step 1's fleet ID 00000000-…-000000000099. Choose a hub block made for that fleet."
+7. **Instruction 3 continuation is un-indented** (decorated-first 383–384): "choose the account that holds / example.invalid." Wrap the numbered items with a three-space subsequent indent instead of hard breaks, or shorten to "3. Under Account Resources, choose the account for example.invalid."
+8. **"Keep the imported hub block? (hidden)"** (change-fleet-no-keep 1180) has a dangling qualifier. Use: "Keep the imported hub block for fleet 2a8ab149-…? (values hidden)".
+9. **The mismatch note says "hub.toml" literally** even when the file was `../other-hub.toml`. Name the chosen file: "../other-hub.toml was made for fleet …".
+10. **First-run setup label lost the recovery hint.** An owner whose `hub.toml` was lost must paste the old ID to keep the alias and app names. Use: "Fleet ID (press Enter to create a new fleet, or paste an existing one)".
+11. **Personalise's default ID generator** at `wizard.rs:1604` formats raw hex without the version and variant nibbles. Moot if item 2 is adopted.
+12. **Inline permission in the 401/403 message** now reads "needs Account  Cloudflare Tunnel — Edit for this account" with the list's double space and dash inside prose. Quote it: "The token is missing the row \"Account  Cloudflare Tunnel — Edit\", or the account or zone was not selected."
+13. **Success finish line** prints "Cloudflare checks complete" plus an empty gutter line (decorated-first 577–578), though files were also written. Use "Cloudflare set up; hub.toml written".
+
+With should-fix 1 to 5 done this is at 9.5 and ready for the founder-present dry run.

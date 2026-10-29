@@ -239,7 +239,7 @@ cargo run -p veg-cli -- iso personalize
 ```
 
 Add `--fleet` for one stick that installs every machine. Fleet Step 1 explains
-hub-first installation and asks machine count and join days. The single-machine
+hub-first installation and asks machine count, join days and the fleet ID (reuse the UUID from setup). The single-machine
 path retains its explicit role and hostname.
 
 The seven steps explain your choices: machine role and hostname; owner keys;
@@ -277,13 +277,17 @@ disk before selecting it. On `veg-xps-01`, use
 the external SSD's serial; never match its internal CachyOS disk.
 
 Ethernet uses DHCP. Wi-Fi asks for the SSID and a hidden passphrase. For a hub,
-you can set up Cloudflare later, or use the credentials JSON from your own
-`cloudflared tunnel create`, a routed SSH hostname such as
-`ssh.example.com`, your Access team name (the prefix of
-`<team>.cloudflareaccess.com`) and the application's AUD tag (Zero Trust → Access
-→ application → Overview). No configurator call contacts Cloudflare. The
-credentials file supplies the tunnel UUID. A node instead asks for its hub
-address and a hidden single-use pairing secret.
+run `veg cloudflare setup` separately on your own computer, then import its
+private `hub.toml` at Step 5. Paste setup's fleet ID at Step 1; the hub file
+records it next to `[cloudflare]`, and a different fleet ID is refused before
+media is written. Fleet media require the block; single-machine hub
+media may defer remote access. The import supplies the tunnel credentials, SSH
+hostname, Access team and AUD without hand copying. Personalise never contacts
+Cloudflare. A node instead asks for its hub address and a hidden pairing secret.
+See [hub bootstrap](runbooks/hub-bootstrap.md) for token permissions, immediate
+revocation and the founder-present hardware check. Setup uses no account-wide
+certificate. Rerunning setup with the same fleet ID rotates the tunnel credential;
+use the new block and do not recreate consumed media from an old one.
 
 Review every setting, then choose **Create the installer** to confirm, **Change
 an answer** to edit, or **Quit**. **Change an answer** keeps the current values
@@ -306,10 +310,14 @@ closes. For `dd`, use the owner procedure in
 
 ```sh
 veg iso personalize --iso target/iso/vegetableos-live.iso \
-  --config vegos.toml --out veg-xps-01-personal.iso
+  --config vegos.toml --hub-block hub.toml --out veg-xps-01-personal.iso
 veg iso inspect veg-xps-01-personal.iso
 ```
 
+`--hub-block` optionally imports setup's private output into a v1 hub config or
+an unclaimed v2 fleet profile (the hub section may be absent in the input). It
+validates the complete merged config before any write, refuses claimed profiles
+and node configs, and stores the merged canonical TOML. Without this option,
 `--config` needs no terminal or network. It uses the identical validation and
 writer as the wizard. The exact UTF-8 config bytes are stored; whitespace and duplicate key entries
 are preserved on media. Parsing validates at most 1024 raw key entries, removes
@@ -378,9 +386,8 @@ secrets in command-line arguments or diagnostics. V2 requires canonical FAT
 bytes and a checksum; regenerate the full partition with personalise instead of
 editing it in place. Never recreate a consumed hub block from an old saved copy.
 
-If media are lost, revoke the tunnel credential using your Cloudflare owner
-account: delete the locally managed tunnel and create a replacement with a new
-UUID/credentials, then update its route and Access settings. Do not assume
+If media are lost, rerun `veg cloudflare setup` with the same fleet ID and
+`--force` to rotate the tunnel credential, DNS routes and Access settings. Do not assume
 removing the DNS route alone revokes the credential. Invalidate any unused
 pairing secret on the hub and change the Wi-Fi password if exposed. Rebuild
 personal media with the replacement values. The generic ISO needs no change.
