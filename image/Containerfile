@@ -9,17 +9,24 @@ RUN git init . \
 
 # Fedora 44 (current stable); resolved with docker buildx imagetools inspect.
 FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c
-RUN dnf install -y incus incus-client lvm2 nftables podman openssh-server jq \
-    && curl --fail --silent --show-error https://pkg.cloudflare.com/cloudflared.repo \
-        -o /etc/yum.repos.d/cloudflared.repo \
-    && dnf install -y cloudflared-2026.10.4-1 \
+# Cloudflare's repo definition and signing key are committed (see image/README.md for the fingerprint);
+# the repo file is removed after install because nodes update only by switching bootc images.
+COPY image/repos/cloudflared.repo /etc/yum.repos.d/cloudflared.repo
+COPY image/keys/cloudflare-packaging-2025.asc /etc/pki/rpm-gpg/cloudflare-packaging-2025.asc
+RUN rpm --import /etc/pki/rpm-gpg/cloudflare-packaging-2025.asc \
+    && dnf install -y incus incus-client lvm2 nftables podman openssh-server jq cloudflared-2026.10.4-1 \
     && dnf clean all \
+    && rm /etc/yum.repos.d/cloudflared.repo \
     && systemctl enable sshd.service \
     && systemctl disable incus.service incus.socket \
+    # Row 3: no automatic OS updates; upgrades are passkey change sets.
+    && systemctl mask bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service \
     && rm -rf /var/log/* /var/cache/* /var/lib/dnf /tmp/* \
-    # Docker bind-mounts resolv.conf under /run during builds, so one busy mount cannot be removed;
-    # `bootc container lint --fatal-warnings` below is the real gate for leftover /run content.
-    && (rm -rf /run/* 2>/dev/null || true)
+    # Docker bind-mounts resolv.conf at /run/systemd/resolve during builds; keep only that directory
+    # and the container marker, remove everything else in /run.
+    && find /run -mindepth 1 -maxdepth 1 ! -name systemd ! -name .containerenv -exec rm -rf {} + \
+    && find /run/systemd -mindepth 1 -maxdepth 1 ! -name resolve -exec rm -rf {} +
 COPY --from=smokescreen /smokescreen /usr/bin/smokescreen
 COPY image/rootfs/ /
-RUN bootc container lint --fatal-warnings
+COPY image/checks/ /tmp/checks/
+RUN sh /tmp/checks/units.sh && rm -rf /tmp/checks && bootc container lint --fatal-warnings

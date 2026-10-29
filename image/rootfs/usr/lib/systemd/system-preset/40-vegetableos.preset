@@ -1,0 +1,3 @@
+# First boot runs `systemctl preset-all` when /etc/machine-id is missing. Keep units that later tasks
+# configure from being enabled by a distribution preset before VegetableOS sets them up.
+disable incus*

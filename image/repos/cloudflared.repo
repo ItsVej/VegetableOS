@@ -1,0 +1,11 @@
+# Committed copy of https://pkg.cloudflare.com/cloudflared.repo (2026-10-27), with the signing key pinned
+# to the committed copy in image/keys/ instead of fetching it over TLS at build time.
+[cloudflared-stable]
+name=cloudflared-stable
+baseurl=https://pkg.cloudflare.com/cloudflared/rpm
+enabled=1
+type=rpm
+gpgcheck=1
+# Only cloudflared may come from this repo; Fedora packages must never resolve here.
+includepkgs=cloudflared
+gpgkey=file:///etc/pki/rpm-gpg/cloudflare-packaging-2025.asc
