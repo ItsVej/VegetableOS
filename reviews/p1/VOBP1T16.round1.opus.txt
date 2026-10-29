@@ -1,0 +1,84 @@
+I found no blocking issues in #VOBP1T16 (e825c2f vs `origin/vob/p1/t15-hub-host`). There are no Critical or High findings, so this is not a CLEAN REVIEW: one Medium (test adequacy) and six Low findings remain. Fixing M1 and L1 before merge is enough.
+
+I reviewed the diff directly and did not take conclusions from `reviews/p1/VOBP1T16.md`. I did not re-run `mise run check`, the test suite or the integration (itest) suite. Statements about runtime behaviour come from the `/tmp/VOBP1T16-suite` evidence. The tree hash recorded there (`b219db1`) matches HEAD, so that evidence covers this exact code.
+
+## Medium
+
+**M1. The GPT parser's failure paths are barely tested, and the browser configurator will have to copy this parser** (`crates/veg-cli/src/iso/tests.rs:103-118`)
+- `locate()` (`iso.rs:110-155`) has about 15 separate ways to reject an ISO.
+- Only two are tested: a corrupted primary header checksum, and a 512-byte file.
+- Untested:
+  - backup header disagreeing with the primary (`iso.rs:123`);
+  - partition table checksum mismatch (`:105`);
+  - partition 3 with the wrong type or wrong size (`:128-134`);
+  - another partition overlapping VEGCONFIG (`:141`);
+  - missing VEGCONFIG label or `55aa` signature (`:151`);
+  - backup header not at the end of the file (`:118`).
+- #VOBP4T8 has to reproduce this parser in the browser. So these cases are part of the contract between the CLI and the browser, not just robustness.
+- Fix: add one table-driven test that mutates the ISO fixture, one case per rejection, and assert no output file is created for each.
+
+## Low
+
+**L1. The new licence is allowed for the whole dependency tree** (`deny.toml:7`)
+- Adding `CDLA-Permissive-2.0` to the global `allow` list means any future crate under that licence passes silently.
+- Fix: remove it from `allow` and add `[[licenses.exceptions]] crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"]` instead.
+- On your question (e): keeping the bundled Mozilla roots is acceptable for an Apache-2.0 project. CDLA-Permissive-2.0 only asks that the licence text travels with the data, and `docs/licenses/webpki-roots.txt` plus `veg --licenses` do that.
+- Bundled roots work the same everywhere and need nothing from the host.
+- Switching to system roots (`rustls-platform-verifier` or `rustls-native-certs`) would only avoid roots going stale in very old binaries. Paste and local-file keys still work if a fetch fails, so I wouldn't switch.
+
+**L2. The zeroize-on-drop protection covers very little** (`install_config.rs:197-199`)
+- `Secret` wipes its own memory when dropped, and the comment admits it doesn't cover input. But in practice the plaintext lives on unwiped in:
+  - the full TOML text (`wizard.rs:709`, `iso.rs:161`);
+  - the 16 MiB FAT image buffer (`fat.rs:336`);
+  - the copy that `fat::config` makes for its reader (`:401`).
+- Either use `Zeroizing<String>` / `Zeroizing<Vec<u8>>` for those buffers, or drop the zeroize derive so nobody overestimates what it protects. Redaction itself is correct.
+
+**L3. Disk serial targets need a policy decision before #VOBP1T17**
+- `AGENTS.md` (added in this PR) says headless installs may wipe an internal disk *only* through a `rule` with `wipe = true`.
+- But the schema and wizard (`wizard.rs:260,273`) let a `serial` target erase any disk, including an internal one, with no `wipe` flag.
+- The plan's #VOBP1T17 ("serial installs even if it holds data") agrees with the code, so the conflict is in the wording.
+- Before #VOBP1T17, either reword the AGENTS.md rule or make serial targets refuse non-blank internal disks.
+
+**L4. Wi-Fi passphrases are checked in bytes, not as printable ASCII** (`validation.rs:173-176`)
+- The check counts 8–63 *bytes* and accepts non-ASCII characters.
+- WPA passphrases are 8–63 printable ASCII characters (32–126), and NetworkManager / wpa_supplicant expect that.
+- A non-ASCII passphrase would pass here and then fail when the headless install applies it, with no keyboard to recover.
+- Fix: require `b' '..=b'~'` for the passphrase branch.
+
+**L5. Two small test gaps**
+- Nothing tests a `cloudflare.tunnel_id` that differs from the credentials file's `TunnelID` (`install_config.rs:407`). The current test only renames the field.
+- `veg-node init` has no test that 9 *unique* keys are rejected. The test at `init/tests.rs:302` only feeds 9 duplicates.
+
+**L6. Forward note for #VOBP1T17: finding the config partition on optical boots**
+- Linux usually doesn't read partition tables on optical drives, so VEGCONFIG won't appear as a partition when booting from a BMC virtual CD or a real optical disc.
+- `validate-iso.py` already confirms VEGCONFIG lies inside the ISO9660 volume space.
+- So #VOBP1T17 should find VEGCONFIG through the GPT on the whole boot device, as `locate()` does, rather than by filesystem label.
+- `t16-personal-boot.log` holds only a pass marker and doesn't record whether the medium was attached as USB or CD. The byte-range proof makes the result hold either way.
+
+## Areas I checked and found sound
+
+- **(a) Secret handling:**
+  - `Debug` and `Display` both redact secrets.
+  - Parse errors never quote the input (tested, including the JSON-in-TOML case).
+  - `inspect` prints only an allowlisted summary, and the wizard's review screen shows `[REDACTED]` for every secret.
+  - Outputs are 0600 through `NamedTempFile` with `persist_noclobber`.
+  - Ctrl-C (a flag checked between steps and during the copy) leaves no output and no staging file (tested in `verify-personal-iso.py`).
+  - The generic ISO's partition holds only a README, and `.dockerignore` excludes `vegos.toml`, `*.iso` and `.tmp*`.
+  - The wizard transcripts contain no secrets.
+- **(b) Schema strictness:**
+  - `deny_unknown_fields` is set at every level, including the tunnel JSON.
+  - Validation now lives in one shared module, `veg-common::validation`.
+  - The `veg-node init` multi-key change validates every key and deduplicates by key material before writing canonical keys.
+  - The removed `ssh-keygen` step is covered: in-process curve and RSA-size checks, and a strict-base64 test.
+- **(c) GitHub key fetch:**
+  - The username is validated before the URL is built.
+  - The fetch uses HTTPS only, no redirects, ignores proxy environment variables, has a 10 s overall timeout and a 128 KiB cap.
+  - The test-only endpoint override exists only in test builds and only for `127.0.0.1`.
+  - Nothing on the node fetches keys.
+- **(d) ISO personalisation:**
+  - Both GPT headers and both tables are checksum-verified and must agree.
+  - Overlap is checked, and the copy is verified outside VEGCONFIG.
+  - On a real ISO only 644 bytes changed, all inside VEGCONFIG.
+  - Output is deterministic: identical runs gave the same SHA-256, and the partition matches the shared browser test vector.
+  - El Torito and ESP bytes are unchanged, so both optical and USB boot paths are untouched. S1–S8 pass, and the personalised ISO boots as installer media.
+- **Wizard functionality:** no functional defects found.

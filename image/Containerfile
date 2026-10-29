@@ -2,21 +2,15 @@
 FROM rust:1.98.0-slim-trixie@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f27 AS installer
 WORKDIR /src
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
-COPY crates/veg-install/Cargo.toml crates/veg-install/Cargo.toml
-COPY crates/veg-install/src/ crates/veg-install/src/
-# Narrow workspace membership in this builder only; retain the workspace lints,
-# dependency versions and lockfile without compiling unrelated crates.
-RUN sed -i 's@members = .*@members = ["crates/veg-install"]@' Cargo.toml \
-    && cargo build --locked --release -p veg-install
-
-# Reuse the installer cache, but allow fetching veg-node dependencies not used by
-# veg-install (a cold build must not depend on an already-populated Cargo cache).
-FROM installer AS node
-COPY crates/veg-common/ crates/veg-common/
-COPY crates/veg-node/ crates/veg-node/
+# Keep the complete workspace graph: narrowing members invalidates --locked as
+# shared dependencies grow. Only the requested binaries are compiled and shipped.
+COPY crates/ crates/
+COPY xtask/ xtask/
 COPY deploy/cloudflared/ deploy/cloudflared/
-RUN sed -i 's@members = .*@members = ["crates/veg-install", "crates/veg-common", "crates/veg-node"]@' Cargo.toml \
-    && cargo build --locked --release -p veg-node
+RUN cargo build --locked --release -p veg-install
+
+FROM installer AS node
+RUN cargo build --locked --release -p veg-node
 
 # Go 1.27.3; the builder never enters the OS image.
 FROM golang:1.27.3@sha256:9048d5e7751706200eb1719c7dae0436950d362f29a1da91fa05e5c63867c60f AS smokescreen

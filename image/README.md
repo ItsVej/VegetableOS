@@ -663,3 +663,14 @@ same files reproduces the loss with OSTree-style hardlinks; an otherwise
 equivalent regular-file archive retains all four capabilities. Rechunking, Docker save, skopeo
 conversion and bootc installation preserve the repaired capabilities, verified
 separately in the task evidence.
+
+## Personal config partition
+
+The generic live ISO appends GPT partition 3: a 16 MiB FAT filesystem labelled
+`VEGCONFIG`, containing only a secret-free `README.txt`. xorriso can expose its
+trailing padding as an additional `Gap1` GPT entry; it is preserved too. Partition 2 remains the
+ESP used for both El Torito and USB firmware boot. The ISO volume boundary
+includes both appended partitions. `veg iso personalize` discovers partition 3
+through the checksummed GPT and changes only that range; all boot metadata stays
+byte-identical. See [personalised install media](../docs/personalised-install.md)
+for the wizard, schema, security precautions and deterministic FAT byte contract.

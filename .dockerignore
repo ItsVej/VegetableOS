@@ -6,21 +6,24 @@
 !rust-toolchain.toml
 !crates/
 crates/*
-!crates/veg-install/
-crates/veg-install/*
-!crates/veg-install/Cargo.toml
-!crates/veg-install/src/
-
-!crates/veg-common/
-crates/veg-common/*
-!crates/veg-common/Cargo.toml
-!crates/veg-common/src/
-!crates/veg-node/
-crates/veg-node/*
-!crates/veg-node/Cargo.toml
-!crates/veg-node/src/
+!crates/*/
+crates/*/*
+!crates/**/Cargo.toml
+!crates/**/src/
+!crates/**/src/**
+!xtask/
+xtask/*
+!xtask/Cargo.toml
+!xtask/src/
+!xtask/src/**
 !deploy/
 deploy/*
 !deploy/cloudflared/
 !deploy/cloudflared/ssh.yml
 !deploy/cloudflared/vegetableos-cloudflared.service
+
+# Personal answers, ISOs and private staging files must never enter a generic
+# image context, even from an otherwise allowed source/rootfs directory.
+**/vegos.toml
+**/*.iso
+**/.tmp*

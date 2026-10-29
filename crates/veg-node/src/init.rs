@@ -1,14 +1,18 @@
 //! Console-only, root-only hub bootstrap. Never calls a remote service.
 use std::{
     fs::{self, OpenOptions},
-    io::Write,
+    io::{Read, Write},
     os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
-    process::{Command, Stdio},
+    process::Command,
+};
+
+use veg_common::validation::{
+    owner_keys, public_key, valid_aud, valid_dns, valid_hostname, valid_team, valid_uuid,
 };
 
 type Result<T> = std::result::Result<T, String>;
-const USAGE: &str = "usage: veg-node init --hub --owner-ssh-key <path> [--hostname veg-xps-01] [--tunnel-id <uuid> --ssh-hostname <fqdn> --access-team <team-name> --access-aud <AUD tag>] [--dry-run]";
+const USAGE: &str = "usage: veg-node init --hub --owner-ssh-key <path> [--owner-ssh-key <path> ...] [--hostname veg-xps-01] [--tunnel-id <uuid> --ssh-hostname <fqdn> --access-team <team-name> --access-aud <AUD tag>] [--dry-run]";
 const TEMPLATE: &str = include_str!("../../../deploy/cloudflared/ssh.yml");
 const SSH_PATH: &str = "/etc/ssh/sshd_config.d/00-vegetableos-hub.conf";
 const SSH_SERVICE_PATH: &str = "/etc/systemd/system/sshd.service.d/00-vegetableos-hub.conf";
@@ -19,7 +23,7 @@ const SERVICE: &str = include_str!("../../../deploy/cloudflared/vegetableos-clou
 
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
-    key: PathBuf,
+    keys: Vec<PathBuf>,
     hostname: String,
     tunnel: Option<(String, String, String, String)>,
     dry: bool,
@@ -29,8 +33,8 @@ fn parse(args: &[String]) -> Result<Options> {
     if args.first().map(String::as_str) != Some("init") {
         return Err(USAGE.into());
     }
-    let (mut hub, mut dry, mut key, mut hostname, mut tunnel, mut ssh) =
-        (false, false, None, None, None, None);
+    let (mut hub, mut dry, mut keys, mut hostname, mut tunnel, mut ssh) =
+        (false, false, Vec::new(), None, None, None);
     let (mut team, mut aud) = (None, None);
     let mut args = args[1..].iter();
     while let Some(flag) = args.next() {
@@ -43,8 +47,11 @@ fn parse(args: &[String]) -> Result<Options> {
                     .next()
                     .filter(|s| !s.is_empty() && !s.starts_with('-'))
                     .ok_or(USAGE)?;
+                if flag == "--owner-ssh-key" {
+                    keys.push(PathBuf::from(value));
+                    continue;
+                }
                 let dest = match flag.as_str() {
-                    "--owner-ssh-key" => &mut key,
                     "--hostname" => &mut hostname,
                     "--tunnel-id" => &mut tunnel,
                     "--ssh-hostname" => &mut ssh,
@@ -62,7 +69,7 @@ fn parse(args: &[String]) -> Result<Options> {
         return Err(USAGE.into());
     }
     let hostname = hostname.unwrap_or_else(|| "veg-xps-01".into());
-    if !valid_dns(&hostname, false) || hostname.len() > 64 {
+    if !valid_hostname(&hostname) {
         return Err("invalid static hostname (lowercase DNS labels, at most 64 bytes)".into());
     }
     let tunnel = match (tunnel, ssh, team, aud) {
@@ -71,56 +78,40 @@ fn parse(args: &[String]) -> Result<Options> {
             if valid_uuid(&id) && valid_dns(&host, true) && valid_team(&team) && valid_aud(&aud) => Some((id, host, team, aud)),
         _ => return Err("tunnel requires --tunnel-id (lowercase UUID), --ssh-hostname (FQDN), --access-team (1–63 lowercase letters/digits/hyphens, no edge hyphen), and --access-aud (64 lowercase hex); supply all or none".into()),
     };
+    if keys.is_empty() || keys.len() > 8 {
+        return Err(USAGE.into());
+    }
     Ok(Options {
-        key: key.ok_or(USAGE)?.into(),
+        keys,
         hostname,
         tunnel,
         dry,
     })
 }
 
-fn valid_dns(value: &str, fqdn: bool) -> bool {
-    !value.is_empty()
-        && value.len() <= 253
-        && (!fqdn || value.contains('.'))
-        && !value.bytes().all(|b| b.is_ascii_digit() || b == b'.')
-        && value.split('.').all(|label| {
-            !label.is_empty()
-                && label.len() <= 63
-                && !label.starts_with('-')
-                && !label.ends_with('-')
-                && label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-}
-
-fn valid_team(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= 63
-        && !value.starts_with('-')
-        && !value.ends_with('-')
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-}
-
-fn valid_aud(value: &str) -> bool {
-    value.len() == 64
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
-fn valid_uuid(value: &str) -> bool {
-    value.len() == 36
-        && value.bytes().enumerate().all(|(i, b)| {
-            if [8, 13, 18, 23].contains(&i) {
-                b == b'-'
-            } else {
-                b.is_ascii_digit() || (b'a'..=b'f').contains(&b)
-            }
-        })
+fn read_owner_keys(paths: &[PathBuf]) -> Result<String> {
+    let mut keys = Vec::new();
+    for path in paths {
+        let mut text = String::new();
+        fs::File::open(path)
+            .map_err(|e| format!("owner public keys: {e}"))?
+            .take(8 * 16384 + 1)
+            .read_to_string(&mut text)
+            .map_err(|_| "cannot read owner public keys as UTF-8")?;
+        if text.len() > 8 * 16384 {
+            return Err("owner public key file too large".into());
+        }
+        keys.extend(
+            text.lines()
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned),
+        );
+    }
+    owner_keys(&keys)
+        .map_err(str::to_owned)?
+        .iter()
+        .map(|k| public_key(k))
+        .collect()
 }
 
 fn output(program: &str, args: &[&str]) -> Result<String> {
@@ -155,97 +146,6 @@ fn require_root(uid: &str) -> Result<()> {
     } else {
         Err("init requires effective uid 0 (including --dry-run)".into())
     }
-}
-
-// Check the outer key type and RFC 4253 wire type too: ssh-keygen accepts some
-// malformed outer labels. Let OpenSSH validate the algorithm-specific body.
-fn public_key(text: &str) -> Result<String> {
-    let text = text.strip_suffix("\n").unwrap_or(text);
-    let text = text.strip_suffix("\r").unwrap_or(text);
-    if text.len() > 16384
-        || text.contains(['\r', '\n'])
-        || text.bytes().any(|b| b.is_ascii_control() && b != b'\t')
-    {
-        return Err("expected exactly one OpenSSH public key".into());
-    }
-    let mut fields = text.split_whitespace();
-    let kind = fields.next().ok_or("empty public key")?;
-    if ![
-        "ssh-ed25519",
-        "ssh-rsa",
-        "ecdsa-sha2-nistp256",
-        "ecdsa-sha2-nistp384",
-        "ecdsa-sha2-nistp521",
-        "sk-ssh-ed25519@openssh.com",
-        "sk-ecdsa-sha2-nistp256@openssh.com",
-    ]
-    .contains(&kind)
-    {
-        return Err(
-            "unsupported public key type; no options, certificates or private keys allowed".into(),
-        );
-    }
-    let encoded = fields.next().ok_or("missing public key body")?;
-    let bytes = decode64(encoded)?;
-    let header = u32::try_from(kind.len())
-        .map_err(|e| e.to_string())?
-        .to_be_bytes();
-    if !bytes.starts_with(&[header.as_slice(), kind.as_bytes()].concat()) {
-        return Err("public key wire type does not match its label".into());
-    }
-    let key = format!("{kind} {encoded}\n"); // Comments are deliberately not installed.
-    let mut child = Command::new("ssh-keygen")
-        // Native stdin avoids reopening an initrc_t pipe after Fedora's
-        // SELinux transition into ssh_keygen_t; do not weaken SELinux policy.
-        .args(["-l", "-f", "-"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
-    child
-        .stdin
-        .take()
-        .ok_or("ssh-keygen stdin unavailable")?
-        .write_all(key.as_bytes())
-        .map_err(|e| e.to_string())?;
-    if !child.wait().map_err(|e| e.to_string())?.success() {
-        return Err("invalid OpenSSH public key body".into());
-    }
-    Ok(key)
-}
-
-fn decode64(value: &str) -> Result<Vec<u8>> {
-    let data = value.trim_end_matches('=');
-    let padding = value.len() - data.len();
-    if padding > 2
-        || data.len() % 4 == 1
-        || (padding > 0 && (!value.len().is_multiple_of(4) || padding != (4 - data.len() % 4) % 4))
-    {
-        return Err("invalid public key base64 padding".into());
-    }
-    let mut bytes = Vec::new();
-    let (mut bits, mut count) = (0u32, 0);
-    for b in data.bytes() {
-        let n = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' => 62,
-            b'/' => 63,
-            _ => return Err("invalid public key base64".into()),
-        };
-        bits = (bits << 6) | u32::from(n);
-        count += 6;
-        if count >= 8 {
-            count -= 8;
-            bytes.push((bits >> count).to_le_bytes()[0]);
-        }
-    }
-    if bits & ((1 << count) - 1) != 0 {
-        return Err("noncanonical public key base64".into());
-    }
-    Ok(bytes)
 }
 
 fn render_tunnel(id: &str, hostname: &str, team: &str, aud: &str) -> String {
@@ -501,8 +401,7 @@ pub fn run(args: &[String]) -> Result<()> {
 #[allow(clippy::too_many_lines)] // Keep the ordered fail-closed transaction visible in one place.
 fn bootstrap(options: &Options) -> Result<()> {
     require_root(&effective_uid()?)?;
-    let key = fs::read_to_string(&options.key).map_err(|e| format!("owner public key: {e}"))?;
-    let key = public_key(&key)?;
+    let key = read_owner_keys(&options.keys)?;
     check_ssh_layout()?;
     let esp = output("bootctl", &["--print-esp-path"])?;
     let esp = PathBuf::from(esp.trim());

@@ -1,0 +1,41 @@
+# Shared CLI/browser GPT rejection vectors, version 1. See docs/personalised-install.md.
+# name|offset:little-endian-width:value,...|repair (tables,headers)|truncate-length (0=unchanged)|expected error
+too-short|-|headers|512|invalid ISO size
+unaligned|-|headers|20479999|invalid ISO size
+primary-signature|512:1:0|headers|0|invalid GPT header
+primary-revision|520:4:0|headers|0|invalid GPT header
+primary-header-small|524:4:91|headers|0|invalid GPT header
+primary-header-large|524:4:513|headers|0|invalid GPT header
+primary-current-lba|536:8:2|headers|0|invalid GPT header
+primary-backup-outside|544:8:40000|headers|0|invalid GPT header
+primary-reversed-usable|552:8:39999|headers|0|invalid GPT header
+primary-usable-outside|560:8:40000|headers|0|invalid GPT header
+primary-checksum|528:4:0|-|0|GPT header checksum mismatch
+backup-not-at-end|544:8:39998|headers|0|GPT backup is not at end of ISO
+count-small|592:4:2|headers|0|unsupported GPT partition table
+count-large|592:4:4097|headers|0|unsupported GPT partition table
+entry-size|596:4:256|headers|0|unsupported GPT partition table
+table-before|584:8:1|headers|0|unsupported GPT partition table
+table-outside|584:8:40000|headers|0|unsupported GPT partition table
+table-overrun|584:8:39999|headers|0|unsupported GPT partition table
+primary-table-checksum|1124:1:1|headers|0|GPT partition checksum mismatch
+backup-signature|20479488:1:0|headers|0|invalid GPT header
+backup-current-lba|20479512:8:1|headers|0|invalid GPT header
+backup-checksum|20479504:4:0|-|0|GPT header checksum mismatch
+backup-table-checksum|20463204:1:1|headers|0|GPT partition checksum mismatch
+backup-pointer-mismatch|20479520:8:2|headers|0|GPT primary and backup disagree
+backup-guid-mismatch|20479544:1:1|headers|0|GPT primary and backup disagree
+backup-usable-mismatch|20479528:8:35|headers|0|GPT primary and backup disagree
+backup-table-mismatch|20463204:1:1|tables,headers|0|GPT primary and backup disagree
+config-wrong-type|1280:1:0,20463360:1:0|tables,headers|0|expected 16 MiB basic-data GPT partition 3
+config-start-before-usable|1312:8:33,20463392:8:33|tables,headers|0|expected 16 MiB basic-data GPT partition 3
+config-end-after-usable|1320:8:39999,20463400:8:39999|tables,headers|0|expected 16 MiB basic-data GPT partition 3
+config-reversed-extent|1320:8:2047,20463400:8:2047|tables,headers|0|expected 16 MiB basic-data GPT partition 3
+config-wrong-size|1320:8:34814,20463400:8:34814|tables,headers|0|expected 16 MiB basic-data GPT partition 3
+other-overlap|1024:1:1,1056:8:2048,1064:8:2049,20463104:1:1,20463136:8:2048,20463144:8:2049|tables,headers|0|GPT config partition overlaps another partition or invalid extent
+other-encloses-config|1024:1:1,1056:8:34,1064:8:39966,20463104:1:1,20463136:8:34,20463144:8:39966|tables,headers|0|GPT config partition overlaps another partition or invalid extent
+other-reversed|1024:1:1,1056:8:100,1064:8:99,20463104:1:1,20463136:8:100,20463144:8:99|tables,headers|0|GPT config partition overlaps another partition or invalid extent
+other-before-usable|1024:1:1,1056:8:33,1064:8:34,20463104:1:1,20463136:8:33,20463144:8:34|tables,headers|0|GPT config partition overlaps another partition or invalid extent
+other-after-usable|1024:1:1,1056:8:39966,1064:8:39967,20463104:1:1,20463136:8:39966,20463144:8:39967|tables,headers|0|GPT config partition overlaps another partition or invalid extent
+missing-label|1048619:1:0|headers|0|partition 3 is not VEGCONFIG FAT16
+missing-55aa|1049086:2:0|headers|0|partition 3 is not VEGCONFIG FAT16

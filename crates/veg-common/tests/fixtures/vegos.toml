@@ -1,0 +1,12 @@
+# Public test vector only. The all-zero key has no associated private key.
+version = 1
+
+[machine]
+hostname = "veg-test"
+role = "hub"
+
+[owner]
+ssh_keys = ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key"]
+
+[install]
+target = "blank"

@@ -1,0 +1,39 @@
+**CLEAN REVIEW.** Round 3 of #VOBP1T16 (`ac7bf2f`) has no Critical, High, Medium or Low findings, and no nits that block merge. Both round-2 items are fixed. None of this round's wizard changes breaks anything or weakens security.
+
+HEAD's tree is `353e7bc95ada05d6e1e8d57996679f167b385604`, which is the tree your evidence bundle records, so S1–S8, the optical boot, the replays and the PTY/tmux captures apply to this code. I didn't re-run `mise run check`, `mise run deny` or the suite myself. I didn't flag `reviews/p1/VOBP1T16.md`.
+
+## Round-2 findings
+
+| ID | Status | Evidence |
+|---|---|---|
+| R2-L1 (save on Quit) | **Fixed** | `quit()` at `crates/veg-cli/src/iso/wizard.rs:910-926` uses the same `SAVE_QUESTION` as the Files step (`:844-845`, "…It holds the same secrets."), and it now defaults to **No**. If a save path was already accepted in Files with that warning, Quit writes there without asking again. That is still consent, because it was given with the warning. The second Yes/No after "Create the installer" is gone, so there is no other way to save. The quit-default recording presses Enter and asserts no config file is written. |
+| R2-N1 (old output name after a hostname change) | **Fixed** | `change_answer` step 1 (`:962-972`) offers the output path again, with the new hostname's name, when the current output is still the old default. It compares exact `PathBuf`s, which works because `expand_path` leaves a relative default unchanged. A custom output path is kept. The derived-filename recording covers this. |
+
+## This round's changes
+
+- **ERASE gate and empty Enter** (`:435-451`): this was your main concern, and empty Enter cannot count as consent.
+  - In cliclack 0.4.1 `Input::on` (`input.rs:205-234`), an empty submit with no default and `required(false)` goes to the validator as `""`. Nothing trims or fills in the input.
+  - The gate sets no `default_input`, so an empty answer can't be replaced by "ERASE".
+  - The answer is mapped with `!s.is_empty()`, so empty means "go back" and `continue`s to the target select (`:353-355`, `:364-369`).
+  - A non-empty answer passes the validator only if it equals `ERASE` exactly, so "erase", " ERASE" and "ERASE " are all rejected.
+  - Escape and Ctrl-C still cancel the whole wizard.
+- **Ctrl-C during the write** leaves nothing behind:
+  - The handler only sets a flag. The copy loop and `verify_copy` check it on every 1 MiB chunk (`iso.rs:208`, `:259`), and it is checked again before `persist_noclobber` (`:231`).
+  - On that error the `NamedTempFile` is dropped, which deletes the staging file.
+  - `finish_progress` now says "Writing cancelled" instead of "Writing failed" (`wizard.rs:1090-1097`, `:1005-1006`).
+  - The only file left is a config the owner already agreed to save, and the message names it (`:1107-1114`). The evidence shows `CTRL-C-CLEANUP-PASS`.
+- **Secrets on screen:**
+  - Change an answer never pre-fills a secret. The passphrase, tunnel credentials and pairing secret each get a "Keep the current … ? (hidden)" question.
+  - The review now prints the whole key comment. `describe()` strips control characters from it, and `public_key` rejects control characters (except tab) anyway.
+  - The ERASE prompt shows the serial or model, both of which have passed `safe_text`.
+  - Error messages still never repeat the input.
+- **Plain mode:** no ticker. It prints one start line, lines at 25/50/75/100%, and one result line (`:987-999`, `:1083-1088`). Progress is counted against a fixed `total * 2` and only goes up, so the 25% steps work correctly.
+- **Defaults when changing an answer, and picker layout:**
+  - Role and Hostname are now separate entries, and Files keeps the input, output and save paths as defaults.
+  - When the save path is offered again, `config_path` still rejects a path that is the same as the output ISO.
+  - `clipped()` measures display width and adds `…` when it cuts text. Nothing in the picker layout affects security.
+
+## Observations (not regressions, nothing to do now)
+
+1. The error for the rule's disk model (`wizard.rs:431`) still says "some characters count as more than one". The UX review's item 7 didn't list this message. It's copy only.
+2. This is older behaviour, not new this round. If the wizard is killed by SIGHUP or SIGTERM during the write (for example, the terminal window is closed), only SIGINT is handled. The hidden `.tmpXXXX` staging file, mode 0600 and holding the secrets, could then be left in the output directory. Ctrl-C itself is handled correctly. This could be fixed in a later task by also handling termination signals.

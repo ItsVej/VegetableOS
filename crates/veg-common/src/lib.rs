@@ -1,5 +1,8 @@
 //! Shared types, configuration and primitives for VegetableOS daemons.
 
+pub mod install_config;
+pub mod validation;
+
 /// Version of the `veg` runtime, shared by every daemon and the CLI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

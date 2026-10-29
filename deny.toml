@@ -2,8 +2,14 @@
 all-features = true
 
 [licenses]
+# Mozilla root-certificate data via webpki-roots: permissive data terms; ship
+# docs/licenses/webpki-roots.txt, also embedded in `veg --licenses`.
 allow = ["Apache-2.0", "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "CC0-1.0"]
 confidence-threshold = 0.9
+
+[[licenses.exceptions]]
+crate = "webpki-roots"
+allow = ["CDLA-Permissive-2.0"]
 
 [bans]
 multiple-versions = "warn"

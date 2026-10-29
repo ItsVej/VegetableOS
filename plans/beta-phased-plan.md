@@ -65,7 +65,7 @@ Agents run on these machines in Incus VMs and never hold credentials. The founde
 - **P0. CI budget.** The GitHub Actions free tier applies, so `mise run check` locally is the default gate. CI is opt-in: a non-draft PR with the `ci` label, or manual dispatch. Each phase gate applies the `ci` label **once**, on the integrated stack. Image and ISO builds run on the ProBook through Docker. From Phase 7, CI runs on the fleet's own GARM runners.
 - **P0. Hardware.** Two external SSDs, about 1 TB each, USB 3.2 or USB4. A USB-Ethernet adapter if needed. DHCP reservations for `veg-xps-01` and `veg-probook-01`.
 - **P0. Domains and accounts:**
-  - a personal fleet domain on Cloudflare, for example `fleet.lodekennes.com`;
+  - a personal fleet domain on Cloudflare: `vegos.lodekennes.com` for the UI and `vegos-ssh.lodekennes.com` for SSH (decision 38);
   - a newly registered guest domain on the same Cloudflare account;
   - a hardware key on the Cloudflare account;
   - a GitHub App on the ItsVej org;
@@ -160,13 +160,15 @@ Rules for every Opus review:
   fired and the fallback is recorded.
 - The S7 upgrade/rollback drill passes in QEMU, and the slim-boot targets of #VOBP1T12 are measured and met.
 - SSH logins show the overview, and the operator kit is present (#VOBP1T13).
+- A personalised ISO (`veg iso personalize` + `vegos.toml`) installs and configures a node headlessly, including an
+  opt-in internal-disk install by rule, and wipes its config partition afterwards (#VOBP1T16–#VOBP1T18).
 - `veg-xps-01` boots headless from its SSD and is reachable over `cloudflared access ssh`.
 - A `bootc rollback` drill has been recorded on `veg-xps-01`.
 - Every PR has a clean Opus review, and the council gate has approved the phase.
 
 Stack: `vob-p1-foundation`  
 Base: `master` after the bootstrap commits #VOBP1T1–#VOBP1T6  
-PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-image` -> `vob/p1/t8-image-hardening` -> `vob/p1/t9-generic-iso` -> `vob/p1/t10-kernel-eval` -> `vob/p1/t11-systemd-boot` -> `vob/p1/t12-slim-boot` -> `vob/p1/t13-ssh-overview` -> `vob/p1/t14-devvm` -> `vob/p1/t15-hub-host` -> `vob/p1/t16-gate`
+PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-image` -> `vob/p1/t8-image-hardening` -> `vob/p1/t9-generic-iso` -> `vob/p1/t10-kernel-eval` -> `vob/p1/t11-systemd-boot` -> `vob/p1/t12-slim-boot` -> `vob/p1/t13-ssh-overview` -> `vob/p1/t14-devvm` -> `vob/p1/t15-hub-host` -> `vob/p1/t16-config-media` -> `vob/p1/t17-headless-install` -> `vob/p1/t18-itest-personalised` -> `vob/p1/t19-gate`
 
 - [ ] #VOBP1T1 Commit the research corpus, the council-approved beta plan and this phased plan, and add `AGENTS.md` (contributor and agent guidance) and `reviews/README.md` (review-record format).
   - Evidence:
@@ -553,10 +555,107 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
   - Opus review: OPUS(#VOBP1T15; `code-review`, `security-review`; Access policy, SSH hardening, hostname and identity).
   - Commit: `#VOBP1T15: Bootstrap veg-xps-01 hub host with Access SSH`
 
-- [ ] #VOBP1T16 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, **Sol and Grok**, neither of which authored this phase (Opus co-authors the commits). Depends on #VOBP1T1–#VOBP1T15.
+- [ ] #VOBP1T16 Add the **personalised install config** (founder decisions 34 and 35): the `vegos.toml` schema, an empty
+  reserved config partition in the generic ISO, and `veg iso personalize`.
+  - **Schema** (`veg-common::install_config`, versioned, strict: unknown keys rejected): machine `hostname` and `role`
+    (`hub` or `node`); owner SSH **public** keys (one or more; optionally recorded with the GitHub username they came
+    from); install target (`blank`, `serial = "…"`, or `rule` with `wipe = true`, see
+    #VOBP1T17); network (Ethernet default, optional Wi-Fi SSID and passphrase); Cloudflare (tunnel ID, tunnel credentials,
+    SSH hostname, Access team and AUD, as #VOBP1T15 requires); hub address and single-use pairing secret for later nodes.
+    Secrets are typed fields that never implement `Debug`/`Display` in clear.
+  - **ISO:** the generic ISO gains a small FAT partition labelled `VEGCONFIG` at a GPT-declared range fixed within each generic ISO,
+    containing only a secret-free README by default, so a personalised ISO differs from the generic one only inside that partition.
+  - **Setup wizard:** `veg iso personalize` with no `--config` is a guided, polished terminal wizard (founder request): it
+    explains each step in plain language, offers safe defaults, validates as you type, and ends with a readable summary
+    and an explicit confirmation before writing. Steps: role and name; owner SSH keys — pick by **GitHub username**
+    (fetches `https://github.com/<user>.keys` on this machine and shows each key's type, fingerprint and comment to
+    choose from), a local `~/.ssh/*.pub` file, or paste; install target (blank disk, serial, or an internal-disk rule with
+    a clear wipe warning); network (Ethernet, or Wi-Fi); Cloudflare for a hub (tunnel credentials file, SSH hostname
+    defaulting to `vegos-ssh.lodekennes.com`-style names, Access team and AUD, with where to find each); output path.
+    It can save the answers as `vegos.toml` for reuse. Non-interactive use stays available:
+    `veg iso personalize --iso <generic> --config vegos.toml --out <personal>`; `veg iso inspect` shows a redacted summary.
+    Both validate the config, write the partition without root or loop devices, and verify the result.
+  - **Docs:** this PR records decisions 34–38 in beta-conclusion §8 and adds `docs/personalised-install.md`
+    (owner-facing: what goes on the stick, treat it as a key until install, how to revoke the tunnel credential).
+  - Evidence:
+    - `cargo test` covers schema validation (unknown keys, bad keys, both-or-neither Cloudflare fields, redaction).
+    - Personalising the generic ISO changes bytes only inside `VEGCONFIG` (diff of the two ISOs outside it is empty).
+    - A recorded wizard session (terminal capture) covering every step, including the GitHub-username key picker against
+      a local fixture server, a validation error and recovery, and the final summary; a UX review of it passes.
+    - The generic ISO still passes S1–S8; a personalised ISO still boots as installer media.
+  - PR: parent `vob/p1/t15-hub-host`.
+    - **What:** one generic ISO plus a per-machine config, instead of per-machine builds.
+    - **Changed:** `.dockerignore`, `.gitignore`, `Cargo.lock`, `deny.toml`, `crates/veg-common/{Cargo.toml,src/lib.rs,src/validation.rs,src/install_config.rs,src/install_config/tests.rs,tests/fixtures/vegos.toml,tests/fixtures/vegos-fat16.sha256}`, `crates/veg-cli/{Cargo.toml,src/main.rs,src/fat.rs,src/iso.rs,src/iso/github.rs,src/iso/wizard.rs,src/iso/tests.rs}`, `crates/veg-node/src/{init.rs,init/tests.rs}`, `image/{Containerfile,build-live-iso.sh,README.md}`, `xtask/itest/installer/{validate-iso.py,hub-init.sh,suite-s8.sh}`, `scripts/{record-config-wizard.py,verify-personal-iso.py}`, `docs/{personalised-install.md,licenses/webpki-roots.txt,runbooks/hub-bootstrap.md}`, `research/council/beta-conclusion.md`, `plans/beta-phased-plan.md`, `reviews/p1/VOBP1T16*`.
+    - **Deviations/additions:** the config partition offset is fixed within each generic ISO and discovered from its checksummed GPT, rather than hard-coded across releases with varying OS/ESP payload sizes. The image builder keeps the full Cargo workspace graph so `--locked` works as shared dependencies grow; it still compiles and ships only the installer and node binaries. Mozilla TLS root data uses CDLA-Permissive-2.0; its permissive licence text ships in the repo and `veg --licenses`. The node bootstrap accepts repeated owner-key files and multiple lines, using shared validation; S8 authenticates both fixture keys across all three boots.
+    - **Not changed:** installer behaviour (#VOBP1T17); the web page (#VOBP4T8).
+    - **Risks:** secrets on removable media (decision 34 safeguards); partition offset must stay stable across releases.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        G[generic ISO + empty VEGCONFIG] --> P[veg iso personalize]
+        T[vegos.toml] --> P
+        P --> I[personal ISO: only VEGCONFIG differs]
+      ```
+  - Opus review: OPUS(#VOBP1T16; `code-review`, `security-review`, `tdd`, `ui-ux-pro-max`; schema strictness, secret handling and redaction, byte-exact personalisation, wizard clarity).
+  - Commit: `#VOBP1T16: Add personalised install config and ISO personaliser`
+
+- [ ] #VOBP1T17 **Install and configure headlessly** from `vegos.toml` (founder decision 36).
+  - **Locate config:** read VEGCONFIG through the GPT on the whole boot device (as the personaliser's `locate()` does),
+    rather than by filesystem label, so optical and virtual-CD boots work without kernel partition devices.
+  - **Install target:** with no config, behaviour is unchanged (blank disk only, else abort). With a config:
+    `serial` installs to that disk even if it holds data; `rule` matches by bus, size range and model and requires
+    `wipe = true`; zero or several matches abort; the boot medium is never a candidate.
+  - **Configure:** on the installed system's first boot a oneshot applies the config: hostname and role, owner key, network
+    (incl. Wi-Fi through NetworkManager keyfiles), `veg-node init --hub` with the tunnel and Access values for a hub, and the
+    pairing secret stored root-only for adoption (Phase 8). It runs once and records a non-secret result in the facts file.
+  - **Wipe:** after a successful install the installer zeroes the `VEGCONFIG` partition on the stick (when the medium is
+    writable) and verifies it; it never copies the config into logs, the journal or the image.
+  - **Headless feedback:** progress and the abort reason on the serial console and screen as today; on failure it powers off.
+  - Evidence: `cargo test -p veg-install` covers rule matching (single match, ambiguity, boot medium excluded, `wipe`
+    required); config secrets are absent from `journalctl` and from every file outside their root-only destinations.
+  - PR: parent `vob/p1/t16-config-media`.
+    - **What:** plug in the stick, power on, walk away.
+    - **Changed:** `crates/veg-install/**`, `crates/veg-node/**`, `image/rootfs/usr/lib/systemd/system/vegetableos-firstboot.service`,
+      `image/checks/*`, `image/README.md`, `reviews/p1/VOBP1T17*`.
+    - **Not changed:** the adoption protocol itself (Phase 8); the generic no-config path.
+    - **Risks:** wiping the wrong disk (rules are strict and ambiguity aborts); a lost stick before install (revocable credential).
+    - **Mermaid:**
+      ```mermaid
+      flowchart TD
+        B[boot personal ISO] --> R{VEGCONFIG present?}
+        R -->|no| G[generic: blank disk only]
+        R -->|yes| M{target: blank / serial / rule+wipe}
+        M -->|exactly one| I[bootc install] --> W[zero VEGCONFIG] --> F[first boot: apply config]
+        M -->|none or several| A[abort, power off]
+      ```
+  - Opus review: OPUS(#VOBP1T17; `code-review`, `security-review`, `tdd`; disk-rule safety, secret handling, first-boot idempotency).
+  - Commit: `#VOBP1T17: Install and configure headlessly from vegos.toml`
+
+- [ ] #VOBP1T18 Prove the personalised path in the committed QEMU suite.
+  - **S9:** a personalised hub ISO installs with no keyboard to an internal disk that holds data, matched by a `rule` with
+    `wipe = true`, while a second data disk is left byte-identical; the node comes up as the configured hub (hostname,
+    role, owner key, rendered tunnel config with the origin Access block, tunnel inactive without real credentials).
+  - **S10:** an ambiguous rule (two matches) aborts and writes nothing; a `rule` without `wipe = true` is rejected.
+  - **S11:** after S9 the stick's `VEGCONFIG` partition is zeroed, and no config secret appears in the journal, logs or image.
+  - Evidence: `cargo xtask itest installer` passes S1–S11 from a clean checkout.
+  - PR: parent `vob/p1/t17-headless-install`.
+    - **What:** evidence that headless installs are safe.
+    - **Changed:** `xtask/itest/installer/**`, `xtask/src/itest/installer.rs`, `reviews/p1/VOBP1T18*`.
+    - **Not changed:** product code.
+    - **Risks:** test fixtures must never use real credentials.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        P[personal ISO] --> S9[S9 rule+wipe install] --> S11[S11 stick wiped, no secrets]
+        P --> S10[S10 ambiguity aborts]
+      ```
+  - Opus review: OPUS(#VOBP1T18; `code-review`, `tdd`, `security-review`; scenario fidelity, no real secrets).
+  - Commit: `#VOBP1T18: Test personalised headless installs in QEMU`
+
+- [ ] #VOBP1T19 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, **Sol and Grok**, neither of which authored this phase (Opus co-authors the commits). Depends on #VOBP1T1–#VOBP1T18.
   - Review:
     - Inspect the complete `vob-p1-foundation` stack diff and its evidence.
-    - Confirm each of the fifteen PRs/commits has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
+    - Confirm each of the eighteen PRs/commits has a `CLEAN REVIEW` from Opus in `reviews/p1/`.
     - Check that the phase meets the week-1 milestone in beta-conclusion §5.
   - Exit:
     - All blocking findings are resolved through remediation tasks and PRs above the affected PR.
@@ -577,12 +676,12 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P1 stack T1..T15] --> O[Opus CLEAN per PR]
+        S[P1 stack T1..T18] --> O[Opus CLEAN per PR]
         O --> G[Sol+Grok council gate]
         G -->|approve| N[Phase 2 base]
       ```
-  - Opus review: OPUS(#VOBP1T16; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP1T16: Record independent Phase 1 review`
+  - Opus review: OPUS(#VOBP1T19; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP1T19: Record independent Phase 1 review`
 
 ## Phase 2: Incus, LVM-thin, template, snapshots, containment drill 1 (week 2)
 
@@ -986,7 +1085,7 @@ PR order: `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `v
 
 Stack: `vob-p4-owner-plane`  
 Base: `master` at the approved Phase 3 tip  
-PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `vob/p4/t4-ui` -> `vob/p4/t5-guest-mcp` -> `vob/p4/t6-tunnel` -> `vob/p4/t7-killtest1` -> `vob/p4/t8-gate`
+PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `vob/p4/t4-ui` -> `vob/p4/t5-guest-mcp` -> `vob/p4/t6-tunnel` -> `vob/p4/t7-killtest1` -> `vob/p4/t8-web-configurator` -> `vob/p4/t9-t3-access` -> `vob/p4/t10-gate`
 
 - [ ] #VOBP4T1 Add role separation. `veg-hub` serves a node API over mutual TLS, where a node credential may only submit telemetry and requests for its own node. Owner routes live on a separate listener. The first node's hub enrols its own node locally.
   - Evidence:
@@ -1104,7 +1203,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
   - Opus review: OPUS(#VOBP4T5; `code-review`, `security-review`; tenant scoping, absence of fleet capabilities).
   - Commit: `#VOBP4T5: Add tenant MCP and generated AGENTS.md`
 
-- [ ] #VOBP4T6 Publish the UI and owner API through `cloudflared` behind Access on `fleet.<personal-domain>`. Configure the WebAuthn RP as that exact host. Write Access policy-as-docs in `deploy/cloudflared/fleet.yml`.
+- [ ] #VOBP4T6 Publish the UI and owner API through `cloudflared` behind Access on `vegos.lodekennes.com` (decision 38). Configure the WebAuthn RP as that exact host. Write Access policy-as-docs in `deploy/cloudflared/fleet.yml`.
   - Evidence:
     - The PWA is reachable from the phone only after Access sign-in.
     - A passkey registered on that host verifies on the node.
@@ -1141,7 +1240,51 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
   - Opus review: OPUS(#VOBP4T7; `code-review`; evidence sufficiency).
   - Commit: `#VOBP4T7: Record kill test 1 evaluation`
 
-- [ ] #VOBP4T8 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP4T1–#VOBP4T7.
+- [ ] #VOBP4T8 Add the **web configurator** (founder decision 35): a static page on the public site that asks for every
+  `vegos.toml` field, explains each one (including headless installs and the internal-disk rule), downloads the published
+  generic ISO, verifies its checksum and signature, and writes the config into `VEGCONFIG` **entirely in the browser**
+  (nothing is uploaded; no analytics on the page). It produces the same bytes as `veg iso personalize` for the same input.
+  - Evidence:
+    - Byte-identical output with the CLI for the same `vegos.toml` (test vectors shared with #VOBP1T16).
+    - A network capture of the page shows only static asset and ISO downloads, no upload.
+    - Accessibility check passes; the stick-is-a-key warning is shown before download.
+  - PR: parent `vob/p4/t7-killtest1`.
+    - **What:** the easy path for owners who prefer a browser.
+    - **Changed:** `apps/configurator/**` (or a route in `apps/ui`), `packages/install-config` (shared schema), `docs/personalised-install.md`.
+    - **Not changed:** the CLI and the ISO format.
+    - **Risks:** a compromised page could exfiltrate secrets (static hosting, Subresource Integrity, CSP with `connect-src` limited to the ISO origin).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        F[form in browser] --> V[validate vegos.toml] --> D[download + verify generic ISO]
+        D --> W[write VEGCONFIG in browser] --> O[personal ISO saved locally]
+      ```
+  - Opus review: OPUS(#VOBP4T8; `code-review`, `security-review`, `ui-ux-pro-max`, `design:accessibility-review`; no exfiltration path, CLI parity, clarity).
+  - Commit: `#VOBP4T8: Add the in-browser install configurator`
+
+- [ ] #VOBP4T9 Add **T3 Code remote access to workspace VMs** (founder decision 37): a per-workspace SSH target reached with
+  `cloudflared access ssh` through the hub as jump host, the T3 Code runtime prerequisites in the workspace template
+  (Node is already there; any runtime T3 Code installs comes through the egress proxy allowlist or is baked into the
+  template), and `veg workspace ssh-config` that prints the owner's `~/.ssh/config` stanza.
+  - Evidence:
+    - T3 Code opens a session in a workspace VM from the workstation through Access and the hub jump host.
+    - No credential is present in the guest (scan); Codex inside reaches models only through the broker.
+    - The host runs no T3 Code runtime and no agent.
+  - PR: parent `vob/p4/t8-web-configurator`.
+    - **What:** use T3 Code against the fleet's workspaces.
+    - **Changed:** `crates/veg-hub/src/ssh_jump.rs`, `crates/veg-cli/src/workspace.rs`, `templates/ubuntu-24.04/**`, `docs/runbooks/t3-code.md`.
+    - **Not changed:** host access (needs its own decision).
+    - **Risks:** inbound SSH widening guest exposure (owner key only, via the hub; guest egress rules unchanged).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        T3[T3 Code on workstation] -->|cloudflared access ssh| A[Access] --> H[hub jump host] --> W[workspace VM sshd]
+        W --> C[Codex via broker]
+      ```
+  - Opus review: OPUS(#VOBP4T9; `code-review`, `security-review`; invariant 2 and 4 compliance, jump-host scoping).
+  - Commit: `#VOBP4T9: Add T3 Code remote access to workspace VMs`
+
+- [ ] #VOBP4T10 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP4T1–#VOBP4T9.
   - Review:
     - Inspect the full owner-plane stack. The security focus is the WebAuthn and authz matrix, panic, and the integrity of the approval screen.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1155,10 +1298,10 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P4 T1..T7] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 5 base]
+        S[P4 T1..T9] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 5 base]
       ```
-  - Opus review: OPUS(#VOBP4T8; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP4T8: Record independent Phase 4 review`
+  - Opus review: OPUS(#VOBP4T10; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP4T10: Record independent Phase 4 review`
 
 ## Phase 5: Fleet MCP, catalog, Rakazo, monitoring, Web Push, dogfood start (week 5)
 
