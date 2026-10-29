@@ -1,0 +1,75 @@
+# Independent review of #VOBP1T12 (8553ec8 against base 6e62f25)
+
+**Verdict: not clean.** There is one high-severity finding in the rechunk step. I'm confident in the reasoning, but I couldn't confirm it on an actual image. The rest are low-severity or informational. I applied the code-review and security-review lenses myself rather than invoking those skills (code-review spawns its own sub-agents).
+
+**Where this ran:** `db-xps-02`, in this worktree. SSH to the ProBook bench and local `docker` both needed approval and weren't run, so I couldn't inspect the built images. `mise run check` passes here (fmt, clippy, the 5 xtask tests, deny, links, UI build).
+
+## High
+
+**H1. Rechunking through `docker export | tar -x` quietly changes the installed payload.** See `image/rechunk.sh:16-21`.
+
+Before T12, the base layers shipped unchanged. Now the installed OCI image is rebuilt from a `docker export` tarball, which brings two regressions that the T9 live-root path already had but only on the throwaway live system:
+
+1. **File capabilities are lost.**
+   - `tar --numeric-owner -xf -` runs without `--xattrs --xattrs-include='*'`, so `security.capability` from Docker's tar headers is never restored before chunkah reads the tree.
+   - Fedora ships file caps on `newuidmap` and `newgidmap` (rootless podman) and on iputils tools such as `clockdiff` and `arping`.
+   - None of the checks would notice: `dnf check` and `rpmdb --verifydb` don't verify files, and `bootc container lint` doesn't look at caps.
+2. **Docker's init-layer files end up in the image.**
+   - `docker create` adds an init layer that unlinks and recreates `/etc/hosts`, `/etc/hostname` and `/etc/resolv.conf` as empty files, plus `/.dockerenv`, `/dev/console` and an `/etc/mtab` symlink.
+   - The script deletes only `/.dockerenv` and `/run/.containerenv`. That `/.dockerenv` shows up in the export at all confirms the init layer is in the stream on the bench's containerd-snapshotter Docker.
+   - Result: installed nodes would get an empty `/etc/hosts`, and an empty regular `/etc/resolv.conf` instead of systemd-resolved's stub symlink. tmpfiles `L!` won't replace an existing file.
+   - Programs built with `CGO_ENABLED=0` read these files directly, so smokescreen (the egress proxy) and probably cloudflared would break. NetworkManager may rewrite `resolv.conf` once a connection comes up, but `/etc/hosts` stays empty.
+   - bootc's `/etc` merge would then keep these as local changes on nodes that are already installed.
+   - S1–S7 and the timing runs used no NIC, and `docker run`-based checks bind-mount over exactly these paths, so nothing caught it.
+
+**To verify (one command on the bench):**
+```sh
+docker run --rm --mount type=image,source=veg:dev,target=/img quay.io/fedora/fedora:44 \
+  sh -c 'ls -l /img/etc/resolv.conf /img/etc/hosts /img/etc/hostname /img/dev/console; getcap /img/usr/bin/newuidmap /img/usr/bin/newgidmap'
+```
+Compare with the same command against the base digest. `docker run --rm veg:dev rpm -Va | grep '^.\{8\}P'` also catches the capability loss.
+
+**Suggested fix:**
+- Feed chunkah through `docker run --mount type=image,source="$image",target=/chunkah`. This is what Fedora's `bootc-base-imagectl rechunk --chunkah` does with podman. It avoids both the init layer and the xattr loss, and it removes the export/tar step entirely.
+- Add a check after rechunking: compare `getcap -r /usr` and the `/etc/{hosts,resolv.conf,hostname}` entries against the pre-rechunk image, and run `units.sh`/`boot.sh` on the rechunked image.
+- Right now only lint runs after rechunk (`xtask/src/image.rs:38`). Evidence line 30 says `boot.sh`, `units.sh` and `selinux.sh` ran "before and after rechunking", which the pipeline itself doesn't do.
+
+## Low
+
+- **L1. Forward risk from masking `NetworkManager-wait-online`** (`image/Containerfile:55`, `units.sh:11`).
+  - The plan requires this mask, so it's not a defect.
+  - But `network-online.target` is now reached immediately, and the measured gain is nil: T11's critical chains never waited on it, and T12 has no NIC.
+  - Later units (cloudflared, hub, node API binding to LAN addresses, GARM) must not depend on `After=network-online.target` and need to retry. Since it's masked, they also can't simply re-enable it. Worth a sentence in the README so T13+ authors know.
+- **L2. Six weak dependencies were dropped without being named.** `pciutils`, `pciutils-libs`, `edk2-shell-x64`, `python3-s3transfer`, `qatlib-service` and `unbound-anchor` are listed in the evidence but not in the README table, which only mentions "additional reductions".
+  - `pciutils` (`lspci`, about 400 KB) is likely wanted for T15 hardware validation and by T13's fastfetch GPU section.
+  - Suggest installing it explicitly, or naming the drops in `image/README.md`.
+- **L3. Initramfs claims aren't asserted.** `image/README.md:181-182` says the initramfs keeps Clevis and NetworkManager networking, but `image/checks/boot.sh:39` requires only `bootc systemd lvm crypt tpm2-tss`.
+  - Add `clevis` and `network-manager` to the required list, or soften the README if Clevis isn't actually included under `--no-hostonly`. Its absence wouldn't come from this diff, but the README now claims it.
+- **L4. The base digest is pinned twice**, in `image/rechunk.sh:6` and `image/Containerfile:31`. A base bump could update one and not the other. A one-line check, or deriving the builder from the Containerfile, would close that.
+- **L5. The README relies on non-durable evidence.**
+  - `image/README.md:307-308` points to `/tmp/...` on the bench.
+  - The T11 initramfs figure (`109,007,715`, `image/README.md:252`) doesn't appear in the evidence file.
+  - Also, a full task log inside `image/README.md` will age badly; this material belongs in `reviews/p1/VOBP1T12.md` or `docs/`.
+- **L6. The CI rechunk path is unexercised.** `.github/workflows/image.yml:41-42` (`Rechunk` step) won't run until the first tag or dispatch. Parsing `Loaded image ID:` depends on the image store, so check it on the first dispatch.
+
+## Checked and fine
+
+- **(a) Removals.**
+  - The rpm diff between T11 and T12 is complete: 44 packages lost, and every one is accounted for. Incus, LVM, nftables, podman, cloudflared, avahi and its socket, chrony, cryptsetup, clevis and tpm2-tools, SELinux, firmware and microcode are all kept, and `boot.sh` guards them.
+  - Adding `auditd` and `swtpm` is justified. The explicit VM package set matches Incus's recommends now that weak deps are off.
+  - Masking homed while keeping the `systemd-udev` binaries is fine.
+  - Removing `sssd` is backed by the local authselect profile and the no-sssd-references check.
+  - `clean_requirements_on_remove=False` is the right conservative choice; the only cost is some orphaned libraries.
+  - `rm -rf /sysroot/ostree` is safe with the composefs backend. It matches `--prune=/sysroot/` and dropping the `ostree.commit`/`final-diffid` labels.
+- **(b) Rechunk wiring.** The xtask order (build → rechunk → lint), the test and the label handling are correct. On deltas, the README is honest: no future delta size is promised.
+- **(c)** The dracut omissions are appropriate for local-disk nodes, and the network modules stay for Tang.
+- **(d) ISO.**
+  - The ownership guard on dropping the generated initramfs is sound.
+  - S6/S7 show that bootc installs from the zstd OCI layers (`tar+zstd` media types confirmed).
+  - ESP sizing works out: 120 + 6 + 8 MiB = 140,509,184 bytes, with 14.9 MB free.
+  - The extra runtime cost of reading xz squashfs on the live system wasn't measured, which is minor.
+- **(e) Measurements.**
+  - The percentages are correct: image −22.3%, ISO −29.8%.
+  - The README states "110.5 MiB below 2 GiB" rather than "well under". 1.892 GiB is about 5% under, so whether that meets the plan's "well under" target is a founder call; the PR shouldn't tick it off unqualified.
+  - Boot timing is described honestly: three boots per side, firmware and loader timestamps reported as unavailable, about 0.3 s gain consistent with the `nfs-client`/`gssproxy` chain disappearing, and "modest" is the right word.
+- **Security.** The workflow change adds no permissions or secrets, the rechunk container is unprivileged, and no credential gets into the image.

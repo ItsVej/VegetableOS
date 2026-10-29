@@ -6,8 +6,9 @@ here=$(dirname "$0")
 fail=0
 state() { systemctl is-enabled "$1" 2>/dev/null || true; }
 
-# Row 3: OS updates happen only as passkey change sets, never automatically. Must be explicitly masked.
-for unit in bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service; do
+# Updates are passkey change sets. Network readiness and home-area management
+# must not gate a headless local-disk boot. These units stay explicitly masked.
+for unit in bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service NetworkManager-wait-online.service systemd-homed.service systemd-homed-activate.service; do
   s=$(state "$unit")
   [ "$s" = masked ] || { echo "unit $unit must be masked, is '${s:-<empty>}'"; fail=1; }
 done
@@ -24,7 +25,7 @@ done
 s=$(state veg-install.service)
 [ "$s" = static ] || { echo "veg-install.service must stay static, is '$s'"; fail=1; }
 
-# The full enabled set must equal the reviewed list (base defaults + sshd + systemd-boot-update). Any package preset that
+# The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
 systemctl list-unit-files --state=enabled --no-legend --no-pager | awk '{print $1}' | sort > /tmp/enabled-actual.txt
 if ! diff -u "$here/enabled-units.txt" /tmp/enabled-actual.txt; then

@@ -1,6 +1,9 @@
 # First boot runs `systemctl preset-all` when /etc/machine-id is missing. Keep units that later tasks
 # configure from being enabled by a distribution preset before VegetableOS sets them up.
 disable incus*
+disable NetworkManager-wait-online.service
+disable systemd-homed.service
+disable systemd-homed-activate.service
 
 # Immutable images do not run RPM update scriptlets on the installed node.
 enable systemd-boot-update.service

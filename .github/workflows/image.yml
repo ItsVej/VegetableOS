@@ -37,7 +37,11 @@ jobs:
           [[ "$tag" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,127}$ ]]
           echo "IMAGE=ghcr.io/itsvej/vegetableos:$tag" >> "$GITHUB_ENV"
       - name: Build
-        run: docker build -f image/Containerfile -t "$IMAGE" .
+        run: docker build -f image/Containerfile -t "$IMAGE-unrechunked" .
+      - name: Rechunk
+        run: bash image/rechunk.sh "$IMAGE-unrechunked" "$IMAGE"
+      - name: Verify rechunked image
+        run: bash image/verify-rechunk.sh "$IMAGE-unrechunked" "$IMAGE"
       - name: Lint
         run: docker run --rm "$IMAGE" bootc container lint --fatal-warnings
       # Best-effort on hosted runners: the ISO build needs roughly 20 GiB of scratch space

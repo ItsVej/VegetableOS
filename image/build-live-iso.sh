@@ -6,7 +6,7 @@ owner=$1
 # Hand back only the files this build produces; never chown the mount recursively.
 trap 'for f in /output/vegetableos-live.iso /output/rootfs.tar /output/source-image.tar; do if [ -e "$f" ]; then chown "$owner" "$f"; fi; done' EXIT
 
-dnf install -y squashfs-tools xorriso mtools skopeo tar findutils
+dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs squashfs-tools xorriso mtools skopeo tar findutils
 mkdir -p /work/rootfs /work/iso/LiveOS /work/iso/veg /work/esp/EFI/BOOT /work/esp/loader/entries /work/esp/images
 root=/work/rootfs
 iso=/work/iso
@@ -41,11 +41,29 @@ umount -R "$root/sys"
 umount "$root/proc"
 umount -R "$root/dev"
 
+# The live system boots the ESP's initrd; bootc --source-imgref imports the
+# installed boot payload from OCI. Drop only this generated, non-RPM-owned
+# duplicate from the live root, retaining it in the unchanged OCI image.
+if chroot "$root" rpm -qf "/usr/lib/modules/$kernel/initramfs.img"; then
+    echo 'Refusing to omit an RPM-owned initramfs from the live root'; exit 1
+else
+    [ "$?" -eq 1 ] || exit 1
+fi
+printf 'ISO omitted generated live initramfs bytes=%s\n' "$(stat -c %s "$root/usr/lib/modules/$kernel/initramfs.img")"
+rm "$root/usr/lib/modules/$kernel/initramfs.img"
+
 # A squashfs containing /usr uses dracut's automatic tmpfs OverlayFS live root.
 # No ext4-in-squashfs image and no loop device are needed while building.
-mksquashfs "$root" "$iso/LiveOS/squashfs.img" -noappend -comp zstd -processors 4
+started=$(date +%s)
+mksquashfs "$root" "$iso/LiveOS/squashfs.img" -noappend -comp xz -b 1M -Xbcj x86 -processors 4
+printf 'ISO squashfs xz -b 1M -Xbcj x86 bytes=%s seconds=%s\n' \
+    "$(stat -c %s "$iso/LiveOS/squashfs.img")" "$(( $(date +%s) - started ))"
 # OCI *directory* layout: the installer reads blobs in place from the ISO (no RAM-backed untar).
-skopeo copy docker-archive:/output/source-image.tar "oci:$iso/veg/image:veg"
+started=$(date +%s)
+skopeo copy --dest-compress --dest-compress-format zstd --dest-compress-level 19 \
+    docker-archive:/output/source-image.tar "oci:$iso/veg/image:veg"
+printf 'ISO OCI zstd level19 bytes=%s seconds=%s\n' \
+    "$(du -sb "$iso/veg/image" | cut -f1)" "$(( $(date +%s) - started ))"
 
 cat > "$esp/loader/loader.conf" <<'LOADER'
 default veg-install.conf
@@ -59,12 +77,16 @@ options root=live:CDLABEL=VEGOS-LIVE rd.live.image veg.install systemd.wants=veg
 ENTRY
 # systemd-boot can only read the ESP: include the kernel and live initramfs there.
 cp "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"
-# Actual payload bytes, rounded to MiB, plus 25% and 32 MiB for FAT metadata and slack.
+# Read-only, fixed-content ESP: 5% plus 8 MiB covers FAT metadata and slack.
+# The previous 25% + 32 MiB left 65 MB unused. mcopy fails if payloads do not fit.
 bytes=$(find "$esp" -type f -printf '%s\n' | awk '{n += $1} END {printf "%.0f", n}')
 mib=$(( (bytes + 1048575) / 1048576 ))
-truncate -s "$((mib + mib / 4 + 32))M" /work/efiboot.img
+esp_mib=$((mib + mib / 20 + 8))
+[ "$esp_mib" -ge 64 ] || esp_mib=64
+truncate -s "${esp_mib}M" /work/efiboot.img
 mformat -F -i /work/efiboot.img ::
 mcopy -s -i /work/efiboot.img "$esp/EFI" "$esp/loader" "$esp/images" ::/
+printf 'ISO ESP bytes=%s payload bytes=%s\n' "$(stat -c %s /work/efiboot.img)" "$bytes"
 # Hybrid image: the EFI system partition is appended as a real GPT partition so UEFI
 # firmware boots the ISO from a USB stick (El Torito alone only works as optical media).
 # Include the appended ESP in the outer volume size: OVMF uses that boundary
