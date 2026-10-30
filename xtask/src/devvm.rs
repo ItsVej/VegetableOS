@@ -166,7 +166,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
     if dir
         .parent()
         .and_then(Path::file_name)
-        .is_some_and(|n| n == "worktree" || n == "restore")
+        .is_some_and(|n| n == "worktree" || n == "restore" || n == "containment-1")
     {
         // Only the offline worktree suite requires the prebuilt image.
         output(Command::new("docker").args([
@@ -350,9 +350,16 @@ pub fn workspace_test() -> Result<(), String> {
     offline_test("workspace")
 }
 
+pub fn containment_test() -> Result<(), String> {
+    offline_test("containment-1")
+}
+
 fn offline_test(suite: &str) -> Result<(), String> {
     let root = itest::workspace()?;
-    let template = matches!(suite, "template" | "workspace" | "worktree" | "restore");
+    let template = matches!(
+        suite,
+        "template" | "workspace" | "worktree" | "restore" | "containment-1"
+    );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
         &root,
@@ -365,38 +372,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
         ));
     }
     let iso = root.join("target/iso/vegetableos-live.iso");
-    let script: &[u8] = if suite == "restore" {
-        include_bytes!("../itest/restore.sh")
-    } else if suite == "worktree" {
-        include_bytes!("../itest/worktree.sh")
-    } else if suite == "workspace" {
-        include_bytes!("../itest/workspace.sh")
-    } else if template {
-        include_bytes!("../itest/template.sh")
-    } else {
-        include_bytes!("../itest/pool.sh")
-    };
-    fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
-    if matches!(suite, "workspace" | "worktree" | "restore") {
-        execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
-    }
-    if template {
-        execute(
-            Command::new("python3")
-                .current_dir(&root)
-                .arg(root.join("templates/ubuntu-26.04/test-input.py"))
-                .arg(&dir)
-                .args(if matches!(suite, "workspace" | "worktree" | "restore") {
-                    vec![if suite == "restore" {
-                        "--restore"
-                    } else {
-                        "--workspace"
-                    }]
-                } else {
-                    vec![]
-                }),
-        )?;
-    }
+    prepare_offline_test(&root, &dir, suite, template)?;
     let result = up(&dir, &["--iso".into(), iso.to_string_lossy().into_owned()]);
     // The existing offline boot-drill service runs the real CLI and powers off
     // even on assertion failure. QEMU also has a 20-minute outer deadline.
@@ -432,7 +408,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "restore" {
+    let marker = if suite == "containment-1" {
+        "CONTAINMENT-1-SUITE-COMPLETE"
+    } else if suite == "restore" {
         "RESTORE-SUITE-COMPLETE"
     } else if suite == "worktree" {
         "WORKTREE-SUITE-COMPLETE"
@@ -452,9 +430,73 @@ fn offline_test(suite: &str) -> Result<(), String> {
     Ok(())
 }
 
+fn prepare_offline_test(
+    root: &Path,
+    dir: &Path,
+    suite: &str,
+    template: bool,
+) -> Result<(), String> {
+    let script: &[u8] = if suite == "containment-1" {
+        include_bytes!("../itest/containment-1.sh")
+    } else if suite == "restore" {
+        include_bytes!("../itest/restore.sh")
+    } else if suite == "worktree" {
+        include_bytes!("../itest/worktree.sh")
+    } else if suite == "workspace" {
+        include_bytes!("../itest/workspace.sh")
+    } else if template {
+        include_bytes!("../itest/template.sh")
+    } else {
+        include_bytes!("../itest/pool.sh")
+    };
+    fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
+    if matches!(
+        suite,
+        "workspace" | "worktree" | "restore" | "containment-1"
+    ) {
+        execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
+    }
+    if template {
+        execute(
+            Command::new("python3")
+                .current_dir(root)
+                .arg(root.join("templates/ubuntu-26.04/test-input.py"))
+                .arg(dir)
+                .args(
+                    if matches!(
+                        suite,
+                        "workspace" | "worktree" | "restore" | "containment-1"
+                    ) {
+                        vec![if suite == "containment-1" {
+                            "--containment"
+                        } else if suite == "restore" {
+                            "--restore"
+                        } else {
+                            "--workspace"
+                        }]
+                    } else {
+                        vec![]
+                    },
+                ),
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn containment_rejects_false_passes_without_wire_evidence() {
+        execute(
+            Command::new("python3")
+                .arg(super::super::image::workspace_root().join("xtask/itest/containment.py"))
+                .arg("self-test"),
+        )
+        .expect("containment false-pass guards");
+    }
+
     #[test]
     fn requires_docker_server_28_for_loopback_isolation() {
         for version in ["28.0.0", "29.9.2", "30.0.0-rc.1"] {

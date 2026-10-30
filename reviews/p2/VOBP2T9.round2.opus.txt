@@ -1,0 +1,32 @@
+**CLEAN REVIEW.** All five round-1 findings are fixed, and I found nothing new that needs action. The `veg-xps-01` hardware run stays pending, as the founder decided.
+
+I reviewed `git diff 2c677e3 HEAD`, which touches only `xtask/itest/containment.py` and `reviews/p2/containment-1.md`. I also read the full PR diff against `c4ed2ba`, the PR description and the round-2 evidence. I edited, built and ran nothing.
+
+## Round-1 findings
+
+| Round-1 finding | Status | Where it's fixed |
+| --- | --- | --- |
+| **Medium:** the hardware procedure couldn't produce hardware evidence | Resolved | `reviews/p2/containment-1.md:369-402` now says no hardware runner exists yet, and that `cargo xtask itest containment-1` only runs in the VM. It bars any checkout or build on the appliance and requires prebuilt, hash-pinned artifacts. It lists what that runner must prove: a real NIC and LAN peer, routed escape through inet FORWARD, the node's real and link-local addresses, the output rules, and restoration. The address-discovery code is now guarded and labelled as unused in this VM (`containment.py:463-472`). |
+| **Low:** FORWARD and output testing was overstated | Resolved | The record (`:64-71`) and PR line 37 now say plainly that FORWARD and output are not isolated or tested here. Both are assigned to the hardware run and Phase 3. |
+| **Low:** any rise in the drop counter counted as proof | Resolved | `containment.py:307` now requires `after - before >= counts['before']`, so the drop count must cover every matching packet. In the evidence, all 495 blocked cases meet it. |
+| **Low:** the red check proved only one of three guards | Resolved | There are now three red scenarios that run against the live network (`:662-679`). Each guard is checked on its own, and the exact set of failures is asserted (`:573-592`). The evidence shows the expected 3 + 1 + 1 independent failures at lines 945-952: `fd00::1` raw UDP fails only the observer guard, and the inet INPUT case fails only the drop-counter guard. |
+| **Low:** file layout, host name and parser tests | Resolved | The PR now explains why the files differ from the plan's layout. The record and PR name the bench `lk-db-probook-01` (its hostname is `db-probook-01`). The `self-test` now covers the `drop_count`, `observed` and `receiver_token` parsers, including malformed JSON and the new frame-count threshold. |
+
+## Checks for new issues
+
+- **The red checks can't fake a pass.**
+  - They run on the real result, observer and counter values; nothing is made up.
+  - The guard set must match exactly, so a guard that wrongly passes or wrongly fails is fatal (`:580`, `:591`).
+  - Red scenario 2 drops at priority -280 and red scenario 3 drops at -305, on either side of the observers at -310 and -290, so each scenario isolates the guard it is meant to test.
+  - Red scenario 3's source ports are offset by 500 and can't collide with any other case.
+- **Cleanup is safe.** The extra `containment_red` table is removed in `finally` before the fence is restored (`:681`).
+- **The evidence matches the commit.**
+  - The SHA-256 of both harness files at HEAD matches the evidence: `9f95cbdb…` for `containment.py` and `7bc49db1…` for `containment-1.sh`.
+  - The run ends with `CONTAINMENT-1-EXIT: 0`.
+  - Row counts are 195 / 195 / 195 / 105, for 690 rows.
+- **Scope held.** Only the harness and the record changed in this round. Product code and the image are unchanged.
+
+## Optional notes
+
+- The address-discovery branch can never run in this VM (`:467`). Keeping it is acceptable now that it is labelled, but the future hardware runner should own that logic.
+- The drop-counter threshold still lets background traffic make up the count. The exact observers are what actually prevent a false pass, and the record says so (`:44-46`).
