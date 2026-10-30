@@ -1,11 +1,13 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "template_version": "2.1.1",
+  "template_version": "2.2.0",
   "tools": [
     {
       "name": "uutils",
       "version": "0.10.0",
+      "license": "MIT",
+      "source_url": "https://github.com/uutils/coreutils",
       "package": "coreutils-from-uutils",
       "package_version": "0.0.0~ubuntu25",
       "purpose": "Default unprefixed coreutils for file operations, text utilities, checksums, and timeouts (Ubuntu default, founder decision 2026-10-29); GNU alternatives use gnu* names.",
@@ -15,6 +17,8 @@
     {
       "name": "coreutils",
       "version": "9.7",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://www.gnu.org/software/coreutils/",
       "package": "gnu-coreutils",
       "package_version": "9.7-3ubuntu2.1",
       "purpose": "GNU coreutils alternative for file operations, text utilities, checksums, and timeouts through gnu*-prefixed commands; unprefixed commands default to uutils.",
@@ -24,6 +28,8 @@
     {
       "name": "findutils",
       "version": "4.10.0",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://www.gnu.org/software/findutils/",
       "package": "findutils",
       "package_version": "4.10.0-3build2",
       "purpose": "Complex file discovery and bounded parallel execution with `xargs`.",
@@ -33,6 +39,8 @@
     {
       "name": "grep",
       "version": "3.12",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://www.gnu.org/software/grep/",
       "package": "grep",
       "package_version": "3.12-1",
       "purpose": "Compatibility with existing scripts and build systems.",
@@ -42,6 +50,8 @@
     {
       "name": "sed",
       "version": "4.9",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://www.gnu.org/software/sed/",
       "package": "sed",
       "package_version": "4.9-2ubuntu1",
       "purpose": "Standard stream editing for scripts.",
@@ -51,6 +61,8 @@
     {
       "name": "gawk",
       "version": "5.3.2",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://www.gnu.org/software/gawk/",
       "package": "gawk",
       "package_version": "1:5.3.2-1ubuntu1.1",
       "purpose": "Field-oriented text processing without another runtime.",
@@ -60,6 +72,8 @@
     {
       "name": "bash",
       "version": "5.3.9",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://www.gnu.org/software/bash/",
       "package": "bash",
       "package_version": "5.3-2ubuntu1",
       "purpose": "Reliable execution of existing Linux scripts.",
@@ -69,6 +83,8 @@
     {
       "name": "util-linux",
       "version": "2.41.3",
+      "license": "GPL-2.0-or-later AND LGPL-2.1-or-later AND BSD-3-Clause",
+      "source_url": "https://github.com/util-linux/util-linux",
       "package": "util-linux",
       "package_version": "2.41.3-3ubuntu2.2",
       "purpose": "Linux utilities, including file locks and process resource limits.",
@@ -78,6 +94,8 @@
     {
       "name": "procps",
       "version": "4.0.4",
+      "license": "GPL-2.0-or-later AND LGPL-2.0-or-later",
+      "source_url": "https://gitlab.com/procps-ng/procps",
       "package": "procps",
       "package_version": "2:4.0.4-9ubuntu1",
       "purpose": "Process and memory inspection with `ps`, `pgrep`, and related commands.",
@@ -87,6 +105,8 @@
     {
       "name": "file",
       "version": "5.46",
+      "license": "BSD-2-Clause",
+      "source_url": "https://www.darwinsys.com/file/",
       "package": "file",
       "package_version": "1:5.46-5build2",
       "purpose": "Identify file formats before processing them.",
@@ -96,6 +116,8 @@
     {
       "name": "man-db",
       "version": "2.13.1",
+      "license": "GPL-2.0-or-later",
+      "source_url": "https://man-db.nongnu.org/",
       "package": "man-db",
       "package_version": "2.13.1-1build1",
       "purpose": "Local command documentation for agents and operators.",
@@ -105,6 +127,8 @@
     {
       "name": "ca-certificates",
       "version": "20260816ubuntu0.26.04.1",
+      "license": "MPL-2.0 AND GPL-2.0-or-later",
+      "source_url": "https://launchpad.net/ubuntu/+source/ca-certificates",
       "package": "ca-certificates",
       "package_version": "20260816ubuntu0.26.04.1",
       "purpose": "Trusted TLS connections for downloads, APIs, and package managers.",
@@ -114,6 +138,8 @@
     {
       "name": "ripgrep",
       "version": "15.1.0",
+      "license": "MIT OR Unlicense",
+      "source_url": "https://github.com/BurntSushi/ripgrep",
       "package": "ripgrep",
       "package_version": "15.1.0-1ubuntu1",
       "purpose": "Default fast text search across repositories.",
@@ -123,6 +149,8 @@
     {
       "name": "fd",
       "version": "10.3.0",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/sharkdp/fd",
       "package": "fd-find",
       "package_version": "10.3.0-2ubuntu1",
       "purpose": "Default fast file and directory discovery.",
@@ -132,6 +160,8 @@
     {
       "name": "ast-grep",
       "version": "0.38.7",
+      "license": "MIT",
+      "source_url": "https://github.com/ast-grep/ast-grep",
       "purpose": "Syntax-aware code search and structural rewriting.",
       "command": ["ast-grep", "--version"],
       "pattern": "(^|[^0-9])0\\.38\\.7([^0-9.]|$)"
@@ -139,6 +169,8 @@
     {
       "name": "jq",
       "version": "1.8.1",
+      "license": "MIT",
+      "source_url": "https://github.com/jqlang/jq",
       "package": "jq",
       "package_version": "1.8.1-4ubuntu2",
       "purpose": "Query, construct, and transform JSON.",
@@ -148,6 +180,8 @@
     {
       "name": "yq",
       "version": "4.45.1",
+      "license": "MIT",
+      "source_url": "https://github.com/mikefarah/yq",
       "purpose": "Read and update YAML in Ansible and infrastructure configuration.",
       "command": ["yq", "--version"],
       "pattern": "(^|[^0-9])4\\.45\\.1([^0-9.]|$)"
@@ -155,6 +189,8 @@
     {
       "name": "git",
       "version": "2.53.0",
+      "license": "GPL-2.0-only",
+      "source_url": "https://git-scm.com/",
       "package": "git",
       "package_version": "1:2.53.0-1ubuntu1.1",
       "purpose": "Version control, isolated worktrees, patches, and change inspection.",
@@ -164,6 +200,8 @@
     {
       "name": "gh",
       "version": "2.46.0",
+      "license": "MIT",
+      "source_url": "https://github.com/cli/cli",
       "package": "gh",
       "package_version": "2.46.0-4",
       "purpose": "Read public PR, issue and repository data through the proxy; publishing goes through `request_publish`.",
@@ -173,6 +211,8 @@
     {
       "name": "curl",
       "version": "8.18.0",
+      "license": "curl",
+      "source_url": "https://curl.se/",
       "package": "curl",
       "package_version": "8.18.0-1ubuntu2.8",
       "purpose": "Default HTTP client for APIs and downloads.",
@@ -182,6 +222,8 @@
     {
       "name": "openssh",
       "version": "10.2p1",
+      "license": "SSH-OpenSSH AND BSD-2-Clause AND BSD-3-Clause",
+      "source_url": "https://www.openssh.com/",
       "package": "openssh-client",
       "package_version": "1:10.2p1-2ubuntu3.8",
       "purpose": "Client tooling for repositories and scripts that expect it. No keys are provisioned and no host is directly reachable.",
@@ -191,6 +233,8 @@
     {
       "name": "rsync",
       "version": "3.4.1",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://rsync.samba.org/",
       "package": "rsync",
       "package_version": "3.4.1+ds1-7ubuntu0.3",
       "purpose": "Efficient local copies of repositories, artifacts, and results.",
@@ -200,6 +244,8 @@
     {
       "name": "sqlite",
       "version": "3.46.1",
+      "license": "blessing",
+      "source_url": "https://sqlite.org/",
       "package": "sqlite3",
       "package_version": "3.46.1-9ubuntu0.3",
       "purpose": "Embedded application state, task results, and FTS5 text indexes.",
@@ -209,6 +255,8 @@
     {
       "name": "make",
       "version": "4.4.1",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://www.gnu.org/software/make/",
       "package": "make",
       "package_version": "4.4.1-3",
       "purpose": "Run existing repository build and task entrypoints.",
@@ -218,6 +266,8 @@
     {
       "name": "tar",
       "version": "1.35",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://www.gnu.org/software/tar/",
       "package": "tar",
       "package_version": "1.35+dfsg-4ubuntu0.4",
       "purpose": "Package files and artifacts into standard archives.",
@@ -227,6 +277,8 @@
     {
       "name": "zstd",
       "version": "1.5.7",
+      "license": "BSD-3-Clause OR GPL-2.0-only",
+      "source_url": "https://github.com/facebook/zstd",
       "package": "zstd",
       "package_version": "1.5.7+dfsg-3",
       "purpose": "Default compression for workspace artifacts and caches.",
@@ -236,6 +288,8 @@
     {
       "name": "gzip",
       "version": "1.14",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://www.gnu.org/software/gzip/",
       "package": "gzip",
       "package_version": "1.14-1~exp2ubuntu1.1",
       "purpose": "Compatibility with widely distributed compressed files.",
@@ -245,6 +299,8 @@
     {
       "name": "unzip",
       "version": "6.00",
+      "license": "Info-ZIP",
+      "source_url": "https://infozip.sourceforge.net/",
       "package": "unzip",
       "package_version": "6.0-29ubuntu1",
       "purpose": "Extract ZIP-distributed tools and assets.",
@@ -254,6 +310,8 @@
     {
       "name": "strace",
       "version": "6.19",
+      "license": "LGPL-2.1-or-later",
+      "source_url": "https://strace.io/",
       "package": "strace",
       "package_version": "6.19+ds-0ubuntu5",
       "purpose": "Investigate failing or hanging Linux commands.",
@@ -263,6 +321,8 @@
     {
       "name": "systemd",
       "version": "259.9",
+      "license": "LGPL-2.1-or-later",
+      "source_url": "https://github.com/systemd/systemd",
       "package": "systemd",
       "package_version": "259.9-0ubuntu0.1",
       "purpose": "Supervise jobs, collect logs, and apply resource controls.",
@@ -272,6 +332,8 @@
     {
       "name": "fish",
       "version": "4.2.1",
+      "license": "GPL-2.0-only",
+      "source_url": "https://fishshell.com/",
       "package": "fish",
       "package_version": "4.2.1-3.2",
       "purpose": "The founder's interactive shell for attached sessions.",
@@ -281,6 +343,8 @@
     {
       "name": "starship",
       "version": "1.22.1",
+      "license": "ISC",
+      "source_url": "https://github.com/starship/starship",
       "package": "starship",
       "package_version": "1.22.1-9ubuntu1",
       "purpose": "The same prompt as the host's operator kit.",
@@ -290,6 +354,8 @@
     {
       "name": "atuin",
       "version": "18.8.0",
+      "license": "MIT",
+      "source_url": "https://github.com/atuinsh/atuin",
       "package": "atuin",
       "package_version": "18.8.0-1.3",
       "purpose": "Searchable local shell history (sync disabled).",
@@ -299,6 +365,8 @@
     {
       "name": "fzf",
       "version": "0.67.0",
+      "license": "MIT",
+      "source_url": "https://github.com/junegunn/fzf",
       "package": "fzf",
       "package_version": "0.67.0-1",
       "purpose": "Interactive fuzzy selection for operators.",
@@ -308,6 +376,8 @@
     {
       "name": "zoxide",
       "version": "0.9.8",
+      "license": "MIT",
+      "source_url": "https://github.com/ajeetdsouza/zoxide",
       "package": "zoxide",
       "package_version": "0.9.8-1",
       "purpose": "Fast navigation between frequently used directories.",
@@ -317,6 +387,8 @@
     {
       "name": "bat",
       "version": "0.25.0",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/sharkdp/bat",
       "package": "bat",
       "package_version": "0.25.0-5ubuntu1",
       "purpose": "Readable source viewing during human inspection.",
@@ -326,6 +398,8 @@
     {
       "name": "eza",
       "version": "0.23.4",
+      "license": "MIT",
+      "source_url": "https://github.com/eza-community/eza",
       "package": "eza",
       "package_version": "0.23.4-1ubuntu1",
       "purpose": "Readable directory listings during human inspection.",
@@ -335,6 +409,8 @@
     {
       "name": "tmux",
       "version": "3.6",
+      "license": "ISC",
+      "source_url": "https://github.com/tmux/tmux",
       "package": "tmux",
       "package_version": "3.6a-2ubuntu0.2",
       "purpose": "Persistent terminal sessions for remote work.",
@@ -344,6 +420,8 @@
     {
       "name": "btop",
       "version": "1.4.6",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/aristocratos/btop",
       "package": "btop",
       "package_version": "1.4.6-2",
       "purpose": "Interactive resource monitor inside the workspace.",
@@ -353,6 +431,8 @@
     {
       "name": "duckdb",
       "version": "1.3.2",
+      "license": "MIT",
+      "source_url": "https://github.com/duckdb/duckdb",
       "purpose": "Default analytical engine for CSV, JSON, and Parquet investigations.",
       "command": ["duckdb", "--version"],
       "pattern": "(^|[^0-9])1\\.3\\.2([^0-9.]|$)"
@@ -360,6 +440,8 @@
     {
       "name": "hyperfine",
       "version": "1.19.0",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/sharkdp/hyperfine",
       "package": "hyperfine",
       "package_version": "1.19.0-2ubuntu1",
       "purpose": "Measure command and build performance before adopting optimizations.",
@@ -369,6 +451,8 @@
     {
       "name": "watchexec",
       "version": "2.3.2",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/watchexec/watchexec",
       "purpose": "Rerun bounded development commands when files change.",
       "command": ["watchexec", "--version"],
       "pattern": "(^|[^0-9])2\\.3\\.2([^0-9.]|$)"
@@ -376,6 +460,8 @@
     {
       "name": "uv",
       "version": "0.13.5",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/astral-sh/uv",
       "purpose": "Python environments, dependencies and runtimes.",
       "command": ["uv", "--version"],
       "pattern": "^uv 0\\.13\\.5(?:\\s|$)"
@@ -383,6 +469,8 @@
     {
       "name": "uvx",
       "version": "0.13.5",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/astral-sh/uv",
       "purpose": "Run isolated Python CLI tools.",
       "command": ["uvx", "--version"],
       "pattern": "^uvx 0\\.13\\.5(?:\\s|$)"
@@ -390,6 +478,8 @@
     {
       "name": "mise",
       "version": "2026.10.22",
+      "license": "MIT",
+      "source_url": "https://github.com/jdx/mise",
       "purpose": "Project-pinned tools and tasks; no global Node activation.",
       "command": ["mise", "--version"],
       "pattern": "^2026\\.10\\.22(?:\\s|$)"
@@ -397,6 +487,8 @@
     {
       "name": "volta",
       "version": "2.0.2",
+      "license": "BSD-2-Clause",
+      "source_url": "https://github.com/volta-cli/volta",
       "purpose": "Own Node and npm selection, including package.json pins.",
       "command": ["volta", "--version"],
       "pattern": "^2\\.0\\.2\\s*$"
@@ -404,6 +496,8 @@
     {
       "name": "node",
       "version": "24.19.0",
+      "license": "MIT",
+      "source_url": "https://github.com/nodejs/node",
       "purpose": "JavaScript and TypeScript runtime managed by Volta.",
       "command": ["node", "--version"],
       "pattern": "^v24\\.19\\.0\\s*$"
@@ -411,6 +505,8 @@
     {
       "name": "npm",
       "version": "11.17.0",
+      "license": "Artistic-2.0",
+      "source_url": "https://github.com/npm/cli",
       "purpose": "Node package tooling bundled with the pinned Node archive.",
       "command": ["npm", "--version"],
       "pattern": "^11\\.17\\.0\\s*$"
@@ -418,6 +514,8 @@
     {
       "name": "pnpm",
       "version": "12.15.0",
+      "license": "MIT",
+      "source_url": "https://github.com/pnpm/pnpm",
       "purpose": "Default project dependency manager; clone package imports.",
       "command": ["pnpm", "--version"],
       "pattern": "^12\\.15\\.0\\s*$"
@@ -425,6 +523,8 @@
     {
       "name": "bun",
       "version": "1.4.4",
+      "license": "MIT",
+      "source_url": "https://github.com/oven-sh/bun",
       "purpose": "Runtime for projects explicitly selecting Bun.",
       "command": ["bun", "--version"],
       "pattern": "^1\\.4\\.4\\s*$"
@@ -432,6 +532,8 @@
     {
       "name": "ruff",
       "version": "0.17.2",
+      "license": "MIT",
+      "source_url": "https://github.com/astral-sh/ruff",
       "purpose": "Python linting and formatting where the project selects it.",
       "command": ["ruff", "--version"],
       "pattern": "^ruff 0\\.17\\.2(?:\\s|$)"
@@ -439,6 +541,8 @@
     {
       "name": "python",
       "version": "3.14.4",
+      "license": "Python-2.0",
+      "source_url": "https://www.python.org/",
       "package": "python-is-python3",
       "package_version": "3.13.3-1+build1",
       "purpose": "Snapshot Python exposed as python; uv uses the installed interpreter.",
@@ -448,6 +552,8 @@
     {
       "name": "rustup",
       "version": "1.27.1",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/rust-lang/rustup",
       "package": "rustup",
       "package_version": "1.27.1-8",
       "purpose": "Select preinstalled Rust toolchains; self-update disabled.",
@@ -457,6 +563,8 @@
     {
       "name": "rustc",
       "version": "1.98.0",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/rust-lang/rust",
       "purpose": "Pinned Rust compiler selected through rustup.",
       "command": ["rustc", "--version"],
       "pattern": "^rustc 1\\.98\\.0(?:\\s|$)"
@@ -464,6 +572,8 @@
     {
       "name": "cargo",
       "version": "1.98.0",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/rust-lang/cargo",
       "purpose": "Rust builds and tests; default incremental cache stays in the worktree.",
       "command": ["cargo", "--version"],
       "pattern": "^cargo 1\\.98\\.0(?:\\s|$)"
@@ -471,6 +581,8 @@
     {
       "name": "clippy",
       "version": "0.1.98",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/rust-lang/rust-clippy",
       "purpose": "Rust lints installed with the toolchain.",
       "command": ["cargo", "clippy", "--version"],
       "pattern": "^clippy 0\\.1\\.98(?:\\s|$)"
@@ -478,6 +590,8 @@
     {
       "name": "rustfmt",
       "version": "1.9.0",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/rust-lang/rustfmt",
       "purpose": "Rust formatter installed with the toolchain.",
       "command": ["rustfmt", "--version"],
       "pattern": "^rustfmt 1\\.9\\.0-stable(?:\\s|$)"
@@ -485,6 +599,8 @@
     {
       "name": "rust-analyzer",
       "version": "1.98.0",
+      "license": "MIT OR Apache-2.0",
+      "source_url": "https://github.com/rust-lang/rust-analyzer",
       "purpose": "Rust language server installed with the toolchain.",
       "command": ["rust-analyzer", "--version"],
       "pattern": "^rust-analyzer 1\\.98\\.0(?:\\s|$)"
@@ -492,6 +608,8 @@
     {
       "name": "dotnet",
       "version": "10.0.113",
+      "license": "MIT",
+      "source_url": "https://github.com/dotnet/dotnet",
       "package": "dotnet-sdk-10.0",
       "package_version": "10.0.113-0ubuntu1~26.04.1",
       "purpose": "Build and test .NET projects.",
@@ -501,11 +619,173 @@
     {
       "name": "sccache",
       "version": "0.13.0",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/mozilla/sccache",
       "package": "sccache",
       "package_version": "0.13.0+ds-3build1",
       "purpose": "Conditional: enable only when measurements show value for repeated Rust/native compilation.",
       "command": ["sccache", "--version"],
       "pattern": "^sccache 0\\.13\\.0(?:\\s|$)"
+    },
+    {
+      "name": "docker",
+      "version": "29.1.3",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/docker/cli",
+      "package": "docker.io",
+      "package_version": "29.1.3-0ubuntu4.1",
+      "purpose": "Container client for the guest-local Unix socket only.",
+      "command": ["docker", "--version"],
+      "pattern": "(^|[^0-9])29\\.1\\.3([^0-9.]|$)"
+    },
+    {
+      "name": "docker-engine",
+      "version": "29.1.3",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/moby/moby",
+      "package": "docker.io",
+      "package_version": "29.1.3-0ubuntu4.1",
+      "purpose": "Docker Engine inside this VM only; ubuntu has root-equivalent docker-group access.",
+      "command": ["dockerd", "--version"],
+      "pattern": "(^|[^0-9])29\\.1\\.3([^0-9.]|$)"
+    },
+    {
+      "name": "docker-compose",
+      "version": "2.40.3",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/docker/compose",
+      "package": "docker-compose-v2",
+      "package_version": "2.40.3+ds1-0ubuntu1",
+      "purpose": "Run repository-defined development services inside the VM.",
+      "command": ["docker", "compose", "version"],
+      "pattern": "(^|[^0-9])2\\.40\\.3([^0-9.]|$)"
+    },
+    {
+      "name": "docker-buildx",
+      "version": "0.30.1",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/docker/buildx",
+      "package": "docker-buildx",
+      "package_version": "0.30.1-0ubuntu1",
+      "purpose": "Build container images inside the VM.",
+      "command": ["docker", "buildx", "version"],
+      "pattern": "(^|[^0-9])0\\.30\\.1([^0-9.]|$)"
+    },
+    {
+      "name": "containerd",
+      "version": "2.2.2",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/containerd/containerd",
+      "package": "containerd",
+      "package_version": "2.2.2-0ubuntu1.2",
+      "purpose": "Guest-local Docker container runtime.",
+      "command": ["containerd", "--version"],
+      "pattern": "(^|[^0-9])2\\.2\\.2([^0-9.]|$)"
+    },
+    {
+      "name": "runc",
+      "version": "1.4.0",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/opencontainers/runc",
+      "package": "runc",
+      "package_version": "1.4.0-0ubuntu1",
+      "purpose": "Guest-local OCI container runtime.",
+      "command": ["runc", "--version"],
+      "pattern": "(^|[^0-9])1\\.4\\.0([^0-9.]|$)"
+    },
+    {
+      "name": "ansible",
+      "version": "2.20.1",
+      "license": "GPL-3.0-or-later",
+      "source_url": "https://github.com/ansible/ansible",
+      "package": "ansible-core",
+      "package_version": "2.20.1-1",
+      "purpose": "Lint and test repository playbooks against local targets only; collection bundle 13.1.0.",
+      "command": ["ansible", "--version"],
+      "pattern": "(^|[^0-9])2\\.20\\.1([^0-9.]|$)"
+    },
+    {
+      "name": "tofu",
+      "version": "1.13.2",
+      "license": "MPL-2.0",
+      "source_url": "https://github.com/opentofu/opentofu",
+      "purpose": "Preferred infrastructure-as-code tool for new projects.",
+      "command": ["tofu", "--version"],
+      "pattern": "(^|[^0-9])1\\.13\\.2([^0-9.]|$)"
+    },
+    {
+      "name": "terraform",
+      "version": "1.15.9",
+      "license": "BUSL-1.1",
+      "source_url": "https://github.com/hashicorp/terraform",
+      "purpose": "Existing projects requiring Terraform; binary-only BUSL-1.1 founder exception, decision 33.",
+      "command": ["terraform", "--version"],
+      "pattern": "(^|[^0-9])1\\.15\\.9([^0-9.]|$)"
+    },
+    {
+      "name": "kubectl",
+      "version": "1.37.1",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/kubernetes/kubernetes",
+      "purpose": "Kubernetes client for in-VM clusters and manifests; no kubeconfig.",
+      "command": ["kubectl", "version", "--client=true", "--output=yaml"],
+      "pattern": "(^|[^0-9])1\\.37\\.1([^0-9.]|$)"
+    },
+    {
+      "name": "helm",
+      "version": "4.3.0",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/helm/helm",
+      "purpose": "Render charts and manage Kubernetes releases; no cluster credentials.",
+      "command": ["helm", "version", "--short"],
+      "pattern": "(^|[^0-9])4\\.3\\.0([^0-9.]|$)"
+    },
+    {
+      "name": "kubeconform",
+      "version": "0.7.0",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/yannh/kubeconform",
+      "purpose": "Validate manifests against project-selected local schemas for offline use.",
+      "command": ["kubeconform", "-v"],
+      "pattern": "(^|[^0-9])0\\.7\\.0([^0-9.]|$)"
+    },
+    {
+      "name": "gitleaks",
+      "version": "8.30.1",
+      "license": "MIT",
+      "source_url": "https://github.com/gitleaks/gitleaks",
+      "purpose": "Detect candidate secrets in repositories.",
+      "command": ["gitleaks", "version"],
+      "pattern": "(^|[^0-9])8\\.30\\.1([^0-9.]|$)"
+    },
+    {
+      "name": "trivy",
+      "version": "0.76.1",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/aquasecurity/trivy",
+      "purpose": "Scan images and dependencies; offline vulnerability scans require a separately pinned local database.",
+      "command": ["trivy", "--version"],
+      "pattern": "(^|[^0-9])0\\.76\\.1([^0-9.]|$)"
+    },
+    {
+      "name": "sops",
+      "version": "3.13.3",
+      "license": "MPL-2.0",
+      "source_url": "https://github.com/getsops/sops",
+      "purpose": "Conditional: use when a project adopts encrypted configuration in Git; no decryption keys.",
+      "command": ["sops", "--version"],
+      "pattern": "(^|[^0-9])3\\.13\\.3([^0-9.]|$)"
+    },
+    {
+      "name": "age",
+      "version": "1.2.1",
+      "license": "BSD-3-Clause",
+      "source_url": "https://github.com/FiloSottile/age",
+      "package": "age",
+      "package_version": "1.2.1-1build1",
+      "purpose": "Conditional: encryption backend for a project adopting SOPS; no identities provisioned.",
+      "command": ["age", "--version"],
+      "pattern": "(^|[^0-9])1\\.2\\.1([^0-9.]|$)"
     }
   ]
 }

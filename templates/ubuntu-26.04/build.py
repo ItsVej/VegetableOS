@@ -7,6 +7,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import tarfile
 from urllib.parse import urlsplit
 
 DEFINITION = pathlib.Path(__file__).resolve().parent
@@ -17,6 +18,48 @@ OUT = ROOT / 'target/template'
 def digest(path):
     with path.open('rb') as stream:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def verify_hello_world(definition, directory):
+    asset = definition['hello_world']
+    path = directory / asset['file']
+    assert digest(path) == asset['sha256'], 'hello-world tar checksum'
+    with tarfile.open(path) as archive:
+        def blob(expected):
+            algorithm, value = expected.split(':')
+            assert algorithm == 'sha256'
+            data = archive.extractfile('blobs/sha256/' + value).read()
+            assert hashlib.sha256(data).hexdigest() == value, 'hello-world blob checksum'
+            return data
+        descriptor, = json.load(archive.extractfile('index.json'))['manifests']
+        assert descriptor['annotations'].get('io.containerd.image.name') == 'docker.io/library/hello-world:template'
+        assert descriptor['annotations'].get('org.opencontainers.image.ref.name') == 'template'
+        index = json.loads(blob(descriptor['digest']))
+        assert any(m['digest'] == asset['manifest_digest'] and
+                   m.get('platform') == {'architecture': 'amd64', 'os': 'linux'}
+                   for m in index['manifests'])
+        manifest = json.loads(blob(asset['manifest_digest']))
+        assert manifest['config']['digest'] == asset['image_id']
+        config = json.loads(blob(asset['image_id']))
+        assert config['architecture'] == 'amd64' and config['os'] == 'linux'
+        for layer in manifest['layers']:
+            blob(layer['digest'])
+        saved, = json.load(archive.extractfile('manifest.json'))
+        assert saved['Config'] == 'blobs/sha256/' + asset['image_id'].split(':')[1]
+        assert saved['RepoTags'] == ['hello-world:template']
+        assert saved['Layers'] == ['blobs/sha256/' + layer['digest'].split(':')[1]
+                                   for layer in manifest['layers']]
+
+
+def verify_hello_world_license(cache, artifact, directory):
+    source = cache / artifact['name']
+    assert digest(source) == artifact['sha256'], 'hello-world source checksum'
+    with tarfile.open(source) as archive:
+        member, = (m for m in archive if m.isfile() and
+                   pathlib.PurePosixPath(m.name).name == 'LICENSE' and
+                   len(pathlib.PurePosixPath(m.name).parts) == 2)
+        assert archive.extractfile(member).read() == (directory / 'assets/hello-world.LICENSE').read_bytes(), 'hello-world licence differs from pinned source archive'
+    print('TEMPLATE-HELLO-WORLD-LICENSE PASS: committed licence matches verified source archive', flush=True)
 
 
 def fetch(cache, artifact):
@@ -101,8 +144,11 @@ def main():
     cache = OUT / 'cache'
     cache.mkdir(exist_ok=True)
     lock = json.loads((DEFINITION / 'downloads.json').read_text())
+    verify_hello_world(json.loads((DEFINITION / 'template.json').read_text()), DEFINITION)
     for artifact in lock['artifacts']:
         fetch(cache, artifact)
+        if artifact.get('notice_for') == 'hello-world':
+            verify_hello_world_license(cache, artifact, DEFINITION)
     subprocess.run(['docker', 'run', '--rm', '--pull=never', '--privileged',
                     '--network', 'none', '--mount', f'type=bind,src={OUT},dst=/work',
                     '--mount', f'type=bind,src={DEFINITION},dst=/definition,readonly',

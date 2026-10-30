@@ -1,0 +1,36 @@
+**CLEAN REVIEW** for #VOBP2T4, round 2 (`ab2d0ca..f8f4741`). All five round-1 Low findings and both nits are fixed. I found nothing new at Critical, High, Medium or Low severity. There are two optional nits at the end.
+
+I couldn't run git or rg here because the permission policy blocked them, so I couldn't print the diff itself. I read the changed files directly instead; the worktree is clean, so they match HEAD. I made no edits and ran no builds or network commands.
+
+## Round-1 findings
+
+| Finding | Status | Where it's fixed |
+| --- | --- | --- |
+| **L1:** no licence text next to `hello-world.tar` | Fixed | `assets/hello-world.LICENSE` is the Docker, Inc. MIT text. `build.py:54-62` compares it byte for byte with the `LICENSE` in the hash-checked source archive. `test_cache.py:35-53` covers a changed licence and a bad source checksum. Evidence r2 line 56 shows the hashes match. |
+| **L2:** bundled licences not collected | Fixed | The notices (`template.rs:109-113`) and the README (`README.md:266-272`) now say the template is built on the owner's machines and never distributed as a built image. They also list the eight binaries whose bundled licence lists must be gathered before any publication. This matches your decision. The evidence's workflow audit says `image.yml` and the Containerfile never build or upload the template. I took that from the evidence; I didn't open the workflow files myself. |
+| **L3:** Terraform licensor never checked | Fixed | `smoke.py:263` now requires the exact `Licensor: International Business Machines Corporation (IBM)` line, and the notice text at `template.rs:143-144` agrees. Evidence r2 line 54 confirms it from the hash-checked 1.15.9 zip. |
+| **L4:** Docker started at boot | Fixed | `infrastructure.py:43-45` disables `docker.service` and `containerd.service` and enables only `docker.socket`. `smoke.py:174-182` checks both daemons are disabled, inactive and have no process at boot. `smoke.py:192-196` checks the first `docker info` starts both. Both integration runs pass. |
+| **L5:** forwarded host socket guard too weak | Fixed | `smoke.py:60-70` reads `/proc/net/unix` for listening sockets at `/run/docker.sock`. It requires exactly one, held by both systemd (PID 1) and dockerd. A second or stale socket at that path fails. The scratch red check (evidence r2 lines 478-484) shows a foreign socket at that path is rejected and the real one passes again afterwards. |
+| **Nit:** `/etc/terraform.tfrc` | Fixed | The file is no longer written, and `smoke.py:264` asserts it's absent. The `CHECKPOINT_DISABLE=1` wrappers remain. |
+| **Nit:** loose version check in URLs | Fixed | `test_cache.py:209-212` matches kubectl's exact `dl.k8s.io` path and checks only the last path segment for everything else. |
+
+The round-1 design note is also handled: `README.md:228` says recipes that need published ports, such as Rakazo's Compose stack, must override `daemon.json` deliberately.
+
+## New issues: none blocking
+
+**Isolation:** the daemon settings are unchanged. The start command is still pinned to the Unix socket only. No credentials, kubeconfig, SOPS/age keys or Docker logins are provisioned. This is consistent with invariants 2 and 4. Socket activation gives no wider exposure than round 1, since it only changes *when* the daemon starts.
+
+**Licences:** this round adds no new dependencies. The only new committed file is the MIT licence text. Terraform stays the binary-only exception under decision 33. Gate evidence: `mise run check` and `mise run deny` passed, offline with cached advisories as disclosed.
+
+**Scope:** every change maps to a round-1 finding. No workflow or publishing path was added.
+
+**Tests:** both template builds produced identical `tools.json`, notices and package lists. The integration suite and the red check pass on the evidence.
+
+## Optional nits
+
+1. **The licence check can be skipped silently** (`build.py:150-151`). It only runs if `downloads.json` still has the `notice_for: hello-world` entry. `test_cache.py:19-33` checks that entry when it's present but doesn't require it. Removing the lock entry would drop the check without any failure. A one-line test asserting the entry exists would close this.
+2. **One link in the notices is broken inside the guest** (`template.rs:140`). The relative link to `assets/hello-world.LICENSE` works in the repository but not in the copy installed at `/usr/share/vegetableos/THIRD_PARTY_NOTICES.md`. The licence text does reach the guest under `/usr/share/doc/vegetableos/hello-world/`, so this is cosmetic.
+
+## Process note
+
+The PR description points to `/tmp/VOBP2T4-suite/VOBP2T4-evidence-r2.txt`, but the copy I was given is in `/tmp/VOBP2T4-review/`. The review record `reviews/p2/VOBP2T4.md` should be updated to record this round-2 result.
