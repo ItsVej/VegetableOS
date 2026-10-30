@@ -21,7 +21,7 @@ try:
             assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
         shutil.copyfile(source, stage / artifact['file'])
     shutil.copyfile(artifacts / 'artifacts.json', stage / 'artifacts.json')
-    for name in ('smoke.py', 'tools.json'):
+    for name in ('smoke.py', 'tools.json', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(root / 'templates/ubuntu-26.04' / name, stage / name)
     assert hashlib.sha256((stage / 'tools.json').read_bytes()).hexdigest() == record['tools_sha256']
     # The runtime image exceeds mke2fs -d's large-file population limit in the

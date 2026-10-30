@@ -68,6 +68,9 @@ done
 [[ $ready == 1 ]]
 incus exec template-smoke -- cat /usr/share/vegetableos/tools.json > /run/guest-tools.json
 cmp tools.json /run/guest-tools.json
+incus exec template-smoke -- cat /usr/share/vegetableos/THIRD_PARTY_NOTICES.md > /run/guest-notices.md
+cmp THIRD_PARTY_NOTICES.md /run/guest-notices.md
+echo 'TEMPLATE-NOTICES PASS: installed notices match generated template definition'
 # A system service explicitly imports the template environment. Incus itself
 # bypasses PAM and does not promise to source /etc/environment.
 incus exec template-smoke -- systemd-run --quiet --wait --pipe --collect --uid=ubuntu \

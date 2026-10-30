@@ -1,7 +1,7 @@
 # Ubuntu 26.04 workspace template
 
-Version **2.1.1**, x86-64, core CLI and language/runtime tiers (T2/T3).
-Harnesses, model clients and the T4/T5 tiers remain separate tasks.
+Version **2.2.0**, x86-64, core CLI, language/runtime and containers/infra/security tiers (T2–T4).
+Harnesses, model clients and the T5 tier remain separate tasks.
 
 ```sh
 cargo xtask template
@@ -51,7 +51,7 @@ the definition. Later tiers extend this definition and the install step;
   upstream release URLs and SHA-256 hashes. These hashes pin the downloaded
   public artifacts; they are not a claim of upstream signature verification.
 
-All 60 inventory entries (42 from T2 and 18 runtime entries) are pinned.
+All 76 inventory entries (42 from T2, 18 runtime entries and 16 T4 entries) are pinned.
 On Ubuntu 26.04 the unprefixed coreutils are uutils (Ubuntu's default, founder decision 2026-10-29), and GNU coreutils is installed as gnu* commands.
 The inventory checks uutils **0.10.0** through unprefixed `ls`, pins
 `coreutils-from-uutils` **0.0.0~ubuntu25**, and verifies `/usr/bin/ls` resolves
@@ -173,11 +173,11 @@ wrapper only after measurements show value for repeated Rust/native builds; no
 `RUSTC_WRAPPER`, remote cache or credential is configured. Its inventory purpose
 preserves this condition for the later workspace AGENTS.md generator (P4T5).
 
-The offline suite checks all 60 version entries as the workspace user, twelve
+The offline suite checks all 76 version entries as the workspace user, twelve
 PATH resolutions across fresh Fish/Bash login shells, exact npm/pnpm version
 stdout with empty stderr in both shells, the no-shell system service environment, Volta's actual image
 selection, pnpm/uv configuration, Python venv creation and a dependency-free
-Rust compile/run. No T4/T5 packages or project-local libraries are added.
+Rust compile/run. No T5 packages or project-local libraries are added.
 
 The release snapshot is **2026-10-29**: uv, Bun and Ruff versions were selected
 from the bench's cached distro release metadata; mise's cached upstream release
@@ -192,14 +192,120 @@ as explained above; the signed distro SDK pins and Node/Rust pins are unchanged.
 **#VOBP2T6:** every workspace profile must allow a root disk of at least **12 GiB**
 to import this template; smaller profile sizes cannot contain its virtual disk.
 
+## Containers, infrastructure and security
+
+The signed Ubuntu **20261029T000000Z** snapshot supplies Docker Engine/client
+**29.1.3-0ubuntu4.1**, Compose **2.40.3+ds1-0ubuntu1**, Buildx
+**0.30.1-0ubuntu1**, containerd **2.2.2-0ubuntu1.2**, runc **1.4.0-0ubuntu1**,
+Ansible's collection bundle **13.1.0+dfsg-1ubuntu1** with core **2.20.1-1**,
+and age **1.2.1-1build1**. This maintained distro stack meets the toolkit's
+Engine, Compose v2 and Buildx needs, shares the existing signed snapshot trust
+chain, and needs no additional apt repository/key. Exact revisions, dependency
+closure and hashes remain locked even though apt sources are removed after assembly.
+
+The remaining tools use official checksum-locked release artifacts: OpenTofu
+**1.13.2**, Terraform **1.15.9**, kubectl **1.37.1**, Helm **4.3.0**,
+kubeconform **0.7.0**, Gitleaks **8.30.1**, Trivy **0.76.1** and SOPS **3.13.3**.
+These versions were selected from the bench's cached distro release metadata;
+no latest-release or authenticated API was queried. Gitleaks uses the upstream
+release because the snapshot's 8.16.0 is considerably older. Upstream hashes pin
+public release bytes; no upstream signature verification is claimed for these
+archives. They are verified again inside the offline assembly container.
+
+Docker runs **only inside the workspace VM**. `/run/docker.sock` is that guest's
+own systemd-activated Unix socket (0660, root:docker); the service consumes only
+that Unix descriptor. There is no TCP daemon endpoint, host socket or host-path
+mount. The `ubuntu` account **is in the docker group**, which is root-equivalent
+inside its own VM. The VM boundary and node containment policy enforce isolation;
+the account and these defaults are not a security boundary. The default bridge,
+IP forwarding, masquerading, userland proxy and Docker firewall manipulation are
+disabled; local smoke containers explicitly use `--network=none`. Projects may
+create guest-local networks when needed, within the workspace's outer network
+policy. Node hosts do not gain Docker. The dev bench's existing Docker is used
+only as the privileged build/QEMU namespace. Only `docker.socket` is enabled at boot;
+`docker.service` and `containerd.service` remain disabled and inactive until the first
+Docker daemon request starts them through socket activation.
+Recipes needing published ports (for example Rakazo's Compose stack) must override `daemon.json` deliberately.
+
+This is Moby Engine plus CLI plugins, with no Docker Desktop, Scout, subscription,
+update service or telemetry agent. Distro updates remain masked and apt has no
+sources; Docker/Compose/Buildx do not self-update. Terraform/OpenTofu wrappers
+set `CHECKPOINT_DISABLE=1`, and SOPS sets `SOPS_DISABLE_VERSION_CHECK=true`,
+including when run without a login shell. SOPS and age are preinstalled
+**conditionally for use** when a project adopts encrypted configuration in Git;
+no recipient, identity or decryption key is provisioned. Ansible's only supplied
+inventory target is localhost. No kubeconfig, cloud credentials, Terraform
+credentials/provider cache, Helm repositories or Docker auth are supplied.
+Kubeconform needs project-selected local schemas for offline validation; Helm
+needs local charts. Neither tool promises uncached remote inputs work offline.
+
+### Trivy database policy
+
+No vulnerability DB, Java DB, VEX repository or downloaded check bundle is shipped.
+The `trivy` wrapper always exports `TRIVY_SKIP_DB_UPDATE=true`,
+`TRIVY_SKIP_JAVA_DB_UPDATE=true`, `TRIVY_OFFLINE_SCAN=true`,
+`TRIVY_SKIP_CHECK_UPDATE=true`, `TRIVY_SKIP_VEX_REPO_UPDATE=true`,
+`TRIVY_SKIP_VERSION_CHECK=true` and `TRIVY_DISABLE_TELEMETRY=true` before executing
+the pinned binary. These defaults cover direct non-shell invocations too.
+A vulnerability scan with an empty cache **fails closed** rather than downloading
+on first use. Version and secret scans work without a vulnerability DB. The
+integration test verifies the missing-DB failure; it does not claim a successful
+vulnerability scan or a current vulnerability dataset.
+
+For a project needing vulnerability scans, the owner must supply a public DB
+archive as an admitted, versioned input, with its URL and SHA-256 in the project's
+reviewed lock. Verify that hash **before** extracting `trivy.db` and `metadata.json`
+to the chosen Trivy cache's `db/` directory (and the analogous `java-db/` files
+when Java scanning requires them). Record the DB build timestamp and assess
+staleness; updating is another deliberate verified input, never an automatic
+fetch. No registry credential or unpinned OCI tag is part of this template.
+The binary under `/usr/local/libexec/` and explicit CLI flags can override wrapper
+defaults; these defaults are not a network security boundary. Production egress
+remains the node/proxy's responsibility in T6/T9/P3.
+
+### Local builds and hello-world fixture
+
+The template is built on the owner's own machines from upstream downloads and is
+**not distributed as a built image**. Publishing a built template image would first
+require collecting each static binary's bundled third-party licence lists, including
+kubectl, Helm, OpenTofu, Terraform, Trivy, Gitleaks, SOPS and kubeconform, and reviewing
+the other bundled executables' notices. No template-image publishing path is provided.
+
+`cargo xtask template` (including `--manifest-only`) generates
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) from the same typed definition
+as `tools.json`, with licence identifiers and source URLs for all T2–T4 tools,
+the auxiliary container runtimes and the hello-world fixture. Upstream archive
+licence/NOTICE files are retained under `/usr/share/doc/vegetableos/`; distro
+packages retain `/usr/share/doc/*/copyright`. Terraform's full, unmodified
+vendor `LICENSE.txt` is retained in its own directory. For executable-only archives,
+additional checksum-locked upstream source archives supply only their top-level licence
+and attribution files; source code is not installed in the guest. Its **BUSL-1.1** binary-only
+redistribution is the founder exception in decision 33: no Terraform code is
+vendored or linked into VegetableOS; OpenTofu remains preferred for new work.
+
+[`assets/hello-world.LICENSE`](assets/hello-world.LICENSE) contains the byte-for-byte
+upstream MIT licence from the pinned, SHA-256-verified source archive; every build
+checks that it matches. `assets/hello-world.tar` is a small, vendored Docker transport saved from the
+bench's already cached public docker-library image, with canonical tar headers
+and a fixed `hello-world:template` tag. `template.json` pins the tar SHA-256,
+upstream amd64 OCI manifest digest and config/image ID. The build validates the
+complete manifest/config/layer digest chain before copying it to
+`/usr/share/vegetableos/`; no registry lookup or Docker daemon runs at build time.
+The offline test loads it into the **guest** daemon, checks the resulting image
+ID, and runs `docker run --pull=never --network=none ... hello-world:template` as
+`ubuntu` with all capabilities dropped and a read-only root. The guest has no
+NIC. Socket activation, mode, group, exact daemon argv and the kernel's TCP
+listener tables are also asserted; the test rejects any dockerd TCP listener,
+on any port, and any listener on 2375/2376. No host Docker socket is forwarded.
+
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-2.1.1.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-2.2.0.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-2.1.1.metadata.tar.xz \
-  target/template/ubuntu-26.04-2.1.1.qcow2 --alias ubuntu-26.04-2.1.1
+incus image import target/template/ubuntu-26.04-2.2.0.metadata.tar.xz \
+  target/template/ubuntu-26.04-2.2.0.qcow2 --alias ubuntu-26.04-2.2.0
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -233,6 +339,22 @@ The virtual disk increases from 6 to 12 GiB to leave installation headroom;
 thin workspace clones do not allocate that entire logical size. Metadata grows
 from 320 to 328 bytes. Both previous T3 builds have byte-identical `tools.json`, package
 inventories and metadata; compressed disk bytes/sizes vary as described above.
+
+### T4 size measurements (2.2.0)
+
+Measured on `db-probook-01` with the same pinned cloud base and Docker tools.
+These are compressed artifact sizes; the virtual disk remains **12 GiB**.
+Both final builds have identical `tools.json`, generated third-party notices,
+package inventories and metadata. Disk bytes and compressed sizes vary between
+fresh assemblies; each build's `artifacts.json` is authoritative.
+
+| Template build | Compressed qcow2 bytes | GiB | Delta from T3 |
+| --- | ---: | ---: | ---: |
+| 2.1.1 (T3 baseline) | 2,429,180,928 | 2.262 | — |
+| 2.2.0 (T4 build 1) | 2,970,119,168 | 2.766 | +540,938,240 bytes (+0.504 GiB) |
+| 2.2.0 (T4 build 2) | 2,882,685,440 | 2.685 | +453,504,512 bytes (+0.422 GiB) |
+
+Metadata grows from 328 to 340 bytes. The final integration suite uses build 2.
 
 ## Isolation and credentials
 

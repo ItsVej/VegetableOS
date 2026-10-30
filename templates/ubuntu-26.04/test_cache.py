@@ -12,10 +12,79 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from build import DEFINITION, fetch, install_debs, verify_cloud_signature, verify_root_growth
+from build import DEFINITION, fetch, install_debs, verify_cloud_signature, verify_root_growth, verify_hello_world, verify_hello_world_license
 
 
 class CacheTest(unittest.TestCase):
+    def test_notice_source_archives_match_installed_releases(self):
+        definition = json.loads((DEFINITION / 'template.json').read_text())
+        tools = {t['name']: t for t in definition['tools']}
+        for artifact in json.loads((DEFINITION / 'downloads.json').read_text())['artifacts']:
+            if 'notice_for' not in artifact:
+                continue
+            name = artifact['notice_for']
+            if name == 'hello-world':
+                revision = definition['hello_world']['source_url'].rsplit('/', 1)[1]
+                self.assertTrue(artifact['url'].endswith('/' + revision + '.tar.gz'))
+            else:
+                version = tools[name]['version']
+                tag = urlsplit(artifact['url']).path.rsplit('/', 1)[1].removesuffix('.tar.gz')
+                self.assertIn(tag, (version, 'v' + version, 'bun-v' + version))
+            self.assertRegex(artifact['sha256'], '^[0-9a-f]{64}$')
+
+    def test_hello_world_license_matches_verified_source(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'assets').mkdir()
+            license_path = root / 'assets/hello-world.LICENSE'
+            license_path.write_bytes((DEFINITION / 'assets/hello-world.LICENSE').read_bytes())
+            source = root / 'source.tar.gz'
+            with tarfile.open(source, 'w:gz') as archive:
+                member = tarfile.TarInfo('hello-world-revision/LICENSE')
+                member.size = license_path.stat().st_size
+                archive.addfile(member, io.BytesIO(license_path.read_bytes()))
+            artifact = dict(name=source.name, sha256=hashlib.sha256(source.read_bytes()).hexdigest())
+            verify_hello_world_license(root, artifact, root)
+            license_path.write_bytes(b'wrong licence')
+            with self.assertRaisesRegex(AssertionError, 'hello-world licence differs'):
+                verify_hello_world_license(root, artifact, root)
+            artifact['sha256'] = '0' * 64
+            with self.assertRaisesRegex(AssertionError, 'source checksum'):
+                verify_hello_world_license(root, artifact, root)
+
+    def test_oci_import_requires_the_local_image_tag(self):
+        definition = json.loads((DEFINITION / 'template.json').read_text())
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            (root / 'assets').mkdir()
+            target = root / definition['hello_world']['file']
+            with tarfile.open(DEFINITION / definition['hello_world']['file']) as source, tarfile.open(target, 'w') as output:
+                for member in source:
+                    if not member.isfile():
+                        continue
+                    data = source.extractfile(member).read()
+                    if member.name == 'index.json':
+                        index = json.loads(data)
+                        del index['manifests'][0]['annotations']['io.containerd.image.name']
+                        data = json.dumps(index).encode()
+                    member.size = len(data)
+                    output.addfile(member, io.BytesIO(data))
+            # Isolate the semantic check: a hash-valid tar still needs the OCI tag.
+            definition['hello_world']['sha256'] = hashlib.sha256(target.read_bytes()).hexdigest()
+            with self.assertRaises(AssertionError):
+                verify_hello_world(definition, root)
+
+    def test_hello_world_checksum_and_digest_chain(self):
+        definition = json.loads((DEFINITION / 'template.json').read_text())
+        verify_hello_world(definition, DEFINITION)
+        definition['hello_world']['sha256'] = '0' * 64
+        with self.assertRaisesRegex(AssertionError, 'tar checksum'):
+            verify_hello_world(definition, DEFINITION)
+        definition = json.loads((DEFINITION / 'template.json').read_text())
+        definition['hello_world']['image_id'] = 'sha256:' + '0' * 64
+        with self.assertRaises(AssertionError):
+            verify_hello_world(definition, DEFINITION)
+
     def test_runtime_fake_archive_and_environment(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory) / 'root'
@@ -129,13 +198,16 @@ class CacheTest(unittest.TestCase):
             for name, version in provided.items():
                 self.assertNotIn(name, upstreams)
                 self.assertEqual(tools[name], version)
-                parts = urlsplit(artifact['url']).path.split('/')
+                url = urlsplit(artifact['url'])
+                parts = url.path.split('/')
                 if 'download' in parts:
                     tag = parts[parts.index('download') + 1]
                     self.assertIn(tag, (artifact['version'], 'v' + artifact['version'],
                                         'bun-v' + artifact['version']))
-                elif 'nodejs.org' in artifact['url']:
+                elif url.hostname == 'nodejs.org':
                     self.assertEqual(parts[2], 'v' + artifact['version'])
+                elif url.hostname == 'dl.k8s.io':
+                    self.assertEqual(url.path, f"/release/v{artifact['version']}/bin/linux/amd64/kubectl")
                 else:
                     self.assertIn(artifact['version'], parts[-1])
                 self.assertRegex(artifact['sha256'], '^[0-9a-f]{64}$')

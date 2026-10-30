@@ -15,6 +15,10 @@ trap cleanup EXIT
 # Recheck all inputs inside the offline container before interpreting them.
 python3 - <<'PY'
 import hashlib,json,pathlib
+import sys
+sys.path.insert(0, '/definition')
+from build import verify_hello_world
+verify_hello_world(json.load(open('/definition/template.json')), pathlib.Path('/definition'))
 for a in json.load(open('/definition/downloads.json'))['artifacts']:
  with open('/work/cache/'+a['name'],'rb') as f:
   assert hashlib.file_digest(f,'sha256').hexdigest()==a['sha256'], a['name']
@@ -131,8 +135,9 @@ cp root/etc/atuin/config.toml root/root/.config/atuin/config.toml
 cp root/etc/atuin/config.toml root/etc/skel/.config/atuin/config.toml
 chroot root chown -R ubuntu:ubuntu /home/ubuntu/.config
 python3 /definition/runtimes.py /work/root
+python3 /definition/infrastructure.py /work/root
 mkdir -p root/usr/share/vegetableos
-cp /definition/tools.json /definition/updater-pattern.txt root/usr/share/vegetableos/
+cp /definition/tools.json /definition/updater-pattern.txt /definition/THIRD_PARTY_NOTICES.md root/usr/share/vegetableos/
 umount root/dev root/proc root/sys
 umount root
 losetup -d "$loop"; loop=''
@@ -147,8 +152,8 @@ creation_date: $epoch
 properties:
   os: Ubuntu
   release: resolute
-  variant: vegetableos-runtimes
+  variant: vegetableos-toolkit
   version: "$version"
-  description: "VegetableOS Ubuntu 26.04 CLI and runtimes $version"
+  description: "VegetableOS Ubuntu 26.04 CLI, runtimes and infrastructure $version"
 META
 tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C metadata -cJf "ubuntu-26.04-$version.metadata.tar.xz" metadata.yaml

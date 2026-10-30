@@ -8,6 +8,8 @@ import pathlib
 import re
 import shlex
 import socket
+import stat
+import tarfile
 import subprocess
 import sys
 import tempfile
@@ -41,6 +43,31 @@ def login(command, shell='fish', cwd='/home/ubuntu'):
                            'PATH=/usr/bin:/bin', '/usr/bin/' + shell, '--login',
                            '-c', shlex.join(command)], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, text=True, cwd=cwd, timeout=60, check=False)
+
+
+def socket_fds(pid):
+    sockets = set()
+    for fd in pathlib.Path(f'/proc/{pid}/fd').iterdir():
+        try:
+            target = str(fd.readlink())
+        except FileNotFoundError:
+            continue  # A transient connection can close during enumeration.
+        if target.startswith('socket:['):
+            sockets.add(target)
+    return sockets
+
+
+def assert_local_docker_socket(pid):
+    # Resolve listening kernel sockets by path, not the filesystem inode (which
+    # is a different namespace). Duplicate/stale paths must fail closed too.
+    inodes = set()
+    for line in pathlib.Path('/proc/net/unix').read_text().splitlines()[1:]:
+        fields = line.split()
+        if len(fields) == 8 and fields[7] == '/run/docker.sock' and fields[3:6] == ['00010000', '0001', '01']:
+            inodes.add(f'socket:[{fields[6]}]')
+    owned = socket_fds(1) & socket_fds(pid)
+    assert len(inodes) == 1 and inodes <= owned, f'Docker socket inode ownership mismatch: path={sorted(inodes)} systemd/dockerd={sorted(owned)}'
+    print(f'TEMPLATE-DOCKER-SOCKET-INODE PASS: /run/docker.sock {sorted(inodes)} held by systemd and dockerd', flush=True)
 
 
 manifest = json.load(open('/usr/share/vegetableos/tools.json'))
@@ -143,7 +170,102 @@ with socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM) as connection:
     assert result in (errno.ECONNREFUSED, errno.ECONNRESET), result
 print('TEMPLATE-VSOCK PASS: host CID 2 port 22 refused/reset', flush=True)
 assert not pathlib.Path('/run/incus/unix.socket').exists()
-assert not pathlib.Path('/var/run/docker.sock').exists()
+# At boot only docker.socket listens; neither daemon has started.
+for unit in ('docker.service', 'containerd.service'):
+    enabled = subprocess.run(['systemctl', 'is-enabled', unit], capture_output=True, text=True)
+    assert enabled.returncode == 1 and enabled.stdout.strip() == 'disabled', (unit, enabled)
+    state = subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True)
+    assert state.returncode == 3 and state.stdout.strip() == 'inactive', (unit, state)
+    assert subprocess.check_output(['systemctl', 'show', unit, '--property=MainPID', '--value'], text=True).strip() == '0', unit
+assert subprocess.check_output(['systemctl', 'is-enabled', 'docker.socket'], text=True).strip() == 'enabled'
+assert subprocess.check_output(['systemctl', 'is-active', 'docker.socket'], text=True).strip() == 'active'
+print('TEMPLATE-DOCKER-BOOT PASS: docker.socket active; docker.service and containerd.service disabled and inactive', flush=True)
+endpoint = pathlib.Path('/run/docker.sock')
+assert stat.S_ISSOCK(endpoint.stat().st_mode)
+assert stat.S_IMODE(endpoint.stat().st_mode) == 0o660
+assert 'docker' in subprocess.check_output(['id', '-nG', 'ubuntu'], text=True).split()
+assert subprocess.check_output(['systemctl', 'show', 'docker.socket', '--property=Listen', '--value'], text=True).strip() == '/run/docker.sock (Stream)'
+daemon = json.load(open('/etc/docker/daemon.json'))
+assert daemon == {'bridge': 'none', 'iptables': False, 'ip6tables': False,
+                  'ip-forward': False, 'ip-masq': False, 'userland-proxy': False}
+# This first daemon request must socket-activate both services without an explicit start.
+result = login(['docker', 'info', '--format', '{{.ServerVersion}}'])
+assert result.returncode == 0 and result.stdout.strip() == '29.1.3', result
+for unit in ('docker.service', 'containerd.service'):
+    assert subprocess.check_output(['systemctl', 'is-active', unit], text=True).strip() == 'active', unit
+print('TEMPLATE-DOCKER-ACTIVATION PASS: first docker info starts dockerd and containerd through docker.socket', flush=True)
+pid = int(subprocess.check_output(['systemctl', 'show', 'docker.service', '--property=MainPID', '--value'], text=True))
+argv = pathlib.Path(f'/proc/{pid}/cmdline').read_bytes().split(b'\0')
+assert argv[:-1] == [b'/usr/bin/dockerd', b'-H', b'fd://', b'--containerd=/run/containerd/containerd.sock'], argv
+# Match kernel listener inodes against every socket fd actually held by dockerd.
+# This catches a listener on any address/port, including an inherited one.
+assert_local_docker_socket(pid)
+daemon_sockets = socket_fds(pid)
+for table in ('tcp', 'tcp6'):
+    for line in pathlib.Path('/proc/net/' + table).read_text().splitlines()[1:]:
+        fields = line.split()
+        if fields[3] == '0A':
+            assert f'socket:[{fields[9]}]' not in daemon_sockets, line
+            assert int(fields[1].split(':')[1], 16) not in (2375, 2376), line
+listeners = subprocess.check_output(['ss', '-H', '-lntp'], text=True)
+assert not re.search(r'dockerd|docker-proxy', listeners), listeners
+print('TEMPLATE-DOCKER-SOCKET PASS: guest-local Unix socket mode 0660; ubuntu docker group; no Docker TCP listener on any port', flush=True)
+asset = json.load(open('/usr/share/vegetableos/hello-world.json'))
+with open('/usr/share/vegetableos/hello-world.tar', 'rb') as stream:
+    assert hashlib.file_digest(stream, 'sha256').hexdigest() == asset['sha256']
+result = login(['docker', 'load', '--input', '/usr/share/vegetableos/hello-world.tar'])
+assert result.returncode == 0, (result.stdout, result.stderr)
+result = login(['docker', 'image', 'inspect', 'hello-world:template'])
+assert result.returncode == 0, (result.stdout, result.stderr)
+image, = json.loads(result.stdout)
+with tarfile.open('/usr/share/vegetableos/hello-world.tar') as archive:
+    config = json.load(archive.extractfile('blobs/sha256/' + asset['image_id'].split(':')[1]))
+    index = json.load(archive.extractfile('index.json'))
+    index_digest = index['manifests'][0]['digest']
+# Docker's classic store reports the config ID; containerd stores can report
+# the manifest/index ID. Each permitted ID is pinned by this verified tar.
+assert image['Id'] in (asset['image_id'], asset['manifest_digest'], index_digest), image['Id']
+assert image['RootFS']['Layers'] == config['rootfs']['diff_ids'], image['RootFS']
+assert image['Architecture'] == 'amd64' and image['Os'] == 'linux'
+print(f"TEMPLATE-DOCKER-IMAGE PASS: loaded {image['Id']} with pinned rootfs layers", flush=True)
+result = login(['docker', 'run', '--rm', '--pull=never', '--network=none',
+                '--read-only', '--cap-drop=ALL', '--security-opt=no-new-privileges', 'hello-world:template'])
+assert result.returncode == 0 and 'Hello from Docker!' in result.stdout, (result.stdout, result.stderr)
+print(result.stdout, flush=True)
+assert os.listdir('/sys/class/net') == ['lo'], os.listdir('/sys/class/net')
+print('TEMPLATE-DOCKER-OFFLINE PASS: SHA-256 tar and image ID verified; hello-world with pull=never, network=none, guest has no NIC', flush=True)
+# Empty DB must fail closed without an automatic DB, Java DB, checks or VEX fetch.
+assert not pathlib.Path('/home/ubuntu/.cache/trivy/db').exists()
+with tempfile.TemporaryDirectory(prefix='trivy-smoke-', dir='/home/ubuntu') as directory:
+    subprocess.run(['chown', 'ubuntu:ubuntu', directory], check=True)
+    result = login(['trivy', 'filesystem', '--scanners=vuln', directory])
+    assert result.returncode != 0 and 'skip' in result.stderr.lower(), (result.stdout, result.stderr)
+    assert '--skip-db-update cannot be specified on the first run' in result.stderr, result.stderr
+assert not pathlib.Path('/home/ubuntu/.cache/trivy/db/trivy.db').exists()
+print('TEMPLATE-TRIVY-OFFLINE PASS: missing DB fails closed; no database provisioned or fetched', flush=True)
+for home in ('/home/ubuntu', '/root'):
+    for name in ('.kube/config', '.aws/credentials', '.terraform.d/credentials.tfrc.json',
+                 '.config/sops/age/keys.txt', '.config/age/keys.txt', '.terraform.d/plugin-cache'):
+        assert not (pathlib.Path(home) / name).exists(), (home, name)
+    assert not json.load(open(pathlib.Path(home) / '.docker/config.json')).get('auths')
+for tool in manifest['tools']:
+    if 'package' in tool:
+        assert (pathlib.Path('/usr/share/doc') / tool['package'] / 'copyright').is_file(), tool['name']
+for project in ('ast-grep', 'yq', 'duckdb', 'watchexec', 'uv', 'mise', 'volta',
+                'node', 'pnpm', 'bun', 'ruff', 'rust', 'tofu', 'terraform',
+                'kubectl', 'helm', 'kubeconform', 'gitleaks', 'trivy', 'sops', 'hello-world'):
+    directory = pathlib.Path('/usr/share/doc/vegetableos') / project
+    assert directory.is_dir() and any(directory.iterdir()), project
+terraform_licenses = list(pathlib.Path('/usr/share/doc/vegetableos/terraform').glob('*LICENSE.txt'))
+assert len(terraform_licenses) == 1
+license_text = terraform_licenses[0].read_text()
+assert 'Additional Use Grant:' in license_text and 'Change Date:' in license_text
+assert 'Licensor:             International Business Machines Corporation (IBM)' in license_text.splitlines()
+assert not pathlib.Path('/etc/terraform.tfrc').exists()
+notices = pathlib.Path('/usr/share/vegetableos/THIRD_PARTY_NOTICES.md').read_text()
+assert '| terraform | 1.15.9 | BUSL-1.1 |' in notices
+print('TEMPLATE-LICENSES PASS: generated T2-T4 inventory and unmodified Terraform vendor licence installed', flush=True)
+print('TEMPLATE-INFRA-CONFIG PASS: no kubeconfig, provider credential/cache, SOPS/age key or Docker auth', flush=True)
 print('TEMPLATE-NETWORK PASS: loopback only; SSH probes refused/unroutable', flush=True)
 # Check every installed updater unit, including services reachable by sockets/D-Bus.
 units = subprocess.check_output(['systemctl', 'list-unit-files', '--no-legend', '--no-pager'], text=True)
@@ -171,6 +293,7 @@ print(f'TEMPLATE-UPDATERS PASS: {len(updaters)} masked and inactive units; no ap
 # files in /usr/local and /opt, rather than treating parser constants as keys.
 release_bins = {(pathlib.Path('/usr/local/bin') / t['name']).resolve()
                 for t in manifest['tools'] if 'package' not in t}
+release_bins.update(pathlib.Path('/usr/local/libexec') / name for name in ('terraform', 'tofu', 'sops', 'trivy'))
 # These four public npm reference files contain the same XXXX key placeholder.
 # Exempt only the exact bytes extracted from the checksum-locked Node archive;
 # a modified file must still pass the normal scan. No directory is exempted.
