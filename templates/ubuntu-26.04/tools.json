@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "template_version": "2.4.0",
+  "template_version": "2.5.0",
   "tools": [
     {
       "name": "uutils",
@@ -967,6 +967,26 @@
       "purpose": "Local CPU inference when a project supplies a model; no models or GPU backends shipped.",
       "command": ["llama-cli", "--version"],
       "pattern": "\\b8681\\b"
+    },
+    {
+      "name": "veg-guest",
+      "version": "0.1.0",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/ItsVej/VegetableOS",
+      "purpose": "Guest-local warm btrfs worktrees; no listener or host execution channel.",
+      "command": ["veg-guest", "--version"],
+      "pattern": "^veg-guest 0\\.1\\.0$"
+    },
+    {
+      "name": "btrfs-progs",
+      "version": "6.17.1",
+      "license": "GPL-2.0-only",
+      "source_url": "https://github.com/kdave/btrfs-progs",
+      "package": "btrfs-progs",
+      "package_version": "6.17.1-1build1",
+      "purpose": "Create, snapshot and remove agent-owned subvolumes on the workspace volume.",
+      "command": ["btrfs", "--version"],
+      "pattern": "^btrfs-progs v6\\.17\\.1$"
     }
   ]
 }

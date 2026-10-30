@@ -35,6 +35,7 @@ try:
                 assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
             shutil.copyfile(source, stage / artifact['name'])
     if sys.argv[2:] == ['--workspace']:
+        shutil.copyfile(root / 'xtask/itest/worktree-guest.sh', stage / 'worktree-guest.sh')
         binaries = {}
         for name in ('veg-node',):
             source = root / 'target/debug' / name

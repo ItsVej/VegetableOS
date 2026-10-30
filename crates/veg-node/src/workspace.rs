@@ -58,7 +58,7 @@ pub fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<Stri
 }
 
 use serde_json::{Value, json};
-const TEMPLATE: &str = "ubuntu-26.04-2.4.0";
+const TEMPLATE: &str = "ubuntu-26.04-2.5.0";
 fn devices(project: &str) -> Value {
     json!({
         "root": {"type":"disk", "path":"/", "pool":"workspaces", "size":"12GiB"},
@@ -184,7 +184,7 @@ fn create(project: &str) -> Result<(), String> {
     let image = crate::incus::api("GET", &format!("/images/{fingerprint}"), None, false)?
         .ok_or("template image missing")?;
     if image["type"] != "virtual-machine"
-        || image["properties"]["version"] != "2.4.0"
+        || image["properties"]["version"] != "2.5.0"
         || image["properties"]["os"] != "Ubuntu"
     {
         return Err("versioned template identity mismatch".into());

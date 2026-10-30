@@ -11,13 +11,13 @@ shell, or guest execution channel. Projects use 1–40 lowercase ASCII letters,
 digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
-`ubuntu-26.04-2.4.0` image alias, resolving it to a fingerprint before creation.
+`ubuntu-26.04-2.5.0` image alias, resolving it to a fingerprint before creation.
 Each VM has a 12 GiB root and its own 4 GiB custom **block** volume, also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never
-mounts its filesystem. Template 2.4.0's guest-side service formats only the
+mounts its filesystem. Template 2.5.0's guest-side service formats only the
 blank disk with the exact Incus serial `incus_workspace`, refuses other
-filesystems, and mounts it at **`/workspace`** with `compress=zstd:1,noatime`.
+filesystems, and mounts it at **`/workspace`** with `compress=zstd:1,noatime,user_subvol_rm_allowed`.
 The `ubuntu` account owns the mounted filesystem. The underlying empty
 mountpoint is root-owned mode `0555`, so an absent or unmounted disk cannot
 silently redirect agent writes onto the root disk. The service binds to and
@@ -82,3 +82,182 @@ Phase 3's broker/proxy exceptions belong in `veg-node/src/net.rs`, together
 with explicit guest addressing; this task opens no egress path. #VOBP2T9 supplies
 the full containment drill. T3 Code's hub-jump access is #VOBP4T9; this lifecycle
 adds no SSH access or provisioned credentials to guests.
+
+## Warm worktrees inside a workspace
+
+Template **2.5.0** installs `veg-guest 0.1.0`, a guest-only executable with no
+credentials, listener, host counterpart or remote execution path. Run it as
+`ubuntu` inside the workspace VM. The host CLI, node and broker do not call it.
+The future #VOBP4T5 stdio tenant MCP can call the same local commands.
+
+Create an empty managed repository, then populate and warm its main worktree:
+
+```sh
+veg-guest worktree init project
+cd /workspace/project/main
+# Import from a local repository, or populate files and make the first commit.
+git fetch /path/to/local/repository main
+git reset --hard FETCH_HEAD
+# Keep clone/reflink stores on the same filesystem as their destination:
+pnpm install --offline --store-dir /workspace/.pnpm-store
+UV_CACHE_DIR=/workspace/.uv-cache uv sync --offline
+cargo build --offline
+veg-guest worktree new task-one --json
+veg-guest worktree new task-two --from task-one --json
+veg-guest worktree list --json
+veg-guest worktree rm task-two
+veg-guest worktree rm task-one --force
+```
+
+`init` never overwrites an existing directory. It creates this layout on the
+4 GiB guest volume; import is an ordinary Git operation, not a transport in the
+helper. A normal committed HEAD is required before `new`:
+
+```text
+/workspace/project/
+  .git/                  bare shared objects, refs and worktrees/<name> metadata
+  .lock                  advisory lock for helper operations in this repository
+  .veg-worktrees         layout version (1)
+  .register/             transient Git registration directory; normally empty
+  main/                  btrfs subvolume; .git points at ../.git/worktrees/main
+  task-one/              writable snapshot; .git points at ../.git/worktrees/task-one
+```
+
+Names are 1–64 lowercase ASCII letters, digits, `-`, `_` or `.`, starting with
+a letter; `main`, `..`, and suffixes `.`/`.lock` are reserved. The main
+worktree cannot be removed by the helper. Without `--from`, the source is `main`. A new worktree always gets a **new
+branch named exactly as the worktree**, starting at the source HEAD; existing
+branches are refused even if not checked out. Git itself registers that branch,
+HEAD, commondir and gitdir; the helper copies the source index and fixes the
+back-reference to the snapshot. `git status`, `git worktree list` and prune
+then operate normally. `rm` deletes the subvolume and only its matching Git
+administration directory; the branch is retained for recovery or later merging.
+An interrupted operation can leave a branch or registration for inspection;
+use `git worktree list` and prune only confirmed stale entries.
+Locked worktrees are refused. Dirty removal requires `--force`; ignored build
+products do not count as dirty and are removed with the snapshot.
+
+**Dirty-source rule:** snapshots include staged changes, unstaged changes,
+untracked files and ignored dependencies. The copied index preserves the
+staged/unstaged distinction against the same HEAD, including same-second edits
+that Git detects using the index timestamp. Index and shared-index timestamps
+are preserved before Git refreshes the copied index. The source index and branch
+are unchanged. Quiesce source Git operations, installers, compilers and other
+writers first: the btrfs snapshot is atomic for that subvolume, but copying an
+index from the shared Git directory is not a cross-directory transaction. The
+helper lock serialises helper operations only. This is not a task-boundary
+clean snapshot or restore; those remain #VOBP2T8. External effects are untouched.
+
+For pnpm's `clone` import method, the store must be on the same filesystem as
+the workspace: use `/workspace/.pnpm-store`, not a store in the ext4 home.
+The guest test found that pnpm 12 refuses the cross-device import. uv's cache
+can likewise live at `/workspace/.uv-cache`. These stores are outside the
+worktree subvolumes; installed dependencies themselves stay inside each tree.
+On ext4, explicitly select copy import (the benchmark does this) because ext4
+cannot reflink. The helper never changes a project's package-manager config.
+
+The helper relocates absolute symlinks beneath `.venv` and `node_modules` when
+their targets are inside the source worktree. Relative pnpm links remain valid;
+external runtime/store links stay external. It rewrites UTF-8 `.venv/bin`
+scripts (including shebangs and Bash/Fish activation), `pyvenv.cfg`, Python
+`.pth`/`.egg-link` files, setuptools `__editable__*finder.py` import-hook
+mappings (discarding their cached bytecode), editable `direct_url.json` file
+URLs, and pnpm `.modules.yaml`, `.bin` shims, lockfile and workspace-state metadata.
+Nested package environments (including `packages/*/node_modules`) are relocated
+too; replacement respects path components, leaving sibling prefixes alone. Keep these generated
+environments ignored by Git; if tracked, path rewrites appear as changes.
+Arbitrary application configuration and binary embedded paths are not rewritten;
+recreate those environments if they cannot relocate. Traversing dependency
+entries costs time proportional to the number of entries even though file data
+is shared. Very large dependency trees need their own timing check. Submodules
+and nested subvolumes are refused rather than silently omitting their contents.
+Cargo target directories anywhere inside the tree are detected by their
+`CACHEDIR.TAG` plus `.rustc_info.json` markers or Cargo's profile/fingerprint
+layout, including nested workspaces and custom names selected by repo config
+or `CARGO_TARGET_DIR`. The helper reads in-tree `Cargo.toml` package names
+(including nested independent workspaces), excluding `.git`, `node_modules`,
+`.venv` and detected target directories. **Every unit of every such package is
+invalidated in every detected target**, including libraries, binaries, tests
+and build-script compile/run units. This intentionally over-invalidates even
+packages without path-sensitive code: it covers `env!("CARGO_MANIFEST_DIR")`,
+`option_env!("CARGO_MANIFEST_DIR")` and arbitrary build-script outputs without
+trying to parse Rust macros or predict build-script behavior. Cargo rebuilds
+these packages and propagates their dirtiness to dependents on the next build;
+`new` itself does not build. Registry dependencies stay warm unless their package
+name collides with an in-tree package or their fingerprint metadata references
+the old tree. Crates vendored into the repository (`cargo vendor`) count as
+in-tree packages and are rebuilt. A `Cargo.toml` that does not parse (for
+example a cargo-generate template or an edit in progress) does not fail `new`:
+the helper warns and takes the package name from its `[package]` section on a
+best-effort basis, so units built while it was valid are still invalidated. The guest benchmark fixture has no registry crates, so it does
+not measure reuse of compiled Rust dependencies. Fingerprint dep-info and JSON metadata are also checked for
+absolute source-worktree paths, preventing false Fresh results for
+outside-package inputs such as `include_str!("../../README.md")`. Object files
+and incremental caches are retained; Cargo decides what it can safely reuse.
+The guest integration proves unprotected stale outside-package includes and
+old test binaries reading main's fixture, then corrected test/dependent/build-script
+behavior in the new tree with main unchanged. It also covers nested workspaces
+and configured/env-selected targets. Absolute in-tree paths in repo `.cargo/config.toml` (or
+legacy `.cargo/config`) are relocated too. **Cargo target directories outside
+the source tree are unsupported:** they are not part of the snapshot and cannot
+be invalidated or isolated by this helper. Use a target directory inside the
+worktree before warming it. When setting `CARGO_TARGET_DIR`, prefer a relative
+path evaluated inside each worktree; an inherited absolute environment variable
+must be updated to the new tree before building. The helper cannot change its
+parent shell's environment or inspect all Cargo configuration outside the repo;
+external-target use is not automatically diagnosed in JSON.
+Reused registry artifacts can retain original debug paths. The helper does not
+rewrite object files or inject project build flags; stable debug-path remapping
+can be configured before warming. Manifest-directory and build-script behavior
+of in-tree packages is rebuilt automatically, not an accepted stale-build
+exception. External path dependencies, source inputs and package manifests
+(including those reached through symlinks) outside the tree are not snapshotted
+or isolated; keep project packages and their inputs
+inside the tree for independent worktrees.
+
+Subvolume validation uses the btrfs root inode (256) and `findmnt` filesystem
+identity; it avoids `btrfs subvolume show`, which requires a privileged B-tree
+search on this guest kernel.
+
+The mount adds **`user_subvol_rm_allowed`** to `compress=zstd:1,noatime,user_subvol_rm_allowed`.
+Linux otherwise reserves subvolume deletion for root, including agent-owned
+snapshots. This guest-local option lets `ubuntu` remove its own worktrees without
+sudo. It grants no host access and changes no host mount. Snapshots share data
+extents, but subsequent writes consume the same bounded 4 GiB volume; removal
+reclaims space asynchronously. Do not treat a cheap snapshot as extra capacity.
+
+`new` refuses in-progress merges, rebases, cherry-picks, reverts, bisections,
+sparse checkout and unmerged index entries. HEAD and the full index (including
+split-index files) are captured immediately before the snapshot; registration
+uses only that captured state. Git and btrfs still cannot form one transaction:
+quiesce source writers during capture/snapshot. `list` reports incomplete
+`.register/*` staging entries on stderr while returning the managed worktrees.
+Registration failure removes its admin directory and branch even after the
+gitdir pointer has moved to the snapshot.
+
+`new --json` and `list --json` emit one JSON object on stdout with
+`schema_version: 1`, `worktrees` (each with `name`, absolute `path`, full `head`
+and `branch` (an unborn main has Git's all-zero HEAD)) and `elapsed_seconds` (number for `new`, null for `list`). Other
+command output is captured; diagnostics go to stderr with a nonzero exit status.
+This is the stable local seam for #VOBP4T5; no MCP server is added here.
+
+`cargo xtask itest worktree` creates a workspace through `veg-node workspace
+create`, runs the helper as `ubuntu`, then removes that VM and its disks. The
+NIC-less disposable dev VM and transport disk follow the existing workspace
+suite. The small fixture has Git history, a six-crate Rust workspace (including
+an outside-package input, manifest-directory fixture tests, a dependent and a
+build-script fixture), plus two nested independent crates, a vendored local pnpm tarball with a bin command and
+nested workspace package, and a uv-created Python 3.14.4 venv with a local wheel.
+It checks snapshot creation, Git registration/prune and fault cleanup, source-state
+refusals, independent branches, Cargo edits/rebuilds and cache reuse, relocated
+Node/Python paths, dirty-source semantics and guarded removal. A separate
+synthetic scale point adds 100,000 dependency payload entries and 512 MiB of
+non-sparse target artifacts, then reports creation time against the one-second
+target. Validation stats directories only; relocation reads generated path-bearing
+metadata and shims, and Cargo scanning excludes object/incremental trees. Hyperfine compares snapshot creation plus all invalidated Rust builds/test
+compilation with ext4 local clone and linked worktree plus offline dependency
+install and the same builds/test compilation, with one warmup and five runs.
+Every timed row finishes with a usable built tree; prepare/cleanup are excluded.
+These measurements have warm OS/package caches, tiny inputs, two workspace vCPUs inside a four-vCPU dev VM, nested KVM and
+possible CPU contention; they do not predict a large project's latency or
+network installation cost. Exact commands and raw timings are in suite output.

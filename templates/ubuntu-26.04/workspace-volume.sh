@@ -12,6 +12,6 @@ else
     mkfs.btrfs --label veg-workspace "$device"
 fi
 mkdir -p /workspace
-mount -t btrfs -o compress=zstd:1,noatime "$device" /workspace
+mount -t btrfs -o compress=zstd:1,noatime,user_subvol_rm_allowed "$device" /workspace
 chown ubuntu:ubuntu /workspace
 chmod 0755 /workspace

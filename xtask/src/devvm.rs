@@ -163,7 +163,22 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
         return Err("dev VM container is not running; inspect it before reuse".into());
     }
     let root = itest::workspace()?;
-    itest::build_suite(&root)?;
+    if dir
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|n| n == "worktree")
+    {
+        // Only the offline worktree suite requires the prebuilt image.
+        output(Command::new("docker").args([
+            "image",
+            "inspect",
+            "--format",
+            "{{.Id}}",
+            SUITE_IMAGE,
+        ]))?;
+    } else {
+        itest::build_suite(&root)?;
+    }
     fs::write(dir.join(".devvm-output"), root.to_string_lossy().as_bytes())
         .map_err(|e| e.to_string())?;
     if container_name(dir) != "vegetableos-devvm-pool" && !dir.join("id_ed25519").exists() {
@@ -323,13 +338,17 @@ pub fn template_test() -> Result<(), String> {
     offline_test("template")
 }
 
+pub fn worktree_test() -> Result<(), String> {
+    offline_test("worktree")
+}
+
 pub fn workspace_test() -> Result<(), String> {
     offline_test("workspace")
 }
 
 fn offline_test(suite: &str) -> Result<(), String> {
     let root = itest::workspace()?;
-    let template = matches!(suite, "template" | "workspace");
+    let template = matches!(suite, "template" | "workspace" | "worktree");
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
         &root,
@@ -342,7 +361,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
         ));
     }
     let iso = root.join("target/iso/vegetableos-live.iso");
-    let script: &[u8] = if suite == "workspace" {
+    let script: &[u8] = if suite == "worktree" {
+        include_bytes!("../itest/worktree.sh")
+    } else if suite == "workspace" {
         include_bytes!("../itest/workspace.sh")
     } else if template {
         include_bytes!("../itest/template.sh")
@@ -350,7 +371,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
         include_bytes!("../itest/pool.sh")
     };
     fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
-    if suite == "workspace" {
+    if matches!(suite, "workspace" | "worktree") {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
     if template {
@@ -359,7 +380,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
                 .current_dir(&root)
                 .arg(root.join("templates/ubuntu-26.04/test-input.py"))
                 .arg(&dir)
-                .args(if suite == "workspace" {
+                .args(if matches!(suite, "workspace" | "worktree") {
                     vec!["--workspace"]
                 } else {
                     vec![]
@@ -401,7 +422,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "workspace" {
+    let marker = if suite == "worktree" {
+        "WORKTREE-SUITE-COMPLETE"
+    } else if suite == "workspace" {
         "WORKSPACE-SUITE-COMPLETE"
     } else if template {
         "TEMPLATE-SUITE-COMPLETE"

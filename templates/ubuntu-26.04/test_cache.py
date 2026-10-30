@@ -208,11 +208,17 @@ class CacheTest(unittest.TestCase):
             with self.subTest(status=status), self.assertRaisesRegex(ValueError, 'missing VALIDSIG'):
                 verify_cloud_signature(status, signer)
 
-    def test_every_distro_tool_has_an_exact_package_hash_lock(self):
+    def test_every_distro_tool_has_a_locked_deb_or_base_image(self):
         tools = json.loads((DEFINITION / 'template.json').read_text())['tools']
         debs = {a['package']: a for a in
                 json.loads((DEFINITION / 'downloads.json').read_text())['artifacts']
                 if a.get('kind') == 'deb'}
+        # btrfs-progs is already in the signed, hash-locked Ubuntu cloud disk.
+        base = next(a for a in json.loads((DEFINITION / 'downloads.json').read_text())['artifacts']
+                    if a['name'] == 'ubuntu.img')
+        for package, version in base.get('packages', {}).items():
+            self.assertNotIn(package, debs)
+            debs[package] = dict(version=version, sha256=base['sha256'])
         for tool in tools:
             if 'package' in tool:
                 artifact = debs[tool['package']]
@@ -222,6 +228,10 @@ class CacheTest(unittest.TestCase):
     def test_upstream_release_tags_match_inventory_versions(self):
         tools = {t['name']: t['version'] for t in
                  json.loads((DEFINITION / 'template.json').read_text())['tools'] if 'package' not in t}
+        # First-party source build, not an upstream artifact download.
+        import tomllib
+        guest = tomllib.loads((DEFINITION.parents[1] / 'crates/veg-guest/Cargo.toml').read_text())
+        self.assertEqual(tools.pop('veg-guest'), guest['package']['version'])
         artifacts = json.loads((DEFINITION / 'downloads.json').read_text())['artifacts']
         upstreams = {}
         for artifact in artifacts:

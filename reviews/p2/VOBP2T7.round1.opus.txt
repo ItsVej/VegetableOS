@@ -1,0 +1,65 @@
+I found no blocking or high-severity problems, so this is **not a CLEAN REVIEW**: there are 3 medium and 4 low findings. The invariants and the PR's stated contract hold. `veg-guest` runs only in the guest, holds no credentials and opens no listener. The only change to `veg-node` is the template version, at `crates/veg-node/src/workspace.rs:61` and `:187`. The broker and host CLI are untouched, and the `--json` output is versioned at `crates/veg-guest/src/main.rs:87`. The hyperfine numbers in the PR table match the raw output and JSON in the evidence (94.1 / 399.8 / 384.6 ms).
+
+This was a read-only review: I built nothing and ran no tests. Findings marked "inferred" come from reading the code, not from running it.
+
+## Medium
+
+**M1. Git correctness: HEAD and the index are read after the snapshot, and the pre-snapshot read is thrown away.**
+- `crates/veg-guest/src/main.rs:224-225` says "Resolve HEAD before snapshot", but the result of `rev-parse --verify HEAD` is discarded.
+- `register` resolves HEAD again (`crates/veg-guest/src/lib.rs:80`) and copies the source index (`lib.rs:95-99`). Both happen after `btrfs snapshot` (`main.rs:238`) and after `relocate` (`main.rs:239`), which walks all of `node_modules` and `.venv`.
+- The window between the snapshot and the index read therefore grows with the size of the dependency tree, not the size of the snapshot.
+- **Failure:** a commit or `git add` in `main` during that window gives the new branch a HEAD or index that does not match the snapshotted files. `git status` then shows spurious changes, or the staged state is wrong. Nothing reports an error.
+- The PR documents "quiesce writers", but #VOBP4T5's MCP will run `new --from main` while other agents are active.
+- **Fix:** resolve HEAD and copy the index (and the shared index) into `.register/<name>` before the snapshot, then pass both into `register`. That shrinks the window to one ioctl and makes the comment true.
+
+**M2. Test adequacy against the plan: "builds incrementally" is only shown as "Fresh".**
+- `xtask/itest/worktree-guest.sh:106-107` only asserts that both crates are `Fresh` and that nothing compiles. No file is edited after the snapshot.
+- So it is not shown that an edit in the new worktree triggers a rebuild of just the changed crate, produces the right binary, and leaves `main` Fresh.
+- **Wrong-build risk (inferred, not run):** Cargo stores some dep-info paths as absolute when the file is outside the package root, for example `include_str!("../../README.md")` reaching the workspace root. Those absolute paths point back into `/workspace/<repo>/main/...`.
+- **Failure:** editing that file in the new worktree leaves Cargo watching `main`'s copy. The crate stays `Fresh`, and the binary is stale with no warning.
+- `docs/workspaces.md:168-175` only describes the safe direction ("can invalidate it").
+- **Fix:** add a step that edits `lib/src/lib.rs` in `feature` and asserts `Compiling warm-lib` and `warm-app`, the new program output, and that `main` stays Fresh. Add a fixture that reads a file from outside the package root, and either fix the behaviour or document the false-Fresh case.
+
+**M3. Benchmark honesty: the "<1 s for a warmed repository" result rests on a fixture too small to show scaling.**
+- `new` makes two full recursive passes before it returns:
+  - `validate_tree` walks the entire source, including `target/` and `node_modules` (`main.rs:208`, `lib.rs:318-334`).
+  - `relocate` walks `node_modules` and `.venv` again (`lib.rs:266-268`).
+- The fixture has one pnpm package, one wheel and two crates (`worktree-guest.sh:85` asserts `< 1`).
+- The caveats are written down honestly (`docs/workspaces.md:164-166`, the PR's Risks section), so this is a gap in evidence, not a misstatement.
+- But the plan's "warmed repository appears in under 1 s" is what the phase gate will check, and this run cannot demonstrate it at realistic sizes.
+- **Fix:** add one synthetic scale point, such as about 100k entries in `node_modules` plus a populated `target/`, and record the time. If it misses the target, consider limiting `validate_tree` to directories outside the dependency trees.
+
+## Low
+
+**L1. Some node dependency paths are not relocated.**
+- pnpm's `node_modules/.bin/*` shims embed an absolute `NODE_PATH` into the source tree (inferred). `relocate` only rewrites `.modules.yaml` under `node_modules`, so these shims keep pointing at `main`.
+- Nested workspace `packages/*/node_modules` are never walked (`lib.rs:246-253`, `:266`).
+- The fixture has no bin entry and no nested package, so neither case is exercised.
+- Separately, the plain `text.replace` at `lib.rs:256` also matches sibling prefixes: `/workspace/x/main` matches inside `/workspace/x/main2`. This is unlikely but cheap to make component-aware.
+
+**L2. A crash leaves `list` unusable, and the rollback is partial.**
+- If the process dies between `worktree add` and the gitdir rewrite, `.register/<name>` stays registered. `list` then fails outright with "unexpected worktree outside managed layout" (`main.rs:161-163`), which breaks the MCP seam until someone repairs it by hand.
+- If `update-index` fails after the `gitdir` rewrite (`lib.rs:114-123`), the cleanup's `worktree remove .register/<name>` no longer matches the registration. `branch -D` then fails because the branch is still checked out, leaving both a stale registration and a stale branch.
+- **Fix:** have `list` skip or report `.register/*` entries, and make `register` clean up by admin directory name rather than by path.
+
+**L3. In-progress Git state is copied only halfway.**
+- Unmerged index entries and skip-worktree bits are copied with the index.
+- The per-worktree state that gives them meaning stays behind in the source gitdir: `MERGE_HEAD`, `rebase-*` and `info/sparse-checkout`.
+- **Fix:** refuse sources with an operation in progress or a non-empty `git ls-files -u`, at `main.rs:224-237`.
+
+**L4. Scope: the existing offline suites changed.**
+- `xtask/src/devvm.rs:166-177` makes every `pool-devvm` suite (pool, template, workspace, not just worktree) require the cached suite image instead of building it.
+- On a bench without that image, those suites now fail at `docker image inspect`.
+- The plan's "Changed" list does not include this. Either restrict it to `worktree` or call it out in the PR description.
+
+## Checked and acceptable
+- **Names:** validation blocks path escape and option injection.
+- **Git isolation:**
+  - `GIT_*` variables are stripped and `core.hooksPath` is overridden.
+  - The `.git` symlink redirect is tested, as are split-index and fsmonitor removal.
+  - The common directory sits outside the subvolumes.
+- **Removal:**
+  - `rm` checks for a locked worktree, the expected gitdir and a dirty tree before deleting, and keeps the branch.
+- **Mount option:** `user_subvol_rm_allowed` only affects the guest.
+- **Itest cleanup:** the integration test proves VM and volume cleanup.
+- **Benchmark fairness:** hyperfine prepare/cleanup is excluded from the timings, and the ext4 runs genuinely rebuild from scratch (`Compiling` appears on every run).

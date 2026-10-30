@@ -1,0 +1,42 @@
+**Not a clean review.** The round-4 findings are all fixed. One new low finding comes from the N1 fix itself, plus two small housekeeping items.
+
+`git diff bdcde54 HEAD` worked. I read that diff, the HEAD versions of `crates/veg-guest/src/lib.rs`, `docs/workspaces.md`, `xtask/itest/worktree-guest.sh` and `reviews/p2/VOBP2T7.md`, and the PR description and evidence in `/tmp/VOBP2T7-review/`. I didn't build or run anything; anything marked "inferred" comes from reading the code.
+
+## Round-4 findings: status
+
+| Finding | Status | Evidence |
+| --- | --- | --- |
+| **N1** (a `Cargo.toml` that doesn't parse made `new` fail) | **Fixed** | A manifest that fails to parse now prints a warning to stderr and the walk still goes into its subdirectories (`crates/veg-guest/src/lib.rs:615-621, 632-648`). The unit case (`lib.rs:858-871`) adds a Liquid template manifest with a valid crate below it, asserts 5 packages, and then runs `relocate` successfully on that tree. That covers both "doesn't fail" and "keeps walking". The red-then-green run was reported but isn't in the files I was given. |
+| **N2** (Rust dependency reuse not measured) | **Fixed in the docs; PR description still pending** | `docs/workspaces.md:191-192` now says the fixture has no registry crates, so reuse of compiled Rust dependencies isn't measured. The PR description in `/tmp` is still the round-4 version: it still says "Final commit: bdcde54" and lacks this caveat. The `BENCH-CAVEATS` string at `worktree-guest.sh:469` doesn't have it either. That's fine as long as the PR text carries it. |
+| Nit: vendored crates | **Fixed** | `docs/workspaces.md:188-189`. |
+| Nit: raw-control wording | **Fixed** | `worktree-guest.sh:176` now says "old dependent binary" and "Fresh build-script output". That matches what the commands above it actually check. |
+
+## New findings
+
+### Low
+
+**R5-1. Skipping an unparsable manifest can leave a stale build, so the new comment's claim that this is "safe" isn't always true.**
+- **Where:** `crates/veg-guest/src/lib.rs:613-619`.
+- **The comment's reasoning:** Cargo can't build from a manifest that doesn't parse. That's true for future builds, but it ignores fingerprints already in the target, built while that manifest was still valid.
+- **Scenario (inferred):**
+  1. Package `foo` is built in `main`.
+  2. The owner leaves a typo in `foo/Cargo.toml`. It's an uncommitted edit, not a Git conflict, so the refusals don't catch it.
+  3. They run `worktree new`.
+  4. `foo` is skipped, so its `foo-<hash>` units survive in the snapshot's target.
+  5. They fix the typo in the new worktree and build. The edit doesn't touch anything Cargo's fingerprint tracks, and Cargo keeps path-package metadata relative to the workspace (that's why the raw btrfs control stays Fresh). So `foo` stays Fresh, and its `env!("CARGO_MANIFEST_DIR")`, tests and build-script output still point at `main`.
+- **Why it matters:** that is the L3 hazard again. Round 4 failed safe here; now there's only a warning on stderr.
+- **Fix:** when parsing fails, do a best-effort line scan for `name = "…"` under a `[package]` header and add that name. Invalidating too much only costs a rebuild. A cargo-generate placeholder like `{{project-name}}` matches no fingerprint directory, so templates still don't block `new`. Add a unit case: a manifest with a syntax error elsewhere but a readable `[package] name = 'broken'` gets its `broken-<hash>` units removed.
+
+Parser mismatch is not a concern: the lockfile has `toml 0.9.12+spec-1.1.0`, the same TOML 1.1 spec as Cargo 1.98's parser. So the skip shouldn't drop a manifest that Cargo accepts.
+
+### Nits
+- **Non-UTF-8 manifests:** `fs::read_to_string` (`lib.rs:612`) still fails hard on a non-UTF-8 `Cargo.toml`. Cargo rejects those too, so the skip policy is inconsistent. It fails safe, so this is only cosmetic.
+- **Review record:** `reviews/p2/VOBP2T7.md` stops at the round-3 section. Add a round-4 table for N1, N2 and the nits, including the red-then-green unit evidence.
+- **Verification record:** the PR should say the VM suite last ran on `bdcde54`. It should also say what ran on `a7221a2` (I assume `mise run check`; the context doesn't confirm it ran), and update "Final commit". The change only touches the `relocate` path, and the unit test covers it, so not rerunning the VM suite is acceptable if it's stated.
+
+## Checked and acceptable
+- **Git correctness:** no Git code changed this round, and the round-4 conclusions still hold.
+- **Scope:** the round's changes are guest-side code, docs and test wording only. None of them touches credentials, listeners or host channels, invariants 1–4 are unaffected, and no settled scope was reopened.
+- **Benchmark honesty:** the docs caveat and the clearer control wording fix the overclaim. The table labels and the 1.82 s against 2.72 s numbers are unchanged and still accurate.
+
+**Verdict:** no blockers. R5-1 is the last real issue: a few lines plus one unit case. Updating the PR description and the review record is the rest.
