@@ -1,0 +1,58 @@
+This is **not a CLEAN REVIEW**. Nothing is blocking, but the stack table in `reviews/p2/gate.md` has three wrong or unsupported entries, and the gate-reviewer change missed one plan section.
+
+I ran the skill's Standards and Spec checks myself instead of in two sub-agents, because this diff only touches records. Everything I ran was read-only: `git diff`/`log`/`cat-file` and `rg`.
+
+## What checks out
+- **Branch heads:** all ten `origin/vob/p2/*` tips match the Head column (`0a650a3` … `1c70858`). The branch names match the amended PR order at `plans/beta-phased-plan.md:827`.
+- **Reviewed revisions:** all ten are in this clone. For T1, T2, T6 and T9, `git diff <reviewed> <head>` touches only that task's `reviews/p2/VOBP2T*` files.
+- **Final rounds:** the final clean round numbers (2, 4, 2, 2, 4, 2, 6, 2, 2, 4) match each task record. Every record states `claude -p "<OPUS template>" --model opus` and ends **CLEAN REVIEW**.
+- **Gate run 2's required contents are present:**
+  - `containment-1.md` is marked PARTIAL, has the `veg-xps-01` must-prove list, and labels the template-2.5.0 header as historical (F4).
+  - Decision 44 is recorded, including the hostname disclosure.
+  - Run 2's follow-ups are recorded: the template-upgrade path (F1, carried to Phase 3), the Chrome for Testing decision (F2), the vsock re-proof (F3) and the optional hardening (F5).
+  - The plan has the T6 entry point, the T9 file paths and the T11 diagram's `T1..T10` range.
+
+## Findings
+
+### Medium
+
+**1. T6 and T9 give a basis that the evidence doesn't support** (`reviews/p2/gate.md:48`, `:51`)
+- Both rows say the reviewed SHA (`6341b3a`, `5bd6766`) was "named in the round-2 prompt".
+- Gate run 1 (`gate-run1.opus.txt:20,23`) and run 2 (`gate-run2.opus.txt:47,50`) both say "not named".
+- The round-2 outputs name only `git diff b029553 HEAD` (`VOBP2T6.round2.opus.txt:1`) and `git diff 2c677e3 HEAD` (`VOBP2T9.round2.opus.txt:3`). No prompt is kept in the repo.
+- Run 2 required: "Where the reviewed SHA wasn't named, say it was inferred and on what basis."
+- **Fix:** mark both rows as inferred. The basis is the evidence commit in the task record (`VOBP2T6.md:43`, `VOBP2T9.md:36`), plus the fact that head minus that commit is review files only.
+
+**2. T1's skills disagree with T1's own record** (`reviews/p2/gate.md:43`)
+- The gate table lists `code-review`, `tdd`, which matches the plan (`plans/beta-phased-plan.md:846`).
+- `reviews/p2/VOBP2T1.md:6` lists `code-review`, `tdd`, `security-review`.
+- The raw round outputs don't settle which set ran.
+- The review focus is "listed with … its Opus command and skills", so one of the two records is wrong. **Fix:** decide which set actually ran and correct the other.
+
+### Low
+
+**3. T2's "Head differs by" is wrong** (`reviews/p2/gate.md:44`)
+- The row says "review record; plan and decision 43 wording".
+- `git diff --stat 4c60870 46f63ad` touches only the five `reviews/p2/VOBP2T2*` files.
+- So either the "plan and decision 43 wording" part is wrong, or the inferred revision `4c60870` is wrong.
+
+**4. One later gate was not switched to Opus** (`plans/beta-phased-plan.md:2181`)
+- `gate.md:98` says "from Phase 2 every gate is a fresh, read-only Opus session (process note and every later gate)".
+- #VOBP10T4 still names "Sol and Grok" as the council gate owner.
+- Lines 58 and 171 still say "council gate"; that could be left alone if "council" is meant generically.
+
+**5. Opus command and verdict are not per-row** (`reviews/p2/gate.md:38-52`)
+- Run 2 (`gate-run2.opus.txt:38`) asked for each row to carry the Opus command and the CLEAN verdict.
+- The table has neither column; it relies on the blanket statement at lines 38–39 instead.
+- That statement is accurate for all ten records, so this is form only. Adding the two columns would meet the requirement literally.
+
+### Scope note (not a defect)
+- The #VOBP5T3 Rakazo acceptance criteria and the `daemon.json` override (around `plans/beta-phased-plan.md:1528-1539`) aren't gate findings.
+- They are disclosed as a founder request in `gate.md:102-103`, so I accept them as recorded.
+- The override opens port publishing for the Rakazo web origin. It should name the founder decision that authorises it when #VOBP5T3 is built.
+
+## Summary
+- **Spec** (run 2's required contents and the review focus): 4 findings. The worst is #1, a basis claim for the T6 and T9 reviewed SHAs that the evidence contradicts.
+- **Standards:** 1 finding, #4, the leftover Sol-and-Grok gate. No code smells apply to a records-only diff.
+
+Fixing #1–#3 should get a CLEAN REVIEW in the next round; #4 and #5 are quick edits.

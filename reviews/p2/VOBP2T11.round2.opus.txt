@@ -1,0 +1,30 @@
+**CLEAN REVIEW**
+
+All five round-1 findings are fixed, and I found no new actionable issues in `git diff 1c70858 HEAD`. Everything I ran was read-only: `git diff`, `rev-parse`, `for-each-ref` and `show`, plus `rg` and `sha256sum`. I didn't build anything or touch the network.
+
+## Round-1 findings
+
+| # | Finding | Status | Evidence |
+| --- | --- | --- | --- |
+| 1 (medium) | T6 and T9 gave a reviewed-SHA basis the repo didn't support | Fixed | `reviews/p2/gate.md:49` and `:52` now mark both as "inferred in the repo", give the evidence-commit basis, and say prompts are not kept. `git diff 6341b3a b4750e5` and `git diff 5bd6766 1ef7d89` touch only each task's `reviews/p2/VOBP2T{6,9}*` files. |
+| 2 (medium) | T1's skills disagreed with its record | Fixed | `gate.md:44` now lists `code-review`, `security-review`, `tdd`, which matches `VOBP2T1.md:6`. The note at `gate.md:55-56` correctly sets this against the plan line (`plans/beta-phased-plan.md:846`). |
+| 3 (low) | T2's "Head differs by" was wrong | Fixed | `gate.md:45` now says review record. `git diff 4c60870 46f63ad` touches only the five `VOBP2T2*` files. The head's `tools.json` hashes to `231e12c3…`, which matches `VOBP2T2.round4.opus.txt:39`. |
+| 4 (low) | #VOBP10T4 still named Sol and Grok as gate owner | Fixed | `plans/beta-phased-plan.md:2181` now matches the other gates. No "Sol and Grok" text is left anywhere in the plan. |
+| 5 (low) | No per-row Opus command or verdict | Fixed | `gate.md:42-53` now has Opus command and Verdict columns on all ten rows. |
+
+## Re-checked against git and the task records
+
+- **Heads:** the Head column for each of the ten rows matches its `origin/vob/p2/*` branch tip. The branch names match the amended PR order (`plans/beta-phased-plan.md:827`).
+- **Reviewed revisions:** for every row, the diff from the reviewed revision to the head touches only that task's review files. That includes T10: `db15bc5..1c70858` is review files only.
+- **T10's VM-suite claim** (`gate.md:61-62`) holds. Between `9a8f170` and `db15bc5`, the code files change only by a reworded comment in `snapshot.rs:321-322` and a re-indented comment in `containment-channels.py:373`. A comment's indentation has no effect in Python. The other changes are docs, plan and record text.
+- **Skills:** every row matches its task record. The plan deviations are T1 (adds `security-review`) and T2 and T3 (add `tdd`), and `gate.md:55-56` discloses them correctly.
+- **Final clean rounds** (2, 4, 2, 2, 4, 2, 6, 2, 2, 4) match the round files on disk.
+- **The Rakazo `daemon.json` note** (`plans/beta-phased-plan.md:1528`) now names the Access-bypass exception, decision 15, as its basis. This is consistent with `beta-conclusion.md:45`, `:57` and row 18.
+- **The round-1 row** (`gate.md:22`) accurately summarises `VOBP2T11.round1.opus.txt`. The "Final verdict … pending" line is expected at this stage.
+
+## Optional notes (not blocking)
+
+- **#VOBP5T3 `daemon.json` override:** when this is built, the text could also cite beta-conclusion row 16. Row 16 says a recipe whose manifest exposes a port is a passkey change set, which is the rule that actually controls the override.
+- **Generic "council gate" wording:** `plans/beta-phased-plan.md:58` and `:171` still say "council gate". Read generically, that is still accurate. `:806` is the Phase 1 gate, which really was Grok and Fable.
+
+You can add the round-2 row and the final CLEAN REVIEW verdict to `gate.md`.
