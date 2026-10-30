@@ -1,0 +1,242 @@
+#!/bin/bash
+# NIC-less disposable node, read-only transport, no credentials or bench changes.
+set -Eeuo pipefail
+[[ $(id -u) == 0 && $(cat /sys/class/dmi/id/sys_vendor) == QEMU ]]
+trap 'echo "RESTORE-EXIT: $?"; systemctl poweroff' EXIT
+trap 'echo "RESTORE-ERROR: line $LINENO"; journalctl -u vegetableos-snapshots.service --no-pager || :; incus info ws-alpha --show-log || :; incus query /1.0/instances/ws-alpha || :; lvs -a || :' ERR
+udevadm settle
+disk=$(readlink -f /dev/disk/by-id/virtio-POOL-TEST)
+[[ -b $disk && $(lsblk -dn -o SERIAL "$disk") == POOL-TEST ]]
+input=/dev/disk/by-id/virtio-TEMPLATE-INPUT
+[[ $(lsblk -dn -o SERIAL "$input") == TEMPLATE-INPUT && $(blockdev --getro "$input") == 1 ]]
+mkdir /run/restore-input
+mount -o ro "$input" /run/restore-input
+cd /run/restore-input
+while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r 'to_entries[] | "\(.value) \(.key)"' test-binaries.json)
+mkdir /run/restore-bin
+install -m 755 veg-node veg veg-node-release /run/restore-bin/
+mount --bind /run/restore-bin/veg-node /usr/bin/veg-node
+export PATH=/run/restore-bin:/usr/sbin:/usr/bin
+install -m 644 vegetableos-snapshots.{service,timer} /run/systemd/system/
+systemctl daemon-reload
+systemctl start incus.service
+incus admin waitready --timeout=60
+printf 'label: gpt\n,19G,L\n' | sfdisk "$disk"
+udevadm settle
+part=$(blkid -s PARTUUID -o value /dev/disk/by-id/virtio-POOL-TEST-part1)
+veg-node pool ensure --device "/dev/disk/by-partuuid/$part"
+while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r '.artifacts[] | "\(.sha256) \(.file)"' artifacts.json)
+mapfile -t artifacts < <(jq -r '.artifacts[].file' artifacts.json)
+version=$(jq -r .template_version artifacts.json)
+incus image import "${artifacts[1]}" "${artifacts[0]}" --alias "ubuntu-26.04-$version"
+ready() {
+    local deadline=$((SECONDS+240))
+    while (( SECONDS < deadline )); do
+        timeout 5 incus exec ws-alpha -- mountpoint -q /workspace 2>/dev/null && return 0
+        sleep 1
+    done
+    incus info ws-alpha --show-log || :
+    return 1
+}
+veg-node workspace create alpha
+veg-node workspace start alpha
+ready
+# The fixture has deny-all networking. Record its boot delays, then mask only
+# guest wait-online units before all captured states to avoid a DHCP timeout on
+# every reboot. No template or physical-node service configuration changes.
+incus exec ws-alpha -- systemd-analyze blame | sed -n '1,15p' || :
+incus exec ws-alpha -- journalctl -b -u systemd-networkd-wait-online.service -u NetworkManager-wait-online.service --no-pager
+incus exec ws-alpha -- systemctl mask systemd-networkd-wait-online.service NetworkManager-wait-online.service
+incus exec ws-alpha -- sh -ec 'mkdir /root/restore-proof /workspace/restore-proof; echo root-data > /root/restore-proof/file; echo workspace-data > /workspace/restore-proof/file; sync; sha256sum /root/restore-proof/file /workspace/restore-proof/file' | tee /run/expected-hashes
+if veg-node workspace snapshot alpha >/run/refused 2>&1; then exit 1; fi
+grep 'VM is running; use --stop' /run/refused
+veg-node workspace snapshot alpha --stop | tee /run/clean
+clean=$(awk '/SNAPSHOT-CREATED:/ {print $3}' /run/clean)
+[[ -n $clean && $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
+ready
+incus exec ws-alpha -- find /root/restore-proof /workspace/restore-proof -type f -delete
+incus exec ws-alpha -- sh -ec 'echo untouched > /root/current; echo untouched > /workspace/current; sync; sha256sum /root/current /workspace/current' > /run/current-hashes
+# Fault injection at the real filesystem boundary, with no production switch.
+veg-node workspace stop alpha
+journal=/var/lib/vegetableos/snapshots/alpha
+mount --bind "$journal" "$journal"
+mount -o remount,bind,ro "$journal"
+if veg restore alpha "$clean" >/run/fault-output 2>&1; then exit 1; fi
+cat /run/fault-output
+grep -q 'Read-only file system' /run/fault-output
+grep -q 'pre-snapshot failed; restore aborted' /run/fault-output
+umount "$journal"
+veg-node workspace start alpha
+ready
+incus exec ws-alpha -- sh -ec 'test ! -f /root/restore-proof/file; test ! -f /workspace/restore-proof/file; sha256sum /root/current /workspace/current' > /run/fault-hashes
+cmp /run/current-hashes /run/fault-hashes
+echo 'RESTORE-FAULT PASS: pre-snapshot filesystem failure aborts; both disks unchanged'
+veg restore alpha "$clean" | tee /run/restored
+grep -q "Restore rolls back this workspace's local disks and the instance's own Incus configuration and devices to the snapshot." /run/restored
+grep -q 'does not undo pushes, messages, spend or anything outside the VM' /run/restored
+pre=$(awk '/PRE-RESTORE-SNAPSHOT:/ {print $2}' /run/restored)
+[[ -n $pre && $(incus list ws-alpha --format json | jq -r '.[0].status') == Stopped ]]
+incus query "/1.0/instances/ws-alpha/snapshots/$pre"
+incus query "/1.0/storage-pools/workspaces/volumes/custom/ws-alpha/snapshots/$pre"
+test -f "$journal/broker-refresh-required"
+test ! -e "$journal/restore.json"
+veg-node workspace start alpha
+ready
+incus exec ws-alpha -- sha256sum /root/restore-proof/file /workspace/restore-proof/file | tee /run/restored-hashes
+cmp /run/expected-hashes /run/restored-hashes
+echo 'RESTORE-HASHES PASS: find -delete undone on root AND custom workspace disk'
+veg restore alpha "$pre" | tee /run/restored-pre
+veg-node workspace start alpha
+ready
+incus exec ws-alpha -- sh -ec 'test ! -f /root/restore-proof/file; test ! -f /workspace/restore-proof/file; sha256sum /root/current /workspace/current' > /run/pre-hashes
+cmp /run/current-hashes /run/pre-hashes
+echo 'RESTORE-PRE-SNAPSHOT PASS: restoring the pre-restore pair recovers deleted state on both disks'
+# Accelerate only the timer's runtime test override, never the shipped schedule.
+mkdir -p /run/systemd/system/vegetableos-snapshots.timer.d
+cat > /run/systemd/system/vegetableos-snapshots.timer.d/test.conf <<'TIMER'
+[Timer]
+OnCalendar=
+OnActiveSec=2s
+Persistent=false
+TIMER
+systemctl daemon-reload
+fire_timer() {
+    systemctl stop vegetableos-snapshots.timer
+    before=$(journalctl -u vegetableos-snapshots.service --no-pager -o cat | grep -c 'SNAPSHOT-CREATED:' || :)
+    systemctl start vegetableos-snapshots.timer
+    for _ in {1..240}; do
+        after=$(journalctl -u vegetableos-snapshots.service --no-pager -o cat | grep -c 'SNAPSHOT-CREATED:' || :)
+        if (( after > before )) && [[ $(systemctl show vegetableos-snapshots.service -p ActiveState --value) == inactive ]]; then break; fi
+        sleep 1
+    done
+    (( after > before ))
+    systemctl stop vegetableos-snapshots.timer
+    journalctl -u vegetableos-snapshots.service --no-pager -o cat
+    [[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
+}
+fire_timer
+journalctl -u vegetableos-snapshots.service --no-pager -o cat | grep 'SNAPSHOT-PAUSE:'
+veg-node workspace snapshots alpha | tee /run/snapshots
+crash=$(awk '$2 == "Crash" {print $1}' /run/snapshots | tail -1)
+[[ -n $crash ]]
+incus query "/1.0/instances/ws-alpha/snapshots/$crash"
+incus query "/1.0/storage-pools/workspaces/volumes/custom/ws-alpha/snapshots/$crash"
+echo 'RESTORE-TIMER PASS: oneshot fired by timer; crash pair complete; VM resumed; pause above'
+# A killed capture before the first snapshot request is safe to resume on tick.
+recovery=crash-$(date +%s)-42
+incus pause ws-alpha
+jq -n --arg name "$recovery" --argjson created "$(date +%s)" '{snapshot:{name:$name,kind:"crash",created:$created},ready:false,mutation_started:false}' > "$journal/$recovery.json"
+veg-node workspace snapshot-tick | tee /run/recovered
+grep -q SNAPSHOT-RECOVERED /run/recovered
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
+test ! -e "$journal/$recovery.json"
+echo 'RESTORE-CAPTURE-RECOVERY PASS: frozen pre-mutation capture resumed and journal cleared'
+incus pause ws-alpha
+jq -n --arg name "$recovery" --argjson created "$(date +%s)" '{snapshot:{name:$name,kind:"crash",created:$created},ready:false,mutation_started:true}' > "$journal/$recovery.json"
+if veg-node workspace snapshot-tick >/run/frozen 2>&1; then exit 1; fi
+cat /run/frozen
+grep -q SNAPSHOT-FROZEN /run/frozen
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Frozen ]]
+if veg-node workspace start alpha >/run/pending-start 2>&1; then exit 1; fi
+grep -q 'incomplete snapshot pair' /run/pending-start
+# Test fixture knows no POST was sent; production deliberately cannot assume it.
+rm "$journal/$recovery.json"
+curl -q --silent --show-error --noproxy '*' --unix-socket /run/incus/unix.socket \
+    --request PUT --header 'Content-Type: application/json' \
+    --data-raw '{"action":"unfreeze","timeout":120,"force":false,"stateful":false}' \
+    http://localhost/1.0/instances/ws-alpha/state | jq -e '.type == "async" or .type == "sync"'
+for _ in {1..30}; do
+    [[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]] && break
+    sleep 1
+done
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
+echo 'RESTORE-CAPTURE-BLOCK PASS: uncertain frozen capture alerted and blocked start'
+veg-node workspace stop alpha
+# Exercise the real 64-pair production cap, not a reduced test cap.
+now=$(date +%s)
+for i in {1..65}; do
+    echo $((now+i)) > /run/vegetableos/snapshot-test-clock
+    veg-node workspace snapshot alpha > /run/cap-output
+    count=$(veg-node workspace snapshots alpha | tail -n +2 | wc -l)
+    (( count <= 64 ))
+ done
+[[ $count == 64 ]]
+echo 'RESTORE-COUNT-CAP PASS: 65 additional captures; count checked after each; final count 64'
+# A release binary cannot read the debug-only test clock, even inside QEMU.
+echo $((now+8*86400)) > /run/vegetableos/snapshot-test-clock
+veg-node-release workspace snapshot alpha | tee /run/release-clock
+release_created=$(awk '/SNAPSHOT-CREATED:/ {sub(/created=/,"",$5); print $5}' /run/release-clock)
+(( release_created >= now && release_created < now+86400 ))
+echo 'RESTORE-RELEASE-CLOCK PASS: shipped release ignored future debug-only clock file'
+newest=$(veg-node workspace snapshots alpha | awk '$2 == "Clean" {name=$1} END {print name}')
+veg-node workspace start alpha
+ready
+fire_timer
+veg-node workspace snapshots alpha | tee /run/expired
+[[ $(tail -n +2 /run/expired | wc -l) == 2 ]]
+grep -q "^$newest Clean " /run/expired
+echo 'RESTORE-EXPIRY PASS: scheduled tick pruned aged pairs; newest expired clean protected; one fresh crash'
+rm /run/vegetableos/snapshot-test-clock
+veg-node workspace stop alpha
+# Fail the real Incus volume rollback, after the instance rollback, by replacing
+# only that request's restore name. The wrapper is confined to this disposable
+# node; neither target snapshot is deleted, so retention can be checked exactly.
+target=$newest
+cp /usr/bin/curl /run/restore-real-curl
+cat > /run/fault-curl <<'FAULT'
+#!/bin/bash
+set -euo pipefail
+args=("$@")
+if [[ " $* " == *' --request PUT '* && ${args[-1]} == http://localhost/1.0/storage-pools/workspaces/volumes/custom/ws-alpha ]]; then
+    echo 'volume PUT redirected to missing-injected-rollback' > /run/volume-fault-injected
+    for ((i=0; i<${#args[@]}; i++)); do
+        if [[ ${args[i]} == --data-raw ]]; then args[i+1]='{"restore":"missing-injected-rollback"}'; break; fi
+    done
+fi
+exec /run/restore-real-curl "${args[@]}"
+FAULT
+chmod 755 /run/fault-curl
+mount --bind /run/fault-curl /usr/bin/curl
+if veg restore alpha "$target" >/run/rollback-fault 2>&1; then exit 1; fi
+umount /usr/bin/curl
+cat /run/rollback-fault
+grep -q Incus /run/rollback-fault
+grep -q missing-injected-rollback /run/volume-fault-injected
+pre_fault=$(jq -r .pre_restore "$journal/restore.json")
+[[ $(jq -r .target "$journal/restore.json") == "$target" ]]
+if veg-node workspace start alpha >/run/barrier-start 2>&1; then exit 1; fi
+grep -q 'restore recovery required' /run/barrier-start
+if veg-node workspace snapshot alpha >/run/barrier-capture 2>&1; then exit 1; fi
+grep -q 'restore recovery required' /run/barrier-capture
+# Make all pairs expired: the barrier must still pin target AND pre-restore.
+echo $((now+16*86400)) > /run/vegetableos/snapshot-test-clock
+veg-node workspace snapshots alpha > /run/before-barrier-tick
+if veg-node workspace snapshot-tick >/run/barrier-tick 2>&1; then exit 1; fi
+cat /run/barrier-tick
+grep -q 'restore recovery required' /run/barrier-tick
+veg-node workspace snapshots alpha > /run/after-barrier-tick
+cmp /run/before-barrier-tick /run/after-barrier-tick
+for name in "$target" "$pre_fault"; do
+    incus query "/1.0/instances/ws-alpha/snapshots/$name"
+    incus query "/1.0/storage-pools/workspaces/volumes/custom/ws-alpha/snapshots/$name"
+done
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Stopped ]]
+echo 'RESTORE-BARRIER PASS: real volume PUT failed after root rollback; start/capture refused; target and pre-restore pairs survive expired tick'
+# Explicit fixture recovery: operator retains both pairs, then restores the pre
+# state through the normal CLI. Never add an automatic barrier bypass.
+rm /run/vegetableos/snapshot-test-clock "$journal/restore.json"
+veg restore alpha "$pre_fault"
+test ! -e "$journal/restore.json"
+echo 'RESTORE-BARRIER-CLEAR PASS: successful rollback clears barrier'
+veg-node workspace delete alpha
+[[ $(incus list --format json | jq length) == 0 ]]
+[[ $(incus storage volume list workspaces --format json | jq '[.[] | select(.type != "image")] | length') == 0 ]]
+incus image delete "ubuntu-26.04-$version"
+incus network delete vegbr-ws
+incus storage delete workspaces
+! vgs veg-workspaces >/dev/null 2>&1
+nft delete table bridge veg_workspace
+nft delete table inet veg_workspace
+systemctl stop incus.service incus.socket
+echo 'RESTORE-CLEANUP PASS: scratch VM, all snapshots, disks, image, pool and bridge removed'
+echo RESTORE-SUITE-COMPLETE

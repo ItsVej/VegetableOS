@@ -97,12 +97,24 @@ root_error='veg-node: init requires effective uid 0 (including --dry-run)'
 }
 
 # Node-local workspace operations are root-only, before Incus starts.
-for action in create start stop delete verify; do
+for action in create start stop delete verify snapshot snapshots; do
   [ "$(unprivileged_node workspace "$action" example)" = 'veg-node: workspace requires effective uid 0 on the node' ] || {
     echo "workspace $action must require root"; fail=1;
   }
 done
 [ "$fail" != 0 ] || echo 'WORKSPACE-UNPRIVILEGED-DISPATCH-PASS: all node-local operations require root'
+
+[ "$(unprivileged_node workspace snapshot-tick)" = 'veg-node: workspace requires effective uid 0 on the node' ] &&
+[ "$(unprivileged_node workspace restore example clean-1-0)" = 'veg-node: workspace requires effective uid 0 on the node' ] || {
+  echo 'snapshot tick and restore must require root'; fail=1;
+}
+for setting in 'Type=oneshot' 'User=root' 'ExecStart=/usr/bin/veg-node workspace snapshot-tick'; do
+  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-snapshots.service || fail=1
+done
+grep -qxF 'OnCalendar=*:0/30' /usr/lib/systemd/system/vegetableos-snapshots.timer || fail=1
+[ "$(state vegetableos-snapshots.timer)" = enabled ] || fail=1
+[ "$(state vegetableos-snapshots.service)" = static ] || fail=1
+echo 'SNAPSHOT-IMAGE-CHECK: root-only timer/oneshot, 30 minute schedule'
 
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.

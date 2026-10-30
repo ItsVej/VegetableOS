@@ -1,0 +1,844 @@
+//! Paired local-disk snapshots. All callers hold workspace.lock.
+
+use serde::{Deserialize, Serialize};
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Clean,
+    Crash,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Snapshot {
+    name: String,
+    kind: Kind,
+    created: u64,
+}
+impl Snapshot {
+    fn parse(name: &str) -> Result<Self, String> {
+        let parts: Vec<_> = name.split('-').collect();
+        if parts.len() != 3 {
+            return Err("invalid snapshot name".into());
+        }
+        let kind = match parts[0] {
+            "clean" => Kind::Clean,
+            "crash" => Kind::Crash,
+            _ => return Err("invalid snapshot kind".into()),
+        };
+        let number = |s: &str| -> Result<u64, String> {
+            let n = s.parse::<u64>().map_err(|_| "invalid snapshot timestamp")?;
+            if n.to_string() != s {
+                return Err("noncanonical snapshot timestamp".into());
+            }
+            Ok(n)
+        };
+        let created = number(parts[1])?;
+        if number(parts[2])? >= 1_000_000_000 {
+            return Err("invalid snapshot nonce".into());
+        }
+        Ok(Self {
+            name: name.into(),
+            kind,
+            created,
+        })
+    }
+    fn order(&self) -> (u64, u32) {
+        (
+            self.created,
+            self.name
+                .rsplit('-')
+                .next()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(0),
+        )
+    }
+    fn expires(&self) -> u64 {
+        self.created.saturating_add(match self.kind {
+            Kind::Clean => 7 * 86400,
+            Kind::Crash => 86400,
+        })
+    }
+}
+
+const CAP: usize = 64;
+fn prunable(rows: &[Snapshot], now: u64, limit: usize, protected: &[&str]) -> Vec<String> {
+    let newest = rows
+        .iter()
+        .filter(|s| s.kind == Kind::Clean)
+        .max_by_key(|s| s.order())
+        .map(|s| s.name.as_str());
+    let mut sorted: Vec<_> = rows.iter().collect();
+    sorted.sort_by_key(|s| s.order());
+    let protected =
+        |s: &Snapshot| newest == Some(s.name.as_str()) || protected.contains(&s.name.as_str());
+    let mut selected: Vec<String> = sorted
+        .iter()
+        .filter(|s| !protected(s) && now >= s.created && now >= s.expires())
+        .map(|s| s.name.clone())
+        .collect();
+    let mut left = rows.len() - selected.len();
+    for s in sorted {
+        if left <= limit {
+            break;
+        }
+        if !protected(s) && !selected.contains(&s.name) {
+            selected.push(s.name.clone());
+            left -= 1;
+        }
+    }
+    selected
+}
+
+fn with_pre_snapshot<T>(
+    pre: impl FnOnce() -> Result<T, String>,
+    restore: impl FnOnce(&T) -> Result<(), String>,
+) -> Result<(), String> {
+    let pre = pre().map_err(|e| format!("pre-snapshot failed; restore aborted: {e}"))?;
+    restore(&pre)
+}
+
+fn crash_if_admitted(
+    admission: Result<(), String>,
+    capture: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    match admission {
+        Ok(()) => capture(),
+        Err(e) => {
+            eprintln!("SNAPSHOT-SKIP: pool admission: {e}");
+            Ok(())
+        }
+    }
+}
+
+use crate::{incus, workspace as ws};
+use serde_json::json;
+use std::{
+    fs::{self, File, OpenOptions},
+    io::Write,
+    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
+    path::{Path, PathBuf},
+    time::{Instant, SystemTime, UNIX_EPOCH},
+};
+const ROOT: &str = "/var/lib/vegetableos/snapshots";
+use veg_common::RESTORE_SCOPE;
+
+// A thread-local journal root lets unit tests exercise the real entry guards.
+#[cfg(test)]
+thread_local! {
+    static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+fn root() -> PathBuf {
+    #[cfg(test)]
+    if let Some(root) = TEST_ROOT.with(|r| r.borrow().clone()) {
+        return root;
+    }
+    PathBuf::from(ROOT)
+}
+fn safe_path(path: &Path) -> Result<(), String> {
+    #[cfg(test)]
+    if TEST_ROOT.with(|r| {
+        r.borrow()
+            .as_ref()
+            .is_some_and(|root| path.starts_with(root))
+    }) {
+        return Ok(());
+    }
+    crate::init::safe_path(path)
+}
+fn unknown_mutation() -> bool {
+    true
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Record {
+    snapshot: Snapshot,
+    // Pending is durable before the first Incus mutation. On interruption fail
+    // closed; never advertise half a pair or silently accumulate orphan disks.
+    ready: bool,
+    // Fsync BEFORE the first snapshot POST (or deletion). Older records fail closed.
+    #[serde(default = "unknown_mutation")]
+    mutation_started: bool,
+}
+fn directory(project: &str) -> Result<PathBuf, String> {
+    let dir = root().join(project);
+    safe_path(&dir)?;
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(&dir)
+        .map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+fn durable(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let path = dir.join(name);
+    let tmp = dir.join(".pending");
+    safe_path(&path)?;
+    safe_path(&tmp)?;
+    let mut f = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)
+        .map_err(|e| e.to_string())?;
+    f.write_all(bytes)
+        .and_then(|()| f.sync_all())
+        .map_err(|e| e.to_string())?;
+    fs::rename(tmp, path).map_err(|e| e.to_string())?;
+    File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| e.to_string())
+}
+fn remove(dir: &Path, name: &str) -> Result<(), String> {
+    fs::remove_file(dir.join(name)).map_err(|e| e.to_string())?;
+    File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| e.to_string())
+}
+fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
+    let dir = directory(project)?;
+    let mut rows = Vec::new();
+    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry
+            .file_name()
+            .into_string()
+            .map_err(|_| "invalid journal filename")?;
+        if matches!(name.as_str(), "restore.json" | "broker-refresh-required") {
+            continue;
+        }
+        safe_path(&entry.path())?;
+        let stem = name
+            .strip_suffix(".json")
+            .ok_or("incomplete snapshot journal; inspect before continuing")?;
+        let parsed = Snapshot::parse(stem)?;
+        let r: Record = serde_json::from_slice(&fs::read(entry.path()).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        if !r.ready
+            || r.snapshot.name != parsed.name
+            || r.snapshot.kind != parsed.kind
+            || r.snapshot.created != parsed.created
+        {
+            return Err(format!(
+                "incomplete snapshot pair {stem}; inspect Incus and node journal before continuing"
+            ));
+        }
+        rows.push(parsed);
+    }
+    rows.sort_by_key(Snapshot::order);
+    Ok(rows)
+}
+fn save(project: &str, s: &Snapshot, ready: bool, mutation_started: bool) -> Result<(), String> {
+    durable(
+        &directory(project)?,
+        &format!("{}.json", s.name),
+        &serde_json::to_vec(&Record {
+            snapshot: s.clone(),
+            ready,
+            mutation_started,
+        })
+        .map_err(|e| e.to_string())?,
+    )
+}
+fn clock() -> Result<u64, String> {
+    // No environment/config override is compiled into the shipped release.
+    #[cfg(debug_assertions)]
+    {
+        let path = Path::new("/run/vegetableos/snapshot-test-clock");
+        if path.exists() {
+            safe_path(path)?;
+            if fs::read_to_string("/sys/class/dmi/id/sys_vendor")
+                .map_err(|e| e.to_string())?
+                .trim()
+                != "QEMU"
+            {
+                return Err("test clock requires a debug binary inside QEMU".into());
+            }
+            return fs::read_to_string(path)
+                .map_err(|e| e.to_string())?
+                .trim()
+                .parse()
+                .map_err(|_| "invalid test clock".into());
+        }
+    }
+    Ok(SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs())
+}
+fn paths(project: &str, name: &str) -> [String; 2] {
+    [
+        format!("{}/snapshots/{name}", ws::instance_path(project)),
+        format!("{}/snapshots/{name}", ws::volume_path(project)),
+    ]
+}
+fn verify_pair(project: &str, name: &str) -> Result<(), String> {
+    for p in paths(project, name) {
+        incus::api("GET", &p, None, false)?;
+    }
+    Ok(())
+}
+fn prune(project: &str, limit: usize, protected: &[&str]) -> Result<(), String> {
+    allow_start(project)?; // An interrupted restore pins every pair for recovery.
+    let all = rows(project)?;
+    for name in prunable(&all, clock()?, limit, protected) {
+        let s = Snapshot::parse(&name)?;
+        // A failed deletion leaves a non-ready record and blocks more captures.
+        save(project, &s, false, true)?;
+        for p in paths(project, &name) {
+            incus::api("DELETE", &p, None, false)?;
+        }
+        remove(&directory(project)?, &format!("{name}.json"))?;
+        println!("SNAPSHOT-PRUNED: {project} {name}");
+    }
+    if rows(project)?.len() > limit {
+        return Err("snapshot count cap is pinned; refusing capture".into());
+    }
+    Ok(())
+}
+pub(crate) fn allow_start(project: &str) -> Result<(), String> {
+    let path = root().join(project).join("restore.json");
+    safe_path(&path)?;
+    if path.exists() {
+        return Err(
+            "restore recovery required; VM must stay stopped; inspect restore.json and both disks"
+                .into(),
+        );
+    }
+    rows(project)?; // Pending captures/deletions also block start and mutations.
+    Ok(())
+}
+
+// Only a durable no-mutation record can be discarded automatically. A failed
+// resume retains the record so the next tick retries without admitting writers.
+fn recover_pending(
+    dir: &Path,
+    frozen: bool,
+    mut unfreeze: impl FnMut() -> Result<(), String>,
+) -> Result<(), String> {
+    let pending: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|e| e.file_name().to_string_lossy().starts_with("crash-"))
+        .map(|e| {
+            safe_path(&e.path())?;
+            let record: Record =
+                serde_json::from_slice(&fs::read(e.path()).map_err(|e| e.to_string())?)
+                    .map_err(|e| e.to_string())?;
+            if e.file_name().to_str() != Some(&format!("{}.json", record.snapshot.name))
+                || record.snapshot.kind != Kind::Crash
+            {
+                return Err("invalid crash journal record".into());
+            }
+            Ok((e.file_name(), record))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    let pending: Vec<_> = pending.into_iter().filter(|(_, r)| !r.ready).collect();
+    if pending.is_empty() {
+        if frozen {
+            return Err("SNAPSHOT-FROZEN: frozen VM without a recoverable capture record".into());
+        }
+        return Ok(());
+    }
+    if pending.len() != 1 || pending[0].1.mutation_started || dir.join(".pending").exists() {
+        return Err(if frozen {
+            "SNAPSHOT-FROZEN: capture may have mutated Incus; inspect both namespaces"
+        } else {
+            "SNAPSHOT-STUCK: capture may have mutated Incus; inspect both namespaces"
+        }
+        .into());
+    }
+    if frozen {
+        unfreeze().map_err(|e| format!("SNAPSHOT-FROZEN: resume failed: {e}"))?;
+    }
+    remove(
+        dir,
+        pending[0].0.to_str().ok_or("invalid journal filename")?,
+    )?;
+    println!(
+        "SNAPSHOT-RECOVERED: {}; no snapshot mutation attempted",
+        dir.display()
+    );
+    Ok(())
+}
+fn freeze_for_capture(
+    dir: &Path,
+    name: &str,
+    freeze: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if let Err(e) = freeze() {
+        remove(dir, &format!("{name}.json"))?;
+        return Err(e);
+    }
+    Ok(())
+}
+fn capture(project: &str, kind: Kind, protected: &[&str]) -> Result<Option<Snapshot>, String> {
+    allow_start(project)?;
+    let instance = ws::checked_instance(project)?;
+    let expected = if kind == Kind::Clean { 102 } else { 103 };
+    if instance["status_code"] != expected {
+        return Err("clean capture requires stopped VM; crash capture requires running VM".into());
+    }
+    prune(project, CAP - 1, protected)?;
+    if kind == Kind::Crash {
+        let mut admitted = false;
+        crash_if_admitted(crate::pool::snapshot_admit(), || {
+            admitted = true;
+            Ok(())
+        })?;
+        if !admitted {
+            return Ok(None);
+        }
+    } else {
+        crate::pool::snapshot_admit()?;
+    }
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?;
+    let label = if kind == Kind::Clean {
+        "clean"
+    } else {
+        "crash"
+    };
+    let s = Snapshot::parse(&format!("{label}-{}-{}", clock()?, stamp.subsec_nanos()))?;
+    if directory(project)?
+        .join(format!("{}.json", s.name))
+        .exists()
+    {
+        return Err("snapshot name collision".into());
+    }
+    // Refuse collisions in either namespace before recording ownership.
+    for p in paths(project, &s.name) {
+        if incus::api("GET", &p, None, true)?.is_some() {
+            return Err("snapshot already exists outside journal".into());
+        }
+    }
+    save(project, &s, false, false)?;
+    let started = Instant::now();
+    if kind == Kind::Crash {
+        freeze_for_capture(&directory(project)?, &s.name, || {
+            ws::state(project, "freeze")
+        })?;
+    }
+    let result = (|| {
+        save(project, &s, false, true)?;
+        // VM vCPUs are stopped for BOTH storage operations. Never capture RAM;
+        // Incus's stateful snapshots cannot make the custom disk atomic.
+        incus::api(
+            "POST",
+            &format!("{}/snapshots", ws::instance_path(project)),
+            Some(&json!({"name":s.name,"stateful":false})),
+            false,
+        )?;
+        incus::api(
+            "POST",
+            &format!("{}/snapshots", ws::volume_path(project)),
+            Some(&json!({"name":s.name})),
+            false,
+        )?;
+        verify_pair(project, &s.name)?;
+        save(project, &s, true, true)
+    })();
+    // Always attempt resume even when either storage operation fails. If the
+    // process is killed, the next tick recovers only a proven no-mutation record.
+    if kind == Kind::Crash {
+        let resumed = ws::state(project, "unfreeze");
+        println!(
+            "SNAPSHOT-PAUSE: {project} {:.3} ms (freeze request through resume completion)",
+            started.elapsed().as_secs_f64() * 1000.0
+        );
+        resumed?;
+    }
+    result?;
+    println!(
+        "SNAPSHOT-CREATED: {project} {} kind={label} created={} expires={}",
+        s.name,
+        s.created,
+        s.expires()
+    );
+    Ok(Some(s))
+}
+fn clean(project: &str, stop: bool) -> Result<(), String> {
+    let instance = ws::checked_instance(project)?;
+    let running = instance["status_code"] == 103;
+    if running && !stop {
+        return Err("VM is running; use --stop to stop, capture clean, and restart".into());
+    }
+    if running {
+        ws::lifecycle("stop", project)?;
+    }
+    let result = capture(project, Kind::Clean, &[]);
+    if running {
+        ws::lifecycle("start", project)?;
+    }
+    result.map(|_| ())
+}
+fn restore(project: &str, name: &str) -> Result<(), String> {
+    println!("{RESTORE_SCOPE}");
+    Snapshot::parse(name)?;
+    allow_start(project)?;
+    ws::checked_instance(project)?;
+    if !rows(project)?.iter().any(|s| s.name == name) {
+        return Err("no complete snapshot pair with that name".into());
+    }
+    verify_pair(project, name)?;
+    ws::lifecycle("stop", project)?;
+    with_pre_snapshot(
+        || capture(project, Kind::Clean, &[name])?.ok_or("clean capture skipped".into()),
+        |pre| {
+            let dir = directory(project)?;
+            with_restore_barrier(&dir, name, &pre.name, || {
+                println!("PRE-RESTORE-SNAPSHOT: {}", pre.name);
+                // P3 seam: persist BEFORE rollback, outside the guest and snapshot pair.
+                // Broker must revoke the previous binding and issue a fresh one before
+                // clearing this marker/allowing broker access. No credentials exist yet.
+                durable(
+                &dir,
+                "broker-refresh-required",
+                b"revoke old workspace binding and issue new broker credentials before access\n",
+            )?;
+                incus::api(
+                    "PUT",
+                    &ws::instance_path(project),
+                    Some(&json!({"restore":name,"stateful":false})),
+                    false,
+                )?;
+                incus::api(
+                    "PUT",
+                    &ws::volume_path(project),
+                    Some(&json!({"restore":name})),
+                    false,
+                )?;
+                ws::checked_instance(project)?;
+                println!(
+                    "WORKSPACE-RESTORED: {project} {name}; VM left stopped; broker refresh required when P3 is enabled"
+                );
+                Ok(())
+            })
+        },
+    )
+}
+fn with_restore_barrier(
+    dir: &Path,
+    target: &str,
+    pre: &str,
+    rollback: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    durable(
+        dir,
+        "restore.json",
+        &serde_json::to_vec(&json!({"target":target,"pre_restore":pre}))
+            .map_err(|e| e.to_string())?,
+    )?;
+    rollback()?;
+    remove(dir, "restore.json")
+}
+fn tick() -> Result<(), String> {
+    let instances =
+        incus::api("GET", "/instances?recursion=1", None, false)?.ok_or("missing instances")?;
+    let mut failed = false;
+    for instance in instances.as_array().ok_or("invalid instance list")? {
+        let Some(project) = instance["expanded_config"]["user.vegetableos.project"].as_str() else {
+            continue;
+        };
+        let result = (|| {
+            ws::validate_name(project)?;
+            let instance = ws::checked_instance(project)?;
+            // Restore recovery always takes precedence over capture recovery.
+            if !directory(project)?.join("restore.json").exists() {
+                let frozen = instance["status_code"] == 110;
+                recover_pending(&directory(project)?, frozen, || {
+                    ws::state(project, "unfreeze")
+                })
+                .map_err(|e| {
+                    if e.starts_with("SNAPSHOT-") {
+                        e
+                    } else {
+                        format!(
+                            "{}: {e}",
+                            if frozen {
+                                "SNAPSHOT-FROZEN"
+                            } else {
+                                "SNAPSHOT-STUCK"
+                            }
+                        )
+                    }
+                })?;
+            }
+            prune(project, CAP, &[])?;
+            if instance["status_code"] == 103 {
+                capture(project, Kind::Crash, &[])?;
+            }
+            Ok::<(), String>(())
+        })();
+        if let Err(e) = result {
+            eprintln!("SNAPSHOT-TICK-ERROR: {project}: {e}");
+            failed = true;
+        }
+    }
+    if failed {
+        Err("one or more workspace snapshot ticks failed".into())
+    } else {
+        Ok(())
+    }
+}
+pub(crate) fn accepts(args: &[String]) -> bool {
+    matches!(args, [a] if a == "snapshot-tick")
+        || matches!(args, [a,_] if a == "snapshot" || a == "snapshots")
+        || matches!(args, [a,_,flag] if a == "snapshot" && flag == "--stop")
+        || matches!(args, [a,_,_] if a == "restore")
+}
+pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    match args[0].as_str() {
+        "snapshot-tick" => tick(),
+        "snapshot" => clean(&args[1], args.len() == 3),
+        "restore" => restore(&args[1], &args[2]),
+        "snapshots" => {
+            ws::checked_instance(&args[1])?;
+            println!(
+                "NAME KIND CREATED_UNIX EXPIRES_UNIX (newest clean retained even after expiry)"
+            );
+            for s in rows(&args[1])? {
+                println!("{} {:?} {} {}", s.name, s.kind, s.created, s.expires());
+            }
+            Ok(())
+        }
+        _ => Err("invalid snapshot command".into()),
+    }
+}
+
+pub(crate) fn delete_all(project: &str) -> Result<(), String> {
+    allow_start(project)?;
+    for s in rows(project)? {
+        for p in paths(project, &s.name) {
+            if incus::api("GET", &p, None, true)?.is_some() {
+                incus::api("DELETE", &p, None, false)?;
+            }
+        }
+        remove(&directory(project)?, &format!("{}.json", s.name))?;
+    }
+    Ok(())
+}
+pub(crate) fn forget(project: &str) -> Result<(), String> {
+    let dir = directory(project)?;
+    safe_path(&dir)?;
+    fs::remove_dir_all(dir).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    struct Journal(PathBuf);
+    impl Journal {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "veg-snapshot-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir(&path).unwrap();
+            TEST_ROOT.with(|r| *r.borrow_mut() = Some(path.clone()));
+            Self(path)
+        }
+    }
+    impl Drop for Journal {
+        fn drop(&mut self) {
+            TEST_ROOT.with(|r| *r.borrow_mut() = None);
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+    fn assert_blocked(message: &str) {
+        assert!(allow_start("alpha").unwrap_err().contains(message));
+        assert!(prune("alpha", CAP, &[]).unwrap_err().contains(message));
+        assert!(
+            capture("alpha", Kind::Clean, &[])
+                .unwrap_err()
+                .contains(message)
+        );
+        assert!(
+            capture("alpha", Kind::Crash, &[])
+                .unwrap_err()
+                .contains(message)
+        );
+    }
+    #[test]
+    fn failed_or_interrupted_restore_blocks_start_prune_capture_and_success_clears() {
+        let _journal = Journal::new();
+        let dir = directory("alpha").unwrap();
+        let target = Snapshot::parse("clean-1-0").unwrap();
+        let pre = Snapshot::parse("clean-2-0").unwrap();
+        save("alpha", &target, true, true).unwrap();
+        save("alpha", &pre, true, true).unwrap();
+        with_restore_barrier(&dir, &target.name, &pre.name, || {
+            Err("rollback failed".into())
+        })
+        .unwrap_err();
+        assert_blocked("restore recovery required");
+        assert_eq!(rows("alpha").unwrap().len(), 2);
+        // Simulate a process interrupted after the barrier was fsynced.
+        assert!(dir.join("restore.json").exists());
+        with_restore_barrier(&dir, &target.name, &pre.name, || {
+            assert_blocked("restore recovery required");
+            Ok(())
+        })
+        .unwrap();
+        assert!(!dir.join("restore.json").exists());
+        allow_start("alpha").unwrap();
+    }
+    #[test]
+    fn pending_pair_blocks_later_operations() {
+        let _journal = Journal::new();
+        save("alpha", &Snapshot::parse("crash-1-0").unwrap(), false, true).unwrap();
+        assert_blocked("incomplete snapshot pair");
+    }
+    #[test]
+    fn interrupted_capture_without_mutation_unfreezes_and_clears() {
+        let _journal = Journal::new();
+        let s = Snapshot::parse("crash-1-0").unwrap();
+        save("alpha", &s, false, false).unwrap();
+        let dir = directory("alpha").unwrap();
+        let resumed = std::cell::Cell::new(false);
+        recover_pending(&dir, true, || {
+            resumed.set(true);
+            Ok(())
+        })
+        .unwrap();
+        assert!(resumed.get());
+        assert!(rows("alpha").unwrap().is_empty());
+        allow_start("alpha").unwrap();
+    }
+    #[test]
+    fn possible_mutation_stays_blocked_and_failed_resume_keeps_record() {
+        let _journal = Journal::new();
+        let s = Snapshot::parse("crash-1-0").unwrap();
+        let dir = directory("alpha").unwrap();
+        save("alpha", &s, false, true).unwrap();
+        for (frozen, alert) in [(true, "SNAPSHOT-FROZEN"), (false, "SNAPSHOT-STUCK")] {
+            assert!(
+                recover_pending(&dir, frozen, || panic!("unsafe resume"))
+                    .unwrap_err()
+                    .contains(alert)
+            );
+            assert_blocked("incomplete snapshot pair");
+        }
+        save("alpha", &s, false, false).unwrap();
+        assert!(
+            recover_pending(&dir, true, || Err("resume failed".into()))
+                .unwrap_err()
+                .contains("SNAPSHOT-FROZEN")
+        );
+        assert_blocked("incomplete snapshot pair");
+    }
+    #[test]
+    fn freeze_failure_removes_only_its_own_pending_record() {
+        let _journal = Journal::new();
+        let good = Snapshot::parse("clean-1-0").unwrap();
+        let pending = Snapshot::parse("crash-2-0").unwrap();
+        save("alpha", &good, true, true).unwrap();
+        save("alpha", &pending, false, false).unwrap();
+        assert_eq!(
+            freeze_for_capture(&directory("alpha").unwrap(), &pending.name, || Err(
+                "freeze failed".into()
+            )),
+            Err("freeze failed".into())
+        );
+        assert_eq!(rows("alpha").unwrap()[0].name, good.name);
+        assert_eq!(rows("alpha").unwrap().len(), 1);
+        allow_start("alpha").unwrap();
+    }
+    #[test]
+    fn expired_pairs_free_cap_slots_before_unexpired_pairs() {
+        let rows = ["clean-0-1", "clean-1-1", "crash-2-1"].map(|n| Snapshot::parse(n).unwrap());
+        assert_eq!(prunable(&rows, 86402, 2, &[]), vec!["crash-2-1"]);
+        let tied = ["clean-0-99999999", "clean-0-100000000"].map(|n| Snapshot::parse(n).unwrap());
+        assert_eq!(prunable(&tied, 700_000, 64, &[]), vec!["clean-0-99999999"]);
+        assert!(prunable(&tied, 700_000, 0, &["clean-0-99999999"]).is_empty());
+    }
+    #[test]
+    fn refused_or_unreadable_pool_skips_crash_capture() {
+        let captured = std::cell::Cell::new(false);
+        for admission in [
+            Err("POOL-REFUSED: 85%".into()),
+            Err("missing metrics".into()),
+        ] {
+            crash_if_admitted(admission, || {
+                captured.set(true);
+                Ok(())
+            })
+            .unwrap();
+            assert!(!captured.get());
+        }
+        crash_if_admitted(Ok(()), || {
+            captured.set(true);
+            Ok(())
+        })
+        .unwrap();
+        assert!(captured.get());
+    }
+    #[test]
+    fn failed_pre_snapshot_cannot_change_either_disk() {
+        let disks = std::cell::Cell::new(("root-current", "workspace-current"));
+        let result = with_pre_snapshot(
+            || Err("injected pre-snapshot failure".into()),
+            |_: &Snapshot| {
+                disks.set(("old", "old"));
+                Ok(())
+            },
+        );
+        assert!(result.unwrap_err().contains("pre-snapshot"));
+        assert_eq!(disks.get(), ("root-current", "workspace-current"));
+        with_pre_snapshot(
+            || Snapshot::parse("clean-1-0"),
+            |_| {
+                disks.set(("restored", "restored"));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(disks.get(), ("restored", "restored"));
+    }
+    #[test]
+    fn retention_protects_newest_clean_and_restore_target() {
+        let rows = [
+            "clean-0-1",
+            "clean-1-1",
+            "crash-1-1",
+            "crash-2-1",
+            "crash-3-1",
+        ]
+        .map(|n| Snapshot::parse(n).unwrap());
+        assert_eq!(prunable(&rows, 86401, 64, &[]), vec!["crash-1-1"]);
+        assert_eq!(
+            prunable(&rows, 700_000, 64, &["clean-0-1"]),
+            vec!["crash-1-1", "crash-2-1", "crash-3-1"]
+        );
+        assert_eq!(prunable(&rows, 0, 3, &[]), vec!["clean-0-1", "crash-1-1"]);
+        // Future timestamps do not expire on clock rollback, equality expires.
+        assert!(prunable(&rows[3..], 1, 64, &[]).is_empty());
+        assert_eq!(prunable(&rows[3..], 86402, 64, &[]), vec!["crash-2-1"]);
+        let edge = Snapshot::parse("crash-18446744073709551615-0").unwrap();
+        assert!(prunable(&[edge], 100, 64, &[]).is_empty());
+    }
+    #[test]
+    fn names_bind_kind_and_creation_time() {
+        let s = Snapshot::parse("clean-100-12").unwrap();
+        assert_eq!(s.kind, Kind::Clean);
+        assert_eq!(s.created, 100);
+        assert_eq!(s.expires(), 604_900);
+        assert_eq!(Snapshot::parse("crash-100-12").unwrap().expires(), 86500);
+        for bad in [
+            "../clean-1-2",
+            "clean-01-2",
+            "clean-1",
+            "pre-1-2",
+            "crash-1-2/x",
+            "clean-1-1000000000",
+        ] {
+            assert!(Snapshot::parse(bad).is_err(), "{bad}");
+        }
+    }
+}

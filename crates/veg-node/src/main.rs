@@ -4,6 +4,7 @@ mod incus;
 mod init;
 mod net;
 mod pool;
+mod snapshot;
 mod vsock;
 mod workspace;
 

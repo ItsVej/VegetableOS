@@ -33,6 +33,8 @@ fn commands(tag: &str) -> [Command; 4] {
     lint.args([
         "run",
         "--rm",
+        "--pull=never",
+        "--network=none",
         tag,
         "bootc",
         "container",
@@ -44,7 +46,8 @@ fn commands(tag: &str) -> [Command; 4] {
 
 pub fn run(args: &[String]) -> Result<(), String> {
     let tag = parse_tag(args)?;
-    for mut command in commands(tag) {
+    let [build, rechunk, verify, lint] = commands(tag);
+    for mut command in [build, rechunk, verify, lint] {
         let status = command
             .status()
             .map_err(|error| format!("{command:?}: {error}"))?;
@@ -96,6 +99,8 @@ mod tests {
             [
                 "run",
                 "--rm",
+                "--pull=never",
+                "--network=none",
                 "veg:test",
                 "bootc",
                 "container",

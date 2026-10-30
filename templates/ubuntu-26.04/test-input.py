@@ -34,13 +34,22 @@ try:
             with source.open('rb') as stream:
                 assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
             shutil.copyfile(source, stage / artifact['name'])
-    if sys.argv[2:] == ['--workspace']:
+    if sys.argv[2:] in (['--workspace'], ['--restore']):
         shutil.copyfile(root / 'xtask/itest/worktree-guest.sh', stage / 'worktree-guest.sh')
         binaries = {}
         for name in ('veg-node',):
             source = root / 'target/debug' / name
             shutil.copyfile(source, stage / name)
             binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if sys.argv[2:] == ['--restore']:
+            for source, name in (
+                (root / 'target/debug/veg', 'veg'),
+                (root / 'target/release/veg-node', 'veg-node-release'),
+                *[(root / 'image/rootfs/usr/lib/systemd/system' / f'vegetableos-snapshots.{suffix}',
+                   f'vegetableos-snapshots.{suffix}') for suffix in ('service', 'timer')],
+            ):
+                shutil.copyfile(source, stage / name)
+                binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
         (stage / 'test-binaries.json').write_text(json.dumps(binaries))
     else:
         assert not sys.argv[2:]

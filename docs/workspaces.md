@@ -261,3 +261,104 @@ Every timed row finishes with a usable built tree; prepare/cleanup are excluded.
 These measurements have warm OS/package caches, tiny inputs, two workspace vCPUs inside a four-vCPU dev VM, nested KVM and
 possible CPU contention; they do not predict a large project's latency or
 network installation cost. Exact commands and raw timings are in suite output.
+
+## Local disk snapshots and restore
+
+As root on the node:
+
+```sh
+veg-node workspace snapshot my-project          # VM must be stopped
+veg-node workspace snapshot my-project --stop   # stop, capture, restart if running
+veg-node workspace snapshots my-project
+veg-node workspace restore my-project clean-1793350000-123456789
+# The owner CLI delegates to the same fixed node binary where installed:
+veg restore my-project clean-1793350000-123456789
+```
+
+**Restore rolls back this workspace's local disks and the instance's own Incus
+configuration and devices to the snapshot. It does not undo pushes, messages,
+spend or anything outside the VM.** It stops the VM, takes a clean
+pre-restore pair, verifies both snapshots exist, then rolls back the VM root
+and its dedicated custom block volume. A failed pre-snapshot aborts rollback.
+The pre-restore pair is listed as a clean snapshot and can itself be restored.
+Restore always leaves the VM **stopped**, so the owner can inspect it before
+starting it. No network API or fleet MCP restore tool exists. Node-verified
+passkey gating is #VOBP4T2; this Phase 2 entry is root-only and CLI-only.
+
+Each snapshot name binds its kind and creation time (`clean-<unix seconds>-<nanoseconds>`
+or `crash-<unix seconds>-<nanoseconds>`). Both Incus snapshot namespaces use that
+same name: the instance root/config disks and `custom/ws-<project>`. Root-owned
+records under `/var/lib/vegetableos/snapshots/<project>` are stored **outside**
+the guest and rollback. A pending record is fsynced before capture; only after
+both Incus snapshots exist is its ready record atomically replaced and fsynced.
+This journal was chosen over independent Incus descriptions because it can
+represent incomplete pairs and persist a restore recovery barrier. Listings show
+complete pairs, kind, creation and nominal expiry as Unix seconds.
+
+Clean pairs require a stopped VM and expire after seven days. Crash pairs
+expire after 24 hours. The enabled `vegetableos-snapshots.timer` invokes the
+root-only oneshot `vegetableos-snapshots.service` every 30 minutes. It captures
+running workspaces and prunes stopped ones too; a missing local Incus socket
+skips the service without enabling Incus at boot. Capture freezes the VM across
+both snapshot operations, then resumes it even if either operation fails.
+`SNAPSHOT-PAUSE` measures the freeze request through completion of resume,
+including both storage operations. Crash snapshots contain disk state, not RAM
+or application transactions; expect filesystem/application crash recovery.
+
+The hard limit is **64 pairs per workspace**. Pruning runs before capture,
+reserving a slot, and on every scheduled tick. It removes expired pairs and
+then oldest pairs needed to fit the count limit, always preserving the newest
+clean pair even past its nominal expiry. Future timestamps do not expire on a
+backward clock step; saturated timestamp arithmetic cannot wrap. All lifecycle,
+snapshot, prune and restore operations share the node's workspace lock. A restore
+pins its target while making room for the pre-snapshot, and holds that lock
+through both rollbacks. No simultaneous tick can delete its target or pre-pair.
+Explicit workspace deletion removes its pairs before deleting the disks.
+
+Every capture runs #VOBP2T1 admission plus conservative headroom for a pair
+(256 MiB data, 32 MiB thin metadata); projected data or metadata at 85% refuses.
+The timer logs `SNAPSHOT-SKIP` on refused or unreadable pool admission. Snapshot
+extents share existing thin data; subsequent writes still consume space. These
+are point-in-time checks: unrelated running workloads can consume pool capacity
+after admission, just as with workspace creation. This is not a storage quota.
+
+A pending capture/deletion blocks start and further snapshot mutations. The
+journal records whether any Incus snapshot mutation may have started, fsynced
+before the first request. A failed freeze removes its own no-mutation record.
+On the next tick, a crash record proving no mutation was attempted allows
+unfreeze and removal (`SNAPSHOT-RECOVERED`). A possible mutation remains blocked
+with `SNAPSHOT-FROZEN` or `SNAPSHOT-STUCK`; inspect **both** Incus namespaces.
+Never remove an uncertain pending record without reconciling its pair. Rollback of two disks cannot be one Incus transaction: a durable
+`restore.json` records target and pre-pair before the first rollback. A failed or
+interrupted rollback retains this barrier, blocks node-local start and pruning,
+and leaves both recovery pairs for root operator recovery. `boot.autostart=false`
+prevents reboot from bypassing that barrier. Direct root Incus operations remain
+outside this CLI's coordination boundary.
+
+The host-side `broker-refresh-required` marker is fsynced before rollback and
+survives it. #VOBP3T1 must consume it by revoking the old workspace binding and
+issuing new broker credentials before broker access resumes; Phase 2 has no
+broker credentials to rotate. P3 broker bindings must not live in the instance's
+Incus configuration, which is rolled back with the snapshot. It is never a token, approval or guest file.
+
+`cargo xtask itest restore` uses the cached installer ISO, verified template and
+current binaries/units over a read-only transport disk in the NIC-less dev VM.
+It tests both-disk deletion/recovery, recovery of the deleted state via the
+pre-pair, a read-only journal fault that aborts pre-snapshot, real timer dispatch
+and measured pause, all 64 cap slots, and scheduled expiry. Only a **debug** node
+binary inside QEMU can read the root-owned
+`/run/vegetableos/snapshot-test-clock`; no such override is compiled into the
+shipped release. The suite also runs that release with a future test-clock file
+to prove it ignores the file. The suite records guest boot delays and masks wait-online services only in its
+scratch workspace before capture, avoiding repeated DHCP waits on the deny-all
+bridge. Timer acceleration uses a runtime systemd override inside the disposable
+VM. The production schedule/retentions/cap are unchanged.
+
+Image validation uses the real `cargo xtask image` and `image/Containerfile`,
+including its node build stage and snapshot timer enablement. There is no offline
+image overlay. The restore suite must boot an ISO rebuilt from that image. It
+also injects the current debug `veg-node`, debug `veg`, release `veg-node` and
+snapshot service/timer files over its read-only transport disk, with recorded
+SHA-256 checksums. Restore fault coverage includes a real Incus volume rollback
+failure, a pinned restore barrier through an expired tick, and frozen capture
+recovery/refusal.

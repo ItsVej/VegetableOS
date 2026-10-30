@@ -4,6 +4,9 @@ pub mod install_config;
 pub mod media;
 pub mod validation;
 
+/// Scope shared by the node restore path and owner CLI.
+pub const RESTORE_SCOPE: &str = "Restore rolls back this workspace's local disks and the instance's own Incus configuration and devices to the snapshot. It does not undo pushes, messages, spend or anything outside the VM.";
+
 /// Version of the `veg` runtime, shared by every daemon and the CLI.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 

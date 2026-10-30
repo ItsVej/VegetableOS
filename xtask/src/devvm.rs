@@ -166,7 +166,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
     if dir
         .parent()
         .and_then(Path::file_name)
-        .is_some_and(|n| n == "worktree")
+        .is_some_and(|n| n == "worktree" || n == "restore")
     {
         // Only the offline worktree suite requires the prebuilt image.
         output(Command::new("docker").args([
@@ -342,13 +342,17 @@ pub fn worktree_test() -> Result<(), String> {
     offline_test("worktree")
 }
 
+pub fn restore_test() -> Result<(), String> {
+    offline_test("restore")
+}
+
 pub fn workspace_test() -> Result<(), String> {
     offline_test("workspace")
 }
 
 fn offline_test(suite: &str) -> Result<(), String> {
     let root = itest::workspace()?;
-    let template = matches!(suite, "template" | "workspace" | "worktree");
+    let template = matches!(suite, "template" | "workspace" | "worktree" | "restore");
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
         &root,
@@ -361,7 +365,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
         ));
     }
     let iso = root.join("target/iso/vegetableos-live.iso");
-    let script: &[u8] = if suite == "worktree" {
+    let script: &[u8] = if suite == "restore" {
+        include_bytes!("../itest/restore.sh")
+    } else if suite == "worktree" {
         include_bytes!("../itest/worktree.sh")
     } else if suite == "workspace" {
         include_bytes!("../itest/workspace.sh")
@@ -371,7 +377,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
         include_bytes!("../itest/pool.sh")
     };
     fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
-    if matches!(suite, "workspace" | "worktree") {
+    if matches!(suite, "workspace" | "worktree" | "restore") {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
     if template {
@@ -380,8 +386,12 @@ fn offline_test(suite: &str) -> Result<(), String> {
                 .current_dir(&root)
                 .arg(root.join("templates/ubuntu-26.04/test-input.py"))
                 .arg(&dir)
-                .args(if matches!(suite, "workspace" | "worktree") {
-                    vec!["--workspace"]
+                .args(if matches!(suite, "workspace" | "worktree" | "restore") {
+                    vec![if suite == "restore" {
+                        "--restore"
+                    } else {
+                        "--workspace"
+                    }]
                 } else {
                     vec![]
                 }),
@@ -422,7 +432,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "worktree" {
+    let marker = if suite == "restore" {
+        "RESTORE-SUITE-COMPLETE"
+    } else if suite == "worktree" {
         "WORKTREE-SUITE-COMPLETE"
     } else if suite == "workspace" {
         "WORKSPACE-SUITE-COMPLETE"
