@@ -1671,6 +1671,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "veg-guest"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "veg-hub"
 version = "0.0.0"
 dependencies = [

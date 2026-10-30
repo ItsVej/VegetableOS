@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **2.4.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **2.5.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Harnesses and model clients remain separate tasks.
 
@@ -55,7 +55,7 @@ the definition. Later tiers extend this definition and the install step;
   upstream release URLs and SHA-256 hashes. These hashes pin the downloaded
   public artifacts; they are not a claim of upstream signature verification.
 
-All 93 inventory entries (42 from T2, 18 runtime, 16 T4 and 17 T5 entries) are pinned.
+All 95 inventory entries (42 from T2, 18 runtime, 16 T4, 17 T5 and two T7 entries) are pinned.
 On Ubuntu 26.04 the unprefixed coreutils are uutils (Ubuntu's default, founder decision 2026-10-29), and GNU coreutils is installed as gnu* commands.
 The inventory checks uutils **0.10.0** through unprefixed `ls`, pins
 `coreutils-from-uutils` **0.0.0~ubuntu25**, and verifies `/usr/bin/ls` resolves
@@ -591,7 +591,7 @@ retaining logs under `target/itest/template/`. No other dev VM is reused.
 Lifecycle VMs attach an Incus custom block volume as the `workspace` device
 (`io.bus=virtio-blk`, serial `incus_workspace`). The enabled
 `veg-workspace-volume.service` formats only that blank disk as btrfs and mounts
-it at `/workspace` with `compress=zstd:1,noatime`. Existing btrfs data survives
+it at `/workspace` with `compress=zstd:1,noatime,user_subvol_rm_allowed`. Existing btrfs data survives
 stop/start; any other signature is refused. The service binds to the exact
 by-id device unit, with a 10-second device-job timeout. An absent disk fails
 its start dependency loudly. The underlying empty mountpoint is root-owned
@@ -599,3 +599,23 @@ mode `0555`; only the mounted btrfs filesystem is writable by `ubuntu`.
 A diskless template smoke VM asserts this failure and denied agent writes,
 then checks tools in `/home` and `/tmp`; it does not need a workspace volume. The host never mounts guest data. #VOBP2T7 worktrees use
 this fixed mount path. See [workspace lifecycle](../../docs/workspaces.md).
+
+## T7 guest worktrees
+
+`veg-guest 0.1.0` is compiled offline from this repository with the pinned Rust
+compiler using `--target x86_64-unknown-linux-gnu` and
+`RUSTFLAGS='-C target-feature=+crt-static'`. It is a static PIE executable;
+`build.py` records its SHA-256 and assembly checks it before installing it at
+`/usr/local/bin/veg-guest`. Assembly runs `--version` in the Ubuntu chroot; the
+workspace integration runs it as the agent account in Ubuntu 26.04. Its only
+linked crate dependencies are the workspace's existing serde/serde_json stack,
+covered by the repository licence gate. The first-party version is checked
+against the crate manifest rather than an upstream download URL.
+
+The signed, SHA-256-pinned Ubuntu cloud base already contains `btrfs-progs
+6.17.1-1build1`. `downloads.json` records that base package's provenance on the
+`ubuntu.img` entry; assembly asserts the installed dpkg version. No additional
+package or artifact download is needed. The inventory now lists it explicitly.
+The mount option `user_subvol_rm_allowed` lets `ubuntu` delete its own worktrees
+without sudo; zstd:1 and noatime remain enabled. Layout, dirty-source semantics,
+path relocation, JSON schema and limitations are in [workspaces](../../docs/workspaces.md).

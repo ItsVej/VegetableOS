@@ -145,6 +145,17 @@ install -d -m 0555 -o root -g root root/workspace
 mkdir -p 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d'
 printf '[Unit]\nJobRunningTimeoutSec=10s\n' > 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d/timeout.conf'
 chroot root systemctl enable veg-workspace-volume.service
+(cd /work && sha256sum -c veg-guest.sha256)
+install -m 755 /work/veg-guest root/usr/local/bin/veg-guest
+chroot root /usr/local/bin/veg-guest --version
+chroot root btrfs --version
+python3 - <<'BASE_PACKAGES'
+import json, subprocess
+base = next(a for a in json.load(open('/definition/downloads.json'))['artifacts'] if a['name'] == 'ubuntu.img')
+for package, expected in base.get('packages', {}).items():
+    actual = subprocess.check_output(['chroot', 'root', 'dpkg-query', '-W', '-f=${Version}', package], text=True)
+    assert actual == expected, (package, actual, expected)
+BASE_PACKAGES
 mkdir -p root/usr/share/vegetableos
 cp /definition/tools.json /definition/updater-pattern.txt /definition/THIRD_PARTY_NOTICES.md root/usr/share/vegetableos/
 umount root/dev root/proc root/sys

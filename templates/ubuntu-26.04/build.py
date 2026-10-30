@@ -143,6 +143,15 @@ def install_debs(cache, root, lock):
 
 
 def main():
+    # Static GNU target avoids depending on the bench's glibc version. Proc
+    # macros still build for the host; only the executable uses crt-static.
+    subprocess.run(['cargo', 'build', '--locked', '--offline', '--release',
+                    '--target', 'x86_64-unknown-linux-gnu', '-p', 'veg-guest'],
+                   cwd=DEFINITION.parents[1], env={**os.environ, 'CARGO_TARGET_DIR': str(OUT / 'guest-build'),
+                                  'RUSTFLAGS': '-C target-feature=+crt-static'}, check=True)
+    binary = OUT / 'guest-build/x86_64-unknown-linux-gnu/release/veg-guest'
+    shutil.copyfile(binary, OUT / 'veg-guest')
+    (OUT / 'veg-guest.sha256').write_text(digest(OUT / 'veg-guest') + '  veg-guest\n')
     cache = OUT / 'cache'
     cache.mkdir(exist_ok=True)
     lock = json.loads((DEFINITION / 'downloads.json').read_text())

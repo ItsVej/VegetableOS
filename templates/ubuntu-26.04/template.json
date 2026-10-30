@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "version": "2.4.0",
+  "version": "2.5.0",
   "architecture": "x86_64",
   "source_date_epoch": 1793232000,
   "tools": [
@@ -969,6 +969,26 @@
       "pattern": "\\b8681\\b",
       "package": "llama.cpp-tools",
       "package_version": "8681+dfsg-1"
+    },
+    {
+      "name": "veg-guest",
+      "version": "0.1.0",
+      "purpose": "Guest-local warm btrfs worktrees; no listener or host execution channel.",
+      "command": ["veg-guest", "--version"],
+      "pattern": "^veg-guest 0\\.1\\.0$",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/ItsVej/VegetableOS"
+    },
+    {
+      "name": "btrfs-progs",
+      "version": "6.17.1",
+      "purpose": "Create, snapshot and remove agent-owned subvolumes on the workspace volume.",
+      "command": ["btrfs", "--version"],
+      "pattern": "^btrfs-progs v6\\.17\\.1$",
+      "package": "btrfs-progs",
+      "package_version": "6.17.1-1build1",
+      "license": "GPL-2.0-only",
+      "source_url": "https://github.com/kdave/btrfs-progs"
     }
   ],
   "hello_world": {
