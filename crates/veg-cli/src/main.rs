@@ -2,6 +2,7 @@
 mod cloudflare;
 mod fat;
 mod iso;
+mod workspace;
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -15,6 +16,11 @@ fn main() {
     } else if args.first().map(String::as_str) == Some("cloudflare") {
         // Cloudflare setup renders its own diagnostics and closes the wizard frame.
         if cloudflare::run(&args[1..]).is_err() {
+            std::process::exit(1);
+        }
+    } else if args.first().map(String::as_str) == Some("workspace") {
+        if let Err(e) = workspace::run(&args[1..]) {
+            eprintln!("veg: {e}");
             std::process::exit(1);
         }
     } else if args.first().map(String::as_str) == Some("iso") {

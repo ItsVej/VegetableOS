@@ -45,6 +45,17 @@ if sys.argv[1:] == ['--environment-only']:
     sys.exit(0)
 
 
+# A NIC-less template smoke VM intentionally has no workspace disk. Assert the
+# same fail-closed state as a broken workspace; smoke tools use /home or /tmp.
+assert not pathlib.Path('/dev/disk/by-id/virtio-incus_workspace').exists()
+assert subprocess.run(['systemctl', 'start', 'veg-workspace-volume.service'], capture_output=True).returncode != 0
+assert not os.path.ismount('/workspace')
+assert pathlib.Path('/workspace').stat().st_uid == 0
+assert pathlib.Path('/workspace').stat().st_mode & 0o777 == 0o555
+assert subprocess.run(['runuser', '-u', 'ubuntu', '--', 'touch', '/workspace/should-fail'], capture_output=True).returncode != 0
+print('TEMPLATE-WORKSPACE-DISKLESS PASS: required device fails; agent cannot write root mountpoint; smoke uses /home and /tmp', flush=True)
+
+
 def login(command, shell='fish', cwd='/home/ubuntu'):
     return subprocess.run(['runuser', '-u', 'ubuntu', '--', 'env', '-i',
                            'HOME=/home/ubuntu', 'USER=ubuntu', 'LOGNAME=ubuntu',

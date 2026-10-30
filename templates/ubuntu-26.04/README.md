@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **2.3.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **2.4.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Harnesses and model clients remain separate tasks.
 
@@ -585,3 +585,17 @@ ACPI shutdown did not complete within 60 seconds on this bench; graceful workspa
 lifecycle/shutdown validation belongs to T6/T8. The
 outer harness removes disposable disks/firmware/input files after QEMU exits,
 retaining logs under `target/itest/template/`. No other dev VM is reused.
+
+## Persistent workspace disk
+
+Lifecycle VMs attach an Incus custom block volume as the `workspace` device
+(`io.bus=virtio-blk`, serial `incus_workspace`). The enabled
+`veg-workspace-volume.service` formats only that blank disk as btrfs and mounts
+it at `/workspace` with `compress=zstd:1,noatime`. Existing btrfs data survives
+stop/start; any other signature is refused. The service binds to the exact
+by-id device unit, with a 10-second device-job timeout. An absent disk fails
+its start dependency loudly. The underlying empty mountpoint is root-owned
+mode `0555`; only the mounted btrfs filesystem is writable by `ubuntu`.
+A diskless template smoke VM asserts this failure and denied agent writes,
+then checks tools in `/home` and `/tmp`; it does not need a workspace volume. The host never mounts guest data. #VOBP2T7 worktrees use
+this fixed mount path. See [workspace lifecycle](../../docs/workspaces.md).

@@ -2,12 +2,17 @@
 mod admission;
 mod incus;
 mod init;
+mod net;
 mod pool;
+mod vsock;
+mod workspace;
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let result = if args.first().is_some_and(|s| s == "pool") {
         pool::run(&args[1..])
+    } else if args.first().is_some_and(|s| s == "workspace") {
+        workspace::run(&args[1..])
     } else {
         init::run(&args)
     };

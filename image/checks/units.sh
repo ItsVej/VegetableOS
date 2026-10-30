@@ -96,6 +96,14 @@ root_error='veg-node: init requires effective uid 0 (including --dry-run)'
   echo "pool commands must require root"; fail=1;
 }
 
+# Node-local workspace operations are root-only, before Incus starts.
+for action in create start stop delete verify; do
+  [ "$(unprivileged_node workspace "$action" example)" = 'veg-node: workspace requires effective uid 0 on the node' ] || {
+    echo "workspace $action must require root"; fail=1;
+  }
+done
+[ "$fail" != 0 ] || echo 'WORKSPACE-UNPRIVILEGED-DISPATCH-PASS: all node-local operations require root'
+
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
 systemctl list-unit-files --state=enabled --no-legend --no-pager | awk '{print $1}' | sort > /tmp/enabled-actual.txt

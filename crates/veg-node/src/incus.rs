@@ -70,12 +70,7 @@ fn decode<T: DeserializeOwned>(body: &[u8], missing_ok: bool) -> Result<Option<T
         .map_err(|e| format!("invalid Incus REST metadata: {e}"))
 }
 
-fn request<T: DeserializeOwned>(
-    method: &str,
-    path: &str,
-    body: Option<&NewStoragePool>,
-    missing_ok: bool,
-) -> Result<Option<T>, String> {
+fn raw(method: &str, path: &str, body: Option<&serde_json::Value>) -> Result<Vec<u8>, String> {
     let mut command = Command::new("/usr/bin/curl");
     // -q MUST be first: never load root's curlrc, proxy, redirect or auth config.
     command.args([
@@ -91,7 +86,7 @@ fn request<T: DeserializeOwned>(
         "--connect-timeout",
         "3",
         "--max-time",
-        "120",
+        "330",
         "--max-filesize",
         "1048576",
         "--unix-socket",
@@ -116,7 +111,46 @@ fn request<T: DeserializeOwned>(
             String::from_utf8_lossy(&result.stderr).trim()
         ));
     }
-    decode(&result.stdout, missing_ok)
+    Ok(result.stdout)
+}
+fn request<T: DeserializeOwned>(
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+    missing_ok: bool,
+) -> Result<Option<T>, String> {
+    decode(&raw(method, path, body)?, missing_ok)
+}
+
+/// Wait for Incus's async operation over the same fixed root-only Unix socket.
+pub fn api(
+    method: &str,
+    path: &str,
+    body: Option<&serde_json::Value>,
+    missing_ok: bool,
+) -> Result<Option<serde_json::Value>, String> {
+    let bytes = raw(method, path, body)?;
+    let response: Response = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if response.kind != "async" {
+        return decode(&bytes, missing_ok);
+    }
+    let id = response.metadata["id"]
+        .as_str()
+        .ok_or("Incus operation has no id")?;
+    if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
+        return Err("invalid Incus operation id".into());
+    }
+    let operation: serde_json::Value = request(
+        "GET",
+        &format!("/operations/{id}/wait?timeout=300"),
+        None,
+        false,
+    )?
+    .ok_or("missing Incus operation")?;
+    if operation["status_code"] != 200 || operation["err"].as_str().is_none_or(|e| !e.is_empty()) {
+        return Err(format!("Incus operation failed: {}", operation["err"]));
+    }
+    Ok(Some(operation))
 }
 
 pub fn server() -> Result<Server, String> {
@@ -126,7 +160,12 @@ pub fn pool() -> Result<Option<StoragePool>, String> {
     request("GET", "/storage-pools/workspaces", None, true)
 }
 pub fn create(pool: &NewStoragePool) -> Result<(), String> {
-    request::<serde_json::Value>("POST", "/storage-pools", Some(pool), false)?;
+    request::<serde_json::Value>(
+        "POST",
+        "/storage-pools",
+        Some(&serde_json::to_value(pool).map_err(|e| e.to_string())?),
+        false,
+    )?;
     Ok(())
 }
 pub fn resources() -> Result<Resources, String> {
