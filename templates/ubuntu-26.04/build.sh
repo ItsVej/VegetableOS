@@ -136,6 +136,7 @@ cp root/etc/atuin/config.toml root/etc/skel/.config/atuin/config.toml
 chroot root chown -R ubuntu:ubuntu /home/ubuntu/.config
 python3 /definition/runtimes.py /work/root
 python3 /definition/infrastructure.py /work/root
+python3 /definition/browser_media.py /work/root
 mkdir -p root/usr/share/vegetableos
 cp /definition/tools.json /definition/updater-pattern.txt /definition/THIRD_PARTY_NOTICES.md root/usr/share/vegetableos/
 umount root/dev root/proc root/sys
@@ -154,6 +155,6 @@ properties:
   release: resolute
   variant: vegetableos-toolkit
   version: "$version"
-  description: "VegetableOS Ubuntu 26.04 CLI, runtimes and infrastructure $version"
+  description: "VegetableOS Ubuntu 26.04 agent toolkit $version"
 META
 tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C metadata -cJf "ubuntu-26.04-$version.metadata.tar.xz" metadata.yaml

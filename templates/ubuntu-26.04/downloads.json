@@ -1091,6 +1091,2785 @@
       "url": "https://github.com/pnpm/pnpm/archive/refs/tags/v12.15.0.tar.gz",
       "sha256": "a4e58c4bc5113d4539463a7f65708032f7dc8b8b6c4106675c8e2a7e08c754b8",
       "notice_for": "pnpm"
+    },
+    {
+      "name": "at-spi2-common_2.60.4-0ubuntu0.1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/at-spi2-core/at-spi2-common_2.60.4-0ubuntu0.1_all.deb",
+      "sha256": "2ed4e9bf31e9d76c65ec60c79dcdde5be27979b67d7c5e1a8b7d32cc97c82c41",
+      "kind": "deb",
+      "package": "at-spi2-common",
+      "version": "2.60.4-0ubuntu0.1",
+      "group": "browser"
+    },
+    {
+      "name": "fonts-dejavu-mono_2.37-8build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/fonts-dejavu/fonts-dejavu-mono_2.37-8build1_all.deb",
+      "sha256": "bf5ad873961972ea8f1299ef99c1854715e68d9aa798830fb78c5b222ddeb4b9",
+      "kind": "deb",
+      "package": "fonts-dejavu-mono",
+      "version": "2.37-8build1",
+      "group": "browser"
+    },
+    {
+      "name": "fonts-dejavu-core_2.37-8build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/fonts-dejavu/fonts-dejavu-core_2.37-8build1_all.deb",
+      "sha256": "f4606b12eb41ddf7932d3a1ebc2019f9bbf90d0824943a2dc0c77a00f43019f2",
+      "kind": "deb",
+      "package": "fonts-dejavu-core",
+      "version": "2.37-8build1",
+      "group": "browser"
+    },
+    {
+      "name": "fonts-liberation_1%3a2.1.5-3build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/fonts-liberation/fonts-liberation_2.1.5-3build1_all.deb",
+      "sha256": "47f156bc945cfc69cf2f2a0c19b8c82b67a685738d3846673462de6a73266e1b",
+      "kind": "deb",
+      "package": "fonts-liberation",
+      "version": "1:2.1.5-3build1",
+      "group": "browser"
+    },
+    {
+      "name": "fontconfig-config_2.17.1-3ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/fontconfig/fontconfig-config_2.17.1-3ubuntu1_amd64.deb",
+      "sha256": "304cc61f61b94399453db02e1032d9f74a0bd737307acb4ed847f8da9406b8c1",
+      "kind": "deb",
+      "package": "fontconfig-config",
+      "version": "2.17.1-3ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "libfontconfig1_2.17.1-3ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/fontconfig/libfontconfig1_2.17.1-3ubuntu1_amd64.deb",
+      "sha256": "72ba4fc43155566b46442b741a6892d5d1f1581ba58cdfd037aabf47ad9080f7",
+      "kind": "deb",
+      "package": "libfontconfig1",
+      "version": "2.17.1-3ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "fontconfig_2.17.1-3ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/fontconfig/fontconfig_2.17.1-3ubuntu1_amd64.deb",
+      "sha256": "5f87d9f0ff7189e5dbf7bedd1ef6c09ea81747bc68dd5263ea811b471f23ee65",
+      "kind": "deb",
+      "package": "fontconfig",
+      "version": "2.17.1-3ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "libasound2-data_1.2.15.3-1ubuntu1.1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/alsa-lib/libasound2-data_1.2.15.3-1ubuntu1.1_all.deb",
+      "sha256": "aad0eb27b9fab12c9fa9ed0b223c7ce871003fd3a564ad8eca4ecdea978ac347",
+      "kind": "deb",
+      "package": "libasound2-data",
+      "version": "1.2.15.3-1ubuntu1.1",
+      "group": "browser"
+    },
+    {
+      "name": "libasound2t64_1.2.15.3-1ubuntu1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/alsa-lib/libasound2t64_1.2.15.3-1ubuntu1.1_amd64.deb",
+      "sha256": "96e20cf5c9095ef54ba46fccffea5c01cf2de17a1012c5683a67e43504a6d726",
+      "kind": "deb",
+      "package": "libasound2t64",
+      "version": "1.2.15.3-1ubuntu1.1",
+      "group": "browser"
+    },
+    {
+      "name": "libatk1.0-0t64_2.60.4-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/at-spi2-core/libatk1.0-0t64_2.60.4-0ubuntu0.1_amd64.deb",
+      "sha256": "6308ae8c10599780f0e672a39930c07639523bf3f7406f90ee7dada6acd505a0",
+      "kind": "deb",
+      "package": "libatk1.0-0t64",
+      "version": "2.60.4-0ubuntu0.1",
+      "group": "browser"
+    },
+    {
+      "name": "libxi6_2%3a1.8.2-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxi/libxi6_1.8.2-2_amd64.deb",
+      "sha256": "b975dd89cac8c32a3cf622e1b7f5434db59f37eda87dfee399d0806d9953db0a",
+      "kind": "deb",
+      "package": "libxi6",
+      "version": "2:1.8.2-2",
+      "group": "browser"
+    },
+    {
+      "name": "libxres1_2%3a1.2.1-1build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxres/libxres1_1.2.1-1build2_amd64.deb",
+      "sha256": "c7794a754880ef7bde4a73c0257dd48d8e3f387ee1618ba97f8e5cf5cdd7c80f",
+      "kind": "deb",
+      "package": "libxres1",
+      "version": "2:1.2.1-1build2",
+      "group": "browser"
+    },
+    {
+      "name": "libatspi2.0-0t64_2.60.4-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/at-spi2-core/libatspi2.0-0t64_2.60.4-0ubuntu0.1_amd64.deb",
+      "sha256": "6db6e1d7d40f15d38ab5ec302463ac502a057560294d9c73ede22998f733fbd8",
+      "kind": "deb",
+      "package": "libatspi2.0-0t64",
+      "version": "2.60.4-0ubuntu0.1",
+      "group": "browser"
+    },
+    {
+      "name": "libatk-bridge2.0-0t64_2.60.4-0ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/at-spi2-core/libatk-bridge2.0-0t64_2.60.4-0ubuntu0.1_amd64.deb",
+      "sha256": "c634e1fd25dff5d0ff5384bf3ac9d784725e776448591283cee67deaced29c27",
+      "kind": "deb",
+      "package": "libatk-bridge2.0-0t64",
+      "version": "2.60.4-0ubuntu0.1",
+      "group": "browser"
+    },
+    {
+      "name": "libavahi-common-data_0.8-18ubuntu1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/avahi/libavahi-common-data_0.8-18ubuntu1.1_amd64.deb",
+      "sha256": "db013cab614418c47073faac4e16f652cb4532458cd8b919f70c717f235d1091",
+      "kind": "deb",
+      "package": "libavahi-common-data",
+      "version": "0.8-18ubuntu1.1",
+      "group": "browser"
+    },
+    {
+      "name": "libavahi-common3_0.8-18ubuntu1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/avahi/libavahi-common3_0.8-18ubuntu1.1_amd64.deb",
+      "sha256": "2213977fd25dab90f3566d3163576955eb74dc89954c48ba6e2bd960fdcd45e2",
+      "kind": "deb",
+      "package": "libavahi-common3",
+      "version": "0.8-18ubuntu1.1",
+      "group": "browser"
+    },
+    {
+      "name": "libavahi-client3_0.8-18ubuntu1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/avahi/libavahi-client3_0.8-18ubuntu1.1_amd64.deb",
+      "sha256": "a0677750521663c898d25ddd0566127712ff4803108ec67182330a27fce85774",
+      "kind": "deb",
+      "package": "libavahi-client3",
+      "version": "0.8-18ubuntu1.1",
+      "group": "browser"
+    },
+    {
+      "name": "libpixman-1-0_0.46.4-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/pixman/libpixman-1-0_0.46.4-1_amd64.deb",
+      "sha256": "55a274db32d4824a1f1a48c42e959fe4293a4e4b545d400d89949cfabe160cc3",
+      "kind": "deb",
+      "package": "libpixman-1-0",
+      "version": "0.46.4-1",
+      "group": "browser"
+    },
+    {
+      "name": "libxcb-render0_1.17.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcb/libxcb-render0_1.17.0-2ubuntu1_amd64.deb",
+      "sha256": "2bdd10dd88c99523a62bfcc2b71b59fdf93ee396e8baf617c76fc3ec38f39bde",
+      "kind": "deb",
+      "package": "libxcb-render0",
+      "version": "1.17.0-2ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "libxcb-shm0_1.17.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcb/libxcb-shm0_1.17.0-2ubuntu1_amd64.deb",
+      "sha256": "e70d52936aabd7a90e9cd8af0f54ca050cde244f8382ffc5524ba65117c199c4",
+      "kind": "deb",
+      "package": "libxcb-shm0",
+      "version": "1.17.0-2ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "libxrender1_1%3a0.9.12-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxrender/libxrender1_0.9.12-1build1_amd64.deb",
+      "sha256": "60b2f01e8124318e2a11049b82c764fd4c05c21adba11312e93ab116d6594f1e",
+      "kind": "deb",
+      "package": "libxrender1",
+      "version": "1:0.9.12-1build1",
+      "group": "browser"
+    },
+    {
+      "name": "libcairo2_1.18.4-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/c/cairo/libcairo2_1.18.4-3_amd64.deb",
+      "sha256": "525ab7b5ad6529ea35aa09308ddd1fd2325c85ad70e7483ba66b526d8ee9f7a7",
+      "kind": "deb",
+      "package": "libcairo2",
+      "version": "1.18.4-3",
+      "group": "browser"
+    },
+    {
+      "name": "libcups2t64_2.4.16-1ubuntu1.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/c/cups/libcups2t64_2.4.16-1ubuntu1.3_amd64.deb",
+      "sha256": "2617a78cbd830310e31813420ea34159347f1121709d2f00c93a87fa666bfcda",
+      "kind": "deb",
+      "package": "libcups2t64",
+      "version": "2.4.16-1ubuntu1.3",
+      "group": "browser"
+    },
+    {
+      "name": "libdatrie1_0.2.14-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libd/libdatrie/libdatrie1_0.2.14-1_amd64.deb",
+      "sha256": "1ba5a9190119370912ec5955c8129cdf2780a098ed6c80e9ecca05cc515bd039",
+      "kind": "deb",
+      "package": "libdatrie1",
+      "version": "0.2.14-1",
+      "group": "browser"
+    },
+    {
+      "name": "libpciaccess0_0.18.1-1ubuntu4.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libp/libpciaccess/libpciaccess0_0.18.1-1ubuntu4.1_amd64.deb",
+      "sha256": "8733699ae9d7102a84cd10a1f0f0769b684c6ca8842035db389bb6b8310f72dd",
+      "kind": "deb",
+      "package": "libpciaccess0",
+      "version": "0.18.1-1ubuntu4.1",
+      "group": "browser"
+    },
+    {
+      "name": "libdrm-intel1_2.4.131-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libd/libdrm/libdrm-intel1_2.4.131-1_amd64.deb",
+      "sha256": "77411c3b93c8756862a18ccaa4413a65777f40819abdd1468954ba859c8aa740",
+      "kind": "deb",
+      "package": "libdrm-intel1",
+      "version": "2.4.131-1",
+      "group": "browser"
+    },
+    {
+      "name": "libx11-xcb1_2%3a1.8.13-1ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libx11/libx11-xcb1_1.8.13-1ubuntu0.1_amd64.deb",
+      "sha256": "23d0a8c5d8be6dc1ca39d5ea66c139ee56ab20116f11bae586e0dc1685682578",
+      "kind": "deb",
+      "package": "libx11-xcb1",
+      "version": "2:1.8.13-1ubuntu0.1",
+      "group": "browser"
+    },
+    {
+      "name": "libxcb-dri3-0_1.17.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcb/libxcb-dri3-0_1.17.0-2ubuntu1_amd64.deb",
+      "sha256": "2e0e3916c647a74e081621f385aa296dab3052b2582b0781d9fbea2f15696ef4",
+      "kind": "deb",
+      "package": "libxcb-dri3-0",
+      "version": "1.17.0-2ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "libxcb-present0_1.17.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcb/libxcb-present0_1.17.0-2ubuntu1_amd64.deb",
+      "sha256": "64f23e7166461758d158220305e93a98fe75c570b68f96303a1c2395a58d5d7d",
+      "kind": "deb",
+      "package": "libxcb-present0",
+      "version": "1.17.0-2ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "libxcb-randr0_1.17.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcb/libxcb-randr0_1.17.0-2ubuntu1_amd64.deb",
+      "sha256": "78977a067ec1d59bb4ded1b35835d0ba70e6538aac1ea7edefe413795aaa0d4f",
+      "kind": "deb",
+      "package": "libxcb-randr0",
+      "version": "1.17.0-2ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "libxcb-sync1_1.17.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcb/libxcb-sync1_1.17.0-2ubuntu1_amd64.deb",
+      "sha256": "8883f5e6badab24cb7487390bf1a888bb714e406f6c799345c33e4b69a8f3112",
+      "kind": "deb",
+      "package": "libxcb-sync1",
+      "version": "1.17.0-2ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "libxcb-xfixes0_1.17.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcb/libxcb-xfixes0_1.17.0-2ubuntu1_amd64.deb",
+      "sha256": "00c1381b61e2e5b8a78e89b15818a214a8f44f1fae6a9ddd95e7c61de8ea33d2",
+      "kind": "deb",
+      "package": "libxcb-xfixes0",
+      "version": "1.17.0-2ubuntu1",
+      "group": "browser"
+    },
+    {
+      "name": "libxshmfence1_1.3.3-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxshmfence/libxshmfence1_1.3.3-1build1_amd64.deb",
+      "sha256": "85d6b6883a35e1a3b78af3dda6bb6b843c06cbead030a00d9de7d31a8077d562",
+      "kind": "deb",
+      "package": "libxshmfence1",
+      "version": "1.3.3-1build1",
+      "group": "browser"
+    },
+    {
+      "name": "mesa-libgallium_26.0.8-1ubuntu0.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/m/mesa/mesa-libgallium_26.0.8-1ubuntu0.3_amd64.deb",
+      "sha256": "7f123a545774034793ba3516c5fad0be88de68ad91319a4b220d98b32a289451",
+      "kind": "deb",
+      "package": "mesa-libgallium",
+      "version": "26.0.8-1ubuntu0.3",
+      "group": "browser"
+    },
+    {
+      "name": "libgbm1_26.0.8-1ubuntu0.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/m/mesa/libgbm1_26.0.8-1ubuntu0.3_amd64.deb",
+      "sha256": "5d2d1eaf0f72c5a2c4aef692e5660c6fa61e46542c4d9cb5593ba8bd020b2eea",
+      "kind": "deb",
+      "package": "libgbm1",
+      "version": "26.0.8-1ubuntu0.3",
+      "group": "browser"
+    },
+    {
+      "name": "libgraphite2-3_1.3.14-11ubuntu1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/graphite2/libgraphite2-3_1.3.14-11ubuntu1.1_amd64.deb",
+      "sha256": "b4a4fbeb00c8553a20c31874c153cbcd856cfc1dda1c9b8252fa1d9bfbec24fc",
+      "kind": "deb",
+      "package": "libgraphite2-3",
+      "version": "1.3.14-11ubuntu1.1",
+      "group": "browser"
+    },
+    {
+      "name": "libharfbuzz0b_12.3.2-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/h/harfbuzz/libharfbuzz0b_12.3.2-2_amd64.deb",
+      "sha256": "ec93ea39ddeb5a98179b60eab4af234b6c676f1958106645d1f4b19280d4cd09",
+      "kind": "deb",
+      "package": "libharfbuzz0b",
+      "version": "12.3.2-2",
+      "group": "browser"
+    },
+    {
+      "name": "libnss3_2%3a3.120-1ubuntu2.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/n/nss/libnss3_3.120-1ubuntu2.2_amd64.deb",
+      "sha256": "7c5843f5e49c10c267893ae7f13af6032ed1b96e7c1ae586a5f44435f804dd85",
+      "kind": "deb",
+      "package": "libnss3",
+      "version": "2:3.120-1ubuntu2.2",
+      "group": "browser"
+    },
+    {
+      "name": "libthai-data_0.1.30-1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libt/libthai/libthai-data_0.1.30-1_all.deb",
+      "sha256": "345fa75fcec8b562e2c6a4a5cd61187e7b825c8379fadb7f3f60d64d73ab1b72",
+      "kind": "deb",
+      "package": "libthai-data",
+      "version": "0.1.30-1",
+      "group": "browser"
+    },
+    {
+      "name": "libthai0_0.1.30-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libt/libthai/libthai0_0.1.30-1_amd64.deb",
+      "sha256": "c06f206be1ef7aa8208110b38945205ebc742dd777cbb39142baa555fe61390a",
+      "kind": "deb",
+      "package": "libthai0",
+      "version": "0.1.30-1",
+      "group": "browser"
+    },
+    {
+      "name": "libpango-1.0-0_1.57.0-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/pango1.0/libpango-1.0-0_1.57.0-1_amd64.deb",
+      "sha256": "309f30a8ea77e0264a3c8b66811188f5b788fe87b33be3cafd97c8f221235591",
+      "kind": "deb",
+      "package": "libpango-1.0-0",
+      "version": "1.57.0-1",
+      "group": "browser"
+    },
+    {
+      "name": "libxcomposite1_1%3a0.4.6-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcomposite/libxcomposite1_0.4.6-1build1_amd64.deb",
+      "sha256": "b8557d5aba1e575acfb169f47e798c449c8a5ca05846861f1480724d4cfc5ce3",
+      "kind": "deb",
+      "package": "libxcomposite1",
+      "version": "1:0.4.6-1build1",
+      "group": "browser"
+    },
+    {
+      "name": "libxdamage1_1%3a1.1.7-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxdamage/libxdamage1_1.1.7-1_amd64.deb",
+      "sha256": "dd751597c6216105774a93769972d1cb6dad5fd1ba91f090197d7acc85c406cb",
+      "kind": "deb",
+      "package": "libxdamage1",
+      "version": "1:1.1.7-1",
+      "group": "browser"
+    },
+    {
+      "name": "libxfixes3_1%3a6.0.0-2build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxfixes/libxfixes3_6.0.0-2build2_amd64.deb",
+      "sha256": "f3a71f6aa12000480c419e44f3aa5bdca7eb862b720d0307661b4e886db1c5f8",
+      "kind": "deb",
+      "package": "libxfixes3",
+      "version": "1:6.0.0-2build2",
+      "group": "browser"
+    },
+    {
+      "name": "libxrandr2_2%3a1.5.4-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxrandr/libxrandr2_1.5.4-1build1_amd64.deb",
+      "sha256": "d0052315ac1417234777c0872568a86fce4d3a3316c041e5a2200da70f43a855",
+      "kind": "deb",
+      "package": "libxrandr2",
+      "version": "2:1.5.4-1build1",
+      "group": "browser"
+    },
+    {
+      "name": "poppler-data_0.4.12-1build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/poppler-data/poppler-data_0.4.12-1build1_all.deb",
+      "sha256": "6d2d873d2a77a76ea2a156c15a5ae798fe3711d8736cd2ff3872f53d57567e0e",
+      "kind": "deb",
+      "package": "poppler-data",
+      "version": "0.4.12-1build1",
+      "group": "documents"
+    },
+    {
+      "name": "libfontenc1_1%3a1.1.8-1build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libf/libfontenc/libfontenc1_1.1.8-1build2_amd64.deb",
+      "sha256": "1fab0e125d793da45d91b346c334c496776d69709a7ea78c3b34d5db6db69eab",
+      "kind": "deb",
+      "package": "libfontenc1",
+      "version": "1:1.1.8-1build2",
+      "group": "documents"
+    },
+    {
+      "name": "x11-common_1%3a7.7+26ubuntu1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/x/xorg/x11-common_7.7%2b26ubuntu1_all.deb",
+      "sha256": "60b7a5982b477e10b9f11e2278289135f79e9dc75a312575778b21a0a631bea5",
+      "kind": "deb",
+      "package": "x11-common",
+      "version": "1:7.7+26ubuntu1",
+      "group": "documents"
+    },
+    {
+      "name": "xfonts-encodings_1%3a1.0.5-0ubuntu3_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/x/xfonts-encodings/xfonts-encodings_1.0.5-0ubuntu3_all.deb",
+      "sha256": "1d0610635e1fe757c8df0ec2c2cef511203c7e7bf81bbff332031c8bf87b1847",
+      "kind": "deb",
+      "package": "xfonts-encodings",
+      "version": "1:1.0.5-0ubuntu3",
+      "group": "documents"
+    },
+    {
+      "name": "xfonts-utils_1%3a7.7+7build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/x/xfonts-utils/xfonts-utils_7.7%2b7build1_amd64.deb",
+      "sha256": "97e8c7ce05e09ea5b766c99f4d77e20cb70db61396c2e83bb43715c6e2f0ac1e",
+      "kind": "deb",
+      "package": "xfonts-utils",
+      "version": "1:7.7+7build1",
+      "group": "documents"
+    },
+    {
+      "name": "fonts-urw-base35_20200910-8build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/fonts-urw-base35/fonts-urw-base35_20200910-8build1_all.deb",
+      "sha256": "be59254289c670d5c6580ce381995292aa05c9dd4bc5fa65b9dbaa527b55adda",
+      "kind": "deb",
+      "package": "fonts-urw-base35",
+      "version": "20200910-8build1",
+      "group": "documents"
+    },
+    {
+      "name": "fonts-dejavu-extra_2.37-8build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/fonts-dejavu/fonts-dejavu-extra_2.37-8build1_all.deb",
+      "sha256": "4ace5d598c94873a989611744ff99d0697e0c33ffa617b9a478bee16245524f9",
+      "kind": "deb",
+      "package": "fonts-dejavu-extra",
+      "version": "2.37-8build1",
+      "group": "documents"
+    },
+    {
+      "name": "libgs-common_10.06.0~dfsg-3ubuntu1.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/ghostscript/libgs-common_10.06.0%7edfsg-3ubuntu1.2_all.deb",
+      "sha256": "148b71130b724512a693409707d69c63ec5711665364ef61f4468a01b0a73619",
+      "kind": "deb",
+      "package": "libgs-common",
+      "version": "10.06.0~dfsg-3ubuntu1.2",
+      "group": "documents"
+    },
+    {
+      "name": "libgs10-common_10.06.0~dfsg-3ubuntu1.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/ghostscript/libgs10-common_10.06.0%7edfsg-3ubuntu1.2_all.deb",
+      "sha256": "d1ad70aec64bbf2ee82c9f34938ee1976cc41fe6b64121ea93208cce91cb3545",
+      "kind": "deb",
+      "package": "libgs10-common",
+      "version": "10.06.0~dfsg-3ubuntu1.2",
+      "group": "documents"
+    },
+    {
+      "name": "libidn12_1.43-2ubuntu0.26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libi/libidn/libidn12_1.43-2ubuntu0.26.04.1_amd64.deb",
+      "sha256": "93f52978f16f850f0a27891d373304f41a0aa986f82921b3267224b26fdcc2f5",
+      "kind": "deb",
+      "package": "libidn12",
+      "version": "1.43-2ubuntu0.26.04.1",
+      "group": "documents"
+    },
+    {
+      "name": "libijs-0.35_0.35-16_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/i/ijs/libijs-0.35_0.35-16_amd64.deb",
+      "sha256": "9f65ccd8b1afde140286b2890064bb1119afabc5aead01ed0aa741134ee8cc94",
+      "kind": "deb",
+      "package": "libijs-0.35",
+      "version": "0.35-16",
+      "group": "documents"
+    },
+    {
+      "name": "libjbig2dec0_0.20-1ubuntu0.26.04.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/j/jbig2dec/libjbig2dec0_0.20-1ubuntu0.26.04.1_amd64.deb",
+      "sha256": "5c95617786982adc08f0991900400802b4e7037dda3e2f3a6bc9d0a6c6f04841",
+      "kind": "deb",
+      "package": "libjbig2dec0",
+      "version": "0.20-1ubuntu0.26.04.1",
+      "group": "documents"
+    },
+    {
+      "name": "libjpeg-turbo8_2.1.5-4ubuntu4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libj/libjpeg-turbo/libjpeg-turbo8_2.1.5-4ubuntu4_amd64.deb",
+      "sha256": "07672ce1f4d187e005ea0cc35d03e515ba056f3d3e7a9a25d3ef386e184da8c5",
+      "kind": "deb",
+      "package": "libjpeg-turbo8",
+      "version": "2.1.5-4ubuntu4",
+      "group": "documents"
+    },
+    {
+      "name": "libjpeg8_8c-2ubuntu12_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libj/libjpeg8-empty/libjpeg8_8c-2ubuntu12_amd64.deb",
+      "sha256": "1403d44d2c2d3eba6a7a8aea97fab0bac2e89e144a3bf600adfdd3ecdc3d9394",
+      "kind": "deb",
+      "package": "libjpeg8",
+      "version": "8c-2ubuntu12",
+      "group": "documents"
+    },
+    {
+      "name": "libopenjp2-7_2.5.4-1ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/o/openjpeg2/libopenjp2-7_2.5.4-1ubuntu0.1_amd64.deb",
+      "sha256": "e004284779778e47573997b8994109120b5d5101e6b6c7dfa9b30b346c819845",
+      "kind": "deb",
+      "package": "libopenjp2-7",
+      "version": "2.5.4-1ubuntu0.1",
+      "group": "documents"
+    },
+    {
+      "name": "libpaper2_2.2.5-0.3maysync1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libp/libpaper/libpaper2_2.2.5-0.3maysync1_amd64.deb",
+      "sha256": "e667f3a89b8237f15f43bc837f1f6606fdf5164a7670338573a4dc16a04c0fb4",
+      "kind": "deb",
+      "package": "libpaper2",
+      "version": "2.2.5-0.3maysync1",
+      "group": "documents"
+    },
+    {
+      "name": "libdeflate0_1.23-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libd/libdeflate/libdeflate0_1.23-2ubuntu1_amd64.deb",
+      "sha256": "40ee517cffd3730405be6ae30826533bec0ddf8773bb7ac2cccd22a57acafc25",
+      "kind": "deb",
+      "package": "libdeflate0",
+      "version": "1.23-2ubuntu1",
+      "group": "documents"
+    },
+    {
+      "name": "libjbig0_2.1-6.1ubuntu3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/j/jbigkit/libjbig0_2.1-6.1ubuntu3_amd64.deb",
+      "sha256": "bb2ffa4e359ee7a29dab9902b45e5c85de06f019272700cb2538e4762f141ee8",
+      "kind": "deb",
+      "package": "libjbig0",
+      "version": "2.1-6.1ubuntu3",
+      "group": "documents"
+    },
+    {
+      "name": "liblerc4_4.0.0+ds-5ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/l/lerc/liblerc4_4.0.0%2bds-5ubuntu2_amd64.deb",
+      "sha256": "29051d37d010a7a0e3b5648f73f30d35eb1e313061137c88f3a2c2078925a36d",
+      "kind": "deb",
+      "package": "liblerc4",
+      "version": "4.0.0+ds-5ubuntu2",
+      "group": "documents"
+    },
+    {
+      "name": "libsharpyuv0_1.5.0-0.1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libw/libwebp/libsharpyuv0_1.5.0-0.1build1_amd64.deb",
+      "sha256": "4e2c0a8aa97dafd923f00d77ca017d14f16ab79d3b1120892c8215a0b5fb7892",
+      "kind": "deb",
+      "package": "libsharpyuv0",
+      "version": "1.5.0-0.1build1",
+      "group": "documents"
+    },
+    {
+      "name": "libwebp7_1.5.0-0.1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libw/libwebp/libwebp7_1.5.0-0.1build1_amd64.deb",
+      "sha256": "0a846cf63522d9c1f28d31bdd53e35e223d590a0971bb6927b3ee5092934ce9d",
+      "kind": "deb",
+      "package": "libwebp7",
+      "version": "1.5.0-0.1build1",
+      "group": "documents"
+    },
+    {
+      "name": "libtiff6_4.7.0-3ubuntu5_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/t/tiff/libtiff6_4.7.0-3ubuntu5_amd64.deb",
+      "sha256": "f48cb837a644826b9411ecd9692cbd57fbcb57b5b8fba026652d9204b3acb169",
+      "kind": "deb",
+      "package": "libtiff6",
+      "version": "4.7.0-3ubuntu5",
+      "group": "documents"
+    },
+    {
+      "name": "libice6_2%3a1.1.1-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libi/libice/libice6_1.1.1-1build1_amd64.deb",
+      "sha256": "d755a3f99a4895165703aad60ff15cf931e04da41b35facb15393d7d4b2c0242",
+      "kind": "deb",
+      "package": "libice6",
+      "version": "2:1.1.1-1build1",
+      "group": "documents"
+    },
+    {
+      "name": "libsm6_2%3a1.2.6-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libs/libsm/libsm6_1.2.6-1build1_amd64.deb",
+      "sha256": "8f0d18029ed6918c8a422c8108d5efe6bc3a0e264dc65844b47132aad426536c",
+      "kind": "deb",
+      "package": "libsm6",
+      "version": "2:1.2.6-1build1",
+      "group": "documents"
+    },
+    {
+      "name": "libxt6t64_1%3a1.2.1-1.3build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxt/libxt6t64_1.2.1-1.3build1_amd64.deb",
+      "sha256": "b4255d5aea7986fa06ae3a3599f9e5c38a58ded1c3b79cfaf3c2959ad160eeff",
+      "kind": "deb",
+      "package": "libxt6t64",
+      "version": "1:1.2.1-1.3build1",
+      "group": "documents"
+    },
+    {
+      "name": "libgs10_10.06.0~dfsg-3ubuntu1.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/ghostscript/libgs10_10.06.0%7edfsg-3ubuntu1.2_amd64.deb",
+      "sha256": "99555ef09e8755218f873d3345fd246dc2bda662fb2df9995a391ef04454c8ff",
+      "kind": "deb",
+      "package": "libgs10",
+      "version": "10.06.0~dfsg-3ubuntu1.2",
+      "group": "documents"
+    },
+    {
+      "name": "ghostscript_10.06.0~dfsg-3ubuntu1.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/ghostscript/ghostscript_10.06.0%7edfsg-3ubuntu1.2_amd64.deb",
+      "sha256": "072bd72e537233d3e813388879729088eac87dd9d73f8f360008193781268907",
+      "kind": "deb",
+      "package": "ghostscript",
+      "version": "10.06.0~dfsg-3ubuntu1.2",
+      "group": "documents"
+    },
+    {
+      "name": "icc-profiles-free_2.4_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/i/icc-profiles-free/icc-profiles-free_2.4_all.deb",
+      "sha256": "8656ab3d3f349d9472cc6eb0ed16a954fa7c17fb1f41e25a9bcb147a6041efa8",
+      "kind": "deb",
+      "package": "icc-profiles-free",
+      "version": "2.4",
+      "group": "documents"
+    },
+    {
+      "name": "libarchive13t64_3.8.5-1ubuntu2.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/liba/libarchive/libarchive13t64_3.8.5-1ubuntu2.3_amd64.deb",
+      "sha256": "0e4e57918da8bf8ba56460d00d82a5cf27c303f000f10ab4c40c51aa181cc58a",
+      "kind": "deb",
+      "package": "libarchive13t64",
+      "version": "3.8.5-1ubuntu2.3",
+      "group": "documents"
+    },
+    {
+      "name": "libgif7_5.2.2-1ubuntu3.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/giflib/libgif7_5.2.2-1ubuntu3.2_amd64.deb",
+      "sha256": "fce81875eaab4e01ca97ed7de1cc41e3ab589a09beb95b09c8ddd2caf2581284",
+      "kind": "deb",
+      "package": "libgif7",
+      "version": "5.2.2-1ubuntu3.2",
+      "group": "documents"
+    },
+    {
+      "name": "libgpgmepp7_2.0.0-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gpgmepp/libgpgmepp7_2.0.0-2_amd64.deb",
+      "sha256": "3dd75723159c2c171382f836e491d83d71f5fdf7a58c9f6754d85ff0c725b761",
+      "kind": "deb",
+      "package": "libgpgmepp7",
+      "version": "2.0.0-2",
+      "group": "documents"
+    },
+    {
+      "name": "libimagequant0_4.4.1-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libi/libimagequant/libimagequant0_4.4.1-1_amd64.deb",
+      "sha256": "da65f428985ce4cf9ee3cd4f845749812f006909ba6c130bd6c9fa7d1d491988",
+      "kind": "deb",
+      "package": "libimagequant0",
+      "version": "4.4.1-1",
+      "group": "documents"
+    },
+    {
+      "name": "liblcms2-2_2.17-1ubuntu0.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/l/lcms2/liblcms2-2_2.17-1ubuntu0.2_amd64.deb",
+      "sha256": "0fcc048872daa6a242d548b78b76749044800d3be5a883123ca45eb4c8c65e05",
+      "kind": "deb",
+      "package": "liblcms2-2",
+      "version": "2.17-1ubuntu0.2",
+      "group": "documents"
+    },
+    {
+      "name": "libwebpmux3_1.5.0-0.1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libw/libwebp/libwebpmux3_1.5.0-0.1build1_amd64.deb",
+      "sha256": "e4da6abdb642623afd2e4a60ef354539f8b74ba0f2daaaeb0e058a392d4ae571",
+      "kind": "deb",
+      "package": "libwebpmux3",
+      "version": "1.5.0-0.1build1",
+      "group": "documents"
+    },
+    {
+      "name": "libleptonica6_1.86.0-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/l/leptonlib/libleptonica6_1.86.0-1_amd64.deb",
+      "sha256": "02cf6d56ec1b2b906a4039e93119ba04a56098efb775ca7c5791528a41ec43f0",
+      "kind": "deb",
+      "package": "libleptonica6",
+      "version": "1.86.0-1",
+      "group": "documents"
+    },
+    {
+      "name": "liblua5.4-0_5.4.8-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/l/lua5.4/liblua5.4-0_5.4.8-1build1_amd64.deb",
+      "sha256": "ff589ea3f181b89dd76b0240f79c59ac2f13f24e2053f624f774f596c7ef7897",
+      "kind": "deb",
+      "package": "liblua5.4-0",
+      "version": "5.4.8-1build1",
+      "group": "documents"
+    },
+    {
+      "name": "libpangoft2-1.0-0_1.57.0-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/pango1.0/libpangoft2-1.0-0_1.57.0-1_amd64.deb",
+      "sha256": "c1e08ebf03feded26a42a0f07f94789e5995b402d704d2faafdc86fffda0b28b",
+      "kind": "deb",
+      "package": "libpangoft2-1.0-0",
+      "version": "1.57.0-1",
+      "group": "documents"
+    },
+    {
+      "name": "libpangocairo-1.0-0_1.57.0-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/pango1.0/libpangocairo-1.0-0_1.57.0-1_amd64.deb",
+      "sha256": "a989e666bb0d64636a10a1253c949f92a282782d79d1725e0e1acc17282909a5",
+      "kind": "deb",
+      "package": "libpangocairo-1.0-0",
+      "version": "1.57.0-1",
+      "group": "documents"
+    },
+    {
+      "name": "libpoppler156_26.01.0-2ubuntu0.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/poppler/libpoppler156_26.01.0-2ubuntu0.3_amd64.deb",
+      "sha256": "42946e57f97a5e1fd1c7f297ed635d3c0cb04f23bcb89f949fe1cfd16c2076db",
+      "kind": "deb",
+      "package": "libpoppler156",
+      "version": "26.01.0-2ubuntu0.3",
+      "group": "documents"
+    },
+    {
+      "name": "libqpdf30_12.3.2-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/q/qpdf/libqpdf30_12.3.2-1_amd64.deb",
+      "sha256": "354aba90fac426ae0a46e7386b933068c7ae55853227fdbc79d4374c2bd881f2",
+      "kind": "deb",
+      "package": "libqpdf30",
+      "version": "12.3.2-1",
+      "group": "documents"
+    },
+    {
+      "name": "libraqm0_0.10.4-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/r/raqm/libraqm0_0.10.4-1_amd64.deb",
+      "sha256": "85aefc091871221e4aa08d86615dd0e5140380928452418bd1e4e5226fee4628",
+      "kind": "deb",
+      "package": "libraqm0",
+      "version": "0.10.4-1",
+      "group": "documents"
+    },
+    {
+      "name": "libtesseract5_5.5.0-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/t/tesseract/libtesseract5_5.5.0-1build1_amd64.deb",
+      "sha256": "67a4c0589b2178ea82db69cb83d0fdcee21f3e509b52819fcc359d8461555d6d",
+      "kind": "deb",
+      "package": "libtesseract5",
+      "version": "5.5.0-1build1",
+      "group": "documents"
+    },
+    {
+      "name": "libwebpdemux2_1.5.0-0.1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libw/libwebp/libwebpdemux2_1.5.0-0.1build1_amd64.deb",
+      "sha256": "05213cc9919e32e261479ec3a5fdf561da77f06d137046dd0d8b622ea3f0ea79",
+      "kind": "deb",
+      "package": "libwebpdemux2",
+      "version": "1.5.0-0.1build1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-deprecation_2.1.0-4_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/python-deprecation/python3-deprecation_2.1.0-4_all.deb",
+      "sha256": "7f95c163f4e5f912014b0daa1483fb2526bd1e2fb30bbe42afabb5c354a1e3f1",
+      "kind": "deb",
+      "package": "python3-deprecation",
+      "version": "2.1.0-4",
+      "group": "documents"
+    },
+    {
+      "name": "python3-charset-normalizer_3.4.4-2build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python-charset-normalizer/python3-charset-normalizer_3.4.4-2build1_amd64.deb",
+      "sha256": "892ba48ea02966bcd1fa616a118f5a4b20d8905c6af354548166ea5034ffe011",
+      "kind": "deb",
+      "package": "python3-charset-normalizer",
+      "version": "3.4.4-2build1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-pdfminer_20260107+dfsg-1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/pdfminer/python3-pdfminer_20260107%2bdfsg-1_all.deb",
+      "sha256": "457bfa71a7b475232ee76e5642fd4c3ab10ddeb4d8bc294ae29c3a8c13b5f355",
+      "kind": "deb",
+      "package": "python3-pdfminer",
+      "version": "20260107+dfsg-1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-pil_12.1.1-2ubuntu1.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/pillow/python3-pil_12.1.1-2ubuntu1.3_amd64.deb",
+      "sha256": "0e33c688dbe2842ed401b7bc7ef901fb1bc41c117825d50a06f5d88fcc4534f0",
+      "kind": "deb",
+      "package": "python3-pil",
+      "version": "12.1.1-2ubuntu1.3",
+      "group": "documents"
+    },
+    {
+      "name": "python3-cairo_1.27.0-2build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/pycairo/python3-cairo_1.27.0-2build2_amd64.deb",
+      "sha256": "5b6d64aa6e760f53f5fa20e6ce4b5ffbe7a93cb86d0749b1a7a591b1dc961818",
+      "kind": "deb",
+      "package": "python3-cairo",
+      "version": "1.27.0-2build2",
+      "group": "documents"
+    },
+    {
+      "name": "python3-freetype_2.5.1-2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/freetype-py/python3-freetype_2.5.1-2_all.deb",
+      "sha256": "af61d4dc1393e6e28def3fac645fccc3f1a26831e297c275b7dca94ed3bf68ef",
+      "kind": "deb",
+      "package": "python3-freetype",
+      "version": "2.5.1-2",
+      "group": "documents"
+    },
+    {
+      "name": "python3-rlpycairo_0.3.0-4_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python-rlpycairo/python3-rlpycairo_0.3.0-4_all.deb",
+      "sha256": "457a4175be1711c5eb8e766f347a01d5c1f9f075d2a54132abfdf77f560a4500",
+      "kind": "deb",
+      "package": "python3-rlpycairo",
+      "version": "0.3.0-4",
+      "group": "documents"
+    },
+    {
+      "name": "python3-reportlab_4.4.10-1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python-reportlab/python3-reportlab_4.4.10-1_all.deb",
+      "sha256": "7dbf198aec00f48ba4ab1d851d11f1fa5de432a6b8a7291836942c0a3d1e4fd5",
+      "kind": "deb",
+      "package": "python3-reportlab",
+      "version": "4.4.10-1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-wrapt_2.1.1-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/python-wrapt/python3-wrapt_2.1.1-1_amd64.deb",
+      "sha256": "cf142b21e5deb7b7ac6ecfbb8688b73b205565b954064a3d07c871010a718fd6",
+      "kind": "deb",
+      "package": "python3-wrapt",
+      "version": "2.1.1-1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-deprecated_1.3.1-1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python-deprecated/python3-deprecated_1.3.1-1_all.deb",
+      "sha256": "85e018c6925628b092143690d45c29364294b80281b71395a7c0eabdff30d886",
+      "kind": "deb",
+      "package": "python3-deprecated",
+      "version": "1.3.1-1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-lxml_6.0.2-1ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/l/lxml/python3-lxml_6.0.2-1ubuntu0.1_amd64.deb",
+      "sha256": "99b26accb1b6c9cdf70e306a350b322d58fba6e5724e6602d49b178370d3923b",
+      "kind": "deb",
+      "package": "python3-lxml",
+      "version": "6.0.2-1ubuntu0.1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-pikepdf_10.3.0+dfsg-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/pikepdf/python3-pikepdf_10.3.0%2bdfsg-1build1_amd64.deb",
+      "sha256": "55b0f8b9ed0b7dc12d365fd37af322da9495ac9cdf10e7c1884f683bd401af3f",
+      "kind": "deb",
+      "package": "python3-pikepdf",
+      "version": "10.3.0+dfsg-1build1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-pluggy_1.6.0-2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python-pluggy/python3-pluggy_1.6.0-2_all.deb",
+      "sha256": "4f15474b40d2f96da646f0317177fe0ea4588347ae8712ad961a9bc6bd7856e9",
+      "kind": "deb",
+      "package": "python3-pluggy",
+      "version": "1.6.0-2",
+      "group": "documents"
+    },
+    {
+      "name": "python3-humanfriendly_10.0-6build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/h/humanfriendly/python3-humanfriendly_10.0-6build1_all.deb",
+      "sha256": "f856c691acaa74709cb75e40a904ef4f2a99570bc09a14aa74c8714b1aebe32e",
+      "kind": "deb",
+      "package": "python3-humanfriendly",
+      "version": "10.0-6build1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-coloredlogs_15.0.1-1build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python-coloredlogs/python3-coloredlogs_15.0.1-1build1_all.deb",
+      "sha256": "ee954cc18510dc7db94bac8068332999e10fad063ba07756788c90bc2065c811",
+      "kind": "deb",
+      "package": "python3-coloredlogs",
+      "version": "15.0.1-1build1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-sortedcontainers_2.4.0-2build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/sortedcontainers/python3-sortedcontainers_2.4.0-2build1_all.deb",
+      "sha256": "0fbe28f495dc45e549f783f431ff1fccb62fc1e396ca26f01ab0bc36b2b4790c",
+      "kind": "deb",
+      "package": "python3-sortedcontainers",
+      "version": "2.4.0-2build1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-hypothesis_6.151.5-1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/python-hypothesis/python3-hypothesis_6.151.5-1_all.deb",
+      "sha256": "82efe832079d6bddcb5756cda00b8196c281090077c9212f149c79d28b172715",
+      "kind": "deb",
+      "package": "python3-hypothesis",
+      "version": "6.151.5-1",
+      "group": "documents"
+    },
+    {
+      "name": "tesseract-ocr-eng_1%3a4.1.0-2build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/t/tesseract-lang/tesseract-ocr-eng_4.1.0-2build1_all.deb",
+      "sha256": "cfd4055be0740a651c80b82dcddee67d4635510a092a2a4dc86eff54589a557e",
+      "kind": "deb",
+      "package": "tesseract-ocr-eng",
+      "version": "1:4.1.0-2build1",
+      "group": "documents"
+    },
+    {
+      "name": "tesseract-ocr-osd_1%3a4.1.0-2build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/t/tesseract-lang/tesseract-ocr-osd_4.1.0-2build1_all.deb",
+      "sha256": "15d2416753d33a247c87a31f91406c2606c00dd378ef69327971a4aaa75bff76",
+      "kind": "deb",
+      "package": "tesseract-ocr-osd",
+      "version": "1:4.1.0-2build1",
+      "group": "documents"
+    },
+    {
+      "name": "tesseract-ocr_5.5.0-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/t/tesseract/tesseract-ocr_5.5.0-1build1_amd64.deb",
+      "sha256": "b3c3dc68fdc96ddad655f523194bc2a84c243648cffb9dc6a734877acc31ede8",
+      "kind": "deb",
+      "package": "tesseract-ocr",
+      "version": "5.5.0-1build1",
+      "group": "documents"
+    },
+    {
+      "name": "python3-img2pdf_0.6.2-1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/i/img2pdf/python3-img2pdf_0.6.2-1_all.deb",
+      "sha256": "53453a4e4f9b1064fa9e0d73ed056096c9346188b8883c89ff24e1136bf88f89",
+      "kind": "deb",
+      "package": "python3-img2pdf",
+      "version": "0.6.2-1",
+      "group": "documents"
+    },
+    {
+      "name": "ocrmypdf_16.13.0+dfsg1-1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/o/ocrmypdf/ocrmypdf_16.13.0%2bdfsg1-1_all.deb",
+      "sha256": "aac194caf2d720719f3a36c6f8a7110f863dae1ffe06e572742a0d066da2097f",
+      "kind": "deb",
+      "package": "ocrmypdf",
+      "version": "16.13.0+dfsg1-1",
+      "group": "documents"
+    },
+    {
+      "name": "pandoc-data_3.7.0.2-1build1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/h/haskell-pandoc/pandoc-data_3.7.0.2-1build1_all.deb",
+      "sha256": "944edcc38762cd6bb5d7f8a69da5109df09f64c09001e8490a47117515c2fbd2",
+      "kind": "deb",
+      "package": "pandoc-data",
+      "version": "3.7.0.2-1build1",
+      "group": "documents"
+    },
+    {
+      "name": "pandoc_3.7.0.2+ds-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/p/pandoc/pandoc_3.7.0.2%2bds-1_amd64.deb",
+      "sha256": "b618a2448ad3d32e358e49a769ea3e0078e01909b35f207ce6477bcfcfb2b339",
+      "kind": "deb",
+      "package": "pandoc",
+      "version": "3.7.0.2+ds-1",
+      "group": "documents"
+    },
+    {
+      "name": "poppler-utils_26.01.0-2ubuntu0.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/poppler/poppler-utils_26.01.0-2ubuntu0.3_amd64.deb",
+      "sha256": "139e8b66d030d8ec9a558092ad9edeec7bd7102d3657075d44ebdc8da0f31d02",
+      "kind": "deb",
+      "package": "poppler-utils",
+      "version": "26.01.0-2ubuntu0.3",
+      "group": "documents"
+    },
+    {
+      "name": "libfftw3-double3_3.3.10-2fakesync1build3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/fftw3/libfftw3-double3_3.3.10-2fakesync1build3_amd64.deb",
+      "sha256": "a4d8d0682aecb3a9414d8938518f48d4d7433239172b7fc1458eb9690b75a323",
+      "kind": "deb",
+      "package": "libfftw3-double3",
+      "version": "3.3.10-2fakesync1build3",
+      "group": "media"
+    },
+    {
+      "name": "libaom3_3.13.1-2ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/aom/libaom3_3.13.1-2ubuntu0.1_amd64.deb",
+      "sha256": "74d46764b6b336d15682fb7d6203e6e1052be4ffb1ec371237989bab59fa829d",
+      "kind": "deb",
+      "package": "libaom3",
+      "version": "3.13.1-2ubuntu0.1",
+      "group": "media"
+    },
+    {
+      "name": "libheif-plugin-aomdec_1.21.2-3ubuntu0.6_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libh/libheif/libheif-plugin-aomdec_1.21.2-3ubuntu0.6_amd64.deb",
+      "sha256": "502594310c052b626cb4ab0fcfaa2a9e7132cd073809f2603ef8b2334a490475",
+      "kind": "deb",
+      "package": "libheif-plugin-aomdec",
+      "version": "1.21.2-3ubuntu0.6",
+      "group": "media"
+    },
+    {
+      "name": "libheif1_1.21.2-3ubuntu0.6_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libh/libheif/libheif1_1.21.2-3ubuntu0.6_amd64.deb",
+      "sha256": "a7971dc57fc86dbdfe646100be4fffcca099fed1d69d092f9303b321ae11ff17",
+      "kind": "deb",
+      "package": "libheif1",
+      "version": "1.21.2-3ubuntu0.6",
+      "group": "media"
+    },
+    {
+      "name": "liblqr-1-0_0.4.2-2.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libl/liblqr/liblqr-1-0_0.4.2-2.2_amd64.deb",
+      "sha256": "e0712227152b5b9d0233a4136a7fafc04870c0d8aee45914836a16923b372656",
+      "kind": "deb",
+      "package": "liblqr-1-0",
+      "version": "0.4.2-2.2",
+      "group": "media"
+    },
+    {
+      "name": "libltdl7_2.5.4-9_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libt/libtool/libltdl7_2.5.4-9_amd64.deb",
+      "sha256": "c0279172b218093c674151044326457f6cb3e2ce0b1241380e3897e65677283e",
+      "kind": "deb",
+      "package": "libltdl7",
+      "version": "2.5.4-9",
+      "group": "media"
+    },
+    {
+      "name": "libraw23t64_0.21.5b-1ubuntu1.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libraw/libraw23t64_0.21.5b-1ubuntu1.1_amd64.deb",
+      "sha256": "dde3ec8e0171bfbac4d556a84bb7334797d7244b73bbade50c0c885c8f6cfa51",
+      "kind": "deb",
+      "package": "libraw23t64",
+      "version": "0.21.5b-1ubuntu1.1",
+      "group": "media"
+    },
+    {
+      "name": "imagemagick-7-common_8%3a7.1.2.18+dfsg1-1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/i/imagemagick/imagemagick-7-common_7.1.2.18%2bdfsg1-1_all.deb",
+      "sha256": "30a6e06b9053c28eaef9b7b14e0d0a713736999c76645eeb2668a4d31298b992",
+      "kind": "deb",
+      "package": "imagemagick-7-common",
+      "version": "8:7.1.2.18+dfsg1-1",
+      "group": "media"
+    },
+    {
+      "name": "libmagickcore-7.q16-10_8%3a7.1.2.18+dfsg1-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/i/imagemagick/libmagickcore-7.q16-10_7.1.2.18%2bdfsg1-1_amd64.deb",
+      "sha256": "1e1503ad6e94508ccfe9c06c84092274ce32876f20af85307cfc796c7acfbb19",
+      "kind": "deb",
+      "package": "libmagickcore-7.q16-10",
+      "version": "8:7.1.2.18+dfsg1-1",
+      "group": "media"
+    },
+    {
+      "name": "bubblewrap_0.11.1-1ubuntu0.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/b/bubblewrap/bubblewrap_0.11.1-1ubuntu0.3_amd64.deb",
+      "sha256": "d3a6c1b6b0e0474eaed6dbd055c0d601fd875af153976a0dc4aae75f4ea10868",
+      "kind": "deb",
+      "package": "bubblewrap",
+      "version": "0.11.1-1ubuntu0.3",
+      "group": "media"
+    },
+    {
+      "name": "libva2_2.23.0-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libv/libva/libva2_2.23.0-1ubuntu1_amd64.deb",
+      "sha256": "83053abb11b8b0169bfb2abbd209a44ddeb4e56223980cdcfc0218b09e845f00",
+      "kind": "deb",
+      "package": "libva2",
+      "version": "2.23.0-1ubuntu1",
+      "group": "media"
+    },
+    {
+      "name": "libva-drm2_2.23.0-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libv/libva/libva-drm2_2.23.0-1ubuntu1_amd64.deb",
+      "sha256": "f56b0cb850dcd8af45929b2da7cc1fbdf64245fbcec99033298499a8db2765a3",
+      "kind": "deb",
+      "package": "libva-drm2",
+      "version": "2.23.0-1ubuntu1",
+      "group": "media"
+    },
+    {
+      "name": "libva-x11-2_2.23.0-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libv/libva/libva-x11-2_2.23.0-1ubuntu1_amd64.deb",
+      "sha256": "247f651d07a0e3e237c6d48f2b7f3f9de9609b69a4c047c471f50147dd13286f",
+      "kind": "deb",
+      "package": "libva-x11-2",
+      "version": "2.23.0-1ubuntu1",
+      "group": "media"
+    },
+    {
+      "name": "libvdpau1_1.5-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libv/libvdpau/libvdpau1_1.5-4_amd64.deb",
+      "sha256": "17eb769efb57cd6281b7cdb55587fd7e45e53816d4b1b89bbf9f78781ec46f15",
+      "kind": "deb",
+      "package": "libvdpau1",
+      "version": "1.5-4",
+      "group": "media"
+    },
+    {
+      "name": "libvpl2_1%3a2.16.0-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libv/libvpl/libvpl2_2.16.0-1_amd64.deb",
+      "sha256": "9eeeb743928a908c51b28752596dc1ebc7c12ec83fe8672f2df6e5329065e070",
+      "kind": "deb",
+      "package": "libvpl2",
+      "version": "1:2.16.0-1",
+      "group": "media"
+    },
+    {
+      "name": "ocl-icd-libopencl1_2.3.4-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/o/ocl-icd/ocl-icd-libopencl1_2.3.4-1_amd64.deb",
+      "sha256": "35e68bb0edf3e1a45c9461b2b311b60438fbf36b135c66f6da09a14dba7f5cf5",
+      "kind": "deb",
+      "package": "ocl-icd-libopencl1",
+      "version": "2.3.4-1",
+      "group": "media"
+    },
+    {
+      "name": "libavutil60_7%3a8.0.1-3ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/ffmpeg/libavutil60_8.0.1-3ubuntu2_amd64.deb",
+      "sha256": "708566c7b998afc1665a531ba712bbd440e12d260e8c7d102a0d9fd655886c52",
+      "kind": "deb",
+      "package": "libavutil60",
+      "version": "7:8.0.1-3ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libcodec2-1.2_1.2.0-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/c/codec2/libcodec2-1.2_1.2.0-4_amd64.deb",
+      "sha256": "1e585d61c9993704947df3fe2d1dedae4f9173d2eb087ad891ccb862c369c32e",
+      "kind": "deb",
+      "package": "libcodec2-1.2",
+      "version": "1.2.0-4",
+      "group": "media"
+    },
+    {
+      "name": "libdav1d7_1.5.3-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/d/dav1d/libdav1d7_1.5.3-1_amd64.deb",
+      "sha256": "d5171827e3b466f65ba50b886128ae3aaa7c28523293bdcd337e4a10a8929ebe",
+      "kind": "deb",
+      "package": "libdav1d7",
+      "version": "1.5.3-1",
+      "group": "media"
+    },
+    {
+      "name": "libgsm1_1.0.23-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libg/libgsm/libgsm1_1.0.23-2_amd64.deb",
+      "sha256": "8c1d81d0275cd72fa35cf819ec3c8d7dc919d67461430ddd3ea5d534dcda75fd",
+      "kind": "deb",
+      "package": "libgsm1",
+      "version": "1.0.23-2",
+      "group": "media"
+    },
+    {
+      "name": "libhwy1t64_1.3.0-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/h/highway/libhwy1t64_1.3.0-2_amd64.deb",
+      "sha256": "8b4e74f6fc7c9a08956f1430fe5d80f4d8970a08fe24df9e187d57753f652c7a",
+      "kind": "deb",
+      "package": "libhwy1t64",
+      "version": "1.3.0-2",
+      "group": "media"
+    },
+    {
+      "name": "libjxl0.11_0.11.1-6ubuntu4.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/j/jpeg-xl/libjxl0.11_0.11.1-6ubuntu4.2_amd64.deb",
+      "sha256": "ad047c32784c7e3d1119f32c164876ae8f60c545c25354c9d673a958eef183df",
+      "kind": "deb",
+      "package": "libjxl0.11",
+      "version": "0.11.1-6ubuntu4.2",
+      "group": "media"
+    },
+    {
+      "name": "libmpg123-0t64_1.33.3-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/m/mpg123/libmpg123-0t64_1.33.3-2_amd64.deb",
+      "sha256": "5bb06d8890eecd357da520a21e592a93267bb4b48a4f8946d6d67c366f511bbd",
+      "kind": "deb",
+      "package": "libmpg123-0t64",
+      "version": "1.33.3-2",
+      "group": "media"
+    },
+    {
+      "name": "libmp3lame0_3.101~svn6525+dfsg-2ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/l/lame/libmp3lame0_3.101%7esvn6525%2bdfsg-2ubuntu0.1_amd64.deb",
+      "sha256": "bc765461943344b160f208572c296360011a9aa14ca886fac5865dac4ba8730c",
+      "kind": "deb",
+      "package": "libmp3lame0",
+      "version": "3.101~svn6525+dfsg-2ubuntu0.1",
+      "group": "media"
+    },
+    {
+      "name": "libopus0_1.6.1-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/o/opus/libopus0_1.6.1-1_amd64.deb",
+      "sha256": "395f9e1bf29b804e42471e225976d69355c220bbfe469cb4ed387d36184b9bcc",
+      "kind": "deb",
+      "package": "libopus0",
+      "version": "1.6.1-1",
+      "group": "media"
+    },
+    {
+      "name": "librav1e0.8_0.8.1-7_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/r/rust-rav1e/librav1e0.8_0.8.1-7_amd64.deb",
+      "sha256": "e6d97b85c9d5b253db981460e212e81e12b89d1992b73996169bf919a9644a69",
+      "kind": "deb",
+      "package": "librav1e0.8",
+      "version": "0.8.1-7",
+      "group": "media"
+    },
+    {
+      "name": "libcairo-gobject2_1.18.4-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/c/cairo/libcairo-gobject2_1.18.4-3_amd64.deb",
+      "sha256": "1d48661d59bb164fc27e88bb8e6a8dab0cdfdbf35ea5d2bbf3ebffe849a38822",
+      "kind": "deb",
+      "package": "libcairo-gobject2",
+      "version": "1.18.4-3",
+      "group": "media"
+    },
+    {
+      "name": "glycin-loaders_2.1.5+ds-0ubuntu0.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/glycin/glycin-loaders_2.1.5%2bds-0ubuntu0.2_amd64.deb",
+      "sha256": "b4689ad426e82a08f9274281ee0f712d035ad35cec2dac4b7b2e23048c82e586",
+      "kind": "deb",
+      "package": "glycin-loaders",
+      "version": "2.1.5+ds-0ubuntu0.2",
+      "group": "media"
+    },
+    {
+      "name": "libglycin-2-0_2.1.5+ds-0ubuntu0.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/glycin/libglycin-2-0_2.1.5%2bds-0ubuntu0.2_amd64.deb",
+      "sha256": "df5f6ac3af28284f678834b13ab90ebd5bebf80e3352bee517755f7125139d09",
+      "kind": "deb",
+      "package": "libglycin-2-0",
+      "version": "2.1.5+ds-0ubuntu0.2",
+      "group": "media"
+    },
+    {
+      "name": "glycin-thumbnailers_2.1.5+ds-0ubuntu0.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/glycin/glycin-thumbnailers_2.1.5%2bds-0ubuntu0.2_amd64.deb",
+      "sha256": "caf00f3251981eb69643a0b67f07b5c8f4f60ebd756200eca97b8efb3740000f",
+      "kind": "deb",
+      "package": "glycin-thumbnailers",
+      "version": "2.1.5+ds-0ubuntu0.2",
+      "group": "media"
+    },
+    {
+      "name": "libgdk-pixbuf2.0-common_2.44.5+dfsg-4ubuntu1_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gdk-pixbuf/libgdk-pixbuf2.0-common_2.44.5%2bdfsg-4ubuntu1_all.deb",
+      "sha256": "2476d552009724d9b027236fcd2e4540a46f419d9d8b881f1d92edf10d6fcc13",
+      "kind": "deb",
+      "package": "libgdk-pixbuf2.0-common",
+      "version": "2.44.5+dfsg-4ubuntu1",
+      "group": "media"
+    },
+    {
+      "name": "libgdk-pixbuf-2.0-0_2.44.5+dfsg-4ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/g/gdk-pixbuf/libgdk-pixbuf-2.0-0_2.44.5%2bdfsg-4ubuntu1_amd64.deb",
+      "sha256": "ccd902384546225842384de0c46dad4670ccdda17b697bed4518610ed2e08e89",
+      "kind": "deb",
+      "package": "libgdk-pixbuf-2.0-0",
+      "version": "2.44.5+dfsg-4ubuntu1",
+      "group": "media"
+    },
+    {
+      "name": "librsvg2-2_2.61.3+dfsg-3ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/librsvg/librsvg2-2_2.61.3%2bdfsg-3ubuntu0.1_amd64.deb",
+      "sha256": "49a535a1d8903eca4c0fdb651ee1461a6bc732a9774b2f6bae0f171f02abb779",
+      "kind": "deb",
+      "package": "librsvg2-2",
+      "version": "2.61.3+dfsg-3ubuntu0.1",
+      "group": "media"
+    },
+    {
+      "name": "libshine3_3.1.1-3build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/s/shine/libshine3_3.1.1-3build1_amd64.deb",
+      "sha256": "db8512aab103ab04320acd50828b0ce3e89315e09257ddf0ec8134a48b9c34d2",
+      "kind": "deb",
+      "package": "libshine3",
+      "version": "3.1.1-3build1",
+      "group": "media"
+    },
+    {
+      "name": "libsnappy1v5_1.2.2-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/snappy/libsnappy1v5_1.2.2-2_amd64.deb",
+      "sha256": "1679c696614780a0137e2b484ade47fc226177556e261bace9a779ae98b29346",
+      "kind": "deb",
+      "package": "libsnappy1v5",
+      "version": "1.2.2-2",
+      "group": "media"
+    },
+    {
+      "name": "libspeex1_1.2.1-3build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/speex/libspeex1_1.2.1-3build1_amd64.deb",
+      "sha256": "a680f573914fde02780f169e03d754cfc905b04fa4ef24663eb8d27f10033804",
+      "kind": "deb",
+      "package": "libspeex1",
+      "version": "1.2.1-3build1",
+      "group": "media"
+    },
+    {
+      "name": "libsvtav1enc2_2.3.0+dfsg-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/s/svt-av1/libsvtav1enc2_2.3.0%2bdfsg-1build1_amd64.deb",
+      "sha256": "921aba1d564804d521dea0898242bff4e3a33bba41811eb4a21960f8753a3106",
+      "kind": "deb",
+      "package": "libsvtav1enc2",
+      "version": "2.3.0+dfsg-1build1",
+      "group": "media"
+    },
+    {
+      "name": "libsoxr0_0.1.3-4.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libs/libsoxr/libsoxr0_0.1.3-4.1_amd64.deb",
+      "sha256": "fea29b07ff35638b714c1607cf0969e238dceda43e1b44cee9bcefacfb5c988a",
+      "kind": "deb",
+      "package": "libsoxr0",
+      "version": "0.1.3-4.1",
+      "group": "media"
+    },
+    {
+      "name": "libswresample6_7%3a8.0.1-3ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/ffmpeg/libswresample6_8.0.1-3ubuntu2_amd64.deb",
+      "sha256": "b29179c516389c54c0f5cc1fccdd572a8379ae97f932f44d5f75b378cacaa169",
+      "kind": "deb",
+      "package": "libswresample6",
+      "version": "7:8.0.1-3ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libtheoradec2_1.2.0+dfsg-6_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libt/libtheora/libtheoradec2_1.2.0%2bdfsg-6_amd64.deb",
+      "sha256": "ba95870a379eb408156f76922ddebceef0a9293ce92abb9112a86ada0751eb84",
+      "kind": "deb",
+      "package": "libtheoradec2",
+      "version": "1.2.0+dfsg-6",
+      "group": "media"
+    },
+    {
+      "name": "libogg0_1.3.6-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libo/libogg/libogg0_1.3.6-2_amd64.deb",
+      "sha256": "9d62d5e64a55ecfc17a7aeb00a5ca5fdf095bd68c1c397146c81867bec35c31f",
+      "kind": "deb",
+      "package": "libogg0",
+      "version": "1.3.6-2",
+      "group": "media"
+    },
+    {
+      "name": "libtheoraenc2_1.2.0+dfsg-6_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libt/libtheora/libtheoraenc2_1.2.0%2bdfsg-6_amd64.deb",
+      "sha256": "fee798e4313614856255942dafa86975f0f68538974e0edc600a844e1f151166",
+      "kind": "deb",
+      "package": "libtheoraenc2",
+      "version": "1.2.0+dfsg-6",
+      "group": "media"
+    },
+    {
+      "name": "libtwolame0_0.4.0-2build4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/t/twolame/libtwolame0_0.4.0-2build4_amd64.deb",
+      "sha256": "f83717d357ca0d038ff333615d9aba6d19a888b93630e8142815f81e16cb0f22",
+      "kind": "deb",
+      "package": "libtwolame0",
+      "version": "0.4.0-2build4",
+      "group": "media"
+    },
+    {
+      "name": "libvorbis0a_1.3.7-3build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libv/libvorbis/libvorbis0a_1.3.7-3build2_amd64.deb",
+      "sha256": "e8577fd985c3a2bc61212be338207cc2a95e7d6892acaeccb3d455da13e4a480",
+      "kind": "deb",
+      "package": "libvorbis0a",
+      "version": "1.3.7-3build2",
+      "group": "media"
+    },
+    {
+      "name": "libvorbisenc2_1.3.7-3build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libv/libvorbis/libvorbisenc2_1.3.7-3build2_amd64.deb",
+      "sha256": "b4230d0064eee971727b204e3d0644a4deb4a3d882eaac2304d379e7a5439f2a",
+      "kind": "deb",
+      "package": "libvorbisenc2",
+      "version": "1.3.7-3build2",
+      "group": "media"
+    },
+    {
+      "name": "libvpx12_1.16.0-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libv/libvpx/libvpx12_1.16.0-3_amd64.deb",
+      "sha256": "e1b852dfaa099fbcc60ab08d4e340553a7701c501544089609838c9417ba5fa0",
+      "kind": "deb",
+      "package": "libvpx12",
+      "version": "1.16.0-3",
+      "group": "media"
+    },
+    {
+      "name": "libx264-165_2%3a0.165.3222+gitb35605ac-3build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/x/x264/libx264-165_0.165.3222%2bgitb35605ac-3build1_amd64.deb",
+      "sha256": "241892e87536b734becdae89571e22ad68db6fa3be8f274df7b1690afe9b7738",
+      "kind": "deb",
+      "package": "libx264-165",
+      "version": "2:0.165.3222+gitb35605ac-3build1",
+      "group": "media"
+    },
+    {
+      "name": "libx265-215_4.1-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/x/x265/libx265-215_4.1-4_amd64.deb",
+      "sha256": "42119a16e5382db41fa96ad779b0dc5771dce0f0d2109047132607ccd2be9ba3",
+      "kind": "deb",
+      "package": "libx265-215",
+      "version": "4.1-4",
+      "group": "media"
+    },
+    {
+      "name": "libxvidcore4_2%3a1.3.7-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/x/xvidcore/libxvidcore4_1.3.7-3_amd64.deb",
+      "sha256": "8d16af6b2ad24eb312f471f7dbea7098947b25359a4c8f3f4a3e2e1065b96074",
+      "kind": "deb",
+      "package": "libxvidcore4",
+      "version": "2:1.3.7-3",
+      "group": "media"
+    },
+    {
+      "name": "libzvbi-common_0.2.44-1ubuntu2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/z/zvbi/libzvbi-common_0.2.44-1ubuntu2_all.deb",
+      "sha256": "64f20149bbd481893e74170564bc2203c94fe7a1089eaf25e28189e104cb3d37",
+      "kind": "deb",
+      "package": "libzvbi-common",
+      "version": "0.2.44-1ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libzvbi0t64_0.2.44-1ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/z/zvbi/libzvbi0t64_0.2.44-1ubuntu2_amd64.deb",
+      "sha256": "fa7938ef744ac9f56548ed754af9d7e474e2dd35961c3268fca2d475ab8b87cb",
+      "kind": "deb",
+      "package": "libzvbi0t64",
+      "version": "0.2.44-1ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libavcodec62_7%3a8.0.1-3ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/ffmpeg/libavcodec62_8.0.1-3ubuntu2_amd64.deb",
+      "sha256": "3afab9dafae3b26b7c4cffcee92395c28c10ea026dece5ea1aaee2e72297ee9b",
+      "kind": "deb",
+      "package": "libavcodec62",
+      "version": "7:8.0.1-3ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libraw1394-11_2.1.2-2build4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libraw1394/libraw1394-11_2.1.2-2build4_amd64.deb",
+      "sha256": "86628e0427e4df2f4b31dd6d6afe61a550cc6eb0d078f372b322e55e79fb7221",
+      "kind": "deb",
+      "package": "libraw1394-11",
+      "version": "2.1.2-2build4",
+      "group": "media"
+    },
+    {
+      "name": "libavc1394-0_0.5.4-5build4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/liba/libavc1394/libavc1394-0_0.5.4-5build4_amd64.deb",
+      "sha256": "00d5ebc6da7c640cdd03e4fd398d11e66afd3087f4cd2b73ee0d0efb372a5995",
+      "kind": "deb",
+      "package": "libavc1394-0",
+      "version": "0.5.4-5build4",
+      "group": "media"
+    },
+    {
+      "name": "libunibreak6_6.1-3build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libu/libunibreak/libunibreak6_6.1-3build1_amd64.deb",
+      "sha256": "b78cef94a5e33e3e507578a69ab93191e10cb41d44cbe7666b22fc843c8844a4",
+      "kind": "deb",
+      "package": "libunibreak6",
+      "version": "6.1-3build1",
+      "group": "media"
+    },
+    {
+      "name": "libass9_1%3a0.17.4-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/liba/libass/libass9_0.17.4-2_amd64.deb",
+      "sha256": "c6aec828d4b05dce30dc18f09da4a216ee082e7705bb40c39387af836e6203d7",
+      "kind": "deb",
+      "package": "libass9",
+      "version": "1:0.17.4-2",
+      "group": "media"
+    },
+    {
+      "name": "libudfread3_1.2.0-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libu/libudfread/libudfread3_1.2.0-2_amd64.deb",
+      "sha256": "407c49e42154ac810db4e088287b4f8bbbcc308a21384a1d9ec6765bf2208145",
+      "kind": "deb",
+      "package": "libudfread3",
+      "version": "1.2.0-2",
+      "group": "media"
+    },
+    {
+      "name": "libbluray3_1%3a1.4.1-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libb/libbluray/libbluray3_1.4.1-1_amd64.deb",
+      "sha256": "b7d30ca5c9c1482293a83c39d30ebaab723ba1962745bbe968fb3747aa80eda7",
+      "kind": "deb",
+      "package": "libbluray3",
+      "version": "1:1.4.1-1",
+      "group": "media"
+    },
+    {
+      "name": "libchromaprint1_1.6.0-2build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/c/chromaprint/libchromaprint1_1.6.0-2build1_amd64.deb",
+      "sha256": "eff562e39c964044a830a61cd10ca2dae393f74b79eafe0ed63f55ca99b2f667",
+      "kind": "deb",
+      "package": "libchromaprint1",
+      "version": "1.6.0-2build1",
+      "group": "media"
+    },
+    {
+      "name": "libdvdread8t64_7.0.1-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libd/libdvdread/libdvdread8t64_7.0.1-1_amd64.deb",
+      "sha256": "116b19d8623328523b5326efae99f0ec9e2d5546d8771c9c896c52213f9ae8d7",
+      "kind": "deb",
+      "package": "libdvdread8t64",
+      "version": "7.0.1-1",
+      "group": "media"
+    },
+    {
+      "name": "libdvdnav4_7.0.0-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libd/libdvdnav/libdvdnav4_7.0.0-2_amd64.deb",
+      "sha256": "dcf724e6405bfa7f951d438dab1a6705fbd13da4156b3d1d931ebebf993fefbe",
+      "kind": "deb",
+      "package": "libdvdnav4",
+      "version": "7.0.0-2",
+      "group": "media"
+    },
+    {
+      "name": "libgme0_0.6.4-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/g/game-music-emu/libgme0_0.6.4-1_amd64.deb",
+      "sha256": "d3402c5b6069e995c8c9f58f602e879ad1b03e2b03f14a39e7cd08438d2779ea",
+      "kind": "deb",
+      "package": "libgme0",
+      "version": "0.6.4-1",
+      "group": "media"
+    },
+    {
+      "name": "libvorbisfile3_1.3.7-3build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libv/libvorbis/libvorbisfile3_1.3.7-3build2_amd64.deb",
+      "sha256": "8cd42cc285e34f915e0e769bcffab29c4267fb6453295ed309d50f8f376eef37",
+      "kind": "deb",
+      "package": "libvorbisfile3",
+      "version": "1.3.7-3build2",
+      "group": "media"
+    },
+    {
+      "name": "libopenmpt0t64_0.8.4-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libo/libopenmpt/libopenmpt0t64_0.8.4-1_amd64.deb",
+      "sha256": "e9ee7ae791853dfad79a06f2b9c1b195080fbf15135932b333abd69763fd39c3",
+      "kind": "deb",
+      "package": "libopenmpt0t64",
+      "version": "0.8.4-1",
+      "group": "media"
+    },
+    {
+      "name": "librabbitmq4_0.15.0-1ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/librabbitmq/librabbitmq4_0.15.0-1ubuntu0.26.04.2_amd64.deb",
+      "sha256": "33e1ae7ae44315ef8ee8ef2fa4504ad829116cf9fbdcf876ab63ab55ec4a0752",
+      "kind": "deb",
+      "package": "librabbitmq4",
+      "version": "0.15.0-1ubuntu0.26.04.2",
+      "group": "media"
+    },
+    {
+      "name": "libcjson1_1.7.19-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/c/cjson/libcjson1_1.7.19-2_amd64.deb",
+      "sha256": "1c47d315a46d610708aecdcafbc5b2c59c28f174dfb8a562290a17620bda3549",
+      "kind": "deb",
+      "package": "libcjson1",
+      "version": "1.7.19-2",
+      "group": "media"
+    },
+    {
+      "name": "libmbedcrypto16_3.6.5-0.1ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/m/mbedtls/libmbedcrypto16_3.6.5-0.1ubuntu2_amd64.deb",
+      "sha256": "dd320215c1bd6e954d5aea07e640f7063865af9ef55bd64c5d9cd3cbd1bf7555",
+      "kind": "deb",
+      "package": "libmbedcrypto16",
+      "version": "3.6.5-0.1ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "librist4_0.2.11+dfsg-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libr/librist/librist4_0.2.11%2bdfsg-1build1_amd64.deb",
+      "sha256": "8ac5e57d8c723da1803adbd65b8bd62908295cd0495e97637a0e881d17f94ab9",
+      "kind": "deb",
+      "package": "librist4",
+      "version": "0.2.11+dfsg-1build1",
+      "group": "media"
+    },
+    {
+      "name": "libsrt1.5-gnutls_1.5.4-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/s/srt/libsrt1.5-gnutls_1.5.4-3_amd64.deb",
+      "sha256": "1109325c26d6359acf7251a12a78ba9a99ae1759e6ecf61087da921aa01b7b92",
+      "kind": "deb",
+      "package": "libsrt1.5-gnutls",
+      "version": "1.5.4-3",
+      "group": "media"
+    },
+    {
+      "name": "libssh-4_0.11.3-1ubuntu2.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libs/libssh/libssh-4_0.11.3-1ubuntu2.1_amd64.deb",
+      "sha256": "f2c70d1f4c88e3209d858d5a59a36b667e7eb5aa19a10e49675cca89f9905239",
+      "kind": "deb",
+      "package": "libssh-4",
+      "version": "0.11.3-1ubuntu2.1",
+      "group": "media"
+    },
+    {
+      "name": "libnorm1t64_1.5.9+dfsg-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/n/norm/libnorm1t64_1.5.9%2bdfsg-4_amd64.deb",
+      "sha256": "c3d9277fa4e6b0685a906b573fe493ace87fcb798a638779f32cdb70f061bb8d",
+      "kind": "deb",
+      "package": "libnorm1t64",
+      "version": "1.5.9+dfsg-4",
+      "group": "media"
+    },
+    {
+      "name": "libpgm-5.3-0t64_5.3.128~dfsg-2.1build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libp/libpgm/libpgm-5.3-0t64_5.3.128%7edfsg-2.1build2_amd64.deb",
+      "sha256": "69b1932266f59fec8cb0acb6f2cfeedd858a0e053fcfebb107d8061e8458409e",
+      "kind": "deb",
+      "package": "libpgm-5.3-0t64",
+      "version": "5.3.128~dfsg-2.1build2",
+      "group": "media"
+    },
+    {
+      "name": "libzmq5_4.3.5-1build3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/z/zeromq3/libzmq5_4.3.5-1build3_amd64.deb",
+      "sha256": "73ca1de0bf1cb42dc071b0dbd8bb0647a400dbbf30d4f371fe467b7a0fa36d2c",
+      "kind": "deb",
+      "package": "libzmq5",
+      "version": "4.3.5-1build3",
+      "group": "media"
+    },
+    {
+      "name": "libavformat62_7%3a8.0.1-3ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/ffmpeg/libavformat62_8.0.1-3ubuntu2_amd64.deb",
+      "sha256": "1610ea1662bd52430cf850662e81baf9e17c3818525bf15ad259c6dacf4740e2",
+      "kind": "deb",
+      "package": "libavformat62",
+      "version": "7:8.0.1-3ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libbs2b0_3.1.0+dfsg-8build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libb/libbs2b/libbs2b0_3.1.0%2bdfsg-8build1_amd64.deb",
+      "sha256": "f1d2c89db3bc1d547b1beb2785d71449a06eefc4843393eba9c0329379b14d10",
+      "kind": "deb",
+      "package": "libbs2b0",
+      "version": "3.1.0+dfsg-8build1",
+      "group": "media"
+    },
+    {
+      "name": "libflite1_2.2-7build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/flite/libflite1_2.2-7build1_amd64.deb",
+      "sha256": "c43b7d1624664e581b09bdd3ba1782f08baea8239295f0fed39093bb41757f4a",
+      "kind": "deb",
+      "package": "libflite1",
+      "version": "2.2-7build1",
+      "group": "media"
+    },
+    {
+      "name": "libserd-0-0_0.32.6-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/s/serd/libserd-0-0_0.32.6-1_amd64.deb",
+      "sha256": "76c6367927acdf20b26a38711ce34e7d40c979ab9a08b4ab8c2e04ad794f29a7",
+      "kind": "deb",
+      "package": "libserd-0-0",
+      "version": "0.32.6-1",
+      "group": "media"
+    },
+    {
+      "name": "libzix-0-0_0.8.0-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/z/zix/libzix-0-0_0.8.0-1_amd64.deb",
+      "sha256": "dbd8f28a5d3cfb24e6d1f95e90d8da31f7b5eb1a1c9c34601426cfcb30709920",
+      "kind": "deb",
+      "package": "libzix-0-0",
+      "version": "0.8.0-1",
+      "group": "media"
+    },
+    {
+      "name": "libsord-0-0_0.16.20-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/s/sord/libsord-0-0_0.16.20-1_amd64.deb",
+      "sha256": "27efeb0eab898aa28296573a67f6ddb1f0694ec435bab12aeee30ef5a7de24e8",
+      "kind": "deb",
+      "package": "libsord-0-0",
+      "version": "0.16.20-1",
+      "group": "media"
+    },
+    {
+      "name": "libsratom-0-0_0.6.20-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/s/sratom/libsratom-0-0_0.6.20-1_amd64.deb",
+      "sha256": "48d042f16e7f5b85b92052af303b783763f1afe9808b53849b2c1c1aac314f67",
+      "kind": "deb",
+      "package": "libsratom-0-0",
+      "version": "0.6.20-1",
+      "group": "media"
+    },
+    {
+      "name": "liblilv-0-0_0.26.2-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/l/lilv/liblilv-0-0_0.26.2-1_amd64.deb",
+      "sha256": "52627b18dd620d988db2c54d623c971d7af3d7cae882329aaaa49f62e5ab17a4",
+      "kind": "deb",
+      "package": "liblilv-0-0",
+      "version": "0.26.2-1",
+      "group": "media"
+    },
+    {
+      "name": "libmysofa1_1.3.3+dfsg-1ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libm/libmysofa/libmysofa1_1.3.3%2bdfsg-1ubuntu2_amd64.deb",
+      "sha256": "aac2968cb2ffa92b2dbf2093d446bc4d64dec6f585d0310dd30789a6464e7a58",
+      "kind": "deb",
+      "package": "libmysofa1",
+      "version": "1.3.3+dfsg-1ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libvulkan1_1.4.341.0-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/v/vulkan-loader/libvulkan1_1.4.341.0-1_amd64.deb",
+      "sha256": "b4aca7a519d6318347f15a0e485c636603005e2553dae1a986272ac8c96176b0",
+      "kind": "deb",
+      "package": "libvulkan1",
+      "version": "1.4.341.0-1",
+      "group": "media"
+    },
+    {
+      "name": "libplacebo360_7.360.0-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libp/libplacebo/libplacebo360_7.360.0-3_amd64.deb",
+      "sha256": "dec1297e1efb7ab9eedeb6a8f426023328bd89572680069fc532e0d6cd1807db",
+      "kind": "deb",
+      "package": "libplacebo360",
+      "version": "7.360.0-3",
+      "group": "media"
+    },
+    {
+      "name": "libsamplerate0_0.2.2-4build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libs/libsamplerate/libsamplerate0_0.2.2-4build2_amd64.deb",
+      "sha256": "c554aed04aa0c47928039dc158e26c2b6da44b4570d400574110dcdaedd03360",
+      "kind": "deb",
+      "package": "libsamplerate0",
+      "version": "0.2.2-4build2",
+      "group": "media"
+    },
+    {
+      "name": "librubberband3_4.0.0+dfsg-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/r/rubberband/librubberband3_4.0.0%2bdfsg-2ubuntu1_amd64.deb",
+      "sha256": "8d6eebb5ee8e792447c2d562fe4ea5945b16cc83cfaf350acfe4414b3cb8493a",
+      "kind": "deb",
+      "package": "librubberband3",
+      "version": "4.0.0+dfsg-2ubuntu1",
+      "group": "media"
+    },
+    {
+      "name": "libswscale9_7%3a8.0.1-3ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/ffmpeg/libswscale9_8.0.1-3ubuntu2_amd64.deb",
+      "sha256": "6c1357bac21631c09f5a2ddc3308a7889308c91a7477b190a799b7a9ae4682be",
+      "kind": "deb",
+      "package": "libswscale9",
+      "version": "7:8.0.1-3ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libvidstab1.1_1.1.0-2.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libv/libvidstab/libvidstab1.1_1.1.0-2.1_amd64.deb",
+      "sha256": "70d571e3e927adf5ef00c9b3b6b8af8a9f8b6c425822407b8a3def308a08bc67",
+      "kind": "deb",
+      "package": "libvidstab1.1",
+      "version": "1.1.0-2.1",
+      "group": "media"
+    },
+    {
+      "name": "libzimg2_3.0.6+ds1-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/z/zimg/libzimg2_3.0.6%2bds1-1_amd64.deb",
+      "sha256": "af4cba888a788407669d7dff5c7d1680c8878da0b0bc27ddc5f4068ae4937ecb",
+      "kind": "deb",
+      "package": "libzimg2",
+      "version": "3.0.6+ds1-1",
+      "group": "media"
+    },
+    {
+      "name": "libavfilter11_7%3a8.0.1-3ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/ffmpeg/libavfilter11_8.0.1-3ubuntu2_amd64.deb",
+      "sha256": "0b1ee247df7e134f215f748b7753d1dcf4cb0dec0575712fb34352cbec4249c5",
+      "kind": "deb",
+      "package": "libavfilter11",
+      "version": "7:8.0.1-3ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libcdio19t64_2.2.0-4build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libc/libcdio/libcdio19t64_2.2.0-4build1_amd64.deb",
+      "sha256": "6643707a81accf28c9a3b6c205e945a460343f9a26867a831ed4e62ef421fadd",
+      "kind": "deb",
+      "package": "libcdio19t64",
+      "version": "2.2.0-4build1",
+      "group": "media"
+    },
+    {
+      "name": "libcdio-cdda2t64_10.2+2.0.2-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libc/libcdio-paranoia/libcdio-cdda2t64_10.2%2b2.0.2-2_amd64.deb",
+      "sha256": "d9863ed4c0e5591bbb3cbfe163005bcd529cc5fca3d439c1b3ae864e8c3c7440",
+      "kind": "deb",
+      "package": "libcdio-cdda2t64",
+      "version": "10.2+2.0.2-2",
+      "group": "media"
+    },
+    {
+      "name": "libcdio-paranoia2t64_10.2+2.0.2-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libc/libcdio-paranoia/libcdio-paranoia2t64_10.2%2b2.0.2-2_amd64.deb",
+      "sha256": "eec8f3e7074d73520122a503ade4620c91151611383451ff9ceffbf98b76aa6c",
+      "kind": "deb",
+      "package": "libcdio-paranoia2t64",
+      "version": "10.2+2.0.2-2",
+      "group": "media"
+    },
+    {
+      "name": "libdc1394-25_2.2.6-6_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libd/libdc1394/libdc1394-25_2.2.6-6_amd64.deb",
+      "sha256": "87036d258d8b14cd840ce15f635c15c679f87dbd6bdba4f971d22b6942bc6da2",
+      "kind": "deb",
+      "package": "libdc1394-25",
+      "version": "2.2.6-6",
+      "group": "media"
+    },
+    {
+      "name": "libiec61883-0_1.2.0-8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libi/libiec61883/libiec61883-0_1.2.0-8_amd64.deb",
+      "sha256": "6fd159a125d70973915a4d4a3a9ea0a3713b35b6c8b36eed4120ef4a235c152b",
+      "kind": "deb",
+      "package": "libiec61883-0",
+      "version": "1.2.0-8",
+      "group": "media"
+    },
+    {
+      "name": "libjack-jackd2-0_1.9.22~dfsg-5build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/j/jackd2/libjack-jackd2-0_1.9.22%7edfsg-5build1_amd64.deb",
+      "sha256": "129857d470a11901a74ad51eb249b5a7c4f46ff22981d9cb4e2996c6bdb8fe99",
+      "kind": "deb",
+      "package": "libjack-jackd2-0",
+      "version": "1.9.22~dfsg-5build1",
+      "group": "media"
+    },
+    {
+      "name": "libopenal-data_1%3a1.25.1-2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/o/openal-soft/libopenal-data_1.25.1-2_all.deb",
+      "sha256": "92dd8ba066527a11bd8bbbec43c3815fc04b49a99eeee9890b9653b9b370ca24",
+      "kind": "deb",
+      "package": "libopenal-data",
+      "version": "1:1.25.1-2",
+      "group": "media"
+    },
+    {
+      "name": "libopenal1_1%3a1.25.1-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/o/openal-soft/libopenal1_1.25.1-2_amd64.deb",
+      "sha256": "da5971c70814a4614c04dcf7f46548a0eb409d5a82e1d35a346e9fb89d0df666",
+      "kind": "deb",
+      "package": "libopenal1",
+      "version": "1:1.25.1-2",
+      "group": "media"
+    },
+    {
+      "name": "libasyncns0_0.8-7_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/liba/libasyncns/libasyncns0_0.8-7_amd64.deb",
+      "sha256": "952ea8a8d01a4fe98ff8379553a7a3764492897464c2684105f76ebb6b19939a",
+      "kind": "deb",
+      "package": "libasyncns0",
+      "version": "0.8-7",
+      "group": "media"
+    },
+    {
+      "name": "libflac14_1.5.0+ds-5_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/f/flac/libflac14_1.5.0%2bds-5_amd64.deb",
+      "sha256": "ea6cbd9399a646b073d36d8d33444f39f9f1dd63f5fa8cd18906573f51cc305b",
+      "kind": "deb",
+      "package": "libflac14",
+      "version": "1.5.0+ds-5",
+      "group": "media"
+    },
+    {
+      "name": "libsndfile1_1.2.2-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libs/libsndfile/libsndfile1_1.2.2-4_amd64.deb",
+      "sha256": "678c7e95dea924d1ebe6c59879009dc3e7b61491bc32bd63bea200487d60a454",
+      "kind": "deb",
+      "package": "libsndfile1",
+      "version": "1.2.2-4",
+      "group": "media"
+    },
+    {
+      "name": "libpulse0_1%3a17.0+dfsg1-2ubuntu4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/pulseaudio/libpulse0_17.0%2bdfsg1-2ubuntu4_amd64.deb",
+      "sha256": "d2998fcca587cb21447302a551bfaa6caa7052e7f00a1b041adf4237dd65e4a3",
+      "kind": "deb",
+      "package": "libpulse0",
+      "version": "1:17.0+dfsg1-2ubuntu4",
+      "group": "media"
+    },
+    {
+      "name": "libxcb-shape0_1.17.0-2ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcb/libxcb-shape0_1.17.0-2ubuntu1_amd64.deb",
+      "sha256": "64f09e1434f232c4297b634e857772ab6c11cb3fae116ad6d557d563c8f3b385",
+      "kind": "deb",
+      "package": "libxcb-shape0",
+      "version": "1.17.0-2ubuntu1",
+      "group": "media"
+    },
+    {
+      "name": "libxv1_2%3a1.0.13-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxv/libxv1_1.0.13-1_amd64.deb",
+      "sha256": "235a7eb12cb1dc5ac4151d8ed7527bbcce41f1ab367fd6282ded29560e6eb5c1",
+      "kind": "deb",
+      "package": "libxv1",
+      "version": "2:1.0.13-1",
+      "group": "media"
+    },
+    {
+      "name": "libavdevice62_7%3a8.0.1-3ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/ffmpeg/libavdevice62_8.0.1-3ubuntu2_amd64.deb",
+      "sha256": "9ada042c097c737f8dc2cd5fd1b4609bcbcf11e272305d38f3f3b90b0b1a9397",
+      "kind": "deb",
+      "package": "libavdevice62",
+      "version": "7:8.0.1-3ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libwayland-client0_1.24.0-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/w/wayland/libwayland-client0_1.24.0-2_amd64.deb",
+      "sha256": "094db0e190b53872e4d5310cd5fa09ca28ee3936386cd09e5f7d13e645aa12ab",
+      "kind": "deb",
+      "package": "libwayland-client0",
+      "version": "1.24.0-2",
+      "group": "media"
+    },
+    {
+      "name": "libdecor-0-0_0.2.5-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libd/libdecor-0/libdecor-0-0_0.2.5-1_amd64.deb",
+      "sha256": "23ea4cd788fe5bf9883fd125dd1ac973db807b9a888dae70abde5bb9d2584de1",
+      "kind": "deb",
+      "package": "libdecor-0-0",
+      "version": "0.2.5-1",
+      "group": "media"
+    },
+    {
+      "name": "libwayland-cursor0_1.24.0-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/w/wayland/libwayland-cursor0_1.24.0-2_amd64.deb",
+      "sha256": "941affa9ef61b0cca5cfac1fab13e8e78168af306709df4adf546c76be82a1de",
+      "kind": "deb",
+      "package": "libwayland-cursor0",
+      "version": "1.24.0-2",
+      "group": "media"
+    },
+    {
+      "name": "libwayland-egl1_1.24.0-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/w/wayland/libwayland-egl1_1.24.0-2_amd64.deb",
+      "sha256": "692358c252186b132f6807548cffffe6f358d5b2139e8d57d0763b1f3ba28c61",
+      "kind": "deb",
+      "package": "libwayland-egl1",
+      "version": "1.24.0-2",
+      "group": "media"
+    },
+    {
+      "name": "libxcursor1_1%3a1.2.3-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxcursor/libxcursor1_1.2.3-1build1_amd64.deb",
+      "sha256": "0f3d9816a3a557590ca1b31f2548b1988ad7ec9de976bad07cc24cc7d69b4ee7",
+      "kind": "deb",
+      "package": "libxcursor1",
+      "version": "1:1.2.3-1build1",
+      "group": "media"
+    },
+    {
+      "name": "libxss1_1%3a1.2.3-1build4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libx/libxss/libxss1_1.2.3-1build4_amd64.deb",
+      "sha256": "04339441bb49c8b9c6d3297bb569b3b774de61e422f5e7334c34225b08709035",
+      "kind": "deb",
+      "package": "libxss1",
+      "version": "1:1.2.3-1build4",
+      "group": "media"
+    },
+    {
+      "name": "libsdl2-classic_2.32.10+dfsg-6_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libs/libsdl2/libsdl2-classic_2.32.10%2bdfsg-6_amd64.deb",
+      "sha256": "207811ceab6ab784e6dd86de05ecea82c0860b99768c6526f0dc9937d9321a81",
+      "kind": "deb",
+      "package": "libsdl2-classic",
+      "version": "2.32.10+dfsg-6",
+      "group": "media"
+    },
+    {
+      "name": "libsdl2-2.0-0_2.32.10+dfsg-6_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libs/libsdl2/libsdl2-2.0-0_2.32.10%2bdfsg-6_amd64.deb",
+      "sha256": "816b2032649d7ba2b74c666a5a1e03ff8c41fc8b1be46db5dab45834a5233f8f",
+      "kind": "deb",
+      "package": "libsdl2-2.0-0",
+      "version": "2.32.10+dfsg-6",
+      "group": "media"
+    },
+    {
+      "name": "ffmpeg_7%3a8.0.1-3ubuntu2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/f/ffmpeg/ffmpeg_8.0.1-3ubuntu2_amd64.deb",
+      "sha256": "15056a9a2e0c2e85a2b9dd141334a2f4585666fee60d0219017bac2e6f33b14c",
+      "kind": "deb",
+      "package": "ffmpeg",
+      "version": "7:8.0.1-3ubuntu2",
+      "group": "media"
+    },
+    {
+      "name": "libcfitsio10t64_4.6.3-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/c/cfitsio/libcfitsio10t64_4.6.3-1_amd64.deb",
+      "sha256": "868c32545f50a5b3e8dbe8b1787e77544cf7093a8c62090dab6cdf8f0b9311f9",
+      "kind": "deb",
+      "package": "libcfitsio10t64",
+      "version": "4.6.3-1",
+      "group": "media"
+    },
+    {
+      "name": "libcgif0_0.5.1-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/c/cgif/libcgif0_0.5.1-1_amd64.deb",
+      "sha256": "8f05f8df80767e189c689ca39fedeb00f4a7c39ac9901fe494685f52d0af826c",
+      "kind": "deb",
+      "package": "libcgif0",
+      "version": "0.5.1-1",
+      "group": "media"
+    },
+    {
+      "name": "libexif12_0.6.25-2ubuntu0.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libe/libexif/libexif12_0.6.25-2ubuntu0.1_amd64.deb",
+      "sha256": "b367c14a9da0f6c4356cf8b2615ad847242ad7e647daea6f19a45fea644298c4",
+      "kind": "deb",
+      "package": "libexif12",
+      "version": "0.6.25-2ubuntu0.1",
+      "group": "media"
+    },
+    {
+      "name": "libsz2_1.1.5-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/liba/libaec/libsz2_1.1.5-1_amd64.deb",
+      "sha256": "2b45c2dbba4bb96ad0ef9e432260cb07a011e84404b1bf2660a046c41a3f2706",
+      "kind": "deb",
+      "package": "libsz2",
+      "version": "1.1.5-1",
+      "group": "media"
+    },
+    {
+      "name": "libhdf5-310_1.14.6+repack-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/h/hdf5/libhdf5-310_1.14.6%2brepack-2_amd64.deb",
+      "sha256": "e63ca5165573052bc15ced28e5a724f7fd73ae95292f2ea76d5bffd2f045f987",
+      "kind": "deb",
+      "package": "libhdf5-310",
+      "version": "1.14.6+repack-2",
+      "group": "media"
+    },
+    {
+      "name": "libimath-3-1-29t64_3.1.12-1ubuntu5_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/i/imath/libimath-3-1-29t64_3.1.12-1ubuntu5_amd64.deb",
+      "sha256": "526ae12ddc13b3c7a9b582e44f43d376aa248e896b2ecf21be1b0c3dc36bfd18",
+      "kind": "deb",
+      "package": "libimath-3-1-29t64",
+      "version": "3.1.12-1ubuntu5",
+      "group": "media"
+    },
+    {
+      "name": "libmatio14_1.5.30-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libm/libmatio/libmatio14_1.5.30-2_amd64.deb",
+      "sha256": "20a097f78dcfb00b8eb8fea8b105575c6987c9b269dec7da18d749da98f1e1d8",
+      "kind": "deb",
+      "package": "libmatio14",
+      "version": "1.5.30-2",
+      "group": "media"
+    },
+    {
+      "name": "libopenexr-3-1-30_3.1.13-2build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/o/openexr/libopenexr-3-1-30_3.1.13-2build1_amd64.deb",
+      "sha256": "040a38c394002ffcea3f63bebb50b9edf474846341a22f496df943140ff2ca44",
+      "kind": "deb",
+      "package": "libopenexr-3-1-30",
+      "version": "3.1.13-2build1",
+      "group": "media"
+    },
+    {
+      "name": "libopenslide0_3.4.1+dfsg-7build4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/o/openslide/libopenslide0_3.4.1%2bdfsg-7build4_amd64.deb",
+      "sha256": "dc6da3edb27f37a29a65c124e65d99cdb18e16716e55fb27f6876f59068febfd",
+      "kind": "deb",
+      "package": "libopenslide0",
+      "version": "3.4.1+dfsg-7build4",
+      "group": "media"
+    },
+    {
+      "name": "libpoppler-glib8t64_26.01.0-2ubuntu0.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/p/poppler/libpoppler-glib8t64_26.01.0-2ubuntu0.3_amd64.deb",
+      "sha256": "90b67242482df4bf8edb6cbfabd9da1d0ecd50d835687d59bd2cc70ffb7e86ce",
+      "kind": "deb",
+      "package": "libpoppler-glib8t64",
+      "version": "26.01.0-2ubuntu0.3",
+      "group": "media"
+    },
+    {
+      "name": "libvips42t64_8.18.0-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/v/vips/libvips42t64_8.18.0-1build1_amd64.deb",
+      "sha256": "212a5719e76a7482b499c5e51552de6bd57ef584f20426b87d611beb8477cbaa",
+      "kind": "deb",
+      "package": "libvips42t64",
+      "version": "8.18.0-1build1",
+      "group": "media"
+    },
+    {
+      "name": "libvips-tools_8.18.0-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/v/vips/libvips-tools_8.18.0-1build1_amd64.deb",
+      "sha256": "3fd20ea1e0eb4cf6925999a898442b088af45eff2bb4880bb0acce8849400ea2",
+      "kind": "deb",
+      "package": "libvips-tools",
+      "version": "8.18.0-1build1",
+      "group": "media"
+    },
+    {
+      "name": "libggml0_0.9.11-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/g/ggml/libggml0_0.9.11-1_amd64.deb",
+      "sha256": "871c666330f0597aff3a23eb60e1f29cb8aa6ea70c35f0683f30c7405cf82c9f",
+      "kind": "deb",
+      "package": "libggml0",
+      "version": "0.9.11-1",
+      "group": "local-ai"
+    },
+    {
+      "name": "libllama0_8681+dfsg-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/l/llama.cpp/libllama0_8681%2bdfsg-1_amd64.deb",
+      "sha256": "409a6bfdd7de707ab77693125a0ed4ee789e540dcca97b7510e8670c2d98ac16",
+      "kind": "deb",
+      "package": "libllama0",
+      "version": "8681+dfsg-1",
+      "group": "local-ai"
+    },
+    {
+      "name": "llama.cpp-tools_8681+dfsg-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/l/llama.cpp/llama.cpp-tools_8681%2bdfsg-1_amd64.deb",
+      "sha256": "5caf150840927389d9977b1a062965d97edff1ac96f550a857f772791b36500c",
+      "kind": "deb",
+      "package": "llama.cpp-tools",
+      "version": "8681+dfsg-1",
+      "group": "local-ai"
+    },
+    {
+      "name": "libreoffice-style-colibre_4%3a26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libreoffice-style-colibre_26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "sha256": "0642f464b2e8831a88562c9827014923d27f4089a1794c95cc9d0b43a8815438",
+      "kind": "deb",
+      "package": "libreoffice-style-colibre",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libreoffice-uiconfig-common_4%3a26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libreoffice-uiconfig-common_26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "sha256": "f33d98fc3186b5911d6053246190d78d49b3606f2ce64b16aaf9e8e57cbde35e",
+      "kind": "deb",
+      "package": "libreoffice-uiconfig-common",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libuno-sal3t64_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libuno-sal3t64_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "c838767463f90f490f46bc651bd75ccb86e072ebf43bb79afc46d1e90164917e",
+      "kind": "deb",
+      "package": "libuno-sal3t64",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libuno-salhelpergcc3-3t64_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libuno-salhelpergcc3-3t64_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "b3b2daaf78a1b1c5619dde2b94731331bec8435673e8cab3cb4b5a607e563f03",
+      "kind": "deb",
+      "package": "libuno-salhelpergcc3-3t64",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libuno-cppu3t64_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libuno-cppu3t64_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "4d2faebc1e544452d2bf8a99aef9458c692d30c86ff9931eaa00bfe1e4d35e1f",
+      "kind": "deb",
+      "package": "libuno-cppu3t64",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "uno-libs-private_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/uno-libs-private_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "52b8bf3eb60c4b9fe0c3d92ce53988272abf8a116ce2a8c85707656295078953",
+      "kind": "deb",
+      "package": "uno-libs-private",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "liblangtag-common_0.6.8-2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libl/liblangtag/liblangtag-common_0.6.8-2_all.deb",
+      "sha256": "9eeece3f095a49b39d3fc8410aa2e3bc194db02658693200776dddacb9ef3060",
+      "kind": "deb",
+      "package": "liblangtag-common",
+      "version": "0.6.8-2",
+      "group": "office"
+    },
+    {
+      "name": "liblangtag1_0.6.8-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libl/liblangtag/liblangtag1_0.6.8-2_amd64.deb",
+      "sha256": "3959b6d188a4a3b984200909578d1313f7c02d628c43575e397bed9e64a21fd8",
+      "kind": "deb",
+      "package": "liblangtag1",
+      "version": "0.6.8-2",
+      "group": "office"
+    },
+    {
+      "name": "libuno-cppuhelpergcc3-3t64_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libuno-cppuhelpergcc3-3t64_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "5c645da98d7af8a84473e78eb14bddf1ee692448f8cf793e477ae12893f40b8a",
+      "kind": "deb",
+      "package": "libuno-cppuhelpergcc3-3t64",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libuno-purpenvhelpergcc3-3t64_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libuno-purpenvhelpergcc3-3t64_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "dfcbb1b192ed68bb0dce1f6fd923cb8ba2bea00192d05d07f8c3853ad15b9756",
+      "kind": "deb",
+      "package": "libuno-purpenvhelpergcc3-3t64",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "ure_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/ure_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "a8b71374a21f865aee1bc2f26b27c91cdf476379b1ae36b4abc3b2990b87f99b",
+      "kind": "deb",
+      "package": "ure",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libreoffice-common_4%3a26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libreoffice-common_26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "sha256": "5e7033be7c97dc48d628b552b4243eaa772e720e4ace61d73571928f1980680d",
+      "kind": "deb",
+      "package": "libreoffice-common",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "fonts-opensymbol_4%3a102.12+LibO26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/fonts-opensymbol_102.12%2bLibO26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "sha256": "b0c5012d47333e44309dc1512b58ea3fefb2748c7193237c2bb2fa1a44a916d2",
+      "kind": "deb",
+      "package": "fonts-opensymbol",
+      "version": "4:102.12+LibO26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libabsl20260107_20260107.0-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/abseil/libabsl20260107_20260107.0-4_amd64.deb",
+      "sha256": "84c1afe45fdeada1772ab88be29e21b9e0970174bac3dc348e8f797d8f6f073f",
+      "kind": "deb",
+      "package": "libabsl20260107",
+      "version": "20260107.0-4",
+      "group": "office"
+    },
+    {
+      "name": "libargon2-1_0~20190702+dfsg-5_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/a/argon2/libargon2-1_0%7e20190702%2bdfsg-5_amd64.deb",
+      "sha256": "292eafc54c6cb528263d7f3600c5d6f3df7314440c13b1fa8ab7e0c7401f026a",
+      "kind": "deb",
+      "package": "libargon2-1",
+      "version": "0~20190702+dfsg-5",
+      "group": "office"
+    },
+    {
+      "name": "libboost-thread1.90.0_1.90.0-6ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/b/boost1.90/libboost-thread1.90.0_1.90.0-6ubuntu1_amd64.deb",
+      "sha256": "355d25d261edce40b4284417d511600d1c7f4805a5062230d53c2477975ae5f4",
+      "kind": "deb",
+      "package": "libboost-thread1.90.0",
+      "version": "1.90.0-6ubuntu1",
+      "group": "office"
+    },
+    {
+      "name": "libboost-locale1.90.0_1.90.0-6ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/b/boost1.90/libboost-locale1.90.0_1.90.0-6ubuntu1_amd64.deb",
+      "sha256": "f5a7366322a9af0587ecc12e44e1bedeeb117db81cb6a385688e27fe46058e4d",
+      "kind": "deb",
+      "package": "libboost-locale1.90.0",
+      "version": "1.90.0-6ubuntu1",
+      "group": "office"
+    },
+    {
+      "name": "libclucene-core1t64_2.3.3.4+dfsg-1.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/c/clucene-core/libclucene-core1t64_2.3.3.4%2bdfsg-1.3_amd64.deb",
+      "sha256": "d9c0213d49db7252b152bbdc2df52ad5f5fda10867a53cd241a2f64c926e738c",
+      "kind": "deb",
+      "package": "libclucene-core1t64",
+      "version": "2.3.3.4+dfsg-1.3",
+      "group": "office"
+    },
+    {
+      "name": "libclucene-contribs1t64_2.3.3.4+dfsg-1.3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/c/clucene-core/libclucene-contribs1t64_2.3.3.4%2bdfsg-1.3_amd64.deb",
+      "sha256": "3d6afe9fd359c14a4e9792c89fe75285ba24a2be710c374a4318e3bdb109c790",
+      "kind": "deb",
+      "package": "libclucene-contribs1t64",
+      "version": "2.3.3.4+dfsg-1.3",
+      "group": "office"
+    },
+    {
+      "name": "libdconf1_0.49.0-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/d/dconf/libdconf1_0.49.0-4_amd64.deb",
+      "sha256": "d7a12b52a4803bf3e4c270c9367db4ac20f03412a9dc948e0272348889a151bd",
+      "kind": "deb",
+      "package": "libdconf1",
+      "version": "0.49.0-4",
+      "group": "office"
+    },
+    {
+      "name": "libeot0_0.01-5build4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libe/libeot/libeot0_0.01-5build4_amd64.deb",
+      "sha256": "fd0e37bd414062a93d094a956d0f69ef0ff83ff5d044d38703ebfd4c78b757c2",
+      "kind": "deb",
+      "package": "libeot0",
+      "version": "0.01-5build4",
+      "group": "office"
+    },
+    {
+      "name": "libexttextcat-data_3.4.7-2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libe/libexttextcat/libexttextcat-data_3.4.7-2_all.deb",
+      "sha256": "e81660f4679349c969d9fdcf42563ad9dc2d87112b03e6d07149c36cdc1512b5",
+      "kind": "deb",
+      "package": "libexttextcat-data",
+      "version": "3.4.7-2",
+      "group": "office"
+    },
+    {
+      "name": "libexttextcat-2.0-0_3.4.7-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libe/libexttextcat/libexttextcat-2.0-0_3.4.7-2_amd64.deb",
+      "sha256": "91c7e47fe566008ae4e262e46867a40b17b1478a76d0b1b2b446382848332cbf",
+      "kind": "deb",
+      "package": "libexttextcat-2.0-0",
+      "version": "3.4.7-2",
+      "group": "office"
+    },
+    {
+      "name": "libharfbuzz-icu0_12.3.2-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/h/harfbuzz/libharfbuzz-icu0_12.3.2-2_amd64.deb",
+      "sha256": "eee0f49c4c19e29df01aacbf3cbd06dfa29ed850c5ae186ff2ada49b2cc4807c",
+      "kind": "deb",
+      "package": "libharfbuzz-icu0",
+      "version": "12.3.2-2",
+      "group": "office"
+    },
+    {
+      "name": "libhunspell-1.7-0_1.7.2+really1.7.2-11_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/h/hunspell/libhunspell-1.7-0_1.7.2%2breally1.7.2-11_amd64.deb",
+      "sha256": "2787cc87d5e7b1381b05f7cfb568e5044b8b0f15b62b14fd2ffe255f7c7a4329",
+      "kind": "deb",
+      "package": "libhunspell-1.7-0",
+      "version": "1.7.2+really1.7.2-11",
+      "group": "office"
+    },
+    {
+      "name": "libhyphen0_2.8.8-7build4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/h/hyphen/libhyphen0_2.8.8-7build4_amd64.deb",
+      "sha256": "eda68421ab4d85d79cc3bdc0ee5cac6bf80b8741187446f019a98d9e40bc1101",
+      "kind": "deb",
+      "package": "libhyphen0",
+      "version": "2.8.8-7build4",
+      "group": "office"
+    },
+    {
+      "name": "libmythes-1.2-0_2%3a1.2.5-2build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/m/mythes/libmythes-1.2-0_1.2.5-2build1_amd64.deb",
+      "sha256": "19221a693c5c6693ce0d666be8cd01b79e21135b7a1efbdc2f352fad9c68ebb3",
+      "kind": "deb",
+      "package": "libmythes-1.2-0",
+      "version": "2:1.2.5-2build1",
+      "group": "office"
+    },
+    {
+      "name": "libyajl2_2.1.0-5.1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/y/yajl/libyajl2_2.1.0-5.1_amd64.deb",
+      "sha256": "049df3f8e8aed7272fd5c65b8709e66d77b1539791f65d5dfb5026048cacceac",
+      "kind": "deb",
+      "package": "libyajl2",
+      "version": "2.1.0-5.1",
+      "group": "office"
+    },
+    {
+      "name": "libraptor2-0_2.0.16-6build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/r/raptor2/libraptor2-0_2.0.16-6build1_amd64.deb",
+      "sha256": "d9bd759d6c163361061f100ff81f3eab60f9d5a42e5ff5f4ff384e9e4e0c4288",
+      "kind": "deb",
+      "package": "libraptor2-0",
+      "version": "2.0.16-6build1",
+      "group": "office"
+    },
+    {
+      "name": "libmhash2_0.9.9.9-11_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/m/mhash/libmhash2_0.9.9.9-11_amd64.deb",
+      "sha256": "1074c5282adf0b31c49d374a39e8572967a912bd7eb366f712f795b41c3bb291",
+      "kind": "deb",
+      "package": "libmhash2",
+      "version": "0.9.9.9-11",
+      "group": "office"
+    },
+    {
+      "name": "librasqal3t64_0.9.33-3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/r/rasqal/librasqal3t64_0.9.33-3_amd64.deb",
+      "sha256": "a0a08509770224eb5bd5971dabbfe9a1c10731e3cb3a10f7359795749830952d",
+      "kind": "deb",
+      "package": "librasqal3t64",
+      "version": "0.9.33-3",
+      "group": "office"
+    },
+    {
+      "name": "librdf0t64_1.0.17-8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/r/redland/librdf0t64_1.0.17-8_amd64.deb",
+      "sha256": "d8caf27248bef72ba634a773360725c49e05c6801618b39427a8c11d64e8ab5d",
+      "kind": "deb",
+      "package": "librdf0t64",
+      "version": "1.0.17-8",
+      "group": "office"
+    },
+    {
+      "name": "librevenge-0.0-0_0.0.5-3build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/librevenge/librevenge-0.0-0_0.0.5-3build2_amd64.deb",
+      "sha256": "25d9fd707ea03360fe3a7c96133b45c6d46971f0fce863ff6b2bbde63e890e5d",
+      "kind": "deb",
+      "package": "librevenge-0.0-0",
+      "version": "0.0.5-3build2",
+      "group": "office"
+    },
+    {
+      "name": "libxmlsec1-nss1_1.3.9-1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/x/xmlsec1/libxmlsec1-nss1_1.3.9-1_amd64.deb",
+      "sha256": "01563bfaf8833000e2c9d8661b6cbecd5eda0324aefa481fa90469db959b2a66",
+      "kind": "deb",
+      "package": "libxmlsec1-nss1",
+      "version": "1.3.9-1",
+      "group": "office"
+    },
+    {
+      "name": "libreoffice-core-nogui_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libr/libreoffice/libreoffice-core-nogui_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "8a360e23f32afa7dc324ae88ad7d3db56cf631130e5c7d02318b2f8cc0ebe5b7",
+      "kind": "deb",
+      "package": "libreoffice-core-nogui",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libreoffice-base-core_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libreoffice-base-core_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "70e9d72563660f8a2ca8aae9f38b8ce0b83d094f72a0e1f20e127410722cbcd4",
+      "kind": "deb",
+      "package": "libreoffice-base-core",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libreoffice-uiconfig-calc_4%3a26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libreoffice-uiconfig-calc_26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "sha256": "050060c89330d69f78b8089743ea10a0893ac3b13854878553a1391c44eaf9d7",
+      "kind": "deb",
+      "package": "libreoffice-uiconfig-calc",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libsuitesparseconfig7_1%3a7.12.2+dfsg-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/suitesparse/libsuitesparseconfig7_7.12.2%2bdfsg-1ubuntu1_amd64.deb",
+      "sha256": "eca0e54a95e0a59307c4131e1726ca814cd2acbe23ca4dde8dc9dc42e477d13f",
+      "kind": "deb",
+      "package": "libsuitesparseconfig7",
+      "version": "1:7.12.2+dfsg-1ubuntu1",
+      "group": "office"
+    },
+    {
+      "name": "libcolamd3_1%3a7.12.2+dfsg-1ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/s/suitesparse/libcolamd3_7.12.2%2bdfsg-1ubuntu1_amd64.deb",
+      "sha256": "3eeaf8fe60c500c555382b65ab030bb9fbc25badd8370dab38349a401131468d",
+      "kind": "deb",
+      "package": "libcolamd3",
+      "version": "1:7.12.2+dfsg-1ubuntu1",
+      "group": "office"
+    },
+    {
+      "name": "libetonyek-0.1-1_0.1.13-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libe/libetonyek/libetonyek-0.1-1_0.1.13-2_amd64.deb",
+      "sha256": "243e88c6a2ab8767b5dde2f0eabb9902c970139f54a57a58c887eb871c8a844f",
+      "kind": "deb",
+      "package": "libetonyek-0.1-1",
+      "version": "0.1.13-2",
+      "group": "office"
+    },
+    {
+      "name": "libmwaw-0.3-3_0.3.22-2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libm/libmwaw/libmwaw-0.3-3_0.3.22-2_amd64.deb",
+      "sha256": "52119ef7110ae2c3a76fdbb368cf654fb46b227988471e1cdce5ff4e0daefecd",
+      "kind": "deb",
+      "package": "libmwaw-0.3-3",
+      "version": "0.3.22-2",
+      "group": "office"
+    },
+    {
+      "name": "libodfgen-0.1-1_0.1.8-3build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libo/libodfgen/libodfgen-0.1-1_0.1.8-3build1_amd64.deb",
+      "sha256": "4829ff93f8759d4c723f9e5bed8f4bd28a6f97a1535f2e7a8540a87ce562ed74",
+      "kind": "deb",
+      "package": "libodfgen-0.1-1",
+      "version": "0.1.8-3build1",
+      "group": "office"
+    },
+    {
+      "name": "libboost-iostreams1.90.0_1.90.0-6ubuntu1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/b/boost1.90/libboost-iostreams1.90.0_1.90.0-6ubuntu1_amd64.deb",
+      "sha256": "f2b4576e6b61d636874c09e6e84bcc3632fdde9eef808ca9eff5d5904dee2948",
+      "kind": "deb",
+      "package": "libboost-iostreams1.90.0",
+      "version": "1.90.0-6ubuntu1",
+      "group": "office"
+    },
+    {
+      "name": "liborcus-parser-0.21-0_0.21.0-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libo/liborcus/liborcus-parser-0.21-0_0.21.0-4_amd64.deb",
+      "sha256": "7925e47e96403f3a04a7826af3e61ff2936c5a90d9200b9b7eb55963fcf69341",
+      "kind": "deb",
+      "package": "liborcus-parser-0.21-0",
+      "version": "0.21.0-4",
+      "group": "office"
+    },
+    {
+      "name": "liborcus-0.21-0_0.21.0-4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libo/liborcus/liborcus-0.21-0_0.21.0-4_amd64.deb",
+      "sha256": "a429b35085775fa0ea3ee64b99e1f9281272c07ca6156a2006aceed4983de358",
+      "kind": "deb",
+      "package": "liborcus-0.21-0",
+      "version": "0.21.0-4",
+      "group": "office"
+    },
+    {
+      "name": "libwps-0.4-4_0.4.14-2build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libw/libwps/libwps-0.4-4_0.4.14-2build2_amd64.deb",
+      "sha256": "fe71ae38b8d553157c5e4c0418005f190cb6a097f976cfa16a4aa90fc42334e9",
+      "kind": "deb",
+      "package": "libwps-0.4-4",
+      "version": "0.4.14-2build2",
+      "group": "office"
+    },
+    {
+      "name": "libreoffice-calc-nogui_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libr/libreoffice/libreoffice-calc-nogui_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "321c1789e69255af880d0eed435ad0fb985c954b57474666c923e8dc804617b7",
+      "kind": "deb",
+      "package": "libreoffice-calc-nogui",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office",
+      "deferred": true
+    },
+    {
+      "name": "libreoffice-uiconfig-draw_4%3a26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libreoffice-uiconfig-draw_26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "sha256": "39ee56ba7b4d6602acf4cea027231f77f96a3b4d7afffccb2a681cb597cb0e65",
+      "kind": "deb",
+      "package": "libreoffice-uiconfig-draw",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libreoffice-uiconfig-impress_4%3a26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libr/libreoffice/libreoffice-uiconfig-impress_26.2.6.3-0ubuntu0.26.04.2_all.deb",
+      "sha256": "4bf10d4a8bb6e49f4c19218028b25c70a48f7be625ad2acc09f10e8bb2d7de32",
+      "kind": "deb",
+      "package": "libreoffice-uiconfig-impress",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office"
+    },
+    {
+      "name": "libcdr-0.1-1_0.1.7-1build4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libc/libcdr/libcdr-0.1-1_0.1.7-1build4_amd64.deb",
+      "sha256": "3fbbea340da04824c1b103a4e5f6b721da7be8ef9e95841d494769b1a30513e2",
+      "kind": "deb",
+      "package": "libcdr-0.1-1",
+      "version": "0.1.7-1build4",
+      "group": "office"
+    },
+    {
+      "name": "libfreehand-0.1-1_0.1.2-3build4_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libf/libfreehand/libfreehand-0.1-1_0.1.2-3build4_amd64.deb",
+      "sha256": "8a5c32a16744e0dddd6f169746ba83666e36e644fb44b243605176c3f23eb311",
+      "kind": "deb",
+      "package": "libfreehand-0.1-1",
+      "version": "0.1.2-3build4",
+      "group": "office"
+    },
+    {
+      "name": "libmspub-0.1-1_0.1.4-4build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libm/libmspub/libmspub-0.1-1_0.1.4-4build1_amd64.deb",
+      "sha256": "d3290594be4ac782e5e45f62f211bd4ef0d76f71708a159e06e93b1f25fd8171",
+      "kind": "deb",
+      "package": "libmspub-0.1-1",
+      "version": "0.1.4-4build1",
+      "group": "office"
+    },
+    {
+      "name": "libpagemaker-0.0-0_0.0.4-1build5_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libp/libpagemaker/libpagemaker-0.0-0_0.0.4-1build5_amd64.deb",
+      "sha256": "fa6e92721332f0728f6a8c256b5ed0b2f271185fefd9393e0f72eefd9262dee1",
+      "kind": "deb",
+      "package": "libpagemaker-0.0-0",
+      "version": "0.0.4-1build5",
+      "group": "office"
+    },
+    {
+      "name": "libvisio-0.1-1_0.1.10-1build1_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libv/libvisio/libvisio-0.1-1_0.1.10-1build1_amd64.deb",
+      "sha256": "9cb2f66e2a34ecc326c5a8ccb882f2a992a150e77f455baf2334461b97231063",
+      "kind": "deb",
+      "package": "libvisio-0.1-1",
+      "version": "0.1.10-1build1",
+      "group": "office"
+    },
+    {
+      "name": "libwpd-0.10-10_0.10.3-2build3_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libw/libwpd/libwpd-0.10-10_0.10.3-2build3_amd64.deb",
+      "sha256": "73c3ae208b30a498774d22267352ce21c8c2641fb88f3b3154978b1066c5a0dd",
+      "kind": "deb",
+      "package": "libwpd-0.10-10",
+      "version": "0.10.3-2build3",
+      "group": "office"
+    },
+    {
+      "name": "libwpg-0.3-3_0.3.4-3build2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libw/libwpg/libwpg-0.3-3_0.3.4-3build2_amd64.deb",
+      "sha256": "b3b75b2bd3a835c0a4c3159ed03a41898b0933287834efcf9bf9c8574062ef38",
+      "kind": "deb",
+      "package": "libwpg-0.3-3",
+      "version": "0.3.4-3build2",
+      "group": "office"
+    },
+    {
+      "name": "libreoffice-draw-nogui_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libr/libreoffice/libreoffice-draw-nogui_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "f91f9e71803a37cfef2f94ef588488bc1cd6d638d4d21a3d6839b7d8e8e5405c",
+      "kind": "deb",
+      "package": "libreoffice-draw-nogui",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office",
+      "deferred": true
+    },
+    {
+      "name": "libreoffice-impress-nogui_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libr/libreoffice/libreoffice-impress-nogui_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "6afdb693ce94c56c99cd5b79ba65ff8306e5fbf9ad319f6508f237bea90abf3e",
+      "kind": "deb",
+      "package": "libreoffice-impress-nogui",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office",
+      "deferred": true
+    },
+    {
+      "name": "libabw-0.1-1_0.1.3-1build6_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/liba/libabw/libabw-0.1-1_0.1.3-1build6_amd64.deb",
+      "sha256": "bd0ed2865f8f4aa0d381b7fed4c9d84e55a554f0a0c87ef714f5480220d214d1",
+      "kind": "deb",
+      "package": "libabw-0.1-1",
+      "version": "0.1.3-1build6",
+      "group": "office"
+    },
+    {
+      "name": "libe-book-0.1-1_0.1.3-2build9_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libe/libe-book/libe-book-0.1-1_0.1.3-2build9_amd64.deb",
+      "sha256": "e2bb13a12eae29e5ef2e721c3e065c10d948d518a7c335784c9424d46c71fd3c",
+      "kind": "deb",
+      "package": "libe-book-0.1-1",
+      "version": "0.1.3-2build9",
+      "group": "office"
+    },
+    {
+      "name": "libepubgen-0.1-1_0.1.1-1ubuntu8_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/main/libe/libepubgen/libepubgen-0.1-1_0.1.1-1ubuntu8_amd64.deb",
+      "sha256": "98c0ab4a8d4f3ee8281562f3b6459f33762152febc7f8fcb1ab94cb00e7dff45",
+      "kind": "deb",
+      "package": "libepubgen-0.1-1",
+      "version": "0.1.1-1ubuntu8",
+      "group": "office"
+    },
+    {
+      "name": "libreoffice-writer-nogui_4%3a26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "url": "https://snapshot.ubuntu.com/ubuntu/20261029T000000Z/pool/universe/libr/libreoffice/libreoffice-writer-nogui_26.2.6.3-0ubuntu0.26.04.2_amd64.deb",
+      "sha256": "2ce54837898a43acc1e45234463910a1fa3e1a6c4292343f2476fbc7b6cd2d5b",
+      "kind": "deb",
+      "package": "libreoffice-writer-nogui",
+      "version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "group": "office",
+      "deferred": true
+    },
+    {
+      "name": "playwright-1.60.0.tgz",
+      "url": "https://registry.npmjs.org/playwright/-/playwright-1.60.0.tgz",
+      "browser": "playwright",
+      "version": "1.60.0",
+      "sha256": "a3b87b237e26894c869b7ae8e47e93addc7547c1b161429b4c110f0badd5bd61",
+      "provides": {
+        "playwright": "1.60.0"
+      }
+    },
+    {
+      "name": "playwright-core-1.60.0.tgz",
+      "url": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.60.0.tgz",
+      "browser": "playwright-core",
+      "version": "1.60.0",
+      "sha256": "8b1df81ba75e90a41eb5c996350ea7ecc1c915ea643ec55138f91c949c5a25bf"
+    },
+    {
+      "name": "chromium-1223.zip",
+      "url": "https://cdn.playwright.dev/chrome-for-testing-public/148.0.7778.96/linux64/chrome-linux64.zip",
+      "browser": "chromium",
+      "version": "148.0.7778.96",
+      "revision": "1223",
+      "provides": {
+        "chromium": "148.0.7778.96"
+      },
+      "sha256": "e58a0612f6156ad287ff392c681f6e1154d0c938feccf631d0c5d7abf3bbf81a"
+    },
+    {
+      "name": "chromium-headless-shell-1223.zip",
+      "url": "https://cdn.playwright.dev/chrome-for-testing-public/148.0.7778.96/linux64/chrome-headless-shell-linux64.zip",
+      "browser": "chromium-headless-shell",
+      "version": "148.0.7778.96",
+      "revision": "1223",
+      "provides": {
+        "chromium-headless-shell": "148.0.7778.96"
+      },
+      "sha256": "88817c574c1838a39f88fda0bbd043b4481fd385fb10e92c323e230844d636ce"
     }
   ]
 }

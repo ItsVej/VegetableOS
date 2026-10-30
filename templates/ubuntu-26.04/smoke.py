@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run inside the NIC-less workspace through incus exec, with no SSH access."""
 import errno
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -13,6 +14,7 @@ import tarfile
 import subprocess
 import sys
 import tempfile
+import time
 
 
 # Invoked directly through incus exec + systemd-run, without a shell. System
@@ -23,7 +25,8 @@ if sys.argv[1:] == ['--environment-only']:
     for key in ('VOLTA_HOME', 'DOTNET_CLI_TELEMETRY_OPTOUT', 'DOTNET_NOLOGO', 'DO_NOT_TRACK',
                 'DOTNET_SKIP_FIRST_TIME_EXPERIENCE', 'DOTNET_CLI_WORKLOAD_UPDATE_NOTIFY_DISABLE',
                 'DOTNET_GENERATE_ASPNET_CERTIFICATE', 'MISE_OFFLINE', 'MISE_DISABLE_UPDATE_WARNING',
-                'PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS', 'PATH'):
+                'PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS', 'PATH',
+                'PLAYWRIGHT_BROWSERS_PATH', 'PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD'):
         assert os.environ.get(key) == expected[key], (key, os.environ.get(key))
     assert os.getuid() != 0
     assert os.environ['PATH'].split(':')[:3] == [
@@ -33,6 +36,11 @@ if sys.argv[1:] == ['--environment-only']:
         result = subprocess.run(tool['command'], capture_output=True, text=True, check=True)
         assert result.stdout == ('v' if name == 'node' else '') + tool['version'] + '\n'
         assert result.stderr == '', (name, result.stderr)
+    for expression in ("require('playwright').chromium.name()", "(await import('playwright')).chromium.name()"):
+        result = subprocess.run(['node', '--input-type=module' if 'import' in expression else '--input-type=commonjs',
+                                 '-e', 'console.log(' + expression + ')'], cwd='/tmp', capture_output=True, text=True, check=True)
+        assert result.stdout == 'chromium\n', result
+    print('TEMPLATE-NO-SHELL-BROWSER PASS: shared browser path and Node require/import from /tmp', flush=True)
     print('TEMPLATE-NO-SHELL-ENV PASS: systemd EnvironmentFile, workspace uid, runtime PATH and clean Node/npm/pnpm versions', flush=True)
     sys.exit(0)
 
@@ -148,6 +156,138 @@ with tempfile.TemporaryDirectory(prefix='runtime-smoke-', dir='/home/ubuntu') as
     assert result.returncode == 0 and result.stdout == 'offline-rust-ok\n', (result.stdout, result.stderr)
 subprocess.run(['rm', '-rf', '/home/ubuntu/runtime-smoke-venv'], check=True)
 print('TEMPLATE-RUNTIME-OFFLINE PASS: uv venv and cargo compile/run without network', flush=True)
+# Browser binaries alone receive Ubuntu's narrowly scoped userns exception.
+assert pathlib.Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns').read_text().strip() == '1'
+assert pathlib.Path('/sys/module/apparmor/parameters/enabled').read_text().strip() == 'Y'
+profiles = pathlib.Path('/sys/kernel/security/apparmor/profiles').read_text().splitlines()
+for profile in ('vegetableos-chromium', 'vegetableos-headless'):
+    assert profile + ' (unconfined)' in profiles, profiles
+profile = pathlib.Path('/etc/apparmor.d/vegetableos-chromium').read_text()
+assert profile.count('userns,') == 2 and '*' not in profile
+assert '/opt/vegetableos/playwright/chromium-1223/chrome-linux64/chrome.real ' in profile
+assert '/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell.real ' in profile
+print('TEMPLATE-APPARMOR PASS: userns restriction=1; two exact pinned binary profiles loaded', flush=True)
+# Check the launchers/real binaries and every ancestor are root-owned and not
+# writable by the workspace user. The exact .real profile also covers the
+# zygote/renderer re-exec through /proc/self/exe (observed below as root).
+browser_paths = {
+    'chromium': '/opt/vegetableos/playwright/chromium-1223/chrome-linux64/chrome',
+    'headless-shell': '/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell',
+}
+for binary in browser_paths.values():
+    for leaf in (pathlib.Path(binary), pathlib.Path(binary + '.real')):
+        for path in (leaf, *leaf.parents):
+            assert path.stat().st_uid == 0 and path.stat().st_mode & 0o022 == 0, path
+
+
+def browser_check(command, cwd='/home/ubuntu'):
+    # Browser/renderer PIDs come from CDP. Hold them alive until root has checked
+    # their executable paths and labels, including each renderer's zygote chain.
+    # No sampling window: the browser closes only after root acknowledges it.
+    seen = set()
+    with tempfile.TemporaryDirectory(prefix='browser-inspect-') as directory:
+        subprocess.run(['chown', 'ubuntu:ubuntu', directory], check=True)
+        ready = pathlib.Path(directory) / 'ready.json'
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
+            future = executor.submit(login, [*command, '--inspection-dir=' + directory], cwd=cwd)
+            while not future.done():
+                if ready.exists():
+                    report = json.loads(ready.read_text())
+                    engine = report['engine']
+                    browser_pid, = (p['id'] for p in report['processInfo'] if p['type'] == 'browser')
+                    pids = {browser_pid, *(p['id'] for p in report['processInfo'] if p['type'] == 'renderer')}
+                    expected = 'vegetableos-chromium' if engine == 'chromium' else 'vegetableos-headless'
+                    while pids:
+                        pid = pids.pop()
+                        proc = pathlib.Path(f'/proc/{pid}')
+                        executable = str((proc / 'exe').readlink())
+                        # Chromium's setproctitle can flatten argv into one
+                        # space-separated title; accept spaces and NULs.
+                        args = (proc / 'cmdline').read_bytes()
+                        kind_match = re.search(rb'(?:^|[\x00 ])--type=([^\x00 ]+)', args)
+                        kind = kind_match[1].decode() if kind_match else 'browser'
+                        label = (proc / 'attr/current').read_text().strip()
+                        assert executable == browser_paths[engine] + '.real', (pid, kind, executable)
+                        assert label in (expected, expected + ' (unconfined)'), (pid, kind, label)
+                        seen.add((engine, kind))
+                        if pid != browser_pid:
+                            parent = int(re.search(r'^PPid:\s+(\d+)$', (proc / 'status').read_text(), re.MULTILINE)[1])
+                            assert parent > 1, (pid, parent)
+                            pids.add(parent)
+                    ready.unlink()
+                    (pathlib.Path(directory) / 'checked').touch()
+                    print(f'TEMPLATE-BROWSER-REEXEC PASS: {engine} browser/zygote/renderer exe={browser_paths[engine]}.real profile={expected}', flush=True)
+                time.sleep(0.02)
+            result = future.result()
+    print(result.stdout, result.stderr, flush=True)
+    assert result.returncode == 0, 'sandboxed browser test failed'
+    for engine in browser_paths:
+        for kind in ('browser', 'zygote', 'renderer'):
+            assert (engine, kind) in seen, (engine, kind, seen)
+
+
+script = pathlib.Path('/usr/share/vegetableos/browser-smoke.cjs')
+browser_check(['node', str(script)])
+browser_check(['node', str(script), '--disable-sandboxes'])
+# Install the independent project copy from the transported, committed locks.
+# npm is offline and runs no lifecycle scripts; no NODE_PATH/global fallback.
+with tempfile.TemporaryDirectory(prefix='playwright-project-', dir='/home/ubuntu') as directory:
+    project = pathlib.Path(directory)
+    artifacts = [a for a in json.load(open('/run/downloads.json'))['artifacts']
+                 if a.get('browser') in ('playwright', 'playwright-core')]
+    assert len(artifacts) == 2
+    for artifact in artifacts:
+        with open('/run/' + artifact['name'], 'rb') as stream:
+            assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
+        with tarfile.open('/run/' + artifact['name']) as archive:
+            for member in archive:
+                if member.isfile():
+                    relative = pathlib.PurePosixPath(member.name).relative_to('package')
+                    installed = pathlib.Path('/usr/local/lib/node_modules') / artifact['browser'] / relative
+                    assert installed.read_bytes() == archive.extractfile(member).read(), installed
+    print('TEMPLATE-PLAYWRIGHT-UNMODIFIED PASS: both global npm packages match the pinned tarballs byte for byte', flush=True)
+    (project / 'package.json').write_text('{"private":true}')
+    project_script = project / script.name
+    project_script.write_text(script.read_text())
+    subprocess.run(['chown', '-R', 'ubuntu:ubuntu', directory], check=True)
+    result = login(['npm', 'install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund', '--package-lock=false',
+                    *('/run/' + a['name'] for a in artifacts)], cwd=directory)
+    print(result.stdout, result.stderr, flush=True)
+    assert result.returncode == 0, 'project-local offline npm fixture install failed'
+    for artifact in artifacts:
+        package = project / 'node_modules' / artifact['browser'] / 'package.json'
+        assert json.loads(package.read_text())['version'] == artifact['version']
+    browser_check(['env', '-u', 'NODE_PATH', 'node', '--no-global-search-paths', str(project_script), '--project-local'], cwd=directory)
+    browser_check(['env', '-u', 'NODE_PATH', 'node', '--no-global-search-paths', str(project_script), '--project-local', '--disable-sandboxes'], cwd=directory)
+# Scratch-only negative controls: alter launch selection, never the assertion or
+# installed files. Both real binaries must render, then fail the same assertion.
+with tempfile.TemporaryDirectory(prefix='browser-red-', dir='/home/ubuntu') as directory:
+    subprocess.run(['chown', 'ubuntu:ubuntu', directory], check=True)
+    for engine, binary in browser_paths.items():
+        source = script.read_text()
+        channel = '"chromium"' if engine == 'chromium' else 'undefined'
+        source = source.replace('for (const channel of [undefined, "chromium"])', 'for (const channel of [' + channel + '])')
+        launch = 'const browser = await chromium.launch({ headless: true, channel, args });'
+        assert source.count(launch) == 1
+        source = source.replace(launch, 'const browser = await chromium.launch({ headless: true, executablePath: '
+                                + json.dumps(binary + '.real') + ', args: ["--no-sandbox"] });')
+        scratch = pathlib.Path(directory) / (engine + '.cjs')
+        scratch.write_text(source)
+        result = login(['node', str(scratch)])
+        print(f'TEMPLATE-BROWSER-RED-OUTPUT {engine}\n' + result.stdout + result.stderr, flush=True)
+        assert result.returncode != 0 and 'TEMPLATE-BROWSER-RENDER PASS:' in result.stdout
+        assert 'SANDBOX ASSERTION FAILED:' in result.stderr
+        print(f'TEMPLATE-BROWSER-RED PASS: {engine} real binary --no-sandbox rejected by unchanged namespace assertion after rendering', flush=True)
+result = login(['python3', '/usr/share/vegetableos/media-smoke.py'])
+print(result.stdout, result.stderr, flush=True)
+assert result.returncode == 0, 'offline document/media conversions failed'
+backends = list(pathlib.Path('/usr/lib/x86_64-linux-gnu/ggml/backends0').glob('*.so'))
+assert backends and all(p.name.startswith('libggml-cpu-') for p in backends), backends
+for directory in ('/home', '/root', '/opt', '/usr/share', '/var/lib', '/var/cache'):
+    assert not list(pathlib.Path(directory).rglob('*.gguf')), directory
+assert subprocess.run(['systemctl', 'is-enabled', 'llama-server.service'], capture_output=True, text=True).stdout.strip() == 'masked'
+assert subprocess.check_output(['systemctl', 'show', '--property=ActiveState', '--value', 'llama-server.service'], text=True).strip() == 'inactive'
+print('TEMPLATE-LLAMA PASS: snapshot CPU-only backends; no shipped GGUF models; inference service masked and inactive', flush=True)
 # Absolute paths must use Ubuntu's default too, not just a PATH alias.
 ls_target = pathlib.Path('/usr/bin/ls').resolve(strict=True)
 assert ls_target == pathlib.Path('/usr/lib/cargo/bin/coreutils/ls'), ls_target
@@ -253,7 +393,8 @@ for tool in manifest['tools']:
         assert (pathlib.Path('/usr/share/doc') / tool['package'] / 'copyright').is_file(), tool['name']
 for project in ('ast-grep', 'yq', 'duckdb', 'watchexec', 'uv', 'mise', 'volta',
                 'node', 'pnpm', 'bun', 'ruff', 'rust', 'tofu', 'terraform',
-                'kubectl', 'helm', 'kubeconform', 'gitleaks', 'trivy', 'sops', 'hello-world'):
+                'kubectl', 'helm', 'kubeconform', 'gitleaks', 'trivy', 'sops', 'hello-world', 'playwright', 'playwright-core',
+                'chromium', 'chromium-headless-shell'):
     directory = pathlib.Path('/usr/share/doc/vegetableos') / project
     assert directory.is_dir() and any(directory.iterdir()), project
 terraform_licenses = list(pathlib.Path('/usr/share/doc/vegetableos/terraform').glob('*LICENSE.txt'))
@@ -264,7 +405,7 @@ assert 'Licensor:             International Business Machines Corporation (IBM)'
 assert not pathlib.Path('/etc/terraform.tfrc').exists()
 notices = pathlib.Path('/usr/share/vegetableos/THIRD_PARTY_NOTICES.md').read_text()
 assert '| terraform | 1.15.9 | BUSL-1.1 |' in notices
-print('TEMPLATE-LICENSES PASS: generated T2-T4 inventory and unmodified Terraform vendor licence installed', flush=True)
+print('TEMPLATE-LICENSES PASS: generated T2-T5 inventory and unmodified Terraform vendor licence installed', flush=True)
 print('TEMPLATE-INFRA-CONFIG PASS: no kubeconfig, provider credential/cache, SOPS/age key or Docker auth', flush=True)
 print('TEMPLATE-NETWORK PASS: loopback only; SSH probes refused/unroutable', flush=True)
 # Check every installed updater unit, including services reachable by sockets/D-Bus.
@@ -293,6 +434,8 @@ print(f'TEMPLATE-UPDATERS PASS: {len(updaters)} masked and inactive units; no ap
 # files in /usr/local and /opt, rather than treating parser constants as keys.
 release_bins = {(pathlib.Path('/usr/local/bin') / t['name']).resolve()
                 for t in manifest['tools'] if 'package' not in t}
+release_bins.update(pathlib.Path(binary + '.real') for binary in browser_paths.values())
+release_bins.update(pathlib.Path('/opt/vegetableos/playwright').rglob('chrome_crashpad_handler'))
 release_bins.update(pathlib.Path('/usr/local/libexec') / name for name in ('terraform', 'tofu', 'sops', 'trivy'))
 # These four public npm reference files contain the same XXXX key placeholder.
 # Exempt only the exact bytes extracted from the checksum-locked Node archive;
@@ -303,6 +446,19 @@ public_references = {
     "/home/ubuntu/.volta/tools/image/node/24.19.0/lib/node_modules/npm/docs/content/using-npm/config.md": "8098f0448d103e7a959665689661023509fc1367d4425913b4a43aad91aa597e",
     "/home/ubuntu/.volta/tools/image/node/24.19.0/lib/node_modules/npm/docs/output/using-npm/config.html": "31c4eb228602871ede0126a9f573db0e343887c671ccc6f7681593798379df78"
 }
+# Adjacent public Dutch ChromeOS kiosk strings match the token heuristic.
+# As with npm references, changed bytes must pass the ordinary credential scan.
+public_references.update({
+    "/opt/vegetableos/playwright/chromium-1223/chrome-linux64/locales/nl.pak": "90c6cbf2ece006ef29282fb0c60187e20f71840637942a046ae3887415226337",
+    "/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/locales/nl.pak": "90c6cbf2ece006ef29282fb0c60187e20f71840637942a046ae3887415226337"
+})
+# Verified browser ELF libraries also contain public generated sk- identifiers.
+public_references.update({
+    "/opt/vegetableos/playwright/chromium-1223/chrome-linux64/libvk_swiftshader.so": "943425f2e82c9cc4c0e1ecd5680c14b595cae18f23878757c405e0ee4ca5b219",
+    "/opt/vegetableos/playwright/chromium-1223/chrome-linux64/libvulkan.so.1": "8848d82cedd4bea8f3e4cb27d4defd05cb34d640aa9fc9917601a1cac0575fdc",
+    "/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/libvk_swiftshader.so": "943425f2e82c9cc4c0e1ecd5680c14b595cae18f23878757c405e0ee4ca5b219",
+    "/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/libvulkan.so.1": "8848d82cedd4bea8f3e4cb27d4defd05cb34d640aa9fc9917601a1cac0575fdc"
+})
 secret = re.compile(rb'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})')
 for directory in ('/etc', '/root', '/home', '/var/lib', '/opt', '/usr/local'):
     for current, dirs, files in os.walk(directory):

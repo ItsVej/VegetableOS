@@ -132,9 +132,11 @@ def install_debs(cache, root, lock):
         shutil.copyfile(cache / artifact['name'], staging / artifact['name'])
     # Configure locked Pre-Depends before unpacking their consumers. Ubuntu 26.04
     # systemd requires the new libsystemd-shared to be configured, not just unpacked.
-    for preinstall in (True, False):
+    # LibreOffice frontends Pre-Depend on configured libreoffice-common. Install
+    # them after the ordinary closure has been configured, without dpkg force flags.
+    for stage in (0, 1, 2):
         files = ['/opt/template-debs/' + a['name'] for a in debs
-                 if bool(a.get('preinstall')) == preinstall]
+                 if (0 if a.get('preinstall') else 2 if a.get('deferred') else 1) == stage]
         if files:
             subprocess.run(['chroot', str(root), '/usr/bin/env', 'DEBIAN_FRONTEND=noninteractive',
                             'dpkg', '--install', *files], check=True)

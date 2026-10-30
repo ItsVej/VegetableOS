@@ -1,7 +1,8 @@
 # Ubuntu 26.04 workspace template
 
-Version **2.2.0**, x86-64, core CLI, language/runtime and containers/infra/security tiers (T2–T4).
-Harnesses, model clients and the T5 tier remain separate tasks.
+Version **2.3.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+and browser/document/media/local CPU inference toolkit tiers (T2–T5).
+Harnesses and model clients remain separate tasks.
 
 ```sh
 cargo xtask template
@@ -41,17 +42,20 @@ the definition. Later tiers extend this definition and the install step;
   **20261029T000000Z**, with exact Debian versions and SHA-256 hashes. Pin
   resolution used Ubuntu's signed snapshot indexes; `resolution-metadata.json`
   records their canonical URLs and SHA-256 hashes for audit (not build inputs).
+  It also retains pins for release archives inspected and superseded during selection;
+  only `downloads.json` supplies build inputs.
   Builds install only these
   local debs marked `kind: deb` with `dpkg`; the keyring is build-only. Any
   unlocked `.deb` in the cache or install staging directory aborts before dpkg.
   The locked `libsystemd-shared` pre-dependency is configured in a first dpkg
-  batch before systemd; all other locked debs follow. No apt update or online
+  batch before systemd; the ordinary closure follows, then LibreOffice frontends
+  marked `deferred` install after their `libreoffice-common` Pre-Depends is configured. No apt update or online
   dependency resolution occurs.
 - ast-grep, Mike Farah yq, DuckDB and watchexec use versioned
   upstream release URLs and SHA-256 hashes. These hashes pin the downloaded
   public artifacts; they are not a claim of upstream signature verification.
 
-All 76 inventory entries (42 from T2, 18 runtime entries and 16 T4 entries) are pinned.
+All 93 inventory entries (42 from T2, 18 runtime, 16 T4 and 17 T5 entries) are pinned.
 On Ubuntu 26.04 the unprefixed coreutils are uutils (Ubuntu's default, founder decision 2026-10-29), and GNU coreutils is installed as gnu* commands.
 The inventory checks uutils **0.10.0** through unprefixed `ls`, pins
 `coreutils-from-uutils` **0.0.0~ubuntu25**, and verifies `/usr/bin/ls` resolves
@@ -273,7 +277,7 @@ the other bundled executables' notices. No template-image publishing path is pro
 
 `cargo xtask template` (including `--manifest-only`) generates
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) from the same typed definition
-as `tools.json`, with licence identifiers and source URLs for all T2–T4 tools,
+as `tools.json`, with licence identifiers and source URLs for all T2–T5 tools,
 the auxiliary container runtimes and the hello-world fixture. Upstream archive
 licence/NOTICE files are retained under `/usr/share/doc/vegetableos/`; distro
 packages retain `/usr/share/doc/*/copyright`. Terraform's full, unmodified
@@ -298,14 +302,140 @@ NIC. Socket activation, mode, group, exact daemon argv and the kernel's TCP
 listener tables are also asserted; the test rejects any dockerd TCP listener,
 on any port, and any listener on 2375/2376. No host Docker socket is forwarded.
 
+## Browser, documents, media and local CPU inference
+
+Playwright **1.60.0** and playwright-core are unpacked offline from the two
+checksum-locked npm release tarballs into `/usr/local/lib/node_modules`.
+`playwright` is on PATH. Root ancestor links under `/node_modules` make both
+`require('playwright')` and ESM `import { chromium } from 'playwright'` work from
+any directory; a project's nearer `node_modules` takes normal precedence.
+No npm lifecycle script or browser installer runs during assembly.
+
+Both matching Chromium **148.0.7778.96**, revision **1223**, archives (full
+Chromium and headless shell) come from Playwright's CDN, independently SHA-256
+locked. They live under `/opt/vegetableos/playwright`, owned by root and shared
+by users. `PLAYWRIGHT_BROWSERS_PATH` and `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`
+are in Bash, Fish, `/etc/environment` and systemd `environment.d`, just like
+T3's runtime variables. Non-shell system services running as **ubuntu** must
+load `EnvironmentFile=/etc/environment`; Incus exec itself does not load PAM.
+The CLI wrapper supplies the browser variables even without a shell.
+The snapshot supplies required shared libraries and the small DejaVu/Liberation
+font set. No browser update service, telemetry agent or crash-upload opt-in is
+installed. Playwright supplies its background-networking, component-update and
+Breakpad opt-outs; direct Chromium wrappers supply the same kinds of opt-outs.
+
+### Chromium sandbox
+
+Upstream Playwright disables the Chromium sandbox by default. Root-owned launchers
+at **both pinned browser paths** remove sandbox-disabling switches and exec the
+unmodified binaries beside them, named `chrome.real` and
+`chrome-headless-shell.real`. This applies to **any Playwright copy** that uses
+these shared paths, including an ordinary project-local `npx playwright test`
+with upstream's default `--no-sandbox`. Launches continue sandboxed rather than
+being refused. No Playwright file is modified: the former global `coreBundle.js`
+patch is redundant and removed. The CLI's Node path comes from the locked Node
+runtime version.
+
+The launchers strip these switch names, matched as Chromium parses them on Linux
+(after trimming ASCII whitespace, with a `--` or `-` prefix and any `=value`), while
+passing all other arguments through verbatim:
+
+| Switch | Reason |
+| --- | --- |
+| `--no-sandbox` | Disables all Chromium sandbox layers; supplied by default by Playwright. |
+| `--disable-namespace-sandbox` | Disables the namespace sandbox. |
+| `--disable-seccomp-filter-sandbox` | Disables seccomp filtering. |
+| `--disable-setuid-sandbox` | Disables the alternate setuid layer (no setuid helper is installed). |
+| `--disable-gpu-sandbox` | Disables the GPU process sandbox. |
+| `--single-process` | Moves renderers into the unsandboxed browser process. |
+| `--in-process-gpu` | Moves GPU work into the browser process. |
+| `--no-zygote` | Bypasses the zygote used to create sandboxed children. |
+
+Ubuntu 26.04's `kernel.apparmor_restrict_unprivileged_userns=1` remains enabled.
+`/etc/apparmor.d/vegetableos-chromium` follows Ubuntu's Chrome profile pattern:
+two named `flags=(unconfined)` profiles granting `userns`, attached **only** to
+the full pinned paths ending in `chrome.real` and `chrome-headless-shell.real`.
+Chromium's `/proc/self/exe` re-exec resolves to these real binaries. The guest
+test observes the browser, zygote and renderer executable paths and their
+retained exact AppArmor profiles for both engines. There are no path wildcards,
+no blanket namespace exception, and no setuid browser helper.
+
+The guarantee covers launches through the shared launcher paths. A process that
+execs a `.real` binary directly with `--no-sandbox` bypasses the launcher.
+Arbitrary other executables, browser archives and launch mechanisms are outside
+this guarantee. The profiles do not confine browser file/network access; the
+**VM remains the security boundary**, with the node/proxy enforcing the fleet
+envelope. No credential is provisioned, and no new egress is granted.
+
+The NIC-less integration test requires AppArmor enabled, both profiles loaded
+and the global userns restriction still set to 1. As ubuntu, **both the global
+package and an independent project-local playwright@1.60.0** render a local
+file, check DOM text and PNG screenshots with both engines. The project package
+and its core dependency are installed with offline npm from the same
+SHA-256-verified tarballs transported on the test input disk, with no lifecycle
+scripts or global module resolution. Each renderer must have an extra PID
+namespace, a distinct user namespace mapping and `Seccomp=2`. Both packages are
+also tested with all switches in the table explicitly supplied to the launchers.
+Installed global package files are compared byte for byte with the tarballs.
+
+Scratch-only negative controls launch **each real binary** directly with
+`--no-sandbox`: each must render first, then fail the **unchanged** namespace
+assertion. A browser startup failure cannot count as a successful negative
+control. Installed browser/test files are not changed for these controls.
+
+A project pinning a **different Playwright version** must deliberately acquire
+that version's matching browsers through admitted proxy inputs, verify each
+archive against its reviewed SHA-256 lock, install them in a separate shared
+or project path, and add exact-binary AppArmor profiles for the new paths.
+Set `PLAYWRIGHT_BROWSERS_PATH` to that path, keep the download opt-out and
+explicitly use `chromiumSandbox: true` with the unmodified project package.
+Alternatively request a new locked template version. Merely adding a package
+pin will not download browsers at first use; absent revisions fail. Firefox,
+WebKit and Playwright's optional video-recorder helper are not preloaded.
+
+### Documents and media
+
+OCRmyPDF reports the snapshot repack version **16.13.0+dfsg1**; the inventory
+checks that complete output as well as Debian revision **16.13.0+dfsg1-1**.
+The signed snapshot supplies Poppler utilities, Pandoc, Tesseract with English
+data, OCRmyPDF and its Ghostscript dependency, libvips CLI plus shared library,
+and FFmpeg/ffprobe. These retain their distro copyright files. Poppler and
+Pandoc are GPL; FFmpeg includes GPL components and LGPL libraries; libvips is
+LGPL; Ghostscript is **AGPL-3.0-or-later**. OCRmyPDF and LibreOffice are MPL-2.0.
+They are standalone guest tools, never linked into VegetableOS. The repository
+source dependency licence policy is unchanged, and built images are not
+published. Chromium's BSD primary licence does not replace its bundled
+third-party notices: archive notices are retained and full Chromium exposes
+`chrome://credits`; collect/review all bundled notices before any distribution.
+
+LibreOffice **26.2.6.3** is included for conditional use when a project needs
+office conversion: only the Writer/Calc/Impress **-nogui** package closure,
+without recommended GUI/Java packages. The measured compressed delta is below
+the founder's **450 MiB** inclusion ceiling: **102.4 MiB** compressed (measurements below).
+The offline suite generates an image-only PDF at runtime, verifies it initially
+has no text, runs OCRmyPDF and finds the expected text with pdftotext. It also
+converts Markdown with Pandoc, creates a libvips thumbnail, generates a one-second
+lavfi clip and reads its duration with ffprobe, and converts a generated ODT to
+PDF using headless LibreOffice with a temporary local profile.
+
+### llama.cpp
+
+The snapshot's **8681+dfsg-1** `llama.cpp-tools` and `libllama0` use **libggml0
+0.9.11-1**, with CPU-specific backends only. No CUDA/Vulkan ggml plugin, model,
+model download or GPU passthrough is supplied. The packaged `llama-server.service`
+is masked and inactive; no inference daemon starts at boot. Use only when a project needs
+local CPU inference and supplies a licence-appropriate, checksum-verified model
+through the normal owner/proxy envelope. `llama-cli --version` is checked
+offline; inference quality/performance is not claimed without a model.
+
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-2.2.0.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-2.3.0.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-2.2.0.metadata.tar.xz \
-  target/template/ubuntu-26.04-2.2.0.qcow2 --alias ubuntu-26.04-2.2.0
+incus image import target/template/ubuntu-26.04-2.3.0.metadata.tar.xz \
+  target/template/ubuntu-26.04-2.3.0.qcow2 --alias ubuntu-26.04-2.3.0
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -356,6 +486,50 @@ fresh assemblies; each build's `artifacts.json` is authoritative.
 
 Metadata grows from 328 to 340 bytes. The final integration suite uses build 2.
 
+### T5 size measurements (2.3.0)
+
+Measured on `db-probook-01`; the logical disk remains **12 GiB**. These are
+compressed qcow2 artifact sizes, rather than allocated workspace storage:
+
+| Template build | Compressed bytes | GiB | Delta from T4 |
+| --- | ---: | ---: | ---: |
+| 2.2.0 (T4 baseline) | 2,882,685,440 | 2.685 | — |
+| 2.3.0 (original build 1) | 3,885,604,864 | 3.619 | +1,002,919,424 bytes (+0.934 GiB) |
+| 2.3.0 (original build 2) | 3,863,924,736 | 3.599 | +981,239,296 bytes (+0.914 GiB) |
+| 2.3.0 (review-fix build 1) | 3,899,886,080 | 3.632 | +1,017,200,640 bytes (+0.947 GiB) |
+| 2.3.0 (review-fix build 2) | 3,760,984,576 | 3.503 | +878,299,136 bytes (+0.818 GiB) |
+
+The two review-fix builds have identical generated inventory, notices and
+package lists; the final guest suite uses review-fix build 2.
+A separate offline measurement starts with the hash-verified T4 disk, installs
+the T5 groups in the order below and compresses the unmounted disk after each
+group. Shared dependencies belong to the first group needing them. LibreOffice
+is compared against the **same saved pre-office disk**, configuring its common
+package before the frontends. Inputs/staging, apt caches and logs are removed
+before measurement; nothing is downloaded in the disk-assembly container.
+
+| Added group | Compressed input archives (MiB) | Used guest disk delta (MiB) | Compressed disk delta (MiB) |
+| --- | ---: | ---: | ---: |
+| browser | 310.5 | +715.0 | +200.9 |
+| documents | 98.7 | +376.7 | +177.1 |
+| media | 82.1 | +239.9 | +86.7 |
+| local-ai | 5.8 | +26.0 | -11.9 |
+| office | 101.6 | +354.1 | +102.4 |
+
+**LibreOffice decision: include.** The paired compressed delta is **107,347,968
+bytes (102.4 MiB)**, below **450 MiB**; its used filesystem delta is
+354.1 MiB. This covers the full new no-GUI
+Writer/Calc/Impress dependency closure (including required Draw).
+
+Compressed group deltas do not sum to the fresh-build growth above. The group
+series starts from an already assembled parent and has a different allocation
+history. Nonzero freed staging blocks and their later reuse are an **estimated
+explanation**, not a measured attribution, for the roughly 380 MiB gap in the
+original builds. The llama.cpp row shows that compressed size can shrink while
+used filesystem space grows; it does not establish the cause of that gap. No claim is made that llama.cpp saves disk.
+Filesystem times also vary. The paired office result, input archive totals and
+used filesystem deltas are recorded alongside the exact full-build sizes.
+
 ## Isolation and credentials
 
 Cloud-init only selects the `None` datasource, disables SSH key generation and
@@ -390,7 +564,10 @@ scan because they embed token examples and PEM parser constants.
 Four npm reference files contain a literal `XXXX` private-key placeholder. The
 smoke test exempts only their exact SHA-256-locked public bytes from the same
 verified Node archive; modified files and all account/configuration files remain
-scanned. No reference directory is exempted.
+scanned. No reference directory is exempted. The same exact-byte check covers both copies
+of Chromium's Dutch resource pack (adjacent translated kiosk strings match the
+token heuristic) and its SwiftShader/Vulkan libraries (generated identifiers
+match that heuristic). Changed bytes must pass the ordinary scan.
 These no-NIC probes establish offline operation only; they do not replace
 **containment drill 1** (#VOBP2T9), which must test production networking policy.
 The node image replaces `/usr/lib/systemd/system-generators/systemd-ssh-generator`
