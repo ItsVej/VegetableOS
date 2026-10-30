@@ -1,5 +1,10 @@
 # Containment drill 1 — #VOBP2T9
 
+> **Status at the Phase 2 gate (#VOBP2T11): PARTIAL.** PASS on the dev VM, including #VOBP2T10's link-local, ARP and
+> vsock cases. The `veg-xps-01` run is PENDING hardware (founder decision); see the must-prove list below. The
+> template-2.5.0, "product code unchanged" context in the next section describes the original #VOBP2T9 run and is
+> historical; #VOBP2T10 changed the fence and moved the template to 2.6.0.
+
 **Historical T9 IP drill: PASS on the dev VM. T10 founder-directed extended drill: PASS on the dev VM.
 veg-xps-01: PENDING hardware; no run claimed.**
 

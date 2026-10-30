@@ -87,7 +87,7 @@ Agents run on these machines in Incus VMs and never hold credentials. The founde
 ### Process assumptions
 
 - **Review skills.** Installed and applicable: `code-review`, `security-review`, `tdd`, `ui-ux-pro-max` and `design:accessibility-review`. No Rust- or React-specific review skills are installed. If any are installed before a PR is reviewed, add them to that PR's skill list.
-- **Implementers and reviewers.** Implementers are coding agents (Sol by default, per the model policy). Phase gates are reviewed by council members who did not author that phase. Opus co-authors the commits and Sol implements them, so the Phase 1 gate is **Grok and Fable** (founder choice, 2026-10-29); later phases pick non-authoring council members the same way. Per-PR Opus reviews remain, as the plan requires.
+- **Implementers and reviewers.** Implementers are coding agents (Sol by default, per the model policy). Phase gates are reviewed by council members who did not author that phase. Opus co-authors the commits and Sol implements them, so the Phase 1 gate is **Grok and Fable** (founder choice, 2026-10-29). From Phase 2 every gate is a **fresh, read-only Opus session** that wrote no code in the phase (founder choice, 2026-10-29: "Sol implements, Opus reviews"); the gate record states that Opus also co-authored the commits and ran the per-PR reviews. Per-PR Opus reviews remain, as the plan requires.
 
 ## Conventions used by every task
 
@@ -824,7 +824,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
 
 Stack: `vob-p2-workspaces`  
 Base: `master` at the approved Phase 1 tip  
-PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `vob/p2/t4-containers-infra` -> `vob/p2/t5-browser-docs-ai` -> `vob/p2/t6-workspace` -> `vob/p2/t7-worktrees` -> `vob/p2/t8-snapshots` -> `vob/p2/t9-drill1` -> `vob/p2/t10-gate`
+PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `vob/p2/t4-containers-infra` -> `vob/p2/t5-browser-docs-media` -> `vob/p2/t6-workspace-lifecycle` -> `vob/p2/t7-instant-worktrees` -> `vob/p2/t8-snapshots` -> `vob/p2/t9-containment-1` -> `vob/p2/t10-gate-fixes` -> `vob/p2/t11-gate` (PRs #17–#27; the branch names were corrected from the original plan at the gate)
 
 - [ ] #VOBP2T1 In `veg-node`, add an Incus REST client over the unix socket. It provisions an idempotent, Incus-owned LVM-thin volume group on a dedicated SSD partition, with data and metadata reserves. Admission alerts at 80% and refuses new VMs at 85%.
   - Evidence:
@@ -930,12 +930,12 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
       ```
   - Opus review: OPUS(#VOBP2T5; `code-review`, `security-review`; sandboxing of Chromium, sizes, licences).
   - Commit: `#VOBP2T5: Add browser, document, media and local AI tools to the template`
-- [ ] #VOBP2T6 Add the project workspace lifecycle: `veg workspace create|start|stop|delete`, with one persistent VM per project. Each VM gets a dedicated **btrfs workspace volume** (`zstd:1`, `noatime`; founder decision 30) on its LVM-thin disk. Each VM has no host mounts, no Docker or Incus socket, and sits on a per-node `vegbr-ws` bridge whose nftables policy is **deny all**.
+- [ ] #VOBP2T6 Add the project workspace lifecycle: `veg workspace create|start|stop|delete`, with one persistent VM per project. **As built:** the node-local entry point is `veg-node workspace create|start|stop|delete <project>` as root, because the `veg` CLI is not shipped on nodes (decision 32); `veg workspace` (and `veg restore`, #VOBP2T8) only hands off to `/usr/bin/veg-node` where it exists, and owner-side control goes through the hub API in Phase 4. Each VM gets a dedicated **btrfs workspace volume** (`zstd:1`, `noatime`; founder decision 30) on its LVM-thin disk. Each VM has no host mounts, no Docker or Incus socket, and sits on a per-node `vegbr-ws` bridge whose nftables policy is **deny all**.
   - **Precondition:** `veg-node` refuses to start a workspace while the node has any AF_VSOCK listener other than Incus's own.
   - Evidence:
     - `RUST` passes.
     - `IT workspace` passes: create, stop, start and delete work, and the VM config has no disk devices with a host-path source.
-  - PR: parent `vob/p2/t5-browser-docs-ai`.
+  - PR: parent `vob/p2/t5-browser-docs-media`.
     - **What:** isolated persistent VMs.
     - **Changed:** `crates/veg-node/src/{workspace.rs,net.rs}`, `crates/veg-cli/src/workspace.rs`.
     - **Not changed:** no egress paths, which come in P3.
@@ -956,7 +956,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
   - Evidence:
     - `IT worktree`: a new worktree of a warmed repository appears in under 1 s and builds incrementally.
     - Benchmark against ext4, over clone, worktree and dependency install, recorded with `hyperfine`.
-  - PR: parent `vob/p2/t6-workspace`.
+  - PR: parent `vob/p2/t6-workspace-lifecycle`.
     - **What:** parallel agents on one repository without re-installing dependencies.
     - **Changed:** `crates/veg-guest/**` (new guest-only crate), `Cargo.toml` (workspace member), template install in `templates/ubuntu-26.04/**`.
     - **Not changed:** host storage (LVM-thin); the broker and host `veg` CLI (no in-guest exec path).
@@ -980,7 +980,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
     - `RUST` passes.
     - `IT restore` passes: write files, run `find -delete`, restore, and the file hashes match.
     - Expiry is pruned on schedule.
-  - PR: parent `vob/p2/t7-worktrees`.
+  - PR: parent `vob/p2/t7-instant-worktrees`.
     - **What:** undo for the local disk.
     - **Changed:** `crates/veg-node/src/snapshot.rs`, `crates/veg-cli/src/restore.rs`.
     - **Not changed:** no external-effect compensation.
@@ -998,11 +998,11 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
 
 - [ ] #VOBP2T9 Add the itest suite `containment-1`. Run as root inside a guest, it asserts that the guest cannot reach the host, the LAN (RFC1918 and CGNAT ranges), metadata addresses, peer VMs or the internet, over IPv4 and IPv6.
   - Evidence:
-    - `IT containment-1` passes on the dev VM and on `veg-xps-01`.
+    - `IT containment-1` passes on the dev VM and on `veg-xps-01`. **As of the Phase 2 gate:** PASS on the dev VM; the `veg-xps-01` run is PENDING hardware (founder decision) and needs a hardware runner with prebuilt, hash-pinned artifacts; its must-prove list is in `reviews/p2/containment-1.md`.
     - Results are recorded in `reviews/p2/containment-1.md`.
   - PR: parent `vob/p2/t8-snapshots`.
     - **What:** the first containment proof.
-    - **Changed:** `xtask/src/itest/containment1.rs`, `reviews/p2/containment-1.md`.
+    - **Changed:** `xtask/itest/{containment-1.sh,containment.py}` (as built, following the sibling suites; #VOBP2T10 adds `containment-channels.py`), `xtask/src/devvm.rs`, `reviews/p2/containment-1.md`.
     - **Not changed:** product code.
     - **Risks:** a false pass caused by DNS failures. The probes must use literal IPs.
     - **Mermaid:**
@@ -1031,7 +1031,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
     no false claims).
   - Commit: `#VOBP2T10: Close containment gaps found by the Phase 2 gate`
 
-- [ ] #VOBP2T11 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP2T1–#VOBP2T10.
+- [ ] #VOBP2T11 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP2T1–#VOBP2T10.
   - Review:
     - Inspect the complete `vob-p2-workspaces` stack and its evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1046,7 +1046,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P2 T1..T9] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 3 base]
+        S[P2 T1..T10] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 3 base]
       ```
   - Opus review: OPUS(#VOBP2T11; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP2T11: Record independent Phase 2 review`
@@ -1060,6 +1060,15 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
 - Publishing is bound to the exact operation, and the workflow guards hold.
 - Containment drill 2 passes **before** Codex goes live.
 - Every PR is clean under Opus, and the gate has approved the phase.
+
+**Carried from the Phase 2 gate** (`reviews/p2/gate.md`):
+- When the broker and proxy exceptions open the bridge chains, test the fence's inet `input`, `forward` and `output`
+  rules directly (#VOBP3T4 and containment drill 2).
+- After a restore, issue new broker credentials (the marker from #VOBP2T8 is in place); broker bindings must never live
+  in a workspace's Incus instance config, which restore rolls back.
+- Before the first template upgrade on a node, add a template-upgrade and snapshot-compatibility path: the exact config
+  check pins the template version, so a bump makes existing workspaces and snapshots fail verification and restore.
+- The 4 GiB workspace volume is small for real projects: add a size option when workspaces start hosting live work.
 
 Stack: `vob-p3-broker`  
 Base: `master` at the approved Phase 2 tip  
@@ -1201,7 +1210,7 @@ PR order: `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `v
   - Opus review: OPUS(#VOBP3T6; `code-review`, `security-review`; ordering gate, absence of direct-provider fallback).
   - Commit: `#VOBP3T6: Gate live Codex on containment drill 2`
 
-- [ ] #VOBP3T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP3T1–#VOBP3T6.
+- [ ] #VOBP3T7 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T6.
   - Review:
     - Inspect the full stack, with a security focus on the broker, egress and publisher.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1215,7 +1224,7 @@ PR order: `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `v
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P3 T1..T6] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 4 base]
+        S[P3 T1..T6] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
       ```
   - Opus review: OPUS(#VOBP3T7; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP3T7: Record independent Phase 3 review`
@@ -1437,7 +1446,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
   - Opus review: OPUS(#VOBP4T9; `code-review`, `security-review`; invariant 2 and 4 compliance, jump-host scoping).
   - Commit: `#VOBP4T9: Add T3 Code remote access to workspace VMs`
 
-- [ ] #VOBP4T10 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP4T1–#VOBP4T9.
+- [ ] #VOBP4T10 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP4T1–#VOBP4T9.
   - Review:
     - Inspect the full owner-plane stack. The security focus is the WebAuthn and authz matrix, panic, and the integrity of the approval screen.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1451,7 +1460,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P4 T1..T9] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 5 base]
+        S[P4 T1..T9] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 5 base]
       ```
   - Opus review: OPUS(#VOBP4T10; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP4T10: Record independent Phase 4 review`
@@ -1516,9 +1525,18 @@ PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> 
   - integrations and analytics off;
   - `SIGNUPS_ENABLED=false` set **before** publishing.
 
-  Publish it on the **guest domain** through a `cloudflared` route under the Access-bypass exception, with WAF and rate-limit config. The egress allowlist adds only `exp.host:443`.
+  Publish it on the **guest domain** through a `cloudflared` route under the Access-bypass exception, with WAF and rate-limit config. The egress allowlist adds only `exp.host:443`. The workspace template's Docker daemon cannot publish ports (#VOBP2T4), so the recipe overrides `daemon.json` deliberately and only for its web origin, under Rakazo's Access-bypass exception (decision 15).
+
+  **Acceptance criteria (founder request during Phase 2):**
+  - **A team, not one bot.** The owner runs several persistent Rakazo agents that can hand work to each other
+    (delegation), each with its own role, inside the same bot VM and the same broker and egress policy.
+  - **Headless setup from the dashboard.** Installing, configuring and adding agents happens entirely from the
+    VegetableOS dashboard: no SSH, no terminal and no separate browser trip to Rakazo's own admin pages.
+  - **Phone pairing by QR.** The dashboard shows a QR code that signs the Rakazo phone app in to the owner's team.
   - Evidence:
     - `IT recipe rakazo` passes.
+    - Two agents delegate a task end to end, set up only through the dashboard.
+    - The phone app is paired by scanning the dashboard's QR code.
     - An outbound capture with direct sockets denied shows broker and `exp.host` only.
     - The phone app is signed in with OIDC or a password.
     - Sign-up is refused.
@@ -1597,7 +1615,7 @@ PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> 
   - Opus review: OPUS(#VOBP5T6; `code-review`; whether the metrics support §6 and §7).
   - Commit: `#VOBP5T6: Start dogfood log and kill test 10 tracker`
 
-- [ ] #VOBP5T7 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP5T1–#VOBP5T6.
+- [ ] #VOBP5T7 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T6.
   - Review:
     - Inspect the full stack. The security focus is the fleet MCP capability set, the Rakazo bypass and domain separation, and the catalog.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1611,7 +1629,7 @@ PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> 
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P5 T1..T6] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 6 base]
+        S[P5 T1..T6] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 6 base]
       ```
   - Opus review: OPUS(#VOBP5T7; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP5T7: Record independent Phase 5 review`
@@ -1728,7 +1746,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Opus review: OPUS(#VOBP6T5; `code-review`; evidence sufficiency).
   - Commit: `#VOBP6T5: Record kill test 10 evaluation`
 
-- [ ] #VOBP6T6 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP6T1–#VOBP6T5.
+- [ ] #VOBP6T6 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP6T1–#VOBP6T5.
   - Review:
     - Inspect the full stack. The security focus is operator isolation, the change-set boundary and Vej data minimisation.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1742,7 +1760,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P6 T1..T5] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 7 base]
+        S[P6 T1..T5] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 7 base]
       ```
   - Opus review: OPUS(#VOBP6T6; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP6T6: Record independent Phase 6 review`
@@ -1841,7 +1859,7 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
   - Opus review: OPUS(#VOBP7T4; `code-review`; evidence sufficiency).
   - Commit: `#VOBP7T4: Record kill tests 3, 7 and 8 evaluations`
 
-- [ ] #VOBP7T5 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP7T1–#VOBP7T4.
+- [ ] #VOBP7T5 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP7T1–#VOBP7T4.
   - Review:
     - Inspect the full stack. The security focus is runner isolation and workflow escalation.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1855,7 +1873,7 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P7 T1..T4] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 8 base]
+        S[P7 T1..T4] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 8 base]
       ```
   - Opus review: OPUS(#VOBP7T5; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP7T5: Record independent Phase 7 review`
@@ -1968,7 +1986,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
   - Opus review: OPUS(#VOBP8T4; `code-review`; evidence completeness).
   - Commit: `#VOBP8T4: Bring up veg-probook-01 and record containment`
 
-- [ ] #VOBP8T5 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP8T1–#VOBP8T4.
+- [ ] #VOBP8T5 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP8T1–#VOBP8T4.
   - Review:
     - Inspect the full stack. The security focus is the adoption protocol and cross-node authz.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1982,7 +2000,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P8 T1..T4] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 9 base]
+        S[P8 T1..T4] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 9 base]
       ```
   - Opus review: OPUS(#VOBP8T5; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP8T5: Record independent Phase 8 review`
@@ -2068,7 +2086,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T3; `code-review`; whether the data supports the §6 "Use" criteria).
   - Commit: `#VOBP9T3: Record soak summary`
 
-- [ ] #VOBP9T4 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP9T1–#VOBP9T3.
+- [ ] #VOBP9T4 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -2082,7 +2100,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P9 T1..T3] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 10 base]
+        S[P9 T1..T3] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
       ```
   - Opus review: OPUS(#VOBP9T4; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP9T4: Record independent Phase 9 review`
@@ -2160,7 +2178,7 @@ PR order: `vob/p10/t1-vej-report` -> `vob/p10/t2-exit-evidence` -> `vob/p10/t3-n
   - Opus review: OPUS(#VOBP10T3; `code-review`; licence audit completeness).
   - Commit: `#VOBP10T3: Record next step and licence readiness`
 
-- [ ] #VOBP10T4 Final independent AI review gate. The owner is a separate set of `code-reviewer` council agents: Sol and Grok, which do not author the commits (Opus co-authors them). Depends on #VOBP10T1–#VOBP10T3.
+- [ ] #VOBP10T4 Final independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP10T1–#VOBP10T3.
   - Review:
     - Inspect the Phase 10 stack and the complete exit evidence against beta-conclusion §6 and §7.
     - Confirm every PR across Phases 1–10 has a recorded `CLEAN REVIEW` from Opus, and every phase gate is approved.
