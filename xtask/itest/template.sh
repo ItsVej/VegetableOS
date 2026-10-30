@@ -75,6 +75,11 @@ echo 'TEMPLATE-NOTICES PASS: installed notices match generated template definiti
 # bypasses PAM and does not promise to source /etc/environment.
 incus exec template-smoke -- systemd-run --quiet --wait --pipe --collect --uid=ubuntu \
     --property=EnvironmentFile=/etc/environment /usr/bin/python3 - --environment-only < smoke.py
+# Only public SHA-256-locked npm archives enter the scratch guest fixture.
+incus file push downloads.json template-smoke/run/
+while IFS= read -r archive; do
+    incus file push "$archive" template-smoke/run/
+done < <(jq -r '.artifacts[] | select(.browser == "playwright" or .browser == "playwright-core") | .name' downloads.json)
 incus exec template-smoke -- python3 - < smoke.py
 # No persistent task data: deterministic teardown does not depend on guest ACPI.
 incus stop template-smoke --force

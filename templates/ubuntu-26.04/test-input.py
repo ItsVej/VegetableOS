@@ -24,6 +24,16 @@ try:
     for name in ('smoke.py', 'tools.json', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(root / 'templates/ubuntu-26.04' / name, stage / name)
     assert hashlib.sha256((stage / 'tools.json').read_bytes()).hexdigest() == record['tools_sha256']
+    # Project-local fixture comes from the same committed npm locks, never from
+    # the installed global modules. Transport only; not shipped in the image.
+    lock = root / 'templates/ubuntu-26.04/downloads.json'
+    shutil.copyfile(lock, stage / 'downloads.json')
+    for artifact in json.loads(lock.read_text())['artifacts']:
+        if artifact.get('browser') in ('playwright', 'playwright-core'):
+            source = artifacts / 'cache' / artifact['name']
+            with source.open('rb') as stream:
+                assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
+            shutil.copyfile(source, stage / artifact['name'])
     # The runtime image exceeds mke2fs -d's large-file population limit in the
     # pinned suite image. Use a normal filesystem copy inside offline Docker.
     size = sum(f.stat().st_size for f in stage.iterdir()) + 256 * 1024 * 1024

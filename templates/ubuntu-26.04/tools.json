@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "template_version": "2.2.0",
+  "template_version": "2.3.0",
   "tools": [
     {
       "name": "uutils",
@@ -786,6 +786,187 @@
       "purpose": "Conditional: encryption backend for a project adopting SOPS; no identities provisioned.",
       "command": ["age", "--version"],
       "pattern": "(^|[^0-9])1\\.2\\.1([^0-9.]|$)"
+    },
+    {
+      "name": "playwright",
+      "version": "1.60.0",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/microsoft/playwright/tree/v1.60.0",
+      "purpose": "Offline browser automation with a shared pinned Chromium; template default keeps the sandbox enabled.",
+      "command": ["playwright", "--version"],
+      "pattern": "^Version 1\\.60\\.0$"
+    },
+    {
+      "name": "chromium",
+      "version": "148.0.7778.96",
+      "license": "BSD-3-Clause",
+      "source_url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/148.0.7778.96",
+      "purpose": "Pinned Playwright Chromium browser with an exact-path AppArmor userns profile. No update service or crash upload.",
+      "command": ["chromium", "--version"],
+      "pattern": "148\\.0\\.7778\\.96"
+    },
+    {
+      "name": "chromium-headless-shell",
+      "version": "148.0.7778.96",
+      "license": "BSD-3-Clause",
+      "source_url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/148.0.7778.96",
+      "purpose": "Pinned Playwright Chromium browser with an exact-path AppArmor userns profile. No update service or crash upload.",
+      "command": ["chromium-headless-shell", "--version"],
+      "pattern": "148\\.0\\.7778\\.96"
+    },
+    {
+      "name": "poppler-utils",
+      "version": "26.01.0",
+      "license": "GPL-2.0-or-later",
+      "source_url": "https://poppler.freedesktop.org/",
+      "package": "poppler-utils",
+      "package_version": "26.01.0-2ubuntu0.3",
+      "purpose": "PDF text extraction, inspection and rendering.",
+      "command": ["pdftotext", "-v"],
+      "pattern": "^pdftotext version 26\\.01\\.0"
+    },
+    {
+      "name": "pandoc",
+      "version": "3.7.0.2",
+      "license": "GPL-2.0-or-later",
+      "source_url": "https://pandoc.org/",
+      "package": "pandoc",
+      "package_version": "3.7.0.2+ds-1",
+      "purpose": "Document format conversion.",
+      "command": ["pandoc", "--version"],
+      "pattern": "^pandoc 3\\.7\\.0\\.2"
+    },
+    {
+      "name": "tesseract",
+      "version": "5.5.0",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/tesseract-ocr/tesseract",
+      "package": "tesseract-ocr",
+      "package_version": "5.5.0-1build1",
+      "purpose": "Local optical character recognition.",
+      "command": ["tesseract", "--version"],
+      "pattern": "^tesseract 5\\.5\\.0"
+    },
+    {
+      "name": "tesseract-eng",
+      "version": "4.1.0",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/tesseract-ocr/tessdata_fast",
+      "package": "tesseract-ocr-eng",
+      "package_version": "1:4.1.0-2build1",
+      "purpose": "Preloaded English OCR language data.",
+      "command": ["dpkg-query", "--show", "--showformat=${Version}", "tesseract-ocr-eng"],
+      "pattern": "^1:4\\.1\\.0-2build1$"
+    },
+    {
+      "name": "ocrmypdf",
+      "version": "16.13.0+dfsg1",
+      "license": "MPL-2.0",
+      "source_url": "https://github.com/ocrmypdf/OCRmyPDF",
+      "package": "ocrmypdf",
+      "package_version": "16.13.0+dfsg1-1",
+      "purpose": "Add searchable OCR text to image-only PDFs.",
+      "command": ["ocrmypdf", "--version"],
+      "pattern": "^16\\.13\\.0\\+dfsg1$"
+    },
+    {
+      "name": "ghostscript",
+      "version": "10.06.0",
+      "license": "AGPL-3.0-or-later",
+      "source_url": "https://www.ghostscript.com/",
+      "package": "ghostscript",
+      "package_version": "10.06.0~dfsg-3ubuntu1.2",
+      "purpose": "OCRmyPDF PDF interpreter dependency; standalone executable, never linked into VegetableOS.",
+      "command": ["gs", "--version"],
+      "pattern": "^10\\.06\\.0$"
+    },
+    {
+      "name": "vips",
+      "version": "8.18.0",
+      "license": "LGPL-2.1-or-later",
+      "source_url": "https://www.libvips.org/",
+      "package": "libvips-tools",
+      "package_version": "8.18.0-1build1",
+      "purpose": "Image transformations using the libvips CLI.",
+      "command": ["vips", "--version"],
+      "pattern": "^vips-8\\.18\\.0$"
+    },
+    {
+      "name": "libvips",
+      "version": "8.18.0",
+      "license": "LGPL-2.1-or-later",
+      "source_url": "https://www.libvips.org/",
+      "package": "libvips42t64",
+      "package_version": "8.18.0-1build1",
+      "purpose": "Shared image-processing library for project bindings.",
+      "command": ["dpkg-query", "--show", "--showformat=${Version}", "libvips42t64"],
+      "pattern": "^8\\.18\\.0-1build1$"
+    },
+    {
+      "name": "ffmpeg",
+      "version": "8.0.1",
+      "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "source_url": "https://ffmpeg.org/",
+      "package": "ffmpeg",
+      "package_version": "7:8.0.1-3ubuntu2",
+      "purpose": "Local audio/video conversion and synthetic media generation.",
+      "command": ["ffmpeg", "-version"],
+      "pattern": "^ffmpeg version 8\\.0\\.1"
+    },
+    {
+      "name": "ffprobe",
+      "version": "8.0.1",
+      "license": "GPL-2.0-or-later AND LGPL-2.1-or-later",
+      "source_url": "https://ffmpeg.org/",
+      "package": "ffmpeg",
+      "package_version": "7:8.0.1-3ubuntu2",
+      "purpose": "Inspect audio/video streams and duration.",
+      "command": ["ffprobe", "-version"],
+      "pattern": "^ffprobe version 8\\.0\\.1"
+    },
+    {
+      "name": "libreoffice-writer",
+      "version": "26.2.6.3",
+      "license": "MPL-2.0",
+      "source_url": "https://www.libreoffice.org/",
+      "package": "libreoffice-writer-nogui",
+      "package_version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "purpose": "Conditional use: headless office document conversion when a project needs it.",
+      "command": ["libreoffice", "--headless", "--version"],
+      "pattern": "^LibreOffice 26\\.2\\.6\\.3"
+    },
+    {
+      "name": "libreoffice-calc",
+      "version": "26.2.6.3",
+      "license": "MPL-2.0",
+      "source_url": "https://www.libreoffice.org/",
+      "package": "libreoffice-calc-nogui",
+      "package_version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "purpose": "Conditional use: headless spreadsheet conversion when a project needs it.",
+      "command": ["libreoffice", "--headless", "--version"],
+      "pattern": "^LibreOffice 26\\.2\\.6\\.3"
+    },
+    {
+      "name": "libreoffice-impress",
+      "version": "26.2.6.3",
+      "license": "MPL-2.0",
+      "source_url": "https://www.libreoffice.org/",
+      "package": "libreoffice-impress-nogui",
+      "package_version": "4:26.2.6.3-0ubuntu0.26.04.2",
+      "purpose": "Conditional use: headless presentation conversion when a project needs it.",
+      "command": ["libreoffice", "--headless", "--version"],
+      "pattern": "^LibreOffice 26\\.2\\.6\\.3"
+    },
+    {
+      "name": "llama.cpp",
+      "version": "8681",
+      "license": "MIT",
+      "source_url": "https://github.com/ggml-org/llama.cpp/tree/b8681",
+      "package": "llama.cpp-tools",
+      "package_version": "8681+dfsg-1",
+      "purpose": "Local CPU inference when a project supplies a model; no models or GPU backends shipped.",
+      "command": ["llama-cli", "--version"],
+      "pattern": "\\b8681\\b"
     }
   ]
 }

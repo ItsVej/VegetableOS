@@ -132,6 +132,18 @@ fn notices(definition: &str) -> Result<String, String> {
         d.hello_world.manifest_digest, d.hello_world.license, d.hello_world.source_url
     )
     .map_err(|e| e.to_string())?;
+    text.push_str("## Browser, document and media licences\n\n\
+                   Playwright and playwright-core are Apache-2.0. Chromium's primary licence is BSD-3-Clause;\n\
+                   Chromium bundles many third-party components with their own licences. Archive LICENSE\n\
+                   and notice files are retained; chrome://credits exposes the bundled notices in full Chromium.\n\
+                   These primary identifiers do not replace Chromium's bundled notices. Before any image\n\
+                   distribution, collect and review those notices and the complete dependency licence texts.\n\
+                   Poppler and Pandoc are GPL-2.0-or-later. FFmpeg's distro build includes GPL components\n\
+                   alongside LGPL libraries (see /usr/share/doc/ffmpeg/copyright and ffmpeg -L). libvips is\n\
+                   LGPL-2.1-or-later. Ghostscript is AGPL-3.0-or-later, OCRmyPDF and LibreOffice are MPL-2.0,\n\
+                   Tesseract and its English data are Apache-2.0, and llama.cpp/ggml are MIT. All are standalone\n\
+                   guest tools/libraries, not repository-linked dependencies; their upstream and distro\n\
+                   copyright files and applicable source obligations remain in force.\n\n");
     text.push_str("Volta's `volta-shim` and `volta-migrate`, uv's `uvx`, age's `age-keygen`,\n\
                    Ansible's collection bundle and command suite, and .NET's bundled runtimes are covered\n\
                    by their respective distribution notices. Docker's containerd/runc and both plugins\n\
@@ -213,7 +225,7 @@ mod tests {
         let actual: Inventory =
             serde_json::from_str(include_str!("../../templates/ubuntu-26.04/tools.json")).unwrap();
         assert_eq!(actual, expected);
-        assert_eq!(actual.tools.len(), 76);
+        assert_eq!(actual.tools.len(), 93);
         assert_eq!(
             include_str!("../../templates/ubuntu-26.04/THIRD_PARTY_NOTICES.md"),
             notices(d).unwrap()
@@ -251,6 +263,23 @@ mod tests {
             "trivy",
             "sops",
             "age",
+            "playwright",
+            "chromium",
+            "chromium-headless-shell",
+            "poppler-utils",
+            "pandoc",
+            "tesseract",
+            "tesseract-eng",
+            "ocrmypdf",
+            "ghostscript",
+            "vips",
+            "libvips",
+            "ffmpeg",
+            "ffprobe",
+            "libreoffice-writer",
+            "libreoffice-calc",
+            "libreoffice-impress",
+            "llama.cpp",
         ] {
             assert!(actual.tools.iter().any(|t| t.name == name));
         }

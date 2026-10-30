@@ -26,10 +26,10 @@ for name, dest in [('fd', '/usr/bin/fdfind'), ('bat', '/usr/bin/batcat')]:
 # Preserve upstream licence and attribution files even when only binaries are
 # selected from an archive. Distro packages retain their own copyright files.
 for artifact in json.load(open('/definition/downloads.json'))['artifacts']:
-    if not ('tool' in artifact or 'runtime' in artifact or 'notice_for' in artifact):
+    if not ('tool' in artifact or 'runtime' in artifact or 'notice_for' in artifact or 'browser' in artifact):
         continue
     source = pathlib.Path('/work/cache') / artifact['name']
-    destination = root / 'usr/share/doc/vegetableos' / artifact.get('tool', artifact.get('runtime', artifact.get('notice_for')))
+    destination = root / 'usr/share/doc/vegetableos' / artifact.get('tool', artifact.get('runtime', artifact.get('notice_for', artifact.get('browser'))))
     def retain(name, data):
         basename = pathlib.PurePosixPath(name).name
         if 'notice_for' in artifact and len(pathlib.PurePosixPath(name).parts) > 2:

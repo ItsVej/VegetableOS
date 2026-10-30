@@ -1,14 +1,17 @@
 #!/usr/bin/env python3
 """No network: prove verified-cache reuse and fail-closed corruption handling."""
 import hashlib
+import re
 import io
 import tarfile
 from urllib.parse import urlsplit
 
 from runtimes import install
+from browser_media import browser_launcher, CHROMIUM, HEADLESS, REVISION
 import json
 import pathlib
 import tempfile
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +34,36 @@ class CacheTest(unittest.TestCase):
                 tag = urlsplit(artifact['url']).path.rsplit('/', 1)[1].removesuffix('.tar.gz')
                 self.assertIn(tag, (version, 'v' + version, 'bun-v' + version))
             self.assertRegex(artifact['sha256'], '^[0-9a-f]{64}$')
+
+    def test_browser_launcher_filters_switches_and_preserves_arguments(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            real = root / 'chrome.real'
+            real.write_text('#!/usr/bin/python3\nimport json,sys;print(json.dumps(sys.argv[1:]))\n')
+            real.chmod(0o755)
+            launcher = root / 'chrome'
+            launcher.write_text(browser_launcher(str(real)))
+            launcher.chmod(0o755)
+            stripped = ['--no-sandbox', '--disable-namespace-sandbox',
+                        '--disable-seccomp-filter-sandbox', '--disable-setuid-sandbox',
+                        '--disable-gpu-sandbox', '--single-process', '--in-process-gpu', '--no-zygote']
+            kept = ['--headless', '', 'space in argument', '--user-data-dir=a b', '--no-sandbox-extra',
+                    '-no-sandbox-extra', 'no-sandbox']
+            single = [s[1:] for s in stripped]
+            padded = [' --no-sandbox', '--no-sandbox ', '\t-single-process', '--no-zygote\n', '\r\n--in-process-gpu=1']
+            args = [*stripped, *(s + '=true' for s in stripped), *single, *(s + '=1' for s in single), *padded, *kept]
+            self.assertEqual(json.loads(subprocess.check_output([str(launcher), *args])), kept)
+        for binary in (CHROMIUM, HEADLESS):
+            self.assertTrue(binary.startswith('/opt/vegetableos/playwright/'))
+            self.assertIn(REVISION, binary)
+            self.assertNotIn('*', binary)
+
+    def test_ocrmypdf_version_matches_snapshot_repack_output(self):
+        tool = next(t for t in json.loads((DEFINITION / 'template.json').read_text())['tools']
+                    if t['name'] == 'ocrmypdf')
+        # Captured from the real NIC-less guest, package 16.13.0+dfsg1-1.
+        self.assertRegex('16.13.0+dfsg1\n', tool['pattern'])
+        self.assertIsNone(re.search(tool['pattern'], '16.13.0\n'))
 
     def test_hello_world_license_matches_verified_source(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -200,7 +233,11 @@ class CacheTest(unittest.TestCase):
                 self.assertEqual(tools[name], version)
                 url = urlsplit(artifact['url'])
                 parts = url.path.split('/')
-                if 'download' in parts:
+                if artifact.get('browser') in ('chromium', 'chromium-headless-shell'):
+                    self.assertEqual(url.hostname, 'cdn.playwright.dev')
+                    self.assertIn('/' + version + '/', url.path)
+                    self.assertEqual(artifact['revision'], REVISION)
+                elif 'download' in parts:
                     tag = parts[parts.index('download') + 1]
                     self.assertIn(tag, (artifact['version'], 'v' + artifact['version'],
                                         'bun-v' + artifact['version']))
@@ -258,6 +295,24 @@ class CacheTest(unittest.TestCase):
                 install_debs(cache, root, {'artifacts': artifacts})
             self.assertEqual([c.args[0][-1] for c in run.call_args_list],
                              ['/opt/template-debs/library.deb', '/opt/template-debs/consumer.deb'])
+
+    def test_defers_libreoffice_until_common_is_configured(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = pathlib.Path(directory)
+            cache, root = base / 'cache', base / 'root'
+            cache.mkdir()
+            artifacts = []
+            for name, flags in [('frontend.deb', {'deferred': True}),
+                                ('systemd-library.deb', {'preinstall': True}),
+                                ('common.deb', {})]:
+                (cache / name).write_bytes(name.encode())
+                artifacts.append(dict(name=name, kind='deb', **flags,
+                                      sha256=hashlib.sha256(name.encode()).hexdigest()))
+            with patch('subprocess.run') as run:
+                install_debs(cache, root, {'artifacts': artifacts})
+            self.assertEqual([c.args[0][-1] for c in run.call_args_list],
+                             ['/opt/template-debs/systemd-library.deb',
+                              '/opt/template-debs/common.deb', '/opt/template-debs/frontend.deb'])
 
     def test_rejects_unsafe_download_lock(self):
         for name, url in [('..', 'https://example.org/v1'),
