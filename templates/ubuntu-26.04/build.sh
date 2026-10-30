@@ -1,0 +1,153 @@
+#!/bin/bash
+# Trusted image assembly, only inside a disposable privileged Docker namespace.
+set -euo pipefail
+[[ -f /.dockerenv && /work != / && -f /definition/downloads.json ]]
+cd /work
+loop=''
+cleanup() {
+    umount root/dev root/proc root/sys 2>/dev/null || :
+    umount root 2>/dev/null || :
+    [[ -z $loop ]] || losetup -d "$loop"
+    rm -f root.raw
+    chown -R "$OWNER" /work
+}
+trap cleanup EXIT
+# Recheck all inputs inside the offline container before interpreting them.
+python3 - <<'PY'
+import hashlib,json,pathlib
+for a in json.load(open('/definition/downloads.json'))['artifacts']:
+ with open('/work/cache/'+a['name'],'rb') as f:
+  assert hashlib.file_digest(f,'sha256').hexdigest()==a['sha256'], a['name']
+PY
+mkdir -p keyring
+cd keyring
+python3 - <<'KEYRING'
+from pathlib import Path
+with open('/work/cache/ubuntu-keyring.deb', 'rb') as stream:
+    assert stream.read(8) == b'!<arch>\n'
+    while header := stream.read(60):
+        assert len(header) == 60 and header[58:] == b'`\n'
+        size = int(header[48:58])
+        data = stream.read(size)
+        if size % 2:
+            stream.read(1)
+        if header[:16].rstrip(b' /') == b'data.tar.zst':
+            Path('data.tar.zst').write_bytes(data)
+            break
+    else:
+        raise ValueError('missing keyring payload')
+KEYRING
+# Fedora tar understands Ubuntu's zstd-compressed deb payload.
+tar xf data.tar.zst ./usr/share/keyrings/ubuntu-cloudimage-keyring.gpg
+gpgv --status-fd 1 --keyring /work/keyring/usr/share/keyrings/ubuntu-cloudimage-keyring.gpg /work/cache/SHA256SUMS.gpg /work/cache/SHA256SUMS > /work/signature.log
+fingerprint=$(python3 -c 'import json;print(json.load(open("/definition/downloads.json"))["cloud_signer"])')
+PYTHONPATH=/definition python3 - "$fingerprint" <<'SIGNER'
+import sys
+from pathlib import Path
+from build import verify_cloud_signature
+verify_cloud_signature(Path('/work/signature.log').read_text(), sys.argv[1])
+SIGNER
+expected=$(awk '$2 == "*ubuntu-26.04-server-cloudimg-amd64.img" {print $1}' /work/cache/SHA256SUMS)
+[[ ${#expected} == 64 ]]
+echo "$expected  /work/cache/ubuntu.img" | sha256sum -c -
+cd /work
+qemu-img convert -O raw cache/ubuntu.img root.raw
+# The 26.04 cloud disk leaves too little root space for the CLI tier. Its root
+# partition is last on disk; grow only that partition, preserving firmware/UUIDs.
+sfdisk --json root.raw > partitions-before.json
+qemu-img resize -f raw root.raw 6G
+sfdisk --relocate gpt-bak-std root.raw
+printf ',+\n' | sfdisk --no-reread -N 1 root.raw
+sfdisk --json root.raw > partitions-after.json
+PYTHONPATH=/definition python3 - <<'PARTITIONS'
+import json
+from build import verify_root_growth
+before = json.load(open('partitions-before.json'))
+after = json.load(open('partitions-after.json'))
+for label, table in [('BEFORE', before), ('AFTER', after)]:
+    print(f'TEMPLATE-PARTITIONS-{label} ' + json.dumps(table), flush=True)
+verify_root_growth(before, after)
+print('TEMPLATE-PARTITIONS PASS: only partition 1 size grew; root ends last; disk and partition identities preserved', flush=True)
+PARTITIONS
+# Bound the loop to the partition, excluding the backup GPT during ext4 growth.
+read -r offset length < <(sfdisk --json root.raw | python3 -c 'import json,sys; d=json.load(sys.stdin)["partitiontable"]; p=d["partitions"][0]; assert p["name"] == "cloudimg-rootfs"; print(p["start"]*d["sectorsize"],p["size"]*d["sectorsize"])')
+loop=$(losetup --find --show --offset "$offset" --sizelimit "$length" root.raw)
+rc=0
+e2fsck -pf "$loop" || rc=$?
+[[ $rc -le 1 ]]
+resize2fs "$loop"
+mkdir -p root
+mount "$loop" root
+mount -t proc proc root/proc
+mount -t sysfs sysfs root/sys
+mount --bind /dev root/dev
+# Never start package services or generate host keys during offline installation.
+printf '#!/bin/sh\nexit 101\n' > root/usr/sbin/policy-rc.d
+chmod 755 root/usr/sbin/policy-rc.d
+PYTHONPATH=/definition python3 - <<'PY'
+import json
+from pathlib import Path
+from build import install_debs
+install_debs(Path('/work/cache'), Path('/work/root'), json.load(open('/definition/downloads.json')))
+PY
+python3 /definition/install.py /work/root
+# All refresh paths stay disabled, even if the guest later gains proxy egress.
+# Discover the complete installed family as well as masking known absent units.
+updater_pattern=$(cat /definition/updater-pattern.txt)
+chroot root systemctl list-unit-files --no-legend --no-pager > units.txt
+mapfile -t updaters < <(awk -v pattern="$updater_pattern" '$1 ~ pattern {print $1}' units.txt)
+[[ ${#updaters[@]} -gt 0 ]]
+chroot root systemctl mask "${updaters[@]}" apt-daily.timer apt-daily-upgrade.timer motd-news.timer fwupd-refresh.timer
+rm -f root/etc/apt/sources.list root/etc/apt/sources.list.d/*.list root/etc/apt/sources.list.d/*.sources
+chroot root dpkg-query -W > packages.txt
+chroot root systemctl list-unit-files --no-legend --no-pager > units.txt
+awk -v pattern="$updater_pattern" '$1 ~ pattern {if ($2 != "masked") exit 1; print "UPDATER-MASKED " $1}' units.txt
+# No package indexes, build inputs, SSH daemon, keys, account login or cloud agent credentials.
+chroot root systemctl disable ssh.service ssh.socket 2>/dev/null || :
+chroot root systemctl mask ssh.service ssh.socket
+rm -f root/etc/ssh/ssh_host_* root/root/.bash_history root/var/lib/systemd/random-seed root/etc/ssl/private/*
+rm -rf root/opt/template-debs root/var/lib/cloud/* root/var/log/* root/var/cache/apt/archives/* root/var/lib/apt/lists/* root/var/lib/ubuntu-advantage/private/*
+rm -f root/usr/sbin/policy-rc.d root/etc/machine-id root/var/lib/dbus/machine-id
+: > root/etc/machine-id
+# Cloud-init never generates SSH host keys, and makes no metadata network probes.
+cat > root/etc/cloud/cloud.cfg.d/99-vegetableos.cfg <<'CFG'
+datasource_list: [None]
+ssh_genkeytypes: []
+ssh_deletekeys: true
+disable_root: true
+apt:
+  preserve_sources_list: true
+package_update: false
+package_upgrade: false
+CFG
+mkdir -p root/etc/atuin
+printf 'auto_sync = false\nupdate_check = false\n' > root/etc/atuin/config.toml
+# Atuin normally uses XDG_CONFIG_HOME; put the same explicit opt-out in the workspace account.
+chroot root useradd --create-home --no-log-init --shell /usr/bin/fish ubuntu
+mkdir -p root/home/ubuntu/.config/atuin
+cp root/etc/atuin/config.toml root/home/ubuntu/.config/atuin/config.toml
+mkdir -p root/root/.config/atuin root/etc/skel/.config/atuin
+cp root/etc/atuin/config.toml root/root/.config/atuin/config.toml
+cp root/etc/atuin/config.toml root/etc/skel/.config/atuin/config.toml
+chroot root chown -R ubuntu:ubuntu /home/ubuntu/.config
+mkdir -p root/usr/share/vegetableos
+cp /definition/tools.json /definition/updater-pattern.txt root/usr/share/vegetableos/
+umount root/dev root/proc root/sys
+umount root
+losetup -d "$loop"; loop=''
+version=$(python3 -c 'import json;print(json.load(open("/definition/template.json"))["version"])')
+epoch=$(python3 -c 'import json;print(json.load(open("/definition/template.json"))["source_date_epoch"])')
+qemu-img convert -c -O qcow2 root.raw "ubuntu-26.04-$version.qcow2.partial"
+mv "ubuntu-26.04-$version.qcow2.partial" "ubuntu-26.04-$version.qcow2"
+mkdir -p metadata
+cat > metadata/metadata.yaml <<META
+architecture: x86_64
+creation_date: $epoch
+properties:
+  os: Ubuntu
+  release: resolute
+  variant: vegetableos-core
+  version: "$version"
+  description: "VegetableOS Ubuntu 26.04 core CLI $version"
+META
+tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C metadata -cJf "ubuntu-26.04-$version.metadata.tar.xz" metadata.yaml

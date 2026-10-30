@@ -11,6 +11,7 @@ Status: private beta in development. See:
 - [`research/council/beta-conclusion.md`](research/council/beta-conclusion.md): what the beta is
 - [`plans/beta-phased-plan.md`](plans/beta-phased-plan.md): how it gets built
 - [`AGENTS.md`](AGENTS.md): invariants, layout and workflow
+- [Ubuntu 26.04 LTS guest template](templates/ubuntu-26.04/README.md): versioned core CLI image and offline tests
 
 ```sh
 mise install && mise run install && mise run check

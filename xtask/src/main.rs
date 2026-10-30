@@ -4,6 +4,7 @@ mod devvm;
 mod image;
 mod iso;
 mod itest;
+mod template;
 
 use std::process::ExitCode;
 
@@ -12,14 +13,15 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         None | Some("help" | "--help" | "-h") => {
             println!(
-                "usage: cargo xtask <command>\n\n  image [--tag <tag>]  Build and lint the bootc image (default: veg:dev)\n  iso [--image <image>] [--out <directory>]  Build the generic installer ISO\n  devvm up|down|status|ssh  Manage the local Docker/KVM bench\n  itest installer|smoke|pool    Run explicit integration tests"
+                "usage: cargo xtask <command>\n\n  image [--tag <tag>]  Build and lint the bootc image (default: veg:dev)\n  iso [--image <image>] [--out <directory>]  Build the generic installer ISO\n  devvm up|down|status|ssh  Manage the local Docker/KVM bench\n  template [--manifest-only]  Build the pinned Ubuntu workspace VM\n  itest installer|smoke|pool|template    Run explicit integration tests"
             );
             ExitCode::SUCCESS
         }
-        Some(command @ ("image" | "iso" | "devvm" | "itest")) => match match command {
+        Some(command @ ("image" | "iso" | "devvm" | "itest" | "template")) => match match command {
             "image" => image::run(&args[1..]),
             "iso" => iso::run(&args[1..]),
             "devvm" => devvm::run(&args[1..]),
+            "template" => template::run(&args[1..]),
             _ => itest::run(&args[1..]),
         } {
             Ok(()) => ExitCode::SUCCESS,

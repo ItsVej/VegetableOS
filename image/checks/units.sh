@@ -37,10 +37,21 @@ else
   echo 'incus-admin must exist and have no supplementary members'; fail=1;
 fi
 
+# Composefs owns the /usr mask; /etc retains the visible override.
+[ "$(readlink /usr/lib/systemd/system-generators/systemd-ssh-generator)" = /dev/null ] || {
+  echo 'vendor systemd SSH generator must point to /dev/null'; fail=1;
+}
+# systemd.generator(7): an empty /etc generator override disables the
+# vendor generator entirely, including credential-requested vsock/UNIX SSH.
+# Installed-system S6 verifies manager dispatch and absence of AF_VSOCK listeners.
+[ -f /etc/systemd/system-generators/systemd-ssh-generator ] &&
+[ ! -s /etc/systemd/system-generators/systemd-ssh-generator ] || {
+  echo 'systemd SSH generator must be masked'; fail=1;
+}
 # Socket activation must not bypass the firstboot gate on sshd.service.
 # Cover packaged sshd sockets and systemd-ssh-generator's vsock/AF_UNIX units,
-# including instantiated sshd@ names. Runtime-generated sockets are ephemeral;
-# none may be enabled in the image.
+# including instantiated sshd@ names. The generator is disabled above;
+# no packaged socket may be enabled either.
 systemctl list-unit-files --type=socket --no-legend --no-pager > /tmp/ssh-sockets.txt
 while read -r unit _; do
   case "$unit" in sshd*.socket|systemd-ssh*.socket)

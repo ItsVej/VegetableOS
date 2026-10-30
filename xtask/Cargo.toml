@@ -13,3 +13,5 @@ workspace = true
 
 [dependencies]
 veg-common.workspace = true
+serde.workspace = true
+serde_json.workspace = true

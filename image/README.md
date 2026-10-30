@@ -457,6 +457,21 @@ Upstream references: [bootc source-image installation](https://bootc-dev.github.
 [bootc 1.17.1 installation implementation](https://github.com/bootc-dev/bootc/blob/v1.17.1/crates/lib/src/install.rs),
 and [dracut live module](https://github.com/dracut-ng/dracut-ng/tree/main/modules.d).
 
+## Guest-to-node vsock SSH (#VOBP2T2)
+
+The node replaces `/usr/lib/systemd/system-generators/systemd-ssh-generator`
+with a `/dev/null` symlink in image-owned, read-only `/usr`, and retains the empty
+`/etc/systemd/system-generators/systemd-ssh-generator` override. This disables
+automatic and credential-requested AF_VSOCK/AF_UNIX SSH socket generation;
+ordinary owner SSH remains behind its existing firstboot gate.
+`image/checks/units.sh` requires both masks before and after rechunking. Installer
+S6 requires working vsock diagnostics, zero AF_VSOCK listeners, no loaded/active
+`sshd-vsock` unit and no generated SSH socket. A failed `ss` or diagnostic stderr
+fails the check. The template itest attributes every listener after Incus starts
+to Incus's actual PID and requires guest-to-node port 22 to return
+`ECONNREFUSED` or `ECONNRESET`, printing the errno. Production networking
+containment remains #VOBP2T9; the runtime listener gate is a #VOBP2T6 precondition.
+
 ## SSH overview and operator kit (#VOBP1T13)
 
 The host includes Fedora 44’s `tmux btop jq ripgrep fd-find bat eza fish fastfetch`

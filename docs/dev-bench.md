@@ -147,3 +147,26 @@ The [pool suite](storage-pool.md#integration-proof) uses a separate disposable d
 VM profile, a dedicated virtual disk, no guest networking, and real LVM
 usage to verify storage provisioning and admission. Do not run it concurrently
 with the installer suite or ordinary dev VM on this 15 GiB bench.
+
+## Workspace template
+
+`cargo xtask template` builds the [versioned Ubuntu 26.04 LTS core CLI template](../templates/ubuntu-26.04/README.md)
+from checksum-locked public inputs. It rehashes its download cache, verifies the
+Ubuntu cloud signature and assembles the disk offline in Docker. The split
+Incus image, sizes and hashes are under `target/template/`.
+
+`cargo xtask itest template` needs the existing compatible
+`target/iso/vegetableos-live.iso`. It reuses the disposable pool profile, imports
+the workspace image into Incus/LVM-thin, and boots a nested VM without a NIC.
+All 41 inventory version commands, credential scans and literal-address SSH
+refusal probes run offline through the Incus agent. No keypair or SSH access is
+needed. The read-only input disk contains only image/test data. Do not run this
+suite alongside another dev VM; it uses the same 11 GiB QEMU envelope. Disks and
+VMs are removed on completion; retained logs are in `target/itest/template/`.
+The shipped node image masks `systemd-ssh-generator` in image-owned `/usr` and in `/etc`, preventing its
+AF_VSOCK/AF_UNIX SSH sockets. Installer S6 requires zero AF_VSOCK listeners and
+no loaded or active `sshd-vsock` units on an installed system. The template test
+checks the node before Incus starts, attributes post-start listeners to Incus's PID,
+requires working vsock diagnostics, probes host-vsock SSH refusal/reset from the guest,
+and requires masked, inactive guest updaters with no apt sources. It makes no
+test-only SSH changes. No-NIC probes do not replace containment drill 1 (#VOBP2T9).
