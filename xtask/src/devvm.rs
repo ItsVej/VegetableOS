@@ -2,7 +2,13 @@
 use crate::itest::{self, SUITE_IMAGE, execute, output};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, thread, time::Duration};
 
-const NAME: &str = "vegetableos-devvm-t14";
+fn container_name(dir: &Path) -> &'static str {
+    if dir.file_name().is_some_and(|n| n == "pool-devvm") {
+        "vegetableos-devvm-pool"
+    } else {
+        "vegetableos-devvm-t14"
+    }
+}
 const USAGE: &str = "usage: cargo xtask devvm <up [--iso <path>]|down|status|ssh [command ...]>\n  up      Install once, then boot in Docker/KVM (11 GiB, 4 vCPUs, SSH 127.0.0.1:2222)\n  down    Shut down the VM; retain disk, firmware, key and logs\n  status  Show container state, disk path and host nested-KVM setting\n  ssh     Open an SSH session or run a command in the dev VM";
 
 fn directory() -> Result<std::path::PathBuf, String> {
@@ -19,12 +25,13 @@ fn nested() -> String {
 }
 
 fn state(dir: &Path) -> Result<String, String> {
+    let name = container_name(dir);
     let record = output(Command::new("docker").args([
         "container",
         "ls",
         "-a",
         "--filter",
-        &format!("name=^/{NAME}$"),
+        &format!("name=^/{name}$"),
         "--format",
         "{{.State}}\t{{.Label \"vegetableos.workspace\"}}\t{{.Label \"vegetableos.devvm\"}}",
     ]))?;
@@ -37,7 +44,7 @@ fn state(dir: &Path) -> Result<String, String> {
         || fields[2] != dir.to_string_lossy()
     {
         return Err(format!(
-            "container {NAME} belongs to another workspace; refusing to touch it"
+            "container {name} belongs to another workspace; refusing to touch it"
         ));
     }
     Ok(fields[0].into())
@@ -81,7 +88,7 @@ fn container(root: &Path, dir: &Path, iso: Option<&Path>, owner: &str) -> Comman
         "--env",
         "TINI_KILL_PROCESS_GROUP=1",
         "--name",
-        NAME,
+        container_name(dir),
         "--device",
         "/dev/kvm",
         "--label",
@@ -98,13 +105,19 @@ fn container(root: &Path, dir: &Path, iso: Option<&Path>, owner: &str) -> Comman
     ))
     .arg("--env")
     .arg(format!("OWNER={owner}"));
+    if container_name(dir) == "vegetableos-devvm-pool" {
+        cmd.args(["--env", "POOL_DISK=1", "--network", "none"]);
+    }
     if let Some(iso) = iso {
         cmd.arg("--mount").arg(format!(
             "type=bind,src={},dst=/iso/installer.iso,readonly",
             iso.display()
         ));
     } else {
-        cmd.args(["--detach", "--publish", "127.0.0.1:2222:2222"]);
+        cmd.arg("--detach");
+        if container_name(dir) != "vegetableos-devvm-pool" {
+            cmd.args(["--publish", "127.0.0.1:2222:2222"]);
+        }
     }
     cmd.args([
         SUITE_IMAGE,
@@ -153,7 +166,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
     itest::build_suite(&root)?;
     fs::write(dir.join(".devvm-output"), root.to_string_lossy().as_bytes())
         .map_err(|e| e.to_string())?;
-    if !dir.join("id_ed25519").exists() {
+    if container_name(dir) != "vegetableos-devvm-pool" && !dir.join("id_ed25519").exists() {
         execute(
             Command::new("ssh-keygen")
                 .args([
@@ -178,7 +191,9 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
         execute(&mut container(&root, dir, Some(&iso), &owner))?;
     }
     execute(&mut container(&root, dir, None, &owner))?;
-    ready(dir)?;
+    if container_name(dir) != "vegetableos-devvm-pool" {
+        ready(dir)?;
+    }
     println!(
         "DEVVM-UP PASS: {} (nested KVM: {})",
         dir.display(),
@@ -298,6 +313,57 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// A disposable devvm profile: preserves the ordinary bench's disks and keys.
+/// The guest has no outbound access. Only the root test script sees its disk.
+pub fn pool_test() -> Result<(), String> {
+    let root = itest::workspace()?;
+    let dir = itest::directory(&root.join("target/itest/pool/pool-devvm"), &root)?;
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+    let _lock = itest::lock(&dir)?;
+    if state(&dir)? != "stopped" || dir.join("base.qcow2").exists() {
+        return Err("pool test VM already exists; inspect its state before cleanup/retry".into());
+    }
+    let iso = root.join("target/iso/vegetableos-live.iso");
+    fs::write(dir.join("pool-test.sh"), include_bytes!("../itest/pool.sh"))
+        .map_err(|e| e.to_string())?;
+    let result = up(&dir, &["--iso".into(), iso.to_string_lossy().into_owned()]);
+    // The existing offline boot-drill service runs the real CLI and powers off
+    // even on assertion failure. QEMU also has a 20-minute outer deadline.
+    for _ in 0..610 {
+        if state(&dir)? == "stopped" {
+            break;
+        }
+        thread::sleep(Duration::from_secs(2));
+    }
+    if state(&dir)? != "stopped" {
+        return Err("pool VM still active; disks retained for inspection".into());
+    }
+    let log = fs::read_to_string(dir.join("pool.drill.log")).unwrap_or_default();
+    print!("{log}");
+    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        if entry.file_name() != ".lock"
+            && entry.file_name() != "install.serial.log"
+            && entry.file_name() != "boot.serial.log"
+            && entry.file_name() != "pool.drill.log"
+        {
+            fs::remove_file(entry.path()).map_err(|e| e.to_string())?;
+        }
+    }
+    result?;
+    if !fs::read_to_string(dir.join("boot.serial.log"))
+        .map_err(|e| e.to_string())?
+        .contains("reboot: Power down")
+    {
+        return Err("pool VM did not confirm graceful poweroff; inspect serial logs".into());
+    }
+    if !log.lines().any(|l| l.trim() == "POOL-SUITE-COMPLETE") {
+        return Err("pool guest assertions failed; inspect pool.drill.log".into());
+    }
+    println!("POOL PASS: disposable dev VM and scratch disks removed");
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -361,6 +427,24 @@ mod tests {
         }
         assert!(!script.contains("base64 -w0 id_ed25519)"));
     }
+    #[test]
+    fn pool_profile_publishes_no_network_or_ssh_credentials() {
+        let cmd = container(
+            Path::new("/repo"),
+            Path::new("/repo/target/pool-devvm"),
+            None,
+            "1000:1000",
+        );
+        let args: Vec<_> = cmd.get_args().map(|s| s.to_string_lossy()).collect();
+        assert!(args.windows(2).any(|p| p == ["--network", "none"]));
+        assert!(args.windows(2).any(|p| p == ["--env", "POOL_DISK=1"]));
+        assert!(
+            !args
+                .iter()
+                .any(|s| s == "--publish" || s.contains("id_ed25519"))
+        );
+    }
+
     #[test]
     fn install_has_readonly_iso_no_port_and_explicit_owner() {
         let cmd = container(

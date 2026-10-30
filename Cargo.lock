@@ -1695,6 +1695,8 @@ name = "veg-node"
 version = "0.0.0"
 dependencies = [
  "mdns-sd",
+ "rustix",
+ "serde",
  "serde_json",
  "tempfile",
  "veg-common",

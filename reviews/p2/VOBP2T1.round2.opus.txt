@@ -1,0 +1,44 @@
+**CLEAN REVIEW.** None of the round-1 fixes are blocking or should-fix any more, and the delta doesn't open any new holes. I read `git diff 4535f63..HEAD` against my round-1 notes and checked it within the full `b813d12..HEAD` diff. I ran no builds, tests or mise tasks.
+
+## Round-1 items
+
+**B1 (blank/unmounted check ran on every ensure/admit): resolved.**
+- **Identity step:** `resolve_device()` (`crates/veg-node/src/pool.rs:91`) now does only the identity part: an explicit by-partuuid or by-id path, canonicalisation, a block-device check, and lsblk type `part` via `validate_identity`.
+- **Create path keeps every guard.** `unused()` (`pool.rs:188`) now starts with `validate_blank`, which refuses read-only devices, partitions under 16 GiB, mounts on the partition or any of its children, and a parent that isn't a disk, is read-only or has a mount. It then runs the existing checks for the VG conflict, an existing PV, the `O_EXCL` open, holders on the partition and its disk, and wipefs signatures. `ensure` reaches `unused()` only when no pool exists, so creation can't skip it.
+- **Existing-pool path can't adopt a foreign or mismatched pool.** `matching()` is unchanged and still checks:
+  - the name, the `lvm` driver and status `Created`;
+  - that both `source` and `volatile.initial_source` canonicalise to the same partition;
+  - that `force_reuse` isn't set;
+  - that every pinned config key matches;
+  - that the VG has exactly one PV and it is this partition;
+  - that there is exactly one thin pool, with at least 1 GiB of metadata and the pmspare.
+
+  A bare `veg-workspaces` VG or a stray PV with no Incus pool still goes down the create path, and `unused()` refuses it. On the existing-pool path, `admit` resolves the device from the pool's own config, so it can't point at a different partition. Neither path writes anything.
+- **Unit fixture:** `existing_pool_identity_accepts_a_mounted_dm_child` (`pool.rs:486`) uses the same 20 GiB partition that passes `validate_blank` in the next test. The only difference is a mounted dm child, so the refusal really comes from the mount check. The red log in the evidence shows this test failing on the old validation.
+- **Itest:** `xtask/itest/pool.sh:61-71` mounts an ext4 filesystem on a thin LV inside `IncusThinPool`. lsblk shows that LV under the partition (partition → tdata → tpool → LV), and the recursive `mounted()` walks down to it. The evidence log shows `findmnt` confirming the mount before the second ensure (`POOL-UNCHANGED`), before ready admission, before the alert at 81.16% and before the refusal at 86.15%. One limitation: only the unit test was run red on the old code. That the itest would also have failed on the old code is my inference from the lsblk topology, not something observed.
+
+**S1 (untested local-server refusal): resolved.** `check_local(&Server)` is now a pure function. The table test covers all seven config keys, each with a non-empty string and with `false`, which is a non-string value and fails closed. It also covers that an empty string is accepted, plus non-empty `addresses`, `server_clustered = true` and an empty `server_name`.
+
+**S2 (curl not an image requirement): resolved.** `curl` is now in the `rpm -q` list in `image/checks/boot.sh:6`.
+
+**N2 (socket check covered only the path): resolved.** `image/checks/units.sh:25-38` now also checks:
+- `SocketMode=0660` and `SocketGroup=incus-admin`, as exact lines;
+- that the `incus-admin` group exists and has an empty supplementary member list (the anchored `-x` regex ends right after the GID);
+- that no user has it as their primary group. The awk `exit found` logic is correct.
+
+**N1, N3, N4, N6: resolved.** I checked N3, N4 and N6 in the diff. N1 lives in the PR's Risks section, which isn't in the repo, so I only have the evidence table's word for it. N5 was deferred, which is fine for a nit.
+
+## New nits (non-blocking)
+
+- **The final re-resolve before the create request now checks identity only** (`pool.rs:387`). In round 1 it also re-ran the mount and parent checks. The full blank checks still run in `unused()` immediately before it, and Incus's own PV creation needs an exclusive open of the device. So the window is tiny and the result still fails closed. No change needed; the comment could just say the guard is identity-only.
+- **Odd line wrap in the docs.** In `docs/storage-pool.md`, in the new timeout paragraph, "`lvs -a` for pool" breaks before "status, …". Cosmetic.
+
+## Evidence (`/tmp/VOBP2T1-evidence-r2.txt`)
+
+- check and deny pass, with 207 Rust tests passing, 0 failing and 2 ignored.
+- The image build passes 14 bootc checks, including the changed `boot.sh` and `units.sh`.
+- The ISO build passes.
+- `itest pool` passes, with the mounted-volume steps shown above.
+- The red regression log for B1 is present.
+- cargo-deny ran with `--offline` against the cached advisory database. The PR should say so, as in round 1.
+- The image build reused a cached Fedora package layer instead of re-running the DNF steps. The new curl, socket and group checks did run against the rebuilt image.

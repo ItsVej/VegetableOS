@@ -1,0 +1,167 @@
+//! Only veg-node talks to Incus. This private module fixes the local root socket;
+//! no remote, TCP transport, trust password, socket option or guest exposure.
+//! curl is already in the Fedora host: reuse its HTTP framing and deadlines.
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{collections::BTreeMap, process::Command};
+
+const SOCKET: &str = "/run/incus/unix.socket";
+
+#[derive(Debug, Deserialize)]
+pub struct Server {
+    pub config: BTreeMap<String, serde_json::Value>,
+    pub environment: Environment,
+}
+#[derive(Debug, Deserialize)]
+pub struct Environment {
+    pub server_name: String,
+    pub server_clustered: bool,
+    pub addresses: Vec<String>,
+}
+#[derive(Debug, Deserialize)]
+pub struct StoragePool {
+    pub name: String,
+    pub driver: String,
+    pub status: String,
+    pub config: BTreeMap<String, String>,
+}
+#[derive(Debug, Serialize)]
+pub struct NewStoragePool {
+    pub name: String,
+    pub driver: String,
+    pub config: BTreeMap<String, String>,
+}
+#[derive(Debug, Deserialize)]
+pub struct Resources {
+    pub space: Space,
+}
+#[derive(Debug, Deserialize)]
+pub struct Space {
+    pub total: u64,
+    // Incus uses omitempty for zero resource counters. LVM usage is mandatory.
+    #[serde(default)]
+    pub used: u64,
+}
+#[derive(Debug, Deserialize)]
+struct Response {
+    #[serde(rename = "type")]
+    kind: String,
+    status_code: u16,
+    #[serde(default)]
+    error_code: u16,
+    #[serde(default)]
+    error: String,
+    metadata: serde_json::Value,
+}
+
+fn decode<T: DeserializeOwned>(body: &[u8], missing_ok: bool) -> Result<Option<T>, String> {
+    let response: Response =
+        serde_json::from_slice(body).map_err(|e| format!("invalid Incus REST response: {e}"))?;
+    if response.kind == "error" && response.error_code == 404 && missing_ok {
+        return Ok(None);
+    }
+    if response.kind != "sync" || response.status_code != 200 || response.error_code != 0 {
+        return Err(format!(
+            "Incus REST {} (status {}, error {}): {}",
+            response.kind, response.status_code, response.error_code, response.error
+        ));
+    }
+    serde_json::from_value(response.metadata)
+        .map(Some)
+        .map_err(|e| format!("invalid Incus REST metadata: {e}"))
+}
+
+fn request<T: DeserializeOwned>(
+    method: &str,
+    path: &str,
+    body: Option<&NewStoragePool>,
+    missing_ok: bool,
+) -> Result<Option<T>, String> {
+    let mut command = Command::new("/usr/bin/curl");
+    // -q MUST be first: never load root's curlrc, proxy, redirect or auth config.
+    command.args([
+        "-q",
+        "--silent",
+        "--show-error",
+        "--noproxy",
+        "*",
+        "--proxy",
+        "",
+        "--proto",
+        "=http",
+        "--connect-timeout",
+        "3",
+        "--max-time",
+        "120",
+        "--max-filesize",
+        "1048576",
+        "--unix-socket",
+        SOCKET,
+        "--request",
+        method,
+        "--header",
+        "Content-Type: application/json",
+    ]);
+    if let Some(body) = body {
+        command
+            .arg("--data-raw")
+            .arg(serde_json::to_string(body).map_err(|e| e.to_string())?);
+    }
+    let result = command
+        .arg(format!("http://localhost/1.0{path}"))
+        .output()
+        .map_err(|e| format!("Incus local socket: {e}; start incus.service explicitly"))?;
+    if !result.status.success() {
+        return Err(format!(
+            "Incus local socket {method} {path}: {}; start incus.service explicitly if stopped",
+            String::from_utf8_lossy(&result.stderr).trim()
+        ));
+    }
+    decode(&result.stdout, missing_ok)
+}
+
+pub fn server() -> Result<Server, String> {
+    request("GET", "", None, false)?.ok_or("Incus server unavailable".into())
+}
+pub fn pool() -> Result<Option<StoragePool>, String> {
+    request("GET", "/storage-pools/workspaces", None, true)
+}
+pub fn create(pool: &NewStoragePool) -> Result<(), String> {
+    request::<serde_json::Value>("POST", "/storage-pools", Some(pool), false)?;
+    Ok(())
+}
+pub fn resources() -> Result<Resources, String> {
+    request("GET", "/storage-pools/workspaces/resources", None, false)?
+        .ok_or("Incus storage resources unavailable".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn errors_missing_and_malformed_responses_are_distinct() {
+        let resources = decode::<Resources>(
+            br#"{"type":"sync","status_code":200,"metadata":{"space":{"total":1000,"used":850}}}"#,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!((resources.space.used, resources.space.total), (850, 1000));
+        let empty = decode::<Resources>(
+            br#"{"type":"sync","status_code":200,"metadata":{"space":{"total":1000}}}"#,
+            false,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(empty.space.used, 0);
+        let absent = br#"{"type":"error","status_code":404,"error_code":404,"error":"absent","metadata":null}"#;
+        assert!(decode::<StoragePool>(absent, true).unwrap().is_none());
+        assert!(decode::<StoragePool>(absent, false).is_err());
+        for bad in [
+            br"{}".as_slice(),
+            br#"{"type":"async","status_code":100,"metadata":{}}"#,
+            br#"{"type":"sync","status_code":200,"metadata":{}}"#,
+        ] {
+            assert!(decode::<StoragePool>(bad, false).is_err());
+        }
+    }
+}

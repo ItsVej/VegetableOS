@@ -1,0 +1,59 @@
+//! Storage admission uses the larger of live thin-pool data and metadata usage.
+//! Missing/invalid metrics fail closed. The 15% below exhaustion is reserved for
+//! existing VMs and recovery; alerting starts five percentage points earlier.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Admission {
+    Ready,
+    Alert,
+    Refused,
+}
+
+pub fn evaluate(data: f64, metadata: f64) -> Result<Admission, String> {
+    if ![data, metadata]
+        .iter()
+        .all(|v| v.is_finite() && (0.0..=100.0).contains(v))
+    {
+        return Err(
+            "pool usage must contain finite data and metadata percentages in 0..=100".into(),
+        );
+    }
+    let usage = data.max(metadata);
+    Ok(if usage >= 85.0 {
+        Admission::Refused
+    } else if usage >= 80.0 {
+        Admission::Alert
+    } else {
+        Admission::Ready
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn both_metrics_at_and_around_each_boundary() {
+        for (usage, expected) in [
+            (0.0, Admission::Ready),
+            (79.99, Admission::Ready),
+            (80.0, Admission::Alert),
+            (80.01, Admission::Alert),
+            (84.99, Admission::Alert),
+            (85.0, Admission::Refused),
+            (85.01, Admission::Refused),
+            (100.0, Admission::Refused),
+        ] {
+            assert_eq!(evaluate(usage, 0.0).unwrap(), expected);
+            assert_eq!(evaluate(0.0, usage).unwrap(), expected);
+        }
+        assert_eq!(evaluate(80.0, 85.0).unwrap(), Admission::Refused);
+    }
+
+    #[test]
+    fn invalid_metrics_cannot_admit() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.01, 100.01] {
+            assert!(evaluate(value, 0.0).is_err());
+            assert!(evaluate(0.0, value).is_err());
+        }
+    }
+}

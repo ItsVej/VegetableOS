@@ -8,7 +8,7 @@ use std::{
 };
 
 pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
-const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke>\n  installer  Build the ISO (or use --iso), then run S1–S12 in Docker/KVM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
+const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke|pool>\n  installer  Build the ISO (or use --iso), then run S1–S12 in Docker/KVM\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -18,6 +18,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         Some("installer") => installer::run(&args[1..]),
         Some("smoke") if args.len() == 1 => super::devvm::smoke(),
+        Some("pool") if args.len() == 1 => super::devvm::pool_test(),
         _ => Err(USAGE.into()),
     }
 }
