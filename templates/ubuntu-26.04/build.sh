@@ -52,10 +52,10 @@ expected=$(awk '$2 == "*ubuntu-26.04-server-cloudimg-amd64.img" {print $1}' /wor
 echo "$expected  /work/cache/ubuntu.img" | sha256sum -c -
 cd /work
 qemu-img convert -O raw cache/ubuntu.img root.raw
-# The 26.04 cloud disk leaves too little root space for the CLI tier. Its root
+# The 26.04 cloud disk needs room for the CLI and language tiers. Its root
 # partition is last on disk; grow only that partition, preserving firmware/UUIDs.
 sfdisk --json root.raw > partitions-before.json
-qemu-img resize -f raw root.raw 6G
+qemu-img resize -f raw root.raw 12G
 sfdisk --relocate gpt-bak-std root.raw
 printf ',+\n' | sfdisk --no-reread -N 1 root.raw
 sfdisk --json root.raw > partitions-after.json
@@ -130,6 +130,7 @@ mkdir -p root/root/.config/atuin root/etc/skel/.config/atuin
 cp root/etc/atuin/config.toml root/root/.config/atuin/config.toml
 cp root/etc/atuin/config.toml root/etc/skel/.config/atuin/config.toml
 chroot root chown -R ubuntu:ubuntu /home/ubuntu/.config
+python3 /definition/runtimes.py /work/root
 mkdir -p root/usr/share/vegetableos
 cp /definition/tools.json /definition/updater-pattern.txt root/usr/share/vegetableos/
 umount root/dev root/proc root/sys
@@ -146,8 +147,8 @@ creation_date: $epoch
 properties:
   os: Ubuntu
   release: resolute
-  variant: vegetableos-core
+  variant: vegetableos-runtimes
   version: "$version"
-  description: "VegetableOS Ubuntu 26.04 core CLI $version"
+  description: "VegetableOS Ubuntu 26.04 CLI and runtimes $version"
 META
 tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner -C metadata -cJf "ubuntu-26.04-$version.metadata.tar.xz" metadata.yaml

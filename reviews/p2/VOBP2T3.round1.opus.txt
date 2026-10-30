@@ -1,0 +1,61 @@
+# Independent review: #VOBP2T3 (b6cb990, diff `46f63ad..HEAD`)
+
+**Verdict: NOT CLEAN.** I found nothing blocking, but there are 3 should-fix findings and 6 nits.
+
+I read the diff, `plans/agent-toolkit.md` (the T3 rows), the plan's entries for #VOBP2T3 and #VOBP2T4, the T2 review record and the evidence file. I did not run any builds or mise tasks.
+
+## What holds up
+
+- **Pinning and checksums:** all 49 new inputs carry a SHA-256 in `downloads.json`, and `build.sh:16-21` rehashes every artifact inside the offline container before using it. That includes the Rust channel manifest. The new debs come from the signed snapshot and go through `install_debs`, which rejects any deb that isn't locked.
+- **No `curl | sh`:** nothing is piped into a shell. Rust's own `install.sh` comes from the hash-checked archive and runs offline in a chroot.
+- **Safe extraction:** archives unpack with `filter='data'`.
+- **Nothing downloads on first use:**
+  - Volta's Node image, `platform.json` and npm inventory record are written at build time.
+  - Rustup gets its channel manifest and component records, with self-update disabled (`runtimes.py:83-110`).
+  - uv has `python-downloads = "never"`, mise has `auto_install = false`, and npm and pnpm have their update notifiers off.
+  - The offline compile/run, `rustup which`, `volta which` and `component list` checks prove these work.
+- **No credentials:** none of the npmrc, uv, cargo or mise configs contains a token or registry credential, and no NuGet config is created. The four npm reference files are exempted only on an exact hash match; changed bytes still get scanned.
+- **sccache:** installed but not wired in. There's no `RUSTC_WRAPPER`, and the smoke test asserts that.
+- **Coexistence of the managers:** the precedence is coherent and documented. Volta owns node and npm, standalone pnpm comes first through `/usr/local/bin`, and mise is only used when called explicitly. The 12 PATH assertions run in clean login shells (`env -i`), and the `volta which` checks show the shims really select the preloaded 24.19.0 image. So for a login shell outside a project, they prove what they claim.
+- **Size:** the measured delta (+1.23 GiB, 12 GiB virtual disk) is recorded honestly. The mounted-copy change to the input helper is sound, and its trap cleanup is correct.
+
+## Should-fix
+
+1. **The pinned pnpm is two majors behind this repo's own pin, and the other release binaries look stale.**
+   - `template.json:421` pins pnpm 10.15.1. `package.json:5` pins `pnpm@12.15.0`.
+   - `.npmrc` sets `manage-package-manager-versions=false`, so pnpm never switches versions itself. Any workspace working on VegetableOS (or any pnpm 11/12 project) stays on pnpm 10. At best it warns on every run; at worst lockfile or behaviour differences break `pnpm install --frozen-lockfile`.
+   - uv 0.8.15, mise 2025.8.16, Bun 1.2.21 and Ruff 0.12.11 (`template.json:379-436`) all date from around August 2025. In the same template, Node 24.19.0 and Rust 1.98.0 are October 2026 releases.
+   - **Fix:** bump them to current releases (at least pnpm to this repo's major), or record why they are held back.
+
+2. **The pnpm settings live in `~/.npmrc`, which npm 11 also reads** (`runtimes.py:132`).
+   - npm 11.x warns about unknown keys in user config ("Unknown user config … will stop working in the next major version of npm"). `package-import-method` and `manage-package-manager-versions` are pnpm-only keys, so every `npm` command would print these warnings.
+   - The smoke check would not notice. `login()` merges stderr into stdout (`smoke.py:15-19`), and the npm pattern is matched with `re.MULTILINE`, so the version line still matches.
+   - **Fix:** move the pnpm keys to pnpm's global config (`~/.config/pnpm/rc`), keep only `update-notifier=false` in `.npmrc`, and require `npm --version` output to be exactly the version line.
+   - I didn't run npm here, so please confirm the warning on the image.
+
+3. **.NET telemetry opt-out and the runtime PATH only apply inside a shell** (`runtimes.py:118-130`).
+   - `/etc/profile.d` is read only by login bash, and fish `conf.d` only by fish.
+   - Anything started without a shell misses them: `incus exec` without a shell (the smoke had to wrap every check in `login()` for this reason), systemd units, and the harnesses planned for P4. Those processes get no `DOTNET_CLI_TELEMETRY_OPTOUT`, `DOTNET_NOLOGO` or `VOLTA_HOME`, and no Volta or `/usr/local/bin`-first PATH.
+   - The README says telemetry is "disabled", which overstates this.
+   - **Fix:** also write the non-PATH variables to `/etc/environment` (pam_env) and `/etc/environment.d/` (systemd), or narrow the README claim.
+   - The egress proxy would deny telemetry anyway, so this is defence in depth, not a breach of invariant 4.
+
+## Nits
+
+- **Volta's first use writes state.** Its first run repairs shims and adds a `~/.volta/bin/pnpm` shim (evidence line 42). That happens in every clone, at runtime. Run any Volta shim once in the chroot at build time so the shipped state is the steady state, and so the PATH ordering is the only defence against the pnpm shim rather than a race. Also note that Volta upstream has declared itself unmaintained; that's worth a founder note since the plan names Volta.
+- **Fish PATH grows with nesting.** `runtimes.py:129` prepends unconditionally on every fish start, so nested shells duplicate entries. `fish_add_path -g -p` deduplicates.
+- **The Rust smoke project doesn't match real projects.** `smoke.py:76` uses `rust-toolchain.toml` without `components`. This repo's own file has `components = ["rustfmt","clippy"]` and `profile = "minimal"`, which drives rustup's offline component check. Add both to the smoke project to cover the case that matters.
+- **The pin test got weaker.** `test_cache.py:72` replaced the exact release-tag-equals-version check with a substring `assertIn(version, url)`. Also, `runtimes.py` has no unit test (component-name rewriting, the generated profile and config contents). Only the VM suite covers it, which is slow to fail. A small fake-archive unit test would fit the existing Python tests (tdd).
+- **Possible phone-home in Bun and mise.** Consider `DO_NOT_TRACK=1` (Bun crash reporting) and suppressing mise's update check. The offline smoke shows neither hangs, but both may try the network when the proxy is up.
+- **12 GiB minimum root size for later tasks.** The 12 GiB virtual disk means any #VOBP2T6 profile that pins a root size must use at least 12 GiB. Note that for T6. The itest profile works only because it leaves the size unset.
+- **Privileged test container.** `test-input.py:33` now runs `--privileged` for losetup. It's acceptable on the dev bench and matches `build.sh`, but mention it in the PR's risks.
+
+## Summary
+
+| Severity | Count |
+| --- | --- |
+| Blocking | 0 |
+| Should-fix | 3: stale pnpm (and other pins) versus the repo's `pnpm@12.15.0`; pnpm-only keys in `.npmrc` causing npm 11 warnings the test can't see; telemetry and PATH set only in shell init |
+| Nit | 6 |
+
+Fix the three should-fix items and rerun the template itest before the next round.

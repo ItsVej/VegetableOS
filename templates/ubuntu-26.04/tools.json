@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "template_version": "2.0.0",
+  "template_version": "2.1.1",
   "tools": [
     {
       "name": "uutils",
@@ -372,6 +372,140 @@
       "purpose": "Rerun bounded development commands when files change.",
       "command": ["watchexec", "--version"],
       "pattern": "(^|[^0-9])2\\.3\\.2([^0-9.]|$)"
+    },
+    {
+      "name": "uv",
+      "version": "0.13.5",
+      "purpose": "Python environments, dependencies and runtimes.",
+      "command": ["uv", "--version"],
+      "pattern": "^uv 0\\.13\\.5(?:\\s|$)"
+    },
+    {
+      "name": "uvx",
+      "version": "0.13.5",
+      "purpose": "Run isolated Python CLI tools.",
+      "command": ["uvx", "--version"],
+      "pattern": "^uvx 0\\.13\\.5(?:\\s|$)"
+    },
+    {
+      "name": "mise",
+      "version": "2026.10.22",
+      "purpose": "Project-pinned tools and tasks; no global Node activation.",
+      "command": ["mise", "--version"],
+      "pattern": "^2026\\.10\\.22(?:\\s|$)"
+    },
+    {
+      "name": "volta",
+      "version": "2.0.2",
+      "purpose": "Own Node and npm selection, including package.json pins.",
+      "command": ["volta", "--version"],
+      "pattern": "^2\\.0\\.2\\s*$"
+    },
+    {
+      "name": "node",
+      "version": "24.19.0",
+      "purpose": "JavaScript and TypeScript runtime managed by Volta.",
+      "command": ["node", "--version"],
+      "pattern": "^v24\\.19\\.0\\s*$"
+    },
+    {
+      "name": "npm",
+      "version": "11.17.0",
+      "purpose": "Node package tooling bundled with the pinned Node archive.",
+      "command": ["npm", "--version"],
+      "pattern": "^11\\.17\\.0\\s*$"
+    },
+    {
+      "name": "pnpm",
+      "version": "12.15.0",
+      "purpose": "Default project dependency manager; clone package imports.",
+      "command": ["pnpm", "--version"],
+      "pattern": "^12\\.15\\.0\\s*$"
+    },
+    {
+      "name": "bun",
+      "version": "1.4.4",
+      "purpose": "Runtime for projects explicitly selecting Bun.",
+      "command": ["bun", "--version"],
+      "pattern": "^1\\.4\\.4\\s*$"
+    },
+    {
+      "name": "ruff",
+      "version": "0.17.2",
+      "purpose": "Python linting and formatting where the project selects it.",
+      "command": ["ruff", "--version"],
+      "pattern": "^ruff 0\\.17\\.2(?:\\s|$)"
+    },
+    {
+      "name": "python",
+      "version": "3.14.4",
+      "package": "python-is-python3",
+      "package_version": "3.13.3-1+build1",
+      "purpose": "Snapshot Python exposed as python; uv uses the installed interpreter.",
+      "command": ["python", "--version"],
+      "pattern": "^Python 3\\.14\\.4\\s*$"
+    },
+    {
+      "name": "rustup",
+      "version": "1.27.1",
+      "package": "rustup",
+      "package_version": "1.27.1-8",
+      "purpose": "Select preinstalled Rust toolchains; self-update disabled.",
+      "command": ["rustup", "--version"],
+      "pattern": "^rustup 1\\.27\\.1(?:\\s|$)"
+    },
+    {
+      "name": "rustc",
+      "version": "1.98.0",
+      "purpose": "Pinned Rust compiler selected through rustup.",
+      "command": ["rustc", "--version"],
+      "pattern": "^rustc 1\\.98\\.0(?:\\s|$)"
+    },
+    {
+      "name": "cargo",
+      "version": "1.98.0",
+      "purpose": "Rust builds and tests; default incremental cache stays in the worktree.",
+      "command": ["cargo", "--version"],
+      "pattern": "^cargo 1\\.98\\.0(?:\\s|$)"
+    },
+    {
+      "name": "clippy",
+      "version": "0.1.98",
+      "purpose": "Rust lints installed with the toolchain.",
+      "command": ["cargo", "clippy", "--version"],
+      "pattern": "^clippy 0\\.1\\.98(?:\\s|$)"
+    },
+    {
+      "name": "rustfmt",
+      "version": "1.9.0",
+      "purpose": "Rust formatter installed with the toolchain.",
+      "command": ["rustfmt", "--version"],
+      "pattern": "^rustfmt 1\\.9\\.0-stable(?:\\s|$)"
+    },
+    {
+      "name": "rust-analyzer",
+      "version": "1.98.0",
+      "purpose": "Rust language server installed with the toolchain.",
+      "command": ["rust-analyzer", "--version"],
+      "pattern": "^rust-analyzer 1\\.98\\.0(?:\\s|$)"
+    },
+    {
+      "name": "dotnet",
+      "version": "10.0.113",
+      "package": "dotnet-sdk-10.0",
+      "package_version": "10.0.113-0ubuntu1~26.04.1",
+      "purpose": "Build and test .NET projects.",
+      "command": ["dotnet", "--version"],
+      "pattern": "^10\\.0\\.113\\s*$"
+    },
+    {
+      "name": "sccache",
+      "version": "0.13.0",
+      "package": "sccache",
+      "package_version": "0.13.0+ds-3build1",
+      "purpose": "Conditional: enable only when measurements show value for repeated Rust/native compilation.",
+      "command": ["sccache", "--version"],
+      "pattern": "^sccache 0\\.13\\.0(?:\\s|$)"
     }
   ]
 }

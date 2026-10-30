@@ -1,7 +1,7 @@
 # Ubuntu 26.04 workspace template
 
-Version **2.0.0**, x86-64, core CLI tier only. No harnesses, model clients,
-language managers or later toolkit tiers are installed by this task.
+Version **2.1.1**, x86-64, core CLI and language/runtime tiers (T2/T3).
+Harnesses, model clients and the T4/T5 tiers remain separate tasks.
 
 ```sh
 cargo xtask template
@@ -19,7 +19,7 @@ versions are an external build-tool input; record its image ID with evidence.
 ## Pins and updates
 
 `template.json` is the editable template identity and tool definition. The Rust
-xtask generates `tools.json`, including every T2 tool's name, upstream version, exact distro package revision,
+xtask generates `tools.json`, including every installed tool's name, upstream version, exact distro package revision,
 purpose, argv version command and Python regular expression. Never edit
 `tools.json` directly. `cargo xtask template --manifest-only` regenerates it.
 The typed schema unit test rejects unknown fields, duplicate names, unsupported
@@ -36,7 +36,7 @@ the definition. Later tiers extend this definition and the install step;
   package, and requires signer fingerprint
   `D2EB44626FDDC30B513D5BB71A5D6C4C7DB87C81`. The image hash must also match the
   signed checksum entry for the exact amd64 image filename.
-- All 38 distro tool packages (including reinstalls of base tools) and the
+- The T2 distro tool packages (including reinstalls of base tools) and the
   additional dependency closure come from snapshot
   **20261029T000000Z**, with exact Debian versions and SHA-256 hashes. Pin
   resolution used Ubuntu's signed snapshot indexes; `resolution-metadata.json`
@@ -51,7 +51,7 @@ the definition. Later tiers extend this definition and the install step;
   upstream release URLs and SHA-256 hashes. These hashes pin the downloaded
   public artifacts; they are not a claim of upstream signature verification.
 
-All 42 inventory entries (the 41 T2 tools plus the default uutils implementation) are pinned.
+All 60 inventory entries (42 from T2 and 18 runtime entries) are pinned.
 On Ubuntu 26.04 the unprefixed coreutils are uutils (Ubuntu's default, founder decision 2026-10-29), and GNU coreutils is installed as gnu* commands.
 The inventory checks uutils **0.10.0** through unprefixed `ls`, pins
 `coreutils-from-uutils` **0.0.0~ubuntu25**, and verifies `/usr/bin/ls` resolves
@@ -91,14 +91,115 @@ credentials, unchecked archives, automatic tool updates or unpinned apt sources
 in the build. Cached files are rehashed on every build; corruption is fatal,
 not silently repaired. Remove a known corrupt cache entry deliberately to retry.
 
+## Languages and runtime selection
+
+The signed **20261029T000000Z** snapshot supplies rustup **1.27.1-8**,
+.NET SDK **10.0.113-0ubuntu1~26.04.1**, sccache **0.13.0+ds-3build1**,
+Python **3.14.4** (already pinned by the cloud base image), the `python-is-python3` alias,
+venv support and the native compiler dependency closure. The same signed
+indexes recorded in `resolution-metadata.json` resolved the additional debs
+offline. All exact package revisions and SHA-256 hashes are in `downloads.json`.
+
+The snapshot has no uv, mise, Volta, pnpm, Bun or Ruff package. These use
+checksum-locked official release binaries: uv/uvx **0.13.5**, mise **2026.10.22**,
+Volta **2.0.2**, pnpm **12.15.0**, Bun **1.4.4** (baseline x64 build), and
+Ruff **0.17.2**. Node's official **24.19.0** archive includes npm **11.17.0**;
+Ubuntu's Node 22/npm 9 do not satisfy this repository's Node 24 pin. Rust's
+verified **1.98.0** distribution supplies rustc, Cargo, Clippy, rustfmt and
+rust-analyzer; distro rustc is not substituted for the rustup-managed toolchain.
+`provides` records shared-archive inventory coverage, including component versions.
+No installer script is downloaded or piped into a shell. Rust's local installer
+comes from its verified archive and runs with selected components inside the
+offline assembly container; docs and other targets are omitted.
+
+The workspace account is `ubuntu`, with these defaults in clean Fish **and Bash**
+login shells:
+
+| Command | Selected path |
+| --- | --- |
+| node, npm, npx | `$HOME/.volta/bin/` shims, selecting the preloaded Node 24.19.0 image |
+| pnpm | `/usr/local/bin/pnpm`, the standalone pinned release |
+| python | `/usr/bin/python`, the distro Python 3 alias |
+| uv, uvx, mise, bun, ruff | `/usr/local/bin/` |
+| cargo, rustc, rustfmt, rust-analyzer | `/usr/bin/` rustup proxies, selecting the preloaded 1.98.0 toolchain |
+
+`/usr/local/bin` precedes Volta's bin directory, so its pnpm shim cannot
+intercept the standalone pnpm. A Volta Node shim runs once at build time to
+complete shim repair before the template ships. No Node/npm binaries live in that global
+directory, so their Volta shims retain precedence over distro tools.
+
+Volta's tool image and platform inventory are populated from the checked Node
+archive at build time. Volta upstream is unmaintained; it remains pinned at
+**2.0.2** because the toolkit plan selects it. Moving Node ownership to mise
+requires a founder decision. No `volta install` or first-login download runs. Mise is
+available for explicit project tasks/version selection, with automatic installs
+disabled; `MISE_OFFLINE=1` and `MISE_DISABLE_UPDATE_WARNING=1` suppress remote
+checks and update warnings. Global mise activation and its shim directory are deliberately absent.
+Projects selecting different versions must arrange permitted, verified inputs
+explicitly: the template does not promise uncached project pins work offline.
+Rustup's default toolchain and self-update opt-out are preconfigured; its
+checksum-locked official channel manifest and installed-component records are
+seeded alongside the compiler, preventing a first-use channel sync. uv uses the
+installed Python by default and automatic Python downloads are disabled. .NET
+telemetry, first-time setup, workload-update notification and development-certificate
+generation are disabled for processes loading the runtime environment. Bun crash
+reporting is opted out through `DO_NOT_TRACK=1`. The same literal values, including
+`VOLTA_HOME=/home/ubuntu/.volta` and a fixed runtime-first PATH, are written to
+`/etc/environment` for PAM and `/etc/environment.d/60-vegetableos-runtimes.conf`
+for systemd **user** managers. Fish uses `fish_add_path -g -p` to avoid duplicates.
+Direct Incus execs bypass PAM; arbitrary system services also do not inherit
+these files automatically. The launcher must explicitly import the environment
+(e.g. a system service with `EnvironmentFile=/etc/environment`). The no-shell
+Incus test starts just such a service as `ubuntu` and checks the inherited
+variables, PATH and clean version output. T6/P4 launchers must preserve this
+contract. No runtime manager is invoked at boot.
+
+Pnpm 12's own `~/.config/pnpm/config.yaml` sets `packageImportMethod: clone`,
+`pmOnFail: ignore` and `updateNotifier: false`. Pnpm 12 replaces the old
+`manage-package-manager-versions` file key with `pmOnFail`;
+`PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS=false` also disables automatic
+version switching in the shared environment. `~/.npmrc`
+contains only npm's `update-notifier=false`, so npm does not warn about pnpm keys; `~/.config/uv/uv.toml` sets
+`link-mode = "clone"`. These apply to caches/worktrees on the future btrfs
+workspace volume (T6/T7). Cache and destination must share a reflink-capable
+filesystem; T6/T7 must place dependency caches on that volume for clone imports.
+The ext4 template smoke tests establish configuration and offline operation,
+not reflink performance. Cargo has no stable package-import
+reflink setting. Keep its default per-project `target/`, incremental artifacts
+and `.venv`/`node_modules` in the warm worktree so a btrfs subvolume snapshot
+shares their blocks. Do not set a global target directory or disable incremental
+builds. **sccache is installed conditionally for use:** enable it as a project
+wrapper only after measurements show value for repeated Rust/native builds; no
+`RUSTC_WRAPPER`, remote cache or credential is configured. Its inventory purpose
+preserves this condition for the later workspace AGENTS.md generator (P4T5).
+
+The offline suite checks all 60 version entries as the workspace user, twelve
+PATH resolutions across fresh Fish/Bash login shells, exact npm/pnpm version
+stdout with empty stderr in both shells, the no-shell system service environment, Volta's actual image
+selection, pnpm/uv configuration, Python venv creation and a dependency-free
+Rust compile/run. No T4/T5 packages or project-local libraries are added.
+
+The release snapshot is **2026-10-29**: uv, Bun and Ruff versions were selected
+from the bench's cached distro release metadata; mise's cached upstream release
+list supplies 2026.10.22. Only explicit public release artifacts were downloaded.
+This records the available snapshot evidence, not an online latest-release query.
+The versioned pnpm source archive used to confirm its release packaging and
+configuration format is also hash-locked in `resolution-metadata.json`; it is
+a read-only provenance input and is not installed in the template.
+Pnpm deliberately matches this repository's exact **12.15.0** pin. Volta is held
+as explained above; the signed distro SDK pins and Node/Rust pins are unchanged.
+
+**#VOBP2T6:** every workspace profile must allow a root disk of at least **12 GiB**
+to import this template; smaller profile sizes cannot contain its virtual disk.
+
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-2.0.0.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-2.1.1.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-2.0.0.metadata.tar.xz \
-  target/template/ubuntu-26.04-2.0.0.qcow2 --alias ubuntu-26.04-2.0.0
+incus image import target/template/ubuntu-26.04-2.1.1.metadata.tar.xz \
+  target/template/ubuntu-26.04-2.1.1.qcow2 --alias ubuntu-26.04-2.1.1
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -109,12 +210,29 @@ The metadata archive is deterministic. The qcow2 is a fresh conversion of the
 pinned image on each build, not a reused result: ext4 mount/journal times, package
 installation times and account metadata make its hash nondeterministic. Tools
 and package inputs remain identical; reproducible contents do not imply identical
-disk bytes or exactly equal compressed sizes. The virtual disk grows from Ubuntu's 3.5 GiB to **6 GiB** before assembly; only
+disk bytes or exactly equal compressed sizes. The virtual disk grows from Ubuntu's 3.5 GiB to **12 GiB** before assembly; only
 the final root partition/ext4 filesystem grows, preserving firmware partitions
 and UUIDs. `partitions-before.json` and `partitions-after.json` retain the
 `sfdisk --json` evidence; assembly asserts only partition 1 grows and remains
 last on disk. Exact sizes are recorded in the task evidence. The size/hash record is authoritative
 for each build.
+
+### Previous T3 size baseline (2.1.0)
+
+The pre-review 2.1.0 build was measured on `db-probook-01` using the same T2 cloud base and Docker tools.
+For 2.1.1, use the new build's `artifacts.json` and round-two task evidence.
+These are compressed disk artifact sizes, not allocated workspace usage:
+
+| Template build | Compressed qcow2 bytes | GiB | Delta from T2 |
+| --- | ---: | ---: | ---: |
+| 2.0.0 (T2 baseline) | 1,135,581,696 | 1.058 | — |
+| 2.1.0 (T3 build 1) | 2,442,336,768 | 2.275 | +1,306,755,072 bytes (+1.217 GiB) |
+| 2.1.0 (T3 build 2) | 2,457,491,456 | 2.289 | +1,321,909,760 bytes (+1.231 GiB) |
+
+The virtual disk increases from 6 to 12 GiB to leave installation headroom;
+thin workspace clones do not allocate that entire logical size. Metadata grows
+from 320 to 328 bytes. Both previous T3 builds have byte-identical `tools.json`, package
+inventories and metadata; compressed disk bytes/sizes vary as described above.
 
 ## Isolation and credentials
 
@@ -135,7 +253,9 @@ masked and inactive, even after boot; package changes require a new locked build
 
 The integration test boots a fresh VegetableOS dev VM using the pool profile,
 creates/admission-checks the dedicated LVM-thin pool, and imports the split image
-through a read-only virtual input disk. The nested workspace has a root disk
+through a read-only virtual input disk. Its ext4 transport is populated with a
+normal mounted copy inside offline Docker: the pinned `mke2fs -d` population
+path rejects the larger runtime image. The nested workspace has a root disk
 only, no NIC and no host-path mounts. Tests use `incus exec` over the guest agent,
 not SSH. Incus's ephemeral vsock agent identity is runtime platform transport,
 not a provisioned owner/model/cloud credential; it is not baked into the image.
@@ -145,6 +265,10 @@ and `/usr/local`) are scanned for
 private keys and common token formats without printing their contents. The
 checksum-locked upstream ELF executables are excluded from this configuration
 scan because they embed token examples and PEM parser constants.
+Four npm reference files contain a literal `XXXX` private-key placeholder. The
+smoke test exempts only their exact SHA-256-locked public bytes from the same
+verified Node archive; modified files and all account/configuration files remain
+scanned. No reference directory is exempted.
 These no-NIC probes establish offline operation only; they do not replace
 **containment drill 1** (#VOBP2T9), which must test production networking policy.
 The node image replaces `/usr/lib/systemd/system-generators/systemd-ssh-generator`
