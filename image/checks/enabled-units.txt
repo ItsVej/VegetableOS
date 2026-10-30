@@ -44,3 +44,4 @@ systemd-tpm2-clear.service
 systemd-userdbd.socket
 vegetableos-facts.service
 vegetableos-facts.timer
+vegetableos-snapshots.timer

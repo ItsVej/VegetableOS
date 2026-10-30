@@ -3,7 +3,7 @@
 set -euo pipefail
 before=$1
 after=$2
-docker run --rm \
+docker run --rm --pull=never --network=none \
     --mount "type=image,source=$before,target=/before" \
     --mount "type=image,source=$after,target=/after" \
     "$before" bash -euo pipefail -c '
@@ -40,7 +40,7 @@ docker run --rm \
       test -z "$(find /after/sysroot -mindepth 1 -print -quit)"
       echo "RECHUNK-SYSROOT-PASS: pruned /sysroot is empty"
     '
-docker run --rm --mount "type=bind,source=$PWD/image/checks,target=/checks,readonly" \
+docker run --rm --pull=never --network=none --mount "type=bind,source=$PWD/image/checks,target=/checks,readonly" \
     "$after" bash -euo pipefail -c '
       bash /checks/overview.sh
       for check in boot units selinux caps firstboot; do

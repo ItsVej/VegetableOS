@@ -2,6 +2,7 @@
 mod cloudflare;
 mod fat;
 mod iso;
+mod restore;
 mod workspace;
 
 fn main() {
@@ -16,6 +17,11 @@ fn main() {
     } else if args.first().map(String::as_str) == Some("cloudflare") {
         // Cloudflare setup renders its own diagnostics and closes the wizard frame.
         if cloudflare::run(&args[1..]).is_err() {
+            std::process::exit(1);
+        }
+    } else if args.first().map(String::as_str) == Some("restore") {
+        if let Err(e) = restore::run(&args[1..]) {
+            eprintln!("veg: {e}");
             std::process::exit(1);
         }
     } else if args.first().map(String::as_str) == Some("workspace") {

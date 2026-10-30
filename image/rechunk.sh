@@ -19,7 +19,7 @@ trap 'rm -f "$archive"' EXIT
 # Same chunkah path as Fedora's bootc-base-imagectl rechunk --chunkah, with
 # explicit Docker tagging after load. Preserve the image configuration;
 # discard only the two obsolete embedded-OSTree labels.
-docker run --rm --mount "type=image,source=$image,target=/chunkah" \
+docker run --rm --network=none --mount "type=image,source=$image,target=/chunkah" \
     --env "CHUNKAH_CONFIG_STR=$config" \
     "$builder" chunkah build --rootfs=/chunkah --prune=/sysroot/ \
         --label ostree.commit- --label ostree.final-diffid- \

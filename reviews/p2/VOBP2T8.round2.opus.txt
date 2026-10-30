@@ -1,0 +1,52 @@
+**CLEAN REVIEW.** Nothing blocks merge for #VOBP2T8 round 2 (HEAD `08f5165`). All six round-1 findings and the nits are fixed. I found one optional Low item and two nits; none needs another round.
+
+Git access was blocked in this session, so I couldn't run `git diff 4f4bcca HEAD` or `git diff 410e94c HEAD`. Instead I read the changed files at HEAD (the worktree is clean): `snapshot.rs`, `workspace.rs`, `veg-cli/src/restore.rs`, `veg-common` `RESTORE_SCOPE`, `image/rechunk.sh`, `verify-rechunk.sh`, `.dockerignore`, `docs/workspaces.md` and `xtask/itest/restore.sh`. I also read the PR description and the round-2 evidence. I checked that the offline tooling is gone by repo-wide search, not hunk by hunk. I built and ran nothing.
+
+## Round-1 findings
+
+| # | Status | Evidence |
+|---|---|---|
+| H1 `--pull=never` in rechunk | **Fixed** | `image/rechunk.sh:22` no longer has it. The offline flags stay only where the image was built locally a step earlier (`verify-rechunk.sh:6,43`). The evidence shows a real `cargo xtask image` passing. |
+| M2 real Containerfile never built / offline tooling | **Fixed** | No `offline-base` or `Containerfile.offline` is left anywhere in the repo. The evidence log shows the `node` stage building `veg-node`, `COPY --from=node`, and the timer being enabled. The ISO was rebuilt from that image, and the release `veg-node` the suite used was taken from that image. |
+| M3 restore barrier untested | **Fixed** | The test-only temp root (`snapshot.rs:124-146`) is compiled out of release builds. `snapshot.rs:669` checks that the barrier blocks start, prune, clean capture and crash capture, during rollback and after a failed one, and that a successful restore clears it. `:693` covers a pending pair. The itest (`restore.sh:181-224`) makes the real volume rollback fail after the root rollback has run. It then checks that start, capture and an expired tick are all refused, and that the target and pre-restore pairs survive in both Incus namespaces. |
+| L4 killed crash capture wedges the VM frozen | **Fixed** | `mutation_started` is saved to disk before the first snapshot request (`:425`). Only a single crash record that provably made no change is resumed and cleared (`:344`), and old records count as "may have changed" (`:159`). Unit tests at `:699` and `:715` and itest checks at `restore.sh:125-153` cover both paths. |
+| L5 freeze failure leaves a stuck record | **Fixed** | `freeze_for_capture` (`:365`) removes only its own record. Tested at `:737`. |
+| L6 scope wording incomplete | **Fixed** | One shared `veg_common::RESTORE_SCOPE` now also names the instance's own Incus configuration and devices. The docs add that P3 broker bindings must not live in instance config. |
+| Nits | **Fixed** | `SCOPE` is shared from one place. Crash capture checks pool admission once (`:384-395`). The itest usage and help text are updated. |
+
+## Focus areas
+
+- **Retention:** this is unchanged from round 1 and still correct.
+  - Restore keeps its target safe while making room for the pre-restore pair (`:488`, via `capture` → `prune(CAP-1, [name])`).
+  - `prune` now checks the barrier first (`:281`), so an interrupted restore keeps every pair.
+  - The node's workspace lock is non-blocking (`workspace.rs:311`), so a tick and a restore can never interleave.
+- **Pre-restore snapshot:** the order is right.
+  1. Stop the VM.
+  2. A clean capture must succeed (otherwise abort).
+  3. Write the durable `restore.json`.
+  4. Write the broker marker.
+  5. Roll back the root disk, then the volume, then re-check the instance.
+  6. Clear the barrier.
+  - Any failure after step 3 keeps the VM stopped behind the barrier.
+- **Scope wording:** it is honest.
+  - The node prints it first on the restore path (`:478`), and the CLI prints it when `exec` fails (`veg-cli/src/restore.rs:14`).
+  - It does not claim to undo pushes, messages, spend or anything outside the VM, as invariant 5 requires.
+  - It is more precise than "local disk only" without contradicting it.
+
+## Optional (Low, does not block)
+
+1. **A VM can stay frozen when resuming it would be safe.** Two cases:
+   - A capture completes (`ready=true`) but the unfreeze call fails.
+   - The freeze call returns an error after the VM actually froze.
+
+   In both cases no pending record is left, so every tick reports `SNAPSHOT-FROZEN: frozen VM without a recoverable capture record` (`snapshot.rs:339-341`) and never resumes the VM, even though nothing is half-written. This fails safe and raises an alert, so it is acceptable for the beta. A later improvement could resume the VM automatically when the journal has no pending record and no `restore.json`.
+
+## Nits
+
+- `docs/workspaces.md:331` merges the capture-recovery paragraph and the restore-barrier paragraph into one long line ("…reconciling its pair. Rollback of two disks…"). Line 342 has the same problem. Both need paragraph breaks.
+- If a test panics, `Journal::drop` (`snapshot.rs:648-652`) can panic a second time on `unwrap()`, which aborts the test binary. A best-effort `let _ = fs::remove_dir_all(...)` avoids that.
+
+## What I could not check
+
+- Whether CI or the bench results reproduce. I relied on the evidence file for gate results (231 Rust tests, `mise run check`, `mise run deny`), the image and ISO hashes, and the 12 itest checkpoints.
+- The evidence file says no new Opus review was run. This review is that independent review for round 2.

@@ -1,0 +1,11 @@
+[Unit]
+Description=Workspace crash snapshots and bounded retention
+After=incus.service
+ConditionPathExists=/run/incus/unix.socket
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/veg-node workspace snapshot-tick
+TimeoutStartSec=20min
+UMask=0077

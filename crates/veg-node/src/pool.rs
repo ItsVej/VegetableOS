@@ -459,6 +459,54 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// Snapshot admission includes headroom for the pair's config disk and thin
+/// metadata, in addition to P2T1's live gate. Snapshot data extents are shared.
+/// As for VM admission, unrelated running writers can consume space later.
+pub(crate) fn snapshot_admit() -> Result<(), String> {
+    run(&["admit".into()])?;
+    let v: serde_json::Value = serde_json::from_str(&output(
+        "/usr/sbin/lvs",
+        &[
+            "--reportformat",
+            "json",
+            "--units",
+            "b",
+            "--nosuffix",
+            "--options",
+            "lv_name,lv_size,lv_metadata_size,data_percent,metadata_percent",
+            VG,
+        ],
+    )?)
+    .map_err(|e| e.to_string())?;
+    let rows = v["report"][0]["lv"]
+        .as_array()
+        .ok_or("missing snapshot metrics")?;
+    let row = rows
+        .iter()
+        .find(|r| r["lv_name"].as_str().is_some_and(|s| s.trim() == THIN))
+        .ok_or("missing thin pool")?;
+    let n = |key: &str| -> Result<f64, String> {
+        row[key]
+            .as_str()
+            .ok_or("missing pool metric")?
+            .trim()
+            .parse::<f64>()
+            .map_err(|_| "invalid pool metric".into())
+    };
+    let data_size = n("lv_size")?;
+    let meta_size = n("lv_metadata_size")?;
+    if !data_size.is_finite() || !meta_size.is_finite() || data_size <= 0.0 || meta_size <= 0.0 {
+        return Err("invalid pool size".into());
+    }
+    admission::evaluate(n("data_percent")?, n("metadata_percent")?)?;
+    let data = n("data_percent")? + 256.0 * 1024.0 * 1024.0 / data_size * 100.0;
+    let meta = n("metadata_percent")? + 32.0 * 1024.0 * 1024.0 / meta_size * 100.0;
+    if admission::evaluate(data, meta)? == Admission::Refused {
+        return Err("POOL-REFUSED: snapshot pair headroom would reach 85%".into());
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

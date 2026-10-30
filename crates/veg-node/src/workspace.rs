@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-fn validate_name(name: &str) -> Result<(), String> {
+pub(crate) fn validate_name(name: &str) -> Result<(), String> {
     if name.is_empty()
         || name.len() > 40
         || !name.as_bytes()[0].is_ascii_lowercase()
@@ -108,10 +108,10 @@ fn validate_instance(instance: &Value, project: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn instance_path(project: &str) -> String {
+pub(crate) fn instance_path(project: &str) -> String {
     format!("/instances/ws-{project}")
 }
-fn volume_path(project: &str) -> String {
+pub(crate) fn volume_path(project: &str) -> String {
     format!("/storage-pools/workspaces/volumes/custom/ws-{project}")
 }
 fn volume_config(project: &str) -> Value {
@@ -141,7 +141,7 @@ fn get_instance(project: &str) -> Result<Option<Value>, String> {
 fn get_volume(project: &str) -> Result<Option<Value>, String> {
     crate::incus::api("GET", &volume_path(project), None, true)
 }
-fn checked_instance(project: &str) -> Result<Value, String> {
+pub(crate) fn checked_instance(project: &str) -> Result<Value, String> {
     let instance = get_instance(project)?.ok_or("workspace does not exist; create it first")?;
     validate_instance(&instance, project)?;
     validate_volume(
@@ -150,7 +150,7 @@ fn checked_instance(project: &str) -> Result<Value, String> {
     )?;
     Ok(instance)
 }
-fn state(project: &str, action: &str) -> Result<(), String> {
+pub(crate) fn state(project: &str, action: &str) -> Result<(), String> {
     crate::incus::api(
         "PUT",
         &format!("{}/state", instance_path(project)),
@@ -211,7 +211,10 @@ fn create(project: &str) -> Result<(), String> {
     println!("WORKSPACE-CREATED: {project} (stopped; /workspace is guest-local btrfs)");
     Ok(())
 }
-fn lifecycle(action: &str, project: &str) -> Result<(), String> {
+pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
+    if action == "start" {
+        crate::snapshot::allow_start(project)?;
+    }
     if matches!(action, "create" | "start") {
         crate::pool::run(&["admit".into()])?;
         crate::vsock::check()?;
@@ -251,6 +254,7 @@ fn lifecycle(action: &str, project: &str) -> Result<(), String> {
                 if instance["status_code"] != 102 {
                     return Err("stop workspace before deleting it".into());
                 }
+                crate::snapshot::delete_all(project)?;
                 // Only our dedicated VM and its owned custom volume; Incus
                 // removes the VM root/config volumes. Never force or cascade.
                 crate::incus::api("DELETE", &instance_path(project), None, false)?;
@@ -261,8 +265,10 @@ fn lifecycle(action: &str, project: &str) -> Result<(), String> {
                     return Err("workspace volume is still in use; refusing deletion".into());
                 }
                 crate::incus::api("DELETE", &volume_path(project), None, false)?;
+                crate::snapshot::forget(project)?;
                 println!("WORKSPACE-DELETED: {project}");
             } else {
+                crate::snapshot::forget(project)?;
                 println!("WORKSPACE-UNCHANGED: {project} already absent");
             }
             Ok(())
@@ -279,13 +285,16 @@ fn lifecycle(action: &str, project: &str) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    if !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"verify"))
-    {
-        return Err("usage: veg-node workspace create|start|stop|delete|verify <project>".into());
-    }
-    validate_name(&args[1])?;
     if crate::init::effective_uid()? != "0" {
         return Err("workspace requires effective uid 0 on the node".into());
+    }
+    if !crate::snapshot::accepts(args)
+        && !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"verify"))
+    {
+        return Err("usage: veg-node workspace create|start|stop|delete|verify|snapshot|snapshots <project>; snapshot <project> [--stop]; restore <project> <snapshot>; snapshot-tick".into());
+    }
+    if args.len() > 1 {
+        validate_name(&args[1])?;
     }
     let dir = Path::new("/run/vegetableos");
     crate::init::safe_path(dir)?;
@@ -301,7 +310,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     lock.try_lock()
         .map_err(|e| format!("workspace operation already running: {e}"))?;
-    lifecycle(&args[0], &args[1])
+    if crate::snapshot::accepts(args) {
+        crate::snapshot::run(args)
+    } else {
+        lifecycle(&args[0], &args[1])
+    }
 }
 
 #[cfg(test)]

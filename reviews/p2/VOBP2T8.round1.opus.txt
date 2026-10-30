@@ -1,0 +1,70 @@
+# Review of #VOBP2T8: snapshot pairs, retention and restore (PR diff `4f4bcca..410e94c`)
+
+**Verdict: not a clean review.** I found one High issue that blocks the release image workflow. There are also two Medium issues: the evidence overstates what was verified, and the restore safety barrier has no tests.
+
+I read the PR diff, the PR description, the evidence file, `docs/workspaces.md` and `.github/workflows/image.yml`. Everything was read-only: I built and ran nothing. I applied the code-review and tdd criteria directly rather than spawning the skills' sub-agents.
+
+## High
+
+**1. `--pull=never` in `image/rechunk.sh:22` breaks the normal online image build.** This answers parent concern (b).
+- The builder is `quay.io/fedora/fedora-bootc:44@sha256:…`, read from the Containerfile `FROM … AS host`.
+- `docker build` with BuildKit pulls `FROM` bases into its build cache. With Docker's classic image store, that is not the store `docker run` reads from.
+- Before this change, `docker run` pulled the builder when it was missing. Now, on a fresh runner, the rechunk step fails with "No such image".
+- This hits the tag-triggered workflow at `.github/workflows/image.yml:40-42`, and also `cargo xtask image` on any fresh checkout. On the bench it only worked because an earlier rechunk run had already pulled the builder.
+- Because `image.yml` runs only on tags or manual dispatch, nobody will see the failure until a release.
+- Pinning by digest already guarantees integrity, so `--pull=never` adds no security.
+- **Fix:** use `--pull=never` only in offline mode, or pull the builder first in the online path (`docker image inspect "$builder" || docker pull "$builder"`).
+- The other new flags are safe:
+  - `--network=none` on chunkah, on `verify-rechunk.sh:6,43` and on the lint step (`xtask/src/image.rs:36-37`).
+  - `--pull=never` in `verify-rechunk.sh` and the lint step, because those images were built locally a step earlier.
+
+## Medium
+
+**2. The real `image/Containerfile` change was never built, and the evidence says it was.** This answers parent concern (a).
+- `Containerfile:103` (enabling the timer) was never run:
+  - The image build started from the cached base `veg:dev-unrechunked`.
+  - `Containerfile.offline` re-runs `systemctl enable` itself.
+  - The `veg-node` in that image was built on the host, not by the Containerfile's `node` stage.
+- So the overlay does verify the unit files, `units.sh`/`enabled-units.txt`, the rechunk checks and lint. It does not verify the Containerfile.
+- Evidence line 22 says "The actual updated node image was separately built and checked". That is wrong and should be corrected.
+- The cached base's source commit is not recorded. Its ID `sha256:ffa76c…` does not show whether it was built from P2T2 (`46f63ad`) or later, the last commit to touch the Containerfile before this one.
+- **Scope:** `--offline-base` (about 70 lines in `xtask/src/image.rs`, plus `Containerfile.offline`) is new build tooling, not snapshot work.
+  - It duplicates the check loop, so the two can drift apart.
+  - **Recommendation:** split it into its own task, or record a founder exception. Either way, run a real online `cargo xtask image` (after fix 1) before the phase gate.
+
+**3. The restore barrier, the key safety mechanism, has no test** (tdd gap).
+- Nothing exercises any of these:
+  - a `restore.json` left behind by a failed or interrupted rollback blocking `start` (`snapshot.rs:267`), `prune` and capture;
+  - that barrier clearing on success;
+  - a pending (not ready) record blocking later operations.
+- The only rollback-path test is the read-only journal fault. It fails *before* the barrier exists.
+- The unit test for `with_pre_snapshot` (`snapshot.rs:91`) mostly re-checks a two-line combinator.
+- **Fix:** add a unit test for the barrier and the pending-record logic. A temp root needs a small seam for `ROOT`. Also add an itest step that fails the volume `PUT` (`snapshot.rs:401`), for example by deleting the volume snapshot first. It should then assert that start is refused and the target and pre-restore pairs survive a tick.
+
+## Low
+
+4. **A crash capture that is killed (e.g. by `TimeoutStartSec=20min`) leaves the VM frozen with no automatic recovery.**
+   - The next tick skips it, because it only captures at status 103 (running).
+   - `prune` then fails on the pending record, so the workspace stays hung until an operator acts.
+   - This is listed under Risks. A distinct `SNAPSHOT-FROZEN` alert, or unfreezing on the next tick when no Incus mutation happened, would help.
+5. **A failure before any Incus mutation still wedges the workspace.**
+   - If freeze fails at `snapshot.rs:311` (for example because the guest powered itself off), the pending record written at `:308` remains, with no snapshots behind it.
+   - That blocks all captures, prunes and `workspace delete` (via `delete_all` → `rows()`) until someone fixes it by hand.
+   - When nothing was mutated, the code could remove the record safely.
+6. **The scope wording is slightly incomplete.** Incus restores the instance's config and devices from the snapshot, which is host-side state, not just disk.
+   - The `checked_instance` re-check after rollback (`snapshot.rs:~407`) catches invalid configs, which is good.
+   - The docs and `SCOPE` say "local disks only". Note this before P3 stores any broker binding in instance config.
+
+## Nits
+- The `SCOPE` string is duplicated in `crates/veg-cli/src/restore.rs:15` and `snapshot.rs:122`. It could live in `veg-common` to prevent drift.
+- `tick` checks pool admission twice: `crash_if_admitted` at `:428`, then again inside `capture`.
+- `--offline-base` has to be the last argument.
+- The `itest` USAGE string doesn't describe `workspace`, `worktree` or `restore`.
+
+## What checks out against the brief
+- **Retention:** expired pairs go first, then the count cap. The newest clean pair and the restore target are protected. A backward clock step and timestamp saturation are handled. The cap was exercised for real at 64.
+- **Crash snapshots:** the freeze spans both storage operations, resume is always attempted, and the pause is measured (946 ms and 1160 ms). The crash capture is skipped with `SNAPSHOT-SKIP` when pool admission refuses.
+- **Restore:** it stops the VM, then a pre-restore clean pair must succeed before any rollback. The barrier is written before the first rollback and the VM is left stopped. Root-only node entry, no API or MCP surface, and the delegator rules from P2T6 are all respected.
+- **Scope wording:** it prints first on the node's restore path, and also when the CLI cannot find `veg-node`.
+- **Debug clock:** the test clock is compiled out of release builds, and the suite proves the release binary ignores it.
+- **Image:** the timer and oneshot are present and pass `units.sh`, as built through the overlay.
