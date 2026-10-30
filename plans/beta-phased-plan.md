@@ -1016,7 +1016,22 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
   - Opus review: OPUS(#VOBP2T9; `code-review`, `security-review`, `tdd`; probe completeness, false-pass risks).
   - Commit: `#VOBP2T9: Add containment drill 1 suite`
 
-- [ ] #VOBP2T10 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP2T1–#VOBP2T9.
+- [ ] #VOBP2T10 Close the containment gaps found by the Phase 2 gate (remediation; gate run 1 approved with changes).
+  - **Blocking:** frames to link-local destination MACs (`01:80:c2:00:00:0X`) reached the node's own addresses past the
+    fence; a bridge `input` drop, an inet `input` drop and an `arp` `input` drop on the workspace taps (`ws-*`, names
+    pinned before start) close it, proven in a guest. Guest-to-host vsock is pinned to decision 44's single exception
+    (`security.guestapi=false`) and its scope is proven in `containment-1`.
+  - **Should-fix:** restore harness verifies the binaries it stages; the vsock precondition fails closed; frozen-VM
+    recovery only for VMs a capture froze, and restore admission/target checks; guest SSH generator masked; `veg-guest`
+    provenance; record corrections; template, worktree and restore VM suites rerun at the stack top.
+  - Evidence: `RUST`; template built twice; `IT` template, worktree, restore, workspace and containment-1 pass, with the
+    link-local and ARP cases red before the fix and blocked after.
+  - PR: parent `vob/p2/t9-containment-1`.
+  - Opus review: OPUS(#VOBP2T10; `code-review`, `security-review`, `tdd`; fence change, vsock carve-out scope and evidence,
+    no false claims).
+  - Commit: `#VOBP2T10: Close containment gaps found by the Phase 2 gate`
+
+- [ ] #VOBP2T11 Independent AI review gate. The owner is a separate set of `code-reviewer` council agents, Sol and Grok (Opus co-authors the commits). Depends on #VOBP2T1–#VOBP2T10.
   - Review:
     - Inspect the complete `vob-p2-workspaces` stack and its evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1033,8 +1048,8 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
       flowchart LR
         S[P2 T1..T9] --> O[Opus CLEAN] --> G[council gate] --> N[Phase 3 base]
       ```
-  - Opus review: OPUS(#VOBP2T10; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP2T10: Record independent Phase 2 review`
+  - Opus review: OPUS(#VOBP2T11; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP2T11: Record independent Phase 2 review`
 
 ## Phase 3: Ledger, broker, egress, publisher, live Codex (week 3)
 
@@ -1280,7 +1295,8 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
     - **What:** the owner control surface.
     - **Changed:** `crates/veg-hub/src/{api/**,openapi.rs}`, `crates/veg-node/src/panic.rs`.
     - **Not changed:** the fleet MCP (P5).
-    - **Risks:** a panic path that can fail open.
+    - **Risks:** a panic path that can fail open. The panic freeze must take the node's workspace lock so it serialises
+      with snapshot capture, whose resume would otherwise undo a freeze landing in its window (#VOBP2T10).
     - **Mermaid:**
       ```mermaid
       flowchart LR

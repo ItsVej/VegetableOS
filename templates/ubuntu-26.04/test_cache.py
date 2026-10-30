@@ -15,10 +15,37 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from build import DEFINITION, fetch, install_debs, verify_cloud_signature, verify_root_growth, verify_hello_world, verify_hello_world_license
+from build import guest_source, DEFINITION, fetch, install_debs, verify_cloud_signature, verify_root_growth, verify_hello_world, verify_hello_world_license
 
 
 class CacheTest(unittest.TestCase):
+    def test_guest_source_provenance_refuses_all_dirty_source_states(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', directory, *args], text=True).strip()
+            git('init', '-q')
+            (root / 'crates/veg-guest').mkdir(parents=True)
+            source = root / 'crates/veg-guest/lib.rs'
+            source.write_text('original')
+            git('add', '.')
+            git('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-qm', 'fixture')
+            self.assertEqual(guest_source(root)['source_commit'], git('rev-parse', 'HEAD'))
+            self.assertFalse(guest_source(root)['source_dirty'])
+            source.write_text('changed')
+            with self.assertRaisesRegex(ValueError, 'dirty veg-guest'):
+                guest_source(root)
+            git('add', '.')
+            with self.assertRaises(ValueError):
+                guest_source(root)
+            git('reset', '--hard', '-q', 'HEAD')
+            (source.parent / 'untracked.rs').write_text('new input')
+            with self.assertRaises(ValueError):
+                guest_source(root)
+            (source.parent / 'untracked.rs').unlink()
+            (root / 'unrelated-note').write_text('not a guest source input')
+            self.assertFalse(guest_source(root)['source_dirty'])
+
     def test_notice_source_archives_match_installed_releases(self):
         definition = json.loads((DEFINITION / 'template.json').read_text())
         tools = {t['name']: t for t in definition['tools']}

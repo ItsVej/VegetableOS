@@ -7,7 +7,11 @@ fn objects() -> Vec<Value> {
     for (family, chains) in [
         (
             "bridge",
-            vec![("prerouting", vec!["ibrname"]), ("output", vec!["obrname"])],
+            vec![
+                ("prerouting", vec!["ibrname"]),
+                ("input", vec!["ibrname"]),
+                ("output", vec!["obrname"]),
+            ],
         ),
         (
             "inet",
@@ -17,13 +21,28 @@ fn objects() -> Vec<Value> {
                 ("output", vec!["oifname"]),
             ],
         ),
+        (
+            "arp",
+            vec![("input", vec!["iifname"]), ("output", vec!["oifname"])],
+        ),
     ] {
         objects.push(json!({"table":{"family":family,"name":TABLE}}));
         for (chain, keys) in chains {
             objects.push(json!({"chain":{"family":family,"table":TABLE,"name":chain,"type":"filter","hook":chain,"prio":-300,"policy":"accept"}}));
-            for key in keys {
+            let mut matches: Vec<_> = keys
+                .into_iter()
+                .map(|key| (key, if family == "arp" { "ws-*" } else { BRIDGE }))
+                .collect();
+            if family == "inet" && chain == "input" {
+                // Reserved link-local MACs (notably LLDP) can bypass bridge
+                // prerouting AND input, then arrive at inet INPUT on the tap.
+                // Pin host_name before start, so this prefix rule exists before
+                // any untrusted vCPU runs; no tap-discovery/install race.
+                matches.push(("iifname", "ws-*"));
+            }
+            for (key, interface) in matches {
                 objects.push(json!({"rule":{"family":family,"table":TABLE,"chain":chain,"expr":[
-                    {"match":{"op":"==","left":{"meta":{"key":key}},"right":BRIDGE}}, {"counter":{"packets":0,"bytes":0}}, {"drop":null}
+                    {"match":{"op":"==","left":{"meta":{"key":key}},"right":interface}}, {"counter":{"packets":0,"bytes":0}}, {"drop":null}
                 ]}}));
             }
         }
@@ -141,10 +160,11 @@ pub fn ensure() -> Result<(), String> {
     // This runs on the node, never in the CLI or on the development bench.
     crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
     bridge_filtering()?;
-    // Atomic replacement touches ONLY our two tables. A drop verdict cannot be
-    // overridden by an accept in Incus's tables. Bridge hooks also fence ARP/L2.
+    // Atomic replacement touches ONLY our three tables. Reserved-MAC ARP can
+    // bypass bridge hooks too; ARP INPUT must fence tap protocol delivery.
+    // No ARP forwarding hook exists; ordinary L2 forwarding uses the bridge.
     let mut commands = Vec::new();
-    for family in ["bridge", "inet"] {
+    for family in ["bridge", "inet", "arp"] {
         commands.push(json!({"add":{"table":{"family":family,"name":TABLE}}}));
         commands.push(json!({"delete":{"table":{"family":family,"name":TABLE}}}));
     }
@@ -173,6 +193,7 @@ mod tests {
         let rules = objects();
         for (family, hook, key) in [
             ("bridge", "prerouting", "ibrname"),
+            ("bridge", "input", "ibrname"),
             ("bridge", "output", "obrname"),
             ("inet", "input", "iifname"),
             ("inet", "forward", "iifname"),
@@ -184,6 +205,16 @@ mod tests {
                     {"match":{"op":"==","left":{"meta":{"key":key}},"right":"vegbr-ws"}}, {"counter":{"packets":0,"bytes":0}}, {"drop":null}
                 ])), "{family} {hook} {key}");
         }
+        assert!(rules.iter().any(|r| r["rule"]["family"] == "inet"
+            && r["rule"]["chain"] == "input"
+            && r["rule"]["expr"][0]["match"]["right"] == "ws-*"));
+        assert!(rules.iter().any(|r| r["rule"]["family"] == "arp"
+            && r["rule"]["chain"] == "input"
+            && r["rule"]["expr"]
+                == json!([
+                    {"match":{"op":"==","left":{"meta":{"key":"iifname"}},"right":"ws-*"}},
+                    {"counter":{"packets":0,"bytes":0}}, {"drop":null}
+                ])));
         let live = serde_json::json!({"nftables":rules});
         assert!(validate(&live).is_ok());
         assert!(validate(&serde_json::json!({"nftables":[]})).is_err());

@@ -499,6 +499,26 @@ for directory in ('/home/ubuntu', '/root'):
         path = pathlib.Path(directory) / relative
         assert not path.exists() or path.stat().st_size == 0, str(path)
 assert not subprocess.run(['systemctl', 'is-active', '--quiet', 'ssh.service']).returncode == 0
+assert pathlib.Path('/etc/systemd/system-generators/systemd-ssh-generator').readlink() == pathlib.Path('/dev/null')
+provenance = json.load(open('/usr/share/vegetableos/veg-guest-provenance.json'))
+assert provenance['source_dirty'] is False
+assert re.fullmatch('[0-9a-f]{40}', provenance['source_commit'])
+with open('/usr/local/bin/veg-guest', 'rb') as stream:
+    assert hashlib.file_digest(stream, 'sha256').hexdigest() == provenance['binary_sha256']
+print('TEMPLATE-GUEST-PROVENANCE PASS: clean source commit and installed binary hash', flush=True)
+listeners = subprocess.run(['ss', '--vsock', '--listen', '--processes', '--no-header'],
+                           capture_output=True, text=True, check=True)
+assert pathlib.Path('/sys/module/vsock_diag').is_dir(), 'guest vsock diagnostics unavailable'
+assert not listeners.stderr, listeners.stderr
+agent_listeners = listeners.stdout.splitlines()
+assert len(agent_listeners) == 1, ('guest AF_VSOCK listener count', listeners.stdout)
+line = agent_listeners[0]
+assert re.search(r'\s\*:8443\s+\*:\*\s+', line), ('guest AF_VSOCK port', line)
+assert re.findall(r'\("([^"]+)",pid=(\d+),fd=\d+\)', line), line
+owners = re.findall(r'\("([^"]+)",pid=(\d+),fd=\d+\)', line)
+assert len(owners) == 1 and owners[0][0] == 'incus-agent', ('guest AF_VSOCK owner', line)
+assert pathlib.Path(f'/proc/{owners[0][1]}/exe').resolve() == pathlib.Path('/usr/libexec/incus/incus-agent.linux.x86_64'), line
+print('TEMPLATE-GUEST-VSOCK PASS: only exact incus-agent executable on port 8443; SSH generator masked', flush=True)
 assert not pathlib.Path('/usr/local/bin/claude').exists()
 print('TEMPLATE-CREDENTIALS PASS: no provisioned keys/tokens or account credentials', flush=True)
 print(f"TEMPLATE-TOOLS PASS: {len(manifest['tools'])} offline version checks", flush=True)

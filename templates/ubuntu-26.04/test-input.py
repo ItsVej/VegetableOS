@@ -12,6 +12,9 @@ root = pathlib.Path(__file__).resolve().parents[2]
 artifacts = root / 'target/template'
 out = pathlib.Path(sys.argv[1])
 record = json.loads((artifacts / 'artifacts.json').read_text())
+assert record['veg_guest']['source_dirty'] is False
+assert record['veg_guest'] == json.loads((artifacts / 'veg-guest-provenance.json').read_text())
+assert hashlib.sha256((artifacts / 'veg-guest').read_bytes()).hexdigest() == record['veg_guest']['binary_sha256']
 stage = out / 'input-stage'
 stage.mkdir()
 try:
@@ -42,9 +45,10 @@ try:
             shutil.copyfile(source, stage / name)
             binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
         if sys.argv[2:] == ['--containment']:
-            source = root / 'xtask/itest/containment.py'
-            shutil.copyfile(source, stage / source.name)
-            binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
+            for filename in ('containment.py', 'containment-channels.py'):
+                source = root / 'xtask/itest' / filename
+                shutil.copyfile(source, stage / source.name)
+                binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
         if sys.argv[2:] == ['--restore']:
             for source, name in (
                 (root / 'target/debug/veg', 'veg'),

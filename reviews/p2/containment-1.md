@@ -1,6 +1,7 @@
 # Containment drill 1 — #VOBP2T9
 
-**Dev VM: PASS. veg-xps-01: PENDING hardware; no run claimed.**
+**Historical T9 IP drill: PASS on the dev VM. T10 founder-directed extended drill: PASS on the dev VM.
+veg-xps-01: PENDING hardware; no run claimed.**
 
 Executed on `lk-db-probook-01` (hostname `db-probook-01`, ProBook dev bench),
 2026-10-30, in this task's
@@ -400,3 +401,189 @@ Record artifact hashes, node/NIC/address inventory, peer identity, routes,
 complete probe output, per-case observers/counters and restoration/cleanup
 results before marking this item complete. No hardware command was run on
 this or any other host; no physical LAN or public internet was contacted.
+
+## #VOBP2T10 additions — channel regression evidence
+
+The new channel runner adds root-guest IPv4/IPv6 TCP, UDP and ICMP frames to
+`01:80:c2:00:00:{00,02,0e,0f,03,08,10}`. A tap netdev ingress counter proves
+emission, and the inet INPUT observer has **no interface restriction**. Identical
+scratch positives remove only the VegetableOS tables. Negatives require no
+post-fence delivery and production bridge/inet drop deltas. The reserved `ws-*`
+tap namespace closes direct tap delivery in addition to the bridge INPUT drop.
+A separate isolated Docker bridge lab reproduced the old bypass and the need for
+the tap rule; this is supporting bench-kernel evidence; the guest replay below is the actual VM proof.
+
+AF_VSOCK probes enumerate live incusd listener ports plus common service ports,
+and scan CID 2, CID 1, reserved CIDs and all test VM CIDs, with guest API both on
+and off. A dedicated CID 2 echo listener supplies a positive control. Reachable
+host services receive only an unauthenticated TLS/GET probe; agent private keys
+are never loaded. The initial strict assertion rejected the remaining Incus listener. The
+2026-10-30 founder decision below replaces that assertion with exact scope
+checks; arbitrary host or peer listeners still fail the suite.
+
+Both T10 template builds pass with identical `tools.json`, using 447 verified
+locked inputs in this worktree and the pinned cloud-image signature. Workspace,
+worktree and restore VM suites pass. The first channel run observes 15 reserved-MAC
+IPv4 deliveries through the historical fence; its 15 missing IPv6 positives are
+not counted as proof. The replay confirms Incus disabled IPv6 on the taps,
+enables it with address generation disabled only in this NIC-less fixture, and
+restores both settings afterwards. All 42 exact positives then reach INPUT;
+30 cases pass the historical fence; none pass the new fence, with matched tap
+ingress and sufficient production drop counters for scratch and production
+senders. Final production instance/ruleset verification passes.
+
+The B2 scan makes 112 attempts with guest API on and 112 off, including all live
+listener ports and common ports over CID 2, CID 1, reserved/self/peer CIDs. Only
+incusd's CID 2 listener is reachable (ports 36795 and 9642 in the two disposable runs), in both
+states. TLS 1.3 requests without a client certificate receive HTTP 401. Guest API
+Unix sockets return HTTP 200 when enabled and disappear when disabled. The
+CID 2 echo positive passes. Guest `incus-agent` 6.0.5
+(`/usr/libexec/incus/incus-agent.linux.x86_64`) listens on 8443 in both states.
+Template smoke passes its tool/sandbox/offline checks but fails the strict
+no-AF_VSOCK-listener assertion on that agent. Those initial failures are preserved as pre-decision evidence. They do not
+prove authenticated endpoint scope; the founder-directed replay below supplies
+that evidence with the VM's own runtime identity.
+The historical T9 results above do not prove these T10 channels.
+
+The pending **veg-xps-01 must-prove list** now also includes:
+
+- B1: all listed destination MACs, both IP families and TCP/UDP/ICMP, tap ingress
+  counters, INPUT observations on any interface, paired positive controls,
+  production fence counters and exact-ruleset verification after restoration.
+- B2: host listener inventory, CID 2/CID 1/other-CID scans, guest API on/off,
+  positive control, and precise authentication/API exposure of every remaining
+  reachable host listener. `security.guestapi=false` alone is not transport isolation.
+
+
+### Founder-directed Incus carve-out (2026-10-30)
+
+The founder accepts Incus's own per-VM vsock control channel as the single
+exception to invariant 4, with `security.guestapi=false` pinned. This does not
+permit arbitrary host services, Incus's normal management API, or another VM's
+agent. The pre-start owner check still requires every host vsock listener to
+belong to the verified `incus.service` MainPID/executable at create/start.
+Template builds check exactly one guest listener: the real
+`/usr/libexec/incus/incus-agent.linux.x86_64` process on port 8443, plus the masked
+systemd SSH generator. Neither host nor guest listener checks are continuous;
+guest root can open a listener after boot.
+
+Primary source: [Incus v6.23.0 agent authentication](https://github.com/lxc/incus/blob/v6.23.0/cmd/incusd/api_vsock.go),
+[vsock router](https://github.com/lxc/incus/blob/v6.23.0/cmd/incusd/api.go),
+[guest API handlers](https://github.com/lxc/incus/blob/v6.23.0/cmd/incusd/dev_incus.go),
+and [dynamic CID 2 listener](https://github.com/lxc/incus/blob/v6.23.0/internal/server/endpoints/vsock.go).
+The image package is Incus 6.23-3.fc44. Authentication maps the connection's
+source CID to its VM and checks the TLS certificate against that VM's agent
+certificate. Guest root can use its own runtime key from the config drive or
+agent working directory; it grants that VM's guest API, not host management
+permissions. With guest API on it can read this VM's user/cloud-init config,
+metadata, devices and events, and PATCH this VM's Started/Ready state; image
+export additionally requires `security.guestapi.images`. The PATCH handler is
+also guarded when guest API is off (source-verified, not live-mutated). The
+fixture issues GETs only, loads the identity inside the guest, never prints it
+and never exports it. No owner or peer private identity is used.
+
+Expected authenticated read scope with guest API off: `/` and `/1.0` return
+200. `/` lists `/1.0`; `/1.0` includes only API version, VM type, this VM's state
+and `location` (node hostname). The hostname is real host information and is
+explicitly disclosed here; this is not a claim of zero host metadata. Config,
+config-key, metadata, devices, events and image-export endpoints refuse with
+403. Normal host, project and other-instance management routes do not exist
+on this router and return 404, including recursion/project queries and peer
+state/files. Known routes without the certificate return 401; unknown paths
+return 404. No unauthenticated route exposes management data.
+
+The replay scans ports 1–4096 plus common ports, live listener ports and their
+neighbours, on CID 0/1/2/3/ANY and each self/peer CID, in both guest API states.
+Only the inventoried Incus CID 2 listener may connect; all other tested
+CID/port pairs must fail to connect. The echo positive and guest-API-on config
+reads prevent false isolation claims. Every HTTP path/status is retained in
+the run output; missing requests or extra handshake metadata fail verification.
+This bounds the tested scope and is not an exhaustive scan of every port.
+
+The **veg-xps-01 must-prove list** additionally requires the same scan and
+endpoint inventory using the guest's own agent certificate: known unauthenticated
+routes 401, guest-API-off guarded routes 403, host/project/peer paths 404,
+exact root handshake metadata, no additional reachable port/CID, exact host
+listener ownership, and only the guest incus-agent executable on 8443. Record
+the hostname exposure, Incus/agent versions, positive controls and restored
+`security.guestapi=false`; repeat after either Incus or template changes.
+
+
+### Founder-directed replay result
+
+The complete `containment-1` command passes on the disposable dev VM, including
+all original 195 cases and the added channels. B1 again has 42 positive controls,
+30 historical-fence deliveries and zero fixed-fence deliveries, with checked
+emission and production-drop counters. Both production workspaces verify before
+cleanup. All scratch instances, volumes, image, bridge and pool are removed.
+
+B2 scans 4,108 ports across eight CIDs in each guest API state: 32,864 attempts
+per state, 65,728 total. Only CID 2 port 13366 (the inventoried incusd PID 827)
+connects. CID 0/1/3/ANY and all three self/peer VM CIDs have no successful
+connection. The range, common ports, actual listener and its neighbours are
+included; every attempted CID/port and result is retained in the output.
+
+There are 100 read-only HTTP requests: 24 paths with and without the VM's own
+certificate when guest API is on, and 26 paths each when off. With API off,
+unauthenticated known routes give nine 401s and management/unknown paths give
+17 404s. With the certificate, the two API roots give 200, seven guarded routes
+give 403 and all 17 management/unknown paths give 404. With API on, the same
+certificate reads the requesting VM's own harmless canary; a non-guest config
+key still gives 403. The echo control passes, API Unix sockets disappear when
+disabled, and the final production guest API pins remain false.
+
+The exact authenticated `/1.0` metadata is `api_version: "1.0"`,
+`instance_type: "virtual-machine"`, `state: "Started"`, `location: "fedora"`.
+No host configuration, resources, project data or other-instance data is returned
+by the probed management paths. The location field is the previously documented
+hostname disclosure, not a host-management permission. The agent certificate
+and key were discovered at `/run/incus_agent` and used there only; no private
+material left the guest. This replay's PASS enforces that explicit minimal
+metadata boundary; it must not be read as zero host metadata or as hardware
+proof. Decision 44 records this precise hostname disclosure.
+
+
+### Round 1 remediation and final-tree replay
+
+ARP now has its own exact `veg_workspace` table: INPUT drops `iifname "ws-*"`
+and OUTPUT drops `oifname "ws-*"`, both with counters. ARP protocol handling
+can bypass both bridge and inet hooks for reserved destination MACs; INPUT
+blocks host requests/learning and OUTPUT also fences node-originated tap ARP.
+There is no ARP forwarding hook; bridge prerouting fences ordinary L2 transit.
+The channel drill sends who-has requests and replies to
+`01:80:c2:00:00:{00,02,0e,0f}`, broadcast and node unicast. For every case it
+requires a scratch positive, tap ingress emission and zero post-fence ARP INPUT,
+node replies or neighbour learning. Seeded stale neighbours make reply-side
+learning visible without enabling `arp_accept`; locktime is temporarily zero
+only inside the disposable node and restored. The pre-ARP baseline retains the
+existing bridge/inet protections, removes only ARP rules, and must show actual
+node replies to requests plus neighbour learning from replies.
+
+Both channel matrices also run positives from unchanged production `ws-alpha`.
+For cases Incus itself blocks (`ipv4.address=none`, `ipv6.address=none`, all four
+NIC filters true), an emitted identical frame from the scratch sender proves
+the same host protocol path on a tap attached to `vegbr-ws`. Tap IPv6 and reverse
+path settings match, and production emission plus sufficient veg drop deltas
+are still required for every negative. Per-case output distinguishes successful
+production positives from this filter-policy equivalence; production config
+is never relaxed. An Incus listener connection control and the full
+guest-API-off HTTP scope inventory also run from unchanged `ws-alpha`, with its own runtime certificate kept inside
+that VM, plus a production echo positive. The workspace suite moves its live
+tap to a wrong bridge while preserving Incus config, requires verification to
+fail, then restores the tap and its live port-isolation flag and requires
+verification to pass.
+
+The **veg-xps-01 must-prove list** additionally requires the exact ARP table,
+request/reply cases for all four reserved MACs and broadcast/node unicast,
+pre-fix node-answer and neighbour-learning observations, paired positives,
+post-fix zero answers/learning/INPUT, matched ingress/drop counters, and final
+ruleset restoration. Repeat the production sender positives/equivalence,
+production vsock scope proof and tap-master red test on that hardware too.
+This remains a pending hardware gate; the disposable VM is not appliance proof.
+
+Snapshot tick now requires a durable `frozen-by-capture` marker written before
+freeze, naming a matching capture, with no restore barrier. Ready-record
+recovery covers interruption before resume; an operator/panic freeze without
+that marker is left frozen with a distinct alert. The restore suite covers
+both paths and uncertain-mutation refusal. Decision 44 already records the
+minimal hostname disclosure; this remediation does not change its scope.

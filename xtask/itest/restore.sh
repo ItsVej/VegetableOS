@@ -71,6 +71,64 @@ ready
 incus exec ws-alpha -- sh -ec 'test ! -f /root/restore-proof/file; test ! -f /workspace/restore-proof/file; sha256sum /root/current /workspace/current' > /run/fault-hashes
 cmp /run/current-hashes /run/fault-hashes
 echo 'RESTORE-FAULT PASS: pre-snapshot filesystem failure aborts; both disks unchanged'
+# Full-pool fault at the metrics boundary: exercise the actual admission path
+# without allocating another node-sized disk. The VM must remain running.
+lvs_target=$(readlink -f /usr/sbin/lvs)
+cp "$lvs_target" /run/restore-real-lvm
+cat > /run/full-pool-lvs <<'FULLPOOL'
+#!/bin/bash
+set -euo pipefail
+# lvs/pvs/vgs are symlinks to the same multicall binary. Preserve argv[0]
+# for every pass-through and change only lvs JSON metrics, never other commands.
+name=${0##*/}
+if [[ $name != lvs || " $* " != *' --reportformat json '* ]]; then
+    exec -a "$name" /run/restore-real-lvm "$@"
+fi
+(exec -a lvs /run/restore-real-lvm "$@") | python3 -c '
+import json,sys
+v=json.load(sys.stdin)
+for report in v["report"]:
+ for row in report.get("lv",[]):
+  if "metadata_percent" in row and row["metadata_percent"].strip():
+   row["metadata_percent"]="90.00"
+print(json.dumps(v))'
+FULLPOOL
+chmod 755 /run/full-pool-lvs
+mount --bind /run/full-pool-lvs "$lvs_target"
+if veg restore alpha "$clean" >/run/full-pool-refused 2>&1; then exit 1; fi
+umount "$lvs_target"
+cat /run/full-pool-refused
+grep -q POOL-REFUSED /run/full-pool-refused
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
+test ! -e "$journal/restore.json"
+incus exec ws-alpha -- sha256sum /root/current /workspace/current > /run/full-pool-hashes
+cmp /run/current-hashes /run/full-pool-hashes
+echo 'RESTORE-FULL-POOL PASS: injected 90% metadata refuses before stop; VM running and both disks unchanged'
+# Corrupt only the read-only target response at the API boundary. The saved
+# snapshot itself is unchanged. Policy validation must precede stop/rollback.
+cp /usr/bin/curl /run/snapshot-policy-real-curl
+cat > /run/snapshot-policy-curl <<'POLICY'
+#!/bin/bash
+set -euo pipefail
+if [[ " $* " == *' --request GET '* && ${*: -1} == */instances/ws-alpha/snapshots/* ]]; then
+    echo 'injected target guestapi=true' > /run/snapshot-policy-injected
+    /run/snapshot-policy-real-curl "$@" | jq '.metadata.config["security.guestapi"]="true"'
+else
+    exec /run/snapshot-policy-real-curl "$@"
+fi
+POLICY
+chmod 755 /run/snapshot-policy-curl
+mount --bind /run/snapshot-policy-curl /usr/bin/curl
+if veg restore alpha "$clean" >/run/target-policy-refused 2>&1; then exit 1; fi
+umount /usr/bin/curl
+cat /run/target-policy-refused
+grep -q 'security.guestapi' /run/target-policy-refused
+test -s /run/snapshot-policy-injected
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
+test ! -e "$journal/restore.json"
+incus exec ws-alpha -- sha256sum /root/current /workspace/current > /run/target-policy-hashes
+cmp /run/current-hashes /run/target-policy-hashes
+echo 'RESTORE-TARGET-POLICY PASS: injected unsafe saved config refused before stop; disks unchanged'
 veg restore alpha "$clean" | tee /run/restored
 grep -q "Restore rolls back this workspace's local disks and the instance's own Incus configuration and devices to the snapshot." /run/restored
 grep -q 'does not undo pushes, messages, spend or anything outside the VM' /run/restored
@@ -122,8 +180,31 @@ crash=$(awk '$2 == "Crash" {print $1}' /run/snapshots | tail -1)
 incus query "/1.0/instances/ws-alpha/snapshots/$crash"
 incus query "/1.0/storage-pools/workspaces/volumes/custom/ws-alpha/snapshots/$crash"
 echo 'RESTORE-TIMER PASS: oneshot fired by timer; crash pair complete; VM resumed; pause above'
+# A process killed after marking the capture ready but before unfreeze has no
+# pending record. Only its durable marker permits tick to resume it.
+printf %s "$crash" > "$journal/frozen-by-capture"
+sync -f "$journal/frozen-by-capture"
+sync -f "$journal"
+incus pause ws-alpha
+veg-node workspace snapshot-tick | tee /run/no-pending-recovery
+grep -q 'no pending capture' /run/no-pending-recovery
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
+test ! -e "$journal/frozen-by-capture"
+echo 'RESTORE-NO-PENDING-RECOVERY PASS: capture-owned frozen VM with ready journal resumed; marker cleared'
+# An operator pause has no capture marker. Tick must leave it frozen, including
+# when the journal contains complete captures, and emit a distinct alert.
+incus pause ws-alpha
+if veg-node workspace snapshot-tick >/run/operator-frozen 2>&1; then exit 1; fi
+cat /run/operator-frozen
+grep -q SNAPSHOT-FROZEN-UNOWNED /run/operator-frozen
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Frozen ]]
+incus start ws-alpha
+echo 'RESTORE-OPERATOR-FREEZE PASS: unowned pause left frozen with distinct alert; explicit operator resumed it'
 # A killed capture before the first snapshot request is safe to resume on tick.
 recovery=crash-$(date +%s)-42
+printf %s "$recovery" > "$journal/frozen-by-capture"
+sync -f "$journal/frozen-by-capture"
+sync -f "$journal"
 incus pause ws-alpha
 jq -n --arg name "$recovery" --argjson created "$(date +%s)" '{snapshot:{name:$name,kind:"crash",created:$created},ready:false,mutation_started:false}' > "$journal/$recovery.json"
 veg-node workspace snapshot-tick | tee /run/recovered
@@ -131,6 +212,9 @@ grep -q SNAPSHOT-RECOVERED /run/recovered
 [[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
 test ! -e "$journal/$recovery.json"
 echo 'RESTORE-CAPTURE-RECOVERY PASS: frozen pre-mutation capture resumed and journal cleared'
+printf %s "$recovery" > "$journal/frozen-by-capture"
+sync -f "$journal/frozen-by-capture"
+sync -f "$journal"
 incus pause ws-alpha
 jq -n --arg name "$recovery" --argjson created "$(date +%s)" '{snapshot:{name:$name,kind:"crash",created:$created},ready:false,mutation_started:true}' > "$journal/$recovery.json"
 if veg-node workspace snapshot-tick >/run/frozen 2>&1; then exit 1; fi
@@ -140,7 +224,7 @@ grep -q SNAPSHOT-FROZEN /run/frozen
 if veg-node workspace start alpha >/run/pending-start 2>&1; then exit 1; fi
 grep -q 'incomplete snapshot pair' /run/pending-start
 # Test fixture knows no POST was sent; production deliberately cannot assume it.
-rm "$journal/$recovery.json"
+rm "$journal/$recovery.json" "$journal/frozen-by-capture"
 curl -q --silent --show-error --noproxy '*' --unix-socket /run/incus/unix.socket \
     --request PUT --header 'Content-Type: application/json' \
     --data-raw '{"action":"unfreeze","timeout":120,"force":false,"stateful":false}' \
@@ -237,6 +321,7 @@ incus storage delete workspaces
 ! vgs veg-workspaces >/dev/null 2>&1
 nft delete table bridge veg_workspace
 nft delete table inet veg_workspace
+nft delete table arp veg_workspace
 systemctl stop incus.service incus.socket
 echo 'RESTORE-CLEANUP PASS: scratch VM, all snapshots, disks, image, pool and bridge removed'
 echo RESTORE-SUITE-COMPLETE

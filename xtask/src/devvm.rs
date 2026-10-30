@@ -400,9 +400,12 @@ fn offline_test(suite: &str) -> Result<(), String> {
         }
     }
     result?;
-    if !fs::read_to_string(dir.join("boot.serial.log"))
+    // Firmware/serial output is bytes, not necessarily UTF-8. Keep the exact
+    // ASCII shutdown marker check without rejecting an otherwise valid drill.
+    if !fs::read(dir.join("boot.serial.log"))
         .map_err(|e| e.to_string())?
-        .contains("reboot: Power down")
+        .windows(b"reboot: Power down".len())
+        .any(|window| window == b"reboot: Power down")
     {
         return Err(format!(
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
@@ -455,6 +458,17 @@ fn prepare_offline_test(
         "workspace" | "worktree" | "restore" | "containment-1"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
+    }
+    if suite == "restore" {
+        execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-cli"]))?;
+        execute(Command::new("cargo").args([
+            "build",
+            "--locked",
+            "--offline",
+            "--release",
+            "-p",
+            "veg-node",
+        ]))?;
     }
     if template {
         execute(

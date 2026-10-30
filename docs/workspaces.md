@@ -11,11 +11,11 @@ shell, or guest execution channel. Projects use 1–40 lowercase ASCII letters,
 digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
-`ubuntu-26.04-2.5.0` image alias, resolving it to a fingerprint before creation.
+`ubuntu-26.04-2.6.0` image alias, resolving it to a fingerprint before creation.
 Each VM has a 12 GiB root and its own 4 GiB custom **block** volume, also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never
-mounts its filesystem. Template 2.5.0's guest-side service formats only the
+mounts its filesystem. Template 2.6.0's guest-side service formats only the
 blank disk with the exact Incus serial `incus_workspace`, refuses other
 filesystems, and mounts it at **`/workspace`** with `compress=zstd:1,noatime,user_subvol_rm_allowed`.
 The `ubuntu` account owns the mounted filesystem. The underlying empty
@@ -38,7 +38,8 @@ Snapshot/restore policy is #VOBP2T8; deletion does not undo external effects.
 Creation and start both run the #VOBP2T1 live pool admission gate. Before either
 operation, `ss --vsock --listen --processes --no-header` uses Linux sock_diag
 (`vsock_diag`) to enumerate listeners. Every owning PID must equal systemd's
-`incus.service` MainPID, whose executable is checked to be `incusd`. Port numbers
+`incus.service` MainPID, whose executable is checked to be `incusd`. The `vsock_diag` module must be visible after enumeration; an empty result without
+that diagnostic precondition is refused. Port numbers
 and process display names grant no exception. Missing diagnostics, stderr,
 unattributed listeners, or another owning PID fail closed. This precondition
 is checked again immediately before start; it is a point-in-time check, not a
@@ -51,8 +52,59 @@ traffic on **all node bridges**, not only `vegbr-ws`, through IP firewall hooks.
 Per-NIC MAC/IP filtering
 and port isolation are mandatory; IPv4/IPv6 addresses
 are `none` in this phase. The node atomically installs its own `veg_workspace`
-nftables tables: bridge prerouting/output drops every workspace L2 frame, and
-inet input/forward/output drops both IP families in both directions. Incus's
+nftables tables: bridge prerouting/input/output drops workspace L2 frames, and
+inet input/forward/output drops both IP families in both directions. Linux delivers
+some reserved link-local MAC frames directly on the workspace tap, bypassing
+bridge hooks. Every NIC therefore pins a 15-character `ws-<digest>` host interface
+name in its exact device configuration. Inet INPUT and ARP INPUT both drop
+`iifname "ws-*"` with counters; ARP OUTPUT also drops `oifname "ws-*"` to prevent
+node-originated ARP on a tap. All three tables are under exact-ruleset verification.
+The ARP protocol handler runs outside inet hooks; reserved-MAC ARP can otherwise
+make the node answer requests and learn forged neighbours. Ordinary bridge
+forwarding remains covered by bridge prerouting; ARP has no forwarding hook.
+The prefix fence is installed before start, avoiding a tap discovery race; `ws-*`
+is reserved for workspace interfaces. Incus refuses an occupied interface name,
+so a truncated digest collision fails creation. Running/frozen VM checks also
+verify that the expected tap belongs to `vegbr-ws`.
+`security.guestapi=false` is mandatory in the exact instance config. The founder's
+2026-10-30 decision accepts **only Incus's own per-VM AF_VSOCK control channel**
+as an exception to invariant 4. This is not a guest-accessible host management
+API or an exception for arbitrary host listeners. The live listener must belong
+to the verified systemd `incusd` PID at create/start. Template builds check that
+the guest's only AF_VSOCK listener is the exact
+`/usr/libexec/incus/incus-agent.linux.x86_64` executable on port 8443, and that its
+systemd SSH generator is masked. Neither host nor guest listeners are monitored
+continuously; guest root can open additional listeners after boot. Incus chooses a dynamic host CID 2 port.
+
+Incus 6.23.0's `authenticateAgentCert` first resolves the connecting vsock CID to
+its local VM and checks its TLS client certificate against that VM's agent
+certificate. Root in that VM can read its runtime `agent.crt`/`agent.key`; these
+are platform identities, not owner credentials. The certificate grants this
+VM's guest-API router, not the normal Incus host/project/instance router.
+When enabled, that router permits the VM's `user.*`/`cloud-init.*` config,
+metadata, devices and own events; PATCH `/1.0` can mark that VM Started/Ready.
+Image export additionally requires `security.guestapi.images`. The readiness
+PATCH is also refused when guest API is disabled (source-verified; the drill
+uses read-only GETs).
+With guest API disabled, config, config-key, metadata, device, image-export and
+event endpoints return 403; known endpoints without a client certificate return
+401. Host/project/other-instance management paths are absent (404, even with
+the agent identity). Unknown routes also return 404 without authentication.
+The API roots remain readable with the agent certificate: `/` lists `/1.0`;
+`/1.0` returns only `api_version`, `instance_type`, this VM's `state` and
+`location` (the node hostname). This hostname disclosure is recorded explicitly;
+it must not be described as zero host information.
+
+The containment drill inventories all node listeners, scans ports 1–4096,
+common service ports, every live Incus port and its neighbours on CID 2, CID 1,
+reserved and self/peer CIDs with guest API on and off. Only the inventoried CID 2
+Incus port may connect. Every endpoint tried and status is recorded, with the
+VM's own identity loaded only inside that disposable guest and never printed or
+exported. An echo listener and guest-API-on requests provide positive controls.
+This bounded scan and exact endpoint inventory are regression evidence, not
+proof about every future port or Incus version. Repeat after Incus upgrades.
+See [the containment drill](../reviews/p2/containment-1.md) for hardware must-prove
+requirements and the precise carve-out evidence. Incus's
 accept rules cannot override a drop verdict. The bridge is checked for addresses
 and conflicting config; expanded VM devices/config are checked before use.
 Every drop rule has a live packet/byte counter; verification checks the rule
@@ -85,7 +137,7 @@ adds no SSH access or provisioned credentials to guests.
 
 ## Warm worktrees inside a workspace
 
-Template **2.5.0** installs `veg-guest 0.1.0`, a guest-only executable with no
+Template **2.6.0** installs `veg-guest 0.1.0`, a guest-only executable with no
 credentials, listener, host counterpart or remote execution path. Run it as
 `ubuntu` inside the workspace VM. The host CLI, node and broker do not call it.
 The future #VOBP4T5 stdio tenant MCP can call the same local commands.
@@ -277,7 +329,12 @@ veg restore my-project clean-1793350000-123456789
 
 **Restore rolls back this workspace's local disks and the instance's own Incus
 configuration and devices to the snapshot. It does not undo pushes, messages,
-spend or anything outside the VM.** It stops the VM, takes a clean
+spend or anything outside the VM.** It first validates the target snapshot's
+saved instance configuration/devices and custom-volume configuration, then checks
+snapshot pool admission before stopping the VM. A full pool refuses restore while
+the running VM remains running: the required pre-restore pair cannot be skipped;
+free capacity through deliberate operator action before retrying. It then stops
+the VM, takes a clean
 pre-restore pair, verifies both snapshots exist, then rolls back the VM root
 and its dedicated custom block volume. A failed pre-snapshot aborts rollback.
 The pre-restore pair is listed as a clean snapshot and can itself be restored.
@@ -324,9 +381,16 @@ after admission, just as with workspace creation. This is not a storage quota.
 
 A pending capture/deletion blocks start and further snapshot mutations. The
 journal records whether any Incus snapshot mutation may have started, fsynced
-before the first request. A failed freeze removes its own no-mutation record.
-On the next tick, a crash record proving no mutation was attempted allows
-unfreeze and removal (`SNAPSHOT-RECOVERED`). A possible mutation remains blocked
+before the first request. Capture also fsyncs a `frozen-by-capture` marker naming
+that crash capture **before** requesting freeze. It retains this marker on a
+failed freeze request (whose outcome may be uncertain) or a failed resume.
+Tick resumes a frozen VM only with that marker, a matching pre-mutation or
+complete capture record, and no restore barrier or incomplete journal write.
+A pre-mutation record is then removed (`SNAPSHOT-RECOVERED`); successful resume
+clears the marker. A frozen VM without capture ownership stays frozen and emits
+`SNAPSHOT-FROZEN-UNOWNED`, preserving operator pauses and future panic freezes made outside a capture's freeze window.
+An `incus pause` that lands during that window is undone by the capture's own resume, because `incus pause` does not
+take the workspace lock; the Phase 4 panic freeze must take that lock (or check the marker). A possible mutation remains blocked
 with `SNAPSHOT-FROZEN` or `SNAPSHOT-STUCK`; inspect **both** Incus namespaces.
 Never remove an uncertain pending record without reconciling its pair. Rollback of two disks cannot be one Incus transaction: a durable
 `restore.json` records target and pre-pair before the first rollback. A failed or
@@ -362,3 +426,13 @@ snapshot service/timer files over its read-only transport disk, with recorded
 SHA-256 checksums. Restore fault coverage includes a real Incus volume rollback
 failure, a pinned restore barrier through an expired tick, and frozen capture
 recovery/refusal.
+
+#VOBP2T10 also recovers interruption after a capture was marked ready but before
+resume completed, provided its durable capture freeze marker still names that
+complete pair. Journal validity and the absence of a restore barrier alone never
+permit thawing. Possible partial mutations continue to refuse automatic resume.
+
+Restore refuses snapshots taken before #VOBP2T10 when their saved instance config
+lacks `security.guestapi=false` or their NIC lacks the pinned `host_name`. Saved
+config is validated before stopping the running VM or rolling back either disk;
+older snapshots are not migrated automatically.

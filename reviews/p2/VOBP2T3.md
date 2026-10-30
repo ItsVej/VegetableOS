@@ -10,8 +10,10 @@
 Adds the T3 languages and runtimes tier of `plans/agent-toolkit.md` to the Ubuntu 26.04 template (version 2.1.x): uv,
 mise, Volta with Node 24, pnpm 12.15.0 (matching this repo), Bun, Ruff, rustup with Cargo, Clippy, rustfmt and
 rust-analyzer, the .NET SDK, and sccache (installed, opt-in, not wired in). Every input is pinned by URL and SHA-256 or
-comes from the signed package snapshot, and toolchains are pre-installed at build time: nothing downloads on first boot or
-first use (rustup self-update off, uv Python downloads off, mise auto-install off, update notifiers and telemetry off).
+comes from the signed package snapshot, and toolchains are pre-installed at build time, so their default version checks and the tested offline operations need no
+first-boot download. This does not disable project-triggered installs: rustup may fetch a toolchain selected by
+`rust-toolchain.toml`, and Volta may fetch versions pinned in `package.json`. Those requests still require allowed egress.
+Rustup self-update, uv Python downloads, mise auto-install, update notifiers and telemetry are off.
 Volta owns `node` and `npm`, standalone pnpm comes first through `/usr/local/bin`, and mise runs only when called. The
 same environment reaches non-shell processes through `/etc/environment` and `environment.d`. pnpm and uv clone files
 instead of copying them.

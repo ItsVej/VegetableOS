@@ -109,6 +109,8 @@ awk -v pattern="$updater_pattern" '$1 ~ pattern {if ($2 != "masked") exit 1; pri
 # No package indexes, build inputs, SSH daemon, keys, account login or cloud agent credentials.
 chroot root systemctl disable ssh.service ssh.socket 2>/dev/null || :
 chroot root systemctl mask ssh.service ssh.socket
+mkdir -p root/etc/systemd/system-generators
+ln -s /dev/null root/etc/systemd/system-generators/systemd-ssh-generator
 rm -f root/etc/ssh/ssh_host_* root/root/.bash_history root/var/lib/systemd/random-seed root/etc/ssl/private/*
 rm -rf root/opt/template-debs root/var/lib/cloud/* root/var/log/* root/var/cache/apt/archives/* root/var/lib/apt/lists/* root/var/lib/ubuntu-advantage/private/*
 rm -f root/usr/sbin/policy-rc.d root/etc/machine-id root/var/lib/dbus/machine-id
@@ -147,6 +149,7 @@ printf '[Unit]\nJobRunningTimeoutSec=10s\n' > 'root/etc/systemd/system/dev-disk-
 chroot root systemctl enable veg-workspace-volume.service
 (cd /work && sha256sum -c veg-guest.sha256)
 install -m 755 /work/veg-guest root/usr/local/bin/veg-guest
+install -D -m 644 /work/veg-guest-provenance.json root/usr/share/vegetableos/veg-guest-provenance.json
 chroot root /usr/local/bin/veg-guest --version
 chroot root btrfs --version
 python3 - <<'BASE_PACKAGES'

@@ -1,0 +1,55 @@
+# Round-2 review of #VOBP2T10 (`b747b63` on `1ef7d89`)
+
+**Verdict: not a CLEAN REVIEW, but nothing blocks the merge.** The code is clean: all round-1 code findings are fixed and backed by tests and VM evidence. Two text fixes remain, plus one cosmetic nit.
+
+I worked read-only: `git diff c19600a HEAD`, reads of files at HEAD, the PR draft and the r3 evidence. I didn't build or run anything.
+
+**The tested tree matches HEAD.** The r3 suites ran at `9a8f170`, not HEAD. At HEAD, these files have the same SHA256 as in the r3 manifest:
+- `net.rs`, `snapshot.rs`, `workspace.rs` and `vsock.rs`
+- `containment.py`, `containment-channels.py`, `restore.sh` and `workspace.sh`
+- `docs/workspaces.md`, `reviews/p2/VOBP2T10.md` and `reviews/p2/containment-1.md`
+
+The four node source files also equal the cached image build stage, and that stage's binary equals the shipped one. From the diff, the only other changes are the parent's edits to `AGENTS.md`, `beta-conclusion.md` and the plan.
+
+## Round-1 findings
+
+| Finding | Status |
+|---|---|
+| **M1** ARP | **Resolved.** <br>• **Fence:** a new exact `arp veg_workspace` table drops `input iifname "ws-*"` and `output oifname "ws-*"`, with counters (`net.rs:23-35`). <br>• **Lifecycle:** it is created and deleted with the other two tables (`net.rs:166-169`) and checked by the family-agnostic exact match in `validate`; there is a unit test (`net.rs:211-217`). <br>• **Drill:** `arp_local()` runs 12 request/reply cases. Before the ARP fix, `01:80:c2:00:00:0e` reached the node: it answered the request and learned the sender's MAC from the reply. All 12 have scratch positives. Fenced and production phases show no ARP INPUT, no replies and no learning, with emission and drop counters required. Evidence: `ARP-LINK-LOCAL-SUMMARY` in r3. <br>• **Records:** the hardware must-prove list (`containment-1.md:576-581`) and the plan entry now include ARP. |
+| **M2** freeze ownership | **Resolved.** <br>• **Marker:** the `frozen-by-capture` marker is written durably before the freeze and kept if the freeze or resume fails (`snapshot.rs:417-426`, `:497-503`). <br>• **Tick rules:** tick resumes a VM only when the marker names a crash capture and matches either the single pending record that hasn't mutated anything or a complete pair, with no restore barrier. An unowned freeze stays frozen with `SNAPSHOT-FROZEN-UNOWNED`. `allow_start` refuses while the marker exists. <br>• **Tests:** the new red unit test fails against the starting HEAD. The unit tests cover owned, unowned, mismatched, invalid, barrier and failed-resume cases. `restore.sh` proves a pause with no marker stays frozen. I traced crash points (before the freeze, after the freeze, after resume but before the marker is removed); each recovers or fails closed. |
+| L1 invariant 4 | Resolved: `AGENTS.md:18-20` cites decision 44. |
+| L2 listener overclaims | Resolved: `beta-conclusion.md:374-376` and `docs/workspaces.md:76-77` now say "refused at create/start or template build; neither monitored continuously". |
+| L3 401 scope | Resolved: `beta-conclusion.md:370-371`. |
+| L4 stale text | Mostly resolved in the commit. The PR draft regressed (see N1). |
+| L5 evidence ordering | Resolved: earlier template and worktree replays are labelled as earlier evidence. |
+| L6 test gaps | Resolved: <br>• Each case has a production-sender positive, or a check that the production NIC policy exactly matches the scratch sender's. <br>• Production `ws-alpha` gets a vsock scope inventory, which the self-test enforces. <br>• `WORKSPACE-TAP-MASTER-RED` covers the tap-master check. |
+| L7 pre-T10 snapshots | Resolved: `docs/workspaces.md:434`. |
+
+## New findings
+
+**N1 (Low, PR draft accuracy): the draft describes the wrong commit and contradicts HEAD.**
+- `VOBP2T10-pr.md:17` names "Amended local commit `9a8f170…`, tree `0a149ab…`", and `:40` says the suites passed "at the exact commit/tree above". HEAD is `b747b63`.
+- `:11` says the parent-owned decision, plan and invariant files "are untouched here". `b747b63` changes:
+  - `AGENTS.md:19-20`
+  - `beta-conclusion.md:368-376`
+  - `beta-phased-plan.md:1017-1029`
+- **Fix:**
+  - Name `b747b63`.
+  - State that the suites ran at `9a8f170` and that HEAD differs only in those three docs.
+  - Drop the "untouched" sentence and the "Opus follow-up remains with the parent" line in Risks (`:56`).
+
+**N2 (Low, docs claim slightly broader than the code): an operator pause can still be undone during a capture's freeze window.**
+- `docs/workspaces.md:390-391` says the marker logic preserves operator pauses and future panic freezes. `VOBP2T10.md:17-18` and the comment at `snapshot.rs:320-321` say the same.
+- In practice, capture checks Running at `snapshot.rs:431` and always resumes at `:497`. An `incus pause` that lands between those lines is undone, either by capture's own resume or, if the freeze request errored, by tick (the marker matches a pending record that hasn't mutated anything). `incus pause` doesn't take `workspace.lock`.
+- The window is narrow and existed before this PR, so the ownership model is right.
+- **Fix:** qualify the wording to pauses "outside a capture window". Add a #VOBP4 note that panic freeze must take `workspace.lock` (or check the marker), so it serialises with capture.
+
+**Nit:** `containment-channels.py:373` has a comment indented one level too deep after the new production block. Python ignores it, but it reads as if it belongs inside the previous block.
+
+## What holds
+- **Fence scope:** the fence change is the minimum needed. The ARP rules match only `ws-*` taps, so normal bridge-delivered ARP (with `iif` = `vegbr-ws`) stays under the bridge `input` drop. Nothing Incus needs is affected.
+- **Vsock carve-out:** it matches decision 44 as now worded. 401 appears only on guest-API routes, the hostname disclosure is recorded, and listener checks are described as point-in-time. The production-workspace scope proof closes the gap I flagged in round 1.
+- **Credentials:** none enter a guest. Each VM's own agent identity stays inside the VM that requested it.
+- **Restore claim:** the docs still say restore covers the local disk only.
+
+Fixing N1 (and ideally N2) makes this clean. Neither needs code changes or new VM runs.

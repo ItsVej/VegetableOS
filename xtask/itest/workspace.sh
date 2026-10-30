@@ -22,6 +22,9 @@ mount --bind /run/workspace-bin/veg-node /usr/bin/veg-node
 export PATH=/run/workspace-bin:/usr/sbin:/usr/bin
 systemctl start incus.service
 incus admin waitready --timeout=60
+ss --vsock --listen --processes --no-header
+[[ -d /sys/module/vsock_diag ]]
+echo 'WORKSPACE-VSOCK-DIAGNOSTICS PASS: kernel diagnostic module visible'
 printf 'label: gpt\n,19G,L\n' | sfdisk "$disk"
 udevadm settle
 part=$(blkid -s PARTUUID -o value /dev/disk/by-id/virtio-POOL-TEST-part1)
@@ -41,6 +44,7 @@ echo WORKSPACE-EXPANDED-CONFIG-END
 echo WORKSPACE-NFT-BEGIN
 nft list table bridge veg_workspace
 nft list table inet veg_workspace
+nft list table arp veg_workspace
 echo WORKSPACE-NFT-END
 veg-node workspace start alpha
 veg-node workspace start alpha | grep 'already running'
@@ -54,6 +58,26 @@ ready() {
     return 1
 }
 ready alpha
+# Move only the expected tap off its bridge, preserving the exact Incus config.
+# checked_instance must reject the live topology before any lifecycle mutation.
+alpha_tap=$(incus query /1.0/instances/ws-alpha | jq -r '.expanded_devices.eth0.host_name')
+[[ $(cat "/sys/class/net/$alpha_tap/brport/isolated") == 1 ]]
+ip link add workspace-wrong type bridge
+ip link set "$alpha_tap" master workspace-wrong
+if veg-node workspace verify alpha >/run/tap-master-refused 2>&1; then exit 1; fi
+cat /run/tap-master-refused
+grep -q 'workspace tap is not on vegbr-ws' /run/tap-master-refused
+# Recreate the NIC through Incus: detaching a bridge port resets its flags,
+# and deleting the scratch bridge while the live tap exists can detach it.
+# Mask only this scratch guest's boot waits before the recovery restart.
+incus exec ws-alpha -- systemctl mask systemd-networkd-wait-online.service NetworkManager-wait-online.service
+incus stop ws-alpha
+ip link delete workspace-wrong
+veg-node workspace start alpha
+ready alpha
+[[ $(cat "/sys/class/net/$alpha_tap/brport/isolated") == 1 ]]
+veg-node workspace verify alpha
+echo 'WORKSPACE-TAP-MASTER-RED PASS: unchanged instance config refused on wrong live bridge; accepted after restoration'
 incus exec ws-alpha -- findmnt -rn --mountpoint /workspace -o SOURCE,FSTYPE,OPTIONS | tee /run/workspace-mount
 [[ $(awk '{print $2}' /run/workspace-mount) == btrfs ]]
 grep -q 'compress=zstd:1' /run/workspace-mount
@@ -256,6 +280,7 @@ nft list ruleset
 echo WORKSPACE-NFT-COUNTERS-END
 nft delete table bridge veg_workspace
 nft delete table inet veg_workspace
+nft delete table arp veg_workspace
 filter_off_probe reachable
 python3 -c "import socket; socket.create_connection(('10.231.0.3',9000),2).close(); print('FILTER-OFF NODE-TO-PEER REACHABLE')"
 echo 'WORKSPACE-FENCE-RED PASS: identical filter-off node/peer probes reachable only with veg tables removed'
@@ -303,6 +328,7 @@ echo 'WORKSPACE-VSOCK-RED PASS: start/create refused with extra listener; both p
 veg-node workspace verify alpha
 nft delete table bridge veg_workspace
 nft delete table inet veg_workspace
+nft delete table arp veg_workspace
 if veg-node workspace verify alpha >/run/workspace-nft-red.log 2>&1; then echo 'missing nft fence was accepted'; exit 1; fi
 cat /run/workspace-nft-red.log
 grep -q 'deny-all nftables fence missing or changed' /run/workspace-nft-red.log
@@ -330,5 +356,6 @@ incus storage delete workspaces
 ! vgs veg-workspaces >/dev/null 2>&1
 nft delete table bridge veg_workspace
 nft delete table inet veg_workspace
+nft delete table arp veg_workspace
 systemctl stop incus.service incus.socket
 echo WORKSPACE-SUITE-COMPLETE

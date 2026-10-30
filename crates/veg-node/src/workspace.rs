@@ -58,23 +58,31 @@ pub fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<Stri
 }
 
 use serde_json::{Value, json};
-const TEMPLATE: &str = "ubuntu-26.04-2.5.0";
+const TEMPLATE: &str = "ubuntu-26.04-2.6.0";
+fn tap_name(project: &str) -> String {
+    // IFNAMSIZ is 16 including NUL. Incus refuses a name already in use; a
+    // truncated-digest collision fails creation rather than sharing a port.
+    format!(
+        "ws-{}",
+        &veg_common::identity::digest_hex(project.as_bytes())[..12]
+    )
+}
 fn devices(project: &str) -> Value {
     json!({
         "root": {"type":"disk", "path":"/", "pool":"workspaces", "size":"12GiB"},
         "workspace": {"type":"disk", "pool":"workspaces", "source":format!("ws-{project}"), "io.bus":"virtio-blk"},
-        "eth0": {"type":"nic", "network":"vegbr-ws", "name":"eth0", "security.mac_filtering":"true", "security.ipv4_filtering":"true", "security.ipv6_filtering":"true", "security.port_isolation":"true", "ipv4.address":"none", "ipv6.address":"none"}
+        "eth0": {"type":"nic", "network":"vegbr-ws", "name":"eth0", "host_name":tap_name(project), "security.mac_filtering":"true", "security.ipv4_filtering":"true", "security.ipv6_filtering":"true", "security.port_isolation":"true", "ipv4.address":"none", "ipv6.address":"none"}
     })
 }
 fn config(project: &str) -> Value {
     json!({"user.vegetableos.project":project, "user.vegetableos.template":TEMPLATE,
-        "security.secureboot":"false", "boot.autostart":"false", "limits.cpu":"2", "limits.memory":"2GiB"})
+        "security.secureboot":"false", "security.guestapi":"false", "boot.autostart":"false", "limits.cpu":"2", "limits.memory":"2GiB"})
 }
-fn desired(project: &str) -> Value {
+pub(crate) fn desired(project: &str) -> Value {
     json!({"name":format!("ws-{project}"), "type":"virtual-machine", "profiles":[],
         "expanded_devices":devices(project), "expanded_config":config(project)})
 }
-fn validate_instance(instance: &Value, project: &str) -> Result<(), String> {
+pub(crate) fn validate_instance(instance: &Value, project: &str) -> Result<(), String> {
     let expected = desired(project);
     for key in ["name", "type", "profiles", "expanded_devices"] {
         if instance[key] != expected[key] {
@@ -117,7 +125,7 @@ pub(crate) fn volume_path(project: &str) -> String {
 fn volume_config(project: &str) -> Value {
     json!({"size":"4GiB", "user.vegetableos.project":project})
 }
-fn validate_volume(volume: &Value, project: &str) -> Result<(), String> {
+pub(crate) fn validate_volume(volume: &Value, project: &str) -> Result<(), String> {
     if volume["name"] != format!("ws-{project}")
         || volume["type"] != "custom"
         || volume["content_type"] != "block"
@@ -148,6 +156,13 @@ pub(crate) fn checked_instance(project: &str) -> Result<Value, String> {
         &get_volume(project)?.ok_or("workspace block volume is missing")?,
         project,
     )?;
+    if matches!(instance["status_code"].as_u64(), Some(103 | 110)) {
+        let master = fs::read_link(format!("/sys/class/net/{}/master", tap_name(project)))
+            .map_err(|e| format!("workspace tap identity: {e}"))?;
+        if master.file_name().is_none_or(|n| n != "vegbr-ws") {
+            return Err("workspace tap is not on vegbr-ws; refusing".into());
+        }
+    }
     Ok(instance)
 }
 pub(crate) fn state(project: &str, action: &str) -> Result<(), String> {
@@ -184,7 +199,7 @@ fn create(project: &str) -> Result<(), String> {
     let image = crate::incus::api("GET", &format!("/images/{fingerprint}"), None, false)?
         .ok_or("template image missing")?;
     if image["type"] != "virtual-machine"
-        || image["properties"]["version"] != "2.5.0"
+        || image["properties"]["version"] != "2.6.0"
         || image["properties"]["os"] != "Ubuntu"
     {
         return Err("versioned template identity mismatch".into());
@@ -321,6 +336,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
 mod tests {
     use super::*;
     #[test]
+    fn tap_names_fit_linux_and_the_fence_namespace() {
+        for project in ["a", "demo", &"x".repeat(40)] {
+            assert_eq!(tap_name(project).len(), 15);
+            assert!(tap_name(project).starts_with("ws-"));
+            assert_eq!(tap_name(project), tap_name(project));
+        }
+        assert_ne!(tap_name("alpha"), tap_name("beta"));
+    }
+    #[test]
     fn expanded_devices_reject_host_paths_and_every_extra_device() {
         let good = desired("demo");
         assert!(validate_instance(&good, "demo").is_ok());
@@ -367,6 +391,11 @@ mod tests {
             let mut bad = good.clone();
             bad["expanded_config"][key] = "true".into();
             assert!(validate_instance(&bad, "demo").is_err(), "{key}");
+        }
+        for value in [json!("true"), Value::Null] {
+            let mut bad = good.clone();
+            bad["expanded_config"]["security.guestapi"] = value;
+            assert!(validate_instance(&bad, "demo").is_err());
         }
         let mut bad = good;
         bad["type"] = "container".into();

@@ -16,7 +16,7 @@
 
 ## What it does
 
-`veg-node workspace` creates one persistent Incus VM per project from template 2.4.0, after #VOBP2T1 pool admission and
+`veg-node workspace` creates one persistent Incus VM per project from a versioned template, after #VOBP2T1 pool admission and
 the #VOBP2T2 precondition: it refuses to create or start while any AF_VSOCK listener is held by a process other than
 `incusd`. Each VM has a 12 GiB root on the LVM-thin pool and a dedicated 4 GiB custom block volume. The guest formats it
 btrfs and mounts it at `/workspace` with `compress=zstd:1,noatime`; the unmounted path is root-owned and mode 0555, so a
@@ -46,7 +46,9 @@ disposable dev VM in Docker, at `6341b3a`. `cargo-deny` ran `--offline` against 
 - `mise run check` (214 Rust tests) and `mise run deny` pass. The cached-image boot and unit checks pass with the current
   `veg-node` and assert `/usr/bin/veg` is absent; the Containerfile and Docker build context are unchanged from the
   parent, so no image rebuild is needed.
-- Template 2.4.0 built twice with identical `tools.json`; the diskless template smoke passes.
+- Template **2.4.0** built twice with identical `tools.json`; the diskless template smoke passes at the original
+  `6341b3a` evidence revision. T7 subsequently advanced the stack to 2.5.0; T10 advances it to 2.6.0 and records fresh
+  template/workspace coverage separately. The historical T6 run is not evidence for those later template versions.
 - `cargo xtask itest workspace` passes: create, write, stop, start, the file persists; btrfs mounted with `zstd:1` and
   `noatime`; the agent can write only to the mounted volume; delete removes the VM and its volumes and leaves the peer.
 - **Fence is load-bearing:** the drop counters rise after the containment probes. A scratch probe VM with Incus's

@@ -42,7 +42,9 @@ on the workstation with a fresh one.
 - The real `cargo xtask image` passes: the Containerfile's node stage builds `veg-node`, and its final step enables the
   timer; image, rechunk and `bootc container lint` checks pass. The ISO was rebuilt from that image (with a task-local
   copy of the ISO script whose package install was replaced by presence checks; the committed script is unchanged).
-- `cargo xtask itest restore` passes on that ISO, with the release `veg-node` taken from the real image: files written to
+- `cargo xtask itest restore` passes on that ISO, staging the bench-built debug `veg-node` and debug `veg`, plus
+  `target/release/veg-node` from the bench (not extracted from the image). The main assertions used debug `veg-node`;
+  the release binary was exercised only for the test-clock rejection: files written to
   the root disk and `/workspace`, deleted with `find -delete`, and restored with matching hashes on both disks; the
   pre-restore pair restores the deleted state; a fault-injected pre-snapshot failure aborts with the disks untouched; a
   failed volume rollback leaves the barrier in place and both recovery pairs intact; the timer takes crash pairs of a

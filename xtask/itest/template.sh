@@ -50,7 +50,7 @@ alias="ubuntu-26.04-$version"
 incus image import "${artifacts[1]}" "${artifacts[0]}" --alias "$alias"
 incus profile create template-offline
 incus profile device add template-offline root disk path=/ pool=workspaces size=12GiB
-incus init "$alias" template-smoke --vm --profile template-offline -c security.secureboot=false -c limits.memory=2GiB -c limits.cpu=2
+incus init "$alias" template-smoke --vm --profile template-offline -c security.secureboot=false -c security.guestapi=false -c limits.memory=2GiB -c limits.cpu=2
 incus query /1.0/instances/template-smoke | jq -e '
     (.expanded_devices | keys) == ["root"] and
     .expanded_devices.root.pool == "workspaces" and

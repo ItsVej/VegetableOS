@@ -110,7 +110,7 @@ fn crash_if_admitted(
 }
 
 use crate::{incus, workspace as ws};
-use serde_json::json;
+use serde_json::{Value, json};
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
@@ -119,6 +119,7 @@ use std::{
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 const ROOT: &str = "/var/lib/vegetableos/snapshots";
+const CAPTURE_FREEZE: &str = "frozen-by-capture";
 use veg_common::RESTORE_SCOPE;
 
 // A thread-local journal root lets unit tests exercise the real entry guards.
@@ -203,7 +204,10 @@ fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
             .file_name()
             .into_string()
             .map_err(|_| "invalid journal filename")?;
-        if matches!(name.as_str(), "restore.json" | "broker-refresh-required") {
+        if matches!(
+            name.as_str(),
+            "restore.json" | "broker-refresh-required" | CAPTURE_FREEZE
+        ) {
             continue;
         }
         safe_path(&entry.path())?;
@@ -305,16 +309,40 @@ pub(crate) fn allow_start(project: &str) -> Result<(), String> {
         );
     }
     rows(project)?; // Pending captures/deletions also block start and mutations.
+    let marker = root().join(project).join(CAPTURE_FREEZE);
+    safe_path(&marker)?;
+    if marker.exists() {
+        return Err("capture freeze recovery required; run snapshot tick before continuing".into());
+    }
     Ok(())
 }
 
-// Only a durable no-mutation record can be discarded automatically. A failed
-// resume retains the record so the next tick retries without admitting writers.
+// Only a durable capture owner marker authorises tick to resume a frozen VM.
+// An operator pause (or future panic freeze) outside a capture's freeze window is never
+// undone by this timer; panic must take the workspace lock to stay outside that window.
 fn recover_pending(
     dir: &Path,
     frozen: bool,
     mut unfreeze: impl FnMut() -> Result<(), String>,
 ) -> Result<(), String> {
+    if dir.join("restore.json").exists() || dir.join(".pending").exists() {
+        return Err("SNAPSHOT-FROZEN: journal or restore recovery required".into());
+    }
+    let marker = dir.join(CAPTURE_FREEZE);
+    safe_path(&marker)?;
+    let owner = if marker.exists() {
+        let name = fs::read_to_string(&marker).map_err(|e| e.to_string())?;
+        let snapshot = Snapshot::parse(&name)?;
+        if snapshot.kind != Kind::Crash {
+            return Err("invalid capture freeze marker".into());
+        }
+        Some(name)
+    } else {
+        None
+    };
+    if frozen && owner.is_none() {
+        return Err("SNAPSHOT-FROZEN-UNOWNED: no capture freeze marker; operator or panic freeze left untouched".into());
+    }
     let pending: Vec<_> = fs::read_dir(dir)
         .map_err(|e| e.to_string())?
         .collect::<Result<Vec<_>, _>>()
@@ -336,8 +364,20 @@ fn recover_pending(
         .collect::<Result<Vec<_>, String>>()?;
     let pending: Vec<_> = pending.into_iter().filter(|(_, r)| !r.ready).collect();
     if pending.is_empty() {
-        if frozen {
-            return Err("SNAPSHOT-FROZEN: frozen VM without a recoverable capture record".into());
+        if let Some(owner) = owner {
+            // Check clean records and unexpected files too, before resuming.
+            let project = dir
+                .file_name()
+                .and_then(|p| p.to_str())
+                .ok_or("invalid journal directory")?;
+            if !rows(project)?.iter().any(|s| s.name == owner) {
+                return Err("SNAPSHOT-FROZEN: capture freeze marker has no complete pair".into());
+            }
+            if frozen {
+                unfreeze().map_err(|e| format!("SNAPSHOT-FROZEN: resume failed: {e}"))?;
+            }
+            remove(dir, CAPTURE_FREEZE)?;
+            println!("SNAPSHOT-RECOVERED: {}; no pending capture", dir.display());
         }
         return Ok(());
     }
@@ -350,7 +390,20 @@ fn recover_pending(
         .into());
     }
     if frozen {
+        if owner.as_deref() != Some(pending[0].1.snapshot.name.as_str()) {
+            return Err(
+                "SNAPSHOT-FROZEN: capture freeze marker does not match pending capture".into(),
+            );
+        }
         unfreeze().map_err(|e| format!("SNAPSHOT-FROZEN: resume failed: {e}"))?;
+    }
+    if let Some(owner) = owner {
+        if owner != pending[0].1.snapshot.name {
+            return Err(
+                "SNAPSHOT-STUCK: capture freeze marker does not match pending capture".into(),
+            );
+        }
+        remove(dir, CAPTURE_FREEZE)?;
     }
     remove(
         dir,
@@ -367,11 +420,10 @@ fn freeze_for_capture(
     name: &str,
     freeze: impl FnOnce() -> Result<(), String>,
 ) -> Result<(), String> {
-    if let Err(e) = freeze() {
-        remove(dir, &format!("{name}.json"))?;
-        return Err(e);
-    }
-    Ok(())
+    // A failed/timeout response may still have frozen the VM. Retain ownership
+    // and the pre-mutation record for tick to inspect even on request failure.
+    durable(dir, CAPTURE_FREEZE, name.as_bytes())?;
+    freeze()
 }
 fn capture(project: &str, kind: Kind, protected: &[&str]) -> Result<Option<Snapshot>, String> {
     allow_start(project)?;
@@ -449,6 +501,7 @@ fn capture(project: &str, kind: Kind, protected: &[&str]) -> Result<Option<Snaps
             started.elapsed().as_secs_f64() * 1000.0
         );
         resumed?;
+        remove(&directory(project)?, CAPTURE_FREEZE)?;
     }
     result?;
     println!(
@@ -483,6 +536,14 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
         return Err("no complete snapshot pair with that name".into());
     }
     verify_pair(project, name)?;
+    // Validate saved policy BEFORE stopping or rolling back either disk. Incus
+    // snapshot GETs have config/devices but no expanded fields or instance type.
+    let target = incus::api("GET", &paths(project, name)[0], None, false)?
+        .ok_or("target instance snapshot missing")?;
+    let volume = incus::api("GET", &paths(project, name)[1], None, false)?
+        .ok_or("target volume snapshot missing")?;
+    validate_target(&target, &volume, project)?;
+    crate::pool::snapshot_admit()?;
     ws::lifecycle("stop", project)?;
     with_pre_snapshot(
         || capture(project, Kind::Clean, &[name])?.ok_or("clean capture skipped".into()),
@@ -519,6 +580,18 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
         },
     )
 }
+fn validate_target(instance: &Value, volume: &Value, project: &str) -> Result<(), String> {
+    let instance = json!({"name":format!("ws-{project}"), "type":"virtual-machine",
+        "profiles":instance["profiles"], "expanded_config":instance["config"],
+        "expanded_devices":instance["devices"]});
+    ws::validate_instance(&instance, project)?;
+    let mut volume = volume.clone();
+    // Incus returns the snapshot's name, not its parent volume's name.
+    volume["name"] = json!(format!("ws-{project}"));
+    volume["type"] = json!("custom");
+    ws::validate_volume(&volume, project)
+}
+
 fn with_restore_barrier(
     dir: &Path,
     target: &str,
@@ -666,6 +739,27 @@ mod tests {
         );
     }
     #[test]
+    fn saved_snapshot_policy_is_validated_before_restore() {
+        let desired = ws::desired("alpha");
+        let instance = json!({"profiles":[], "config":desired["expanded_config"],
+            "devices":desired["expanded_devices"]});
+        let volume = json!({"name":"clean-1-0", "content_type":"block",
+            "config":{"size":"4GiB", "user.vegetableos.project":"alpha"}});
+        validate_target(&instance, &volume, "alpha").unwrap();
+        for key in ["raw.qemu", "security.guestapi"] {
+            let mut bad = instance.clone();
+            bad["config"][key] = json!("true");
+            assert!(validate_target(&bad, &volume, "alpha").is_err());
+        }
+        let mut bad = instance.clone();
+        bad["devices"]["workspace"]["source"] = json!("ws-beta");
+        assert!(validate_target(&bad, &volume, "alpha").is_err());
+        let mut bad_volume = volume;
+        bad_volume["config"]["size"] = json!("8GiB");
+        assert!(validate_target(&instance, &bad_volume, "alpha").is_err());
+    }
+
+    #[test]
     fn failed_or_interrupted_restore_blocks_start_prune_capture_and_success_clears() {
         let _journal = Journal::new();
         let dir = directory("alpha").unwrap();
@@ -701,6 +795,7 @@ mod tests {
         let s = Snapshot::parse("crash-1-0").unwrap();
         save("alpha", &s, false, false).unwrap();
         let dir = directory("alpha").unwrap();
+        durable(&dir, CAPTURE_FREEZE, s.name.as_bytes()).unwrap();
         let resumed = std::cell::Cell::new(false);
         recover_pending(&dir, true, || {
             resumed.set(true);
@@ -712,11 +807,84 @@ mod tests {
         allow_start("alpha").unwrap();
     }
     #[test]
+    fn frozen_without_capture_marker_is_left_frozen_even_with_a_ready_journal() {
+        let _journal = Journal::new();
+        let dir = directory("alpha").unwrap();
+        save("alpha", &Snapshot::parse("crash-1-0").unwrap(), true, true).unwrap();
+        assert!(
+            recover_pending(&dir, true, || panic!("operator/panic freeze resumed"))
+                .unwrap_err()
+                .contains("SNAPSHOT-FROZEN-UNOWNED")
+        );
+        // A pending record alone cannot prove who froze the VM either.
+        save(
+            "alpha",
+            &Snapshot::parse("crash-2-0").unwrap(),
+            false,
+            false,
+        )
+        .unwrap();
+        assert!(
+            recover_pending(&dir, true, || panic!("unowned pending freeze resumed"))
+                .unwrap_err()
+                .contains("SNAPSHOT-FROZEN-UNOWNED")
+        );
+    }
+    #[test]
+    fn frozen_ready_capture_resumes_only_with_its_marker_and_no_barrier() {
+        let _journal = Journal::new();
+        let dir = directory("alpha").unwrap();
+        let s = Snapshot::parse("crash-1-0").unwrap();
+        save("alpha", &s, true, true).unwrap();
+        durable(&dir, CAPTURE_FREEZE, s.name.as_bytes()).unwrap();
+        assert!(
+            allow_start("alpha")
+                .unwrap_err()
+                .contains("capture freeze recovery")
+        );
+        for file in ["restore.json", ".pending", "unexpected"] {
+            fs::write(dir.join(file), b"{}").unwrap();
+            assert!(recover_pending(&dir, true, || panic!("unsafe resume")).is_err());
+            fs::remove_file(dir.join(file)).unwrap();
+            assert!(dir.join(CAPTURE_FREEZE).exists());
+        }
+        assert!(recover_pending(&dir, true, || Err("failed".into())).is_err());
+        assert!(dir.join(CAPTURE_FREEZE).exists());
+        let resumed = std::cell::Cell::new(false);
+        recover_pending(&dir, true, || {
+            resumed.set(true);
+            Ok(())
+        })
+        .unwrap();
+        assert!(resumed.get());
+        assert!(!dir.join(CAPTURE_FREEZE).exists());
+        allow_start("alpha").unwrap();
+    }
+    #[test]
+    fn mismatched_or_invalid_capture_marker_never_resumes() {
+        let _journal = Journal::new();
+        let dir = directory("alpha").unwrap();
+        save(
+            "alpha",
+            &Snapshot::parse("crash-1-0").unwrap(),
+            false,
+            false,
+        )
+        .unwrap();
+        for marker in ["crash-2-0", "clean-1-0", "invalid"] {
+            durable(&dir, CAPTURE_FREEZE, marker.as_bytes()).unwrap();
+            assert!(recover_pending(&dir, true, || panic!("unsafe resume")).is_err());
+            assert!(dir.join(CAPTURE_FREEZE).exists());
+        }
+    }
+
+    #[test]
     fn possible_mutation_stays_blocked_and_failed_resume_keeps_record() {
         let _journal = Journal::new();
         let s = Snapshot::parse("crash-1-0").unwrap();
         let dir = directory("alpha").unwrap();
         save("alpha", &s, false, true).unwrap();
+        durable(&dir, CAPTURE_FREEZE, s.name.as_bytes()).unwrap();
         for (frozen, alert) in [(true, "SNAPSHOT-FROZEN"), (false, "SNAPSHOT-STUCK")] {
             assert!(
                 recover_pending(&dir, frozen, || panic!("unsafe resume"))
@@ -734,20 +902,24 @@ mod tests {
         assert_blocked("incomplete snapshot pair");
     }
     #[test]
-    fn freeze_failure_removes_only_its_own_pending_record() {
+    fn freeze_failure_retains_capture_ownership_for_tick() {
         let _journal = Journal::new();
-        let good = Snapshot::parse("clean-1-0").unwrap();
         let pending = Snapshot::parse("crash-2-0").unwrap();
-        save("alpha", &good, true, true).unwrap();
         save("alpha", &pending, false, false).unwrap();
+        let dir = directory("alpha").unwrap();
         assert_eq!(
-            freeze_for_capture(&directory("alpha").unwrap(), &pending.name, || Err(
-                "freeze failed".into()
-            )),
+            freeze_for_capture(&dir, &pending.name, || {
+                assert_eq!(
+                    fs::read_to_string(dir.join(CAPTURE_FREEZE)).unwrap(),
+                    pending.name
+                );
+                Err("freeze failed".into())
+            }),
             Err("freeze failed".into())
         );
-        assert_eq!(rows("alpha").unwrap()[0].name, good.name);
-        assert_eq!(rows("alpha").unwrap().len(), 1);
+        assert!(dir.join(CAPTURE_FREEZE).exists());
+        assert!(dir.join(format!("{}.json", pending.name)).exists());
+        recover_pending(&dir, false, || panic!("VM is running")).unwrap();
         allow_start("alpha").unwrap();
     }
     #[test]
