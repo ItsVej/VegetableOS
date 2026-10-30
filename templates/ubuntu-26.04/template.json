@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "version": "2.5.0",
+  "version": "2.6.0",
   "architecture": "x86_64",
   "source_date_epoch": 1793232000,
   "tools": [
@@ -801,8 +801,8 @@
     {
       "name": "chromium",
       "version": "148.0.7778.96",
-      "license": "BSD-3-Clause",
-      "source_url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/148.0.7778.96",
+      "license": "LicenseRef-Google-Chrome-Terms",
+      "source_url": "https://www.google.com/chrome/terms/",
       "purpose": "Pinned Playwright Chromium browser with an exact-path AppArmor userns profile. No update service or crash upload.",
       "command": ["chromium", "--version"],
       "pattern": "148\\.0\\.7778\\.96"
@@ -811,7 +811,7 @@
       "name": "chromium-headless-shell",
       "version": "148.0.7778.96",
       "license": "BSD-3-Clause",
-      "source_url": "https://chromium.googlesource.com/chromium/src/+/refs/tags/148.0.7778.96",
+      "source_url": "https://googlechromelabs.github.io/chrome-for-testing/",
       "purpose": "Pinned Playwright Chromium browser with an exact-path AppArmor userns profile. No update service or crash upload.",
       "command": ["chromium-headless-shell", "--version"],
       "pattern": "148\\.0\\.7778\\.96"

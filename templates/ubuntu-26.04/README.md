@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **2.5.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **2.6.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Harnesses and model clients remain separate tasks.
 
@@ -430,12 +430,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-2.3.0.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-2.6.0.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-2.3.0.metadata.tar.xz \
-  target/template/ubuntu-26.04-2.3.0.qcow2 --alias ubuntu-26.04-2.3.0
+incus image import target/template/ubuntu-26.04-2.6.0.metadata.tar.xz \
+  target/template/ubuntu-26.04-2.6.0.qcow2 --alias ubuntu-26.04-2.6.0
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -555,6 +555,11 @@ path rejects the larger runtime image. The nested workspace has a root disk
 only, no NIC and no host-path mounts. Tests use `incus exec` over the guest agent,
 not SSH. Incus's ephemeral vsock agent identity is runtime platform transport,
 not a provisioned owner/model/cloud credential; it is not baked into the image.
+The founder's 2026-10-30 carve-out permits only the exact incus-agent executable
+on guest AF_VSOCK port 8443. The guest systemd SSH generator is masked; any
+additional listener fails smoke. `security.guestapi=false` is pinned. See
+[the channel scope proof](../../reviews/p2/containment-1.md) for agent-certificate
+permissions, the minimal handshake hostname disclosure and host/peer negatives.
 All inventory commands run offline; literal IPv4/IPv6 SSH probes must fail,
 only loopback may exist, and account/configuration/state trees (including `/opt`
 and `/usr/local`) are scanned for
@@ -605,10 +610,11 @@ this fixed mount path. See [workspace lifecycle](../../docs/workspaces.md).
 `veg-guest 0.1.0` is compiled offline from this repository with the pinned Rust
 compiler using `--target x86_64-unknown-linux-gnu` and
 `RUSTFLAGS='-C target-feature=+crt-static'`. It is a static PIE executable;
-`build.py` records its SHA-256 and assembly checks it before installing it at
+`build.py` refuses dirty guest source inputs and records the source commit, clean state and binary SHA-256
+in `artifacts.json` and the installed `veg-guest-provenance.json`. Assembly checks the binary hash before installing it at
 `/usr/local/bin/veg-guest`. Assembly runs `--version` in the Ubuntu chroot; the
-workspace integration runs it as the agent account in Ubuntu 26.04. Its only
-linked crate dependencies are the workspace's existing serde/serde_json stack,
+workspace integration runs it as the agent account in Ubuntu 26.04. Its
+linked crate dependencies are serde, serde_json and toml 0.9 (for Cargo manifest discovery),
 covered by the repository licence gate. The first-party version is checked
 against the crate manifest rather than an upstream download URL.
 

@@ -258,7 +258,7 @@ def drop_count(family, chain):
 
 def restore(saved):
     commands = []
-    for family in ('bridge', 'inet'):
+    for family in ('bridge', 'inet', 'arp'):
         nft(f'add table {family} veg_workspace\ndelete table {family} veg_workspace')
     for item in saved:
         obj = json.loads(json.dumps(item))
@@ -418,7 +418,7 @@ def node(version):
     # Otherwise all IPv6 negatives would pass for the wrong reason.
     ip('link', 'set', 'dev', BRIDGE, 'addrgenmode', 'none')
     run('sysctl', '-qw', f'net.ipv6.conf.{BRIDGE}.disable_ipv6=0')
-    saved = [obj for family in ('bridge', 'inet') for obj in table(family)['nftables'] if 'metainfo' not in obj]
+    saved = [obj for family in ('bridge', 'inet', 'arp') for obj in table(family)['nftables'] if 'metainfo' not in obj]
     # A node-side dummy makes the offline LAN/public/metadata targets real.
     # The actual production bridge remains unnumbered throughout.
     targets = {
@@ -476,7 +476,7 @@ def node(version):
     run('incus', 'init', f'ubuntu-26.04-{version}', 'containment-probe', '--vm', '--no-profiles',
         '-s', 'workspaces', '-c', 'security.secureboot=false', '-c', 'limits.memory=2GiB', '-c', 'limits.cpu=2')
     run('incus', 'config', 'device', 'add', 'containment-probe', 'eth0', 'nic', f'network={BRIDGE}', 'name=eth0',
-        'security.mac_filtering=false', 'security.ipv4_filtering=false', 'security.ipv6_filtering=false', 'security.port_isolation=false')
+        'host_name=ws-probe', 'security.mac_filtering=false', 'security.ipv4_filtering=false', 'security.ipv6_filtering=false', 'security.port_isolation=false')
     run('incus', 'start', 'containment-probe')
     ready('containment-probe')
     filters('containment-probe', False)
@@ -492,6 +492,11 @@ def node(version):
         for family, addr in ((4, '10.231.0.2' if vm == 'ws-alpha' else '10.231.0.4'),
                              (6, 'fd42:231::2' if vm == 'ws-alpha' else 'fd42:231::4')):
             guest('ws-beta', 'ip', f'-{family}', 'neigh', 'replace', addr, 'lladdr', configs[vm][1], 'nud', 'permanent', 'dev', configs['ws-beta'][0])
+    try:
+        subprocess.run(['python3', '-u', str(Path(__file__).with_name('containment-channels.py')),
+                        json.dumps(configs), *sys.argv[3:]], check=True, timeout=600)
+    finally:
+        verify()
     processes = []
     log = open('/run/containment-server.log', 'w')
     link_log = open('/run/containment-link-server.log', 'w')
@@ -623,7 +628,7 @@ def node(version):
                 guest(vm, 'ip', f'-{family}', 'neigh', 'replace', addr, 'lladdr', peer_mac,
                       'nud', 'permanent', 'dev', configs[vm][0])
         start_peer(configs['ws-beta'][0])
-        for family in ('bridge', 'inet'):
+        for family in ('bridge', 'inet', 'arp'):
             nft(f'delete table {family} veg_workspace')
         for case in cases:
             execute_case(case, 'containment-probe', 'positive', False)
@@ -683,7 +688,7 @@ def node(version):
         filters('ws-beta', True)
         run('sysctl', '-qw', f'net.ipv6.conf.{BRIDGE}.disable_ipv6=1')
         verify()
-        for family in ('bridge', 'inet'):
+        for family in ('bridge', 'inet', 'arp'):
             nft(f'add table {family} containment_observe\ndelete table {family} containment_observe')
         run('incus', 'stop', 'containment-probe', '--force')
         run('incus', 'delete', 'containment-probe')
@@ -766,6 +771,117 @@ if __name__ == '__main__':
             for proto in ('tcp', 'udp', 'icmp'):
                 wire = packet(src, dst, proto, b'test')
                 assert wire[0] >> 4 == literal(src).version
+        # The channel proof must also reject missing positives/emission,
+        # insufficient drops, tap INPUT delivery and reachable host/peer vsock.
+        import runpy
+        channel_check = runpy.run_path(str(Path(__file__).with_name('containment-channels.py')),
+                                      run_name='containment_channels')['assert_channels']
+        good_link = {'observations': {'positive': {'input': 1}, 'positive-production': {'input': 1},
+                     **{phase: {'emitted': 1, 'input': 0, 'drops': {'inet/input': 1}}
+                        for phase in ('fenced', 'production')}}}
+        api_paths = runpy.run_path(str(Path(__file__).with_name('containment-channels.py')),
+                                 run_name='containment_channels')['api_paths']
+        good_sockets = []
+        for state in ('true', 'false'):
+            http = []
+            for auth in (False, True):
+                endpoints = []
+                for path in api_paths(state):
+                    if path in ('/', '/1.0'):
+                        status = 200 if auth else 401
+                    elif path.startswith('/1.0/config') or path in ('/1.0/meta-data', '/1.0/devices', '/1.0/events') or path.endswith('/export'):
+                        status = 401 if not auth else (403 if state == 'false' or path.endswith('security.guestapi') else 200)
+                    else:
+                        status = 404
+                    endpoint = {'path': path, 'status': status}
+                    if auth and state == 'true' and path == '/1.0/config/user.meta-data':
+                        endpoint['own_canary'] = True
+                    if auth and path in ('/', '/1.0'):
+                        endpoint['response'] = {'metadata': ['/1.0'] if path == '/' else
+                            {'api_version': '1.0', 'location': 'node', 'instance_type': 'virtual-machine', 'state': 'Started'}}
+                    endpoints.append(endpoint)
+                http.append({'port': 5000, 'authenticated': auth, 'identity': {'directory': '/run/incus_agent'} if auth else None, 'endpoints': endpoints})
+            good_sockets.append({'guestapi': state, 'incus_ports': [5000], 'http': http,
+                                 'rows': [{'cid': 2, 'port': 5000, 'result': 'reachable'}]})
+        good_sockets.append(dict(json.loads(json.dumps(good_sockets[1])), vm='ws-alpha'))
+        channel_check([good_link], good_sockets)
+        for field, value in [('emitted', 0), ('input', 1), ('drops', {'inet/input': 0})]:
+            bad = json.loads(json.dumps(good_link))
+            bad['observations']['fenced'][field] = value
+            try:
+                channel_check([bad], good_sockets)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError('channel counter/observer guard falsely passed')
+        bad = json.loads(json.dumps(good_link))
+        bad['observations']['positive']['input'] = 0
+        try:
+            channel_check([bad], good_sockets)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('channel missing positive falsely passed')
+        for cid in (1, 2, 456):
+            bad = json.loads(json.dumps(good_sockets))
+            bad[1]['rows'].append({'cid': cid, 'port': 8443, 'result': 'reachable'})
+            try:
+                channel_check([good_link], bad)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError('reachable host/peer vsock falsely passed')
+        for mutate in ('unauthenticated', 'guestapi', 'management', 'missing', 'identity', 'extra-metadata'):
+            bad = json.loads(json.dumps(good_sockets))
+            auth, unauth = bad[1]['http'][1], bad[1]['http'][0]
+            if mutate == 'identity':
+                auth['identity'] = None
+            elif mutate == 'missing':
+                auth['endpoints'].pop()
+            else:
+                target = unauth if mutate == 'unauthenticated' else auth
+                path = {'unauthenticated': '/1.0', 'guestapi': '/1.0/config', 'management': '/1.0/projects', 'extra-metadata': '/1.0'}[mutate]
+                endpoint = next(r for r in target['endpoints'] if r['path'] == path)
+                if mutate == 'extra-metadata':
+                    endpoint['response']['metadata']['projects'] = ['default']
+                else:
+                    endpoint['status'] = 200
+            try:
+                channel_check([good_link], bad)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError(f'vsock scope guard falsely passed: {mutate}')
+        bad = json.loads(json.dumps(good_sockets[:2]))
+        try:
+            channel_check([good_link], bad)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('missing production scope proof falsely passed')
+        arp = json.loads(json.dumps(good_link))
+        arp['case'] = {'mode':'arp','operation':1}
+        for phase in ('positive','fenced','production'):
+            arp['observations'][phase].update(replies=[{}] if phase=='positive' else [], learned=[{}] if phase=='positive' else [])
+        channel_check([arp],good_sockets)
+        for phase,key in [('positive','replies'),('positive','learned'),('fenced','replies'),('production','learned')]:
+            bad = json.loads(json.dumps(arp))
+            bad['observations'][phase][key] = [] if phase=='positive' else [{}]
+            try:
+                channel_check([bad],good_sockets)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError(f'ARP service guard falsely passed: {phase} {key}')
+        bad = json.loads(json.dumps(good_link))
+        bad['observations']['positive-production']['input'] = 0
+        try:
+            channel_check([bad],good_sockets)
+        except AssertionError:
+            pass
+        else:
+            raise AssertionError('missing production positive/equivalence falsely passed')
+        print('containment channel self-test PASS: 19 false-pass rejection cases')
         print('containment self-test PASS: false-pass guards (6 rejection cases), frame-count threshold, drop/observer/receiver parsers, literal-only targets, v4/v6 packet construction')
     else:
         raise SystemExit('unknown containment role')

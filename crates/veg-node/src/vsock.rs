@@ -19,6 +19,13 @@ fn classify(listeners: &str, incus_pid: u32) -> Result<(), String> {
     Ok(())
 }
 
+fn diagnostic_visible(visible: bool) -> Result<(), String> {
+    if !visible {
+        return Err("AF_VSOCK diagnostics unavailable; refusing workspace".into());
+    }
+    Ok(())
+}
+
 pub fn check() -> Result<(), String> {
     let pid = crate::workspace::command(
         "/usr/bin/systemctl",
@@ -38,6 +45,7 @@ pub fn check() -> Result<(), String> {
         &["--vsock", "--listen", "--processes", "--no-header"],
         None,
     )?;
+    diagnostic_visible(std::path::Path::new("/sys/module/vsock_diag").is_dir())?;
     classify(&listeners, pid)
 }
 
@@ -46,6 +54,8 @@ mod tests {
     use super::*;
     #[test]
     fn only_the_actual_incus_process_may_listen() {
+        assert!(diagnostic_visible(false).is_err());
+        assert!(diagnostic_visible(true).is_ok());
         assert!(classify("", 123).is_ok());
         assert!(
             classify(

@@ -16,7 +16,8 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
    assertion: pinned key, exact `rpIdHash`, exact origin, operation digest, single-use, expiry. Bearer tokens,
    Access sessions and the fleet MCP can never approve.
 4. **Guests reach only the broker and the allowlisting proxy.** They cannot reach the LAN, the hub's node API, the
-   Cloudflare tunnel, other VMs or host ports.
+   Cloudflare tunnel, other VMs or host ports. The one exception is Incus's own per-VM vsock channel, with its guest API
+   off (decision 44).
 5. **Restore covers the local disk only.** Never claim it undoes pushes, messages or spend.
 6. **The garden vocabulary is for UI and docs only.** Code, APIs, MCP tool names and AGENTS.md use plain
    words (workspace, snapshot, ledger).

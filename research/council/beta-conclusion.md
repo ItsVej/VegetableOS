@@ -365,6 +365,15 @@ All of the following must hold.
    workspaces (#VOBP2T6) build on the template costs one template rebuild. The host stays Fedora bootc, and kill test
    1's Ubuntu host fallback is unchanged (#VOBP2T2). Agent workspaces keep Ubuntu's default uutils coreutils; GNU coreutils
    is available as gnu* commands (founder choice).
+44. **Incus's own vsock channel is the single exception to invariant 4 (2026-10-30, founder choice).** Incus VMs keep a
+   per-VM vsock channel to `incusd` (CID 2) and run `incus-agent` on guest vsock port 8443 for host-initiated commands;
+   Incus offers no setting that removes them. Workspace VMs pin `security.guestapi=false`. Without a certificate a guest
+   gets HTTP 401 on the guest-API routes and 404 elsewhere; with its own VM's agent certificate (which root in the guest
+   can read) it reaches only that VM's guest API, whose guarded reads are refused, plus the minimal API roots, which
+   reveal the node's hostname. No management API, no other instance and no other vsock port is reachable (#VOBP2T10,
+   `reviews/p2/containment-1.md`). Nothing secret may live in a workspace's Incus instance config. Any other AF_VSOCK
+   listener is refused when a workspace is created or started (node) or when the template is built (guest); neither is
+   monitored continuously.
 
 **Prerequisites the founder provides:**
 - **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.

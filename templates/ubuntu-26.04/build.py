@@ -142,7 +142,23 @@ def install_debs(cache, root, lock):
                             'dpkg', '--install', *files], check=True)
 
 
+# Include every source input to the static guest binary, not unrelated node/UI
+# edits. Both index and working tree changes (including untracked files) refuse.
+GUEST_INPUTS = ('crates/veg-guest', 'Cargo.toml', 'Cargo.lock', 'rust-toolchain.toml', '.cargo')
+
+
+def guest_source(root):
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+    commit = git('rev-parse', 'HEAD')
+    dirty = bool(git('status', '--porcelain=v1', '--untracked-files=all', '--', *GUEST_INPUTS))
+    if dirty:
+        raise ValueError('dirty veg-guest source inputs; commit or restore them before building')
+    return dict(source_commit=commit, source_dirty=dirty, source_paths=list(GUEST_INPUTS))
+
+
 def main():
+    provenance = guest_source(ROOT)
     # Static GNU target avoids depending on the bench's glibc version. Proc
     # macros still build for the host; only the executable uses crt-static.
     subprocess.run(['cargo', 'build', '--locked', '--offline', '--release',
@@ -150,7 +166,10 @@ def main():
                    cwd=DEFINITION.parents[1], env={**os.environ, 'CARGO_TARGET_DIR': str(OUT / 'guest-build'),
                                   'RUSTFLAGS': '-C target-feature=+crt-static'}, check=True)
     binary = OUT / 'guest-build/x86_64-unknown-linux-gnu/release/veg-guest'
+    assert guest_source(ROOT) == provenance, 'veg-guest source changed during build'
     shutil.copyfile(binary, OUT / 'veg-guest')
+    provenance['binary_sha256'] = digest(OUT / 'veg-guest')
+    (OUT / 'veg-guest-provenance.json').write_text(json.dumps(provenance, indent=2) + '\n')
     (OUT / 'veg-guest.sha256').write_text(digest(OUT / 'veg-guest') + '  veg-guest\n')
     cache = OUT / 'cache'
     cache.mkdir(exist_ok=True)
@@ -170,7 +189,8 @@ def main():
     for name in (f'ubuntu-26.04-{version}.qcow2', f'ubuntu-26.04-{version}.metadata.tar.xz'):
         path = OUT / name
         artifacts.append(dict(file=name, size_bytes=path.stat().st_size, sha256=digest(path)))
-    record = dict(template_version=version, tools_sha256=digest(DEFINITION / 'tools.json'), artifacts=artifacts)
+    record = dict(template_version=version, tools_sha256=digest(DEFINITION / 'tools.json'),
+                  veg_guest=provenance, artifacts=artifacts)
     (OUT / 'artifacts.json').write_text(json.dumps(record, indent=2) + '\n')
     print(json.dumps(record, indent=2), flush=True)
 

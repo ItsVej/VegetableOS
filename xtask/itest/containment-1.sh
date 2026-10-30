@@ -43,6 +43,7 @@ incus storage delete workspaces
 ! vgs veg-workspaces >/dev/null 2>&1
 nft delete table bridge veg_workspace
 nft delete table inet veg_workspace
+nft delete table arp veg_workspace
 systemctl stop incus.service incus.socket
 echo 'CONTAINMENT-1-CLEANUP PASS: instances, workspace volumes, image, bridge and pool removed'
 echo CONTAINMENT-1-SUITE-COMPLETE
