@@ -1,0 +1,16 @@
+[Unit]
+Description=Guest-local btrfs workspace block volume
+BindsTo=dev-disk-by\x2did-virtio\x2dincus_workspace.device
+After=dev-disk-by\x2did-virtio\x2dincus_workspace.device
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/libexec/veg-workspace-volume
+ExecStop=/usr/bin/umount /workspace
+TimeoutStartSec=120
+TimeoutStopSec=120
+
+[Install]
+WantedBy=multi-user.target

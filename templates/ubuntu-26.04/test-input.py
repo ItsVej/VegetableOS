@@ -34,6 +34,15 @@ try:
             with source.open('rb') as stream:
                 assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
             shutil.copyfile(source, stage / artifact['name'])
+    if sys.argv[2:] == ['--workspace']:
+        binaries = {}
+        for name in ('veg-node',):
+            source = root / 'target/debug' / name
+            shutil.copyfile(source, stage / name)
+            binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+        (stage / 'test-binaries.json').write_text(json.dumps(binaries))
+    else:
+        assert not sys.argv[2:]
     # The runtime image exceeds mke2fs -d's large-file population limit in the
     # pinned suite image. Use a normal filesystem copy inside offline Docker.
     size = sum(f.stat().st_size for f in stage.iterdir()) + 256 * 1024 * 1024

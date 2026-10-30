@@ -316,16 +316,20 @@ pub fn run(args: &[String]) -> Result<(), String> {
 /// A disposable devvm profile: preserves the ordinary bench's disks and keys.
 /// The guest has no outbound access. Only the root test script sees its disk.
 pub fn pool_test() -> Result<(), String> {
-    offline_test(false)
+    offline_test("pool")
 }
 
 pub fn template_test() -> Result<(), String> {
-    offline_test(true)
+    offline_test("template")
 }
 
-fn offline_test(template: bool) -> Result<(), String> {
+pub fn workspace_test() -> Result<(), String> {
+    offline_test("workspace")
+}
+
+fn offline_test(suite: &str) -> Result<(), String> {
     let root = itest::workspace()?;
-    let suite = if template { "template" } else { "pool" };
+    let template = matches!(suite, "template" | "workspace");
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
         &root,
@@ -338,18 +342,28 @@ fn offline_test(template: bool) -> Result<(), String> {
         ));
     }
     let iso = root.join("target/iso/vegetableos-live.iso");
-    let script: &[u8] = if template {
+    let script: &[u8] = if suite == "workspace" {
+        include_bytes!("../itest/workspace.sh")
+    } else if template {
         include_bytes!("../itest/template.sh")
     } else {
         include_bytes!("../itest/pool.sh")
     };
     fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
+    if suite == "workspace" {
+        execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
+    }
     if template {
         execute(
             Command::new("python3")
                 .current_dir(&root)
                 .arg(root.join("templates/ubuntu-26.04/test-input.py"))
-                .arg(&dir),
+                .arg(&dir)
+                .args(if suite == "workspace" {
+                    vec!["--workspace"]
+                } else {
+                    vec![]
+                }),
         )?;
     }
     let result = up(&dir, &["--iso".into(), iso.to_string_lossy().into_owned()]);
@@ -387,7 +401,9 @@ fn offline_test(template: bool) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if template {
+    let marker = if suite == "workspace" {
+        "WORKSPACE-SUITE-COMPLETE"
+    } else if template {
         "TEMPLATE-SUITE-COMPLETE"
     } else {
         "POOL-SUITE-COMPLETE"
@@ -397,10 +413,7 @@ fn offline_test(template: bool) -> Result<(), String> {
             "{suite} guest assertions failed; inspect pool.drill.log"
         ));
     }
-    println!(
-        "{} PASS: disposable dev VM and scratch disks removed",
-        if template { "template" } else { "POOL" }
-    );
+    println!("{suite} PASS: disposable dev VM and scratch disks removed");
     Ok(())
 }
 

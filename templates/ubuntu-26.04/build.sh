@@ -137,6 +137,14 @@ chroot root chown -R ubuntu:ubuntu /home/ubuntu/.config
 python3 /definition/runtimes.py /work/root
 python3 /definition/infrastructure.py /work/root
 python3 /definition/browser_media.py /work/root
+# The host attaches only a custom block volume; formatting/mounting stays here.
+install -D -m 755 /definition/workspace-volume.sh root/usr/local/libexec/veg-workspace-volume
+install -D -m 644 /definition/veg-workspace-volume.service root/etc/systemd/system/veg-workspace-volume.service
+# The unmounted path must never silently accept agent data on the root disk.
+install -d -m 0555 -o root -g root root/workspace
+mkdir -p 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d'
+printf '[Unit]\nJobRunningTimeoutSec=10s\n' > 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d/timeout.conf'
+chroot root systemctl enable veg-workspace-volume.service
 mkdir -p root/usr/share/vegetableos
 cp /definition/tools.json /definition/updater-pattern.txt /definition/THIRD_PARTY_NOTICES.md root/usr/share/vegetableos/
 umount root/dev root/proc root/sys
