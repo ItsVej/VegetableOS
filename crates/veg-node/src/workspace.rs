@@ -1,8 +1,8 @@
-//! Root-only project VM lifecycle. No guest execution or network API.
+//! Root-only project VM lifecycle and fixed guest network provisioning.
 
 use std::{
     fs::{self, OpenOptions},
-    os::unix::fs::OpenOptionsExt,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
     path::Path,
 };
 
@@ -18,6 +18,22 @@ pub(crate) fn validate_name(name: &str) -> Result<(), String> {
         return Err("project must be 1–40 lowercase ASCII letters/digits/hyphens, starting with a letter and ending alphanumeric".into());
     }
     Ok(())
+}
+
+pub(crate) fn runtime_directory() -> Result<&'static Path, String> {
+    let dir = Path::new("/run/vegetableos");
+    crate::init::safe_path(dir)?;
+    match fs::DirBuilder::new().mode(0o755).create(dir) {
+        Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    let metadata = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o777 != 0o755 {
+        return Err("insecure /run/vegetableos lock directory".into());
+    }
+    Ok(dir)
 }
 
 pub fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<String, String> {
@@ -67,23 +83,27 @@ fn tap_name(project: &str) -> String {
         &veg_common::identity::digest_hex(project.as_bytes())[..12]
     )
 }
-fn devices(project: &str) -> Value {
+fn devices(project: &str, address: &str) -> Value {
     json!({
         "root": {"type":"disk", "path":"/", "pool":"workspaces", "size":"12GiB"},
         "workspace": {"type":"disk", "pool":"workspaces", "source":format!("ws-{project}"), "io.bus":"virtio-blk"},
-        "eth0": {"type":"nic", "network":"vegbr-ws", "name":"eth0", "host_name":tap_name(project), "security.mac_filtering":"true", "security.ipv4_filtering":"true", "security.ipv6_filtering":"true", "security.port_isolation":"true", "ipv4.address":"none", "ipv6.address":"none"}
+        "eth0": {"type":"nic", "network":"vegbr-ws", "name":"eth0", "host_name":tap_name(project), "security.mac_filtering":"true", "security.ipv4_filtering":"true", "security.ipv6_filtering":"true", "security.port_isolation":"true", "ipv4.address":address, "ipv6.address":"none"}
     })
 }
 fn config(project: &str) -> Value {
     json!({"user.vegetableos.project":project, "user.vegetableos.template":TEMPLATE,
         "security.secureboot":"false", "security.guestapi":"false", "boot.autostart":"false", "limits.cpu":"2", "limits.memory":"2GiB"})
 }
+#[cfg(test)]
 pub(crate) fn desired(project: &str) -> Value {
+    desired_at(project, &veg_common::egress::workspace_address(project))
+}
+fn desired_at(project: &str, address: &str) -> Value {
     json!({"name":format!("ws-{project}"), "type":"virtual-machine", "profiles":[],
-        "expanded_devices":devices(project), "expanded_config":config(project)})
+        "expanded_devices":devices(project, address), "expanded_config":config(project)})
 }
 pub(crate) fn validate_instance(instance: &Value, project: &str) -> Result<(), String> {
-    let expected = desired(project);
+    let expected = desired_at(project, &network_address(project)?);
     for key in ["name", "type", "profiles", "expanded_devices"] {
         if instance[key] != expected[key] {
             return Err(format!(
@@ -174,6 +194,89 @@ pub(crate) fn state(project: &str, action: &str) -> Result<(), String> {
     )?;
     Ok(())
 }
+fn network_address(project: &str) -> Result<String, String> {
+    network_address_in(project, Path::new("/var/lib/vegetableos-egress"))
+}
+fn network_address_in(project: &str, directory: &Path) -> Result<String, String> {
+    for probe in 0..254 * 254 {
+        let address = veg_common::egress::address_candidate(project, probe);
+        let path = directory.join(format!("{address}.json"));
+        match fs::read_to_string(path) {
+            Ok(text) => {
+                let identity: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+                if identity["workspace"] == project {
+                    return Ok(address);
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(address),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    Err("workspace IPv4 pool exhausted".into())
+}
+
+fn register_network(project: &str) -> Result<(), String> {
+    let dir = Path::new("/var/lib/vegetableos-egress");
+    match fs::DirBuilder::new().mode(0o755).create(dir) {
+        Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
+            .map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    let metadata = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o777 != 0o755 {
+        return Err("insecure public workspace identity directory".into());
+    }
+    let address = network_address(project)?;
+    let path = dir.join(format!("{address}.json"));
+    let value = json!({"workspace":project,"template":TEMPLATE}).to_string();
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o644)
+        .open(&path)
+    {
+        Ok(mut f) => {
+            use std::io::Write;
+            f.set_permissions(fs::Permissions::from_mode(0o644))
+                .map_err(|e| e.to_string())?;
+            f.write_all(value.as_bytes())
+                .and_then(|()| f.sync_all())
+                .map_err(|e| e.to_string())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            if fs::read_to_string(path).map_err(|e| e.to_string())? != value {
+                return Err("workspace IPv4 reservation changed; refusing".into());
+            }
+            Ok(())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+fn configure_network(project: &str) -> Result<(), String> {
+    // Incus agent over decision-44 vsock, no DHCP, DNS, cloud-init or new
+    // guest listener. The root-owned netplan survives guest reboot.
+    let address = network_address(project)?;
+    let script = format!(
+        "set -eu; mkdir -p /etc/netplan; printf '%s\n' 'network:' '  version: 2' '  ethernets:' '    veg:' '      match:' '        name: \"e*\"' '      dhcp4: false' '      dhcp6: false' '      accept-ra: false' '      link-local: []' '      addresses: [{address}/16]' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply > /run/vegetableos-network.log 2>&1"
+    );
+    let name = format!("ws-{project}");
+    for _ in 0..120 {
+        if command(
+            "/usr/bin/incus",
+            &["exec", &name, "--", "/bin/sh", "-ec", &script],
+            None,
+        )
+        .is_ok()
+        {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Err("guest static network provisioning failed; workspace remains fenced".into())
+}
+
 fn create(project: &str) -> Result<(), String> {
     if get_instance(project)?.is_some() {
         checked_instance(project)?;
@@ -186,6 +289,7 @@ fn create(project: &str) -> Result<(), String> {
                 .into(),
         );
     }
+    register_network(project)?;
     // Resolve a local immutable image fingerprint before allocating anything.
     // An alias is never followed remotely and no Incus remote is consulted.
     let alias = crate::incus::api("GET", &format!("/images/aliases/{TEMPLATE}"), None, false)?
@@ -218,7 +322,7 @@ fn create(project: &str) -> Result<(), String> {
         "POST",
         "/instances",
         Some(
-            &json!({"name":format!("ws-{project}"),"type":"virtual-machine","profiles":[],"config":config(project),"devices":devices(project),"source":{"type":"image","fingerprint":fingerprint}}),
+            &json!({"name":format!("ws-{project}"),"type":"virtual-machine","profiles":[],"config":config(project),"devices":devices(project, &network_address(project)?),"source":{"type":"image","fingerprint":fingerprint}}),
         ),
         false,
     )?;
@@ -249,6 +353,8 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
                 }
                 _ => return Err("workspace is neither stopped nor running; inspect it".into()),
             }
+            register_network(project)?;
+            configure_network(project)?;
             Ok(())
         }
         "stop" => {
@@ -311,9 +417,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if args.len() > 1 {
         validate_name(&args[1])?;
     }
-    let dir = Path::new("/run/vegetableos");
-    crate::init::safe_path(dir)?;
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let dir = runtime_directory()?;
     let path = dir.join("workspace.lock");
     crate::init::safe_path(&path)?;
     let lock = OpenOptions::new()
@@ -335,6 +439,28 @@ pub fn run(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn address_collisions_probe_and_keep_reservations() {
+        let dir = tempfile::tempdir().unwrap();
+        let first = veg_common::egress::address_candidate("alpha", 0);
+        let second = veg_common::egress::address_candidate("alpha", 1);
+        fs::write(
+            dir.path().join(format!("{first}.json")),
+            r#"{"workspace":"other"}"#,
+        )
+        .unwrap();
+        assert_eq!(network_address_in("alpha", dir.path()).unwrap(), second);
+        fs::write(
+            dir.path().join(format!("{second}.json")),
+            r#"{"workspace":"alpha"}"#,
+        )
+        .unwrap();
+        assert_eq!(network_address_in("alpha", dir.path()).unwrap(), second);
+        assert_eq!(
+            network_address_in("other", dir.path()).unwrap(),
+            veg_common::egress::workspace_address("other")
+        );
+    }
     #[test]
     fn tap_names_fit_linux_and_the_fence_namespace() {
         for project in ["a", "demo", &"x".repeat(40)] {

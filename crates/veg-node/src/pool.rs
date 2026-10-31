@@ -438,9 +438,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     {
         return Err(USAGE.into());
     }
-    let dir = Path::new("/run/vegetableos");
-    crate::init::safe_path(dir)?;
-    fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let dir = crate::workspace::runtime_directory()?;
     let lock = dir.join("pool.lock");
     crate::init::safe_path(&lock)?;
     let lock = OpenOptions::new()

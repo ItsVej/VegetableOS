@@ -31,3 +31,5 @@ mod tests {
 }
 
 pub mod identity;
+
+pub mod egress;

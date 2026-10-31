@@ -14,6 +14,7 @@ use std::{
 use veg_common::ledger::{
     DecisionOutcome, Ledger, Payload, ReservationRoute, ReservationState, RuleCode, Trust,
 };
+pub mod egress;
 pub mod frontend;
 pub mod proxy;
 pub mod route;

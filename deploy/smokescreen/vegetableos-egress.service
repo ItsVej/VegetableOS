@@ -1,0 +1,27 @@
+[Unit]
+Description=Workspace per-template CONNECT policy guard
+Requires=vegetableos-smokescreen.service
+After=vegetableos-smokescreen.service incus.service
+
+StartLimitIntervalSec=0
+
+[Service]
+DynamicUser=yes
+ExecStart=/usr/libexec/vegetableos-egress-guard
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+TasksMax=128
+MemoryMax=128M
+# Numeric backend is the only connect destination. DNS uses the node resolver.
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=10.231.0.0/16
+
+[Install]
+WantedBy=multi-user.target

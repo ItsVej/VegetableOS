@@ -219,6 +219,42 @@ impl Ledger {
         }).collect()
     }
 
+    /// Atomically append a bounded batch of guest egress observations.
+    /// The workspace is the actor; at most eight requests per rolling minute.
+    /// # Errors
+    /// Rejects unsafe identifiers, payloads, rate excess or database failures.
+    pub fn append_egress(
+        &mut self,
+        node: &str,
+        workspace: &str,
+        data: &[Payload],
+    ) -> Result<i64, String> {
+        if !identifier(node) || !identifier(workspace) {
+            return Err("invalid node or workspace".into());
+        }
+        let timestamp = i64::try_from(now()?).map_err(|e| e.to_string())?;
+        for payload in data {
+            payload.validate(Trust::Untrusted)?;
+        }
+        let tx = self
+            .conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(|e| e.to_string())?;
+        let count: i64 = tx.query_row("SELECT count(*) FROM records WHERE node=?1 AND actor=?2 AND kind='approval' AND json_extract(payload,'$.operation')='egress' AND timestamp_utc>?3",
+            params![node, workspace, timestamp - 60], |r| r.get(0)).map_err(|e| e.to_string())?;
+        if count >= 8 {
+            return Err("workspace egress request rate exceeded".into());
+        }
+        for payload in data {
+            let value = serde_json::to_value(payload).map_err(|e| e.to_string())?;
+            tx.execute("INSERT INTO records(timestamp_utc,node,actor,trust,kind,payload) VALUES (?1,?2,?3,'untrusted',?4,?5)",
+                params![timestamp,node,workspace,value["kind"].as_str(),value["payload"].to_string()]).map_err(|e| e.to_string())?;
+        }
+        let id = tx.last_insert_rowid();
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(id)
+    }
+
     /// Stable id order within a UTC day (days since the Unix epoch).
     /// # Errors
     /// Rejects out-of-range days, corrupt records and database failures.

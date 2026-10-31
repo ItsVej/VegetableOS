@@ -121,9 +121,12 @@ echo 'SNAPSHOT-IMAGE-CHECK: root-only timer/oneshot, 30 minute schedule'
 [ "$(state veg-broker.service)" = static ] || fail=1
 # Main + control + 64 workers + 64 watchdogs + 256 header readers = 386;
 # reserve the remainder of 512 for upstream/runtime helper threads.
-for setting in 'TasksMax=512' 'KillSignal=SIGKILL' 'SuccessExitStatus=SIGKILL' 'User=root' 'UMask=0077' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' 'ProtectSystem=strict' 'ProtectHome=yes' 'PrivateDevices=yes' 'SystemCallFilter=@system-service' 'IPAddressDeny=any' 'IPAddressAllow=localhost' 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' 'StateDirectory=vegetableos/broker' 'StateDirectoryMode=0700' 'TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro' 'BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json /var/lib/vegetableos/cliproxyapi/broker-key'; do
+for setting in 'After=network.target incus.service' 'StartLimitIntervalSec=0' 'Restart=on-failure' 'RestartSec=2s' 'IPAddressAllow=10.231.0.0/16' 'TasksMax=512' 'KillSignal=SIGKILL' 'SuccessExitStatus=SIGKILL' 'User=root' 'UMask=0077' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' 'ProtectSystem=strict' 'ProtectHome=yes' 'PrivateDevices=yes' 'SystemCallFilter=@system-service' 'IPAddressDeny=any' 'IPAddressAllow=localhost' 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' 'StateDirectory=vegetableos/broker' 'StateDirectoryMode=0700' 'TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro' 'BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json /var/lib/vegetableos/cliproxyapi/broker-key'; do
   grep -qxF "$setting" /usr/lib/systemd/system/veg-broker.service || fail=1
 done
+
+# Exactly loopback and the workspace subnet: no LAN/public allowance.
+[ "$(sed -n 's/^IPAddressAllow=//p' /usr/lib/systemd/system/veg-broker.service)" = "$(printf 'localhost\n10.231.0.0/16')" ] || fail=1
 
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.

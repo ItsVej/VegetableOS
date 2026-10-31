@@ -1,0 +1,20 @@
+[Unit]
+Description=Workspace smokescreen public-IP CONNECT backend
+After=network.target
+
+[Service]
+DynamicUser=yes
+RuntimeDirectory=vegetableos-smokescreen
+ExecStartPre=/bin/sh -ec '/usr/libexec/vegetableos-egress-guard --backend-config > /run/vegetableos-smokescreen/config.yaml'
+ExecStart=/usr/bin/smokescreen --config-file /run/vegetableos-smokescreen/config.yaml
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+CapabilityBoundingSet=
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

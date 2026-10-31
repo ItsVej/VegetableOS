@@ -1,4 +1,4 @@
-//! Root-only host control socket and loopback model listener.
+//! Root-only host control socket and direct guest-bridge model listener.
 use std::{
     io::{BufRead, BufReader, Write},
     os::unix::{fs::PermissionsExt, net::UnixListener},

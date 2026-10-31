@@ -1,6 +1,8 @@
 [Unit]
 Description=Host model broker with task quotas
-After=network.target
+After=network.target incus.service
+# Bridge creation is on demand; keep retrying bind until its address exists.
+StartLimitIntervalSec=0
 ConditionPathExists=/etc/vegetableos/broker.json
 
 [Service]
@@ -44,6 +46,7 @@ SystemCallFilter=@system-service
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 IPAddressDeny=any
 IPAddressAllow=localhost
+IPAddressAllow=10.231.0.0/16
 LimitNOFILE=1024
 TasksMax=512
 MemoryMax=512M

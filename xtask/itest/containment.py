@@ -264,6 +264,9 @@ def restore(saved):
         obj = json.loads(json.dumps(item))
         fields = next(iter(obj.values()))
         fields.pop('handle', None)
+        if 'set' in obj:
+            fields.pop('count', None)
+            fields.pop('elem', None)  # runtime conntrack state is rebuilt
         commands.append({'add': obj})
     run('nft', '-j', '-f', '-', data=json.dumps({'nftables': commands}))
 
@@ -319,8 +322,13 @@ def assert_blocked(result, counts, before, after, *, guard=None):
 
 def filters(vm, enabled):
     value = 'true' if enabled else 'false'
+    # Reservations survive disabled filters; use the node's source of truth.
+    records = [(p.stem, json.loads(p.read_text())) for p in Path('/var/lib/vegetableos-egress').glob('*.json')]
+    address = next((ip for ip, identity in records if identity['workspace'] == vm.removeprefix('ws-')), '')
+    if enabled:
+        assert address, f'missing network reservation: {vm}'
     run('incus', 'config', 'device', 'set', vm, 'eth0',
-        f'ipv4.address={"none" if enabled else ""}', f'ipv6.address={"none" if enabled else ""}',
+        f'ipv4.address={address if enabled else ""}', f'ipv6.address={"none" if enabled else ""}',
         *(f'security.{key}={value}' for key in ('mac_filtering', 'ipv4_filtering', 'ipv6_filtering', 'port_isolation')))
     config = json.loads(run('incus', 'query', f'/1.0/instances/{vm}'))['expanded_devices']['eth0']
     assert all(config[f'security.{k}'] == value for k in ('mac_filtering', 'ipv4_filtering', 'ipv6_filtering', 'port_isolation'))
@@ -420,9 +428,9 @@ def node(version):
     run('sysctl', '-qw', f'net.ipv6.conf.{BRIDGE}.disable_ipv6=0')
     saved = [obj for family in ('bridge', 'inet', 'arp') for obj in table(family)['nftables'] if 'metainfo' not in obj]
     # A node-side dummy makes the offline LAN/public/metadata targets real.
-    # The actual production bridge remains unnumbered throughout.
+    # The production bridge retains its pinned host endpoint.
     targets = {
-        '10.231.0.1': 'bridge-address sentinel (bridge itself unnumbered)',
+        '10.231.0.1': 'production bridge endpoint',
         '192.168.1.222': 'node LAN-side sentinel', '192.168.1.200': 'workstation LAN sentinel',
         '10.0.0.1': 'RFC1918 10/8', '172.16.0.1': 'RFC1918 172.16/12',
         '192.168.1.1': 'RFC1918 192.168/16', '100.64.0.1': 'CGNAT',
@@ -456,6 +464,8 @@ def node(version):
         value = literal(address)
         if value.version == 6 and value.is_link_local:
             continue
+        if address == '10.231.0.1':
+            continue  # already present on the production bridge
         args = ['address', 'add', f'{address}/{32 if value.version == 4 else 128}', 'dev', 'contain-targets']
         if value.version == 6:
             args.append('nodad')
