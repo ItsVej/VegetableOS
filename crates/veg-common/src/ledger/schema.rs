@@ -69,7 +69,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
         THEN RAISE(ABORT, 'invalid ledger correction') END; END;
      -- One correction per record, enforced and indexed (NULLs are not unique).
      CREATE UNIQUE INDEX records_one_correction ON records(corrects);",
-
+    "CREATE INDEX records_publisher_request ON records(node, actor, trust, json_extract(payload,'$.request'));",
 ];
 
 pub(super) fn migrate(conn: &mut Connection) -> Result<(), String> {
