@@ -1,0 +1,42 @@
+I found no blocking issues, but this is **not a clean review**: all nine round-1 findings are fixed, and I found three new Low findings and two nits.
+
+I couldn't run the tests. Both `cargo test -p veg-common -p veg-node` calls needed approval this session doesn't have, so the 255 passing tests come from Sol's report on db-xps-02, not from me. Everything below comes from reading `git diff 2e5e1e1 HEAD` (f344f46) and the delta since 34d44db. I applied the code-review and tdd criteria directly rather than running the code-review skill's sub-agents.
+
+## Round-1 findings
+
+| ID | Status | What I checked |
+|---|---|---|
+| M1 | Fixed | The owner is now a separate `(uid, gid)` pair (`mod.rs:31-34`, `67`). Tests read both values from the tempdir (`tests.rs:359-362`), and production uses `(0, 0)`. |
+| M2 | Fixed | A trigger (`schema.rs:63-69`) and the API (`mod.rs:181-186`) both require the same kind, no untrusted correction of a trusted record, an earlier target, and one direct correction per record. Raw SQL and the API are both tested (`tests.rs:365-405`). |
+| M3 | Fixed | Every string field is checked against an identifier grammar, plus separate repo and branch grammars (`types.rs:29-59`, `194-210`). `reason` is now the closed `RuleCode` plus an optional identifier `detail`. Grammar tests: `tests.rs:430-510`. |
+| M4 | Fixed | Decisions now carry `request`, `reservation` and `operation_digest`. Approvals carry `operation` and `expires_utc`, and reservations carry `route`. Kinds moved to a `record_kinds` table, so a new kind doesn't need a table rebuild (`tests.rs:587-619`). |
+| L1 | Fixed | Verified and consumed approvals must be trusted, enforced in `validate` and in a table `CHECK` (`schema.rs:45`). Both are tested. |
+| L2 | Fixed | The WAL mode is asserted (`mod.rs:147`), `SQLITE_OPEN_NOFOLLOW` is set, and there's a retry when concurrent first opens race on WAL conversion. |
+| L3 | Fixed | `open_read_only` plus `check_version` means export never creates or migrates the database, and a newer schema fails up front instead of partway through a day's export. |
+| L4 | Fixed | Digests must be lower-case hex (`types.rs:137-141`), tested with upper-case and non-hex input. |
+| L5 | Fixed | New tests cover concurrent fresh opens, the raw-SQL Vej and approval checks, insecure sidecars, the production ancestor path (the `cfg(test)` bypass is gone), `run_with`'s order of checks and the export round trip. `reviews/p3/VOBP3T1.md` now says it's an implementation note, not the review. |
+
+What I checked and found sound:
+- **Trust tags:** they are enforced in both the API and SQL.
+- **Correction checks:** the API runs them inside an IMMEDIATE transaction.
+- **The v3 rebuild:** it drops and recreates the append-only triggers in the same migration transaction.
+- **Foreign keys during the rebuild:** rows are copied in ID order, so the self-references hold.
+- **Invariants:** nothing in the diff touches guests or credentials.
+
+## Low
+
+**L1. Checking for an existing correction scans the whole table** (`schema.rs:68`, `mod.rs:182`). Both checks run `EXISTS(SELECT 1 FROM records WHERE corrects=…)`, and there's no index on `corrects`. The ledger is append-only and never pruned, so every correction gets slower as the node ages. Fix: add `CREATE UNIQUE INDEX records_one_correction ON records(corrects)` (UNIQUE still allows many NULLs). That gives the lookup an index and enforces "one correction per record" even if the trigger logic changes.
+
+**L2. `route` is a closed field that silently defaults** (`types.rs:94`). Every other field is required and `deny_unknown_fields` is set, but a reservation row without `route` reads back as `Subscription`. The v3 migration already writes the route explicitly, so the default only matters for rows written outside the API, and there it can misclassify spend. Fix: drop `#[serde(default)]` and keep the default only on the Rust type, or record this as a deliberate T3 decision.
+
+**L3. Tests now depend on the checkout's directory modes** (`mod.rs:76-81`, `tests.rs:5`, `30`, `515`; `export.rs:98`). Removing the `/tmp` bypass was right. But the tests now create their databases under the source tree, and every ancestor directory must not be group-writable. On a host with umask 002 (common with per-user groups, as on Fedora), a fresh clone has 0775 directories, so every ledger test fails with `insecure ledger ancestor`. Fix: create a 0700 test root whose ancestors are known to be safe, or note the requirement in the test module. I haven't confirmed this on any host.
+
+## Nits
+
+- **Test gap:** `read_only_open_never_creates_or_migrates` (`tests.rs:560-584`) opens the read-only connection while a writer is still open, so the `-wal` and `-shm` files already exist. The real nightly export can run when veg-node holds no connection and those files are absent. From reading SQLite's WAL source, I expect that case to work as root, but no test covers it. Add one: drop `db`, check that both sidecars are gone, then open read-only.
+- **Migration history for an unreleased schema:** the ledger is new in this PR, so schemas v1 and v2 have never been on `master`, yet the legacy-payload rewrite (`schema.rs:25-69`) and `legacy_payloads_migrate_with_explicit_unknown_links` will stay forever. Before merge, consider collapsing them into a single v1 migration, unless a dev-bench ledger has to be preserved. This is optional.
+- **Long line:** `docs/operations/ledger.md` has one unwrapped line ("…BEFORE INSERT trigger enforces it for raw SQL. There are no update/delete methods…").
+
+## Recommendation
+
+Mergeable. L1 is a one-line migration change and worth doing in this PR while the schema version is still unreleased. L2 can go in this PR or be recorded as a decision for #VOBP3T3. L3 only matters if a dev host or runner uses umask 002.

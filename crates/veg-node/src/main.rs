@@ -1,5 +1,6 @@
 //! Node bootstrap and (in later tasks) workspace management.
 mod admission;
+mod export;
 mod incus;
 mod init;
 mod net;
@@ -10,7 +11,9 @@ mod workspace;
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let result = if args.first().is_some_and(|s| s == "pool") {
+    let result = if args.first().is_some_and(|s| s == "ledger") {
+        export::run(&args[1..])
+    } else if args.first().is_some_and(|s| s == "pool") {
         pool::run(&args[1..])
     } else if args.first().is_some_and(|s| s == "workspace") {
         workspace::run(&args[1..])
