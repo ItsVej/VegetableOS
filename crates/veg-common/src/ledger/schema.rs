@@ -70,6 +70,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
      -- One correction per record, enforced and indexed (NULLs are not unique).
      CREATE UNIQUE INDEX records_one_correction ON records(corrects);",
     "CREATE INDEX records_publisher_request ON records(node, actor, trust, json_extract(payload,'$.request'));",
+    // New closed Decision rule code, existing payload kind.
+    "SELECT 1;",
 ];
 
 pub(super) fn migrate(conn: &mut Connection) -> Result<(), String> {

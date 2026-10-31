@@ -1,0 +1,605 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+use super::*;
+use openssl::{
+    bn::BigNumContext,
+    ec::{EcGroup, EcKey, PointConversionForm},
+    hash::MessageDigest,
+    nid::Nid,
+    pkey::{PKey, Private},
+    sign::Signer,
+};
+use serde_cbor_2::Value as Cbor;
+use serde_json::json;
+use webauthn_rs_core::proto::Base64UrlSafeData;
+const RP: &str = "vegos.lodekennes.com";
+const ORIGIN: &str = "https://vegos.lodekennes.com";
+fn hash(data: &[u8]) -> Vec<u8> {
+    ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .to_vec()
+}
+fn op() -> Operation {
+    Operation {
+        kind: "restore".into(),
+        node: "node-a".into(),
+        target: "project".into(),
+        parameters: BTreeMap::from([("snapshot".into(), "clean-1-0".into())]),
+        id: [42; 32],
+        expires: 200,
+    }
+}
+fn auth_data(rp: &str, flags: u8, counter: u32) -> Vec<u8> {
+    let mut a = hash(rp.as_bytes());
+    a.push(flags);
+    a.extend_from_slice(&counter.to_be_bytes());
+    a
+}
+struct Fixture {
+    dir: tempfile::TempDir,
+    store: Store,
+    key: PKey<Private>,
+    ed: bool,
+}
+impl Fixture {
+    fn new(ed: bool) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mut store = Store::open(dir.path(), "node-a").unwrap();
+        let key = if ed {
+            PKey::generate_ed25519().unwrap()
+        } else {
+            PKey::from_ec_key(
+                EcKey::generate(&EcGroup::from_curve_name(Nid::X9_62_PRIME256V1).unwrap()).unwrap(),
+            )
+            .unwrap()
+        };
+        let response = registration(&mut store, &key, ed);
+        store.registration_finish(&response, None).unwrap();
+        Self {
+            dir,
+            store,
+            key,
+            ed,
+        }
+    }
+    fn issue(&mut self) -> Operation {
+        self.store
+            .issue_at("restore", "project", op().parameters, 100, 100)
+            .unwrap()
+    }
+    fn sign(
+        &self,
+        op: &Operation,
+        rp: &str,
+        origin: &str,
+        typ: &str,
+        flags: u8,
+        counter: u32,
+    ) -> PublicKeyCredential {
+        let client=serde_json::to_vec(&json!({"type":typ,"challenge":Base64UrlSafeData::from(op.digest().to_vec()),"origin":origin})).unwrap();
+        self.sign_client(&client, rp, flags, counter)
+    }
+    fn sign_client(&self, client: &[u8], rp: &str, flags: u8, counter: u32) -> PublicKeyCredential {
+        self.sign_data(client, &auth_data(rp, flags, counter))
+    }
+    fn sign_data(&self, client: &[u8], a: &[u8]) -> PublicKeyCredential {
+        let mut message = a.to_vec();
+        message.extend(hash(client));
+        let mut signer = if self.ed {
+            Signer::new_without_digest(&self.key).unwrap()
+        } else {
+            Signer::new(MessageDigest::sha256(), &self.key).unwrap()
+        };
+        let signature = signer.sign_oneshot_to_vec(&message).unwrap();
+        serde_json::from_value(json!({"id":Base64UrlSafeData::from(hash(&self.key.public_key_to_der().unwrap())),"rawId":hash(&self.key.public_key_to_der().unwrap()),"type":"public-key","response":{"clientDataJSON":client,"authenticatorData":a,"signature":signature},"extensions":{}})).unwrap()
+    }
+    fn good(&self, op: &Operation, counter: u32) -> PublicKeyCredential {
+        self.sign(op, RP, ORIGIN, "webauthn.get", 5, counter)
+    }
+}
+#[test]
+fn positive_p256_and_ed25519() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let o = f.issue();
+        let a = f.good(&o, 1);
+        f.store.consume_at(&o, &a, 100).unwrap();
+    }
+}
+macro_rules! negative {
+    ($name:ident,$rp:expr,$origin:expr,$typ:expr,$flags:expr) => {
+        #[test]
+        fn $name() {
+            for ed in [false, true] {
+                let mut f = Fixture::new(ed);
+                let o = f.issue();
+                let a = f.sign(&o, $rp, $origin, $typ, $flags, 1);
+                assert!(f.store.consume_at(&o, &a, 100).is_err());
+            }
+        }
+    };
+}
+negative!(wrong_origin, RP, "https://guest.example", "webauthn.get", 5);
+negative!(
+    parent_domain_rp,
+    "lodekennes.com",
+    ORIGIN,
+    "webauthn.get",
+    5
+);
+negative!(wrong_type, RP, ORIGIN, "webauthn.create", 5);
+negative!(missing_uv, RP, ORIGIN, "webauthn.get", 1);
+negative!(missing_up, RP, ORIGIN, "webauthn.get", 4);
+#[test]
+fn replay_and_reopen() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let o = f.issue();
+        let a = f.good(&o, 0);
+        f.store.consume_at(&o, &a, 100).unwrap();
+        assert!(f.store.consume_at(&o, &a, 100).is_err());
+        drop(f.store);
+        f.store = Store::open(f.dir.path(), "node-a").unwrap();
+        assert!(f.store.consume_at(&o, &a, 100).is_err());
+    }
+}
+#[test]
+fn expired() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let o = f.issue();
+        let a = f.good(&o, 1);
+        assert!(f.store.consume_at(&o, &a, 200).is_err());
+    }
+}
+#[test]
+fn digest_mismatch_every_field() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let o = f.issue();
+        let a = f.good(&o, 1);
+        for field in 0..7 {
+            let mut changed = o.clone();
+            match field {
+                0 => changed.kind.push('x'),
+                1 => changed.node.push('x'),
+                2 => changed.target.push('x'),
+                3 => {
+                    changed.parameters.insert("x".into(), "y".into());
+                }
+                4 => changed.id[0] ^= 1,
+                5 => changed.expires += 1,
+                _ => *changed.parameters.get_mut("snapshot").unwrap() = "other".into(),
+            }
+            assert!(f.store.consume_at(&changed, &a, 100).is_err());
+        }
+    }
+}
+#[test]
+fn unpinned_key() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let other = Fixture::new(ed);
+        let o = f.issue();
+        let a = other.good(&o, 1);
+        assert!(f.store.consume_at(&o, &a, 100).is_err());
+    }
+}
+#[test]
+fn counter_regression() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let mut o = f.issue();
+        let a = f.good(&o, 8);
+        f.store.consume_at(&o, &a, 100).unwrap();
+        o = f.issue();
+        let a = f.good(&o, 7);
+        assert!(f.store.consume_at(&o, &a, 100).is_err());
+        drop(f.store);
+        f.store = Store::open(f.dir.path(), "node-a").unwrap();
+        let a = f.good(&o, 8);
+        assert!(f.store.consume_at(&o, &a, 100).is_err());
+    }
+}
+#[test]
+fn malformed_client_data() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let o = f.issue();
+        let a = f.sign_client(b"{", RP, 5, 1);
+        assert!(f.store.consume_at(&o, &a, 100).is_err());
+    }
+}
+#[test]
+fn malformed_cbor() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let o = f.issue();
+        let client=serde_json::to_vec(&json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(o.digest().to_vec()),"origin":ORIGIN})).unwrap();
+        let mut raw = auth_data(RP, 0x85, 1);
+        raw.push(0xff);
+        let a = f.sign_data(&client, &raw);
+        assert!(f.store.consume_at(&o, &a, 100).is_err());
+    }
+}
+#[test]
+fn rotation_requires_old_key_and_survives_restart() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let new = Fixture::new(ed);
+        let response = registration(&mut f.store, &new.key, ed);
+        assert!(f.store.registration_finish(&response, None).is_err());
+        let rotation = f.store.rotation_operation(&response).unwrap();
+        let forged = new.good(&rotation, 1);
+        assert!(
+            f.store
+                .registration_finish(&response, Some((&rotation, &forged)))
+                .is_err()
+        );
+        let signed = f.good(&rotation, 1);
+        f.store
+            .registration_finish(&response, Some((&rotation, &signed)))
+            .unwrap();
+        drop(f.store);
+        f.store = Store::open(f.dir.path(), "node-a").unwrap();
+        let o = f.issue();
+        let old = f.good(&o, 2);
+        assert!(f.store.consume_at(&o, &old, 100).is_err());
+        f.store.consume_at(&o, &new.good(&o, 1), 100).unwrap();
+    }
+}
+#[test]
+fn digest_golden() {
+    // Independently computed: python3 -c 'import hashlib,struct; f=lambda s:struct.pack(">Q",len(s))+s; print(hashlib.sha256(b"VegetableOS/owner-approval/v1\0"+b"".join(map(f,[b"restore",b"node-a",b"project"]))+struct.pack(">Q",1)+f(b"snapshot")+f(b"clean-1-0")+bytes([42])*32+struct.pack(">Q",200)).hexdigest())'
+
+    let o = op();
+    assert_eq!(
+        hex(&o.digest()),
+        "dc9156ba00fa142a2eed770e63ad1667418bfe7009f2d404c068ac4fb529612d"
+    );
+    let mut first = o.clone();
+    first.parameters.insert("a".into(), "b".into());
+    let mut second = o;
+    second.parameters = BTreeMap::from([
+        ("a".into(), "b".into()),
+        ("snapshot".into(), "clean-1-0".into()),
+    ]);
+    assert_eq!(first.digest(), second.digest());
+}
+
+fn registration(store: &mut Store, key: &PKey<Private>, ed: bool) -> RegisterPublicKeyCredential {
+    let cose = if ed {
+        BTreeMap::from([
+            (Cbor::Integer(1), Cbor::Integer(1)),
+            (Cbor::Integer(3), Cbor::Integer(-8)),
+            (Cbor::Integer(-1), Cbor::Integer(6)),
+            (
+                Cbor::Integer(-2),
+                Cbor::Bytes(key.raw_public_key().unwrap()),
+            ),
+        ])
+    } else {
+        let ec = key.ec_key().unwrap();
+        let mut ctx = BigNumContext::new().unwrap();
+        let bytes = ec
+            .public_key()
+            .to_bytes(ec.group(), PointConversionForm::UNCOMPRESSED, &mut ctx)
+            .unwrap();
+        BTreeMap::from([
+            (Cbor::Integer(1), Cbor::Integer(2)),
+            (Cbor::Integer(3), Cbor::Integer(-7)),
+            (Cbor::Integer(-1), Cbor::Integer(1)),
+            (Cbor::Integer(-2), Cbor::Bytes(bytes[1..33].to_vec())),
+            (Cbor::Integer(-3), Cbor::Bytes(bytes[33..].to_vec())),
+        ])
+    };
+    let challenge = store.registration_start(RP, ORIGIN).unwrap();
+    let client=serde_json::to_vec(&json!({"type":"webauthn.create","challenge":challenge.public_key.challenge,"origin":ORIGIN})).unwrap();
+    let mut a = auth_data(RP, 0x45, 0);
+    a.extend_from_slice(&[0; 16]);
+    a.extend_from_slice(&32u16.to_be_bytes());
+    a.extend(hash(&key.public_key_to_der().unwrap()));
+    a.extend(serde_cbor_2::to_vec(&Cbor::Map(cose)).unwrap());
+    let obj = Cbor::Map(BTreeMap::from([
+        (Cbor::Text("fmt".into()), Cbor::Text("none".into())),
+        (Cbor::Text("attStmt".into()), Cbor::Map(BTreeMap::new())),
+        (Cbor::Text("authData".into()), Cbor::Bytes(a)),
+    ]));
+    let response: RegisterPublicKeyCredential=serde_json::from_value(json!({"id":Base64UrlSafeData::from(hash(&key.public_key_to_der().unwrap())),"rawId":hash(&key.public_key_to_der().unwrap()),"type":"public-key","response":{"clientDataJSON":client,"attestationObject":serde_cbor_2::to_vec(&obj).unwrap()},"extensions":{}})).unwrap();
+    response
+}
+
+negative!(
+    origin_slash,
+    RP,
+    "https://vegos.lodekennes.com/",
+    "webauthn.get",
+    5
+);
+negative!(
+    origin_port,
+    RP,
+    "https://vegos.lodekennes.com:443",
+    "webauthn.get",
+    5
+);
+negative!(
+    origin_uppercase,
+    RP,
+    "https://VEGOS.lodekennes.com",
+    "webauthn.get",
+    5
+);
+#[test]
+fn cross_origin_and_top_origin() {
+    for extra in [json!({"crossOrigin":true}), json!({"topOrigin":ORIGIN})] {
+        let mut f = Fixture::new(false);
+        let o = f.issue();
+        let mut client = json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(o.digest().to_vec()),"origin":ORIGIN});
+        client
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let a = f.sign_client(&serde_json::to_vec(&client).unwrap(), RP, 5, 0);
+        assert!(f.store.consume_at(&o, &a, 100).is_err());
+    }
+}
+#[test]
+fn pending_ids_expiry_and_ttl() {
+    let mut f = Fixture::new(false);
+    let unissued = op();
+    assert!(
+        f.store
+            .consume_at(&unissued, &f.good(&unissued, 0), 100)
+            .is_err()
+    );
+    assert!(
+        f.store
+            .issue("restore", "p", BTreeMap::new(), MAX_TTL + 1)
+            .is_err()
+    );
+    let mut future = f.issue();
+    future.expires = u64::MAX;
+    assert!(
+        f.store
+            .consume_at(&future, &f.good(&future, 0), 100)
+            .is_err()
+    );
+    let o = f.issue();
+    assert!(f.store.consume_at(&o, &f.good(&o, 0), 200).is_err());
+}
+#[test]
+fn two_store_handles_race() {
+    let mut f = Fixture::new(false);
+    let o = f.issue();
+    let a = f.good(&o, 0);
+    let mut other = Store::open(f.dir.path(), "node-a").unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let b = barrier.clone();
+    let op = o.clone();
+    let assertion = a.clone();
+    let thread = std::thread::spawn(move || {
+        b.wait();
+        other.consume_at(&op, &assertion, 100).is_ok()
+    });
+    barrier.wait();
+    let first = f.store.consume_at(&o, &a, 100).is_ok();
+    assert_ne!(first, thread.join().unwrap());
+}
+#[test]
+fn store_rejects_unsafe_paths() {
+    use std::os::unix::fs::symlink;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("state");
+    drop(Store::open(&dir, "node-a").unwrap());
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).unwrap();
+    assert!(Store::open(&dir, "node-a").is_err());
+    fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+    let link = root.path().join("link");
+    symlink(&dir, &link).unwrap();
+    assert!(Store::open(&link, "node-a").is_err());
+    let db = dir.join("owner.sqlite3");
+    fs::set_permissions(&db, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(Store::open(&dir, "node-a").is_err());
+    fs::rename(&db, dir.join("real")).unwrap();
+    symlink(dir.join("real"), &db).unwrap();
+    assert!(Store::open(&dir, "node-a").is_err());
+}
+#[test]
+fn registration_negatives() {
+    for case in 0..3 {
+        let mut f = Fixture::new(false);
+        let other = Fixture::new(false);
+        let mut response = registration(&mut f.store, &other.key, false);
+        if case == 0 {
+            let mut client: serde_json::Value =
+                serde_json::from_slice(response.response.client_data_json.as_ref()).unwrap();
+            client["origin"] = json!("https://guest.example");
+            response.response.client_data_json = serde_json::to_vec(&client).unwrap().into();
+        } else if case == 1 {
+            let mut attestation: Cbor =
+                serde_cbor_2::from_slice(response.response.attestation_object.as_ref()).unwrap();
+            let Cbor::Map(ref mut fields) = attestation else {
+                panic!("expected attestation map")
+            };
+            let Some(Cbor::Bytes(data)) = fields.get_mut(&Cbor::Text("authData".into())) else {
+                panic!("expected authData")
+            };
+            data[..32].copy_from_slice(&hash(b"other.example"));
+            response.response.attestation_object =
+                serde_cbor_2::to_vec(&attestation).unwrap().into();
+        } else {
+            f.store
+                .db
+                .execute("UPDATE registration SET expires=0", [])
+                .unwrap();
+        }
+        assert!(f.store.rotation_operation(&response).is_err());
+    }
+}
+#[test]
+fn stable_handle_exclusion_and_import() {
+    let mut f = Fixture::new(false);
+    let options = f.store.registration_start(RP, ORIGIN).unwrap();
+    let options = serde_json::to_value(options).unwrap();
+    assert_eq!(
+        options["publicKey"]["excludeCredentials"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut second = Store::open(dir.path(), "node-b").unwrap();
+    second.pin_owner(&f.store.export_owner().unwrap()).unwrap();
+    assert!(second.pin_owner(&f.store.export_owner().unwrap()).is_err());
+    let options2 = serde_json::to_value(second.registration_start(RP, ORIGIN).unwrap()).unwrap();
+    assert_eq!(
+        options["publicKey"]["user"]["id"],
+        options2["publicKey"]["user"]["id"]
+    );
+    let o = second
+        .issue_at("restore", "p", BTreeMap::new(), 100, 100)
+        .unwrap();
+    second.consume_at(&o, &f.good(&o, 0), 100).unwrap();
+}
+
+#[test]
+fn snapshot_a_assertion_cannot_restore_snapshot_b() {
+    let mut f = Fixture::new(false);
+    let a = f.issue();
+    let assertion = f.good(&a, 0);
+    let mut b = a.clone();
+    b.parameters.insert("snapshot".into(), "snapshot-b".into());
+    assert!(f.store.consume_at(&b, &assertion, 100).is_err());
+    f.store.consume_at(&a, &assertion, 100).unwrap();
+}
+
+#[test]
+fn signed_pending_b_cannot_approve_pending_a() {
+    for ed in [false, true] {
+        let mut f = Fixture::new(ed);
+        let a = f.issue();
+        let b = f.issue();
+        assert_ne!(a.digest(), b.digest());
+        let signed_b = f.good(&b, 0);
+        let error = f.store.consume_at(&a, &signed_b, 100).unwrap_err();
+        assert!(
+            matches!(
+                error.downcast_ref::<webauthn_rs_core::error::WebauthnError>(),
+                Some(webauthn_rs_core::error::WebauthnError::MismatchedChallenge)
+            ),
+            "expected challenge rejection, got {error}"
+        );
+        // Failed verification leaves both pending rows and the counter untouched.
+        f.store.consume_at(&a, &f.good(&a, 0), 100).unwrap();
+        f.store.consume_at(&b, &signed_b, 100).unwrap();
+    }
+}
+
+#[test]
+fn consumed_id_rejects_reappearing_pending_row() {
+    let mut f = Fixture::new(false);
+    let o = f.issue();
+    let signed = f.good(&o, 0);
+    f.store.consume_at(&o, &signed, 100).unwrap();
+    f.store
+        .db
+        .execute(
+            "INSERT INTO pending VALUES (?1,?2)",
+            params![o.id.as_slice(), serde_json::to_string(&o).unwrap()],
+        )
+        .unwrap();
+    assert_eq!(
+        f.store
+            .consume_at(&o, &signed, 100)
+            .unwrap_err()
+            .to_string(),
+        "approval already consumed"
+    );
+}
+
+#[test]
+fn issue_prunes_only_expired_pending_rows() {
+    let mut f = Fixture::new(false);
+    let expired = f.issue(); // expires at 200
+    let live = f
+        .store
+        .issue_at("restore", "project", op().parameters, 200, 100)
+        .unwrap();
+    let new = f
+        .store
+        .issue_at("restore", "project", op().parameters, 100, 200)
+        .unwrap();
+    let count: i64 = f
+        .store
+        .db
+        .query_row("SELECT COUNT(*) FROM pending", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 2);
+    let expired_exists: bool = f
+        .store
+        .db
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pending WHERE id=?1)",
+            [expired.id.as_slice()],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert!(!expired_exists);
+    f.store.consume_at(&live, &f.good(&live, 0), 200).unwrap();
+    f.store.consume_at(&new, &f.good(&new, 0), 200).unwrap();
+}
+
+#[test]
+fn egress_and_publish_actions_require_exact_live_single_use_owner_assertions() {
+    for kind in ["egress", "publish"] {
+        let mut f = Fixture::new(false);
+        let parameters = if kind == "egress" {
+            BTreeMap::from([
+                ("workspace".into(), "project".into()),
+                ("host".into(), "example.com".into()),
+                ("port".into(), "443".into()),
+                ("expiry".into(), "200".into()),
+            ])
+        } else {
+            BTreeMap::from([
+                ("operation_digest".into(), "a".repeat(64)),
+                ("request".into(), "publish-1".into()),
+            ])
+        };
+        let op = f
+            .store
+            .issue_at(kind, "project", parameters, 100, 100)
+            .unwrap();
+        let assertion = f.good(&op, 1);
+        for key in op.parameters.keys() {
+            let mut wrong = op.clone();
+            wrong.parameters.insert(key.clone(), "wrong".into());
+            assert!(f.store.consume_at(&wrong, &assertion, 100).is_err());
+        }
+        assert!(f.store.consume_at(&op, &assertion, 200).is_err());
+        let guest = Fixture::new(false);
+        assert!(f.store.consume_at(&op, &guest.good(&op, 1), 100).is_err());
+        let mut fabricated = op.clone();
+        fabricated.id = [99; 32];
+        assert!(
+            f.store
+                .consume_at(&fabricated, &f.good(&fabricated, 1), 100)
+                .is_err()
+        );
+        let mut actions = 0;
+        f.store
+            .consume_at(&op, &assertion, 100)
+            .map(|()| actions += 1)
+            .unwrap();
+        assert!(
+            f.store
+                .consume_at(&op, &assertion, 100)
+                .map(|()| actions += 1)
+                .is_err()
+        );
+        assert_eq!(actions, 1);
+    }
+}

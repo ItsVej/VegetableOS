@@ -34,3 +34,6 @@ pub mod identity;
 
 pub mod egress;
 pub mod tls;
+
+#[cfg(feature = "authz")]
+pub mod authz;

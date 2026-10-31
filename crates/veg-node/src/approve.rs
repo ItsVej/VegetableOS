@@ -1,0 +1,303 @@
+//! Node-local authority; the hub may only transport these assertion bytes.
+#[path = "approval_actions.rs"]
+mod actions;
+use serde::Deserialize;
+use std::{collections::BTreeMap, path::Path};
+use veg_common::authz::{Operation, Store};
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approval {
+    id: [u8; 32],
+    expires: u64,
+    assertion: serde_json::Value,
+}
+fn store(node: &str) -> Result<Store, String> {
+    let dir = Path::new("/var/lib/vegetableos/authorization");
+    crate::init::safe_path(dir)?;
+    crate::init::safe_path(&dir.join("owner.sqlite3"))?;
+    crate::init::safe_path(&dir.join("break-glass.jsonl"))?;
+    Store::open(dir, node).map_err(|e| e.to_string())
+}
+fn enrolled_store() -> Result<Store, String> {
+    store(&node_identity(Path::new(
+        "/var/lib/vegetableos/tls/local.json",
+    ))?)
+}
+fn node_identity(path: &Path) -> Result<String, String> {
+    // Read the enrolled identity once; never fall back to the mutable hostname.
+    #[derive(Deserialize)]
+    struct Identity {
+        node_id: String,
+    }
+    crate::init::safe_path(path)?;
+    let identity: Identity =
+        serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    if !veg_common::validation::valid_team(&identity.node_id) {
+        return Err("invalid enrolled node identity".into());
+    }
+    Ok(identity.node_id)
+}
+fn expected(node: &str, project: &str, snapshot: &str, approval: &Approval) -> Operation {
+    Operation {
+        kind: "restore".into(),
+        node: node.into(),
+        target: project.into(),
+        parameters: BTreeMap::from([("snapshot".into(), snapshot.into())]),
+        id: approval.id,
+        expires: approval.expires,
+    }
+}
+pub(crate) fn restore(project: &str, snapshot: &str, file: &str) -> Result<(), String> {
+    let approval: Approval =
+        serde_json::from_slice(&std::fs::read(file).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+    let node = node_identity(Path::new("/var/lib/vegetableos/tls/local.json"))?;
+    let mut store = store(&node)?;
+    store
+        .consume(
+            &expected(&node, project, snapshot, &approval),
+            &serde_json::from_value(approval.assertion.clone()).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())
+}
+pub(crate) fn prepare_restore(project: &str, snapshot: &str) -> Result<(), String> {
+    let op = enrolled_store()?
+        .issue(
+            "restore",
+            project,
+            BTreeMap::from([("snapshot".into(), snapshot.into())]),
+            veg_common::authz::DEFAULT_TTL,
+        )
+        .map_err(|e| e.to_string())?;
+    println!(
+        "{}",
+        serde_json::json!({"operation":op,"digest":veg_common::identity::hex(&op.digest())})
+    );
+    Ok(())
+}
+pub(crate) fn break_glass(project: &str, snapshot: &str) -> Result<(), String> {
+    let dir = Path::new("/var/lib/vegetableos/authorization");
+    // Store::open creates/checks the private directory even on an unenrolled recovery node.
+    let _store = store("local-root-recovery")?;
+    let node = if Path::new("/var/lib/vegetableos/tls/local.json").exists() {
+        node_identity(Path::new("/var/lib/vegetableos/tls/local.json"))?
+    } else {
+        "local-root-recovery".into()
+    };
+    audit_ledger(
+        &mut veg_common::ledger::Ledger::open(Path::new(veg_common::ledger::DEFAULT_PATH))?,
+        &node,
+        project,
+        snapshot,
+    )?;
+    audit(dir, project, snapshot).map_err(|e| e.to_string())?;
+    let status = std::process::Command::new("/usr/bin/logger")
+        .args([
+            "-t",
+            "veg-node",
+            "--",
+            &format!(
+                "BREAK-GLASS: restore {project} {snapshot}; local root recovery (decision 49)"
+            ),
+        ])
+        .status()
+        .map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err("break-glass journal write failed".into());
+    }
+    Ok(())
+}
+fn audit_ledger(
+    l: &mut veg_common::ledger::Ledger,
+    node: &str,
+    project: &str,
+    snapshot: &str,
+) -> Result<(), String> {
+    use veg_common::ledger::{DecisionOutcome, Payload, RuleCode, Trust};
+    l.append(
+        node,
+        "local-root-recovery",
+        Trust::Trusted,
+        Payload::Decision {
+            task: project.into(),
+            outcome: DecisionOutcome::Allow,
+            rule: RuleCode::BreakGlassRestore,
+            detail: Some(snapshot.into()),
+            reservation: None,
+            request: "break-glass-restore".into(),
+            operation_digest: None,
+        },
+        None,
+    )?;
+    Ok(())
+}
+fn audit(dir: &Path, project: &str, snapshot: &str) -> std::io::Result<()> {
+    use std::{
+        io::Write,
+        os::unix::fs::{MetadataExt, OpenOptionsExt},
+    };
+    let path = dir.join("break-glass.jsonl");
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+        .open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file()
+        || meta.mode() & 0o777 != 0o600
+        || meta.uid() != rustix::process::geteuid().as_raw()
+    {
+        return Err(std::io::Error::other("unsafe audit file"));
+    }
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(std::io::Error::other)?
+        .as_secs();
+    writeln!(
+        file,
+        "{}",
+        serde_json::json!({"event":"break-glass-restore", "uid":0, "time":time, "project":project, "snapshot":snapshot})
+    )?;
+    file.sync_all()?;
+    std::fs::File::open(dir)?.sync_all()
+}
+pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    if crate::init::effective_uid()? != "0" {
+        return Err("approval bootstrap requires local root".into());
+    }
+    match args {
+        [action, workspace, id, rest @ ..] if action == "egress" => actions::egress(workspace, id, rest),
+        [action, config, binding, rest @ ..] if action == "publish" => actions::publish(config, binding, rest),
+        [action] if action == "export-owner" => {
+            println!("{}", serde_json::to_string(&enrolled_store()?.export_owner().map_err(|e|e.to_string())?).map_err(|e|e.to_string())?);
+            Ok(())
+        }
+        [action,file] if action == "pin-owner" => {
+            let pin = serde_json::from_slice(&std::fs::read(file).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+            enrolled_store()?.pin_owner(&pin).map_err(|e|e.to_string())
+        }
+        [action,rp,origin] if action == "register-start" => {
+            let options = register_start(&mut enrolled_store()?, rp, origin, false)?;
+            println!("{}", serde_json::to_string(&options).map_err(|e|e.to_string())?);
+            Ok(())
+        }
+        [action,rp,origin,flag] if action == "register-start" && flag == "--first-node" => {
+            let options = register_start(&mut enrolled_store()?, rp, origin, true)?;
+            println!("{}", serde_json::to_string(&options).map_err(|e|e.to_string())?);
+            Ok(())
+        }
+        [action,file] if action == "register-finish" => {
+            let response = serde_json::from_slice(&std::fs::read(file).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+            enrolled_store()?.registration_finish(&response,None).map_err(|e|e.to_string())
+        }
+        _ => Err("usage: veg-node approve egress WORKSPACE REQUEST_ID --prepare|--approval FILE; publish CONFIG BINDING --prepare|--approval FILE; register-start <exact-pwa-hostname> <https-origin> [--first-node] | register-finish <registration.json> | export-owner | pin-owner <owner-public.json>".into())
+    }
+}
+
+fn register_start(
+    store: &mut Store,
+    rp: &str,
+    origin: &str,
+    first_node: bool,
+) -> Result<serde_json::Value, String> {
+    if !store.has_owner().map_err(|e| e.to_string())? && !first_node {
+        return Err(
+            "first registration requires --first-node; additional nodes must use pin-owner".into(),
+        );
+    }
+    serde_json::to_value(
+        store
+            .registration_start(rp, origin)
+            .map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::MetadataExt;
+    #[test]
+    fn first_registration_requires_explicit_first_node() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(&dir.path().join("state"), "node-a").unwrap();
+        let error = register_start(
+            &mut store,
+            "vegos.lodekennes.com",
+            "https://vegos.lodekennes.com",
+            false,
+        )
+        .unwrap_err();
+        assert!(error.contains("--first-node"));
+        assert!(error.contains("pin-owner"));
+        assert!(
+            register_start(
+                &mut store,
+                "vegos.lodekennes.com",
+                "https://vegos.lodekennes.com",
+                true
+            )
+            .is_ok()
+        );
+    }
+    #[test]
+    fn break_glass_audit_is_private_and_appends() {
+        let dir = tempfile::tempdir().unwrap();
+        audit(dir.path(), "p", "a").unwrap();
+        audit(dir.path(), "p", "b").unwrap();
+        let path = dir.path().join("break-glass.jsonl");
+        assert_eq!(std::fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        let data = std::fs::read_to_string(&path).unwrap();
+        let rows: Vec<serde_json::Value> = data
+            .lines()
+            .map(|s| serde_json::from_str(s).unwrap())
+            .collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["snapshot"], "a");
+        assert_eq!(rows[1]["snapshot"], "b");
+    }
+    #[test]
+    fn break_glass_ledger_is_trusted_and_failure_prevents_restore() {
+        let dir = tempfile::tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
+            .unwrap();
+        let meta = std::fs::metadata(dir.path()).unwrap();
+        let path = dir.path().join("ledger/events.sqlite");
+        let mut l =
+            veg_common::ledger::Ledger::open_owned(&path, (meta.uid(), meta.gid())).unwrap();
+        let mut restored = false;
+        audit_ledger(&mut l, "node", "project", "clean-1-0")
+            .map(|()| restored = true)
+            .unwrap();
+        assert!(restored);
+        let rows = l.records_for_actor("local-root-recovery").unwrap();
+        assert_eq!(rows[0].trust, veg_common::ledger::Trust::Trusted);
+        assert!(
+            matches!(&rows[0].data,veg_common::ledger::Payload::Decision {rule:veg_common::ledger::RuleCode::BreakGlassRestore,detail:Some(s),..} if s=="clean-1-0")
+        );
+        let connection = rusqlite::Connection::open(&path).unwrap();
+        connection.execute_batch("CREATE TRIGGER fail_audit BEFORE INSERT ON records BEGIN SELECT RAISE(ABORT, 'injected ledger failure'); END;").unwrap();
+        // A database write failure must stop the restore continuation.
+        restored = false;
+        assert!(
+            audit_ledger(&mut l, "node", "project", "clean-1-0")
+                .map(|()| restored = true)
+                .is_err()
+        );
+        assert!(!restored);
+    }
+    #[test]
+    fn snapshot_binding_changes_expected_digest() {
+        let a = Approval {
+            id: [3; 32],
+            expires: 123,
+            assertion: serde_json::Value::Null,
+        };
+        assert_ne!(
+            expected("node", "p", "a", &a).digest(),
+            expected("node", "p", "b", &a).digest()
+        );
+    }
+}

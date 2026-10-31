@@ -1,0 +1,448 @@
+//! Node-local owner authorization. Callers supply the expected operation, never
+//! an operation selected by the relay. Bootstrap registration is local-only.
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use webauthn_rs_core::{
+    WebauthnCore,
+    proto::{
+        AuthenticationState, COSEAlgorithm, CreationChallengeResponse, Credential,
+        PublicKeyCredential, RegisterPublicKeyCredential, RegistrationState,
+        UserVerificationPolicy,
+    },
+};
+
+pub const DEFAULT_TTL: u64 = 300;
+pub const MAX_TTL: u64 = 900;
+const OWNER_HANDLE: &[u8] = b"VegetableOS fleet owner v1";
+
+pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+/// v1 encoding: domain bytes, then length-prefixed UTF-8 fields (u64 BE),
+/// ordered parameters (count + key/value fields), raw 32-byte id, u64 BE expiry.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Operation {
+    pub kind: String,
+    pub node: String,
+    pub target: String,
+    pub parameters: BTreeMap<String, String>,
+    pub id: [u8; 32],
+    pub expires: u64,
+}
+impl Operation {
+    #[must_use]
+    pub fn digest(&self) -> [u8; 32] {
+        fn field(bytes: &mut Vec<u8>, value: &str) {
+            bytes.extend_from_slice(&(value.len() as u64).to_be_bytes());
+            bytes.extend_from_slice(value.as_bytes());
+        }
+        let mut bytes = b"VegetableOS/owner-approval/v1\0".to_vec();
+        for s in [&self.kind, &self.node, &self.target] {
+            field(&mut bytes, s);
+        }
+        bytes.extend_from_slice(&(self.parameters.len() as u64).to_be_bytes());
+        for (k, v) in &self.parameters {
+            field(&mut bytes, k);
+            field(&mut bytes, v);
+        }
+        bytes.extend_from_slice(&self.id);
+        bytes.extend_from_slice(&self.expires.to_be_bytes());
+        {
+            let mut digest = [0; 32];
+            digest.copy_from_slice(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref());
+            digest
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Owner {
+    rp: String,
+    origin: String,
+    credential: Credential,
+}
+fn core(rp: &str, origin: &str) -> Result<WebauthnCore> {
+    let url = url::Url::parse(origin)?;
+    if url.scheme() != "https"
+        || url.host_str() != Some(rp)
+        || url.origin().ascii_serialization() != origin
+    {
+        return Err("RP must equal exact HTTPS PWA hostname; origin must be canonical".into());
+    }
+    Ok(WebauthnCore::new_unsafe_experts_only(
+        "VegetableOS",
+        rp,
+        vec![url],
+        Duration::from_secs(120),
+        Some(false),
+        Some(false),
+    ))
+}
+fn exact_client(data: &[u8], origin: &str) -> Result<()> {
+    // The library parses URLs; enforce byte-exact origin in addition.
+    #[derive(Deserialize)]
+    struct Client {
+        origin: String,
+        #[serde(default, rename = "crossOrigin")]
+        cross_origin: bool,
+        #[serde(rename = "topOrigin")]
+        top_origin: Option<String>,
+    }
+    let client: Client = serde_json::from_slice(data)?;
+    if client.origin != origin || client.cross_origin || client.top_origin.is_some() {
+        return Err("origin mismatch".into());
+    }
+    Ok(())
+}
+fn owner(tx: &Transaction<'_>) -> Result<Owner> {
+    let data: String = tx.query_row("SELECT value FROM owner WHERE id=1", [], |r| r.get(0))?;
+    Ok(serde_json::from_str(&data)?)
+}
+fn verify(
+    tx: &Transaction<'_>,
+    op: &Operation,
+    assertion: &PublicKeyCredential,
+    now: u64,
+) -> Result<()> {
+    if now >= op.expires || op.expires > now.saturating_add(MAX_TTL) {
+        return Err("approval expired".into());
+    }
+    let consumed: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM consumed WHERE id=?1)",
+        [op.id.as_slice()],
+        |r| r.get(0),
+    )?;
+    if consumed {
+        return Err("approval already consumed".into());
+    }
+    let pending: String = tx.query_row(
+        "SELECT value FROM pending WHERE id=?1",
+        [op.id.as_slice()],
+        |r| r.get(0),
+    )?;
+    if serde_json::from_str::<Operation>(&pending)? != *op {
+        return Err("pending operation mismatch".into());
+    }
+    let mut pinned = owner(tx)?;
+    exact_client(assertion.response.client_data_json.as_ref(), &pinned.origin)?;
+    // Core 0.5.5's pinned serde layout is the narrow adapter for
+    // an externally computed challenge; high-level APIs generate random ones.
+    let state: AuthenticationState = serde_json::from_value(serde_json::json!({
+        "credentials": [pinned.credential], "policy": "required",
+        "challenge": op.digest().to_vec(), "appid": null,
+        "allow_backup_eligible_upgrade": false
+    }))?;
+    let result = core(&pinned.rp, &pinned.origin)?.authenticate_credential(assertion, &state)?;
+    pinned.credential.counter = result.counter();
+    pinned.credential.backup_state = result.backup_state();
+    tx.execute("DELETE FROM pending WHERE id=?1", [op.id.as_slice()])?;
+    tx.execute("INSERT INTO consumed(id) VALUES (?1)", [op.id.as_slice()])?;
+    tx.execute(
+        "UPDATE owner SET value=?1 WHERE id=1",
+        [serde_json::to_string(&pinned)?],
+    )?;
+    Ok(())
+}
+
+/// SQLite FULL synchronous transactions serialize replay/counter checks across
+/// processes. Keep this directory on the host, outside snapshot/restore scope.
+#[derive(Debug)]
+pub struct Store {
+    db: Connection,
+    node: String,
+}
+impl Store {
+    /// The caller must supply a trusted, local state directory and node identity.
+    /// # Errors
+    /// Rejects invalid input, failed verification, unsafe state or storage errors.
+    pub fn open(dir: &Path, node: &str) -> Result<Self> {
+        if !dir.exists() {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(dir)?;
+        }
+        let meta = fs::symlink_metadata(dir)?;
+        if !meta.is_dir()
+            || meta.mode() & 0o777 != 0o700
+            || meta.uid() != rustix::process::geteuid().as_raw()
+        {
+            return Err("authorization directory must be private".into());
+        }
+        let path = dir.join("owner.sqlite3");
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .custom_flags(i32::try_from(rustix::fs::OFlags::NOFOLLOW.bits())?)
+            .open(&path)?;
+        if !file.metadata()?.is_file()
+            || file.metadata()?.permissions().mode() & 0o777 != 0o600
+            || file.metadata()?.uid() != rustix::process::geteuid().as_raw()
+        {
+            return Err("owner store must be mode 0600".into());
+        }
+        let db = Connection::open(&path)?;
+        let after = fs::symlink_metadata(&path)?;
+        let before = file.metadata()?;
+        if !after.is_file() || after.dev() != before.dev() || after.ino() != before.ino() {
+            return Err("owner store changed during open".into());
+        }
+        db.busy_timeout(Duration::from_secs(5))?;
+        db.execute_batch("PRAGMA synchronous=FULL; PRAGMA journal_mode=DELETE;
+            CREATE TABLE IF NOT EXISTS owner(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS pending(id BLOB PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS consumed(id BLOB PRIMARY KEY NOT NULL);
+            CREATE TABLE IF NOT EXISTS registration(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL, expires INTEGER NOT NULL);")?;
+        fs::File::open(dir)?.sync_all()?;
+        Ok(Self {
+            db,
+            node: node.into(),
+        })
+    }
+    /// Issue a durable, bounded pending action using a node-generated random id.
+    /// # Errors
+    /// Rejects invalid TTLs and storage/entropy failures.
+    pub fn issue(
+        &mut self,
+        kind: &str,
+        target: &str,
+        parameters: BTreeMap<String, String>,
+        ttl: u64,
+    ) -> Result<Operation> {
+        self.issue_at(kind, target, parameters, ttl, now()?)
+    }
+    fn issue_at(
+        &mut self,
+        kind: &str,
+        target: &str,
+        parameters: BTreeMap<String, String>,
+        ttl: u64,
+        time: u64,
+    ) -> Result<Operation> {
+        use ring::rand::SecureRandom;
+        if ttl == 0 || ttl > MAX_TTL {
+            return Err("invalid operation TTL".into());
+        }
+        let mut id = [0; 32];
+        ring::rand::SystemRandom::new()
+            .fill(&mut id)
+            .map_err(|_| "entropy unavailable")?;
+        let op = Operation {
+            kind: kind.into(),
+            node: self.node.clone(),
+            target: target.into(),
+            parameters,
+            id,
+            expires: time.checked_add(ttl).ok_or("expiry overflow")?,
+        };
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "DELETE FROM pending WHERE json_extract(value, '$.expires') <= ?1",
+            [i64::try_from(time)?],
+        )?;
+        tx.execute(
+            "INSERT INTO pending VALUES (?1,?2)",
+            params![op.id.as_slice(), serde_json::to_string(&op)?],
+        )?;
+        tx.commit()?;
+        Ok(op)
+    }
+    /// Whether this node already has a pinned owner.
+    /// # Errors
+    /// Fails on storage errors.
+    pub fn has_owner(&self) -> Result<bool> {
+        Ok(self
+            .db
+            .query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?)
+    }
+    /// Export the public pin for other nodes in this fleet.
+    /// # Errors
+    /// Fails if no owner is pinned.
+    pub fn export_owner(&self) -> Result<Owner> {
+        let s: String = self
+            .db
+            .query_row("SELECT value FROM owner WHERE id=1", [], |r| r.get(0))?;
+        Ok(serde_json::from_str(&s)?)
+    }
+    /// Trusted local bootstrap only: never replace an existing pin.
+    /// # Errors
+    /// Rejects an invalid pin or an already bootstrapped store.
+    pub fn pin_owner(&mut self, pin: &Owner) -> Result<()> {
+        core(&pin.rp, &pin.origin)?;
+        if pin.credential.cred_id.is_empty() {
+            return Err("empty credential id".into());
+        }
+        self.db.execute(
+            "INSERT INTO owner VALUES (1,?1)",
+            [serde_json::to_string(pin)?],
+        )?;
+        Ok(())
+    }
+    /// Local operator only. Registration state stays on the node, expires in 120s.
+    /// # Errors
+    /// Rejects invalid input, failed verification, unsafe state or storage errors.
+    pub fn registration_start(
+        &mut self,
+        rp: &str,
+        origin: &str,
+    ) -> Result<CreationChallengeResponse> {
+        let engine = core(rp, origin)?;
+        let builder = engine
+            .new_challenge_register_builder(OWNER_HANDLE, "owner", "Owner")?
+            .exclude_credentials(
+                self.db
+                    .query_row("SELECT value FROM owner WHERE id=1", [], |r| {
+                        r.get::<_, String>(0)
+                    })
+                    .optional()?
+                    .map(|s| serde_json::from_str::<Owner>(&s))
+                    .transpose()?
+                    .map(|o| vec![o.credential.cred_id]),
+            )
+            .user_verification_policy(UserVerificationPolicy::Required)
+            .credential_algorithms(vec![COSEAlgorithm::ES256, COSEAlgorithm::EDDSA]);
+        let (challenge, state) = engine.generate_challenge_register(builder)?;
+        self.db.execute(
+            "INSERT OR REPLACE INTO registration VALUES (1,?1,?2)",
+            params![
+                serde_json::to_string(&(rp, origin, state))?,
+                i64::try_from(now()? + 120)?
+            ],
+        )?;
+        Ok(challenge)
+    }
+    /// Compute the candidate rotation operation locally for owner display/signing.
+    /// # Errors
+    /// Rejects invalid registration responses and storage errors.
+    pub fn rotation_operation(
+        &mut self,
+        response: &RegisterPublicKeyCredential,
+    ) -> Result<Operation> {
+        let tx = self.db.transaction()?;
+        let candidate = candidate(&tx, response)?;
+        drop(tx);
+        self.issue(
+            "rotate-owner",
+            "owner",
+            BTreeMap::from([(
+                "credential".into(),
+                hex(ring::digest::digest(&ring::digest::SHA256, candidate.as_bytes()).as_ref()),
+            )]),
+            DEFAULT_TTL,
+        )
+    }
+    /// Initial pin is trusted local bootstrap. Later registrations require the
+    /// old key's assertion over rotate-owner / owner with parameter credential
+    /// equal to SHA256(serialized candidate Owner), encoded as lowercase hex.
+    /// # Errors
+    /// Rejects invalid input, failed verification, unsafe state or storage errors.
+    pub fn registration_finish(
+        &mut self,
+        response: &RegisterPublicKeyCredential,
+        rotation: Option<(&Operation, &PublicKeyCredential)>,
+    ) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let candidate = candidate(&tx, response)?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
+        if exists {
+            let (op, assertion) = rotation.ok_or("rotation requires pinned key approval")?;
+            let digest = ring::digest::digest(&ring::digest::SHA256, candidate.as_bytes());
+            let hex = hex(digest.as_ref());
+            if op.node != self.node
+                || op.kind != "rotate-owner"
+                || op.target != "owner"
+                || op.parameters != BTreeMap::from([("credential".into(), hex)])
+            {
+                return Err("rotation operation mismatch".into());
+            }
+            verify(&tx, op, assertion, now()?)?;
+        }
+        tx.execute("INSERT OR REPLACE INTO owner VALUES (1,?1)", [candidate])?;
+        tx.execute("DELETE FROM registration", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+    /// Commit consumption BEFORE calling the action. Failure/crash burns the id.
+    /// `expected` must be constructed by the target node from its actual action.
+    /// # Errors
+    /// Rejects invalid input, failed verification, unsafe state or storage errors.
+    pub fn consume(&mut self, expected: &Operation, assertion: &PublicKeyCredential) -> Result<()> {
+        self.consume_with_clock(expected, assertion, now)
+    }
+    #[cfg(test)]
+    fn consume_at(
+        &mut self,
+        expected: &Operation,
+        assertion: &PublicKeyCredential,
+        time: u64,
+    ) -> Result<()> {
+        self.consume_with_clock(expected, assertion, || Ok(time))
+    }
+    fn consume_with_clock(
+        &mut self,
+        expected: &Operation,
+        assertion: &PublicKeyCredential,
+        clock: impl FnOnce() -> Result<u64>,
+    ) -> Result<()> {
+        if expected.node != self.node {
+            return Err("destination node mismatch".into());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        verify(&tx, expected, assertion, clock()?)?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+fn now() -> Result<u64> {
+    Ok(SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs())
+}
+#[cfg(test)]
+mod tests;
+
+fn candidate(tx: &Transaction<'_>, response: &RegisterPublicKeyCredential) -> Result<String> {
+    let (data, expiry): (String, i64) = tx.query_row(
+        "SELECT value,expires FROM registration WHERE id=1",
+        [],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if i64::try_from(now()?)? >= expiry {
+        return Err("registration expired".into());
+    }
+    let (rp, origin, state): (String, String, RegistrationState) = serde_json::from_str(&data)?;
+    exact_client(response.response.client_data_json.as_ref(), &origin)?;
+    let credential = core(&rp, &origin)?.register_credential(response, &state, None)?;
+    Ok(serde_json::to_string(&Owner {
+        rp,
+        origin,
+        credential,
+    })?)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    const HEX: &[u8] = b"0123456789abcdef";
+    bytes
+        .iter()
+        .flat_map(|b| {
+            [
+                char::from(HEX[usize::from(b >> 4)]),
+                char::from(HEX[usize::from(b & 15)]),
+            ]
+        })
+        .collect()
+}

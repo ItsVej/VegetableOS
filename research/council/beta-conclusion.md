@@ -405,6 +405,13 @@ All of the following must hold.
    least 167 GiB; smaller disks install whole-disk and report that there is no pool. `veg-node pool ensure` finds the
    partition on the running root disk only, by exact label and type. Pool creation stays an explicit owner step, and an
    update never repartitions an existing install (#VOBP3T10).
+49. **Audited break-glass restore for local root (2026-10-31, founder choice).** Row 19 requires a fresh passkey
+   assertion for every restore; the one exception is `veg restore … --break-glass`, run by root on the node itself
+   (its console or SSH), as recovery for a lost passkey or a broken hub. It is never relayed by the hub, never exposed
+   by an owner HTTP handler and never offered through the fleet MCP, the operator assistant or a guest. Before the
+   restore runs it writes a durable, fsynced, root-only audit record and a journal message; if the audit write fails,
+   nothing is restored. The record moves into the per-node ledger once the ledger is on the same base (#VOBP4T2).
+   Root already controls the host, so this widens nothing a compromised root could not do anyway.
 
 **Prerequisites the founder provides:**
 - **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.

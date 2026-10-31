@@ -22,3 +22,17 @@ yanked = "deny"
 [sources]
 unknown-registry = "deny"
 unknown-git = "deny"
+
+# beta-conclusion row 27: unmodified WebAuthn dependencies, file-level MPL only.
+[[licenses.exceptions]]
+crate = "webauthn-rs-core"
+allow = ["MPL-2.0"]
+[[licenses.exceptions]]
+crate = "webauthn-rs-proto"
+allow = ["MPL-2.0"]
+[[licenses.exceptions]]
+crate = "webauthn-attestation-ca"
+allow = ["MPL-2.0"]
+[[licenses.exceptions]]
+crate = "base64urlsafedata"
+allow = ["MPL-2.0"]
