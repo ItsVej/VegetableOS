@@ -1,3 +1,11 @@
+# UI toolchain stays in a build stage. Only static output enters the host image.
+FROM node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df AS ui
+WORKDIR /src
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json biome.json ./
+COPY apps/ui/ apps/ui/
+COPY crates/veg-hub/openapi.json crates/veg-hub/openapi.json
+RUN corepack enable && corepack install && pnpm install --frozen-lockfile && pnpm --filter ui build
+
 # Rust 1.98.0, matching rust-toolchain.toml. Only the binary enters the OS image.
 FROM rust:1.98.0-slim-trixie@sha256:17d1ba895198f9934c6314ec5346a0d5115372f3243390c3d731e242f35c2f27 AS installer
 WORKDIR /src
@@ -114,6 +122,7 @@ COPY --from=node /src/target/release/veg-broker /usr/bin/veg-broker
 COPY --from=node /src/target/release/veg-publisher /usr/bin/veg-publisher
 COPY image/systemd/veg-publisher@.service /usr/lib/systemd/system/veg-publisher@.service
 COPY --from=node /src/target/release/veg-hub /usr/bin/veg-hub
+COPY --from=ui /src/apps/ui/dist/ /usr/share/vegetableos/ui/
 COPY deploy/cloudflared/ssh.yml /usr/share/vegetableos/cloudflared-ssh.yml
 COPY deploy/smokescreen/guard.py /usr/libexec/vegetableos-egress-guard
 COPY deploy/smokescreen/vegetableos-smokescreen.service deploy/smokescreen/vegetableos-egress.service /usr/lib/systemd/system/

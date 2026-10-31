@@ -1,0 +1,45 @@
+[
+  {
+    "name": "restore",
+    "operation": {
+      "kind": "restore",
+      "node": "node-a",
+      "target": "project",
+      "parameters": {
+        "snapshot": "clean-1"
+      },
+      "id": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "expires": 1800000000
+    },
+    "digest": "d2034b6834aebf76ae657a14c5b4f5d3acb493d4ef3ec93db8361123ed05585b"
+  },
+  {
+    "name": "utf8-order",
+    "operation": {
+      "kind": "restore",
+      "node": "node-a",
+      "target": "project",
+      "parameters": {
+        "𐀀": "a",
+        "": "b"
+      },
+      "id": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "expires": 1800000000
+    },
+    "digest": "96c29f0811ea6adb15f26554c0b7004844a5d42639b7a4084f276e2535cf5dc8"
+  },
+  {
+    "name": "thaw-epoch",
+    "operation": {
+      "kind": "thaw",
+      "node": "node-a",
+      "target": "node",
+      "parameters": {
+        "epoch": "abababababababababababababababababababababababababababababababab"
+      },
+      "id": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+      "expires": 1800000000
+    },
+    "digest": "b1e0c767d366a53f24ac3042c4c46d8092aee89bb367e3129f743f9af3b637ff"
+  }
+]

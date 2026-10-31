@@ -24,3 +24,30 @@ createRoot(root).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  // This policy can bless only the fixed, same-origin worker, never arbitrary code.
+  const factory = (
+    window as Window & {
+      trustedTypes?: {
+        createPolicy: (
+          name: string,
+          rules: { createScriptURL: (url: string) => string },
+        ) => { createScriptURL: (url: string) => string };
+      };
+    }
+  ).trustedTypes;
+  const worker = factory
+    ? factory
+        .createPolicy("veg-worker", {
+          createScriptURL: (url) => {
+            if (url !== "/sw.js") throw new Error("Unexpected service worker URL");
+            return url;
+          },
+        })
+        .createScriptURL("/sw.js")
+    : "/sw.js";
+  navigator.serviceWorker.register(worker).catch(() => {
+    /* The live UI still works without an offline shell. */
+  });
+}

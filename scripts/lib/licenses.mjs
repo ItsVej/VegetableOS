@@ -4,10 +4,14 @@
 //   Unlicense: public-domain dedication (isbot).
 //   MPL-2.0: file-level copyleft, depended on unmodified at build time (lightningcss via Tailwind).
 //   CC-BY-4.0: data, not code (caniuse-lite browser data); attribution satisfied by its package metadata.
+// Python-2.0: permissive argparse parser, unmodified build dependency of openapi-typescript.
+// 0BSD: permissive TypeScript runtime helpers (tslib, via Radix).
 // Unknown syntax fails closed.
 
 export const allowed = new Set([
   "MIT",
+  "Python-2.0",
+  "0BSD",
   "MIT-0",
   "Apache-2.0",
   "ISC",
