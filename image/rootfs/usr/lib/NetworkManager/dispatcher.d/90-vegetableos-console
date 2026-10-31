@@ -1,0 +1,6 @@
+#!/bin/sh
+# Refresh the console overview when an address or connection changes.
+case "${2:-}" in
+    up|down|dhcp4-change|dhcp6-change|connectivity-change)
+        systemctl --no-block start vegetableos-console.service ;;
+esac

@@ -56,6 +56,8 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
       qemu-device-display-virtio-vga qemu-device-usb-redirect \
       tmux btop ripgrep fd-find bat eza fish fastfetch \
       lvm2 nftables podman openssh-server jq pciutils dracut-live systemd-boot-unsigned audit \
+      NetworkManager-wifi wpa_supplicant wireless-regdb \
+      iwlwifi-mvm-firmware iwlwifi-dvm-firmware atheros-firmware realtek-firmware mt7xxx-firmware brcmfmac-firmware \
       /mnt/cloudflared/cloudflared-2026.10.5-1.x86_64.rpm \
     # These Fedora-protected bootloaders are replaced by systemd-boot in this image only.
     && dnf remove -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
@@ -100,7 +102,8 @@ RUN set -eu; \
     if [ "$#" -ne 1 ]; then echo 'Expected exactly one kernel for initramfs regeneration'; exit 1; fi; \
     kver=${1##*/}; \
     DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible -f "$1/initramfs.img" "$kver"; \
-    systemctl enable vegetableos-facts.service vegetableos-facts.timer vegetableos-snapshots.timer; \
+    systemctl enable vegetableos-facts.service vegetableos-facts.timer vegetableos-snapshots.timer \
+        vegetableos-console.service vegetableos-console.timer; \
     sh /tmp/checks/boot.sh; \
     sh /tmp/checks/units.sh; \
     sh /tmp/checks/selinux.sh; \

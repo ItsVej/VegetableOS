@@ -2,7 +2,9 @@
 # Run in the image at build time: exercise the protocol gates and facts projection.
 set -euo pipefail
 work=$(mktemp -d)
-trap 'rm -rf "$work" /run/vegetableos' EXIT
+# agetty --reload (exercised by the console generator) leaves a runtime FIFO that
+# bootc container lint rejects in an image.
+trap 'rm -rf "$work" /run/vegetableos /run/agetty.reload' EXIT
 export HOME=$work SSH_TTY=/dev/test TERM=xterm-256color
 unset VEG_OVERVIEW_SHOWN
 # Python is already in Fedora bootc; no test-only RPM enters the host.
@@ -194,4 +196,26 @@ for state in not-configured acknowledged; do
     test -z "$(/usr/libexec/vegetableos-overview-facts tunnel)"
 done
 echo 'OVERVIEW-ACCESS-PASS: owner check pointer within 80 columns; no instruction without pending check'
+# The console variant (anyone at the keyboard) omits operator-only lines, even on an
+# open-editor hub, and the generator keeps agetty escapes literal.
+jq '.node_role = "hub" | .esp_editor = "yes"' "$facts" > "$work/facts"
+cp "$work/facts" "$facts"
+python3 "$work/terminal-check.py" "fastfetch --config /usr/share/vegetableos/fastfetch/console.jsonc" > "$work/console.ansi"
+python3 - "$work/console.ansi" <<'PYCONSOLE'
+import re
+import sys
+from pathlib import Path
+plain = re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", Path(sys.argv[1]).read_text()).replace("\r", "")
+for key in ("VM pool", "State", "firstboot", "Node role"):
+    assert key in plain, (key, plain)
+for key in ("Warning", "Image digest", "Approval", "Staged update", "Rollback", "Shell", "Uptime"):
+    assert key not in plain, (key, plain)
+PYCONSOLE
+/usr/libexec/vegetableos-console-issue
+grep -q 'VM pool' /run/vegetableos/console.issue
+before=$(stat -c %i /run/vegetableos/console.issue)
+/usr/libexec/vegetableos-console-issue
+test "$(stat -c %i /run/vegetableos/console.issue)" = "$before"
+printf 'a\\b\n' | sed 's/\\/\\\\/g' | grep -qx 'a\\\\b'
+echo 'OVERVIEW-CONSOLE-PASS: reduced console overview rendered, unchanged content not rewritten, backslashes doubled'
 echo 'OVERVIEW-CHECK-PASS: protocol gates, inherited guard, nested shells, hushlogin, 80 columns, coloured keys, facts allow-list, pool, failed and empty probes'

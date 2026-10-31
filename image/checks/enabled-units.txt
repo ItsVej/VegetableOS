@@ -42,6 +42,8 @@ systemd-resolved.service
 systemd-sysext.service
 systemd-tpm2-clear.service
 systemd-userdbd.socket
+vegetableos-console.service
+vegetableos-console.timer
 vegetableos-facts.service
 vegetableos-facts.timer
 vegetableos-snapshots.timer

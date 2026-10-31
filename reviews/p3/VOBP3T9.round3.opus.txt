@@ -1,0 +1,52 @@
+**Verdict: not clean.** One high finding blocks this PR; the rest are low. All four round-2 findings are fixed in the code, but the new N2 check fails against the new N4 config.
+
+I reviewed `git diff HEAD~1 HEAD` (89ff2c5 on #VOBP3T8) and the files it depends on: `overview.sh` setup, `vegetableos-overview-facts` and the `Containerfile`. I did not edit, build or use the network.
+
+## Round-2 findings, re-checked
+
+| ID | Status | Evidence |
+|---|---|---|
+| N1 | Fixed | `vegetableos-console.service:3-4` keeps only `After=`, and the comment says it never triggers the facts probe. |
+| N2 | Fixed, but the check fails (see H1) | `overview.sh:197-218` renders `console.jsonc` on an open-editor hub, runs the generator twice and checks the backslash `sed`. |
+| N3 | Fixed | The plan line ("when disk selection fails while a non-VMD RAID-class controller is present") and `README.md:534-536` now match `main.rs:549-551`. |
+| N4 | Fixed | Uptime and memory are gone from `console.jsonc`. `vegetableos-console-issue:15-22` uses `cmp -s` and runs `agetty --reload` only after a real change. |
+
+Focus areas with nothing new to report: the package additions, the `/etc/issue` escapes, the backslash doubling, the temp file and atomic rename, and the honesty of the VMD hint all match round 2.
+
+## High
+
+**H1. The new console check fails the image build.**
+- **Where:** `image/rootfs/usr/share/vegetableos/fastfetch/console.jsonc:128` versus `image/checks/overview.sh:209-210`.
+- **Cause:** N4 removed the Uptime module but kept the section header `"Age / Uptime / Update"`. The N2 check asserts that `"Uptime"` does not appear anywhere in the rendered text. The header prints the word, so the assertion fails.
+- **Effect:** `overview.sh` runs under `set -euo pipefail` and is called from the `Containerfile` (`:100`). The `RUN` step fails, so the build now running on the bench should fail there. Expect no image, no ISO, and nothing for the `veg-xps-01` reinstall to use.
+- **Fix:** rename the console header to something like `Age / Update` or `Install`. Alternatively, assert on the key (`"Uptime:"`), but renaming is better because the header would still be wrong. Rerun the build after the fix.
+
+## Low
+
+**L1. The "unchanged content is not rewritten" check cannot catch a rewrite.**
+- **Where:** `overview.sh:214-216`.
+- **Cause:** `stat -c %Y` has one-second resolution, and both runs normally finish within the same second. A regression that rewrites the file every time would still pass.
+- **Fix:** compare `stat -c %i` instead. `mv -f` of a new temp file always changes the inode.
+
+**L2. The backslash check tests a copy of the `sed` expression, not the generator.**
+- **Where:** `overview.sh:217`.
+- **Cause:** the check runs its own `sed` on a literal string. The logo has no backslashes and the mocked facts have none either, so nothing shows that `vegetableos-console-issue` itself doubles them.
+- **Fix (optional):** put a backslash into a rendered value, for example a mocked tunnel or role fact if the `safe` filter lets it through. Then `grep -F '\\'` in `/run/vegetableos/console.issue`.
+
+**L3. Disk and pool usage still repaint the console often.**
+- **Where:** `console.jsonc:58-66` and the comment at `:2-4`.
+- **Cause:** "System disk" (`{size-used}`) and "VM pool" (`data N%`) change whenever `/var` or the thin pool grows. On an active node that can happen on most one-minute ticks. Each change runs `agetty --reload`, which clears tty1 and loses any kernel messages on it, the same harm as round-2 N4, only less often. The comment's claim that the prompt "is repainted only when something real changes" overstates this.
+- **Fix:** accept it and reword the comment, or drop `size-used` and round the pool percentage in the console variant.
+
+**L4. The README is stale after N4.**
+- **Where:** `image/README.md:527`.
+- **Cause:** it still says the console shows "pool and uptime". Uptime is gone, and the README does not mention that the prompt repaints only on change. Separately, the header comment of `console.jsonc:2-4` has a broken line wrap ("use, so / // the prompt").
+
+## Evidence still owed
+
+The round-2 evidence list still applies once H1 is fixed and the image builds:
+- `boot.sh` passes its `/vmd\.ko` check.
+- On `veg-xps-01`: the overview shows at the tty1 prompt with no AVC denials (`ausearch -m avc -ts boot`), and the console service, console timer and snapshots timer report `enabled` after first boot.
+- `journalctl -u vegetableos-facts` shows runs about every 5 minutes.
+
+Not clean: H1 has to be fixed before this PR or its build evidence can be accepted. L1–L4 are cheap to fix in the same change.

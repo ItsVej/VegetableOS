@@ -1,0 +1,143 @@
+// Console variant of config.jsonc. Anyone at the keyboard sees it, so it omits the
+// boot-editor warning, image and update internals and the shell. It also leaves out
+// uptime, live memory and disk usage, so the prompt repaints only when the network,
+// pool or first-boot status changes.
+{
+  "logo": {
+    "type": "file-raw",
+    "source": "/usr/share/vegetableos/vej-pod.txt",
+    "padding": {
+      "right": 3
+    }
+  },
+  "display": {
+    "color": {
+      "keys": "38;2;124;190;142"
+    },
+    "percent": {
+      "color": {
+        "green": "38;2;124;190;142",
+        "yellow": "light_yellow",
+        "red": "light_red"
+      }
+    },
+    "showErrors": false,
+    "hideCursor": false,
+    "disableLinewrap": false
+  },
+  "modules": [
+    {
+      "type": "title",
+      "format": "\u001b[1;38;2;124;190;142m{host-name}\u001b[0m"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mHardware\u001b[0m"
+    },
+    {
+      "type": "host",
+      "key": "Machine",
+      "format": "{name}"
+    },
+    {
+      "type": "board",
+      "key": "Board",
+      "format": "{name} ({vendor})"
+    },
+    {
+      "type": "cpu",
+      "key": "CPU"
+    },
+    {
+      "type": "gpu",
+      "key": "GPU"
+    },
+    {
+      "type": "disk",
+      "key": "System disk",
+      "folders": "/var",
+      "format": "{size-total}"
+    },
+    {
+      "type": "command",
+      "key": "VM pool",
+      "text": "/usr/libexec/vegetableos-overview-facts pool",
+      "shell": "/bin/sh"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mNetwork\u001b[0m"
+    },
+    {
+      "type": "command",
+      "key": "State",
+      "text": "nmcli -t -f STATE general 2>/dev/null || echo unknown",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "localip",
+      "key": "LAN address"
+    },
+    {
+      "type": "wifi",
+      "key": "Wi-Fi"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mSoftware\u001b[0m"
+    },
+    {
+      "type": "command",
+      "key": "VegetableOS",
+      "text": "/usr/libexec/vegetableos-overview-facts version",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "kernel",
+      "key": "Kernel"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mFleet\u001b[0m"
+    },
+    {
+      "type": "command",
+      "key": "Node role",
+      "text": "/usr/libexec/vegetableos-overview-facts role",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "command",
+      "key": "firstboot",
+      "text": "/usr/libexec/vegetableos-overview-facts firstboot",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "command",
+      "key": "Tunnel",
+      "text": "/usr/libexec/vegetableos-overview-facts tunnel",
+      "shell": "/bin/sh"
+    },
+    "break",
+    {
+      "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mInstall\u001b[0m"
+    },
+    {
+      "type": "command",
+      "key": "Install age",
+      "text": "/usr/libexec/vegetableos-overview-facts age",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "command",
+      "key": "Image built",
+      "text": "/usr/libexec/vegetableos-overview-facts built",
+      "shell": "/bin/sh"
+    }
+  ]
+}
