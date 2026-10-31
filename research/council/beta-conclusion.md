@@ -30,7 +30,7 @@
 
 ### What changed from v6.1 (founder grilling session 2, decisions 18–28)
 
-- **Claude leaves the fleet.** No Claude Code recipe and no Claude models. **ChatGPT (Codex) is the only subscription.** CLIProxyAPI holds that one login on the host, with a metered OpenAI fallback. **No model credential enters any VM**, so the subscription exception in §1 is gone (rows 10, 12, 14 and 16; §3, §5).
+- **Claude leaves the fleet.** No Claude Code recipe and no Claude models. **ChatGPT (Codex) is the only subscription.** CLIProxyAPI holds that one login on the host, with no metered fallback (decision 47). **No model credential enters any VM**, so the subscription exception in §1 is gone (rows 10, 12, 14 and 16; §3, §5).
 - **Stack:** Rust daemons, and a React + Vite + TanStack static SPA (row 27).
 - **Licence:** private now, Apache-2.0 at exit (row 28).
 - **Build process:** a phased plan with stacked PRs and council gates (row 29).
@@ -341,7 +341,7 @@ All of the following must hold.
 22. **Domains:** fleet on a personal domain (for example `fleet.lodekennes.com`), guests on a newly registered domain (row 18).
 23. **The only subscription is ChatGPT (Codex)** (row 10).
 24. **No Claude in the beta fleet.** The Claude Code recipe moves to post-beta (rows 10 and 16).
-25. **The ChatGPT login is held by CLIProxyAPI on the host**, with a metered OpenAI API key as fallback. No model credential ever enters a VM (row 10).
+25. **The ChatGPT login is held by CLIProxyAPI on the host**, with no metered fallback (amended by decision 47). No model credential ever enters a VM (row 10).
 26. **Phased plan with stacked PRs** and a council review gate per phase (row 29).
 27. **ProBook as the dev bench** in a VM with nested KVM until week 8, then the real second node on an external SSD. QEMU is installed through the fleet registry (row 4).
 28. **Garden vocabulary** in the UI and docs only; code stays plain (row 28).
@@ -391,13 +391,21 @@ All of the following must hold.
    proved internal is at least as large; it requires `wipe = true` and the `ERASE` gate, and is re-checked just before
    writing (#VOBP3T8). The founder intends to
    install `lk-db-xps-02` and the ProBook the same way later, after this session and the dev bench have moved.
+47. **ChatGPT subscription only; no metered fallback; CLIProxyAPI kept (2026-10-31, founder choice).** OpenAI's terms
+   neither clearly allow nor clearly forbid proxying a ChatGPT subscription through CLIProxyAPI (evidence in
+   `docs/decisions/openai-terms.md`). The founder accepts the account and terms risk and keeps CLIProxyAPI on the host
+   rather than switching to Sign in with ChatGPT, which is recorded as the sanctioned alternative. **There is no metered
+   OpenAI key and no automatic route switching:** when the subscription is unavailable, the broker answers with an
+   explicit "models paused" error and nothing reaches any other upstream. This amends rows 9, 10, 12, 16, 17 and 20 and
+   decision 25 wherever they mention a metered fallback; the spend cap on the subscription route stays a token and
+   request quota (#VOBP3T3).
 
 **Prerequisites the founder provides:**
 - **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.
 - **Domain:** register the guest domain.
 - **Cloudflare:** a hardware key on the account.
 - **Fleet registry:** its location, or the founder runs the apply.
-- **Credentials:** an OpenAI API key as fallback, and hosted Pea access.
+- **Credentials:** hosted Pea access. No OpenAI API key (decision 47).
 
 ## Post-beta queue
 

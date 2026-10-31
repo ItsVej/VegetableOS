@@ -295,8 +295,16 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     }
     // Reserve the host-configured full input context, including upstream-added
     // instructions, rather than trusting guest/model token estimates.
+    // The subscription adapter strips guest output limits, so reserve the host
+    // maximum even when the guest asks for less (including hidden reasoning).
+    let reserved_out =
+        if !models && config.route == veg_common::ledger::ReservationRoute::Subscription {
+            config.max_output_tokens
+        } else {
+            max.unwrap_or(0)
+        };
     let worst = (if models { 0 } else { config.max_input_tokens })
-        .checked_add(max.unwrap_or(0))
+        .checked_add(reserved_out)
         .ok_or("overflow")?;
     let admission =
         shared
@@ -347,17 +355,31 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
             .map_err(|_| "downstream")?;
         return Ok(());
     }
-    let Some(base) = config.upstream else {
+    let Some(base) = crate::route::subscription_origin(&config)? else {
         shared
             .lock()
             .map_err(|_| "lock")?
             .deny(&task, RuleCode::PolicyDenied)?;
         guard.rejected = true;
         guard.finish()?;
-        reply(request, 503, "upstream unavailable");
+        reply(request, 503, "models paused: subscription unavailable");
         return Ok(());
     };
-    let credential = shared.lock().map_err(|_| "lock")?.credential()?;
+    let credential = shared.lock().map_err(|_| "lock")?.credential();
+    let Ok(credential) = credential else {
+        shared
+            .lock()
+            .map_err(|_| "lock")?
+            .deny(&task, RuleCode::PolicyDenied)?;
+        guard.rejected = true;
+        guard.finish()?;
+        reply(
+            request,
+            503,
+            "models paused: subscription credential unavailable",
+        );
+        return Ok(());
+    };
     let stream = body["stream"] == true;
     if path == "/v1/responses" {
         body["max_output_tokens"] = json!(max);
@@ -376,15 +398,20 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         body["stream_options"] = json!({"include_usage":true});
     }
     // Disable environment proxies and redirects to keep host credentials confined.
-    let agent = ureq::Agent::config_builder()
+    let sent = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let agent_config = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(10)))
         .timeout_per_read(Some(Duration::from_secs(120)))
         .timeout_global(Some(Duration::from_secs(config.upstream_total_seconds)))
-        .build()
-        .new_agent();
+        .build();
+    let agent = ureq::Agent::with_parts(
+        agent_config,
+        crate::transport::TrackedConnector(sent.clone()),
+        ureq::unversioned::resolver::DefaultResolver::default(),
+    );
     let Ok(_watchdog) = Watchdog::new(&agent, shared.clone(), token.clone()) else {
         // No upstream bytes were sent: release rather than charge worst case.
         guard.rejected = true;
@@ -398,13 +425,14 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     if !credential.is_empty() {
         outbound = outbound.header("Authorization", format!("Bearer {credential}"));
     }
-    let Ok(response) = outbound.send(body.to_string().as_bytes()) else {
+    let Ok(mut response) = outbound.send(body.to_string().as_bytes()) else {
         shared
             .lock()
             .map_err(|_| "lock")?
             .deny(&task, RuleCode::PolicyDenied)?;
+        guard.rejected = !sent.load(std::sync::atomic::Ordering::Relaxed);
         guard.finish()?;
-        reply(request, 502, "upstream unavailable");
+        reply(request, 503, "models paused: subscription unavailable");
         return Ok(());
     };
     if !response.status().is_success() {
@@ -414,8 +442,33 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
             .map_err(|_| "lock")?
             .deny(&task, RuleCode::PolicyDenied)?;
         guard.rejected = response.status().is_client_error();
+        if response.status().is_server_error() {
+            // v8.0.48 uses this distinct code for terminal OAuth failures.
+            // Generic internal_server_error (including no-auth selection) is ambiguous.
+            let mut bytes = Vec::new();
+            if response
+                .body_mut()
+                .as_reader()
+                .take(16_385)
+                .read_to_end(&mut bytes)
+                .is_ok()
+                && bytes.len() <= 16_384
+                && let Ok(error) = serde_json::from_slice::<Value>(&bytes)
+            {
+                guard.rejected = error["error"]["code"] == "upstream_authentication_required";
+            }
+        }
         guard.finish()?;
-        reply(request, 502, "upstream rejected");
+        let paused = matches!(response.status().as_u16(), 401 | 403 | 429 | 500..=599);
+        reply(
+            request,
+            if paused { 503 } else { 502 },
+            if paused {
+                "models paused: subscription unavailable"
+            } else {
+                "request rejected"
+            },
+        );
         return Ok(());
     }
     if stream {
@@ -602,18 +655,7 @@ impl Drop for Slot {
 }
 /// Validate host settings before any request can reserve spend.
 pub fn validate_upstream(config: &crate::Config, owner: (u32, u32)) -> Result<()> {
-    if let Some(base) = &config.upstream {
-        let uri: ureq::http::Uri = base.parse().map_err(|_| "invalid upstream")?;
-        if base.contains(['#', '?'])
-            || uri.authority().is_none_or(|a| a.as_str().contains('@'))
-            || uri.path_and_query().is_some_and(|p| p.as_str() != "/")
-            || !(uri.scheme_str() == Some("https")
-                || uri.scheme_str() == Some("http")
-                    && ["127.0.0.1", "localhost", "[::1]"].contains(&uri.host().unwrap_or("")))
-        {
-            return Err("invalid upstream".into());
-        }
-    }
+    crate::route::subscription_origin(config)?;
     if let Some(path) = &config.credential_file {
         crate::private_file(path, owner)?;
         let credential = std::fs::read_to_string(path).map_err(|_| "credential unavailable")?;
@@ -709,14 +751,14 @@ mod review_tests {
         client
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
-        let data = json!({"model":"test-model","input":"hi","max_output_tokens":10}).to_string();
+        let data = json!({"model":"gpt-test","input":"hi","max_output_tokens":10}).to_string();
         write!(client, "POST /v1/responses HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{data}", data.len()).unwrap();
         let request = Request::read(listener.accept().unwrap().0, Duration::from_secs(2)).unwrap();
         FAIL_SPAWN.set(true);
         handle(request, &shared).unwrap();
         let mut line = String::new();
         BufReader::new(client).read_line(&mut line).unwrap();
-        assert!(line.starts_with("HTTP/1.1 503"));
+        assert!(line.starts_with("HTTP/1.1 503"), "{line}");
         assert_eq!(
             upstream.accept().unwrap_err().kind(),
             io::ErrorKind::WouldBlock

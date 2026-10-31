@@ -1,0 +1,49 @@
+I reviewed the PR diff and its parent stack and checked the evidence in `reviews/p3/VOBP3T3.md`. **Not a clean review:** I found 3 medium and 4 low findings, and nothing blocking. I applied the code-review and security-review criteria by reading the diff myself rather than running those skills. I did not rerun tests, build the image, or fetch the upstream source or terms pages.
+
+## What holds up
+- **Terms evidence:** the decision record quotes the EU and non-EU Terms of Use and the Service Terms. It says plainly that the terms neither allow nor forbid this use, and that the founder accepts the risk. It records Sign in with ChatGPT as the sanctioned alternative without claiming legal approval. Decision 47, AGENTS.md and the plan all say the same thing, consistent with rows 9, 10 and 12.
+- **Paused routing with no metered fallback:** `route.rs` returns no upstream for `metered`. The test `metered_switch_cannot_contact_even_a_healthy_subscription_stub` shows the broker never connects to the upstream in that mode. The broker only accepts a literal loopback HTTP origin (`localhost`, extra paths and userinfo are rejected), and checks this both at startup and on each request. No guest request can choose the route.
+- **Exposure:** CLIProxyAPI binds `127.0.0.1` with host networking, publishes no port and needs an API key. Management is off (empty secret, no remote access, no panel), there is no `[Install]` section, a ready marker is required, and the image check rejects auto-start. The broker runs as root, so it can read the root-only (0600) broker key.
+- **Pinned artifact:** `ADD --checksum` pins the no-plugin archive, the MIT licence is vendored, and no binary is committed.
+- **Login helper:** it runs only as root and stops the service first. It generates the key with umask 077, cleans the environment and checks the store afterwards. It writes the ready marker only if that check passes.
+
+## Medium
+1. **When the adapter is stopped, every request uses up quota until guests get 429 instead of "paused".**
+   - Where: `crates/veg-broker/src/proxy.rs:~294-301`, the transport-error branch, which never sets `guard.rejected`.
+   - The runbook says a reboot leaves the adapter stopped while `veg-broker` keeps running. Each guest request then gets "connection refused". That counts as an ambiguous outcome, so the full reservation is charged. Within a few requests the task hits its daily request limit and gets 429, not the documented "models paused" 503.
+   - A refused connection sent nothing upstream, so the broker can release it (`rejected = true`). Timeouts and failures after bytes were sent should stay charged, which also has to line up with the parent's timeout revision.
+   - `subscription_down_pauses...` only checks a single 503. It should also show the reservation is released and that repeated requests keep returning "paused".
+2. **Every upstream non-2xx response becomes "models paused: subscription unavailable".**
+   - Where: `proxy.rs:~303-311`.
+   - Upstream 400, 404, 413 and 422 responses mean the guest's request was bad or incompatible, not that the subscription is down. Telling agents "paused" makes them wait or retry for nothing.
+   - This depends directly on the parent's Codex request-compatibility revision: any remaining request-shape mismatch would show up as an outage.
+   - The test swapped its 400 case for 401/429, so no client-error case is covered any more. Return "paused" only for 401, 403, 429 and 5xx; give other 4xx a generic "request rejected".
+3. **The broker can read and write the OAuth store, which nothing currently enforces against.**
+   - Where: `image/rootfs/usr/lib/systemd/system/veg-broker.service:18` (`ReadWritePaths=/var/lib/vegetableos`).
+   - The README says "The broker never opens the OAuth store", but only the code keeps that promise. The broker parses guest input, and its unit can read the ChatGPT refresh tokens and rewrite the adapter config.
+   - Fix: add `InaccessiblePaths=/var/lib/vegetableos/cliproxyapi/auth` and `ReadOnlyPaths=/var/lib/vegetableos/cliproxyapi` to that unit.
+
+## Low
+4. **The start-time checks have no tests.** The README presents `check.sh` and `login.sh` as the fail-closed boundary: Codex-only credential files, an exact config match and file-mode checks. `scripts/cliproxyapi.test.mjs` only exercises the image check. A fixture test should cover a non-Codex file, config drift, a 0644 token file and an empty store. Two smaller points:
+   - `check.sh:488-490` leaves `expected.json` behind whenever the comparison fails.
+   - The `openai_model` allowlist and the "credential unavailable" 503 path have no tests either.
+5. **Container startup has not been tested, and failures would be invisible.**
+   - Where: `cliproxyapi.container`.
+   - The Podman, SELinux and systemd hardening never ran; the evidence file says so. `ProtectKernelTunables` and `ProtectClock` apply to Podman itself and can break crun or conmon.
+   - With `StandardError=null` plus `Restart=on-failure` and `RestartSec=5`, a failing pre-start check retries every 5 s forever and logs nothing.
+   - If the container's umask makes refreshed token files 0644, the next start fails the 0600 check. That fails closed, but silently.
+   - The Fedora image is pulled from docker.io on first start, which adds a network dependency at runtime.
+   - Containment-2 should cover all of this.
+6. **The startup ledger entry is inaccurate.** Where: `lib.rs:~293`. It records `Allow`/`WithinPolicy` for `route_metered_paused`. It also records `route_subscription` when `upstream` is `null`, although the route is actually paused. Record `paused` when the route is paused.
+7. **The "every non-Codex channel is excluded" claim is unproven.** Where: `deploy/cliproxyapi/config.json:567-575`.
+   - `excluded-models` names claude, aistudio, vertex, antigravity, kimi, xai and meta. It may not cover every v8 channel; gemini-cli, qwen and iflow existed in earlier releases.
+   - `check.sh` rejects non-Codex credential files, so this is defence in depth only. Still, the claim should be checked against v8.0.48's channel list.
+
+## Notes
+- **Scope:** the plan, decision-47 and AGENTS.md edits are what the founder decided. Nothing outside the task changed.
+- **Unverified:** the `tar ... cli-proxy-api` member name in the archive (an image build would fail closed if it is wrong).
+- **Conflicts with the parent revisions:**
+  - in-flight revocation: none found;
+  - auth before ledger: none found; the paused branches run after authentication;
+  - timeouts: they interact with finding 1;
+  - Codex request compatibility: it interacts with finding 2.

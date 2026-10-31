@@ -1,0 +1,40 @@
+[Unit]
+Description=Host-only ChatGPT subscription adapter (owner opt-in)
+After=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=3
+ConditionPathExists=/var/lib/vegetableos/cliproxyapi/ready
+
+[Container]
+# Fedora base already pinned by image/Containerfile; the separately verified
+# static upstream binary is mounted read-only, never downloaded at service start.
+Image=localhost/vegetableos-cliproxyapi-base:44
+ContainerName=vegetableos-cliproxyapi
+Pull=never
+Network=host
+Exec=/usr/local/bin/cli-proxy-api --config /config/config.json --local-model
+Volume=/usr/libexec/cli-proxy-api:/usr/local/bin/cli-proxy-api:ro
+Volume=/var/lib/vegetableos/cliproxyapi/config.json:/config/config.json:ro,Z
+Volume=/var/lib/vegetableos/cliproxyapi/auth:/var/lib/vegetableos/cliproxyapi/auth:Z
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+User=0:0
+LogDriver=journald
+PodmanArgs=--umask=0077 --http-proxy=false --pids-limit=128 --memory=512m --read-only-tmpfs=false
+
+[Service]
+ExecStartPre=/usr/libexec/vegetableos-cliproxyapi-check
+ExecStartPre=/usr/bin/podman load --input /usr/share/vegetableos/cliproxyapi/base.oci.tar
+Restart=on-failure
+RestartSec=5
+UMask=0077
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictRealtime=yes
+LockPersonality=yes
+StandardOutput=null
+StandardError=journal
+# No [Install]: neither Quadlet nor presets may start it automatically.

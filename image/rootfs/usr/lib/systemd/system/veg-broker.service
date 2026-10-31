@@ -18,7 +18,7 @@ ProtectHome=yes
 StateDirectory=vegetableos/broker
 StateDirectoryMode=0700
 TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro
-BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json -/etc/vegetableos/broker-upstream.key
+BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json /var/lib/vegetableos/cliproxyapi/broker-key
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes
@@ -28,6 +28,12 @@ ProtectControlGroups=yes
 ProtectClock=yes
 ProtectHostname=yes
 ProtectProc=invisible
+PrivatePIDs=yes
+# PID 1 of its own namespace ignores SIGTERM without a handler; the ledger is durable,
+# so stop immediately instead of waiting for the stop timeout.
+KillSignal=SIGKILL
+# A deliberate SIGKILL stop is a clean stop, not a failure.
+SuccessExitStatus=SIGKILL
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes

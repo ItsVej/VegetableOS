@@ -1,2 +1,4 @@
 # The live installer needs the same SELinux installation domain as bootc.
 /usr/bin/veg-install -- system_u:object_r:install_exec_t:s0
+# Read-only executable bind mount for the confined CLIProxyAPI container.
+/usr/libexec/cli-proxy-api -- system_u:object_r:container_ro_file_t:s0

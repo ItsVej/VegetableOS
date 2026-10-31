@@ -27,9 +27,9 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
 These come from beta-conclusion §8. Change them only with a founder decision.
 
 - **No Claude in the fleet** (decisions 23–25, rows 10 and 16). Do not add a Claude Code recipe, Claude
-  models or Claude routing. ChatGPT through CLIProxyAPI on the host is the only subscription, with a
-  metered OpenAI key as the fallback. Claude Code on the owner's workstation is outside the fleet and
-  unaffected.
+  models or Claude routing. ChatGPT through CLIProxyAPI on the host is the only model route (decision 47):
+  there is no metered OpenAI key, and models pause when the subscription is unavailable. Claude Code on the
+  owner's workstation is outside the fleet and unaffected.
 - **Fleet identities** (decisions 21 and 27, row 4).
   - `veg-xps-01` and `veg-probook-01` are appliances: no fleet apply, and no offloading builds to them.
   - Until week 8 the ProBook runs its normal OS (`lk-db-probook-01`) as the **dev bench**. Image builds and

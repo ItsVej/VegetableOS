@@ -16,6 +16,8 @@ use veg_common::ledger::{
 };
 pub mod frontend;
 pub mod proxy;
+pub mod route;
+mod transport;
 pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -129,7 +131,7 @@ impl Config {
             upstream: None,
             credential_file: None,
             route: ReservationRoute::Subscription,
-            models: vec!["test-model".into()],
+            models: vec!["gpt-test".into()],
             price_micros: 1,
             task_limit: limit,
             day_limit: limit,
@@ -292,7 +294,7 @@ impl Broker {
             || config
                 .models
                 .iter()
-                .any(|m| !id(m) || m.to_lowercase().contains("claude"))
+                .any(|m| !id(m) || !route::openai_model(m))
         {
             return Err("invalid host policy".into());
         }
@@ -442,6 +444,37 @@ impl Broker {
             let d = day_totals.entry(r.day).or_insert(ZERO);
             *d = d.plus(r.amount)?;
         }
+        let enabled = route::subscription_origin(&config)?.is_some();
+        ledger.append(
+            "local",
+            "broker",
+            Trust::Trusted,
+            Payload::Decision {
+                task: "host".into(),
+                outcome: if enabled {
+                    DecisionOutcome::Allow
+                } else {
+                    DecisionOutcome::Deny
+                },
+                rule: if enabled {
+                    RuleCode::WithinPolicy
+                } else {
+                    RuleCode::PolicyDenied
+                },
+                detail: Some(
+                    if enabled {
+                        "route_subscription"
+                    } else {
+                        "paused"
+                    }
+                    .into(),
+                ),
+                reservation: None,
+                request: random()?,
+                operation_digest: None,
+            },
+            None,
+        )?;
         Ok(Self {
             paused,
             denials: BTreeMap::new(),
@@ -842,6 +875,7 @@ mod review_tests {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
         let mut b = Broker::open_owned(Config::test(dir.path(), ZERO), (m.uid(), m.gid())).unwrap();
+        let base = b.ledger.records_for_actor("broker").unwrap().len();
         for _ in 0..7 {
             b.deny("task", RuleCode::BudgetExceeded).unwrap();
         }
@@ -851,18 +885,18 @@ mod review_tests {
         b.denials.get_mut("task").unwrap().start -= std::time::Duration::from_secs(61);
         b.deny("task", RuleCode::InvalidRequest).unwrap();
         let rows = b.ledger.records_for_actor("broker").unwrap();
-        assert_eq!(rows.len(), 7);
+        assert_eq!(rows.len(), base + 7);
         for (index, expected_rule, count) in [
             (4, RuleCode::BudgetExceeded, 3),
             (5, RuleCode::PolicyDenied, 2),
         ] {
-            assert!(matches!(&rows[index].data,
+            assert!(matches!(&rows[base + index].data,
                 Payload::Decision { rule, detail: Some(d), .. }
                 if *rule == expected_rule && *d == format!("suppressed_denials_{count}")
             ));
         }
         assert!(matches!(
-            rows[6].data,
+            rows[base + 6].data,
             Payload::Decision {
                 rule: RuleCode::InvalidRequest,
                 ..
@@ -881,6 +915,7 @@ mod review_tests {
         let mut b =
             Broker::open_owned(Config::test(dir.path(), limit), (m.uid(), m.gid())).unwrap();
         let token = b.issue("ws", "task", 60).unwrap();
+        let startup_records = b.ledger.records_for_actor("broker").unwrap().len();
         for _ in 0..100 {
             b.deny("task", RuleCode::InvalidRequest).unwrap();
         }
@@ -888,24 +923,30 @@ mod review_tests {
             b.denials["task"].suppressed,
             vec![(RuleCode::InvalidRequest, 96)]
         );
-        assert_eq!(b.ledger.records_for_actor("broker").unwrap().len(), 4);
+        assert_eq!(
+            b.ledger.records_for_actor("broker").unwrap().len(),
+            startup_records + 4
+        );
         b.denials.get_mut("task").unwrap().start -= std::time::Duration::from_secs(61);
         b.deny("task", RuleCode::InvalidRequest).unwrap();
         let records = b.ledger.records_for_actor("broker").unwrap();
-        assert_eq!(records.len(), 6);
+        assert_eq!(records.len(), startup_records + 6);
         assert!(
-            matches!(&records[4].data, Payload::Decision { detail: Some(detail), .. } if detail == "suppressed_denials_96")
+            matches!(&records[startup_records + 4].data, Payload::Decision { detail: Some(detail), .. } if detail == "suppressed_denials_96")
         );
         for _ in 0..99 {
             b.deny("task", RuleCode::InvalidRequest).unwrap();
         }
-        assert_eq!(b.ledger.records_for_actor("broker").unwrap().len(), 8);
+        assert_eq!(
+            b.ledger.records_for_actor("broker").unwrap().len(),
+            startup_records + 8
+        );
         b.denials.get_mut("task").unwrap().start -= std::time::Duration::from_secs(61);
         b.deny("task", RuleCode::InvalidRequest).unwrap();
         let records = b.ledger.records_for_actor("broker").unwrap();
-        assert_eq!(records.len(), 10);
+        assert_eq!(records.len(), startup_records + 10);
         assert!(
-            matches!(&records[8].data, Payload::Decision { detail: Some(detail), .. } if detail == "suppressed_denials_97")
+            matches!(&records[startup_records + 8].data, Payload::Decision { detail: Some(detail), .. } if detail == "suppressed_denials_97")
         );
         b.fail_decision = true;
         assert_eq!(

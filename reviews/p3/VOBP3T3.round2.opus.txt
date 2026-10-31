@@ -1,0 +1,62 @@
+**Round 2 review of #VOBP3T3 (eba6f45 on c50e2f7): not clean.** I found one medium and two low findings, and nothing blocking. Every round 1 finding is fixed, but the M3 fix has a gap on a fresh hub.
+
+I applied the code-review and security-review criteria by reading the diff myself rather than running those skills, and I followed AGENTS.md and the beta-conclusion rows and decision 47. Both permitted test suites pass, run locally in this worktree:
+- `cargo test -p veg-broker --offline`: 2 library, 2 frontend, 14 broker and 11 policy tests.
+- `node --test scripts/cliproxyapi.test.mjs`: 2 tests.
+
+I did not fetch anything from upstream, build the image or run the container.
+
+## Round 1 findings
+
+| # | Status | Notes |
+|---|---|---|
+| M1 | Fixed | The new transport in `transport.rs` sets `sent` on the first successful socket write. `proxy.rs:364` releases the reservation when `!sent`. Connect errors and timeouts before any byte are released; partial writes stay charged. Thirty adapter-down requests stay at 503 with no committed reservation. |
+| M2 | Fixed | `proxy.rs:377`: only 401, 403, 429 and 5xx return 503 "models paused". Other 4xx return 502 "request rejected". Tests cover 400, 404, 422, 401, 403, 429 and 500, and no upstream text leaks. |
+| M3 | Fixed, with a gap | See Medium 1 below. |
+| L4 | Fixed | Fixture tests cover a non-Codex file, config drift, a 0644 token and an empty store. The EXIT trap removes `expected.json`, and the model allowlist and credential-unavailable path now have tests. |
+| L5 | Fixed | The journal now gets diagnostics, the start limit is three per 60 seconds, the umask is 0077 and the kernel-tunable restrictions are gone. The base image is a bundled OCI archive with `Pull=never`. The README hands the runtime checks to containment-2. |
+| L6 | Fixed | Metered and `upstream: null` both log Deny/PolicyDenied `paused` at startup, with a test. |
+| L7 | Fixed | The exclusion list now has 17 providers and is sourced to v8.0.48. Correctly, it is only defence in depth. |
+| Archive note | Fixed | The member name `cli-proxy-api` and its SHA-256 are confirmed and recorded in the README. |
+
+## Medium
+
+1. **On a fresh hub, the running broker can read the OAuth tokens until it is restarted.**
+   - Where: `image/rootfs/usr/lib/systemd/system/veg-broker.service:22,24`.
+   - Both rules start with `-`, so systemd skips them when the path doesn't exist at broker start.
+   - On a fresh hub nothing creates `/var/lib/vegetableos/cliproxyapi/auth` before `veg-model-login`; `tmpfiles.d/vegetableos.conf` has no entry for it.
+   - Scenario: the broker starts at boot with `broker.json` present. The owner then runs `veg-model-login`, which creates the directory and the 0600 Codex refresh tokens.
+   - The running broker is uid 0 and owns those files. Its empty capability set doesn't help, because owner permission bits still apply. So it can read the tokens until its next restart.
+   - The runbook only restarts the broker at opt-in, which comes after #VOBP3T4 and #VOBP3T6 and could be days later.
+   - `ProtectSystem=strict` still blocks writes, so the exposure is read-only.
+   - The image check at `image/checks/cliproxyapi.sh:13-14` only greps for these lines, so it can't catch this.
+   - Fix: create both directories root 0700 in tmpfiles and drop the `-`. Or have `login.sh` run `systemctl try-restart veg-broker.service` after `install -d`. Add a containment-2 item: start the broker, then log in, then confirm the auth directory is unreadable.
+
+## Low
+
+2. **While the adapter is up but the subscription is down, a 5xx still uses up quota.**
+   - Where: `proxy.rs:375`. `rejected = is_client_error()`, so a 5xx is charged at worst case but answered as "paused".
+   - The test confirms it: with `requests: 1`, the 500 case leads straight to a 429.
+   - If CLIProxyAPI answers "no auth available" or a refresh failure with 5xx, the round 1 M1 symptom comes back. Tasks hit 429 during an outage, and stay blocked until the day rolls over even after the subscription returns.
+   - I could not verify which status v8.0.48 returns in that case.
+   - Fix: have containment-2 record that status. If it is 5xx, release that specific response, matched on its error code rather than a blanket 5xx.
+
+3. **Hidden files in the auth directory skip the Codex-only check.**
+   - Where: the `"$root"/auth/*` loop at the end of `deploy/cliproxyapi/check.sh`.
+   - The glob skips dotfiles. If CLIProxyAPI loads any `*.json` from the directory (I did not verify this), a `.other.json` from another provider would bypass the check.
+   - Only root can write there, so this is about operator error, and `excluded-models` still applies.
+   - Fix: also loop over `"$root"/auth/.[!.]*`, or reject the start if any hidden entry exists.
+
+## Notes (not findings)
+
+- **Unverified client-key schema.** The config puts the broker key in `access["api-keys"]` and sets top-level `"api-keys": {}`. Nothing checks that v8 enforces the key from that field; `jq` only checks the template. Add a containment-2 check that a loopback request with no key, or a wrong key, gets 401. If the schema is wrong, the local port might be unauthenticated.
+- **Conflicts with the coming parent round:**
+  - *Allowlist-style unit filesystem:* `image/checks/cliproxyapi.sh:13-15` greps exact lines (including `ReadWritePaths=/var/lib/vegetableos/broker`), and the node fixture edits those lines. Both will break and need updating together. The allowlist should bind only `broker-key` read-only, not `config.json` or `auth/`. That would also fix Medium 1.
+  - *Moving the broker off root:* if the revision does this, it conflicts with the `0:0:600` `broker-key` that `check.sh` and `login.sh` require, and with `private_file(path, owner)`.
+  - *`max_output_tokens` default:* `proxy.rs:322` injects it on `/v1/responses`. The Codex backend through CLIProxyAPI may strip or reject it. If it strips it, the cap is only applied after the fact through the overrun path. If it rejects it, every request becomes 502 "request rejected". Live acceptance should confirm which.
+  - *Per-peer limits:* no conflict found.
+- **Review focus areas hold up:**
+  - *Terms evidence:* it quotes the EU and non-EU Terms and the Service Terms. It says the terms are unclear and records the founder's accepted risk without claiming legal approval. Sign in with ChatGPT is recorded as the alternative. Decision 47 and the AGENTS.md and plan edits all agree.
+  - *Exposure:* the adapter binds 127.0.0.1 only, management is off, there is no `[Install]` section, a ready marker is required and `Pull=never` is set. The broker origin must now be a literal loopback HTTP address (`localhost` and `https` are rejected), checked at startup and on every request.
+  - *Paused routing with no metered fallback:* metered never contacts anything, even when a healthy upstream is configured, and no guest request can choose the route.
+- **Restack check:** the revised parent's watchdog shutdown handles, deadline budgets, terminal-event accounting and the auth-before-ledger order are all intact. I found no regression in them.

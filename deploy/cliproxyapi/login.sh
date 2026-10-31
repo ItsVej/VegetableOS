@@ -1,0 +1,24 @@
+#!/bin/sh
+# Run interactively by the owner ON THE HUB; never by a guest or fleet MCP.
+set -eu
+[ "$(id -u)" = 0 ] || { echo 'Run as root on the hub' >&2; exit 1; }
+umask 077
+root=/var/lib/vegetableos/cliproxyapi
+install -d -m 0700 "$root" "$root/auth"
+[ ! -L "$root" ] && [ ! -L "$root/auth" ]
+systemctl stop cliproxyapi.service
+rm -f "$root/ready"
+if [ ! -e "$root/broker-key" ]; then
+  od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$root/broker-key"
+fi
+key=$(cat "$root/broker-key")
+jq --arg key "$key" '.access["api-keys"] = [$key]' /usr/share/vegetableos/cliproxyapi/config.json > "$root/config.json"
+# Upstream returns exit 0 for some login failures: validate the store afterwards.
+# Interactive output contains a short-lived device code; do not tee or journal it.
+cd "$root"
+env -i PATH=/usr/bin:/bin HOME="$root" /usr/libexec/cli-proxy-api \
+  --config "$root/config.json" --codex-device-login --no-browser
+chmod 0600 "$root"/auth/*
+/usr/libexec/vegetableos-cliproxyapi-check
+touch "$root/ready"
+echo 'Sign-in store verified. Service remains stopped; follow the opt-in instructions.'
