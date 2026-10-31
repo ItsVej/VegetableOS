@@ -1,0 +1,775 @@
+{
+  "components": {
+    "schemas": {
+      "Approval": {
+        "additionalProperties": false,
+        "properties": {
+          "assertion": {
+            "$ref": "#/components/schemas/Assertion"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/Operation"
+          }
+        },
+        "required": ["operation", "assertion"],
+        "type": "object"
+      },
+      "Assertion": {
+        "properties": {
+          "extensions": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "id": {
+            "type": "string"
+          },
+          "rawId": {
+            "type": "string"
+          },
+          "response": {
+            "properties": {
+              "authenticatorData": {
+                "type": "string"
+              },
+              "clientDataJSON": {
+                "type": "string"
+              },
+              "signature": {
+                "type": "string"
+              },
+              "userHandle": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["clientDataJSON", "authenticatorData", "signature"],
+            "type": "object"
+          },
+          "type": {
+            "const": "public-key",
+            "type": "string"
+          }
+        },
+        "required": ["id", "rawId", "type", "response"],
+        "type": "object"
+      },
+      "FleetResult": {
+        "items": {
+          "properties": {
+            "node": {
+              "type": "string"
+            },
+            "result": {
+              "$ref": "#/components/schemas/Result"
+            }
+          },
+          "required": ["node", "result"],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "OpenAPI": {
+        "properties": {
+          "components": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "info": {
+            "additionalProperties": true,
+            "type": "object"
+          },
+          "openapi": {
+            "type": "string"
+          },
+          "paths": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "servers": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["openapi", "info", "paths", "components"],
+        "type": "object"
+      },
+      "Operation": {
+        "additionalProperties": false,
+        "properties": {
+          "expires": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "id": {
+            "items": {
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            },
+            "maxItems": 32,
+            "minItems": 32,
+            "type": "array"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "parameters": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "target": {
+            "type": "string"
+          }
+        },
+        "required": ["kind", "node", "target", "parameters", "id", "expires"],
+        "type": "object"
+      },
+      "Pending": {
+        "properties": {
+          "digest": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "operation": {
+            "$ref": "#/components/schemas/Operation"
+          }
+        },
+        "required": ["operation", "digest"],
+        "type": "object"
+      },
+      "Projection": {
+        "items": {
+          "properties": {
+            "items": {
+              "items": {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "node": {
+              "type": "string"
+            }
+          },
+          "required": ["node", "items"],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "Queue": {
+        "items": {
+          "properties": {
+            "canonical": {
+              "$ref": "#/components/schemas/Pending"
+            },
+            "node": {
+              "type": "string"
+            }
+          },
+          "required": ["node", "canonical"],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "Result": {
+        "properties": {
+          "egress": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          },
+          "status": {
+            "enum": ["ok", "frozen", "thawed", "updated", "restored", "applied"],
+            "type": "string"
+          },
+          "tokens": {
+            "type": "string"
+          }
+        },
+        "required": ["status"],
+        "type": "object"
+      },
+      "Template": {
+        "additionalProperties": true,
+        "description": "Owner-defined JSON task template; the entire object is passkey-bound",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "OwnerSession": {
+        "in": "header",
+        "name": "x-veg-owner-session",
+        "type": "apiKey"
+      }
+    }
+  },
+  "info": {
+    "description": "Loopback only. Root provisions owner-session with 64 hex characters encoding 32 random bytes, optional trailing newline, mode 0600. P4T6 replaces temporary session. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens.",
+    "title": "VegetableOS owner API",
+    "version": "0.1.0"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/owner/approvals": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Queue"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/approvals"
+      },
+      "post": {
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Approval"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "413": {
+            "description": "JSON extraction rejected request"
+          },
+          "415": {
+            "description": "JSON extraction rejected request"
+          },
+          "422": {
+            "description": "JSON extraction rejected request"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/approvals"
+      }
+    },
+    "/owner/completions": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Projection"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/completions"
+      }
+    },
+    "/owner/nodes/{node}/panic": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/panic"
+      }
+    },
+    "/owner/nodes/{node}/templates": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "$ref": "#/components/schemas/Template"
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes/{node}/templates"
+      }
+    },
+    "/owner/nodes/{node}/templates/{name}": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Template"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pending"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "413": {
+            "description": "JSON extraction rejected request"
+          },
+          "415": {
+            "description": "JSON extraction rejected request"
+          },
+          "422": {
+            "description": "JSON extraction rejected request"
+          },
+          "429": {
+            "description": "Pending queue full"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/templates/{name}"
+      }
+    },
+    "/owner/nodes/{node}/thaw": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pending"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "429": {
+            "description": "Pending queue full"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/thaw"
+      }
+    },
+    "/owner/openapi.json": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenAPI"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/openapi.json"
+      }
+    },
+    "/owner/panic": {
+      "post": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FleetResult"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/panic"
+      }
+    },
+    "/owner/status": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/status"
+      }
+    },
+    "/owner/tasks": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Projection"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/tasks"
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:9080"
+    }
+  ]
+}

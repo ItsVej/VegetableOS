@@ -54,6 +54,13 @@ fn finish(
 }
 
 pub(super) fn egress(workspace: &str, id: &str, args: &[String]) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect(
+        "relay-egress",
+        serde_json::json!({"workspace":workspace,"request":id,"args":args}),
+    ) {
+        return result.map(|_| ());
+    }
     crate::workspace::validate_name(workspace)?;
     let node = super::node_identity(Path::new("/var/lib/vegetableos/tls/local.json"))?;
     let mut ledger = Ledger::open(Path::new(veg_common::ledger::DEFAULT_PATH))?;
@@ -238,6 +245,14 @@ fn write_grant(dir: &Path, workspace: &str, host: &str, expiry: u64) -> Result<(
 }
 
 pub(super) fn publish(config: &str, binding: &str, args: &[String]) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect(
+        "relay-publish",
+        serde_json::json!({"config":config,"binding":binding,"args":args}),
+    ) {
+        return result.map(|_| ());
+    }
+
     let path = Path::new(config);
     veg_publisher::private_file(path)?;
     let c: veg_publisher::Config =

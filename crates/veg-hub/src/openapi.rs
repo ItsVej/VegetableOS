@@ -1,0 +1,98 @@
+//! Regenerate with cargo run -p veg-hub -- openapi.
+use serde_json::{Value, json};
+pub fn spec() -> Value {
+    let mut paths = serde_json::Map::new();
+    for (method, path) in crate::api::ROUTES {
+        let mut operation = json!({
+            "summary": format!("{} {}",method.to_uppercase(),path),
+            "security":[{"OwnerSession":[]}],
+            "responses":{"200":{"description":"Result or canonical pending operation (not approval)"},"400":{"description":"Invalid request"},"403":{"description":"Owner session required; sessions cannot approve"},"409":{"description":"Node rejected operation or containment incomplete"},"503":{"description":"Node transport unavailable; fleet panic may be partial"}}
+        });
+        let parameters: Vec<_> = path
+            .split('/')
+            .filter_map(|s| s.strip_prefix('{')?.strip_suffix('}'))
+            .map(|name| json!({"name":name,"in":"path","required":true,"schema":{"type":"string"}}))
+            .collect();
+        operation["parameters"] = json!(parameters);
+        if *method == "post" && (*path == "/owner/approvals" || path.ends_with("/{name}")) {
+            operation["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":if *path=="/owner/approvals"{json!({"$ref":"#/components/schemas/Approval"})}else{json!({"$ref":"#/components/schemas/Template"})}}}});
+        }
+        paths.entry(*path).or_insert_with(|| json!({}))[*method] = operation;
+    }
+    let mut spec = json!({"openapi":"3.1.0","info":{"title":"VegetableOS owner API","version":"0.1.0","description":"Loopback only. Root provisions owner-session with 64 hex characters encoding 32 random bytes, optional trailing newline, mode 0600. P4T6 replaces temporary session. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens."},"servers":[{"url":"http://127.0.0.1:9080"}],"paths":paths,"components":{"securitySchemes":{"OwnerSession":{"type":"apiKey","in":"header","name":"x-veg-owner-session"}},"schemas":{"Approval":{"type":"object","additionalProperties":false,"required":["operation","assertion"],"properties":{"operation":{"type":"object","description":"Exact node-issued Operation: kind, node, target, parameters (string map), id (32 byte array), expires (Unix seconds)"},"assertion":{"type":"object","description":"WebAuthn PublicKeyCredential bound to operation digest"}}}}}});
+    spec["components"]["schemas"]["Approval"]["properties"]["operation"] =
+        json!({"$ref":"#/components/schemas/Operation"});
+    spec["components"]["schemas"]["Operation"] = json!({
+        "type":"object","additionalProperties":false,
+        "required":["kind","node","target","parameters","id","expires"],
+        "properties":{
+            "kind":{"type":"string"},"node":{"type":"string"},"target":{"type":"string"},
+            "parameters":{"type":"object","additionalProperties":{"type":"string"}},
+            "id":{"type":"array","minItems":32,"maxItems":32,"items":{"type":"integer","minimum":0,"maximum":255}},
+            "expires":{"type":"integer","minimum":0}
+        }
+    });
+    let schemas = &mut spec["components"]["schemas"];
+    schemas["Template"] = json!({"type":"object","additionalProperties":true,"description":"Owner-defined JSON task template; the entire object is passkey-bound"});
+    schemas["Assertion"] = json!({"type":"object","required":["id","rawId","type","response"],"properties":{"id":{"type":"string"},"rawId":{"type":"string"},"type":{"type":"string","const":"public-key"},"response":{"type":"object","required":["clientDataJSON","authenticatorData","signature"],"properties":{"clientDataJSON":{"type":"string"},"authenticatorData":{"type":"string"},"signature":{"type":"string"},"userHandle":{"type":["string","null"]}}},"extensions":{"type":"object","additionalProperties":true}}});
+    schemas["Approval"]["properties"]["assertion"] =
+        json!({"$ref":"#/components/schemas/Assertion"});
+    schemas["Pending"] = json!({"type":"object","required":["operation","digest"],"properties":{"operation":{"$ref":"#/components/schemas/Operation"},"digest":{"type":"string","pattern":"^[0-9a-f]{64}$"}}});
+    schemas["Result"] = json!({"type":"object","required":["status"],"properties":{"status":{"type":"string","enum":["ok","frozen","thawed","updated","restored","applied"]},"egress":{"type":"string"},"tokens":{"type":"string"},"scope":{"type":"string"}}});
+    schemas["Queue"] = json!({"type":"array","items":{"type":"object","required":["node","canonical"],"properties":{"node":{"type":"string"},"canonical":{"$ref":"#/components/schemas/Pending"}}}});
+    schemas["Projection"] = json!({"type":"array","items":{"type":"object","required":["node","items"],"properties":{"node":{"type":"string"},"items":{"type":"array","items":{"type":"object","additionalProperties":true}}}}});
+    schemas["FleetResult"] = json!({"type":"array","items":{"type":"object","required":["node","result"],"properties":{"node":{"type":"string"},"result":{"$ref":"#/components/schemas/Result"}}}});
+    schemas["OpenAPI"] = json!({"type":"object","required":["openapi","info","paths","components"],"properties":{"openapi":{"type":"string"},"info":{"type":"object","additionalProperties":true},"paths":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"components":{"type":"object","additionalProperties":true},"servers":{"type":"array","items":{"type":"object","additionalProperties":true}}}});
+    for (method, path) in crate::api::ROUTES {
+        let op = &mut spec["paths"][*path][*method];
+        let schema = match (*method, *path) {
+            ("get", "/owner/approvals") => json!({"$ref":"#/components/schemas/Queue"}),
+            (_, "/owner/tasks" | "/owner/completions") => {
+                json!({"$ref":"#/components/schemas/Projection"})
+            }
+            (_, "/owner/openapi.json") => json!({"$ref":"#/components/schemas/OpenAPI"}),
+            (_, "/owner/panic") => json!({"$ref":"#/components/schemas/FleetResult"}),
+            ("get", "/owner/nodes/{node}/templates") => {
+                json!({"type":"object","additionalProperties":{"$ref":"#/components/schemas/Template"}})
+            }
+            ("post", "/owner/nodes/{node}/templates/{name}" | "/owner/nodes/{node}/thaw") => {
+                json!({"$ref":"#/components/schemas/Pending"})
+            }
+            _ => json!({"$ref":"#/components/schemas/Result"}),
+        };
+        let local_read = *method == "get" && !path.contains("{node}");
+        let mut responses = json!({"200":{"description":"Success","content":{"application/json":{"schema":schema}}},"403":{"description":"Owner session required"}});
+        if !local_read {
+            for (code, description) in [
+                ("400", "Invalid request"),
+                ("409", "Node rejected operation or containment incomplete"),
+                ("503", "Node transport unavailable"),
+            ] {
+                responses[code] = json!({"description":description,"content":{"text/plain":{"schema":{"type":"string"}}}});
+            }
+        }
+        if path.ends_with("/{name}") || path.ends_with("/thaw") {
+            responses["429"] = json!({"description":"Pending queue full"});
+        }
+        if *method == "post" && (*path == "/owner/approvals" || path.ends_with("/{name}")) {
+            for code in ["413", "415", "422"] {
+                responses[code] = json!({"description":"JSON extraction rejected request"});
+            }
+        }
+        if let ("/owner/panic", Some(responses)) = (*path, responses.as_object_mut()) {
+            responses.remove("409");
+        }
+        op["responses"] = responses;
+    }
+
+    spec
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn generated_spec_is_checked_in() {
+        let checked: serde_json::Value =
+            serde_json::from_str(include_str!("../openapi.json")).unwrap();
+        assert_eq!(checked, super::spec());
+    }
+}

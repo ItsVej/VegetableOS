@@ -533,7 +533,35 @@ impl Broker {
             &serde_json::to_vec(&self.tokens).map_err(|e| e.to_string())?,
         )
     }
+    /// Independent durable panic revocation state, queried by the node when its
+    /// own barrier files are unavailable. Only the root-local control socket clears it.
+    pub fn panic_status(&self) -> Result<bool> {
+        self.config
+            .state_dir
+            .join("panic-revoked")
+            .try_exists()
+            .map_err(|e| e.to_string())
+    }
+    pub fn set_panic(&mut self, active: bool) -> Result<()> {
+        let path = self.config.state_dir.join("panic-revoked");
+        if active {
+            durable(&path, b"panic")?;
+            self.tokens.clear();
+            self.save_tokens()
+        } else {
+            if path.try_exists().map_err(|e| e.to_string())? {
+                fs::remove_file(path).map_err(|e| e.to_string())?;
+                File::open(&self.config.state_dir)
+                    .and_then(|f| f.sync_all())
+                    .map_err(|e| e.to_string())?;
+            }
+            Ok(())
+        }
+    }
     pub fn issue(&mut self, workspace: &str, task: &str, ttl: u64) -> Result<String> {
+        if self.panic_status()? {
+            return Err("node panic active".into());
+        }
         if !id(workspace) || !id(task) || ttl == 0 || ttl > 86400 {
             return Err("invalid binding".into());
         }
@@ -595,6 +623,9 @@ impl Broker {
         self.save_tokens()
     }
     fn binding(&self, token: &str, workspace: &str, task: &str) -> Result<()> {
+        if self.panic_status()? {
+            return Err("node panic active".into());
+        }
         if self.paused.contains(task) {
             return Err("paused".into());
         }
@@ -849,6 +880,25 @@ fn append_reservation(ledger: &mut Ledger, key: &str, r: &Reservation, trust: Tr
 #[allow(clippy::unwrap_used)]
 mod review_tests {
     use super::*;
+    #[test]
+    fn panic_revocation_survives_restart_and_thaw_does_not_restore_tokens() {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let m = dir.path().metadata().unwrap();
+        let c = Config::test(dir.path(), ZERO);
+        let mut b = Broker::open_owned(c.clone(), (m.uid(), m.gid())).unwrap();
+        let token = b.issue("ws", "task", 60).unwrap();
+        b.set_panic(true).unwrap();
+        assert!(b.authenticate(&token).is_err());
+        assert!(b.issue("ws", "task", 60).is_err());
+        drop(b);
+        let mut b = Broker::open_owned(c, (m.uid(), m.gid())).unwrap();
+        assert!(b.panic_status().unwrap());
+        assert!(b.issue("ws", "task", 60).is_err());
+        b.set_panic(false).unwrap();
+        assert!(!b.panic_status().unwrap());
+        assert!(b.authenticate(&token).is_err());
+        assert!(b.issue("ws", "task", 60).is_ok());
+    }
     #[test]
     fn workspace_capacity_counts_distinct_live_bindings() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();

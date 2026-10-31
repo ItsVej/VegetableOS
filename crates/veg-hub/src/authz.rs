@@ -17,6 +17,10 @@ pub enum Route<'a> {
     Telemetry(&'a str),
     PendingRequest(&'a str),
     OwnerStatus,
+    OwnerRead,
+    RelayAssertion,
+    PrepareOperation,
+    Panic,
     Unknown,
 }
 
@@ -29,7 +33,15 @@ pub fn permitted(listener: Listener, principal: &Principal, route: Route<'_>) ->
             Principal::Node(id),
             Route::Telemetry(target) | Route::PendingRequest(target),
         ) => id == target,
-        (Listener::Owner, Principal::Owner, Route::OwnerStatus) => true,
+        (
+            Listener::Owner,
+            Principal::Owner,
+            Route::OwnerStatus
+            | Route::OwnerRead
+            | Route::RelayAssertion
+            | Route::PrepareOperation
+            | Route::Panic,
+        ) => true,
         _ => false,
     }
 }
@@ -51,20 +63,30 @@ mod tests {
             Route::PendingRequest("a"),
             Route::PendingRequest("b"),
             Route::OwnerStatus,
+            Route::OwnerRead,
+            Route::RelayAssertion,
+            Route::PrepareOperation,
+            Route::Panic,
             Route::Unknown,
         ];
         // Rows: anonymous, node a, node b, owner. Columns: routes above.
         let node = [
-            [false; 6],
-            [true, false, true, false, false, false],
-            [false, true, false, true, false, false],
-            [false; 6],
+            [false; 10],
+            [
+                true, false, true, false, false, false, false, false, false, false,
+            ],
+            [
+                false, true, false, true, false, false, false, false, false, false,
+            ],
+            [false; 10],
         ];
         let owner = [
-            [false; 6],
-            [false; 6],
-            [false; 6],
-            [false, false, false, false, true, false],
+            [false; 10],
+            [false; 10],
+            [false; 10],
+            [
+                false, false, false, false, true, true, true, true, true, false,
+            ],
         ];
         for (listener, expected) in [(Listener::Node, node), (Listener::Owner, owner)] {
             for (p, principal) in principals.iter().enumerate() {

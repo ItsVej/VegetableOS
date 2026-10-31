@@ -163,11 +163,13 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
         return Err("dev VM container is not running; inspect it before reuse".into());
     }
     let root = itest::workspace()?;
-    if dir
-        .parent()
-        .and_then(Path::file_name)
-        .is_some_and(|n| n == "worktree" || n == "restore" || n == "containment-1" || n == "egress")
-    {
+    if dir.parent().and_then(Path::file_name).is_some_and(|n| {
+        n == "worktree"
+            || n == "restore"
+            || n == "containment-1"
+            || n == "egress"
+            || n == "owner-plane"
+    }) {
         // Only the offline worktree suite requires the prebuilt image.
         output(Command::new("docker").args([
             "image",
@@ -342,6 +344,10 @@ pub fn worktree_test() -> Result<(), String> {
     offline_test("worktree")
 }
 
+pub fn owner_plane_test() -> Result<(), String> {
+    offline_test("owner-plane")
+}
+
 pub fn restore_test() -> Result<(), String> {
     offline_test("restore")
 }
@@ -362,7 +368,13 @@ fn offline_test(suite: &str) -> Result<(), String> {
     let root = itest::workspace()?;
     let template = matches!(
         suite,
-        "template" | "workspace" | "worktree" | "restore" | "containment-1" | "egress"
+        "template"
+            | "workspace"
+            | "worktree"
+            | "restore"
+            | "containment-1"
+            | "egress"
+            | "owner-plane"
     );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
@@ -415,7 +427,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "egress" {
+    let marker = if suite == "owner-plane" {
+        "OWNER-PLANE-SUITE-COMPLETE"
+    } else if suite == "egress" {
         "EGRESS-SUITE-COMPLETE"
     } else if suite == "containment-1" {
         "CONTAINMENT-1-SUITE-COMPLETE"
@@ -445,7 +459,9 @@ fn prepare_offline_test(
     suite: &str,
     template: bool,
 ) -> Result<(), String> {
-    let script: &[u8] = if suite == "egress" {
+    let script: &[u8] = if suite == "owner-plane" {
+        include_bytes!("../itest/owner-plane.sh")
+    } else if suite == "egress" {
         include_bytes!("../itest/egress.sh")
     } else if suite == "containment-1" {
         include_bytes!("../itest/containment-1.sh")
@@ -463,11 +479,22 @@ fn prepare_offline_test(
     fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
     if matches!(
         suite,
-        "workspace" | "worktree" | "restore" | "containment-1" | "egress"
+        "workspace" | "worktree" | "restore" | "containment-1" | "egress" | "owner-plane"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
-    if suite == "restore" {
+    if suite == "owner-plane" {
+        execute(Command::new("cargo").args([
+            "build",
+            "--locked",
+            "--offline",
+            "-p",
+            "veg-broker",
+            "-p",
+            "veg-hub",
+        ]))?;
+    }
+    if suite == "restore" || suite == "owner-plane" {
         execute(Command::new("cargo").args([
             "build",
             "--locked",
@@ -498,12 +525,19 @@ fn prepare_offline_test(
                 .args(
                     if matches!(
                         suite,
-                        "workspace" | "worktree" | "restore" | "containment-1" | "egress"
+                        "workspace"
+                            | "worktree"
+                            | "restore"
+                            | "containment-1"
+                            | "egress"
+                            | "owner-plane"
                     ) {
                         vec![if suite == "containment-1" {
                             "--containment"
                         } else if suite == "egress" {
                             "--egress"
+                        } else if suite == "owner-plane" {
+                            "--owner-plane"
                         } else if suite == "restore" {
                             "--restore"
                         } else {

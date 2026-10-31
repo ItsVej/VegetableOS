@@ -164,6 +164,56 @@ fn audit(dir: &Path, project: &str, snapshot: &str) -> std::io::Result<()> {
     file.sync_all()?;
     std::fs::File::open(dir)?.sync_all()
 }
+/// Relay to the existing adapters; they reconstruct and consume from host state.
+pub(crate) fn relay(op: &Operation, assertion: &serde_json::Value) -> Result<(), String> {
+    crate::workspace::validate_name(&op.target)?;
+    let dir = crate::workspace::runtime_directory()?;
+    let path = dir.join(format!("relay-{}.json", veg_common::identity::hex(&op.id)));
+    let binding = path.with_extension("binding.json");
+    let write = |path: &Path, value: &serde_json::Value| -> Result<(), String> {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(|e| e.to_string())?;
+        f.write_all(value.to_string().as_bytes())
+            .map_err(|e| e.to_string())
+    };
+    write(
+        &path,
+        &serde_json::json!({"id":op.id,"expires":op.expires,"assertion":assertion}),
+    )?;
+    let args = vec!["--approval".into(), path.to_string_lossy().into_owned()];
+    let result = (|| {
+        let param = |key: &str| {
+            op.parameters
+                .get(key)
+                .cloned()
+                .ok_or_else(|| format!("missing {key}"))
+        };
+        match op.kind.as_str() {
+            "egress" => actions::egress(&op.target, &param("request")?, &args),
+            "publish" => {
+                write(
+                    &binding,
+                    &serde_json::json!({"id":param("request")?,"repo":param("repo")?,"branch":param("branch")?,"expected_head":param("expected_head")?,"new_head":param("new_head")?,"payload_digest":param("operation_digest")?}),
+                )?;
+                actions::publish(
+                    &format!("/etc/vegetableos/publisher/{}.json", op.target),
+                    &binding.to_string_lossy(),
+                    &args,
+                )
+            }
+            _ => Err("unsupported relay operation".into()),
+        }
+    })();
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(binding);
+    result
+}
+
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if crate::init::effective_uid()? != "0" {
         return Err("approval bootstrap requires local root".into());
