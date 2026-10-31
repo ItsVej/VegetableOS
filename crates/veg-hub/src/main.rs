@@ -1,5 +1,229 @@
-//! Hub: owner API, fleet MCP, relays, push and rollups
+//! Host-only hub ingress. No approval routes and no bearer/Access authentication.
+mod authz;
+mod nodeapi;
+use authz::{Listener, Principal};
+use std::{
+    fs,
+    net::SocketAddr,
+    os::unix::fs::{MetadataExt, OpenOptionsExt},
+    path::Path,
+    sync::Arc,
+    time::Duration,
+};
+use tokio::net::TcpListener;
 
-fn main() {
-    println!("{}", veg_common::banner("veg-hub"));
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if !rustix::process::geteuid().is_root()
+        || fs::read_to_string("/etc/vegetableos/role")?.trim() != "hub"
+    {
+        return Err("veg-hub requires the root-owned hub role".into());
+    }
+    let state = Path::new("/var/lib/vegetableos");
+    for path in state
+        .ancestors()
+        .chain(Path::new("/etc/vegetableos/role").ancestors())
+    {
+        let meta = fs::symlink_metadata(path)?;
+        if meta.is_symlink() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return Err("unsafe hub state path".into());
+        }
+    }
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+        .open(state.join("hub.lock"))?;
+    lock.try_lock()?;
+    let hostname = fs::read_to_string("/etc/hostname")?;
+    let tls = Arc::new(nodeapi::enroll(state, hostname.trim())?.serving());
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config()?));
+    // IPv4 node ingress only; owner bind is deliberately not configurable yet.
+    let nodes = TcpListener::bind("0.0.0.0:9443").await?;
+    let owners = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 9080))).await?;
+    let inbox = Arc::default();
+    let owner_app = nodeapi::router(Listener::Owner, Principal::Anonymous, Arc::clone(&inbox));
+    let owner = async { axum::serve(owners, owner_app).await };
+    // Leaves are renewed only at startup; check daily and exit non-zero when renewal is
+    // due so `Restart=on-failure` restarts the hub and startup renews them.
+    let node = serve_nodes(nodes, acceptor, tls, inbox, Duration::from_hours(24));
+    tokio::select! { result = owner => result?, result = node => result? }
+    Ok(())
+}
+
+async fn serve_nodes(
+    nodes: TcpListener,
+    acceptor: tokio_rustls::TlsAcceptor,
+    tls: Arc<veg_common::tls::ServingTls>,
+    inbox: Arc<tokio::sync::Mutex<nodeapi::Inbox>>,
+    renewal_check: Duration,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Bound concurrent handshakes/connections and idle lifetime.
+    let permits = Arc::new(tokio::sync::Semaphore::new(64));
+    let mut check = tokio::time::interval(renewal_check);
+    check.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    loop {
+        let (permit, socket) = tokio::select! {
+            _ = check.tick() => {
+                if tls.needs_renewal().unwrap_or(true) {
+                    return Err("fleet leaf renewal due; exiting for restart".into());
+                }
+                continue;
+            }
+            accepted = async {
+                let permit = Arc::clone(&permits).acquire_owned().await?;
+                let (socket, _) = nodes.accept().await?;
+                Ok::<_, Box<dyn std::error::Error>>((permit, socket))
+            } => accepted?,
+        };
+        let (acceptor, tls, inbox) = (acceptor.clone(), tls.clone(), inbox.clone());
+        tokio::spawn(async move {
+            let _permit = permit;
+            let _ = tokio::time::timeout(Duration::from_secs(30), async {
+                let Ok(stream) = acceptor.accept(socket).await else {
+                    return;
+                };
+                let Some(peer) = stream
+                    .get_ref()
+                    .1
+                    .peer_certificates()
+                    .and_then(|c| c.first())
+                else {
+                    return;
+                };
+                let principal = nodeapi::serving_principal(&tls, peer.as_ref());
+                if principal == Principal::Anonymous {
+                    return;
+                }
+                let app = nodeapi::router(Listener::Node, principal, inbox);
+                let _ = hyper::server::conn::http1::Builder::new()
+                    .serve_connection(
+                        hyper_util::rt::TokioIo::new(stream),
+                        hyper_util::service::TowerToHyperService::new(app),
+                    )
+                    .await;
+            })
+            .await;
+        });
+    }
+    #[allow(unreachable_code)]
+    Ok::<(), Box<dyn std::error::Error>>(())
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_rustls::rustls::{
+        self,
+        pki_types::{PrivatePkcs8KeyDer, ServerName},
+    };
+    use veg_common::tls::FleetTls;
+
+    #[tokio::test]
+    async fn real_accept_loop_binds_certificate_to_node_routes() {
+        let mut fleet = FleetTls::generate("veg-xps-01").unwrap();
+        let unpinned: FleetTls =
+            serde_json::from_slice(&serde_json::to_vec(&fleet).unwrap()).unwrap();
+        fleet.renew_leaves().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let tls = Arc::new(fleet.serving());
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config().unwrap()));
+        let task = tokio::spawn(async move {
+            serve_nodes(
+                listener,
+                acceptor,
+                tls,
+                Arc::default(),
+                Duration::from_secs(3600),
+            )
+            .await
+            .unwrap();
+        });
+        for (client, node, expected) in [
+            (&fleet, "veg-xps-01", Some("204")),
+            (&fleet, "veg-other-01", Some("403")),
+            (&unpinned, "veg-xps-01", None),
+        ] {
+            let mut roots = rustls::RootCertStore::empty();
+            roots.add(fleet.ca.clone().into()).unwrap();
+            let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+                rustls::crypto::ring::default_provider(),
+            ))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_client_auth_cert(
+                vec![client.client.clone().into()],
+                PrivatePkcs8KeyDer::from(client.client_key.clone()).into(),
+            )
+            .unwrap();
+            let connector = tokio_rustls::TlsConnector::from(Arc::new(config));
+            let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+            let mut stream = connector
+                .connect(ServerName::try_from("veg-hub.local").unwrap(), socket)
+                .await
+                .unwrap();
+            let request = format!(
+                "POST /nodes/{node}/telemetry HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
+            );
+            let _ = stream.write_all(request.as_bytes()).await;
+            let mut response = Vec::new();
+            let _ = tokio::time::timeout(Duration::from_secs(2), stream.read_to_end(&mut response))
+                .await
+                .unwrap();
+            let response = String::from_utf8(response).unwrap();
+            if let Some(status) = expected {
+                assert!(
+                    response.starts_with(&format!("HTTP/1.1 {status}")),
+                    "{response}"
+                );
+            } else {
+                assert!(
+                    response.is_empty(),
+                    "unpinned certificate received a response"
+                );
+            }
+        }
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn running_hub_exits_with_error_when_renewal_is_due() {
+        let fleet = FleetTls::generate("veg-xps-01").unwrap();
+        let key = rcgen::KeyPair::try_from(fleet.ca_key.as_slice()).unwrap();
+        let issuer = rcgen::Issuer::from_ca_cert_der(&fleet.ca.clone().into(), &key).unwrap();
+        let client_key = rcgen::KeyPair::generate().unwrap();
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.not_before = time::OffsetDateTime::now_utc() - time::Duration::days(61);
+        params.not_after = params.not_before + time::Duration::days(90);
+        params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+        let mut tls = fleet.serving();
+        tls.client = params
+            .signed_by(&client_key, &issuer)
+            .unwrap()
+            .der()
+            .to_vec();
+        assert!(tls.needs_renewal().unwrap());
+        let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config().unwrap()));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            serve_nodes(
+                listener,
+                acceptor,
+                Arc::new(tls),
+                Arc::default(),
+                Duration::from_millis(10),
+            ),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_err());
+    }
 }

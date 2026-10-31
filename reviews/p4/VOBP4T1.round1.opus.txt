@@ -1,0 +1,46 @@
+I didn't re-run the tests myself: the sandbox wouldn't run `cargo test` without your approval. So the test results below are the implementer's db-xps-02 run, not mine. The code verdict comes from reading the diff (`git diff HEAD~1 HEAD`) against the plan entry, the invariants and the existing nftables fence.
+
+# Review: #VOBP4T1, Separate node and owner authorisation
+
+**Verdict: not clean.** The trust boundary itself is sound, but two Medium issues should be fixed before this is recorded as `CLEAN REVIEW`.
+
+## What holds up
+- **Authorisation matrix and default deny:** `permitted()` (`crates/veg-hub/src/authz.rs:25-35`) only allows `Node(id)` on its own telemetry and requests routes on the node listener, and `Owner` on `OwnerStatus` on the owner listener. Everything else is denied. `exhaustive_matrix` checks this against a hard-coded table rather than against the function itself.
+- **Listener separation:** each listener gets its own router (`nodeapi.rs:34-48`), so routes from the other plane return 404. The router test runs through the real axum routers, not just the function.
+- **Invariant 3:** no route approves anything. The owner listener always uses `Principal::Anonymous` (`main.rs:44`), so `/owner/status` returns 403. The tests send a `Bearer` header and a `Cf-Access-Jwt-Assertion` header, and neither changes the result. `Principal::Owner` is never created outside tests.
+- **Invariant 4:** the node API binds `0.0.0.0:9443`. The existing `veg_workspace` table drops all bridge/inet/arp input from `vegbr-ws` and `ws-*` (`crates/veg-node/src/net.rs:7-49`), so guests can't reach it. The tunnel ingress only exposes `ssh://localhost:22`.
+- **Mutual TLS:** the server allows TLS 1.3 only and always requires a client certificate from the fleet CA (`tls.rs:28-49`). On top of the CA check, `node_principal` accepts only the exact issued client certificate DER (`nodeapi.rs:183-189`). A certificate that is valid under the CA but not pinned, including the server's own certificate, gets no role. The tests reject a missing client certificate, a wrong CA, TLS 1.2 and an expired client certificate.
+- **Local enrolment:** files are 0600 inside a 0700 directory, and ownership, mode, link count and symlinks are all checked. Re-running is idempotent. A changed hostname or node ID is refused, and a missing registry is recovered. There is no network enrolment endpoint and no adoption of other nodes. The hub takes a single-instance lock.
+- **Scope:** no WebAuthn, no full hub API, no other nodes.
+
+## Findings
+
+### Medium
+1. **The certificates stop working after 90 days and can't be renewed** (`crates/veg-common/src/tls.rs:72,80`, `crates/veg-hub/src/nodeapi.rs:142-176`).
+   - The server and client certificates expire 90 days after first boot.
+   - `enroll` reloads the stored material and never reissues it.
+   - The registry pins the client certificate's SHA-256, so a renewed certificate would fail the `existing != record` check and stop the hub from starting.
+   - `server_config()` doesn't check expiry, so after day 90 the hub still starts but every mTLS handshake fails, with no error at startup.
+   - **Fix:** at startup, reissue the two leaf certificates from the stored CA when they are close to expiry, and update the registry in the same atomic step. Alternatively, record a decision with a check that fails loudly. Add a test in which the stored certificate is expired.
+2. **A crash during first enrolment can leave the hub unable to start** (`nodeapi.rs:107-120`).
+   - `write_new` creates `local.new` or `fleet-nodes.new` with `create_new`.
+   - If the hub crashes between creating that file and the `rename`, every later start fails with `EEXIST`.
+   - The unit's `Restart=on-failure` / `RestartSec=5` then restarts it every 5 seconds indefinitely, because 5-second restarts never reach systemd's default start limit.
+   - The doc comment says crashes are recovered, but only the "material written, registry missing" case is.
+   - **Fix:** remove a stale `*.new` before creating it, checking it with `symlink_metadata` first, or use `O_TMPFILE` plus `linkat`. Add a test that leaves a stale `.new` file in place.
+
+### Low
+3. **The network-facing process holds the CA private key and the local node's client key for its whole lifetime** (`main.rs:39`, `Arc<FleetTls>` cloned into every connection). Serving only needs the CA certificate, the server key pair and the pinned client DER. Today the pin limits the damage, but the CA key starts to matter once adoption (P8) signs certificates. Split out a serving-only struct and load the CA key only when signing.
+4. **The pending-request inbox is never drained** (`nodeapi.rs:83-86`). After 128 requests the node gets 429 until the hub restarts. Nothing consumes the inbox yet, which is acceptable for this task, but it needs a TODO tied to the task that drains it (likely #VOBP4T3).
+5. **The accept loop has no test** (`main.rs:52-80`). The step that takes the peer certificate, builds the principal, drops `Anonymous` and builds the router is only covered piecewise (handshake test, `node_principal` test, router test). One loopback test through `TlsAcceptor` plus the router would cover the step that actually connects the certificate to the node ID.
+6. **The image changes are outside the declared scope and haven't been run.**
+   - `image/Containerfile`, `enabled-units.txt` and the new `vegetableos-hub.service` aren't in the plan's "Changed" list.
+   - The image build and VM boot weren't run. The unit's hardening is plausible (empty capabilities as root over root-owned 0600 files, `ProtectSystem=strict` with `ReadWritePaths=/var/lib/vegetableos`), but it hasn't been booted.
+   - Either list these files in the PR description and run the image build on the bench, or move enabling the unit into a later task.
+7. **The CA and leaf certificates all have rcgen's default subject name** (`tls.rs:59,71,77`). This doesn't break anything today, since webpki still verifies the chain. Giving them distinct names (for example `CN=VegetableOS fleet CA`, and the node ID in the client certificate's subject) would make debugging and future chain building clearer.
+
+## Evidence gaps
+- I couldn't independently re-run `mise run check`, `mise run deny` or the 25 targeted tests (approval needed).
+- The image build and VM boot weren't run by anyone (finding 6).
+
+**Not a CLEAN REVIEW.** Fix findings 1 and 2 and re-run the review. Findings 3–7 can be fixed or deferred with a note in `reviews/p4/VOBP4T1.md`.

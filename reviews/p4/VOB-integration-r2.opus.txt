@@ -1,0 +1,35 @@
+**CLEAN REVIEW.** The rework contains exactly the four requested fixes and nothing else, and I found nothing that needs changing.
+
+I ran this on `db-xps-02` against the commits themselves; I didn't modify anything. The rework only touches three files, so I checked both axes myself instead of starting the skill's two sub-agents. Standards meant the AGENTS.md invariants; Spec meant the fix list in `/tmp/VOBP4-restack-p3t6.opus.txt`.
+
+## Tip diffs: only the requested fixes
+`git diff 5240590 5aad6da` and `git diff cac5b5d 63b7841` are identical. Each changes 3 files, +8/−2:
+- **High fixed:** `xtask/itest/t3-access.sh` now runs `ip addr add 10.9.0.1/32 dev lo` before the Python probe and `ip addr del` after it. The `('10.9.0.1',22,False)` check is meaningful again. `egress.sh` is unchanged; its `cleanup()` and the assertion that the address is gone stay as they were.
+- **Low fixed:** `docs/workspaces.md` now names the `ubuntu-26.04-3.2.0` alias.
+- **Low fixed:** `xtask/src/devvm.rs` now also builds `veg-broker` for the `egress` suite. The P3T6 version of this gap is fixed in 95b49ff as well: `git diff 241b9ab 95b49ff` is a single line, `matches!(suite, "egress" | "containment-2")`.
+- The rest of the chain is untouched. `5aad6da→63b7841` and `5240590→cac5b5d` both change 45 files (+4289/−15). 95b49ff and 241b9ab share the parent 01a7d7b, and a07a04f sits directly on 63b7841.
+
+## The bump now lives in 6c13695 (#VOBP4T5)
+- 6c13695 contains the whole bump:
+  - `TEMPLATE` changes from `3.1.0` to `3.2.0` in `workspace.rs`;
+  - `template.json` and `tools.json` say 3.2.0;
+  - the THIRD_PARTY_NOTICES header and the README say 3.2.0;
+  - it adds `deploy/smokescreen/ubuntu-26.04-3.2.0.json` as `[]`, so no direct provider can be reached;
+  - it adds the `Containerfile` COPY line;
+  - it includes the `docs/workspaces.md` alias fix.
+- The README's T5 sentence says both proxy bypass variables include the broker and loopback addresses. At T5 that is true: `codex-launch.py:69` sets both of them.
+- **Policy test at T5:** I couldn't run it there. Checking out 6c13695 needs a temporary git worktree, and creating one needed approval this session couldn't get. I read the test instead. All three of its assertions hold at 6c13695: `TEMPLATE` matches `template.json`'s version, the policy file exists, and the `Containerfile` copies it.
+- **#VOBP4T6–T8:** `git diff 6c13695 148aee3` changes nothing in `templates/`, `deploy/smokescreen/`, `workspace.rs` or `docs/workspaces.md`. Its only change in these paths is T6's unrelated `cloudflared` COPY line in `Containerfile`, so they all build 3.2.0 unchanged.
+- **#VOBP4T9 (5aad6da):** it adds `t3-provision.sh`, the `runtimes.py` proxy and no_proxy environment, the smoke and cache tests, and the `workspace.rs` T3 wiring. The README sentence now also mentions "sshd and T3 prerequisites". There is no version or `TEMPLATE` change.
+
+## Subjects
+Every subject, #VOBP3T6 through #VOBP5T4, is byte-identical to the old chain. #VOBP5T5 (a07a04f) is new on top.
+
+## Tests
+- `cargo test -p xtask -p veg-node --locked` at HEAD (a07a04f): all passed (4, 97, 2, 23 and 0 tests).
+- Not run:
+  - the policy test at 6c13695 (read instead, as above);
+  - the bench suites. A 3.2.0 template build and the containment-2, guest-mcp, owner-plane, egress and t3-access runs still need bench evidence, as the earlier review said.
+
+## Observation (not actionable)
+If the t3-access Python probe fails, `10.9.0.1` stays on `lo`. That's harmless: by then the EXIT trap is just `systemctl poweroff` on a disposable dev VM.

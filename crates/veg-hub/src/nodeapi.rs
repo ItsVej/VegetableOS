@@ -1,0 +1,481 @@
+//! Separate ingress planes; node data is inert, never an approval.
+use crate::authz::{self, Listener, Principal, Route};
+use axum::{
+    Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, State},
+    http::StatusCode,
+    routing::{get, post},
+};
+use std::{
+    collections::BTreeMap,
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt},
+    path::Path as FilePath,
+    sync::Arc,
+};
+use tokio::sync::Mutex;
+use veg_common::{identity, tls::FleetTls};
+
+// Fixed-size inboxes: only the latest telemetry and 128 pending requests.
+#[derive(Default, Debug)]
+pub struct Inbox {
+    telemetry: BTreeMap<String, serde_json::Value>,
+    requests: Vec<(String, serde_json::Value)>,
+}
+#[derive(Clone, Debug)]
+struct Connection {
+    listener: Listener,
+    principal: Principal,
+    inbox: Arc<Mutex<Inbox>>,
+}
+
+pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>) -> Router {
+    let routes = match listener {
+        Listener::Node => Router::new()
+            .route("/nodes/{id}/telemetry", post(telemetry))
+            .route("/nodes/{id}/requests", post(request)),
+        Listener::Owner => Router::new().route("/owner/status", get(owner_status)),
+    };
+    routes
+        .fallback(unknown)
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .with_state(Connection {
+            listener,
+            principal,
+            inbox,
+        })
+}
+async fn unknown(State(c): State<Connection>) -> StatusCode {
+    if authz::permitted(c.listener, &c.principal, Route::Unknown) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::NOT_FOUND
+    }
+}
+async fn owner_status(State(c): State<Connection>) -> StatusCode {
+    if authz::permitted(c.listener, &c.principal, Route::OwnerStatus) {
+        StatusCode::NO_CONTENT
+    } else {
+        StatusCode::FORBIDDEN
+    }
+}
+async fn telemetry(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
+    submit(c, id, body, false).await
+}
+async fn request(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
+    submit(c, id, body, true).await
+}
+async fn submit(c: Connection, id: String, body: Bytes, request: bool) -> StatusCode {
+    let route = if request {
+        Route::PendingRequest(&id)
+    } else {
+        Route::Telemetry(&id)
+    };
+    if !authz::permitted(c.listener, &c.principal, route) {
+        return StatusCode::FORBIDDEN;
+    }
+    let Ok(value) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let mut inbox = c.inbox.lock().await;
+    if request {
+        // TODO(#VOBP4T3): drain this inbox into the pending-request ledger.
+        if inbox.requests.len() >= 128 {
+            return StatusCode::TOO_MANY_REQUESTS;
+        }
+        inbox.requests.push((id, value));
+    } else {
+        inbox.telemetry.insert(id, value);
+    }
+    StatusCode::NO_CONTENT
+}
+fn rejected() -> io::Error {
+    io::Error::other("missing, inconsistent or unsafe hub state")
+}
+fn check(path: &FilePath, mode: u32, directory: bool) -> io::Result<()> {
+    let m = fs::symlink_metadata(path)?;
+    if m.uid() != rustix::process::geteuid().as_raw()
+        || m.mode() & 0o7777 != mode
+        || (directory && !m.is_dir())
+        || (!directory && (!m.is_file() || m.nlink() != 1))
+    {
+        return Err(rejected());
+    }
+    Ok(())
+}
+fn read(path: &FilePath) -> io::Result<Vec<u8>> {
+    check(path, 0o600, false)?;
+    fs::read(path)
+}
+fn write_new(path: &FilePath, data: &[u8]) -> io::Result<()> {
+    let tmp = path.with_extension("new");
+    match fs::symlink_metadata(&tmp) {
+        Ok(m) => {
+            if !m.is_file() || m.nlink() != 1 || m.uid() != rustix::process::geteuid().as_raw() {
+                return Err(rejected());
+            }
+            fs::remove_file(&tmp)?;
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&tmp)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    // Single hub process is enforced by the state-directory lock in main.
+    fs::rename(&tmp, path)?;
+    fs::File::open(path.parent().ok_or_else(rejected)?)?.sync_all()
+}
+/// Persist local enrollment next to installer fleet state. The registry pins the
+/// exact issued certificate, so a CA-valid but unregistered cert has no role.
+/// Recover interrupted creation or journaled renewal before serving; never rotate
+/// a CA or node identity silently. No network enrollment endpoint exists.
+pub fn enroll(state: &FilePath, node_id: &str) -> io::Result<FleetTls> {
+    if !veg_common::validation::valid_team(node_id) {
+        return Err(rejected());
+    }
+    let meta = fs::symlink_metadata(state)?;
+    if !meta.is_dir()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o022 != 0
+    {
+        return Err(rejected());
+    }
+    let dir = state.join("tls");
+    if !dir.try_exists()? {
+        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+    }
+    check(&dir, 0o700, true)?;
+    let material = dir.join("local.json");
+    let mut tls: FleetTls = if material.try_exists()? {
+        serde_json::from_slice(&read(&material)?).map_err(|_| rejected())?
+    } else {
+        let tls = FleetTls::generate(node_id).map_err(|_| rejected())?;
+        write_new(
+            &material,
+            &serde_json::to_vec(&tls).map_err(|_| rejected())?,
+        )?;
+        tls
+    };
+    if tls.node_id != node_id {
+        return Err(rejected());
+    }
+    // A durable journal authorises exactly one pin transition. It is fsynced
+    // before either target is replaced, and replayed before serving on restart.
+    let journal = dir.join("renewal.json");
+    if journal.try_exists()? {
+        tls = finish_renewal(state, &tls, &read(&journal)?)?;
+    }
+    let registry = state.join("fleet-nodes.json");
+    let record = registry_record(&tls);
+    if registry.try_exists()? {
+        let existing: serde_json::Value =
+            serde_json::from_slice(&read(&registry)?).map_err(|_| rejected())?;
+        if existing != record {
+            return Err(rejected());
+        }
+    } else {
+        write_new(
+            &registry,
+            &serde_json::to_vec(&record).map_err(|_| rejected())?,
+        )?;
+    }
+    if tls.needs_renewal().map_err(|_| rejected())? {
+        let previous = registry_record(&tls);
+        tls.renew_leaves().map_err(io::Error::other)?;
+        let transaction = serde_json::to_vec(&serde_json::json!({
+            "previous": previous, "material": tls
+        }))
+        .map_err(|_| rejected())?;
+        write_new(&journal, &transaction)?;
+        tls = finish_renewal(state, &tls, &transaction)?;
+    }
+    tls.server_config().map_err(io::Error::other)?;
+    Ok(tls)
+}
+fn registry_record(tls: &FleetTls) -> serde_json::Value {
+    serde_json::json!({"version": 1, "local_node": {"id": tls.node_id,
+        "certificate_sha256": identity::digest_hex(&tls.client)}})
+}
+fn finish_renewal(
+    state: &FilePath,
+    current: &FleetTls,
+    transaction: &[u8],
+) -> io::Result<FleetTls> {
+    let value: serde_json::Value = serde_json::from_slice(transaction).map_err(|_| rejected())?;
+    let next: FleetTls =
+        serde_json::from_value(value["material"].clone()).map_err(|_| rejected())?;
+    let record = registry_record(&next);
+    let existing: serde_json::Value =
+        serde_json::from_slice(&read(&state.join("fleet-nodes.json"))?).map_err(|_| rejected())?;
+    if next.node_id != current.node_id
+        || next.ca != current.ca
+        || next.ca_key != current.ca_key
+        || (existing != value["previous"] && existing != record)
+        || (registry_record(current) != value["previous"] && registry_record(current) != record)
+    {
+        return Err(rejected());
+    }
+    // Replay even if the leaves have since expired: normal startup then renews
+    // them again, or fails loudly if the CA can no longer sign.
+    write_new(
+        &state.join("tls/local.json"),
+        &serde_json::to_vec(&next).map_err(|_| rejected())?,
+    )?;
+    write_new(
+        &state.join("fleet-nodes.json"),
+        &serde_json::to_vec(&record).map_err(|_| rejected())?,
+    )?;
+    fs::remove_file(state.join("tls/renewal.json"))?;
+    fs::File::open(state.join("tls"))?.sync_all()?;
+    Ok(next)
+}
+/// Only call after the TLS handshake has verified the fleet CA and expiry.
+#[cfg(test)]
+pub fn node_principal(tls: &FleetTls, peer: &[u8]) -> Principal {
+    serving_principal(&tls.serving(), peer)
+}
+pub fn serving_principal(tls: &veg_common::tls::ServingTls, peer: &[u8]) -> Principal {
+    if peer == tls.client {
+        Principal::Node(tls.node_id.clone())
+    } else {
+        Principal::Anonymous
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use std::os::unix::fs::PermissionsExt;
+    use tower::ServiceExt;
+    #[test]
+    fn enrollment_is_idempotent_private_and_pinned() {
+        let tmp = tempfile::tempdir().unwrap();
+        let first = enroll(tmp.path(), "veg-xps-01").unwrap();
+        let next = enroll(tmp.path(), "veg-xps-01").unwrap();
+        assert_eq!(first.ca_key, next.ca_key);
+        assert_eq!(first.client, next.client);
+        assert_eq!(
+            node_principal(&first, &first.client),
+            Principal::Node("veg-xps-01".into())
+        );
+        assert_eq!(node_principal(&first, &first.server), Principal::Anonymous);
+        assert!(enroll(tmp.path(), "veg-other-01").is_err());
+        check(&tmp.path().join("tls/local.json"), 0o600, false).unwrap();
+        // Recover interrupted first enrollment.
+        fs::remove_file(tmp.path().join("fleet-nodes.json")).unwrap();
+        assert_eq!(enroll(tmp.path(), "veg-xps-01").unwrap().ca, first.ca);
+        fs::set_permissions(
+            tmp.path().join("tls/local.json"),
+            fs::Permissions::from_mode(0o644),
+        )
+        .unwrap();
+        assert!(enroll(tmp.path(), "veg-xps-01").is_err());
+    }
+    #[test]
+    fn startup_renews_stored_expired_and_near_expiry_certificates() {
+        for age in [61, 100] {
+            let tmp = tempfile::tempdir().unwrap();
+            let mut old = enroll(tmp.path(), "veg-xps-01").unwrap();
+            let key = rcgen::KeyPair::try_from(old.ca_key.as_slice()).unwrap();
+            let issuer = rcgen::Issuer::from_ca_cert_der(&old.ca.clone().into(), &key).unwrap();
+            let client_key = rcgen::KeyPair::generate().unwrap();
+            let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            params.not_before = time::OffsetDateTime::now_utc() - time::Duration::days(age);
+            params.not_after = params.not_before + time::Duration::days(90);
+            params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+            old.client = params
+                .signed_by(&client_key, &issuer)
+                .unwrap()
+                .der()
+                .to_vec();
+            old.client_key = client_key.serialize_der();
+            write_new(
+                &tmp.path().join("tls/local.json"),
+                &serde_json::to_vec(&old).unwrap(),
+            )
+            .unwrap();
+            write_new(
+                &tmp.path().join("fleet-nodes.json"),
+                &serde_json::to_vec(&registry_record(&old)).unwrap(),
+            )
+            .unwrap();
+            if age == 100 {
+                let mut broken: FleetTls =
+                    serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+                broken.ca_key.clear();
+                write_new(
+                    &tmp.path().join("tls/local.json"),
+                    &serde_json::to_vec(&broken).unwrap(),
+                )
+                .unwrap();
+                assert!(enroll(tmp.path(), "veg-xps-01").is_err());
+                write_new(
+                    &tmp.path().join("tls/local.json"),
+                    &serde_json::to_vec(&old).unwrap(),
+                )
+                .unwrap();
+            }
+            let renewed = enroll(tmp.path(), "veg-xps-01").unwrap();
+            assert_eq!(renewed.ca, old.ca);
+            assert_ne!(renewed.client, old.client);
+            assert_ne!(renewed.server, old.server);
+            assert!(!renewed.needs_renewal().unwrap());
+            assert_eq!(
+                enroll(tmp.path(), "veg-xps-01").unwrap().client,
+                renewed.client
+            );
+        }
+    }
+    #[test]
+    fn renewal_journal_recovers_every_commit_boundary() {
+        for boundary in 0..3 {
+            let tmp = tempfile::tempdir().unwrap();
+            let old = enroll(tmp.path(), "veg-xps-01").unwrap();
+            let mut next: FleetTls =
+                serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+            next.renew_leaves().unwrap();
+            let transaction = serde_json::to_vec(&serde_json::json!({
+                "previous": registry_record(&old), "material": next
+            }))
+            .unwrap();
+            write_new(&tmp.path().join("tls/renewal.json"), &transaction).unwrap();
+            if boundary >= 1 {
+                write_new(
+                    &tmp.path().join("tls/local.json"),
+                    &serde_json::to_vec(&next).unwrap(),
+                )
+                .unwrap();
+            }
+            if boundary >= 2 {
+                write_new(
+                    &tmp.path().join("fleet-nodes.json"),
+                    &serde_json::to_vec(&registry_record(&next)).unwrap(),
+                )
+                .unwrap();
+            }
+            let recovered = enroll(tmp.path(), "veg-xps-01").unwrap();
+            assert_eq!(recovered.client, next.client);
+            assert_eq!(recovered.ca, old.ca);
+            assert!(!tmp.path().join("tls/renewal.json").exists());
+            assert_eq!(
+                enroll(tmp.path(), "veg-xps-01").unwrap().client,
+                next.client
+            );
+        }
+    }
+    #[test]
+    fn renewal_journal_that_changes_ca_or_matches_no_pin_is_refused() {
+        for case in 0..3 {
+            let tmp = tempfile::tempdir().unwrap();
+            let old = enroll(tmp.path(), "veg-xps-01").unwrap();
+            let mut next: FleetTls =
+                serde_json::from_slice(&serde_json::to_vec(&old).unwrap()).unwrap();
+            next.renew_leaves().unwrap();
+            let other = FleetTls::generate("veg-xps-01").unwrap();
+            match case {
+                0 => next.ca.clone_from(&other.ca),
+                1 => next.ca_key.clone_from(&other.ca_key),
+                _ => write_new(
+                    &tmp.path().join("fleet-nodes.json"),
+                    &serde_json::to_vec(&registry_record(&other)).unwrap(),
+                )
+                .unwrap(),
+            }
+            let transaction = serde_json::to_vec(&serde_json::json!({
+                "previous": registry_record(&old), "material": next
+            }))
+            .unwrap();
+            write_new(&tmp.path().join("tls/renewal.json"), &transaction).unwrap();
+            let material = fs::read(tmp.path().join("tls/local.json")).unwrap();
+            let registry = fs::read(tmp.path().join("fleet-nodes.json")).unwrap();
+            assert!(enroll(tmp.path(), "veg-xps-01").is_err(), "case {case}");
+            assert_eq!(
+                fs::read(tmp.path().join("tls/local.json")).unwrap(),
+                material
+            );
+            assert_eq!(
+                fs::read(tmp.path().join("fleet-nodes.json")).unwrap(),
+                registry
+            );
+        }
+    }
+    #[test]
+    fn stale_new_files_recover_but_symlinks_are_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir(tmp.path().join("tls")).unwrap();
+        fs::set_permissions(tmp.path().join("tls"), fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(tmp.path().join("tls/local.new"), b"partial").unwrap();
+        fs::write(tmp.path().join("fleet-nodes.new"), b"partial").unwrap();
+        enroll(tmp.path(), "veg-xps-01").unwrap();
+        let path = tmp.path().join("target.json");
+        std::os::unix::fs::symlink(
+            tmp.path().join("tls/local.json"),
+            path.with_extension("new"),
+        )
+        .unwrap();
+        assert!(write_new(&path, b"no").is_err());
+        assert!(enroll(tmp.path(), "veg-xps-01").is_ok());
+    }
+    #[tokio::test]
+    async fn actual_routers_enforce_plane_and_node_binding() {
+        for listener in [Listener::Node, Listener::Owner] {
+            for principal in [
+                Principal::Anonymous,
+                Principal::Node("a".into()),
+                Principal::Node("b".into()),
+                Principal::Owner,
+            ] {
+                for (method, path, route, plane) in [
+                    (
+                        "POST",
+                        "/nodes/a/telemetry",
+                        Route::Telemetry("a"),
+                        Listener::Node,
+                    ),
+                    (
+                        "POST",
+                        "/nodes/a/requests",
+                        Route::PendingRequest("a"),
+                        Listener::Node,
+                    ),
+                    ("GET", "/owner/status", Route::OwnerStatus, Listener::Owner),
+                ] {
+                    let app = router(listener, principal.clone(), Arc::default());
+                    let response = app
+                        .oneshot(
+                            Request::builder()
+                                .method(method)
+                                .uri(path)
+                                .header("Authorization", "Bearer untrusted")
+                                .header("Cf-Access-Jwt-Assertion", "untrusted")
+                                .body(Body::from("{}"))
+                                .unwrap(),
+                        )
+                        .await
+                        .unwrap();
+                    let expected = if plane != listener {
+                        StatusCode::NOT_FOUND
+                    } else if authz::permitted(listener, &principal, route) {
+                        StatusCode::NO_CONTENT
+                    } else {
+                        StatusCode::FORBIDDEN
+                    };
+                    assert_eq!(
+                        response.status(),
+                        expected,
+                        "{listener:?} {principal:?} {path}"
+                    );
+                }
+            }
+        }
+    }
+}

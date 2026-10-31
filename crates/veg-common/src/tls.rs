@@ -1,0 +1,320 @@
+//! Fleet-only TLS. The installer identity is deliberately not a TLS key.
+use rcgen::{BasicConstraints, CertificateParams, ExtendedKeyUsagePurpose, IsCa, KeyPair};
+use rustls::{RootCertStore, ServerConfig, pki_types::CertificateDer};
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+
+/// Host-only material. Never derive Debug: this contains private keys.
+#[allow(missing_debug_implementations)] // Private keys must never be formatted.
+#[derive(Serialize, Deserialize, zeroize::ZeroizeOnDrop)]
+pub struct FleetTls {
+    pub node_id: String,
+    pub ca: Vec<u8>,
+    pub ca_key: Vec<u8>,
+    pub server: Vec<u8>,
+    pub server_key: Vec<u8>,
+    pub client: Vec<u8>,
+    pub client_key: Vec<u8>,
+}
+impl FleetTls {
+    /// Issue only the local node. Remote adoption is intentionally absent.
+    /// # Errors
+    /// Invalid identifiers or unavailable cryptography fail closed.
+    pub fn generate(node_id: &str) -> Result<Self, String> {
+        generate(node_id)
+    }
+    /// Copy only the material needed by the network-facing listener.
+    #[must_use]
+    pub fn serving(&self) -> ServingTls {
+        ServingTls {
+            node_id: self.node_id.clone(),
+            ca: self.ca.clone(),
+            server: self.server.clone(),
+            server_key: self.server_key.clone(),
+            client: self.client.clone(),
+        }
+    }
+    /// TLS 1.3 with mandatory fleet-CA client authentication.
+    /// # Errors
+    /// Invalid or expired leaf material is fatal.
+    pub fn server_config(&self) -> Result<ServerConfig, String> {
+        self.serving().server_config()
+    }
+    /// Whether either leaf expires within the startup renewal window.
+    /// # Errors
+    /// Malformed certificates are rejected.
+    pub fn needs_renewal(&self) -> Result<bool, String> {
+        leaves_need_renewal(&self.server, &self.client)
+    }
+    /// Reissue both leaves using the persisted CA, without changing identity.
+    /// # Errors
+    /// Invalid or expired CA material is fatal.
+    pub fn renew_leaves(&mut self) -> Result<(), String> {
+        self.issue_leaves(time::OffsetDateTime::now_utc())
+    }
+    fn issue_leaves(&mut self, now: time::OffsetDateTime) -> Result<(), String> {
+        let ca_expiry = expires_at(&self.ca)?;
+        if ca_expiry <= now + time::Duration::days(30) {
+            // TODO(#VOBP8T1): CA replacement arrives with adoption; until then the last
+            // 30 days of the ten-year CA are a loud startup failure.
+            return Err("fleet CA requires owner-managed replacement".into());
+        }
+        let key = KeyPair::try_from(self.ca_key.as_slice()).map_err(error)?;
+        let issuer =
+            rcgen::Issuer::from_ca_cert_der(&self.ca.clone().into(), &key).map_err(error)?;
+        let server_key = KeyPair::generate().map_err(error)?;
+        let mut server = leaf_params("veg-hub.local", now, ca_expiry)?;
+        server.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
+        let server = server.signed_by(&server_key, &issuer).map_err(error)?;
+        let client_key = KeyPair::generate().map_err(error)?;
+        let mut client = leaf_params(&self.node_id, now, ca_expiry)?;
+        client.subject_alt_names =
+            CertificateParams::new(vec![format!("{}.nodes.vegetableos.invalid", self.node_id)])
+                .map_err(error)?
+                .subject_alt_names;
+        client.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+        let client = client.signed_by(&client_key, &issuer).map_err(error)?;
+        self.server = server.der().to_vec();
+        self.server_key = server_key.serialize_der();
+        self.client = client.der().to_vec();
+        self.client_key = client_key.serialize_der();
+        Ok(())
+    }
+}
+
+/// Serving material deliberately excludes the CA and local client private keys.
+#[allow(missing_debug_implementations)]
+#[derive(zeroize::ZeroizeOnDrop)]
+pub struct ServingTls {
+    pub node_id: String,
+    pub ca: Vec<u8>,
+    pub server: Vec<u8>,
+    pub server_key: Vec<u8>,
+    pub client: Vec<u8>,
+}
+impl ServingTls {
+    /// Whether either served leaf is inside the renewal window. The running hub
+    /// checks this periodically and exits so systemd restarts it and startup renews.
+    /// # Errors
+    /// Malformed certificates are rejected.
+    pub fn needs_renewal(&self) -> Result<bool, String> {
+        leaves_need_renewal(&self.server, &self.client)
+    }
+    /// TLS 1.3 with mandatory fleet-CA client authentication.
+    /// # Errors
+    /// Invalid persisted certificate or key material is fatal.
+    pub fn server_config(&self) -> Result<ServerConfig, String> {
+        for cert in [&self.server, &self.client] {
+            if expires_at(cert)? <= time::OffsetDateTime::now_utc() {
+                return Err("expired fleet leaf certificate; renewal required".into());
+            }
+        }
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(CertificateDer::from(self.ca.clone()))
+            .map_err(error)?;
+        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            Arc::new(roots),
+            provider.clone(),
+        )
+        .build()
+        .map_err(error)?;
+        ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(error)?
+            .with_client_cert_verifier(verifier)
+            .with_single_cert(
+                vec![self.server.clone().into()],
+                rustls::pki_types::PrivatePkcs8KeyDer::from(self.server_key.clone()).into(),
+            )
+            .map_err(error)
+    }
+}
+fn leaves_need_renewal(server: &[u8], client: &[u8]) -> Result<bool, String> {
+    let deadline = time::OffsetDateTime::now_utc() + time::Duration::days(30);
+    Ok(expires_at(server)? <= deadline || expires_at(client)? <= deadline)
+}
+fn expires_at(der: &[u8]) -> Result<time::OffsetDateTime, String> {
+    let (rest, cert) = x509_parser::parse_x509_certificate(der).map_err(error)?;
+    if !rest.is_empty() {
+        return Err(error("trailing certificate data"));
+    }
+    time::OffsetDateTime::from_unix_timestamp(cert.validity().not_after.timestamp()).map_err(error)
+}
+fn leaf_params(
+    name: &str,
+    now: time::OffsetDateTime,
+    ca_expiry: time::OffsetDateTime,
+) -> Result<CertificateParams, String> {
+    let mut params = CertificateParams::new(vec![name.into()]).map_err(error)?;
+    params.distinguished_name = rcgen::DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, name);
+    params.not_before = now - time::Duration::minutes(5);
+    params.not_after = (now + time::Duration::days(90)).min(ca_expiry);
+    Ok(params)
+}
+fn error(_: impl std::fmt::Display) -> String {
+    "fleet TLS material or configuration rejected".into()
+}
+fn generate(node_id: &str) -> Result<FleetTls, String> {
+    if !crate::validation::valid_team(node_id) {
+        return Err("invalid node ID".into());
+    }
+    let ca_key = KeyPair::generate().map_err(error)?;
+    let mut params = CertificateParams::new(Vec::<String>::new()).map_err(error)?;
+    params.not_before = time::OffsetDateTime::now_utc() - time::Duration::minutes(5);
+    params.not_after = params.not_before + time::Duration::days(3650);
+    params.distinguished_name = rcgen::DistinguishedName::new();
+    params
+        .distinguished_name
+        .push(rcgen::DnType::CommonName, "VegetableOS fleet CA");
+    params.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
+    params.key_usages = vec![
+        rcgen::KeyUsagePurpose::KeyCertSign,
+        rcgen::KeyUsagePurpose::CrlSign,
+    ];
+    let ca = params.self_signed(&ca_key).map_err(error)?;
+    let mut tls = FleetTls {
+        node_id: node_id.into(),
+        ca: ca.der().to_vec(),
+        ca_key: ca_key.serialize_der(),
+        server: Vec::new(),
+        server_key: Vec::new(),
+        client: Vec::new(),
+        client_key: Vec::new(),
+    };
+    tls.renew_leaves()?;
+    Ok(tls)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use rustls::{
+        ClientConfig, ClientConnection, ServerConnection,
+        pki_types::{PrivatePkcs8KeyDer, ServerName},
+    };
+    fn handshake(server: &FleetTls, client: Option<&FleetTls>, tls12: bool) -> bool {
+        let mut roots = RootCertStore::empty();
+        roots.add(server.ca.clone().into()).unwrap();
+        let builder =
+            ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                .with_protocol_versions(&[if tls12 {
+                    &rustls::version::TLS12
+                } else {
+                    &rustls::version::TLS13
+                }])
+                .unwrap()
+                .with_root_certificates(roots);
+        let config = if let Some(c) = client {
+            builder
+                .with_client_auth_cert(
+                    vec![c.client.clone().into()],
+                    PrivatePkcs8KeyDer::from(c.client_key.clone()).into(),
+                )
+                .unwrap()
+        } else {
+            builder.with_no_client_auth()
+        };
+        let mut client = ClientConnection::new(
+            Arc::new(config),
+            ServerName::try_from("veg-hub.local").unwrap(),
+        )
+        .unwrap();
+        let mut server = ServerConnection::new(Arc::new(server.server_config().unwrap())).unwrap();
+        for _ in 0..8 {
+            let mut wire = Vec::new();
+            client.write_tls(&mut wire).unwrap();
+            server.read_tls(&mut wire.as_slice()).unwrap();
+            if server.process_new_packets().is_err() {
+                return false;
+            }
+            let mut wire = Vec::new();
+            server.write_tls(&mut wire).unwrap();
+            client.read_tls(&mut wire.as_slice()).unwrap();
+            if client.process_new_packets().is_err() {
+                return false;
+            }
+            if !client.is_handshaking() && !server.is_handshaking() {
+                assert_eq!(
+                    server.protocol_version(),
+                    Some(rustls::ProtocolVersion::TLSv1_3)
+                );
+                return true;
+            }
+        }
+        false
+    }
+    #[test]
+    fn subjects_are_distinct_and_renewal_requires_a_signing_key() {
+        let mut fleet = FleetTls::generate("veg-xps-01").unwrap();
+        for (cert, expected) in [
+            (&fleet.ca, "VegetableOS fleet CA"),
+            (&fleet.server, "veg-hub.local"),
+            (&fleet.client, "veg-xps-01"),
+        ] {
+            let (_, parsed) = x509_parser::parse_x509_certificate(cert).unwrap();
+            assert_eq!(
+                parsed
+                    .subject()
+                    .iter_common_name()
+                    .next()
+                    .unwrap()
+                    .as_str()
+                    .unwrap(),
+                expected
+            );
+        }
+        fleet
+            .issue_leaves(rcgen::date_time_ymd(2000, 1, 1))
+            .unwrap();
+        fleet.ca_key.clear();
+        assert!(fleet.renew_leaves().is_err());
+        assert!(fleet.server_config().is_err());
+    }
+    #[test]
+    fn renews_expired_and_near_expiry_leaves_from_same_ca() {
+        for age in [61, 100] {
+            let mut fleet = FleetTls::generate("veg-xps-01").unwrap();
+            fleet
+                .issue_leaves(time::OffsetDateTime::now_utc() - time::Duration::days(age))
+                .unwrap();
+            let ca = fleet.ca.clone();
+            let old = fleet.client.clone();
+            assert!(fleet.needs_renewal().unwrap());
+            assert!(fleet.serving().needs_renewal().unwrap());
+            if age == 100 {
+                assert!(fleet.server_config().is_err());
+            }
+            fleet.renew_leaves().unwrap();
+            assert_eq!(fleet.ca, ca);
+            assert_ne!(fleet.client, old);
+            assert!(!fleet.needs_renewal().unwrap());
+            assert!(!fleet.serving().needs_renewal().unwrap());
+            assert!(handshake(&fleet, Some(&fleet), false));
+        }
+    }
+    #[test]
+    fn tls_requires_current_fleet_client_and_tls13() {
+        let fleet = FleetTls::generate("veg-xps-01").unwrap();
+        assert!(handshake(&fleet, Some(&fleet), false));
+        assert!(!handshake(&fleet, None, false));
+        assert!(!handshake(
+            &fleet,
+            Some(&FleetTls::generate("veg-other-01").unwrap()),
+            false
+        ));
+        assert!(!handshake(&fleet, Some(&fleet), true));
+        let mut expired: FleetTls =
+            serde_json::from_slice(&serde_json::to_vec(&fleet).unwrap()).unwrap();
+        expired
+            .issue_leaves(rcgen::date_time_ymd(2000, 1, 1))
+            .unwrap();
+        assert!(expired.server_config().is_err());
+        assert!(!handshake(&fleet, Some(&expired), false));
+    }
+}
