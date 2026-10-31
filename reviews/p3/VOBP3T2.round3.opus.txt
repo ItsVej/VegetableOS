@@ -1,0 +1,62 @@
+# VOBP3T2 review, round 3 (HEAD `bd17cdb` on `8d9bb05`)
+
+**Verdict: not a clean review, but close.** Every round 2 finding is fixed. I found no Critical, High or Medium issues. Reservation atomicity, crash recovery, token handling and credential confinement all hold. There are 4 Low findings and 3 nits. L1 and L2 are a few lines each and worth fixing before merge. L3 and L4 can be follow-ups if the founder agrees.
+
+**What I ran:** `cargo test -p veg-broker` on `db-xps-02` in this worktree. It passed 27 tests (2 library, 4 binary, 9 HTTP, 12 policy), including `in_flight_revocation_silent_upstream_and_client_disconnect_commit_worst_case`.
+
+**What I couldn't check:**
+- I wasn't allowed to read the ureq source in the cargo registry, so I couldn't check the author's line citations. The silent-upstream test passing is behavioural evidence that `Agent::shutdown` interrupts a body read.
+- I didn't re-fetch the Codex source.
+- Decision 47 doesn't exist on this base; the conclusion ends at decision 46 (`beta-conclusion.md:384`). Nothing depends on it.
+
+## Round 2 findings
+
+| # | Status | Evidence |
+|---|---|---|
+| M1 per-peer limits and 503 replies | Fixed (residual risk in L3) | `main.rs:159` allows 4 header readers per peer and 32 for the whole node. Workers and the active-request cap come from `streaming_capacity()` (`lib.rs:111`). Every saturation path replies 503 (`main.rs:118,136,141`). The active counter is capped at capacity, which equals the channel size, so `try_send` can't hit `Full`. Tests: `main.rs:238` and `main.rs:283`. |
+| M2 output ceiling | Fixed | `proxy.rs:240` uses `max_output_tokens` for Responses requests that leave it out. The reservation is input ceiling plus that value (`proxy.rs:298`). The docs' example sets both values. |
+| M3 allowlist confinement | Fixed in the unit file; namespace not booted | `veg-broker.service:20-21` uses `TemporaryFileSystem=` plus exact `BindReadOnlyPaths=`, and `units.sh` asserts it. A missing state or snapshot bind makes the unit fail closed. L2 is a fail-open side effect of this change. |
+| L1 text-only check vs tool schemas | Fixed | `proxy.rs:80`: `parameters` is skipped only in tool context, and `client_metadata` only at the root. History items named `parameters` are still filtered. There are regression tests. |
+| L2 durable pause | Fixed | Replay rebuilds pause set/clear in ledger-id order (`lib.rs:299-332`, with `ORDER BY id` at `ledger/mod.rs:197`). It also infers a pause from an overrun reservation whose decision record is missing. `issue` refuses a paused task (`lib.rs:453`), `binding` blocks existing tokens (`lib.rs:505`), and the watchdog cuts in-flight streams. Replay no longer deletes tokens. |
+| L3 listen-address rule | Fixed, with a gap (L1 below) | `lib.rs:105`: loopback, or exactly `guest_bridge_address`. |
+| L4 rate-limited denial writes | Fixed | `lib.rs:683`: at most 4 fsynced records per task per minute, timed with a monotonic clock. The map's keys can only be authenticated task IDs. |
+| L5 release on a failed decision write | Fixed | `lib.rs:598-612` releases the reservation and returns a storage error, which `proxy.rs:323` maps to 503. If that release also fails, the reservation stays `Reserved` and the restart charges it worst case, which is conservative. Tested at `lib.rs:751-764`. |
+| Codex source re-check | Accepted on the author's evidence | Allowlist at `proxy.rs:97-142`. Hosted `web_search`, image generation and server-side `tool_search` are still refused, and there are tests. |
+| ureq shutdown | Behaviourally confirmed | The silent-upstream test passed here; the source citations are not checked. |
+
+## Low
+
+**L1. The listen-address rule accepts the unspecified address** (`lib.rs:105`, with the validation at `lib.rs:256-272`).
+- Set `"guest_bridge_address": "0.0.0.0"` and `"listen": "0.0.0.0:8090"`. `valid_listen()` returns true, so the broker listens on every interface, the LAN included.
+- Today `IPAddressAllow=localhost` blocks that, and the config is root-only. But this is exactly the case the round 2 L3 fix was meant to close, before #VOBP3T4 widens `IPAddressAllow`.
+- **Fix:** in `open_owned`, reject a `guest_bridge_address` that is unspecified, multicast or loopback. Add a policy test for `0.0.0.0` and `::`.
+
+**L2. The restore barrier fails open if `workspace_dir` is misconfigured, and the M3 change makes that easy** (`lib.rs:516-525`, `veg-broker.service:20-21`).
+- `binding()` treats a missing marker (`NotFound`) as "no restore pending". Nothing at startup checks that `workspace_dir` exists.
+- Inside the new private `/var/lib/vegetableos` filesystem, only `snapshots` is visible. A config such as `"workspace_dir": "/var/lib/vegetableos/workspaces"` therefore points at a directory that doesn't exist, and every `broker-refresh-required` marker is silently ignored. A restored VM's old token then keeps working until `invalidate_workspace` runs.
+- **Fix:** in `open_owned`, require `workspace_dir` to be an existing, root-owned directory and not a symlink. Better still, also require it to equal the bound path `/var/lib/vegetableos/snapshots`. Add a test.
+
+**L3. The pre-authentication header pool doesn't scale with the configured fleet** (`main.rs:164`, `lib.rs:111-115`).
+- The node-wide limit of 32 header readers is hard-coded, while the defaults allow 16 workspaces × 4 per peer = 64. So 8 compromised guests holding slow headers (10 s each, renewable) can stop the other 8 from starting requests.
+- `streaming_capacity()` caps silently at 64, and `max_workspaces` isn't enforced in `issue()`. Set `max_workspaces` above 16, or give tokens to more workspaces than configured, and the per-workspace fair-share guarantee is lost without any warning.
+- **Fix:**
+  - Derive the node-wide header limit as `max_workspaces × header_readers_per_peer`, or make it a config value.
+  - Reject configs where `max_workspaces × workspace_concurrency > 64`, rather than capping silently.
+  - Have `issue()` refuse a new workspace once `max_workspaces` workspaces hold live tokens.
+
+**L4. Carried forward to #VOBP3T3: the output ceiling is only as good as CLIProxyAPI's handling of it** (`proxy.rs:363`, `docs/operations/broker.md`).
+- If the ChatGPT backend, or CLIProxyAPI on its behalf, drops `max_output_tokens`, overruns become routine. Each overrun is recorded at the real amount, so "spent plus reserved never exceeds the ceiling" (Spend exit criterion) stops holding, beyond the pause that follows.
+- The author already documents "CLIProxyAPI must preserve/enforce it or live routing must remain disabled". This must be a gating check in #VOBP3T3. It needs no change here.
+
+## Nits
+
+- **Wrong trust tag on the release record** (`lib.rs:609`). The release after a failed decision write calls `settle(.., Some(0), true)`, so the host-decided `Released` record is tagged `Untrusted`. That tag means "usage reported upstream". It should be `Trusted`.
+- **No overrun decision after a crash** (`lib.rs:328-331`). When the pause is inferred from an overrun whose decision write never happened, no `UsageOverrun` / `overrun_pause_set` decision is ever written afterwards. The pause works, but the ledger lacks the record. Append it during recovery, as `crash_recovery` already does.
+- **Suppressed denial counts are discarded** (`lib.rs:692`). They are kept in memory only and never written. Consider one summary record per window.
+
+## Checked and found sound
+
+- **`clear_pause` vs invariant 3.** It widens the envelope without a passkey, but only through the root-only 0600 socket. It is explicitly marked for Phase 4 passkey gating (`lib.rs:408`), consistently with `issue`. This is acceptable for now but needs tracking.
+- **Overrun settlement order** (`lib.rs:648-681`). The reservation record is written first, then the pause and token pruning, then the decision. A crash at any point between those steps leaves the task paused after restart.
+- **Streaming settlement** (`proxy.rs:484-583`). Settlement happens on terminal events or `[DONE]`. If the client disconnects or the stream breaks, the guard's `Drop` charges worst case. After completion, the per-read token check is skipped, so a pause from an overrun doesn't truncate the final event.
+- **Credential confinement.** The credential is read only on the host, is redacted from the bodies, keys and event names sent back, and goes out with no proxy and no redirects. The unit binds only `broker-upstream.key`.

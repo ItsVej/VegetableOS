@@ -1,0 +1,69 @@
+**Verdict: not a clean review.** Every round 1 finding has been addressed, and the reservation logic, crash recovery and token handling look right to me. I found 3 Medium and 5 Low issues, all in or next to the fixes. None of them leaks a credential or breaks reservation atomicity.
+
+**What limited this review:**
+- **The tests did not run.** `cargo test -p veg-broker` needed permission that wasn't granted, so the "22 passed" figure is the author's, not mine.
+- **I couldn't check the Codex source.** Fetching it from GitHub was denied, so the cited commit `67f0994b` is unchecked.
+- **I couldn't check ureq either.** The cargo registry is outside the directories I'm allowed to read, so I couldn't confirm that ureq 3.5's `Agent::shutdown` closes a connection in the middle of a body read.
+
+Both the silent-stream fix and the Codex compatibility claim depend on those last two points.
+
+## Round 1 findings
+
+| # | Status | Notes |
+|---|---|---|
+| H1 in-flight revocation | Fixed in code; test not run | `Events::read` re-checks the token on every read (`proxy.rs:435-445`), and a 1 s watchdog shuts down the request's upstream agent (`proxy.rs:567-605`). The silent-upstream test (`broker.rs:323`) checks that the upstream socket is closed and that this happens in under 5 s, so it would catch a `shutdown()` that misses a checked-out connection. Getting that test run is the one piece of evidence still missing. |
+| M2 terminal events | Fixed | `completed`, `incomplete` and `failed` are now terminal (`proxy.rs:493-505`). A `failed` event without usage is charged worst case, which is conservative. |
+| M3 overruns | Fixed | The real amount is recorded, flagged as `UsageOverrun` and the task's tokens are revoked (`lib.rs:545-598`). Replay rebuilds the pause (`lib.rs:283-287`). See L2. |
+| M4 unauthenticated writes | Fixed | The token is checked before the path, the body or any ledger write (`proxy.rs:124-147`), and identity comes only from the token. |
+| M5 slow clients / timeouts | Partly fixed | Read deadlines, size limits, per-workspace slots and upstream timeouts are all in place. Pool exhaustion has moved to the header-reader stage instead (M1 below). |
+| M6 unit reach | Partly fixed | Broker state now has its own directory. But the hub key and fleet state are hidden with a denylist that can fail open (M3 below). |
+| Codex integration | Fixed for the fields listed | Covered by the fixture. Not checked against the source (see above). The output-limit default causes a new problem (M2 below). |
+| L7–L12 | Fixed | Stale `.new` files are removed (`lib.rs:204`). Replay reads all broker records whatever their timestamp (`ledger/mod.rs:197`, `lib.rs:270`). Dot-only IDs are refused (`lib.rs:156`). Expired tokens are pruned, and revoking by hash or by workspace/task works. Running totals replace the scan. Host settings are validated in `open` (`lib.rs:244`). |
+| Test gaps | Fixed | There is a real barrier test across 16 threads (`policy.rs:84`), plus tests for revocation, a client disconnect, overruns and flooding. Not run here. |
+
+## Medium
+
+**M1. One guest can still cut off model access for every workspace on the node, now at the header-reader stage** (`crates/veg-broker/src/main.rs:97-111`).
+- The 32 header-reader slots are shared by the whole node, and the limit applies before authentication. Connections past 32 are dropped without a reply.
+- A guest that keeps 32 connections sending headers slowly (10 s each, then reconnects) blocks every other workspace's connections. The test only covers 16 slow connections, so it misses this.
+- There's a second, smaller version of the same problem. There are 16 workers and each workspace gets 4 slots, so four workspaces running long streams (up to `upstream_total_seconds` = 1800 s) take every worker. After that, `tx.try_send` drops further requests without a reply.
+- **Fix:** limit header readers per peer IP (each guest has its own bridge IP), reply 503 rather than closing silently, and size the worker pool from the number of workspaces × `workspace_concurrency`, or add a node-wide streaming limit.
+
+**M2. The default output limit cuts off Codex turns** (`proxy.rs:197-203`, `lib.rs:79-81`, `docs/operations/broker.md:37,59`).
+- Codex doesn't send `max_output_tokens`, so every Codex request gets `default_output_tokens`, which defaults to 1024. The docs' example config doesn't set it.
+- Reasoning tokens count toward `max_output_tokens`. With `effort: high` (as in the fixture), turns will often end in `response.incomplete`. The guest sees a failed turn, and if Codex retries, the spend multiplies.
+- That Codex leaves the field out is my inference (round 1 assumed the same). I also haven't checked whether CLIProxyAPI drops or rejects `max_output_tokens` for the ChatGPT backend; that needs checking in #VOBP3T3.
+- **Fix:** default the injected value to `max_output_tokens`, put `default_output_tokens` in the docs' example, and say what happens when it is too low.
+
+**M3. Hiding the hub key and fleet state with a denylist can fail open** (`image/rootfs/usr/lib/systemd/system/veg-broker.service:20-22`).
+- The `-` prefix on `InaccessiblePaths=` skips any file that doesn't exist when the unit starts. A `hub-identity.pkcs8` or `fleet.json` created later, for example at hub enrolment, is readable by the running broker.
+- The broker runs as root. With no capabilities it still owns root's 0600 files, so it can read everything else under `/var/lib/vegetableos` and `/etc/vegetableos`. That includes any secret added later, such as #VOBP3T3's CLIProxyAPI auth state if it is stored there.
+- `ReadOnlyPaths=` adds nothing under `ProtectSystem=strict`.
+- **Fix:** use an allowlist. Set `TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro`, then `BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json <credential>`, with the `StateDirectory=` bind for writes. Update the assertions in `image/checks/units.sh` to match.
+
+## Low
+
+- **L1. The text-only check rejects valid tool definitions** (`proxy.rs:66-119`). It matches key names anywhere in the body, including tool JSON-schema `properties` and `client_metadata`.
+  - A tool with a parameter named `type` gets a 400, because the value is an object, not a string. So does a parameter named `prompt`, `image` or `background`, and a schema with `"type": ["string","null"]`.
+  - MCP tools passed through Codex will hit this.
+  - **Fix:** skip the key filter inside `parameters` / `properties` and `client_metadata`.
+- **L2. The overrun pause doesn't hold, and replay applies it inconsistently** (`lib.rs:335`, `lib.rs:377`).
+  - `issue` doesn't check for a pause, so a new token for the paused task works straight away.
+  - On every later restart, replay silently deletes that new token, because `paused` is rebuilt from history.
+  - **Fix:** make the pause an explicit stored state that `issue` refuses, which the owner can clear later.
+- **L3. The listen-address rule allows any RFC 1918 address, including the LAN** (`lib.rs:90-93`). `IPAddressAllow=localhost` makes this harmless today. Once #VOBP3T4 widens it, a `192.168.1.x` listener would expose the broker, and the M1 attack, to the LAN, which breaks the spirit of invariant 4. Restrict it to the configured guest-bridge address or subnet.
+- **L4. Authenticated guests can still force an fsync per request.** Each invalid request writes a fsynced Trusted denial while holding the global mutex (`proxy.rs:162-166`, `247-251`). The count is unbounded, only the concurrency is limited. Rate-limit or combine repeated denials per task.
+- **L5. A failed decision write leaves a reservation with nothing to settle it** (`lib.rs:518-531`, `proxy.rs:264-277`).
+  - If the decision write after `append_reservation` fails, the reservation stays `Reserved` with no guard to settle it. The guest gets 401 instead of 5xx.
+  - This is conservative: the budget is held until the restart commits it at worst case. But it is a silent leak.
+  - **Fix:** settle or release inside `reserve` on that error path.
+
+## Can't verify without the Codex source
+
+These are my inferences:
+- `local_shell` (the tool type, as opposed to `local_shell_call`) is missing from the type allowlist.
+- History items such as `compaction`, `ghost_snapshot` or `web_search_call`, if Codex sends them after auto-compaction or with web search on by default, would make every later turn get a 400.
+
+Please re-check these against `codex-rs/protocol/src/models.rs` and the tool-spec types at the cited commit. Any tool types refused on purpose, like `web_search`, need a matching setting in the workspace template's Codex config.
+
+**To close this out:** fix M1–M3, run `cargo test -p veg-broker`, especially `in_flight_revocation_silent_upstream_and_client_disconnect_commit_worst_case`, and check the Codex source. The Low items can be follow-ups if the founder agrees.

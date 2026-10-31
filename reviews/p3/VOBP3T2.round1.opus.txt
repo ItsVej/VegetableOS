@@ -1,0 +1,81 @@
+**Verdict: not a clean review.** I found 1 High, 5 Medium and 6 Low findings. The reservation logic itself holds up. The problems are revoking requests that are already running, settling streams, unauthenticated ledger writes, and how far the systemd unit can reach.
+
+**What I checked:** the diff at `8c2d17a` against its parent, the plan entry for #VOBP3T2, beta-conclusion rows 9–14 and the Spend exit criteria, the systemd unit, and the docs. I read only; nothing was edited. **`cargo test -p veg-broker` did not run because the command was denied permission**, so the 268/13 test counts are Sol's report, not something I confirmed. I could count 13 test functions in the two test files, which matches.
+
+## Holds up
+
+- **Reservations are atomic.** `reserve` checks the token, adds up the totals, writes the ledger entry and updates memory in one critical section under the mutex (`lib.rs:393-465`). The ledger uses `synchronous=FULL`, and the reservation is durable before anything is forwarded.
+- **Crash recovery is conservative.** Unfinished reservations are committed at worst case before the listener starts (`lib.rs:262-282`). Rebuilding from the ledger handles a reservation made on one day and settled the next.
+- **Upstream outcomes are charged correctly.** A 4xx releases the reservation, a 5xx or transport error commits worst case, and a dropped guard commits worst case.
+- **Task tokens:** 256 bits from `ring`, stored only as an SHA-256 hash, with expiry checked on every request. The restore marker blocks use before the node calls the API, and `invalidate_workspace` is durable.
+- **The upstream credential stays confined:**
+  - The guest's headers are never forwarded, and upstream headers are never returned.
+  - There are no redirects and no environment proxy.
+  - HTTP upstreams must be loopback, and userinfo or a path is rejected.
+  - The ledger gets no details, and errors are generic.
+- **The listener only accepts loopback addresses.** No Claude models and no metered fallback.
+
+## High
+
+1. **Revoking a token doesn't stop a stream that's already running** (`proxy.rs:278-284`, `proxy.rs:378-460`, `lib.rs:333-342`).
+   - The `Events` reader never re-checks the token, and the upstream timeout is 120 s. A stopped or revoked task keeps receiving model output for up to 120 s.
+   - This breaks the beta exit criterion "A stopped task loses broker access within 5 seconds" and the PR's own named risk. `docs/operations/broker.md` openly changes the contract to "new calls only", which needs a founder decision rather than a doc note.
+   - **Fix:** re-check the token (or a per-workspace revocation counter) on each SSE event and on a timer, then abort the stream and settle at worst case. Add a test that revokes a token mid-stream.
+
+## Medium
+
+2. **Responses streams that end without `response.completed` are cut off and charged worst case** (`proxy.rs:405-407`, `431-437`).
+   - The Responses API can also end with `response.incomplete` (for example, when it hits `max_output_tokens`, which the broker makes mandatory) or `response.failed`. Neither sets `completed`.
+   - When the stream ends, the reader returns `Err("incomplete stream")`. The guest gets a broken chunked response, and the request is charged worst case even though usage was reported. Clients that retry multiply the charge.
+   - Treat all three as end-of-stream events, and add tests for each.
+
+3. **Usage above the reservation is recorded as the reservation, not the real amount** (`lib.rs:487`).
+   - If the upstream ignores the output limit (possible with a translating proxy such as CLIProxyAPI in #VOBP3T3), the ledger understates real spend, and "spent ≤ ceiling" holds only on paper.
+   - Record the real amount, flag the overrun, and pause the task. Optionally, cut the stream once output passes the requested maximum.
+
+4. **Unauthenticated requests write trusted ledger records** (`proxy.rs:116-195`, `main.rs:72-76`, `lib.rs:508-518`).
+   - The 404/400 rejection paths call `deny()` before checking the token. Each call fsyncs a `Trust::Trusted` decision under the global mutex, tagged with the `X-Veg-Task` header the guest sent.
+   - So anything that can reach the port can, without authenticating:
+     - fill the ledger disk;
+     - slow every task's admissions by holding the mutex;
+     - write fake "trusted" denials against another task's ID.
+   - Check the token first and log unauthenticated rejections as `unknown`, or rate-limit them.
+
+5. **The worker pool can be exhausted by slow clients** (`main.rs:63-79`, `proxy.rs:129-134`).
+   - tiny_http sets no read timeouts, and the 16 workers block while reading request bodies. One guest can hold all 16 with slow uploads and cut off model access for every workspace on the node.
+   - Add socket read deadlines, and per-workspace limits on concurrent requests.
+   - Related: the 120 s global upstream timeout (`proxy.rs:282`) will cut off ordinary long Codex or reasoning turns. Each cut-off is charged worst case.
+
+6. **The unit's write access is broader than the broker needs** (`veg-broker.service:18`).
+   - `ReadWritePaths=/var/lib/vegetableos` lets a compromised broker read `hub-identity.pkcs8` and `fleet.json`, and write to the snapshot journal. The broker parses guest-controlled JSON, so it is the most exposed process here.
+   - Make the hub key and fleet state inaccessible (or move broker state into its own subdirectory), and mount the workspace marker directory read-only.
+   - Related: with `IPAddressDeny=any` and `IPAddressAllow=localhost`, packets redirected from guest IPs would be dropped. P3T4/P3T6 must use a host relay on loopback, not DNAT. That's worth a note in the docs.
+
+**Integration risk to check before live Codex** (my inference, not checked offline): Codex's Responses requests normally include:
+- `store: false`, which the denylist rejects as a key whatever its value (`proxy.rs:65-80`);
+- `include` and `prompt_cache_key`, which are not in the allowed fields (`proxy.rs:156-177`);
+- input items of type `reasoning`, which is not an allowed type (`proxy.rs:83-97`);
+- no `max_output_tokens`, which the broker requires (`proxy.rs:185`).
+
+If that's right, the broker turns away every Codex request. Allow `store: false`, and add a host default for the output limit when it is missing instead of refusing.
+
+## Low
+
+7. **A stale `.new` file can undo a revocation after restart** (`lib.rs:172-187`, `333-336`). `durable()` uses `create_new`, so a leftover `tokens.new` makes every later `revoke` fail. The token has already been removed from memory, but it comes back on restart. The process lock already guarantees exclusive access, so truncating the file instead is safe.
+8. **Rebuilding from the ledger depends on the clock** (`lib.rs:196`, `229`). It covers the days from `epoch_day` to today by record timestamp. If the clock moves backwards, records with "future" timestamps are skipped and that spend is forgotten. Read all `actor=broker` records instead of a range of days.
+9. **`id()` accepts `.` and `..`** (`lib.rs:126-131`). Those values are then joined into the marker path (`lib.rs:352-356`). Today only root can issue such a binding, but the check should reject dot-only names.
+10. **Expired tokens are never removed.** `tokens.json` grows without limit, and the whole file is rewritten on every issue. `revoke` also needs the raw token, which pushes the node to keep raw secrets; revoking by `(workspace, task)` or by hash would avoid that.
+11. **Each request scans every reservation ever made, under the global mutex** (`lib.rs:422-433`). Running totals per task and per day would fix this.
+12. **A misconfigured upstream charges worst case on every request.** An invalid upstream URL or credential returns `Err` after the reservation (`proxy.rs:248-260`), so each request is charged worst case before failing. These are host settings, so check them in `open`.
+
+## Test gaps
+
+- **Missing tests:**
+  - a token revoked mid-stream;
+  - Responses streams ending in `incomplete` or `failed`;
+  - the client disconnecting mid-stream;
+  - usage reported above the reservation;
+  - the control socket and worker pool in `main.rs`;
+  - flooding with unauthenticated requests.
+- **The "concurrent" property test is weaker than it looks.** It only runs `reserve` calls one at a time under the mutex, and its filter on `thread().id()` does nothing.
+- **The 5-second revocation assertion is too easy to pass.** It runs in the same process and never covers requests that are already running.

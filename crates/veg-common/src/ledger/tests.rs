@@ -734,3 +734,23 @@ pub(super) fn secure_test_dir() -> tempfile::TempDir {
         .expect("ledger tests need a checkout or $HOME without group/world-writable ancestors");
     tempfile::tempdir_in(base).unwrap()
 }
+
+#[test]
+fn actor_replay_includes_future_timestamps_after_clock_correction() {
+    let (_dir, mut db) = database();
+    db.append("local", "node", Trust::Trusted, task(), None)
+        .unwrap();
+    db.conn.execute(
+        "INSERT INTO records(timestamp_utc,node,actor,trust,kind,payload,corrects) SELECT ?1,node,'broker',trust,kind,payload,NULL FROM records WHERE actor = 'node'",
+        [i64::MAX - 86400],
+    ).unwrap();
+    assert!(
+        db.records_for_day(now().unwrap() / 86400)
+            .unwrap()
+            .iter()
+            .all(|r| r.actor != "broker")
+    );
+    let rows = db.records_for_actor("broker").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].actor, "broker");
+}

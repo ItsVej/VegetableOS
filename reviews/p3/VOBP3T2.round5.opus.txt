@@ -1,0 +1,35 @@
+**CLEAN REVIEW.** Nothing blocks merge. M1, L1, N1 and N2 are all fixed, and I found no regressions. I have two optional nits, listed at the end.
+
+**What I ran:** `cargo test -p veg-broker` on `db-xps-02`, in this worktree at `50ecc3d`. It exited 0. The HTTP (9) and policy (13) suites show all passing; I kept only the last 40 lines of output, so I didn't see the library and binary counts. I didn't run `mise run check`, a real image or systemd boot, or real cgroup thread exhaustion.
+
+## Round 4 findings
+
+| # | Status | Evidence |
+|---|---|---|
+| M1 `TasksMax` | Fixed | The unit now sets `TasksMax=512` (`veg-broker.service:42`), and `image/checks/units.sh:122-124` asserts it and shows the calculation. The limit holds: at most 64 workers (`streaming_capacity` is capped), at most one watchdog per active request (so at most 64), and at most 256 header threads. A header thread holds its `HeaderSlot` for its whole life. That is 386 threads, with 126 left over. |
+| M1 failed spawns | Fixed | Both per-request spawns now use `Builder::spawn`, which can fail (`main.rs:204-210`, `proxy.rs:660-667`). A failed watchdog spawn (`proxy.rs:388-394`) happens before any upstream connection or credential use. It settles with `rejected = true`, so the reservation is released. The workspace `Slot` releases on drop. A failed header spawn drops the closure, which releases the `HeaderSlot`, then writes a 503 on the cloned stream (`main.rs:156-158`). A failed `try_clone` also drops the slot before `continue`. Tests cover both paths over real HTTP: no upstream accept, zero totals, `Released` state, and the request budget and workspace slot usable again. |
+| M1 drop guards and panic recovery | Fixed in code, but they never run in the shipped binary (Nit 1) | `ActiveSlot` and `HeaderSlot` release their slots on drop, and `run_handler` wraps the handler in `catch_unwind`. Tested. |
+| L1 IPv4-mapped addresses | Fixed | `open_owned` converts both addresses to their canonical form before checking them (`lib.rs:268-275`). `valid_listen` compares canonical forms (`lib.rs:106-107`). The policy test rejects the mapped forms of `0.0.0.0`, `127.0.0.1`, `255.255.255.255` and `224.0.0.1`. |
+| N1 summary rule | Fixed | Suppressed denials are now counted per rule. The list stays small (at most one entry per `RuleCode`). Summaries use up the window's four records, and any extra summaries carry over to the next window. The new test passes, and the 96/97 counts are unchanged. |
+| N2 overrun trust | Fixed | `lib.rs:739` tags the live overrun decision `Trusted`, which matches recovery. The policy test checks that the live pause-set and pause-clear decisions are each `Trusted` and that each appears once. |
+
+## No regressions
+
+- **Reservation atomicity:** not changed. The `lib.rs` diff only touches `deny`, address canonicalisation and the overrun trust tag.
+- **Crash recovery:** not changed. Replay order and the recovered-overrun handling are as reviewed in round 4.
+- **Token handling:** not changed. Issue, revoke and authenticate are as before.
+- **Credential confinement:**
+  - On the watchdog failure path, the credential is read but never sent. The test confirms the upstream sees no connection.
+  - The proxy, redirect and redaction settings and the unit's binds are unchanged.
+
+## Nits (optional)
+
+- **N1. Panic recovery never runs in the shipped binary.** The image is built with `cargo build --release` (`image/Containerfile:13`), and the release profile sets `panic = "abort"` (`Cargo.toml:35`).
+  - So `catch_unwind` in `run_handler` (`main.rs:169-175`) and the unwind side of the drop guards only run in test builds. A handler panic in production aborts the process, and systemd restarts it (`Restart=on-failure`).
+  - That is the safe direction. Crash recovery handles open reservations, and a poisoned broker can't keep running. The fallible spawns, which are the part of M1 that matters, do work in release.
+  - The M1 row in `reviews/p3/VOBP3T2.md` and the `main.rs:170` comment still say "workers catch handler panics and continue". Change them to say this applies only to unwind builds, and that release aborts and restarts.
+- **N2. The listener binds the original address, not the one that was checked.** `main.rs:15` copies `config.listen` before `Broker::open` converts it to canonical form. So `[::ffff:10.x.y.z]:8090` passes the check against the canonical address but is bound in its mapped form.
+  - On Linux this binds the same IPv4 address, and with `bindv6only=1` the bind fails and the broker doesn't start. Neither case is a security problem.
+  - Still, reading `listen` from `broker.config` after `open` would bind exactly the address that was validated.
+
+I didn't write a round 5 file: `/tmp/VOBP3T2.round5.opus.txt` already exists, so I left it alone.

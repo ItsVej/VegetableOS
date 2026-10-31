@@ -116,6 +116,15 @@ grep -qxF 'OnCalendar=*:0/30' /usr/lib/systemd/system/vegetableos-snapshots.time
 [ "$(state vegetableos-snapshots.service)" = static ] || fail=1
 echo 'SNAPSHOT-IMAGE-CHECK: root-only timer/oneshot, 30 minute schedule'
 
+# Broker is opt-in until host upstream and containment-2 are configured.
+[ -x /usr/bin/veg-broker ] || fail=1
+[ "$(state veg-broker.service)" = static ] || fail=1
+# Main + control + 64 workers + 64 watchdogs + 256 header readers = 386;
+# reserve the remainder of 512 for upstream/runtime helper threads.
+for setting in 'TasksMax=512' 'User=root' 'UMask=0077' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' 'ProtectSystem=strict' 'ProtectHome=yes' 'PrivateDevices=yes' 'SystemCallFilter=@system-service' 'IPAddressDeny=any' 'IPAddressAllow=localhost' 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' 'StateDirectory=vegetableos/broker' 'StateDirectoryMode=0700' 'TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro' 'BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json -/etc/vegetableos/broker-upstream.key'; do
+  grep -qxF "$setting" /usr/lib/systemd/system/veg-broker.service || fail=1
+done
+
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
 systemctl list-unit-files --state=enabled --no-legend --no-pager | awk '{print $1}' | sort > /tmp/enabled-actual.txt

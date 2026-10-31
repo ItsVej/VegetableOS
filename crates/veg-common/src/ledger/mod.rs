@@ -191,6 +191,34 @@ impl Ledger {
         Ok(id)
     }
 
+    /// Read all records for an actor in stable id order, independent of the clock.
+    /// # Errors
+    /// Rejects corrupt records and database failures.
+    pub fn records_for_actor(&self, actor: &str) -> Result<Vec<Record>, String> {
+        let mut stmt = self.conn.prepare("SELECT id,timestamp_utc,node,actor,trust,kind,payload,corrects FROM records WHERE actor = ?1 ORDER BY id").map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![actor], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, i64>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
+                    r.get::<_, Option<i64>>(7)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        rows.map(|row| {
+            let (id, timestamp_utc, node, actor, trust, kind, payload, corrects) = row.map_err(|e| e.to_string())?;
+            let trust = match trust.as_str() { "trusted" => Trust::Trusted, "untrusted" => Trust::Untrusted, _ => return Err("invalid trust tag".into()) };
+            let data: Payload = serde_json::from_value(serde_json::json!({"kind": kind,"payload": serde_json::from_str::<serde_json::Value>(&payload).map_err(|e| e.to_string())?})).map_err(|e| e.to_string())?;
+            data.validate(trust)?;
+            Ok(Record { id,timestamp_utc: u64::try_from(timestamp_utc).map_err(|e| e.to_string())?,node,actor,trust,corrects,data })
+        }).collect()
+    }
+
     /// Stable id order within a UTC day (days since the Unix epoch).
     /// # Errors
     /// Rejects out-of-range days, corrupt records and database failures.

@@ -1,0 +1,43 @@
+[Unit]
+Description=Host model broker with task quotas
+After=network.target
+ConditionPathExists=/etc/vegetableos/broker.json
+
+[Service]
+Type=exec
+User=root
+ExecStart=/usr/bin/veg-broker /etc/vegetableos/broker.json
+Restart=on-failure
+RestartSec=2s
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+StateDirectory=vegetableos/broker
+StateDirectoryMode=0700
+TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro
+BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json -/etc/vegetableos/broker-upstream.key
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+IPAddressDeny=any
+IPAddressAllow=localhost
+LimitNOFILE=1024
+TasksMax=512
+MemoryMax=512M

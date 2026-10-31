@@ -1,0 +1,206 @@
+# Host model broker
+
+`veg-broker [config-path]` defaults to `/etc/vegetableos/broker.json`. The
+configuration, optional upstream credential file, and ancestors must be root-owned,
+private and free of symlinks (files 0600, ancestors not writable by group/other).
+State lives in a root:root 0700 directory, never mounted into a workspace. There
+are no provider keys, environment proxy settings, guest-selected upstream URLs,
+redirects, management endpoints or fallback routes exposed to guests.
+
+The generic image ships the static, hardened `veg-broker.service`; it is not enabled.
+Start it explicitly only after configuring a host upstream and the containment
+rules in P3T4/P3T6. The default network sandbox permits loopback, including the
+CLIProxyAPI upstream added in P3T3. P3T4 configures the guest bridge listener
+`10.231.0.1:8444` and the matching `IPAddressAllow=` for the guest subnet.
+Listen addresses must be loopback or exactly `guest_bridge_address` (default `10.231.0.1`).
+The bridge address cannot be unspecified, multicast, broadcast or loopback.
+The host must configure that address to the guest bridge, never the LAN.
+Broker state is confined to `/var/lib/vegetableos/broker`; workspace markers
+are read-only. Private read-only temporary filesystems hide all other fleet state
+and configuration, including files created after startup. Only snapshots, broker.json
+and the optional `/etc/vegetableos/broker-upstream.key` are bound read-only;
+`StateDirectory=` binds broker state writable. The CLIProxyAPI auth directory must
+never be bound into the broker. If its upstream key path changes, adjust only that
+specific file bind. The snapshot directory must exist before the unit starts. The broker requires
+`workspace_dir` to equal `/var/lib/vegetableos/snapshots` in production and checks
+that it and its ancestors are real root-owned directories without group/other write access. There is no automatic metered fallback.
+An explicitly configured future remote upstream also requires a reviewed systemd
+network policy change. Root owns policy; changing limits is a node passkey change
+set in the later owner API, never a task-token operation.
+
+Example configuration (contains no secret):
+
+```json
+{
+  "state_dir": "/var/lib/vegetableos/broker",
+  "workspace_dir": "/var/lib/vegetableos/snapshots",
+  "epoch_day": 20757,
+  "listen": "127.0.0.1:8090",
+  "guest_bridge_address": "10.231.0.1",
+  "header_readers_per_peer": 4,
+  "max_workspaces": 16,
+  "workspace_concurrency": 4,
+  "upstream": null,
+  "credential_file": null,
+  "route": "subscription",
+  "models": ["gpt-5"],
+  "price_micros": 0,
+  "task_limit": {"dollars_micros": 0, "tokens": 1000000, "requests": 100},
+  "day_limit": {"dollars_micros": 0, "tokens": 10000000, "requests": 1000},
+  "default_output_tokens": 8192,
+  "max_output_tokens": 8192,
+  "max_input_tokens": 131072
+}
+```
+
+Set `epoch_day` to the first accounting UTC day (Unix seconds / 86400); it is pinned
+on first open and cannot move forward to discard spend. The sample is illustrative.
+Set `upstream` to an OpenAI-compatible **origin** (no path/query/userinfo), e.g.
+`http://127.0.0.1:8317`. An optional `credential_file` supplies the outbound Bearer
+header, replacing the guest token. Without upstream configuration generation
+returns 503. `/v1/models` returns only the host allowlist and consumes request quota.
+HTTP origins are restricted to loopback; HTTPS verifies certificates.
+
+Guests send `Authorization: Bearer <task-token>`. Task and workspace identity come
+only from that binding; guest identity headers are ignored. Authentication precedes
+body reads and any ledger write. Unauthenticated calls return a generic 401 and
+produce only a rate-limited, identity-free log line. Authenticated denials are
+limited to four fsynced records per task per minute (all attempts increment an
+in-memory counter); budget denials share that limit. On the next denial after
+a window ends, one trusted `suppressed_denials_<count>` summary records skipped
+denials from that window and consumes one of the new window's four record slots.
+An idle final window remains in memory until another denial; shutdown can lose it.
+The supported endpoints are `/v1/chat/completions`, `/v1/responses`, and `/v1/models`.
+Text and function tools are supported. Media, stored conversations, hosted tools,
+background generation and other remotely expanded inputs are refused because the
+broker cannot bound their input cost from the request. Generations require a
+positive `max_tokens`/`max_completion_tokens` (chat) or `max_output_tokens`
+(Responses). When Codex omits the Responses limit, the host's `max_output_tokens`
+ceiling is injected. Chat requests without a limit use `default_output_tokens`
+(default 1024), capped at `max_output_tokens`. Set both explicitly for the chosen
+model. Reasoning tokens count toward output: a low ceiling can cause incomplete
+turns and costly retries. #VOBP3T3 must verify how CLIProxyAPI handles the injected
+`max_output_tokens` for its ChatGPT backend before live routing. Explicit values above that maximum are refused. Multi-completion requests are refused. Input reservation uses the host-configured full upstream input context
+`max_input_tokens`, plus maximum output tokens, so host-injected instructions
+cannot escape reservation. Set this input bound to the upstream model's maximum
+context size, including any host prompt; request bytes may not exceed it. The
+entire request's byte count conservatively bounds guest text input tokens. `price_micros` is the worst input/output price per token, rounded **up** in
+integer millionths of USD. A zero subscription price still enforces both quotas.
+
+## Host control and restore seam
+
+The root-only `state_dir/control.sock` accepts one newline-terminated JSON command
+per connection and replies with `{"result":...}` or a generic error:
+
+- `{"command":"issue","workspace":"project","task":"task-1","ttl":3600}`
+  returns a random 256-bit token once; only its SHA-256 hash is stored.
+- `{"command":"revoke","token":"..."}` durably revokes that token.
+- `{"command":"clear_pause","task":"task-1"}` durably clears an overrun pause.
+  This is root-only for now; Phase 4 must add node-verified passkey approval.
+- `{"command":"invalidate_workspace","workspace":"project"}` durably revokes
+  every binding for that workspace, without issuing any replacement.
+
+This socket is not an HTTP route and must never be forwarded or mounted into guests.
+Revocation is synchronous for admission. A stopped task loses access within
+5 seconds, including in-flight streams. Every event checks the token and restore
+barrier; a one-second watchdog also checks while the upstream is silent and closes
+the request's upstream sockets. Aborted streams settle at worst case.
+The `revoke` command also accepts `hash`, or `workspace` plus `task`,
+so the node need not retain the raw token. Expired bindings are pruned on writes.
+
+P2T8 leaves a restored VM stopped with `broker-refresh-required` in its workspace
+state directory. That marker blocks admission even before the node calls control.
+Before clearing it or starting the VM, the node must call `invalidate_workspace`,
+wait for success, issue and deliver a fresh task token through its host provisioning
+channel, then durably remove the marker. This task exposes that API; automatic node
+provisioning is left to the live-Codex integration. Never remove the marker first.
+
+## Accounting and failures
+
+The broker writes typed schema-v3 events through the ledger API. A lifetime file
+lock excludes a second broker using the same state directory; a mutex serializes
+admission and settlement across the bounded worker pool. A reservation is durable
+before forwarding. Ledger replay rebuilds all task and UTC-day totals from the
+entire broker ledger, independent of timestamps (including future records after
+a clock correction). Per-task and per-day running totals avoid rescanning history on admission. Reserved + committed totals must fit both limits; denials return
+429 `paused`. Task IDs identify one host task across its lifetime; reusing them
+retains their spend. Daily limits are node-wide across tasks, not per-token.
+
+Usage on JSON responses, chat SSE usage chunks and Responses completed, incomplete and failed terminal events
+settles actual tokens and dollars. Model-derived usage and settlement decisions
+are untrusted; host policy decisions, reservations and recovery are trusted.
+Missing/malformed usage retains the worst case. Usage above the reservation is
+recorded in full, flagged as `usage_overrun`, and pauses the task by revoking its
+tokens and refusing new token issuance until root clears the durable pause; this unexpected upstream breach can exceed the ceiling and is never hidden
+by clipping accounting. Replay preserves the pause after a crash, without silently deleting token records,
+and appends a missing trusted overrun decision once before admission.
+Pause clears are ordered ledger decisions; later overruns pause again.
+Confirmed upstream 4xx rejection releases the reservation; ambiguous transport
+errors, partial streams, 5xx and crashes conservatively charge the worst case.
+Restart recovery commits unfinished reservations before accepting requests. A
+second crash during recovery is safe: replay sees either reserved or committed.
+Refunds cannot undo remote spending, and restart never creates extra budget.
+
+No prompts, outputs, headers, raw tokens or credentials enter the ledger. Upstream
+errors and headers are suppressed. JSON/SSE string values and keys redact a literal
+credential canary (including JSON escapes); this is defense in depth, not a general
+model-output secrecy guarantee. SSE events are parsed and bounded before forwarding.
+Bodies are limited to 1 MiB, headers to 16 KiB, and individual responses/events to
+4 MiB. Header and body reads share a ten-second total deadline. Each workspace
+has `workspace_concurrency` slots (default 4); excess authenticated requests return
+429. Header readers have a node-wide bound of `max_workspaces` ×
+`header_readers_per_peer` (default 64, maximum 256) and a per-peer-IP bound of
+`header_readers_per_peer` (default 4), with 503 on saturation. Each guest must
+retain a distinct peer address through the ingress path: a shared loopback relay
+would merge their header quotas. The worker pool and node-wide active request cap
+are `max_workspaces` × `workspace_concurrency` (default 64). Startup rejects
+zero or overflowing capacities, streaming capacity above 64 and header capacity
+above 256, rather than silently capping them. `issue` refuses a new workspace
+once `max_workspaces` distinct workspaces hold unexpired tokens; more bindings
+for an existing workspace remain allowed. Expiry or revocation frees capacity. Active requests include
+body readers and streams; saturation returns 503, without silent queue drops.
+Upstream connect timeout is ten seconds; idle reads time out after 120 seconds;
+`upstream_total_seconds` defaults to 1800 (30 minutes). Downstream writes have a
+two-second timeout. Interrupted `.new` files are removed under the exclusive
+process lock before replacement. Never delete the ledger/epoch to unpause a task.
+
+## Local verification
+
+`cargo test -p veg-broker` includes `IT broker` using only a loopback stub upstream,
+streaming settlement, restart accounting, token timing/scope/restore, canary
+confinement and exhaustive concurrent quota properties. No VM, upstream account or
+real model request is used. Image assertions verify unit packaging and hardening;
+actual image builds and nftables reachability remain later integration evidence.
+
+## Codex request compatibility
+
+Checked the public `openai/codex` source at commit
+`67f0994b532b8740f14b5b738af7b7b2a915b1d6`:
+`codex-rs/codex-api/src/common.rs` (`ResponsesApiRequest`),
+`codex-rs/codex-api/src/requests/responses.rs`, and
+`codex-rs/protocol/src/models.rs` (`ResponseItem`), and
+`codex-rs/tools/src/tool_spec.rs` (`ToolSpec`). Rechecked against public `main`
+on 2026-10-31, which resolved to that same commit.
+The fixture in `crates/veg-broker/tests/fixtures/codex-responses.json` covers
+ordinary text/function-tool history, reasoning and encrypted reasoning,
+`store: false`, `include: ["reasoning.encrypted_content"]`, cache keys,
+service tier, text controls and client metadata. `store: true`, unknown include
+values, hosted tools, media, and server-side conversation expansion remain refused.
+This validates request compatibility against source and a local stub, not a live
+subscription account.
+
+Function/custom/namespace and client tool-search declarations are supported,
+as is legacy `local_shell` (not present in current ToolSpec). Compaction,
+compaction_summary, context_compaction, configuration_update, agent messages,
+client tool-search and web_search_call history are accepted. Historical web search
+records do not enable new hosted searches. `ghost_snapshot` is accepted for older
+clients but is absent from this commit's ResponseItem wire enum. Schema parameters
+and properties, and client_metadata, are opaque data to the media key filter;
+request size limits still cover them.
+
+Workspace Codex configuration must set `web_search = "disabled"` and disable
+image-generation tools (`features.image_generation = false`). Hosted `web_search`,
+`image_generation`, image/audio/file input and other hosted tools remain refused;
+old sessions containing media history must start fresh. `access_programs` is also
+refused; workspace templates must leave special access programs unset. These
+restrictions require matching template configuration in the live Codex task.
