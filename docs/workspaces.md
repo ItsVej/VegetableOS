@@ -11,7 +11,7 @@ shell, or guest execution channel. Projects use 1–40 lowercase ASCII letters,
 digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
-`ubuntu-26.04-3.0.0` image alias, resolving it to a fingerprint before creation.
+`ubuntu-26.04-3.2.0` image alias, resolving it to a fingerprint before creation.
 Each VM has a 12 GiB root and its own 4 GiB custom **block** volume, also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never

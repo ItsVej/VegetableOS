@@ -11,7 +11,7 @@ test("broker guest endpoint preserves peers and survives delayed bridge creation
       .map((line) => line.slice(key.length + 1));
   assert.deepEqual(values("IPAddressAllow"), ["localhost", "10.231.0.0/16"]);
   assert.deepEqual(values("IPAddressDeny"), ["any"]);
-  assert.deepEqual(values("After"), ["network.target incus.service"]);
+  assert.deepEqual(values("After"), ["network.target incus.service", "vegetableos-node-tenant.socket"]);
   assert.deepEqual(values("StartLimitIntervalSec"), ["0"]);
   assert.deepEqual(values("Restart"), ["on-failure"]);
   assert.deepEqual(values("RestartSec"), ["2s"]);

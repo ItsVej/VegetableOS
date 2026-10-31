@@ -96,7 +96,7 @@ fn command_inner(
 }
 
 use serde_json::{Value, json};
-const TEMPLATE: &str = "ubuntu-26.04-3.1.0";
+const TEMPLATE: &str = "ubuntu-26.04-3.2.0";
 fn tap_name(project: &str) -> String {
     // IFNAMSIZ is 16 including NUL. Incus refuses a name already in use; a
     // truncated-digest collision fails creation rather than sharing a port.
@@ -116,8 +116,20 @@ fn config(project: &str) -> Value {
     json!({"user.vegetableos.project":project, "user.vegetableos.template":TEMPLATE,
         "security.secureboot":"false", "security.guestapi":"false", "boot.autostart":"false", "limits.cpu":"2", "limits.memory":"2GiB"})
 }
+/// Explicitly release the lock before closing the descriptor. A concurrent fork
+/// can retain the open file description until exec, so close alone is not enough.
+#[derive(Debug)]
+pub(crate) struct OperationLock(fs::File);
+
+impl Drop for OperationLock {
+    fn drop(&mut self) {
+        // Closing remains a fallback if the kernel rejects the explicit unlock.
+        let _ = self.0.unlock();
+    }
+}
+
 /// Shared by lifecycle, capture, restore, panic and thaw. Never acquire authz first.
-pub(crate) fn operation_lock() -> Result<fs::File, String> {
+pub(crate) fn operation_lock() -> Result<OperationLock, String> {
     #[cfg(test)]
     if let Some(root) = crate::panic::test_root() {
         return lock_file(&root.join("workspace.lock"));
@@ -128,7 +140,7 @@ pub(crate) fn operation_lock() -> Result<fs::File, String> {
     lock_file(&path)
 }
 
-pub(crate) fn lock_file(path: &Path) -> Result<fs::File, String> {
+pub(crate) fn lock_file(path: &Path) -> Result<OperationLock, String> {
     let lock = OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -138,7 +150,7 @@ pub(crate) fn lock_file(path: &Path) -> Result<fs::File, String> {
         .map_err(|e| e.to_string())?;
     lock.try_lock()
         .map_err(|e| format!("workspace operation already running: {e}"))?;
-    Ok(lock)
+    Ok(OperationLock(lock))
 }
 
 #[cfg(test)]
@@ -499,6 +511,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn operation_lock_releases_while_inherited_file_description_stays_open() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("workspace.lock");
+        let lock = lock_file(&path).unwrap();
+        // A concurrent fork inherits this same open file description until exec,
+        // even though Rust opens the descriptor with CLOEXEC.
+        let inherited = lock.0.try_clone().unwrap();
+        assert!(lock_file(&path).is_err());
+        drop(lock);
+        let next = lock_file(&path).unwrap();
+        assert!(lock_file(&path).is_err());
+        drop(inherited);
+        assert!(lock_file(&path).is_err());
+        drop(next);
+        assert!(lock_file(&path).is_ok());
+    }
     #[test]
     fn shipped_egress_policy_matches_the_workspace_template() {
         let policy = Path::new(env!("CARGO_MANIFEST_DIR"))

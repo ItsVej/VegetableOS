@@ -18,6 +18,7 @@ pub mod egress;
 pub mod frontend;
 pub mod proxy;
 pub mod route;
+pub mod tenant;
 mod transport;
 pub type Result<T> = std::result::Result<T, String>;
 
@@ -180,6 +181,8 @@ pub struct Broker {
     active: BTreeMap<String, usize>,
     paused: std::collections::BTreeSet<String>,
     denials: BTreeMap<String, Denials>,
+    tenant_rates: BTreeMap<String, (u64, u64)>,
+    tenant_node: Option<String>,
     #[cfg(test)]
     fail_decision: bool,
     _lock: File,
@@ -479,6 +482,8 @@ impl Broker {
         Ok(Self {
             paused,
             denials: BTreeMap::new(),
+            tenant_rates: BTreeMap::new(),
+            tenant_node: None,
             #[cfg(test)]
             fail_decision: false,
             task_totals,

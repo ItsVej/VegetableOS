@@ -1,0 +1,29 @@
+**CLEAN REVIEW.** The only thing left before merge is the guest-mcp itest on the ProBook bench. N1–N4 are fixed and I found no regressions.
+
+**What I ran:** `cargo test -p veg-guest -p veg-broker -p veg-node` in this worktree on HEAD 2908039. All 119 tests passed, 0 failed. I did not run the bench itest.
+
+### Round-2 findings
+
+| Finding | Status | Evidence |
+|---|---|---|
+| **N1** identity once, rate limit before node I/O | Fixed | The identity is looked up once at startup (`main.rs:17-20`), before the broker is put behind the mutex. `tenant()` does the 30/min check first (`tenant.rs:42-51`) and only then reads the cached value (`:52-55`), with no I/O. `proxy::tenant_request` (`proxy.rs:738-753`) releases the lock before calling the node, and the proxy comment is now accurate. The new test checks four things: the lookup runs once, rate-limited `status`/`metrics`/`checkpoint` never reach the node, they write no `TenantRequest` rows, and node I/O runs without holding the mutex (`try_lock`). |
+| **N2** LVM paths writable, `ProtectSystem=strict` kept | Fixed in code, bench run pending | `ReadWritePaths` adds `/run/lock/lvm -/run/lvm` and `ProtectSystem=strict` stays (`vegetableos-node-tenant@.service:14-16`). `AF_NETLINK` is the only address family added; there is still no IP family. `units.sh:139` asserts the exact lines. |
+| **N3** 1 KiB body cap; truncated requests can't be acted on | Fixed | The broker keeps 1024 bytes and records the full-body digest and `truncated` (`tenant.rs:65-66`). Anything over 1024 bytes is refused before parsing (`:74-76`), so it never gets a pending response or reaches the node. The ledger validator rejects more than 2048 hex characters (`types.rs:262`). The tests cover the 1024/1025 and 8192/8193 boundaries. |
+| **N4** expired tenant snapshots pruned | Fixed | `tenant_prunable` (`snapshot.rs:289-300`) only looks at `Kind::Tenant` and adds expiry to the count cap. It treats the clock going backwards safely (`now >= created`). The tick calls it before the owner prune (`:699`). The existing selector for scheduled crash and clean snapshots is unchanged, and the new test shows clean and crash rows survive. The tick already runs under the same workspace lock as the existing prune. |
+
+### Is the guest-mcp itest correct as written?
+
+Yes, as far as I can tell without running it.
+- `systemctl start veg-broker.service` pulls in the socket through `Requires=`. At startup the broker fetches its identity through a real `node-tenant@` instance, with the dev drop-in providing the identity. If that fails, the broker never creates `control.sock` and the script stops at line 73, so a failure is loud.
+- `systemctl show …@probe.service` on a template instance shows the packaged settings, so lines 69-70 are meaningful.
+- For the snapshot checks (lines 83-85): the record gets `ready: true` only after `verify_pair` has confirmed both the instance snapshot and the volume snapshot (`snapshot.rs:549-550`). So "exactly one ready `tenant-*` record" proves a real pair exists. The second `checkpoint` in `guest-mcp.py:44` must fail because of the node's 600 s interval, and line 81 checks that owner snapshot history is unchanged.
+
+### Notes (none of these block merge)
+
+- **Inaccurate claim in the review record.** The Round 2 remediation section of `reviews/p4/VOBP4T5.md` says `workspace verify` checks "both snapshot halves". It doesn't: `workspace.rs:397-402` checks only the instance, network and vsock isolation. The evidence for both halves is the `ready` flag. That sentence should be reworded.
+- **The broker won't start without an identity.** Because of `main.rs:19`, a node with no identity and no dev override now crash-loops the broker (`Restart=on-failure`, `RestartSec=2s`, `StartLimitIntervalSec=0`), and model routing is down too. That is fail-closed and matches the round-2 suggestion. One restart every 2 s is far below the socket's trigger limit. It's worth knowing for enrollment ordering.
+- **`/run/lock/lvm` must exist.** It has no `-` prefix, so if the directory is missing when the unit starts, the unit fails at namespace setup. Fedora's lvm2 tmpfiles normally create it, and the bench run will confirm.
+- **The `AF_NETLINK` comment.** I didn't confirm that `lvs` actually needs netlink. The bench run will settle that too. It adds little exposure, because the unit already runs as root and has the Incus socket.
+- **N5**, the pre-existing flaky broker test, is still deferred as agreed.
+
+Before merge, run `cargo xtask itest guest-mcp` on the ProBook bench and attach the log to `reviews/p4/VOBP4T5.md`.

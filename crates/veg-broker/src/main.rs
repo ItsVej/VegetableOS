@@ -14,7 +14,10 @@ fn run() -> Result<()> {
     ))?;
     let listen = config.listen;
     let socket = config.state_dir.join("control.sock");
-    let broker = Arc::new(Mutex::new(Broker::open(config)?));
+    let mut broker = Broker::open(config)?;
+    // Resolve once before sharing the broker; guest traffic never triggers identity I/O.
+    broker.initialize_tenant_node()?;
+    let broker = Arc::new(Mutex::new(broker));
     // The process lock is held before removing a stale socket after a crash.
     if socket.exists() {
         std::fs::remove_file(&socket).map_err(|_| "control socket")?;

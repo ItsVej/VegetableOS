@@ -182,6 +182,7 @@ def main():
     subprocess.run(['docker', 'run', '--rm', '--pull=never', '--privileged',
                     '--network', 'none', '--mount', f'type=bind,src={OUT},dst=/work',
                     '--mount', f'type=bind,src={DEFINITION},dst=/definition,readonly',
+                    '--mount', f'type=bind,src={ROOT / "plans/agent-toolkit.md"},dst=/toolkit.md,readonly',
                     '--env', f'OWNER={os.getuid()}:{os.getgid()}',
                     'vegetableos-itest:t14', 'bash', '/definition/build.sh'], check=True)
     version = json.loads((DEFINITION / 'template.json').read_text())['version']

@@ -9,7 +9,7 @@ use std::{
 };
 
 pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
-const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke|pool|template|workspace|worktree|restore|containment-1|containment-2|egress|owner-plane>\n  installer  Build the ISO (or use --iso), then run S1–S19 in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
+const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane>\n  installer  Build the ISO (or use --iso), then run S1–S19 in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -24,6 +24,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         Some("egress") if args.len() == 1 => super::devvm::egress_test(),
         Some("containment-1") if args.len() == 1 => super::devvm::containment_test(),
         Some("restore") if args.len() == 1 => super::devvm::restore_test(),
+        Some("guest-mcp") if args.len() == 1 => super::devvm::guest_mcp_test(),
         Some("worktree") if args.len() == 1 => super::devvm::worktree_test(),
         Some("workspace") if args.len() == 1 => super::devvm::workspace_test(),
         Some("pool") if args.len() == 1 => super::devvm::pool_test(),
@@ -272,5 +273,21 @@ mod tests {
             assert!(directory(Path::new(bad), root).is_err());
         }
         assert!(!root.exists());
+    }
+}
+
+#[cfg(test)]
+mod tenant_template_tests {
+    #[test]
+    fn generated_agent_instructions_and_registrations() {
+        let script = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../templates/ubuntu-26.04/test-agents-md.py");
+        assert!(
+            std::process::Command::new("python3")
+                .arg(script)
+                .status()
+                .unwrap()
+                .success()
+        );
     }
 }

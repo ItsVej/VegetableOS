@@ -341,10 +341,10 @@ fn stop_all() -> Result<String, String> {
     ws::command("/usr/bin/incus", &["stop", "--all", "--force"], None)
 }
 #[cfg(test)]
-type TestLockWait = Box<dyn FnOnce() -> Result<fs::File, String>>;
+type TestLockWait = Box<dyn FnOnce() -> Result<ws::OperationLock, String>>;
 #[cfg(test)]
 thread_local! { static LOCK_WAIT: std::cell::RefCell<Option<TestLockWait>> = const { std::cell::RefCell::new(None) }; }
-fn wait_for_operation_lock() -> Result<fs::File, String> {
+fn wait_for_operation_lock() -> Result<ws::OperationLock, String> {
     #[cfg(test)]
     if let Some(wait) = LOCK_WAIT.with(|f| f.borrow_mut().take()) {
         return wait();
@@ -866,9 +866,8 @@ mod tests {
             let lock = ws::operation_lock().unwrap();
             ws::allow_command(&["snapshot-tick".into()]).unwrap();
             crate::snapshot::run(&["snapshot-tick".into()]).unwrap();
-            // Complete the kernel unlock before the join/unlocked handshake;
-            // close alone can defer final file release under parallel load.
-            lock.unlock().unwrap();
+            // Dropping the guard unlocks even if a concurrent child inherited the file.
+            drop(lock);
         });
         resume_wait.recv_timeout(Duration::from_secs(30)).unwrap();
         let (waiting, wait_waiting) = std::sync::mpsc::channel();
@@ -1091,7 +1090,6 @@ mod tests {
                 error.contains("epoch mismatch"),
                 "timeout={timeout}: {error}"
             );
-            lock.unlock().unwrap();
             drop(lock);
             if !timeout {
                 unlocked.send(()).unwrap();
@@ -1164,7 +1162,6 @@ mod tests {
         let lock = ws::operation_lock().unwrap();
         apply(approval("old")).unwrap();
         assert!(!marker().exists()); // Thaw really removed panic's first write.
-        lock.unlock().unwrap();
         drop(lock);
         unlocked.send(()).unwrap();
         assert!(
@@ -1278,6 +1275,59 @@ mod tests {
                     .is_none()
             );
         }
+    }
+    #[test]
+    fn tenant_checkpoint_refuses_every_panic_barrier_before_capture() {
+        let fixture = Fixture::new();
+        let args = ["tenant-checkpoint".into(), "alpha".into()];
+        for path in [marker(), fallback()] {
+            fs::write(&path, "active").unwrap();
+            assert!(ws::run(&args).unwrap_err().contains("panic"));
+            fs::remove_file(path).unwrap();
+        }
+        for state in [
+            "clear",
+            "broker",
+            "nft",
+            "broker-unavailable",
+            "nft-unavailable",
+        ] {
+            EFFECT.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |action, _| match action {
+                    "panic_status" if state == "broker" => Ok(json!("active")),
+                    "panic_status" if state == "broker-unavailable" => Err("unavailable".into()),
+                    "panic_status" => Ok(json!("clear")),
+                    "drop-status" if state == "nft-unavailable" => Err("unavailable".into()),
+                    "drop-status" => Ok(json!(state == "nft")),
+                    _ => panic!("tenant checkpoint reached capture effect {action}"),
+                }));
+            });
+            let expected = match state {
+                "broker" | "nft" => Some("node panic containment active; passkey thaw required"),
+                "broker-unavailable" | "nft-unavailable" => Some("unavailable"),
+                _ => None,
+            };
+            let error =
+                crate::snapshot::capture("alpha", crate::snapshot::Kind::Tenant, &[]).unwrap_err();
+            if let Some(expected) = expected {
+                // Refused by the tenant guard itself, not by a later Incus failure.
+                assert_eq!(error, expected, "{state}");
+                assert_eq!(ws::run(&args).unwrap_err(), expected, "{state}");
+            } else {
+                // Positive control: with every panic state clear the guard lets the call through,
+                // and it only fails later because no Incus instance exists in a unit test.
+                assert!(
+                    !error.contains("panic containment") && error != "unavailable",
+                    "{error}"
+                );
+            }
+        }
+        assert_eq!(
+            fs::read_dir(fixture.0.path().join("snapshots/alpha"))
+                .unwrap()
+                .count(),
+            0
+        );
     }
     #[test]
     fn narrowing_checks_only_files_while_widening_requires_broker_and_nft() {

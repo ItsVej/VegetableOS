@@ -276,3 +276,26 @@ serialize on the directory lock; the next write unlinks a stale temporary entry
 without following symlinks. A crash before rename retains the previous target;
 a crash after rename leaves a complete replacement (directory sync makes the
 rename durable). A leftover temporary file never authorises thaw.
+
+## Tenant requests are observations
+
+Tenant MCP requests, including egress and publishing, are `Untrusted`
+`TenantRequest` ledger rows, never `Approval` rows. A pending response means only
+that a request was recorded. The owner queue must resolve host-owned policy and
+publisher staging/bindings before proposing the node's canonical operation; it
+must reject truncated requests. The broker stores at most 1 KiB of request bytes
+(2 KiB as hex), plus the full-body digest, and refuses dispatch or a pending
+response when the retained body is truncated. Guest-chosen repo, branch, head or
+text never provides authority. Tenant checkpoints take the full panic check (barrier files, broker revocation
+and nft fence) before pruning or capture; active or unverifiable containment refuses
+the checkpoint. Tenant checkpoints use an isolated retention class (eight
+pairs, with expired pairs removed by the tick after 24 hours) and a node-enforced
+interval of 600 seconds per workspace. Operators may
+set `VEG_TENANT_CHECKPOINT_INTERVAL_SECONDS` to a positive number in the node
+tenant service environment; the workspace lock serialises budget checks and capture.
+The broker sees only `/run/vegetableos/node-tenant.sock`, with fixed identity,
+metrics and checkpoint verbs. Identity is resolved once at startup, before the
+broker mutex exists; tenant rate rejection precedes all action I/O. Enrolled
+identity is required; the explicit
+`VEG_TENANT_DEV_NODE` override applies only when the identity file is absent,
+never unreadable or invalid. Set it only in disposable development VMs.

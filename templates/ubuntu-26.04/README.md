@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **3.1.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **3.2.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Codex uses only the host broker; other harnesses remain separate tasks.
 
@@ -471,12 +471,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-3.0.0.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-3.2.0.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-3.0.0.metadata.tar.xz \
-  target/template/ubuntu-26.04-3.0.0.qcow2 --alias ubuntu-26.04-3.0.0
+incus image import target/template/ubuntu-26.04-3.2.0.metadata.tar.xz \
+  target/template/ubuntu-26.04-3.2.0.qcow2 --alias ubuntu-26.04-3.2.0
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -725,3 +725,7 @@ connected sockets are not classified. This offline smoke is evidence about the
 pinned binary, not a replacement for the VM firewall. Only the broker
 address is substituted with loopback; the shipped provider options remain intact.
 This must pass on the pinned extracted binary before a version bump is accepted.
+
+Template **3.2.0** combines Codex 0.166.0 and its fixed broker provider with the
+tenant MCP and generated workspace instructions. Both proxy bypass variables
+include the broker and loopback addresses.
