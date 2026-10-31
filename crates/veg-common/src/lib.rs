@@ -33,3 +33,4 @@ mod tests {
 pub mod identity;
 
 pub mod egress;
+pub mod tls;
