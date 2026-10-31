@@ -20,7 +20,11 @@ pub(crate) fn validate_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn runtime_directory() -> Result<&'static Path, String> {
+pub(crate) fn runtime_directory() -> Result<std::path::PathBuf, String> {
+    #[cfg(test)]
+    if let Some(root) = crate::panic::test_root() {
+        return Ok(root);
+    }
     let dir = Path::new("/run/vegetableos");
     crate::init::safe_path(dir)?;
     match fs::DirBuilder::new().mode(0o755).create(dir) {
@@ -33,10 +37,28 @@ pub(crate) fn runtime_directory() -> Result<&'static Path, String> {
     if !metadata.is_dir() || metadata.uid() != 0 || metadata.mode() & 0o777 != 0o755 {
         return Err("insecure /run/vegetableos lock directory".into());
     }
-    Ok(dir)
+    Ok(dir.into())
 }
 
 pub fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<String, String> {
+    command_inner(program, args, input, false)
+}
+
+// nft may emit warnings on a successful query. Exit status determines failure.
+pub(crate) fn command_status(
+    program: &str,
+    args: &[&str],
+    input: Option<&str>,
+) -> Result<String, String> {
+    command_inner(program, args, input, true)
+}
+
+fn command_inner(
+    program: &str,
+    args: &[&str],
+    input: Option<&str>,
+    allow_stderr: bool,
+) -> Result<String, String> {
     use std::{
         io::Write,
         process::{Command, Stdio},
@@ -63,7 +85,7 @@ pub fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<Stri
             .map_err(|e| e.to_string())?;
     }
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() || !output.stderr.is_empty() {
+    if !output.status.success() || (!allow_stderr && !output.stderr.is_empty()) {
         return Err(format!(
             "{program} failed ({}): {}",
             output.status,
@@ -94,6 +116,31 @@ fn config(project: &str) -> Value {
     json!({"user.vegetableos.project":project, "user.vegetableos.template":TEMPLATE,
         "security.secureboot":"false", "security.guestapi":"false", "boot.autostart":"false", "limits.cpu":"2", "limits.memory":"2GiB"})
 }
+/// Shared by lifecycle, capture, restore, panic and thaw. Never acquire authz first.
+pub(crate) fn operation_lock() -> Result<fs::File, String> {
+    #[cfg(test)]
+    if let Some(root) = crate::panic::test_root() {
+        return lock_file(&root.join("workspace.lock"));
+    }
+    let dir = runtime_directory()?;
+    let path = dir.join("workspace.lock");
+    crate::init::safe_path(&path)?;
+    lock_file(&path)
+}
+
+pub(crate) fn lock_file(path: &Path) -> Result<fs::File, String> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    lock.try_lock()
+        .map_err(|e| format!("workspace operation already running: {e}"))?;
+    Ok(lock)
+}
+
 #[cfg(test)]
 pub(crate) fn desired(project: &str) -> Value {
     desired_at(project, &veg_common::egress::workspace_address(project))
@@ -186,6 +233,13 @@ pub(crate) fn checked_instance(project: &str) -> Result<Value, String> {
     Ok(instance)
 }
 pub(crate) fn state(project: &str, action: &str) -> Result<(), String> {
+    if matches!(action, "start" | "unfreeze") {
+        crate::panic::allow_operations()?;
+    }
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect(action, json!(project)) {
+        return result.map(|_| ());
+    }
     crate::incus::api(
         "PUT",
         &format!("{}/state", instance_path(project)),
@@ -332,6 +386,9 @@ fn create(project: &str) -> Result<(), String> {
     Ok(())
 }
 pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
+    if matches!(action, "create" | "start" | "unfreeze") {
+        crate::panic::allow_operations()?;
+    }
     if action == "start" {
         crate::snapshot::allow_start(project)?;
     }
@@ -406,8 +463,21 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
     }
 }
 
+// Snapshot recovery can resume a VM; those resumes also check the full guard in state().
+pub(crate) fn allow_command(args: &[String]) -> Result<(), String> {
+    // `snapshot <p> --stop` restarts the VM afterwards, so it needs the full check up front.
+    if matches!(args, [action, _] if matches!(action.as_str(), "create" | "start"))
+        || matches!(args, [action, _, _, flag, _] if action == "restore" && flag == "--approval")
+        || matches!(args, [action, _, flag] if action == "snapshot" && flag == "--stop")
+    {
+        crate::panic::allow_operations()
+    } else {
+        crate::panic::allow_narrowing()
+    }
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
-    if crate::init::effective_uid()? != "0" {
+    if !cfg!(test) && crate::init::effective_uid()? != "0" {
         return Err("workspace requires effective uid 0 on the node".into());
     }
     if !crate::snapshot::accepts(args)
@@ -418,18 +488,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if args.len() > 1 {
         validate_name(&args[1])?;
     }
-    let dir = runtime_directory()?;
-    let path = dir.join("workspace.lock");
-    crate::init::safe_path(&path)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| e.to_string())?;
-    lock.try_lock()
-        .map_err(|e| format!("workspace operation already running: {e}"))?;
+    let _lock = operation_lock()?;
+    allow_command(args)?;
     if crate::snapshot::accepts(args) {
         crate::snapshot::run(args)
     } else {
@@ -460,6 +520,15 @@ mod tests {
         assert!(containerfile.contains(&format!("deploy/smokescreen/{TEMPLATE}.json")));
     }
     use super::*;
+    #[test]
+    fn status_command_accepts_warnings_but_refuses_nonzero_exit() {
+        let warning = &["-c", "printf ok; printf warning >&2"];
+        assert_eq!(command_status("/bin/sh", warning, None).unwrap(), "ok");
+        assert!(command("/bin/sh", warning, None).is_err());
+        for script in ["exit 1", "printf warning >&2; exit 1"] {
+            assert!(command_status("/bin/sh", &["-c", script], None).is_err());
+        }
+    }
     #[test]
     fn address_collisions_probe_and_keep_reservations() {
         let dir = tempfile::tempdir().unwrap();

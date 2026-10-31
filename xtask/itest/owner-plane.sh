@@ -1,0 +1,121 @@
+#!/bin/bash
+# NIC-less disposable node, read-only transport, no credentials or bench changes.
+set -Eeuo pipefail
+[[ $(id -u) == 0 && $(cat /sys/class/dmi/id/sys_vendor) == QEMU ]]
+trap 'echo "OWNER-PLANE-EXIT: $?"; systemctl poweroff' EXIT
+trap 'echo "OWNER-PLANE-ERROR: line $LINENO"; journalctl -u vegetableos-snapshots.service --no-pager || :; incus info ws-alpha --show-log || :; incus query /1.0/instances/ws-alpha || :; lvs -a || :' ERR
+udevadm settle
+disk=$(readlink -f /dev/disk/by-id/virtio-POOL-TEST)
+[[ -b $disk && $(lsblk -dn -o SERIAL "$disk") == POOL-TEST ]]
+input=/dev/disk/by-id/virtio-TEMPLATE-INPUT
+[[ $(lsblk -dn -o SERIAL "$input") == TEMPLATE-INPUT && $(blockdev --getro "$input") == 1 ]]
+mkdir /run/restore-input
+mount -o ro "$input" /run/restore-input
+cd /run/restore-input
+while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r 'to_entries[] | "\(.value) \(.key)"' test-binaries.json)
+mkdir /run/restore-bin
+install -m 755 veg-node veg veg-node-release restore-authenticator /run/restore-bin/
+mount --bind /run/restore-bin/veg-node /usr/bin/veg-node
+export PATH=/run/restore-bin:/usr/sbin:/usr/bin
+# Synthetic host-only test credentials; never installed in the image or guest VM.
+umask 077
+install -d -m 700 /var/lib/vegetableos/tls
+restore-authenticator identity /var/lib/vegetableos/tls/local.json
+veg-node approve register-start vegos.lodekennes.com https://vegos.lodekennes.com --first-node > /run/register-options.json
+restore-authenticator register /run/test-owner.pem /run/register-options.json > /run/register-response.json
+veg-node approve register-finish /run/register-response.json
+install -m 644 vegetableos-snapshots.{service,timer} /run/systemd/system/
+systemctl daemon-reload
+systemctl start incus.service
+incus admin waitready --timeout=60
+printf 'label: gpt\n,19G,L\n' | sfdisk "$disk"
+udevadm settle
+part=$(blkid -s PARTUUID -o value /dev/disk/by-id/virtio-POOL-TEST-part1)
+veg-node pool ensure --device "/dev/disk/by-partuuid/$part"
+while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r '.artifacts[] | "\(.sha256) \(.file)"' artifacts.json)
+mapfile -t artifacts < <(jq -r '.artifacts[].file' artifacts.json)
+version=$(jq -r .template_version artifacts.json)
+incus image import "${artifacts[1]}" "${artifacts[0]}" --alias "ubuntu-26.04-$version"
+ready() {
+    local deadline=$((SECONDS+240))
+    while (( SECONDS < deadline )); do
+        timeout 5 incus exec ws-alpha -- mountpoint -q /workspace 2>/dev/null && return 0
+        sleep 1
+    done
+    incus info ws-alpha --show-log || :
+    return 1
+}
+veg-node workspace create alpha
+veg-node workspace start alpha
+ready
+systemctl stop veg-broker.service || :
+install -m 755 veg-broker /run/restore-bin/
+install -d -m 700 /run/owner-broker /var/lib/vegetableos/snapshots
+python3 - <<'CONFIG'
+import json,time
+cap={"dollars_micros":1000000,"tokens":100000,"requests":1000}
+c={"state_dir":"/run/owner-broker/state","workspace_dir":"/var/lib/vegetableos/snapshots",
+"epoch_day":int(time.time())//86400,"listen":"10.231.0.1:8444",
+"upstream":None,"credential_file":None,"route":"subscription","models":["gpt-test"],
+"price_micros":1,"task_limit":cap,"day_limit":cap,"max_output_tokens":1024,"max_input_tokens":4096}
+open('/etc/vegetableos/broker.json','w').write(json.dumps(c))
+CONFIG
+chmod 600 /etc/vegetableos/broker.json
+veg-broker /etc/vegetableos/broker.json > /run/owner-broker.log 2>&1 &
+for _ in {1..50}; do [[ -S /run/owner-broker/state/control.sock ]] && break; sleep .1; done
+python3 - <<'ISSUE'
+import socket,json
+s=socket.socket(socket.AF_UNIX);s.connect('/run/owner-broker/state/control.sock')
+s.sendall(b'{"command":"issue","workspace":"alpha","task":"test","ttl":300}\n')
+v=json.loads(s.makefile().readline())
+assert v.get('result'),v
+assert json.load(open('/run/owner-broker/state/tokens.json'))
+ISSUE
+# Run the actual hub listener and its fixed systemd node transport.
+install -m 755 veg-hub /run/restore-bin/
+printf 'hub\n' > /etc/vegetableos/role
+printf 'restore-test-node\n' > /etc/hostname
+python3 - <<'SESSION'
+import secrets
+open('/var/lib/vegetableos/owner-session','w').write(secrets.token_hex(32)+'\n')
+SESSION
+chmod 600 /var/lib/vegetableos/owner-session
+veg-hub > /run/owner-hub.log 2>&1 &
+api() {
+    curl --fail-with-body --silent --show-error -H "x-veg-owner-session: $(cat /var/lib/vegetableos/owner-session)" -H 'content-type: application/json' "$@"
+}
+url=http://127.0.0.1:9080/owner
+for _ in {1..100}; do api "$url/status" > /run/owner-status.json 2>/dev/null && break; sleep .1; done
+jq -e '.status == "ok"' /run/owner-status.json
+api -X POST --data '{"command":"test"}' "$url/nodes/restore-test-node/templates/build" > /run/template-pending.json
+restore-authenticator sign /run/test-owner.pem /run/template-pending.json > /run/template-assertion.json
+jq -s '{operation:.[0].operation,assertion:.[1].assertion}' /run/template-pending.json /run/template-assertion.json > /run/template-approval.json
+api -X POST --data-binary @/run/template-approval.json "$url/approvals"
+api "$url/nodes/restore-test-node/templates" | jq -e '.build.command == "test"'
+# Exercise real capture/resume concurrently with the hub panic transport.
+veg-node workspace snapshot-tick > /run/race-capture.log 2>&1 &
+capture_pid=$!
+api -X POST "$url/nodes/restore-test-node/panic"
+wait "$capture_pid" || : # Panic may win the lifecycle barrier race.
+# Capture and panic use the identical process lock; a pending snapshot owner
+# marker cannot let the timer resume a panic VM.
+api -X POST "$url/nodes/restore-test-node/panic"
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Frozen ]]
+python3 - <<'REVOKED'
+import json
+assert not json.load(open('/run/owner-broker/state/tokens.json'))
+REVOKED
+nft list table inet veg_panic | grep -q drop
+nft list table bridge veg_panic | grep -q drop
+if veg-node workspace start alpha; then exit 1; fi
+if veg-node workspace snapshot-tick; then exit 1; fi
+api -X POST "$url/nodes/restore-test-node/thaw" > /run/thaw-pending.json
+jq '{operation:.operation,assertion:{}}' /run/thaw-pending.json > /run/bad-thaw.json
+if api -X POST --data-binary @/run/bad-thaw.json "$url/approvals"; then exit 1; fi
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Frozen ]]
+restore-authenticator sign /run/test-owner.pem /run/thaw-pending.json > /run/thaw-assertion.json
+jq -s '{operation:.[0].operation,assertion:.[1].assertion}' /run/thaw-pending.json /run/thaw-assertion.json > /run/thaw.json
+api -X POST --data-binary @/run/thaw.json "$url/approvals"
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
+if api -X POST --data-binary @/run/thaw.json "$url/approvals"; then exit 1; fi
+echo OWNER-PLANE-SUITE-COMPLETE

@@ -1,0 +1,31 @@
+**Not a CLEAN REVIEW.** L-1 is fixed. L-2 is fixed for the command gate, but the fix exposes one new Low availability regression. Nothing is Critical, High or Medium. I found no regressions to panic containment, and the HTTP API is untouched: no `veg-hub` changes in `8fea891..HEAD`.
+
+**Tests:** I ran `cargo test -p veg-hub -p veg-node -p veg-publisher -p veg-broker --locked` locally in this worktree, and it passed: broker 9/6/16/13, hub 13, node 4/72/2 (three tests newer than round 3's 69), publisher 3/35 with the same root-only test ignored. Nothing ran on the bench.
+
+## Round 3 findings
+
+| Finding | Status | Evidence |
+|---|---|---|
+| **L-1** | Fixed | `broker_control("panic_status")` runs at `panic.rs:524`. That is after the epoch checks (`:508-514`) and before `consume` (`:527`), the unfreeze loop (`:528`) and `fence(false)` (`:537`). Any reply passes the check, including "revoked", which is right because `panic_clear` follows. Only transport or config errors refuse. The new test at `panic.rs:1040` fails on any effect other than `instances`/`panic_status`, so it proves nothing is consumed, unfrozen or unfenced, and that both barrier files are intact. The recovery doc (`owner-authorisation.md:247-255`) covers the manual `systemctl start` and approval expiry. A broker failure after the check still re-contains, as before. |
+| **L-2** | Fixed (see L-3) | `allow_narrowing` checks only the barrier files (`panic.rs:57-65`). `allow_operations` builds on it and adds the broker and nft checks (`:66-73`). `allow_command` (`workspace.rs:466-474`) sends `create <p>`, `start <p>` and `restore … --approval <f>` to the full check and everything else to the files-only check. The match patterns line up with the usage gate in `run` (`:477-482`) and with `snapshot::accepts` (`snapshot.rs:685-689`). Widening entry points keep the full guard: `lifecycle` (`workspace.rs:388`, now also `create`), `state` (`:236`), and each `apply` kind (`panic.rs:567, 572`, plus template). The nft calls use `command_status`, which judges by exit status only (`workspace.rs:47-53, 88`; `panic.rs:85, 213, 220, 228`). Other commands still reject stderr. Panic's own `fence(true)` is now more tolerant of nft warnings, which only helps containment. |
+| **Info** | Addressed | `veg-publisher/README.md:126-132` documents that the pre-push re-check reads only the barrier files. |
+
+## Low
+
+**L-3. A broker outage now freezes running workspaces at every snapshot tick.**
+- **Where:** `workspace.rs:466-474` lets `snapshot-tick` through with the files-only check. `snapshot.rs:482-485` then freezes the VM, and the resume at `snapshot.rs:509` goes through `ws::state` → `allow_operations` (`workspace.rs:236-237`).
+- **Scenario:** no panic, but the broker is in a crash loop or `/etc/vegetableos/broker.json` is missing.
+  1. Before this round, `run` refused the whole tick and VMs kept running, just without crash snapshots.
+  2. Now the tick gets through. `capture(Kind::Crash)` freezes each running workspace and takes the snapshot.
+  3. The resume is then refused, so `CAPTURE_FREEZE` stays and the VM stays frozen.
+  4. Later ticks fail the same way in `recover_pending` (`snapshot.rs:650-651`, `SNAPSHOT-FROZEN`) until the broker comes back.
+  - A manual `snapshot <p>` behaves the same way. `snapshot <p> --stop` leaves the VM stopped (`snapshot.rs:533-537`).
+  - It fails closed, so there is no security impact. But it turns a broker outage into a fleet-wide freeze, and that cost isn't documented. `owner-authorisation.md:225-228` says only that recovery resumes need the full check.
+  - The new test (`panic.rs:1063`) checks only `allow_command` admission, not a tick end to end, so it doesn't catch this.
+- **Fix:** in `capture`, before `freeze_for_capture` for `Kind::Crash`, call `panic::allow_operations()` and skip or refuse the crash capture when it fails. That way the tick never freezes a VM it can't resume. A broker that dies between that check and the resume is still recovered by a later tick.
+  - Add a test: tick with a running instance and `panic_status` failing → no `freeze` effect.
+  - Alternatively, document the freeze explicitly if you prefer the current behaviour.
+
+## Still pending
+- The `owner-plane` Incus/nft/systemd itest on the ProBook bench, including a real observation of stderr from `nft -j list ruleset`.
+- Physical passkey evidence.

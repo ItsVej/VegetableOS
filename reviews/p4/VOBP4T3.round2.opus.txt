@@ -1,0 +1,60 @@
+**Not clean.** None of the round 1 findings is open as stated, and I found no regressions against them. I did find two medium issues, one of them a new race in the M2 epoch binding, plus some low ones.
+
+**Tests:** I ran both requested commands on db-xps-02 and both passed:
+- `cargo test -p veg-hub -p veg-node --locked`: 13, 4, 62 and 2 tests passed.
+- `cargo test -p xtask --features itest-authenticator --bin restore-authenticator --locked`: passed.
+- I did not run the `owner-plane` Incus itest or anything on the bench.
+
+## Round 1 findings
+
+| Finding | Status | What I checked |
+|---|---|---|
+| **H1** containment before the lock | Fixed | Before waiting on the lock, panic writes both barriers, installs the drop tables and revokes all tokens (`panic.rs:301-311`). The lock is only ever tried, never waited on (`workspace.rs:117`). Panic gives up after 60 s and falls back to stop-all (`panic.rs:313-330`), then revokes again (`panic.rs:372`). Every wait is bounded: commands time out at 30 s, Incus calls at 330 s, the broker socket at 3 s, and the hub run at 900 s. Lifecycle commands now check the barrier after taking the lock (`workspace.rs:449-450`). A marker that exists but can't be read refuses operations. |
+| **M1** interrupted capture | Fixed | `recover_for_thaw` clears only a proven capture journal and never resumes the VM. It runs before the passkey is consumed and only narrows. A pending restore still blocks thaw (`thaw_checks_recovery_before_consuming`). |
+| **M2** per-panic epoch | Fixed at entry | The epoch is in the node-issued thaw operation and is required to match before consuming. A failed thaw changes it again (`panic.rs:390`). But see N1 below. |
+| **M3** real-path tests | Fixed | The tests now drive the real `run`, `panic_node`, `apply` and `ws::run snapshot-tick`. The itest goes through the hub API for template edits, panic and thaw, and a bad assertion is refused. |
+| **L1** route classification | Fixed | Classification uses exact method and router path, unknown routes are denied, `ROUTES` drives both the router and OpenAPI, and `HEAD` maps to Unknown. |
+| **L2** session file | Fixed | Root-owned 0600 single-link file, 64 hex characters, trimmed, constant-time comparison. |
+| **L3** OpenAPI bodies | Fixed | Responses now have real schemas, and status codes differ per route. |
+| **L4** thaw scope | Fixed | Thaw unfreezes only VMs that panic recorded as its own; an operator pause stays frozen. |
+
+**New egress and publish relay:** the hub cannot approve. `approve` only forwards an operation that is already pending (`api/mod.rs`, `approve`). The node then rebuilds the operation from its own ledger and consumes the assertion with an exact match (`approval_actions.rs:30-50`, `:240-290`). The publish binding's `payload_digest` comes from `operation_digest`, and `require_pending` checks it against `b.digest(c)` (`veg-publisher/src/lib.rs:1049`), so the two are consistent. The destination node is checked (`panic.rs:502`) and the target name is validated before it becomes the publisher config path (`approve.rs:169`).
+
+## Medium
+
+**N1. A thaw that is already running can remove a later panic's barrier and drop tables.**
+- **Where:** `panic.rs:449-497`, plus `panic.rs:345-349`.
+- **Cause:** thaw checks the epoch only on entry. After that it unfreezes VMs (each Incus call can take up to 330 s), then deletes the `veg_panic` tables and both barrier files, without checking the epoch again.
+- **Scenario:**
+  1. The owner thaws, then panics again straight away.
+  2. The new panic writes a new epoch, both barriers and the drop tables, then waits for the lock that thaw holds.
+  3. If thaw still holds the lock after 60 s, panic falls back to stop-all and returns.
+  4. Thaw carries on: `fence(false)` deletes the new drop tables and the cleanup step removes both new barrier files.
+  5. The node is now unpanicked without any passkey for the second panic, and `workspace start` works again.
+- **Shorter window:** if thaw finishes within 60 s, panic re-saves only the durable marker, and only on the branch where listing instances succeeded. It never re-writes the `/run` fallback.
+- **Fix:**
+  - In thaw, re-read the barrier and require the same epoch right before `fence(false)` and before removing each file. On a mismatch, re-contain and return an error.
+  - In `panic_node`, after the lock wait on both paths, unconditionally re-write the fallback, the marker and the drop tables.
+  - Add a test that starts a thaw, panics during the unfreeze step, and checks the barrier and drop tables are still there afterwards.
+
+**N2. Whatever holds the lock when panic times out can restart a VM after stop-all.**
+- **Where:** `workspace.rs:362-381`, `snapshot.rs:531-538`, `panic.rs:327-330`.
+- **Cause:** `lifecycle("start")` checks only `allow_start`, not the panic barrier. The barrier is checked once, in `ws::run`, when the operation begins.
+- **Scenario:** a slow `workspace start` or a `snapshot <ws> --stop` (stop, capture, start) holds the lock for more than 60 s. Panic falls back to stop-all, then the lock holder runs `state(start)`, `register_network` and `configure_network`. The VM ends up running during panic.
+- **Limits:** the drop tables and the revoked tokens still apply, so the guest's traffic is still dropped. That keeps this at medium, not high.
+- **Fix:** call `crate::panic::allow_operations()` inside `lifecycle` before every start or resume.
+
+## Low
+
+- **L-a. If both barrier writes fail, panic doesn't fail closed** (`panic.rs:57-65`, `:302-304`).
+  - If neither file gets created, for example because both paths are read-only, `allow_operations()` returns OK and lifecycle commands are allowed.
+  - If only the `/run` fallback was written, a reboot clears it and lifts the barrier without a passkey.
+  - Containment still runs and the error is reported, so this is an edge case. Consider refusing operations whenever the broker or drop-table state shows a panic, or at least say this in `docs/owner-authorisation.md`.
+- **L-b. The relay glue isn't tested (`tdd`)** (`approve.rs:168-215`, `panic.rs:507-510`).
+  - No unit test or itest calls `apply` for egress or publish.
+  - That glue is the mapping of operation parameters to the binding file, the `relay-*.json` file layout and the publisher config path. A mismatch there would only show up on the bench.
+  - Add one test per kind that injects the adapter and checks it is called with the expected binding and approval file.
+- **L-c. Publish has a time-of-check/time-of-use gap with panic** (`panic.rs:508-509`). `allow_operations()` is checked once, but panic doesn't take the lock before writing its barrier. A publish that passed the check can still push after panic starts. Re-check the barrier inside `publish_authorized`, just before the push.
+- **Nit.** The `[action] if action=="panic"` arm inside the locked `match` (`panic.rs:581`) can never be reached. Remove it.
+
+N1 and N2 should be fixed before merge, with a test for the thaw/panic interleaving. The rest can go in now or follow up.

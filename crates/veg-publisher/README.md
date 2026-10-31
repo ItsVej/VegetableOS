@@ -123,6 +123,14 @@ with `outcome_unknown` and returns an explicit unknown-outcome error. This decis
 that the remote was unchanged. Always re-observe the remote before issuing a new binding. Local
 snapshots cannot undo it.
 
+Immediately before Git push, the publisher re-checks only the two node panic
+barrier files (`/var/lib/vegetableos/panic.json` and
+`/run/vegetableos/panic-fallback`), not broker or nft state. Path-query errors
+refuse publication. If both barrier writes fail, this re-check cannot detect
+panic; total persistent-storage failure has the recovery limits documented in
+[owner authorisation](../../docs/owner-authorisation.md). A push already in
+progress cannot be recalled.
+
 ## Policy and ledger
 
 Only the owning task's `agent/<task>` branch can pass automatically. Default and

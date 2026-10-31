@@ -3,12 +3,12 @@
 use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Kind {
+pub(crate) enum Kind {
     Clean,
     Crash,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct Snapshot {
+pub(crate) struct Snapshot {
     name: String,
     kind: Kind,
     created: u64,
@@ -125,7 +125,7 @@ use veg_common::RESTORE_SCOPE;
 // A thread-local journal root lets unit tests exercise the real entry guards.
 #[cfg(test)]
 thread_local! {
-    static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+    pub(crate) static TEST_ROOT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 fn root() -> PathBuf {
     #[cfg(test)]
@@ -317,6 +317,17 @@ pub(crate) fn allow_start(project: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn capture_owned(project: &str) -> bool {
+    root().join(project).join(CAPTURE_FREEZE).exists()
+}
+/// Under workspace.lock, validate capture recovery but never resume before passkey consumption.
+pub(crate) fn recover_for_thaw(project: &str) -> Result<(), String> {
+    if capture_owned(project) {
+        recover_pending(&directory(project)?, true, || Ok(()))?;
+    }
+    Ok(())
+}
+
 // Only a durable capture owner marker authorises tick to resume a frozen VM.
 // An operator pause (or future panic freeze) outside a capture's freeze window is never
 // undone by this timer; panic must take the workspace lock to stay outside that window.
@@ -425,7 +436,21 @@ fn freeze_for_capture(
     durable(dir, CAPTURE_FREEZE, name.as_bytes())?;
     freeze()
 }
-fn capture(project: &str, kind: Kind, protected: &[&str]) -> Result<Option<Snapshot>, String> {
+pub(crate) fn capture(
+    project: &str,
+    kind: Kind,
+    protected: &[&str],
+) -> Result<Option<Snapshot>, String> {
+    // A crash capture freezes the VM, and resuming it needs the full (broker and nft) panic
+    // check. Never freeze a VM this capture could not resume: skip it while that check fails.
+    if kind == Kind::Crash
+        && let Err(error) = crate::panic::allow_operations()
+    {
+        eprintln!(
+            "SNAPSHOT-SKIPPED: {project}; panic state unverifiable ({error}); VM left running"
+        );
+        return Ok(None);
+    }
     allow_start(project)?;
     let instance = ws::checked_instance(project)?;
     let expected = if kind == Kind::Clean { 102 } else { 103 };
@@ -607,9 +632,24 @@ fn with_restore_barrier(
     rollback()?;
     remove(dir, "restore.json")
 }
+#[cfg(test)]
+thread_local! { pub(crate) static TICK_INSTANCE: std::cell::RefCell<Option<Value>> = const { std::cell::RefCell::new(None) }; }
+fn tick_instances() -> Result<Value, String> {
+    #[cfg(test)]
+    if let Some(instance) = TICK_INSTANCE.with(|v| v.borrow().clone()) {
+        return Ok(serde_json::json!([instance]));
+    }
+    incus::api("GET", "/instances?recursion=1", None, false)?.ok_or("missing instances".into())
+}
+fn tick_instance(project: &str) -> Result<Value, String> {
+    #[cfg(test)]
+    if let Some(instance) = TICK_INSTANCE.with(|v| v.borrow().clone()) {
+        return Ok(instance);
+    }
+    ws::checked_instance(project)
+}
 fn tick() -> Result<(), String> {
-    let instances =
-        incus::api("GET", "/instances?recursion=1", None, false)?.ok_or("missing instances")?;
+    let instances = tick_instances()?;
     let mut failed = false;
     for instance in instances.as_array().ok_or("invalid instance list")? {
         let Some(project) = instance["expanded_config"]["user.vegetableos.project"].as_str() else {
@@ -617,7 +657,7 @@ fn tick() -> Result<(), String> {
         };
         let result = (|| {
             ws::validate_name(project)?;
-            let instance = ws::checked_instance(project)?;
+            let instance = tick_instance(project)?;
             // Restore recovery always takes precedence over capture recovery.
             if !directory(project)?.join("restore.json").exists() {
                 let frozen = instance["status_code"] == 110;
@@ -802,6 +842,17 @@ mod tests {
         let _journal = Journal::new();
         save("alpha", &Snapshot::parse("crash-1-0").unwrap(), false, true).unwrap();
         assert_blocked("incomplete snapshot pair");
+    }
+    #[test]
+    fn thaw_recovery_clears_owned_capture_without_resuming() {
+        let _journal = Journal::new();
+        let s = Snapshot::parse("crash-1-0").unwrap();
+        save("alpha", &s, false, false).unwrap();
+        let dir = directory("alpha").unwrap();
+        durable(&dir, CAPTURE_FREEZE, s.name.as_bytes()).unwrap();
+        recover_for_thaw("alpha").unwrap();
+        assert!(!capture_owned("alpha"));
+        allow_start("alpha").unwrap();
     }
     #[test]
     fn interrupted_capture_without_mutation_unfreezes_and_clears() {

@@ -5,6 +5,7 @@ mod export;
 mod incus;
 mod init;
 mod net;
+mod panic;
 mod pool;
 mod snapshot;
 mod vsock;
@@ -16,6 +17,8 @@ fn main() -> std::process::ExitCode {
         export::run(&args[1..])
     } else if args.first().is_some_and(|s| s == "approve") {
         approve::run(&args[1..])
+    } else if args.first().is_some_and(|s| s == "control") {
+        panic::run(&args[1..])
     } else if args.first().is_some_and(|s| s == "pool") {
         pool::run(&args[1..])
     } else if args.first().is_some_and(|s| s == "workspace") {

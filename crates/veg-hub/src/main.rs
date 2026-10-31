@@ -1,6 +1,8 @@
 //! Host-only hub ingress. No approval routes and no bearer/Access authentication.
+mod api;
 mod authz;
 mod nodeapi;
+mod openapi;
 use authz::{Listener, Principal};
 use std::{
     fs,
@@ -14,6 +16,10 @@ use tokio::net::TcpListener;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("openapi") {
+        println!("{}", serde_json::to_string_pretty(&openapi::spec())?);
+        return Ok(());
+    }
     if !rustix::process::geteuid().is_root()
         || fs::read_to_string("/etc/vegetableos/role")?.trim() != "hub"
     {
@@ -44,7 +50,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let nodes = TcpListener::bind("0.0.0.0:9443").await?;
     let owners = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 9080))).await?;
     let inbox = Arc::default();
-    let owner_app = nodeapi::router(Listener::Owner, Principal::Anonymous, Arc::clone(&inbox));
+    let owner_app = api::router(Arc::clone(&inbox));
     let owner = async { axum::serve(owners, owner_app).await };
     // Leaves are renewed only at startup; check daily and exit non-zero when renewal is
     // due so `Restart=on-failure` restarts the hub and startup renews them.

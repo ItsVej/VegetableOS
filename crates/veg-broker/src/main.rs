@@ -42,6 +42,17 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                 serde_json::from_str(&line).map_err(|_| "invalid command")?;
             let mut b = control.lock().map_err(|_| "lock")?;
             match v["command"].as_str() {
+                Some("panic_status") => {
+                    Ok(if b.panic_status()? { "active" } else { "clear" }.into())
+                }
+                Some("panic_revoke") => {
+                    b.set_panic(true)?;
+                    Ok("ok".into())
+                }
+                Some("panic_clear") => {
+                    b.set_panic(false)?;
+                    Ok("ok".into())
+                }
                 Some("issue") => b.issue(
                     v["workspace"].as_str().ok_or("workspace")?,
                     v["task"].as_str().ok_or("task")?,
@@ -308,7 +319,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         std::thread::scope(|s| {
-            s.spawn(|| control_loop(&listener, &b, 5));
+            s.spawn(|| control_loop(&listener, &b, 9));
             let command = |v: serde_json::Value| {
                 let mut socket = UnixStream::connect(&path).unwrap();
                 writeln!(socket, "{v}").unwrap();
@@ -323,6 +334,22 @@ mod tests {
                 .unwrap()
                 .to_owned();
             assert!(b.lock().unwrap().authenticate(&t).is_ok());
+            assert_eq!(
+                command(serde_json::json!({"command":"panic_revoke"}))["result"],
+                "ok"
+            );
+            assert_eq!(
+                command(serde_json::json!({"command":"panic_status"}))["result"],
+                "active"
+            );
+            assert_eq!(
+                command(serde_json::json!({"command":"panic_clear"}))["result"],
+                "ok"
+            );
+            assert_eq!(
+                command(serde_json::json!({"command":"panic_status"}))["result"],
+                "clear"
+            );
             command(serde_json::json!({"command":"revoke","workspace":"ws","task":"task"}));
             assert!(b.lock().unwrap().authenticate(&t).is_err());
             assert!(command(serde_json::json!({"command":"invalid"}))["error"].is_string());

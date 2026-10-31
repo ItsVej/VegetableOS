@@ -1,0 +1,41 @@
+**Not a CLEAN REVIEW.** There is one Low finding, and it is in the recovery doc you asked me to check. The code changes match everything else you asked me to confirm, and nothing blocks the merge.
+
+## Finding
+
+**Low: the recovery doc gives the wrong command.** `docs/owner-authorisation.md:266` tells the owner to run `veg-node panic`. That command doesn't exist.
+- `main.rs:25-26` sends panic only through `control` (`panic::run`). A bare `panic` falls through to `init::run`, where `parse` returns `USAGE` because the first argument isn't `init` (`init.rs:34-35`).
+- An owner following the runbook in an emergency gets a usage error and nothing is re-panicked. It fails safe, but the runbook doesn't work.
+- **Fix:** change it to `veg-node control panic`, the form shown in the `run` usage string at `panic.rs:686`.
+
+Apart from that one word, the recovery procedure is correct:
+- `panic_node` treats an unreadable barrier as "no previous record" (`barrier().ok()`, `panic.rs:369`) and writes a new epoch over the corrupt file.
+- `prepare-thaw` and thaw then work with a passkey as usual, and nothing needs the marker or the authorisation database deleted.
+- VMs that were already frozen (status 110) and aren't capture-owned are left out of the new `frozen` list (`panic.rs:389-393`). So "the new thaw does not automatically resume them" is accurate.
+
+## The rest of what you asked me to confirm
+
+- **`save()` is atomic** (`panic.rs:126-153`), in this order:
+  - it locks the parent directory with flock;
+  - it removes a stale `.tmp` with `remove_file`, which deletes a symlink itself and never follows it; `NotFound` is ignored and other errors fail the save;
+  - it creates the temporary file with `create_new` and mode 0600 in the same directory;
+  - it writes and syncs the file, renames it over the target, then syncs the directory.
+- **Every caller uses it:** both barriers via `write_barriers` (`panic.rs:155-156`), the intent save (`panic.rs:413`) and templates (`panic.rs:649`). T4 and T5 add no new writers; their new test uses `fs::write` only as setup.
+- **The directory lock has no clashes.** Nothing else locks those two directories. The workspace and pool locks are separate files, so the new lock can't deadlock with the operation lock that thaw holds. The lock does wait without a time limit, but only behind another `save()`, and the existing `sync_all` already waits the same way on stuck storage. So it adds no new way to hang.
+- **Readers never see a partial file.** `barrier()`, `require_epoch`, `read_templates`, `allow_narrowing`'s `try_exists` and the publisher's existence check (`veg-publisher/src/lib.rs:893`) all see either the old file or the new one. Rename means there's never a moment when the file is missing.
+- **The channel waits only guard against failure.** Every receive in the panic tests now uses `recv_timeout(30s)`; none use plain `recv()`. Ordering still comes from the channel messages. The only sleep is the product retry loop at `panic.rs:358`.
+- **The third thaw/panic test proves the reassert** (`panic.rs:1111-1180`):
+  - Panic starts at the `remove-marker` hook, which is test-only and comes after thaw's final `require_epoch`.
+  - Panic's first write lands, then panic finds the workspace lock held and the test forces the timeout path.
+  - Thaw removes that marker, and the test checks this (`assert!(!marker().exists())`).
+  - The marker can only come back through the final `write_barriers`. The timeout path has no intent save, and thaw has already deleted the fallback.
+  - So deleting the reassert loop must fail `marker().exists() && fallback().exists()`. That matches the handoff's mutation result (exit 101).
+
+## What I ran
+
+- `cargo test -p veg-node --locked -- --test-threads=8` on the checked-out stack top 180b8ad: 4 + 83 + 2 + 0 tests passed, 0 failed.
+- I didn't run the mutation myself: the sandbox wouldn't let me create a separate worktree, and editing your checkout was outside what you allowed. The mutation conclusion above is from tracing the code path, plus the handoff's log.
+- I applied the code-review, security-review and tdd skills by hand rather than invoking them, because code-review spawns sub-agents. I wrote nothing to the repository.
+
+## Security
+
+No concerns. The change only affects host-side files in root-owned directories, which `safe_path` checks for ownership and permissions. It adds no network, guest or credential paths, and passkey thaw is still the only way to widen.
