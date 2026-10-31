@@ -1,5 +1,6 @@
 [package]
 name = "xtask"
+default-run = "xtask"
 description = "Repository automation: images, ISO, dev VM and integration tests"
 version.workspace = true
 edition.workspace = true
@@ -12,6 +13,21 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+openssl = { version = "0.10", features = ["vendored"], optional = true }
+webauthn-rs-core = { version = "=0.5.5", optional = true }
+serde_cbor_2 = { version = "0.13", optional = true }
+ring = { version = "0.17", optional = true }
 veg-common.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+
+[features]
+itest-authenticator = ["veg-common/authz", "dep:openssl", "dep:webauthn-rs-core", "dep:serde_cbor_2", "dep:ring"]
+
+[[bin]]
+name = "restore-authenticator"
+path = "itest/authenticator.rs"
+required-features = ["itest-authenticator"]
+
+[dev-dependencies]
+tempfile = "3"

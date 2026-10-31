@@ -677,6 +677,26 @@ fn decision(
 /// Supplies an exclusively host-owned staging repository; locks are acquired here.
 /// A consumed binding remains consumed on crashes/network errors (fail closed).
 pub fn publish(c: &Config, l: &mut Ledger, b: &Binding) -> Result<(), String> {
+    publish_inner(c, l, b, None)
+}
+
+/// Root supervisor seam: authorization must consume a node-verified assertion.
+/// A pending row alone never authorizes. A retry needs a fresh binding ID.
+pub fn publish_authorized(
+    c: &Config,
+    l: &mut Ledger,
+    b: &Binding,
+    authorize: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    publish_inner(c, l, b, Some(Box::new(authorize)))
+}
+
+fn publish_inner(
+    c: &Config,
+    l: &mut Ledger,
+    b: &Binding,
+    authorize: Option<Box<dyn FnOnce() -> Result<(), String> + '_>>,
+) -> Result<(), String> {
     let _repo_lock = receive_lock(c)?;
     let binding = Payload::PublishBinding {
         task: c.task.clone(),
@@ -703,7 +723,29 @@ pub fn publish(c: &Config, l: &mut Ledger, b: &Binding) -> Result<(), String> {
     l.append(&c.node, "publisher", Trust::Trusted, binding, None)?;
     drop(ledger_lock);
     // Consume BEFORE all external effects. No retries using the same ID.
-    let result = guarded_publish(c, b);
+    let result = (|| {
+        let approved = if let Some(authorize) = authorize {
+            require_pending(c, l, b)?;
+            authorize()?;
+            l.append(
+                &c.node,
+                "publisher",
+                Trust::Trusted,
+                Payload::Approval {
+                    task: c.task.clone(),
+                    operation: OperationKind::Publish,
+                    expires_utc: now()?,
+                    operation_digest: b.digest(c),
+                    state: ApprovalState::Consumed,
+                },
+                None,
+            )?;
+            true
+        } else {
+            false
+        };
+        guarded_publish(c, b, approved)
+    })();
     let _ledger_lock = lock(c)?;
     match &result {
         Ok(()) => decision(c, l, b, RuleCode::WithinPolicy, "published")?,
@@ -729,82 +771,92 @@ pub fn publish(c: &Config, l: &mut Ledger, b: &Binding) -> Result<(), String> {
     clippy::too_many_lines,
     clippy::case_sensitive_file_extension_comparisons
 )] // Git paths are case sensitive; keep guard order visible.
-fn guarded_publish(c: &Config, b: &Binding) -> Result<(), String> {
+fn guarded_publish(c: &Config, b: &Binding, approved: bool) -> Result<(), String> {
     if b.repo != c.repo || !sha(&b.new_head) || b.payload_digest != b.digest(c) {
         return Err("binding mismatch".into());
     }
 
-    if b.branch != format!("agent/{}", c.task) || b.new_head == ZERO {
+    if !approved && (b.branch != format!("agent/{}", c.task) || b.new_head == ZERO) {
         return Err("pending passkey approval".into());
     }
-    import_commit(c, &b.new_head)?;
+    if b.new_head != ZERO {
+        import_commit(c, &b.new_head)?;
+    }
     let mut publication = c.clone();
     publication.staging.clone_from(&c.publish_repo);
     let c = &publication;
-    text_git(
-        &c.staging,
-        &["cat-file", "-e", &format!("{}^{{commit}}", b.new_head)],
-        None,
-    )?;
+    if b.new_head != ZERO {
+        text_git(
+            &c.staging,
+            &["cat-file", "-e", &format!("{}^{{commit}}", b.new_head)],
+            None,
+        )?;
+    }
     let default_ref = format!("refs/heads/{}", c.default_branch);
     // Supervisor refreshes the host-owned default ref before submitting a binding.
     // Inspect everything locally before minting any credential.
     let default_sha = text_git(&c.staging, &["rev-parse", &default_ref], None)?;
     inspect_tree(c, &default_sha).map_err(|_| "default branch policy denied")?;
-    let target_ref = format!("refs/heads/{}", b.branch);
+    let target_ref = if b.branch.starts_with("refs/tags/") {
+        b.branch.clone()
+    } else {
+        format!("refs/heads/{}", b.branch)
+    };
     let old = &b.expected_head;
     let base = if old == ZERO { &default_sha } else { old };
-    let changed = git(
-        &c.staging,
-        &[
-            "diff",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            base,
-            &b.new_head,
-        ],
-        None,
-    )?;
-    let guarded = changed
-        .split(|b| *b == 0)
-        .filter(|p| !p.is_empty())
-        .any(|p| {
-            p == b".github"
-                || p == b".github/workflows"
-                || p == b".github/actions"
-                || p.starts_with(b".github/workflows/")
-                || p.starts_with(b".github/actions/")
-                || p.ends_with(b"action.yml")
-                || p.ends_with(b"action.yaml")
-        });
-    let action_ref = !git(
-        &c.staging,
-        &[
-            "diff",
-            "--no-ext-diff",
-            "--no-textconv",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            "-Guses[[:space:]]*:",
-            base,
-            &b.new_head,
-        ],
-        None,
-    )?
-    .is_empty();
-    let fast_forward = old == ZERO
-        || git(
+    if b.new_head != ZERO {
+        let changed = git(
             &c.staging,
-            &["merge-base", "--is-ancestor", old, &b.new_head],
+            &[
+                "diff",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                base,
+                &b.new_head,
+            ],
             None,
-        )
-        .is_ok();
-    if !fast_forward || guarded || action_ref {
-        return Err("pending passkey approval".into());
+        )?;
+        let guarded = changed
+            .split(|b| *b == 0)
+            .filter(|p| !p.is_empty())
+            .any(|p| {
+                p == b".github"
+                    || p == b".github/workflows"
+                    || p == b".github/actions"
+                    || p.starts_with(b".github/workflows/")
+                    || p.starts_with(b".github/actions/")
+                    || p.ends_with(b"action.yml")
+                    || p.ends_with(b"action.yaml")
+            });
+        let action_ref = !git(
+            &c.staging,
+            &[
+                "diff",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--name-only",
+                "--no-renames",
+                "-z",
+                "-Guses[[:space:]]*:",
+                base,
+                &b.new_head,
+            ],
+            None,
+        )?
+        .is_empty();
+        let fast_forward = old == ZERO
+            || git(
+                &c.staging,
+                &["merge-base", "--is-ancestor", old, &b.new_head],
+                None,
+            )
+            .is_ok();
+        if !approved && (!fast_forward || guarded || action_ref) {
+            return Err("pending passkey approval".into());
+        }
+        inspect_tree(c, &b.new_head)?;
     }
-    inspect_tree(c, &b.new_head)?;
     let token = installation_token(c)?;
     let result = (|| {
         if remote_head(c, &default_ref, &token)? != default_sha
@@ -821,7 +873,10 @@ fn guarded_publish(c: &Config, b: &Binding) -> Result<(), String> {
                     if old == ZERO { "" } else { &old }
                 ),
                 &c.remote,
-                &format!("{}:{target_ref}", b.new_head),
+                &format!(
+                    "{}:{target_ref}",
+                    if b.new_head == ZERO { "" } else { &b.new_head }
+                ),
             ],
             Some(&token),
             PUSH_TIMEOUT,
@@ -987,6 +1042,26 @@ pub fn receive(
         return Err("staging receive failed".into());
     }
     Ok(())
+}
+
+/// Require a live, host-observed pending operation with this exact digest.
+pub fn require_pending(c: &Config, l: &Ledger, b: &Binding) -> Result<(), String> {
+    if b.repo != c.repo || b.payload_digest != b.digest(c) {
+        return Err("binding mismatch".into());
+    }
+    let time = now()?;
+    if l.records_for_actor("publisher")?.iter().any(|r| {
+        r.node == c.node
+            && r.trust == Trust::Trusted
+            && matches!(&r.data,
+        Payload::Approval { task, operation: OperationKind::Publish, operation_digest,
+            state: ApprovalState::Pending, expires_utc } if task == &c.task &&
+            operation_digest == &b.digest(c) && *expires_utc > time)
+    }) {
+        Ok(())
+    } else {
+        Err("no live pending publish".into())
+    }
 }
 
 fn pending(c: &Config, l: &mut Ledger, b: &Binding) -> Result<(), String> {

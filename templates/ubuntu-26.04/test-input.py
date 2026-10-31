@@ -65,6 +65,7 @@ try:
         if sys.argv[2:] == ['--restore']:
             for source, name in (
                 (root / 'target/debug/veg', 'veg'),
+                (root / 'target/debug/restore-authenticator', 'restore-authenticator'),
                 (root / 'target/release/veg-node', 'veg-node-release'),
                 *[(root / 'image/rootfs/usr/lib/systemd/system' / f'vegetableos-snapshots.{suffix}',
                    f'vegetableos-snapshots.{suffix}') for suffix in ('service', 'timer')],

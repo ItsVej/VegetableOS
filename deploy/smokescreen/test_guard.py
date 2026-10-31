@@ -7,6 +7,8 @@ import socket
 import socketserver
 import threading
 import time
+import tempfile
+import json
 
 spec = importlib.util.spec_from_file_location('guard', pathlib.Path(__file__).with_name('guard.py'))
 guard = importlib.util.module_from_spec(spec)
@@ -19,6 +21,19 @@ class PolicyTests(unittest.TestCase):
                        '127.0.0.1:443', 'example.com.:443', 'EXAMPLE.COM:443', 'example.com:443/x']:
             with self.assertRaises(ValueError):
                 guard.destination(target, ['example.com'])
+
+    def test_workspace_grants_are_exact_and_expire(self):
+        with tempfile.TemporaryDirectory() as directory:
+            policies = pathlib.Path(directory)
+            (policies / 'workspaces').mkdir()
+            (policies / 'workspaces' / 'alpha.json').write_text(json.dumps({'example.com': 200}))
+            with patch.object(guard, 'POLICIES', policies), patch.object(guard.time, 'time', return_value=100):
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, []), ['example.com'])
+                self.assertEqual(guard.workspace_policy({'workspace':'beta'}, []), [])
+            with patch.object(guard, 'POLICIES', policies), patch.object(guard.time, 'time', return_value=200):
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, []), [])
+            with self.assertRaises(ValueError):
+                guard.workspace_policy({'workspace':'../alpha'}, [])
 
     def test_all_dns_answers_checked_and_connection_pinned(self):
         self.assertEqual(guard.checked_addresses(['93.184.216.34']), ['93.184.216.34'])

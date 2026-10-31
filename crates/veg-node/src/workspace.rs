@@ -413,7 +413,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if !crate::snapshot::accepts(args)
         && !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"verify"))
     {
-        return Err("usage: veg-node workspace create|start|stop|delete|verify|snapshot|snapshots <project>; snapshot <project> [--stop]; restore <project> <snapshot>; snapshot-tick".into());
+        return Err("usage: veg-node workspace create|start|stop|delete|verify|snapshot|snapshots <project>; snapshot <project> [--stop]; restore <project> <snapshot> --prepare|--approval <file>|--break-glass; snapshot-tick".into());
     }
     if args.len() > 1 {
         validate_name(&args[1])?;

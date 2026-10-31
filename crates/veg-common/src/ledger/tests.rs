@@ -768,7 +768,7 @@ fn publisher_request_lookup_uses_v4_index() {
         .conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 4);
+    assert_eq!(version, 5);
     let plan: String = db.conn.query_row("EXPLAIN QUERY PLAN SELECT 1 FROM records WHERE node='n' AND actor='publisher' AND trust='trusted' AND kind IN ('decision','publish_binding') AND json_extract(payload,'$.request')='r'", [], |r| r.get(3)).unwrap();
     assert!(plan.contains("records_publisher_request"), "{plan}");
 }

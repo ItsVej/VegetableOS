@@ -26,7 +26,7 @@ reads a host-owned exact-domain JSON list per template from
 `/etc/vegetableos/egress/<template>.json` and selects the template using the
 source mapping, never a guest header. The shipped template list is empty.
 Missing identity/policy files deny. Owner policy provisioning must write lists
-atomically; `request_egress` never writes them. Passkey application arrives in P4.
+atomically; `request_egress` never writes them. Passkey application is node-local through `veg-node approve egress` (see below).
 
 Only CONNECT to exact lowercase DNS names on port 443 is supported. Plain HTTP
 is deliberately unavailable; no beta template requires it. Resolution requests only A records; AAAA is ignored, so dual-stack names work.
@@ -66,10 +66,24 @@ workspace. Digest-linked Decision records store ordered host chunks (up to 128
 ASCII bytes in detail) with request labels egress-host-N-port-443. Concatenate
 chunks in numeric order to recover the exact host. The digest preimage is
 vegetableos/egress/v1, workspace, task, host, decimal port and decimal expiry,
-separated by NUL bytes. Recompute it before presenting a future approval.
+separated by NUL bytes. The node recomputes it before issuing an approval.
 
 All guest-authored egress request records are `Untrusted`, including the
 `egress-host-*` Decision chunks. Their `Deny` / `ApprovalRequired` fields encode
 pending request metadata in the existing schema, not host policy decisions.
 Rollups, Vej scoring and other decision consumers must filter on trust before
 interpreting policy decisions; the label identifies chunks for preimage recovery.
+
+## Node-verified workspace grants
+
+`veg-node approve egress WORKSPACE REQUEST_LEDGER_ID --prepare` validates the untrusted
+preimage and issues a canonical pending operation. The matching `--approval FILE` consumes
+an owner assertion before appending a Trusted Consumed approval to the per-node ledger and
+atomically writing `/etc/vegetableos/egress/workspaces/WORKSPACE.json`. This file maps exact
+hostnames to Unix-second expiry values. The guard uses the host source mapping's `workspace`,
+adds only that workspace's unexpired grants to the template list, and rechecks on each CONNECT.
+Missing workspace grants add nothing; malformed grants fail closed. Existing tunnels keep their
+one-hour cap. Pending requests, guest headers and ledger records alone cannot change policy.
+Expired/replayed/mismatched/unpinned assertions cannot write grants. Removal stays a local root
+edit, serialized with `workspaces/policy.lock` and written atomically. See
+[owner authorisation](../../docs/owner-authorisation.md) for the command and signed fields.

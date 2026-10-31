@@ -14,9 +14,25 @@ mount -o ro "$input" /run/restore-input
 cd /run/restore-input
 while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r 'to_entries[] | "\(.value) \(.key)"' test-binaries.json)
 mkdir /run/restore-bin
-install -m 755 veg-node veg veg-node-release /run/restore-bin/
+install -m 755 veg-node veg veg-node-release restore-authenticator /run/restore-bin/
 mount --bind /run/restore-bin/veg-node /usr/bin/veg-node
 export PATH=/run/restore-bin:/usr/sbin:/usr/bin
+# Synthetic host-only test credentials; never installed in the image or guest VM.
+umask 077
+install -d -m 700 /var/lib/vegetableos/tls
+restore-authenticator identity /var/lib/vegetableos/tls/local.json
+veg-node approve register-start vegos.lodekennes.com https://vegos.lodekennes.com --first-node > /run/register-options.json
+restore-authenticator register /run/test-owner.pem /run/register-options.json > /run/register-response.json
+veg-node approve register-finish /run/register-response.json
+approved_restore() {
+    veg restore "$1" "$2" --prepare > /run/restore-pending.json
+    restore-authenticator sign /run/test-owner.pem /run/restore-pending.json > /run/restore-approval.json
+    # A valid approval for A must fail at approve::restore for snapshot B,
+    # without consuming the pending approval for A.
+    if veg restore "$1" "$2-not-approved" --approval /run/restore-approval.json > /run/restore-binding-refused 2>&1; then exit 1; fi
+    grep -q 'pending operation mismatch' /run/restore-binding-refused
+    veg restore "$1" "$2" --approval /run/restore-approval.json
+}
 install -m 644 vegetableos-snapshots.{service,timer} /run/systemd/system/
 systemctl daemon-reload
 systemctl start incus.service
@@ -61,7 +77,7 @@ veg-node workspace stop alpha
 journal=/var/lib/vegetableos/snapshots/alpha
 mount --bind "$journal" "$journal"
 mount -o remount,bind,ro "$journal"
-if veg restore alpha "$clean" >/run/fault-output 2>&1; then exit 1; fi
+if veg restore alpha "$clean" --break-glass >/run/fault-output 2>&1; then exit 1; fi
 cat /run/fault-output
 grep -q 'Read-only file system' /run/fault-output
 grep -q 'pre-snapshot failed; restore aborted' /run/fault-output
@@ -95,7 +111,7 @@ print(json.dumps(v))'
 FULLPOOL
 chmod 755 /run/full-pool-lvs
 mount --bind /run/full-pool-lvs "$lvs_target"
-if veg restore alpha "$clean" >/run/full-pool-refused 2>&1; then exit 1; fi
+if veg restore alpha "$clean" --break-glass >/run/full-pool-refused 2>&1; then exit 1; fi
 umount "$lvs_target"
 cat /run/full-pool-refused
 grep -q POOL-REFUSED /run/full-pool-refused
@@ -119,7 +135,7 @@ fi
 POLICY
 chmod 755 /run/snapshot-policy-curl
 mount --bind /run/snapshot-policy-curl /usr/bin/curl
-if veg restore alpha "$clean" >/run/target-policy-refused 2>&1; then exit 1; fi
+if veg restore alpha "$clean" --break-glass >/run/target-policy-refused 2>&1; then exit 1; fi
 umount /usr/bin/curl
 cat /run/target-policy-refused
 grep -q 'security.guestapi' /run/target-policy-refused
@@ -129,7 +145,7 @@ test ! -e "$journal/restore.json"
 incus exec ws-alpha -- sha256sum /root/current /workspace/current > /run/target-policy-hashes
 cmp /run/current-hashes /run/target-policy-hashes
 echo 'RESTORE-TARGET-POLICY PASS: injected unsafe saved config refused before stop; disks unchanged'
-veg restore alpha "$clean" | tee /run/restored
+approved_restore alpha "$clean" | tee /run/restored
 grep -q "Restore rolls back this workspace's local disks and the instance's own Incus configuration and devices to the snapshot." /run/restored
 grep -q 'does not undo pushes, messages, spend or anything outside the VM' /run/restored
 pre=$(awk '/PRE-RESTORE-SNAPSHOT:/ {print $2}' /run/restored)
@@ -143,7 +159,7 @@ ready
 incus exec ws-alpha -- sha256sum /root/restore-proof/file /workspace/restore-proof/file | tee /run/restored-hashes
 cmp /run/expected-hashes /run/restored-hashes
 echo 'RESTORE-HASHES PASS: find -delete undone on root AND custom workspace disk'
-veg restore alpha "$pre" | tee /run/restored-pre
+approved_restore alpha "$pre" | tee /run/restored-pre
 veg-node workspace start alpha
 ready
 incus exec ws-alpha -- sh -ec 'test ! -f /root/restore-proof/file; test ! -f /workspace/restore-proof/file; sha256sum /root/current /workspace/current' > /run/pre-hashes
@@ -281,7 +297,7 @@ exec /run/restore-real-curl "${args[@]}"
 FAULT
 chmod 755 /run/fault-curl
 mount --bind /run/fault-curl /usr/bin/curl
-if veg restore alpha "$target" >/run/rollback-fault 2>&1; then exit 1; fi
+if veg restore alpha "$target" --break-glass >/run/rollback-fault 2>&1; then exit 1; fi
 umount /usr/bin/curl
 cat /run/rollback-fault
 grep -q Incus /run/rollback-fault
@@ -309,7 +325,7 @@ echo 'RESTORE-BARRIER PASS: real volume PUT failed after root rollback; start/ca
 # Explicit fixture recovery: operator retains both pairs, then restores the pre
 # state through the normal CLI. Never add an automatic barrier bypass.
 rm /run/vegetableos/snapshot-test-clock "$journal/restore.json"
-veg restore alpha "$pre_fault"
+approved_restore alpha "$pre_fault"
 test ! -e "$journal/restore.json"
 echo 'RESTORE-BARRIER-CLEAR PASS: successful rollback clears barrier'
 veg-node workspace delete alpha

@@ -1,0 +1,126 @@
+//! Disposable software authenticator for NIC-less restore itests only.
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+use openssl::{
+    pkey::{PKey, Private},
+    sign::Signer,
+};
+use serde_cbor_2::Value as Cbor;
+use serde_json::json;
+use std::{collections::BTreeMap, fs, path::Path};
+use veg_common::authz::Operation;
+use webauthn_rs_core::proto::Base64UrlSafeData;
+use webauthn_rs_core::proto::{CreationChallengeResponse, RegisterPublicKeyCredential};
+const RP: &str = "vegos.lodekennes.com";
+const ORIGIN: &str = "https://vegos.lodekennes.com";
+fn hash(data: &[u8]) -> Vec<u8> {
+    ring::digest::digest(&ring::digest::SHA256, data)
+        .as_ref()
+        .to_vec()
+}
+fn auth_data(rp: &str, flags: u8, counter: u32) -> Vec<u8> {
+    let mut a = hash(rp.as_bytes());
+    a.push(flags);
+    a.extend_from_slice(&counter.to_be_bytes());
+    a
+}
+fn registration(
+    challenge: &CreationChallengeResponse,
+    key: &PKey<Private>,
+) -> RegisterPublicKeyCredential {
+    let cose = BTreeMap::from([
+        (Cbor::Integer(1), Cbor::Integer(1)),
+        (Cbor::Integer(3), Cbor::Integer(-8)),
+        (Cbor::Integer(-1), Cbor::Integer(6)),
+        (
+            Cbor::Integer(-2),
+            Cbor::Bytes(key.raw_public_key().unwrap()),
+        ),
+    ]);
+    let client=serde_json::to_vec(&json!({"type":"webauthn.create","challenge":challenge.public_key.challenge,"origin":ORIGIN})).unwrap();
+    let mut a = auth_data(RP, 0x45, 0);
+    a.extend_from_slice(&[0; 16]);
+    a.extend_from_slice(&32u16.to_be_bytes());
+    a.extend(hash(&key.public_key_to_der().unwrap()));
+    a.extend(serde_cbor_2::to_vec(&Cbor::Map(cose)).unwrap());
+    let obj = Cbor::Map(BTreeMap::from([
+        (Cbor::Text("fmt".into()), Cbor::Text("none".into())),
+        (Cbor::Text("attStmt".into()), Cbor::Map(BTreeMap::new())),
+        (Cbor::Text("authData".into()), Cbor::Bytes(a)),
+    ]));
+    let response: RegisterPublicKeyCredential=serde_json::from_value(json!({"id":Base64UrlSafeData::from(hash(&key.public_key_to_der().unwrap())),"rawId":hash(&key.public_key_to_der().unwrap()),"type":"public-key","response":{"clientDataJSON":client,"attestationObject":serde_cbor_2::to_vec(&obj).unwrap()},"extensions":{}})).unwrap();
+    response
+}
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args[0].as_str() {
+        "identity" => {
+            let tls = veg_common::tls::FleetTls::generate("restore-test-node").unwrap();
+            fs::write(&args[1], serde_json::to_vec(&tls).unwrap()).unwrap();
+        }
+        "register" => {
+            let key = PKey::generate_ed25519().unwrap();
+            fs::write(&args[1], key.private_key_to_pem_pkcs8().unwrap()).unwrap();
+            let challenge = serde_json::from_slice(&fs::read(&args[2]).unwrap()).unwrap();
+            println!(
+                "{}",
+                serde_json::to_string(&registration(&challenge, &key)).unwrap()
+            );
+        }
+        "sign" => {
+            let key = PKey::private_key_from_pem(&fs::read(Path::new(&args[1])).unwrap()).unwrap();
+            let request: serde_json::Value =
+                serde_json::from_slice(&fs::read(&args[2]).unwrap()).unwrap();
+            let op: Operation = serde_json::from_value(request["operation"].clone()).unwrap();
+            println!("{}", assertion(&op, &key));
+        }
+        _ => panic!(
+            "usage: restore-authenticator identity <file> | register <key> <options> | sign <key> <pending>"
+        ),
+    }
+}
+
+fn assertion(op: &Operation, key: &PKey<Private>) -> serde_json::Value {
+    let client = serde_json::to_vec(&json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(op.digest().to_vec()),"origin":ORIGIN})).unwrap();
+    let auth = auth_data(RP, 5, 0);
+    let mut message = auth.clone();
+    message.extend(hash(&client));
+    let signature = Signer::new_without_digest(key)
+        .unwrap()
+        .sign_oneshot_to_vec(&message)
+        .unwrap();
+    let id = hash(&key.public_key_to_der().unwrap());
+    json!({"id":op.id,"expires":op.expires,"assertion":{"id":Base64UrlSafeData::from(id.clone()),"rawId":id,"type":"public-key","response":{"clientDataJSON":client,"authenticatorData":auth,"signature":signature},"extensions":{}}})
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use veg_common::authz::{DEFAULT_TTL, Store};
+    #[test]
+    fn software_authenticator_bootstraps_and_approves_only_its_snapshot() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mut store = Store::open(dir.path(), "restore-test-node").unwrap();
+        let key = PKey::generate_ed25519().unwrap();
+        let challenge = store.registration_start(RP, ORIGIN).unwrap();
+        store
+            .registration_finish(&registration(&challenge, &key), None)
+            .unwrap();
+        let a = store
+            .issue(
+                "restore",
+                "alpha",
+                BTreeMap::from([("snapshot".into(), "a".into())]),
+                DEFAULT_TTL,
+            )
+            .unwrap();
+        let approval = assertion(&a, &key);
+        let signed = serde_json::from_value(approval["assertion"].clone()).unwrap();
+        let mut b = a.clone();
+        b.parameters.insert("snapshot".into(), "b".into());
+        assert!(store.consume(&b, &signed).is_err());
+        store.consume(&a, &signed).unwrap();
+        assert!(store.consume(&a, &signed).is_err());
+    }
+}

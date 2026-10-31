@@ -1,0 +1,81 @@
+# Independent review: #VOBP4T2 (`9e21970`, parent `4bf4c1c`)
+
+**Verdict: not clean. Changes are requested before merge.**
+
+## What I ran
+
+On `db-xps-02`, in this worktree:
+- `cargo test -p veg-common authz`: 15 passed, 0 failed.
+- `cargo test -p veg-node`: every test binary passed (4, 40 and 2 tests; one binary has none).
+
+I did not run the Incus restore suite. The permission sandbox blocked me from reading the `webauthn-rs-core` source in `~/.cargo/registry`. It also blocked me from recomputing the golden vector on my own, so claims about what the library enforces rest on the passing tests and my knowledge of version 0.5.
+
+## What holds up
+
+- **Digest encoding:** it matches `docs/owner-authorisation.md`. It has a versioned domain prefix ending in a zero byte, u64 big-endian length prefixes, a parameter count, keys sorted by `BTreeMap`, a raw 32-byte ID and a big-endian expiry. Every field is covered by a mismatch test.
+- **Challenge:** the operation digest is the WebAuthn challenge, built through `AuthenticationState` with the pinned credential, `policy: required`, no AppID, and subdomain and port relaxation both off.
+- **Origin:** besides the library's URL check, `clientDataJSON.origin` is compared as an exact byte string (`authz/mod.rs:84`).
+- **Single use:** the ID, counter and backup state are committed in one `IMMEDIATE` transaction with `synchronous=FULL`, before the action runs. Consumption happens inside the existing `workspace.lock`. Replay is rejected after a reopen.
+- **Rotation:** it requires the old key's assertion over a hash of the candidate. A forged rotation is rejected, and the old key is refused after rotation.
+- **Licence exceptions:** `deny.toml` adds MPL-2.0 only for the four named crates. The global allow list is unchanged.
+
+## Findings
+
+### High
+
+**H1. The restore integration suite breaks (regression).** `xtask/itest/restore.sh` still calls bare `veg restore alpha "$snap"` at lines 64, 98, 122, 132, 146, 284 and 312. `veg-cli/src/restore.rs` now rejects that form with a usage error, so `cargo xtask itest restore` will fail at line 66.
+- The `grep` for `Read-only file system` won't match, and every success path fails too.
+- This is the suite that guards the restore barriers from #VOBP2T10. The PR must update it, either using `--break-glass` for the fault cases or a software-authenticator approval for at least one happy path, and re-run it on the bench.
+
+**H2. Registering on a second node probably locks the owner out of the first node.** `registration_start` (`authz/mod.rs:182`) always uses user ID `b"owner"` on the same RP ID (`vegos.lodekennes.com`) and sends no `excludeCredentials`.
+- CTAP2 authenticators and synced passkey managers replace a discoverable credential that has the same RP ID and user handle. Bootstrapping node B would then delete the private key that node A has pinned. This depends on the authenticator, but it is the expected behaviour.
+- Node A then can't verify any assertion, and rotation needs the old key, so it can't recover either. The only way out is deleting `owner.sqlite3`, which the doc says never to do because it resets replay protection.
+- It also diverges from rows 5 and 40 and decision 40. There, one owner COSE key is pinned on every node, through adoption or the stick, which batch approval depends on.
+- **Fix:** add a path that pins an existing credential's public key, and send `excludeCredentials` on registration. At minimum, document that bootstrap is single-node only until adoption lands.
+
+### Medium
+
+**M1. The node doesn't issue the operation ID or bound its expiry.** `approve.rs:31` takes `id` and `expires` straight from the relayed approval file, and `authz/mod.rs:106` only checks `now >= expires`.
+- The plan's diagram has the node creating the pending operation. Here, whoever builds the request picks any `expires`, up to `u64::MAX`.
+- With counter-less synced passkeys (counter always 0), an assertion that a compromised hub or PWA obtains and holds back stays redeemable indefinitely. The counter doesn't help, and the owner can't revoke it.
+- That goes beyond the accepted residual risk, which is misrepresenting what the owner signs, not stockpiling approvals.
+- **Fix:** enforce `expires <= now + MAX_TTL` (a few minutes). Preferably, also accept only IDs the node issued and recorded as pending.
+
+**M2. Every binary now links OpenSSL and bundled SQLite.** `veg-common/Cargo.toml:30-31` adds `webauthn-rs-core` (which needs OpenSSL), `rusqlite` with the `bundled` feature, and `url` as unconditional dependencies. `veg-cli` (the owner workstation and ISO personalisation tool) and every daemon pick them up.
+- Row 27 requires static binaries. OpenSSL is linked dynamically by default, and the doc defers this to packaging.
+- **Fix:** put `authz` behind a cargo feature that only `veg-node` enables (later also the broker and publisher), or move it into its own crate.
+
+**M3. Break-glass needs a recorded decision and a durable audit trail.** Row 19 says restore always needs a fresh assertion; `--break-glass` (`snapshot.rs:677`) departs from that.
+- Local-root recovery is defensible, since root already controls the host. But it is currently a single `eprintln`, with no ledger or journal entry.
+- Any root-level automation added later can call it silently.
+- **Fix:** record a founder decision for it, and write a durable ledger or journal event before the restore runs.
+
+### Low
+
+**L1. Workflow conformance.**
+- The commit subject is not `#VOBP4T2: Add node-verified WebAuthn owner authorisation` as the plan and CLAUDE.md require.
+- The branch is `vob/p4/t2-webauthn-r`, but #VOBP4T3 names `vob/p4/t2-webauthn` as its parent.
+- The plan's task includes wiring egress and publish approval, which is deferred. Leave the checkbox unticked, or amend the plan entry and point it at a follow-up task.
+
+**L2. Test gaps (from the tdd skill).**
+- **Byte-exact origin:** no test covers `https://vegos.lodekennes.com/`, `…:443` or an uppercase host. These are exactly what `exact_client` exists for; delete it and the suite stays green.
+- **Cross-origin:** no test sends `crossOrigin: true` or `topOrigin`. The doc claims the library checks them.
+- **Concurrency:** nothing has two `Store` handles race on the same assertion, though the doc claims serialisation across processes.
+- **`Store::open`:** nothing tests that it rejects a wrong mode, a symlinked directory or a symlinked database.
+- **Registration:** no negatives for a wrong origin, a wrong RP or expired registration state.
+- **CLI binding:** no test that an approval for snapshot A is refused by `approve::restore` for snapshot B.
+- **Golden vector:** it was produced by the implementation itself. Add a vector computed independently, for example with a Python one-liner noted in a comment.
+
+**L3. Fragile adapter.** `authz/mod.rs:113-117` builds `AuthenticationState` from hand-written JSON, which depends on core's internal serde layout. `Cargo.toml` asks for `"0.5.4"` with a caret, while the lockfile has 0.5.5. Pin `=0.5.5` so a field rename can't arrive silently; today only the tests would catch it.
+
+**L4. Node identity.** The node name comes from `/etc/hostname`, read twice (`approve.rs:17,24`). That makes the `expected.node != self.node` check always pass. It should come from the node credential identity introduced in #VOBP4T1.
+
+**L5. Nits in `Store::open`.**
+- It creates the directory and then runs `chmod` (`authz/mod.rs:142`). Use `DirBuilderExt::mode(0o700)` instead.
+- After the `O_NOFOLLOW` mode check, it reopens the database by path (`:161`). The root-owned 0700 directory mitigates that.
+- It doesn't check ownership itself; only `approve.rs` calls `safe_path`.
+- Optionally, pin versions on the `deny.toml` exceptions.
+
+## Before merge
+
+Fix H1 and H2 (or explicitly limit H2's scope in the doc and plan), fix M1, and decide on M2 and M3. Then re-run `mise run check` and `cargo xtask itest restore` on the bench.

@@ -49,6 +49,19 @@ def destination(target, allowed):
     raise ValueError('IP literals denied')
 
 
+def workspace_policy(identity, allowed):
+    workspace = identity['workspace']
+    if not re.fullmatch(r'[a-z][a-z0-9-]{0,39}', workspace):
+        raise ValueError('invalid workspace')
+    grants_path = POLICIES / 'workspaces' / f'{workspace}.json'
+    if grants_path.exists():
+        grants = json.loads(grants_path.read_text())
+        if not isinstance(grants, dict) or not all(isinstance(h, str) and type(expiry) is int for h, expiry in grants.items()):
+            raise ValueError('invalid workspace grants')
+        allowed = allowed + [h for h, expiry in grants.items() if expiry > time.time()]
+    return allowed
+
+
 def checked_addresses(addresses):
     if not addresses:
         raise ValueError('no DNS answers')
@@ -112,6 +125,7 @@ class Guard(socketserver.BaseRequestHandler):
             if not re.fullmatch(r'[a-z0-9.-]+', template):
                 raise ValueError('invalid template')
             allowed = json.loads((POLICIES / f'{template}.json').read_text())
+            allowed = workspace_policy(identity, allowed)
             host = destination(target, allowed)
             addresses = resolve(host)
             with socket.create_connection(('127.0.0.1',4751),10) as upstream:

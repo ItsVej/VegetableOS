@@ -128,8 +128,15 @@ snapshots cannot undo it.
 Only the owning task's `agent/<task>` branch can pass automatically. Default and
 other task branches, tags, deletion, non-fast-forward changes, workflow/action
 paths (including renames), action manifests and action-reference changes remain
-pending for an exact-operation P4 passkey. No approval consumption endpoint is
-implemented. A pending ledger row is never authority.
+pending for an exact-operation passkey. A pending ledger row is never authority.
+The root supervisor uses `veg-node approve publish ROOT_CONFIG FRESH_BINDING --prepare`,
+then `--approval FILE`. The original pending binding ID remains consumed; the fresh ID
+retains the exact operation digest. The node constructs and verifies the owner operation,
+while `publish_authorized` preserves the publisher replay check and consumes approval before
+external effects. Only then may the bound branch/tag/deletion/force/workflow-path change
+proceed. Workflow safety inspection and remote-head checks still fail closed. This host-only
+library callback is not exposed by the receiver or normal `veg-publisher publish` command.
+See [owner authorisation](../../docs/owner-authorisation.md) for canonical fields and failure rules.
 
 Both default-branch and new-head workflow YAML must have explicit job permissions. Agent/PR jobs
 permit read/none and issue/PR comment writes only; broader writes require exact

@@ -1219,3 +1219,103 @@ fn root_import_refuses_malformed_objects_and_cleans_stale_snapshot() {
     assert!(!scratch.join("stale").exists());
     assert_eq!(fs::read_dir(&scratch).unwrap().count(), 0);
 }
+
+#[test]
+fn it_publish_pending_requires_authorization_and_preserves_replay() {
+    let mut f = Fixture::new();
+    let b = f.binding("agent/other");
+    assert_eq!(f.publish(&b).unwrap_err(), "pending passkey approval");
+    let mut retry = b.clone();
+    retry.id = "approved-retry".into();
+    let mut wrong = retry.clone();
+    wrong.branch = "agent/wrong".into();
+    wrong.payload_digest = wrong.digest(&f.c);
+    assert!(veg_publisher::require_pending(&f.c, &f.ledger, &wrong).is_err());
+    assert!(
+        veg_publisher::publish_authorized(&f.c, &mut f.ledger, &retry, || Err(
+            "invalid assertion".into()
+        ))
+        .is_err()
+    );
+    assert!(!f.root.join("forwarded").exists());
+    retry.id = "approved-final".into();
+    veg_publisher::publish_authorized(&f.c, &mut f.ledger, &retry, || Ok(())).unwrap();
+    assert!(f.root.join("forwarded").exists());
+    assert_eq!(
+        veg_publisher::publish_authorized(&f.c, &mut f.ledger, &retry, || panic!(
+            "replay must not verify"
+        ))
+        .unwrap_err(),
+        "binding replayed"
+    );
+}
+
+#[test]
+fn it_publish_approved_workflow_tag_and_deletion() {
+    for case in ["workflow", "tag", "delete"] {
+        let mut f = Fixture::new();
+        let mut b = f.binding(if case == "tag" {
+            "refs/tags/reviewed"
+        } else {
+            "agent/demo"
+        });
+        if case == "workflow" {
+            let work = f.root.join("work");
+            fs::create_dir_all(work.join(".github/workflows")).unwrap();
+            fs::write(work.join(".github/workflows/safe.yml"),"on: [push, pull_request]\npermissions: {contents: read}\njobs:\n  test:\n    permissions: {contents: read}\n    steps: []\n").unwrap();
+            git(&work, &["add", "."]);
+            git(&work, &["commit", "-m", "workflow"]);
+            f.head = git(&work, &["rev-parse", "HEAD"]);
+            git(&f.c.staging, &["fetch", work.to_str().unwrap(), "master"]);
+            b.new_head = f.head.clone();
+        } else if case == "delete" {
+            f.publish(&b).unwrap();
+            b.id = "deletion-pending".into();
+            b.expected_head = f.head.clone();
+            b.new_head = ZERO.into();
+        }
+        b.payload_digest = b.digest(&f.c);
+        assert_eq!(f.publish(&b).unwrap_err(), "pending passkey approval");
+        b.id = "owner-approved".into();
+        veg_publisher::publish_authorized(&f.c, &mut f.ledger, &b, || Ok(())).unwrap();
+        let reference = if case == "tag" {
+            "refs/tags/reviewed"
+        } else {
+            "refs/heads/agent/demo"
+        };
+        let refs = git(
+            &f.root.join("repo.git"),
+            &["for-each-ref", "--format=%(objectname)", reference],
+        );
+        assert_eq!(refs, if case == "delete" { "" } else { &f.head });
+    }
+}
+
+#[test]
+fn it_publish_untrusted_or_expired_pending_cannot_authorize() {
+    let mut f = Fixture::new();
+    let b = f.binding("agent/other");
+    let time = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    for (trust, expiry) in [(Trust::Untrusted, time + 600), (Trust::Trusted, time)] {
+        f.ledger
+            .append(
+                &f.c.node,
+                "publisher",
+                trust,
+                Payload::Approval {
+                    task: f.c.task.clone(),
+                    operation: veg_common::ledger::OperationKind::Publish,
+                    expires_utc: expiry,
+                    operation_digest: b.digest(&f.c),
+                    state: ApprovalState::Pending,
+                },
+                None,
+            )
+            .unwrap();
+        assert!(veg_publisher::require_pending(&f.c, &f.ledger, &b).is_err());
+    }
+    assert!(!f.root.join("forwarded").exists());
+}

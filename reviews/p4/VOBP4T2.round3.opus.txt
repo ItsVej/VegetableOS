@@ -1,0 +1,41 @@
+# #VOBP4T2 review, round 3 (`04e7c7a` on `d845df4`)
+
+**Verdict: CLEAN REVIEW.** The only open item is the bench run (H1-residual), which you excluded. Everything left from round 2 is fixed, I found no regressions, and `restore.sh` is correct as written. One small tracking nit is listed below; it doesn't block.
+
+## What I ran
+On `db-xps-02`, branch `vob/p4/t2-webauthn-r2`:
+- `cargo test -p veg-common --features authz`: 52 passed, 0 failed.
+- `cargo test -p veg-node`: 4, 43 and 2 passed, plus an empty doc-test suite. 0 failed.
+- I could not run `cargo tree -p veg-hub -e features` because the permission prompt was denied. So I have not checked the "no authz in the hub build" claim in `reviews/p4/VOBP4T2.md` myself. I only checked the `Containerfile` structure that makes it true.
+
+## Round 2 findings
+
+| ID | Status | Evidence |
+|---|---|---|
+| M3-residual | **Fixed** | Decision 49 is now in beta-conclusion §8 (`research/council/beta-conclusion.md:377-384`). It says row 19 still requires a passkey, names the single exception (`veg restore … --break-glass`, root on the node), forbids relaying it through the hub, an owner HTTP handler, the fleet MCP, the assistant or a guest, and requires the restore to fail if auditing fails. `docs/owner-authorisation.md:115-123` and the `logger` message (`approve.rs:89`) both cite decision 49. No "pending founder decision" text remains anywhere. The code matches the decision: the only caller is `snapshot.rs:671-681`, behind `effective_uid == 0`, which runs `break_glass` → `audit` → `logger` before `restore()`, and any error aborts. The hub has no path to it. |
+| L-a | **Fixed** | `signed_pending_b_cannot_approve_pending_a` (`authz/tests.rs:480-499`) issues two pending operations, A and B, signs B and presents it as A. The pending-row lookup for A passes, so the test reaches the adapter and requires `WebauthnError::MismatchedChallenge`. It then consumes both correct approvals, which shows that the failed attempt rolled back. It runs for both P-256 and Ed25519. The recorded mutation run (wrong challenge source → test fails) is the right evidence. |
+| L-b | **Fixed** | On an unpinned node, `register_start` (`approve.rs:162-176`) refuses unless `--first-node` is given, and the error points to `pin-owner`. A test covers both the refusal and the explicit flag (`approve.rs:183-205`). On a pinned node the flag does nothing, which is harmless: `register-finish` still refuses without a rotation approval. The docs and `restore.sh:24` use the flag. |
+| L-c | **Fixed** | `image/Containerfile:13-15` builds `veg-hub` and `veg-node` in separate `cargo build` invocations, so Cargo no longer unifies their features. Both write to the same target directory, but each `-p` writes only its own binary, so the `veg-hub` artifact is not rebuilt with `authz`. |
+| L-d | **Fixed** | `store(node)` (`approve.rs:13-19`) runs `safe_path` on the directory, `owner.sqlite3` and `break-glass.jsonl` before `Store::open`. `restore`, `prepare_restore`, the bootstrap commands and `break_glass` all go through it. `safe_path` treats a missing file as fine (`init.rs:195`), so the first run on a fresh node, where `break-glass.jsonl` doesn't exist yet, still works. |
+| Nit: `consumed` never read | **Fixed** | `verify` now checks `consumed` before the pending-row lookup (`authz/mod.rs:117-124`). `consumed_id_rejects_reappearing_pending_row` covers it. Because rotation goes through the same `verify` and never clears `consumed`, the doc's claim that consumed IDs stay consumed is now accurate. |
+| Nit: pruning | **Fixed** | `issue_at` deletes rows with `expires <= now` in the same `IMMEDIATE` transaction as the insert (`authz/mod.rs:248-259`). `verify` rejects `now >= expires`, so the two boundaries match. `issue_prunes_only_expired_pending_rows` covers a row exactly at expiry and a live row. |
+
+## Regression checks
+- **Wrong-snapshot binding in `approved_restore`:** still correct. With the `consumed` check now first, an approval for A presented for `"$2-not-approved"` finds the ID not consumed, finds the pending row, then fails the comparison with `pending operation mismatch`. The pending row stays, so the following correct restore succeeds.
+- **Break-glass on an unenrolled node:** `store("local-root-recovery")` only creates or checks the store. The node ID is kept in memory and nothing is written for it.
+- **`restore.sh` as written (H1-residual, judged statically):** it is consistent with the code.
+  - `register-start` runs on an unpinned store, so `--first-node` is required and passed in the right argument position.
+  - The five fault cases use `--break-glass` with root-owned 0600/0700 state, which passes `safe_path`.
+  - The three approved restores, including the barrier clear, go through `--prepare` → sign → `--approval`.
+  - Everything runs under `set -Eeuo pipefail` with the ERR trap.
+  - I found no defects. It still has to be run on the ProBook before merge.
+
+## Nit (non-blocking)
+- **The ledger move for break-glass audit records isn't tracked in the plan.**
+  - Decision 49 says the audit record "moves into the per-node ledger once the ledger is on the same base (#VOBP4T2)" (`beta-conclusion.md:382`).
+  - `docs/owner-authorisation.md:119-120` says this happens "after the Phase 3 rebase".
+  - But the plan's #VOBP4T2 entry (`plans/beta-phased-plan.md:1265`) lists only egress and publish wiring as the post-rebase follow-up.
+  - Fix: add "move the break-glass audit event into the ledger" to that sentence, so the follow-up can't be ticked off without it.
+- **Formatting:** the paragraph reflowed at `docs/owner-authorisation.md:33-35` now has one line much longer than the rest.
+
+**CLEAN REVIEW** — on condition that `cargo xtask itest restore` on the ProBook dev bench prints every `RESTORE-*` PASS line and `RESTORE-SUITE-COMPLETE` before merge.

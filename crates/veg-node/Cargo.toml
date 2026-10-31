@@ -13,7 +13,8 @@ name = "veg-node"
 path = "src/main.rs"
 
 [dependencies]
-veg-common.workspace = true
+veg-common = { workspace = true, features = ["authz"] }
+veg-publisher = { path = "../veg-publisher" }
 mdns-sd = { version = "0.17", default-features = false }
 serde_json.workspace = true
 serde.workspace = true
@@ -21,6 +22,7 @@ rustix = { version = "1", features = ["fs"] }
 zeroize = "1"
 
 [dev-dependencies]
+rusqlite = "0.38"
 tempfile = "3"
 
 [lints]

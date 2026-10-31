@@ -8,6 +8,9 @@ license.workspace = true
 repository.workspace = true
 publish.workspace = true
 
+[features]
+authz = ["dep:webauthn-rs-core", "dep:url", "dep:openssl"]
+
 [dependencies]
 rusqlite = { version = "0.38", features = ["bundled"] }
 serde.workspace = true
@@ -22,15 +25,20 @@ p256 = { version = "0.14", default-features = false, features = ["arithmetic"] }
 p384 = { version = "0.14", default-features = false, features = ["arithmetic"] }
 p521 = { version = "0.14", default-features = false, features = ["arithmetic"] }
 ring = "0.17.14"
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
 time = "0.3"
 x509-parser = "0.18"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "x509-parser"] }
+webauthn-rs-core = { version = "=0.5.5", optional = true }
+url = { version = "2", optional = true }
+openssl = { version = "0.10", features = ["vendored"], optional = true }
 
 [dev-dependencies]
+openssl = "0.10"
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+serde_cbor_2 = "0.13"
 sha2 = "0.10"
 tempfile = "3"
 
