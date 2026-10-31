@@ -218,6 +218,22 @@ fn inspect(path: &Path) -> Result<(), String> {
             MediaConfig::Single(c) => println!("{}", summary(&c)),
             MediaConfig::Fleet(c) => {
                 println!("Fleet installer, fleet ID {}.", c.fleet.id);
+                println!(
+                    "Install target: {}",
+                    wizard::target_summary(&c.fleet.install.target)
+                );
+                for o in &c.fleet.overrides {
+                    if let Some(target) = &o.target {
+                        println!(
+                            "Override {}: {}",
+                            o.serial
+                                .as_deref()
+                                .or(o.dmi.as_deref())
+                                .unwrap_or("unknown"),
+                            wizard::target_summary(target)
+                        );
+                    }
+                }
                 if let Some(claim) = c.claim {
                     println!(
                         "Cloudflare settings: claimed by {} on {}",
@@ -250,6 +266,8 @@ fn summary(c: &InstallConfig) -> String {
             veg_common::install_config::Target::Blank(_) => "blank",
             veg_common::install_config::Target::Serial(_) => "serial",
             veg_common::install_config::Target::Rule(_) => "rule (wipe)",
+            veg_common::install_config::Target::Largest(_) =>
+                "largest internal SSD (wipe; >=64 GiB; within 2% of largest is a tie; unplug external storage; Thunderbolt/USB4 devices abort)",
         },
         c.network.wifi.is_some(),
         c.cloudflare.is_some(),

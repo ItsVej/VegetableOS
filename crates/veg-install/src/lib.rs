@@ -29,6 +29,16 @@ fn nullable<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error>
 pub struct Device {
     #[serde(default)]
     pub ro: bool,
+    /// Required to opt into largest-SSD selection; absent facts never imply safe.
+    #[serde(default)]
+    pub rota: Option<bool>,
+    #[serde(default)]
+    pub rm: Option<bool>,
+    #[serde(default)]
+    pub hotplug: Option<bool>,
+    /// Live probe verifies sysfs ancestry independently of transport labels.
+    #[serde(default)]
+    pub internal: Option<bool>,
     pub name: String,
     #[serde(rename = "type")]
     pub kind: String,
@@ -54,6 +64,9 @@ pub struct Device {
 /// The exact tree requested with lsblk --json --bytes --paths --tree.
 #[derive(Debug, Deserialize)]
 pub struct Snapshot {
+    /// Live sysfs check; unknown or attached external routers forbid largest selection.
+    #[serde(default)]
+    pub thunderbolt_attached: Option<bool>,
     pub blockdevices: Vec<Device>,
 }
 
@@ -89,19 +102,74 @@ impl Snapshot {
             let gib = d.size as f64 / 1024_f64.powi(3);
             let _ = write!(
                 out,
-                "\n  {:<14} {:<5} {:>9.1} GiB  serial {:<20} {state}",
+                "\n  {:<14} {:<5} {:>9.1} GiB serial={} size={} bytes bus={} internal={} rotational={} removable={} hotplug={} {state}; largest: {}",
                 terminal_text(&d.name),
                 terminal_text(&d.kind),
                 gib,
-                terminal_text(d.serial.as_deref().unwrap_or("-"))
+                terminal_text(d.serial.as_deref().unwrap_or("-")),
+                d.size,
+                terminal_text(d.tran.as_deref().unwrap_or("unknown")),
+                fact(d.internal),
+                fact(d.rota),
+                fact(d.rm),
+                fact(d.hotplug),
+                largest_exclusion(d)
+                    .unwrap_or("eligible (subject to boot-media, Thunderbolt and 2% tie checks)")
             );
         }
         out
     }
 }
 
-// Escape untrusted probe fields without changing the table's own line breaks.
-fn terminal_text(value: &str) -> String {
+fn fact(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "unknown",
+    }
+}
+
+/// Excluded for a positively known reason (not a disk, too small, in use, USB,
+/// removable or rotational). Any other exclusion only means a fact could not be
+/// proved, so such a disk may still be the real largest internal SSD.
+fn known_exclusion(d: &Device) -> bool {
+    d.kind != "disk"
+        || is_virtual(d)
+        || d.size < MIN_SIZE
+        || in_use(d)
+        || d.tran.as_deref() == Some("usb")
+        || d.rm == Some(true)
+        || d.rota == Some(true)
+}
+
+/// One shared predicate keeps the selection and the owner's diagnostics consistent.
+fn largest_exclusion(d: &Device) -> Option<&'static str> {
+    if d.kind != "disk" || is_virtual(d) {
+        Some("excluded: not a physical whole disk")
+    } else if d.size < MIN_SIZE {
+        Some("excluded: too small (< 64 GiB)")
+    } else if in_use(d) {
+        Some("excluded: mounted or live installer medium")
+    } else if d.name.starts_with("/dev/mmcblk") || d.tran.as_deref() == Some("mmc") {
+        Some("excluded: eMMC internal/hotplug status cannot be proved")
+    } else if d.internal != Some(true) {
+        Some("excluded: internal sysfs ancestry not confirmed")
+    } else if d.rota != Some(false) {
+        Some("excluded: non-rotational status not confirmed")
+    } else if d.rm != Some(false) {
+        Some("excluded: non-removable status not confirmed")
+    } else if d.hotplug != Some(false) {
+        Some("excluded: non-hotplug status not confirmed")
+    } else if d.tran.as_deref() == Some("usb") {
+        Some("excluded: USB transport")
+    } else {
+        None
+    }
+}
+
+/// Escape untrusted probe fields without changing the table's own line breaks.
+#[must_use]
+pub fn terminal_text(value: &str) -> String {
     value
         .chars()
         .flat_map(|c| {
@@ -176,6 +244,7 @@ fn is_virtual(device: &Device) -> bool {
     ["zram", "loop", "ram", "sr", "rom"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
+        || name.starts_with("mmcblk") && name.contains("boot")
 }
 
 /// Safe to target at all: a real, large enough, unused whole disk.
@@ -286,6 +355,7 @@ pub fn select_target(
     use veg_common::install_config::{Bus, Target};
     validate_snapshot(snapshot)?;
     let mut candidates = Snapshot {
+        thunderbolt_attached: snapshot.thunderbolt_attached,
         blockdevices: snapshot
             .blockdevices
             .iter()
@@ -294,6 +364,52 @@ pub fn select_target(
             .collect(),
     };
     match target {
+        Target::Largest(t) => {
+            if t.version != 1 || !t.wipe {
+                return Err(Diagnostic(
+                    "largest target requires version = 1 and wipe = true".into(),
+                ));
+            }
+            if snapshot.thunderbolt_attached != Some(false) {
+                return Err(Diagnostic(format!(
+                    "largest internal SSD aborted: Thunderbolt/USB4 device attached or topology unknown; \
+                     unplug all external storage before installing.\nCandidate disks: {}",
+                    snapshot.candidates()
+                )));
+            }
+            let ssds: Vec<_> = candidates
+                .blockdevices
+                .iter()
+                .filter(|d| largest_exclusion(d).is_none())
+                .collect();
+            let max = ssds.iter().map(|d| d.size).max().unwrap_or(0);
+            // A disk that could not be proved internal and is at least as large
+            // (within 2%) might be the real largest internal SSD: never pick a
+            // smaller one instead.
+            if let Some(unproved) = candidates.blockdevices.iter().find(|d| {
+                largest_exclusion(d).is_some()
+                    && !known_exclusion(d)
+                    && u128::from(d.size) * 100 >= u128::from(max) * 98
+            }) {
+                return Err(Diagnostic(format!(
+                    "largest internal SSD aborted: {} is at least as large as the best candidate \
+                     but its internal, non-removable SSD status could not be proved; \
+                     select the target disk by serial instead.\nCandidate disks: {}",
+                    terminal_text(&unproved.name),
+                    snapshot.candidates()
+                )));
+            }
+            // Inclusive 2% of the largest; u128 avoids overflow or rounding gaps.
+            let largest: Vec<_> = ssds
+                .into_iter()
+                .filter(|d| u128::from(d.size) * 100 >= u128::from(max) * 98)
+                .collect();
+            finish_selection(
+                snapshot,
+                "largest internal SSD (>= 64 GiB; within 2% is a tie)",
+                &largest,
+            )
+        }
         Target::Blank(_) => select(&candidates, None),
         Target::Serial(t) => select(&candidates, Some(&t.serial)),
         Target::Rule(t) => {
@@ -359,6 +475,31 @@ pub fn select_fleet(
     dmi: &str,
     boot: &str,
 ) -> Result<Device, Diagnostic> {
+    let found = fleet_override(snapshot, c, dmi, boot)?;
+    let target = found
+        .and_then(|o| o.target.as_ref())
+        .unwrap_or(&c.fleet.install.target);
+    let disk = select_target(snapshot, target, boot)?;
+    if found
+        .and_then(|o| o.serial.as_deref())
+        .is_some_and(|serial| disk.serial.as_deref() != Some(serial))
+    {
+        return Err(Diagnostic(
+            "serial override target does not match its selector".into(),
+        ));
+    }
+    Ok(disk)
+}
+
+/// Resolve the override for selection and console reporting using the same rules.
+/// # Errors
+/// More than one matching machine selector aborts.
+pub fn fleet_override<'a>(
+    snapshot: &Snapshot,
+    c: &'a veg_common::install_config::fleet::FleetConfig,
+    dmi: &str,
+    boot: &str,
+) -> Result<Option<&'a veg_common::install_config::fleet::Override>, Diagnostic> {
     let mut found = None;
     for o in &c.fleet.overrides {
         if o.dmi
@@ -377,17 +518,5 @@ pub fn select_fleet(
             found = Some(o);
         }
     }
-    let target = found
-        .and_then(|o| o.target.as_ref())
-        .unwrap_or(&c.fleet.install.target);
-    let disk = select_target(snapshot, target, boot)?;
-    if found
-        .and_then(|o| o.serial.as_deref())
-        .is_some_and(|serial| disk.serial.as_deref() != Some(serial))
-    {
-        return Err(Diagnostic(
-            "serial override target does not match its selector".into(),
-        ));
-    }
-    Ok(disk)
+    Ok(found)
 }

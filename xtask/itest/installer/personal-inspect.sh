@@ -3,7 +3,10 @@
 set -euo pipefail
 export SYSTEMD_COLORS=0 SYSTEMD_PAGER=cat
 for attempt in $(seq 1 120); do
-  [[ ! -e /var/lib/vegetableos/firstboot.toml && -e /var/lib/vegetableos/firstboot-result ]] && break
+  if [[ ! -e /var/lib/vegetableos/firstboot.toml && -e /var/lib/vegetableos/firstboot-result ]]; then
+    # Match the fleet inspector: transport cleanup precedes the final result.
+    [[ $(systemctl show --property=ActiveState --value vegetableos-firstboot.service) != activating ]] && break
+  fi
   sleep 1
 done
 [[ $(cat /var/lib/vegetableos/firstboot-result) == ok ]]

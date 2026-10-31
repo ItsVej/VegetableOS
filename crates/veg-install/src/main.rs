@@ -20,7 +20,8 @@ mod media;
 /// `oci-archive` would first be untarred into the live system's RAM-backed /var/tmp.
 const LAYOUT: &str = "/run/initramfs/live/veg/image";
 const LAYOUT_REF: &str = "/run/initramfs/live/veg/image:veg";
-const LSBLK_COLUMNS: &str = "NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE,MOUNTPOINTS,TRAN,MODEL,MAJ:MIN,RO";
+const LSBLK_COLUMNS: &str =
+    "NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE,MOUNTPOINTS,TRAN,MODEL,MAJ:MIN,RO,ROTA,RM,HOTPLUG";
 /// Seconds an abort diagnostic stays on screen before power-off (owner must read the serials).
 const DEFAULT_ABORT_WAIT: u64 = 600;
 
@@ -90,7 +91,115 @@ fn probe() -> Result<String, String> {
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())?;
+    probe_safety(&mut json, Path::new("/sys"))?;
+    Ok(json.to_string())
+}
+
+fn probe_safety(json: &mut serde_json::Value, sysfs: &Path) -> Result<(), String> {
+    // An unreadable or malformed topology stays unknown and fails closed in selection.
+    json["thunderbolt_attached"] = thunderbolt_attached(&sysfs.join("bus/thunderbolt/devices"))
+        .ok()
+        .into();
+    for disk in json["blockdevices"]
+        .as_array_mut()
+        .ok_or("missing blockdevices")?
+    {
+        let internal = disk["name"].as_str().is_some_and(|name| {
+            name.strip_prefix("/dev/")
+                .filter(|n| !n.contains('/'))
+                .is_some_and(|name| internal_sysfs(&sysfs.join("class/block").join(name)))
+        });
+        disk["internal"] = internal.into();
+        disk["sysfs_path"] = disk["name"]
+            .as_str()
+            .and_then(|name| name.strip_prefix("/dev/"))
+            .and_then(|name| fs::canonicalize(sysfs.join("class/block").join(name)).ok())
+            .and_then(|path| path.to_str().map(str::to_owned))
+            .into();
+    }
+    Ok(())
+}
+
+/// The bus contains domainN, N-0 for host routers and N-0:P.I for the host
+/// routers' own on-board retimers. Every other entry is external (device
+/// routers and their retimers, `XDomain` peers, unauthorised and unknown types).
+fn thunderbolt_attached(devices: &Path) -> std::io::Result<bool> {
+    let entries = match fs::read_dir(devices) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e),
+    };
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    for entry in entries {
+        let entry = entry?;
+        // Broken sysfs links indicate a changing topology, never a safe one.
+        if !fs::metadata(entry.path())?.is_dir() {
+            return Err(std::io::Error::other("unexpected Thunderbolt sysfs entry"));
+        }
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let host_router = |s: &str| s.strip_suffix("-0").is_some_and(digits);
+        let host_retimer = name.split_once(':').is_some_and(|(router, port)| {
+            host_router(router)
+                && port
+                    .split_once('.')
+                    .is_some_and(|(p, i)| digits(p) && digits(i))
+        });
+        let host =
+            name.strip_prefix("domain").is_some_and(digits) || host_router(&name) || host_retimer;
+        if !host {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Fail closed on missing disk facts and unreadable ancestor attributes. `PCIe`
+/// tunnels can look like ordinary `NVMe`: inspect every ancestor, not transport alone.
+fn internal_sysfs(path: &Path) -> bool {
+    let Ok(path) = fs::canonicalize(path) else {
+        return false;
+    };
+    if path.starts_with("/sys/devices/virtual")
+        || path.components().any(|c| c.as_os_str() == "nvme-subsystem")
+        || !fs::read_to_string(path.join("removable")).is_ok_and(|s| s.trim() == "0")
+    {
+        return false;
+    }
+    path.ancestors().all(|ancestor| {
+        let external_bus = match fs::read_link(ancestor.join("subsystem")) {
+            Ok(s) => s
+                .file_name()
+                .is_some_and(|n| n == "usb" || n == "thunderbolt" || n == "usb4"),
+            Err(e) => e.kind() != std::io::ErrorKind::NotFound,
+        };
+        let tunnel = ["usb4_port", "thunderbolt"].iter().any(|name| {
+            fs::symlink_metadata(ancestor.join(name))
+                .map_or_else(|e| e.kind() != std::io::ErrorKind::NotFound, |_| true)
+        });
+        let tunnel_name = ancestor.file_name().is_some_and(|name| {
+            let name = name.to_string_lossy();
+            name.starts_with("thunderbolt") || name.starts_with("usb4")
+        });
+        !external_bus
+            && !tunnel
+            && !tunnel_name
+            && attribute_safe(ancestor, "removable", &["0", "fixed"])
+            && attribute_safe(ancestor, "external_facing", &["0"])
+    })
+}
+
+fn attribute_safe(ancestor: &Path, name: &str, safe: &[&str]) -> bool {
+    match fs::read_to_string(ancestor.join(name)) {
+        Ok(value) => safe.contains(&value.trim()),
+        Err(e) => {
+            e.kind() == std::io::ErrorKind::NotFound
+                && fs::symlink_metadata(ancestor.join(name))
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+        }
+    }
 }
 
 /// A /dev/disk/by-id link for the selected whole disk, so a USB bridge reset that
@@ -190,10 +299,20 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
         _ => select(snapshot, serial),
     };
     let disk = choose(&snapshot).map_err(|e| e.to_string())?;
-    let reason = match config.as_ref().map(|c| match &c.parsed {
-        MediaConfig::Single(c) => &c.install.target,
-        MediaConfig::Fleet(c) => &c.fleet.install.target,
-    }) {
+    let config_target = match (&config, &boot) {
+        (Some(c), Some(boot)) => Some(match &c.parsed {
+            MediaConfig::Single(c) => &c.install.target,
+            MediaConfig::Fleet(c) => veg_install::fleet_override(&snapshot, c, dmi, &boot.name)
+                .map_err(|e| e.to_string())?
+                .and_then(|o| o.target.as_ref())
+                .unwrap_or(&c.fleet.install.target),
+        }),
+        _ => None,
+    };
+    let reason = match config_target {
+        Some(veg_common::install_config::Target::Largest(_)) => {
+            "config: largest internal SSD with wipe = true (within 2% is a tie)"
+        }
         Some(veg_common::install_config::Target::Blank(_)) => "config: unique blank disk",
         Some(veg_common::install_config::Target::Serial(_)) => {
             "config: exact serial (data erase authorised)"
@@ -204,7 +323,20 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
         None if serial.is_some() => "explicit veg.disk serial",
         None => "generic: unique blank disk",
     };
-    log(&format!("Chosen disk {}: {reason}", disk.name));
+    log(&format!(
+        "Chosen disk {}: model={} serial={} size={} bytes bus={}; {reason}",
+        disk.name,
+        veg_install::terminal_text(disk.model.as_deref().unwrap_or("unknown")),
+        veg_install::terminal_text(disk.serial.as_deref().unwrap_or("unknown")),
+        disk.size,
+        veg_install::terminal_text(disk.tran.as_deref().unwrap_or(
+            if disk.name.starts_with("/dev/vd") {
+                "virtio"
+            } else {
+                "unknown"
+            }
+        ))
+    ));
     SELECTED.store(true, Ordering::SeqCst);
     log(&format!("Candidate disks: {candidates}"));
     if dry_run {
@@ -438,6 +570,138 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sysfs_requires_known_nonremovable_disk_and_excludes_usb_ancestors() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let bus = root.path().join("pci/controller");
+        let disk = bus.join("block/sda");
+        fs::create_dir_all(&disk).unwrap();
+        assert!(!internal_sysfs(&disk));
+        fs::write(disk.join("removable"), "0\n").unwrap();
+        assert!(internal_sysfs(&disk));
+        symlink("/sys/bus/usb", bus.join("subsystem")).unwrap();
+        assert!(!internal_sysfs(&disk));
+        fs::remove_file(bus.join("subsystem")).unwrap();
+        for value in ["1\n", "", "unknown"] {
+            fs::write(disk.join("removable"), value).unwrap();
+            assert!(!internal_sysfs(&disk));
+        }
+    }
+
+    #[test]
+    fn sysfs_rejects_external_facing_pci_ancestor() {
+        let root = tempfile::tempdir().unwrap();
+        let port = root.path().join("pci/port");
+        let disk = port.join("nvme/nvme0/nvme0n1");
+        fs::create_dir_all(&disk).unwrap();
+        fs::write(disk.join("removable"), "0\n").unwrap();
+        fs::write(port.join("external_facing"), "1\n").unwrap();
+        assert!(!internal_sysfs(&disk));
+    }
+
+    #[test]
+    fn fake_sysfs_tunnelled_nvme_and_global_thunderbolt_guard() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let sys = root.path();
+        let devices = sys.join("bus/thunderbolt/devices");
+        fs::create_dir_all(devices.join("domain0")).unwrap();
+        fs::create_dir_all(devices.join("0-0")).unwrap();
+        fs::create_dir_all(sys.join("class/block")).unwrap();
+        let internal = sys.join("devices/pci0000:00/0000:00:01.0/nvme/nvme0/nvme0n1");
+        let external_port = sys.join("devices/pci0000:00/0000:00:02.0");
+        let external = external_port.join("nvme/nvme1/nvme1n1");
+        for (name, path) in [("nvme0n1", &internal), ("nvme1n1", &external)] {
+            fs::create_dir_all(path).unwrap();
+            fs::write(path.join("removable"), "0\n").unwrap();
+            symlink(path, sys.join("class/block").join(name)).unwrap();
+        }
+        // PCIe tunnel has no USB parent and misleading lsblk hotplug=false.
+        symlink(devices.join("0-0"), external_port.join("usb4_port")).unwrap();
+        let disk = |name: &str, size: u64| {
+            serde_json::json!({
+                "name": name, "size": size, "type": "disk", "serial": name,
+                "fstype": null, "pttype": "gpt", "mountpoints": [null], "tran": "nvme",
+                "rota": false, "rm": false, "hotplug": false
+            })
+        };
+        let mut json = serde_json::json!({"blockdevices": [
+            disk("/dev/nvme0n1", 128 << 30), disk("/dev/nvme1n1", 1024 << 30)
+        ]});
+        let target = serde_json::from_value(serde_json::json!({
+            "version": 1, "largest": "internal-ssd", "wipe": true
+        }))
+        .unwrap();
+        let choose = |json: &serde_json::Value| {
+            select_target(
+                &Snapshot::parse(&json.to_string()).unwrap(),
+                &target,
+                "/dev/sda",
+            )
+        };
+        probe_safety(&mut json, sys).unwrap();
+        assert_eq!(json["thunderbolt_attached"], false);
+        assert_eq!(json["blockdevices"][1]["internal"], false);
+        // The larger tunnelled disk is not provably internal, so a smaller
+        // internal disk is never erased in its place.
+        let err = choose(&json).unwrap_err().to_string();
+        assert!(err.contains("/dev/nvme1n1"));
+        assert!(err.contains("could not be proved"));
+        fs::create_dir(devices.join("0-1")).unwrap();
+        probe_safety(&mut json, sys).unwrap();
+        let err = choose(&json).unwrap_err().to_string();
+        assert!(err.contains("Thunderbolt/USB4"));
+        assert!(err.contains("unplug all external storage"));
+        // Even with no external disk at all, any external router blocks the target.
+        json["blockdevices"].as_array_mut().unwrap().pop();
+        assert!(choose(&json).is_err());
+        fs::remove_dir(devices.join("0-1")).unwrap();
+        probe_safety(&mut json, sys).unwrap();
+        assert_eq!(choose(&json).unwrap().name, "/dev/nvme0n1");
+        // The host router's own on-board retimers are not external devices, but a
+        // device router's retimers (and malformed names) are.
+        fs::create_dir(devices.join("0-0:1.1")).unwrap();
+        probe_safety(&mut json, sys).unwrap();
+        assert_eq!(json["thunderbolt_attached"], false);
+        for external in ["0-1:1.1", "0-0:1", "0-0:x.1"] {
+            fs::create_dir(devices.join(external)).unwrap();
+            probe_safety(&mut json, sys).unwrap();
+            assert_eq!(json["thunderbolt_attached"], true, "{external}");
+            fs::remove_dir(devices.join(external)).unwrap();
+        }
+        fs::remove_dir(devices.join("0-0:1.1")).unwrap();
+        // Unknown topology must not permit a wipe.
+        fs::remove_dir(devices.join("0-0")).unwrap();
+        symlink(sys.join("missing"), devices.join("0-0")).unwrap();
+        probe_safety(&mut json, sys).unwrap();
+        assert!(json["thunderbolt_attached"].is_null());
+        assert!(choose(&json).is_err());
+    }
+
+    #[test]
+    fn sysfs_rejects_pci_removable_and_thunderbolt_subsystems_at_any_ancestor() {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir().unwrap();
+        let port = root.path().join("pci/port");
+        let disk = port.join("nvme/nvme0/nvme0n1");
+        fs::create_dir_all(&disk).unwrap();
+        fs::write(disk.join("removable"), "0\n").unwrap();
+        for value in ["removable", "unknown", "1"] {
+            fs::write(port.join("removable"), value).unwrap();
+            assert!(!internal_sysfs(&disk));
+        }
+        fs::write(port.join("removable"), "fixed").unwrap();
+        assert!(internal_sysfs(&disk));
+        for bus in ["thunderbolt", "usb4"] {
+            symlink(format!("/sys/bus/{bus}"), port.join("subsystem")).unwrap();
+            assert!(!internal_sysfs(&disk));
+            fs::remove_file(port.join("subsystem")).unwrap();
+        }
+        fs::write(port.join("external_facing"), "unknown").unwrap();
+        assert!(!internal_sysfs(&disk));
+    }
 
     #[test]
     fn only_a_marked_non_dry_run_is_live() {

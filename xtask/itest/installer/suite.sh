@@ -10,6 +10,7 @@ cleanup() {
     echo 'FAILURE: scratch retained in /work for diagnosis only'
     return
   fi
+  rm -f /work/s13-config.toml /work/s15-config.toml /work/largest-stick.img
   rm -f /work/s12-personal.iso /work/s12-config.toml /work/s12-secrets.txt
   rm -f /work/s9-personal.iso /work/s9-owner /work/s9-owner.pub /work/s9-config.toml /work/s9-secrets.txt /work/s10-*.toml /work/s10-*.fat
   rm -f /work/*.qcow2 /work/*.qcow2.raw /work/*.vars /work/*.mon /work/*-stick.img /work/efiboot.img /work/image-b.ext4 /work/image-b.tar
@@ -110,5 +111,9 @@ grep -q 'S12b-DUPLICATE-HUB-PROOF:' s12-primitives.log || exit 1
 grep -q 'S12d-PINNED-HUB-PROOF:' s12-primitives.log || exit 1
 res S12b-duplicate-hub-preflight PASS
 res S12d-pinned-hub-identity PASS
+# Release earlier successful VM scratch before the largest-target installs.
+if grep -q FAIL results.txt || [[ $(grep -c PASS results.txt) != 16 ]]; then exit 1; fi
+rm -f s9-personal.iso s12-personal.iso s*.qcow2 s*-stick.img
+bash /suite/suite-largest.sh || exit 1
 echo DONE
-if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 16 ]; then exit 1; fi
+if grep -q FAIL results.txt || [ "$(grep -c PASS results.txt)" != 21 ]; then exit 1; fi

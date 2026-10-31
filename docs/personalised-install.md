@@ -15,9 +15,11 @@ without a personal config.
 The live installer reads the config through the whole boot device's GPT, including
 optical and virtual-CD boots. Empty media and the generic README use the usual
 blank-disk flow. An invalid config aborts visibly; it never falls back to a
-blank-disk install. Selection by serial or rule can erase existing data, requires
-one exact match (rules accept internal disks only; external USB disks need a serial), always excludes the boot medium, and is checked again immediately
-before writing. The selected disk and reason appear on the screen and serial console.
+blank-disk install. Selection by serial, rule or largest internal SSD can erase
+existing data. Serial and rule targets require one exact match (rules accept
+internal disks only; external USB disks need a serial). Every target excludes
+the boot medium and is checked again immediately before writing. The selected
+disk and reason appear on the screen and serial console.
 
 For version 1, after bootc finishes, the installer writes the config mode 0600 into the new
 system's mutable `/var/lib/vegetableos/firstboot.toml`, labelled `var_lib_t`.
@@ -113,7 +115,7 @@ veg iso personalize --iso generic.iso --config fleet.toml --device /dev/sdX --er
 Personalisation never contacts Cloudflare. Import its settings from the separate
 `veg cloudflare setup` workflow (#VOBP1T20), or enter the wizard's existing fields.
 Only optional GitHub key lookup uses the network. Exact disk-serial targets apply
-on one machine; use a blank-disk target or explicit per-machine overrides for a
+on one machine; use a blank-disk target, largest internal SSD, or explicit per-machine overrides for a
 fleet. Every owner key grants SSH access to every machine.
 
 Direct writes refuse partitions and devices with mounted descendants, take a
@@ -224,13 +226,13 @@ The v2 schema is strict at every level. See the deliberately fake
   has `claim.serial`, positive `claim.claimed_at` and 64-hex `claim.hub_public_key`
   instead. Having both or neither, or a missing key, aborts.
 
-For example, add an explicit dogfood override to a v2 profile:
+For example, identify a machine by its verified DMI UUID and select its largest internal SSD:
 
 ```toml
 [[fleet.overrides]]
-serial = "FAKE-EXTERNAL-SSD"
+dmi = "00000000-0000-4000-8000-000000000008" # replace with the verified machine UUID
 hostname = "veg-xps-01"
-target = { serial = "FAKE-EXTERNAL-SSD" }
+target = { version = 1, largest = "internal-ssd", wipe = true }
 ```
 
 ## Guided setup
@@ -277,8 +279,50 @@ the target to identify its exact serial, size, model and bus.
 An internal-disk rule requires bus, inclusive size bounds, exact model and
 `wipe = true`. The wizard warns about permanent data loss and requires typing
 `ERASE`. Leave the gate empty to choose another target. Positively identify the
-disk before selecting it. On `veg-xps-01`, use
-the external SSD's serial; never match its internal CachyOS disk.
+disk before selecting it.
+
+**Largest internal SSD** selects from the live disk snapshot at installation time.
+It permanently erases the single largest eligible internal SSD, including its OS and files;
+the wizard requires `ERASE`. `veg-xps-01` uses this target for its internal disk.
+**Unplug all external storage before installing with this target.** Any attached
+Thunderbolt/USB4 device beyond the host routers and their own on-board retimers
+(`N-0:P.I`) aborts the target entirely, even if its storage appears to be an
+ordinary PCIe NVMe disk. An unreadable topology also aborts. Sysfs USB/Thunderbolt/USB4 ancestry, downstream ports and PCI ancestor
+`removable`/`external_facing` flags exclude external disks. Removable, hotplug,
+rotational and mounted disks and any disk holding live media are excluded, as are
+loop, RAM and optical devices. **eMMC disks (including MMC boot devices) are always
+rejected** because their internal/non-hotplug status cannot be proved reliably.
+**Native NVMe multipath devices are always rejected** because their virtual
+`nvme-subsystem` path cannot prove physical internal ancestry. Missing safety facts
+exclude a candidate. The disk must be at least **64 GiB**, the installer's existing
+minimum, leaving room for the host OS and workspace pool.
+
+No candidate or a near-tie aborts visibly; there is no fallback. **A disk that is
+excluded only because a safety fact could not be proved also aborts the target when
+it is at least 98% of the best candidate's size**, because it might be the real
+largest internal SSD (for example a larger eMMC or multipath NVMe next to a smaller
+SATA SSD). Disks excluded for a known reason (USB, removable, rotational, mounted,
+too small) never block. Select the disk by serial on such machines. **If the next
+candidate is within 2% of the largest disk's byte size (inclusive), both count as
+a tie**, covering same-nominal-capacity SSDs from different vendors. Selection and
+the Thunderbolt/USB4 guard run again immediately before writing. Model, serial,
+byte size, bus and selection reason appear on screen and serial console. Abort
+output lists every disk with its internal, rotational, removable and hotplug
+facts, byte size, bus and exclusion reason.
+
+The target has its own required `version = 1`, independent of media version.
+It works in v1 `[install]`, v2 `[fleet.install]`, and per-machine override targets:
+
+```toml
+target = { version = 1, largest = "internal-ssd", wipe = true }
+```
+
+Older installers reject this unfamiliar target through their strict schema;
+existing blank, serial and rule configs keep their v1/v2 media versions.
+Unknown target versions, missing/false `wipe`, unknown largest policies and extra
+fields are rejected. Fleet claim, retry refusal and passkey adoption rules remain
+in force. A serial override still requires the selected disk to match its serial;
+use a verified DMI override when the disk serial is unknown.
 
 Ethernet uses DHCP. Wi-Fi asks for the SSID and a hidden passphrase. For a hub,
 run `veg cloudflare setup` separately on your own computer, then import its
@@ -351,6 +395,7 @@ github = "fake-owner" # optional provenance, never fetched by the node
 [install]
 target = "blank"
 # Alternatives (choose exactly one):
+# target = { version = 1, largest = "internal-ssd", wipe = true }
 # target = { serial = "FAKE-EXTERNAL-SSD" }
 # target = { rule = { bus = "nvme", min_size = 68719476736, max_size = 1099511627776, model = "FAKE MODEL" }, wipe = true }
 # Size bounds are bytes: 1 GiB through 1 PiB, inclusive. No model globbing.

@@ -145,3 +145,28 @@ fn tunnel_endpoint_is_supported_but_unknown_json_is_rejected() {
     let c = InstallConfig::parse(&with_endpoint).unwrap();
     assert!(!format!("{c:?}").contains("FAKE-ENDPOINT"));
 }
+
+#[test]
+fn largest_target_is_versioned_explicit_and_works_on_both_media_versions() {
+    use super::fleet::MediaConfig;
+    let target = "{ version = 1, largest = 'internal-ssd', wipe = true }";
+    let single = BASE.replace("\"blank\"", target);
+    let fleet = include_str!("../../tests/fixtures/fleet-v2.toml").replace("\"blank\"", target);
+    let override_only = format!(
+        "{}\n[[fleet.overrides]]\ndmi = 'FAKE-DMI'\ntarget = {target}\n",
+        include_str!("../../tests/fixtures/fleet-v2.toml")
+    );
+    for text in [&single, &fleet, &override_only] {
+        assert!(MediaConfig::parse(text).is_ok());
+        for bad in [
+            target.replace("version = 1, ", ""),
+            target.replace("version = 1", "version = 2"),
+            target.replace("wipe = true", "wipe = false"),
+            target.replace(", wipe = true", ""),
+            target.replace("internal-ssd", "any-disk"),
+            target.replace("wipe = true", "wipe = true, serial = 'FAKE'"),
+        ] {
+            assert!(MediaConfig::parse(&text.replace(target, &bad)).is_err());
+        }
+    }
+}
