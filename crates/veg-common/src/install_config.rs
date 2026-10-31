@@ -71,6 +71,53 @@ pub struct Owner {
 #[serde(deny_unknown_fields)]
 pub struct Install {
     pub target: Target,
+    #[serde(default)]
+    pub storage: Storage,
+}
+/// Versioned disk layout shared by single-machine and fleet media.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Storage {
+    pub version: u32,
+    pub root_gib: u64,
+}
+pub const POOL_LABEL: &str = "vegetableos-pool";
+pub const POOL_TYPE: &str = "e6d6d379-f507-44c2-a23c-238f2a3df928";
+pub const MIN_POOL_BYTES: u64 = 64 << 30;
+impl Default for Storage {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            root_gib: 100,
+        }
+    }
+}
+impl Storage {
+    /// # Errors
+    /// Unknown versions and roots outside 32–1024 GiB are refused.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.version != 1 || !(32..=1024).contains(&self.root_gib) {
+            return Err("install storage requires version = 1 and root_gib between 32 and 1024");
+        }
+        Ok(())
+    }
+    /// Three GiB cover bootc's BIOS partition, 2 GiB ESP, GPT and alignment. Small disks keep bootc's
+    /// whole-disk root rather than reserve an unusably small workspace pool. The 2 GiB ESP is
+    /// bootc 1.17.1's layout: re-check installer scenario S18 whenever bootc is bumped, because a
+    /// larger ESP would make a disk near the threshold fail after bootc has already written it.
+    #[must_use]
+    pub fn root_size(&self, disk_bytes: u64) -> Option<u64> {
+        (self.validate().is_ok() && disk_bytes >= (self.root_gib + 67) << 30)
+            .then_some(self.root_gib)
+    }
+    #[must_use]
+    pub fn summary(&self) -> String {
+        format!(
+            "{} GiB root + remaining blank workspace pool (minimum 64 GiB) on disks >= {} GiB; smaller disks: whole-disk root, NO workspace pool; minimum install disk 64 GiB",
+            self.root_gib,
+            self.root_gib + 67
+        )
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(untagged)]
@@ -190,6 +237,7 @@ impl InstallConfig {
         {
             return Err("invalid owner GitHub username");
         }
+        self.install.storage.validate()?;
         match &self.install.target {
             Target::Blank(_) => (),
             Target::Serial(t) if safe_text(&t.serial, 256) => (),

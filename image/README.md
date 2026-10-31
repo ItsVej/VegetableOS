@@ -408,14 +408,15 @@ lsblk --json --bytes --paths --tree --output NAME,TYPE,SIZE,SERIAL,FSTYPE,PTTYPE
   used after the same re-check. If poweroff itself
   fails, the installer stays stopped forever. Dry runs never write or power off.
 
-After selection, the exact invocation is:
+After selection, the invocation on disks >= 167 GiB (default sizing) is:
 
 ```sh
 bootc install to-disk --wipe --bootloader systemd --filesystem ext4 \
   --source-imgref oci:/run/initramfs/live/veg/image:veg \
   --target-transport oci \
   --target-imgref /run/initramfs/live/veg/image:veg \
-  --skip-fetch-check --karg=console=tty0 --karg=console=ttyS0,115200 /dev/disk/by-id/SELECTED
+  --skip-fetch-check --karg=console=tty0 --karg=console=ttyS0,115200 \
+  --root-size 100G /dev/disk/by-id/SELECTED
 ```
 
 We choose `--source-imgref` because bootc explicitly supports installation
@@ -751,3 +752,30 @@ Without a Cloudflare block, firstboot never enables the tunnel either.
 and may carry a verified acknowledgement later. See
 [personalised installation](../docs/personalised-install.md) for lifecycle,
 recovery and read-only media limitations. Node adoption remains Phase 8 work.
+
+## Installed root and workspace pool (#VOBP3T10)
+
+The live installer uses bootc 1.17.1's supported `install to-disk --root-size
+100G` on disks >= 167 GiB. After bootc finalizes and unmounts the target, it
+verifies the BIOS/ESP/root GPT layout and ext4 root, then appends a Linux LVM partition
+named `vegetableos-pool` using sfdisk. Read-back requires unchanged BIOS/ESP/root
+entries, the exact root size, a pool of at least 64 GiB filling the free tail,
+and no filesystem/PV signatures. Identity is checked against the selected disk;
+an unexpected layout aborts rather than shrinking, formatting or repairing it.
+The 3 GiB boot/alignment allowance makes the threshold conservative. The boot
+path remains UEFI with systemd-boot; bootc also allocates its 1 MiB BIOS-type
+GPT entry.
+
+Supported disks from 64 GiB to below the threshold install with a whole-disk OS
+root and **no workspace pool**, reported on screen and serial. Personal configs
+can set a strict versioned root size; the threshold follows that size. Details:
+[personalised installation](../docs/personalised-install.md#root-and-workspace-pool-sizing).
+First boot and hub init leave storage provisioning explicit: start Incus, then
+run `veg-node pool ensure` as root. It discovers only the exact reservation on
+the root disk, preserving blank/identity and conflicting-state checks. Existing
+whole-disk installs require a deliberate reinstall or separate storage, not an
+update-time repartition.
+
+Installer S18 boots a 200 GiB target (100 GiB root, roughly 98 GiB blank pool),
+provisions twice without a device path and checks admission. S19 boots a 64 GiB
+target and checks the no-pool report and refusal. S1–S17 remain in the suite.

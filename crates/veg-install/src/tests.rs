@@ -405,6 +405,7 @@ fn fleet_overrides_preserve_target_guards_and_reject_cross_disk_selection() {
     .unwrap();
     let snapshot = Snapshot::parse(include_str!("../fixtures/data.json")).unwrap();
     c.fleet.overrides.push(Override {
+        storage: None,
         serial: Some("INTERNAL".into()),
         dmi: None,
         hostname: Some("veg-xps-01".into()),
@@ -418,6 +419,7 @@ fn fleet_overrides_preserve_target_guards_and_reject_cross_disk_selection() {
     );
     assert!(select_fleet(&snapshot, &c, "", "/dev/sda").is_err());
     c.fleet.overrides.push(Override {
+        storage: None,
         serial: None,
         dmi: Some("FAKE-DMI".into()),
         hostname: None,
@@ -628,6 +630,7 @@ fn largest_fleet_default_and_dmi_override_obey_claim_and_serial_guards() {
         serial: "absent".into(),
     });
     c.fleet.overrides.push(Override {
+        storage: None,
         serial: None,
         dmi: Some("FAKE-DMI".into()),
         hostname: None,

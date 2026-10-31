@@ -1,4 +1,4 @@
-//! The live service's only destructive operation is bootc on the selected disk.
+//! The live service installs to one selected disk and reserves its workspace tail.
 
 use std::{
     fs,
@@ -15,6 +15,7 @@ use veg_install::{
     Device, Snapshot, boot_device, firstboot, parse_cmdline, select, select_fleet, select_target,
 };
 mod media;
+mod storage;
 
 /// OCI image *directory* layout on the read-only ISO. bootc reads blobs in place; an
 /// `oci-archive` would first be untarred into the live system's RAM-backed /var/tmp.
@@ -237,7 +238,7 @@ fn stable_path(disk: &Device) -> Option<PathBuf> {
     links.into_iter().next()
 }
 
-fn install_command(name: &str) -> Command {
+fn install_command(name: &str, root_gib: Option<u64>) -> Command {
     let mut command = Command::new("bootc");
     command.args([
         "install",
@@ -260,6 +261,9 @@ fn install_command(name: &str) -> Command {
         "--karg=console=ttyS0,115200",
         name,
     ]);
+    if let Some(size) = root_gib {
+        command.args(["--root-size", &format!("{size}G")]);
+    }
     command
 }
 
@@ -317,6 +321,18 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
         _ => select(snapshot, serial),
     };
     let disk = choose(&snapshot).map_err(|e| e.to_string())?;
+    let storage = match (&config, &boot) {
+        (Some(c), Some(boot)) => match &c.parsed {
+            MediaConfig::Single(c) => c.install.storage.clone(),
+            MediaConfig::Fleet(c) => veg_install::fleet_override(&snapshot, c, dmi, &boot.name)
+                .map_err(|e| e.to_string())?
+                .and_then(|o| o.storage.clone())
+                .unwrap_or_else(|| c.fleet.install.storage.clone()),
+        },
+        _ => veg_common::install_config::Storage::default(),
+    };
+    storage.validate()?;
+    let root_gib = storage.root_size(disk.size);
     let config_target = match (&config, &boot) {
         (Some(c), Some(boot)) => Some(match &c.parsed {
             MediaConfig::Single(c) => &c.install.target,
@@ -355,6 +371,16 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             }
         ))
     ));
+    log(&format!("Storage plan: {}", storage.summary()));
+    if let Some(root) = root_gib {
+        log(&format!(
+            "Reserving {root} GiB OS root; remaining space for blank vegetableos-pool. After boot: veg-node pool ensure"
+        ));
+    } else {
+        log(
+            "NO workspace pool: disk too small for configured root + 64 GiB pool + 3 GiB boot headroom. Installing whole-disk OS root; workspaces unavailable until separate storage is provisioned.",
+        );
+    }
     SELECTED.store(true, Ordering::SeqCst);
     log(&format!("Candidate disks: {candidates}"));
     if dry_run {
@@ -440,13 +466,32 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     }
     let target = stable_path(&disk).unwrap_or_else(|| PathBuf::from(&disk.name));
     let target = target.to_str().ok_or("non-UTF-8 device path")?.to_owned();
-    let mut command = install_command(&target);
+    let mut command = install_command(&target, root_gib);
     log(&format!(
         "Selected {} ({}); command: {command:?}",
         disk.name, target
     ));
     WRITE_STARTED.store(true, Ordering::SeqCst);
     execute(&mut command)?;
+    if let Some(root) = root_gib {
+        let installed = Snapshot::parse(&probe()?).map_err(|e| e.to_string())?;
+        let same = installed.blockdevices.iter().any(|d| {
+            d.name == disk.name
+                && d.serial == disk.serial
+                && d.size == disk.size
+                && d.major_minor == disk.major_minor
+                && !d.ro
+        });
+        if !same {
+            return Err("target disk identity changed after bootc".into());
+        }
+        // Use the physical path whose serial/size/major:minor we just checked;
+        // a by-id alias may have been retargeted since bootc opened it.
+        storage::reserve(&disk.name, root, disk.size)?;
+        log(
+            "Reserved vegetableos-pool: GPT Linux LVM, blank signatures and root extent verified; run veg-node pool ensure as root after boot.",
+        );
+    }
     if let (Some(config), Some(boot)) = (&config, &boot) {
         execute(Command::new("udevadm").args(["settle", "--timeout=30"]))?;
         media::carry(
@@ -766,8 +811,15 @@ mod tests {
     }
 
     #[test]
+    fn large_install_limits_root_using_supported_bootc_option() {
+        let command = install_command("/dev/vda", Some(100));
+        let args = command.get_args().collect::<Vec<_>>();
+        assert!(args.windows(2).any(|p| p == ["--root-size", "100G"]));
+    }
+
+    #[test]
     fn installation_is_scoped_to_one_validated_device_and_local_archive() {
-        let command = install_command("/dev/vda");
+        let command = install_command("/dev/vda", None);
         assert_eq!(command.get_program(), "bootc");
         assert_eq!(
             command.get_args().collect::<Vec<_>>(),
