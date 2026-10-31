@@ -1,0 +1,56 @@
+# Owner UI v0
+
+Build with `pnpm --filter ui build`. The hub serves the immutable build directory at
+`/usr/share/vegetableos/ui` on its owner listener only; the image build copies it
+there. API routes retain their own session middleware. Public shell assets convey
+no authority. The service worker caches only the public shell and fingerprinted
+assets; owner API responses are never cached. The build fingerprints the worker
+cache from the entry HTML so deployments update the offline shell.
+
+RP ID and origin come from `location.hostname` and `location.origin` at runtime.
+The generic image contains no fleet hostname. Both browser and node require the
+exact HTTPS origin/hostname; the node is the authority.
+
+The P4T3 API has no registration or sign-in routes: bootstrap remains root-local.
+The passkey panel accepts trusted node/server-issued `publicKey` options and emits
+standard credential JSON for the issuing verifier. Registration responses must go
+back to `veg-node approve register-finish` before the node's 120-second timeout.
+The panel never treats a browser ceremony as a signed-in session. P4T6 must add
+session verification/integration; its owner proxy must authenticate the owner
+before supplying P4T3's temporary session header. No session secret belongs in
+JavaScript or browser storage. Import the pinned credential's public base64url ID
+for operation signing. This public identifier is retained in localStorage
+(`veg-public-credential-id`), never a session token or private key; additional nodes use the same public pin.
+
+Regenerate API types using `pnpm --filter ui generate`. Typecheck and build check
+that generated types are current. TypeScript 5.9 is scoped to this package because
+openapi-typescript needs the compiler API unavailable in the native TS7 CLI.
+Queue and pending-operation types come from OpenAPI; canonical operations are also
+runtime-checked at the signing boundary. Shared Rust/browser digest vectors include
+UTF-8 ordering and the node's thaw epoch in `parameters.epoch`.
+
+The native frost dialog needs no injected styles or scroll-lock library. The owner
+listener sends CSP with Trusted Types enforcement, COOP, Permissions-Policy and
+HSTS (`max-age=31536000`). HSTS does not depend on Cloudflare configuration; its
+edge HSTS setting has not been verified here. Public-key credential get/create are
+self-only and unrelated listed browser capabilities are disabled.
+
+## Founder phone evidence (pending)
+
+The parent review record must record the date, phone/browser, exact HTTPS origin
+and RP ID, and result of these steps after P4T6 integration:
+
+1. Begin first-node registration at the trusted console; import creation options,
+   register on the phone and finish at the console within 120 seconds.
+2. Sign in using server-issued options and verify the response on the server.
+3. Import the public credential ID. Prepare a thaw and a template edit, review all
+   canonical fields and digest, approve with UV and confirm node acceptance.
+4. Confirm an altered digest refuses before a passkey prompt, expired operations
+   fail, and replayed approvals fail at the node.
+5. Cancel a frost dialog, then confirm per-bed and garden-wide frost. Confirm thaw
+   needs a fresh assertion and revoked tokens stay revoked.
+6. Install the PWA, disconnect and reopen: only the shell works; no cached owner
+   data or approval result appears. Check keyboard focus, zoom and mobile layout.
+
+Hardware-backed passkeys, Access and live Incus containment remain bench/manual
+checks; component software tests do not establish this evidence.

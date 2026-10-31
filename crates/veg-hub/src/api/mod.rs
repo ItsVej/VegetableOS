@@ -288,6 +288,54 @@ mod tests {
     use super::*;
     use tower::ServiceExt;
     #[tokio::test]
+    async fn merged_owner_router_keeps_api_denial_and_static_shell() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("index.html"), "<main>shell</main>").unwrap();
+        std::fs::write(dir.path().join("app.js"), "export {};").unwrap();
+        let session = dir.path().join("session");
+        let token = "ab".repeat(32);
+        std::fs::write(&session, &token).unwrap();
+        std::fs::set_permissions(&session, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let api = router_session(Arc::default(), session, rustix::process::geteuid().as_raw())
+            .fallback(|| async { StatusCode::FORBIDDEN });
+        let app = crate::owner_router(api, dir.path().into());
+        for (url, auth, expected) in [
+            ("/owner/status", true, 200),
+            ("/owner/approvals", true, 200),
+            ("/owner/status", false, 403),
+            ("/owner/unknown", true, 403),
+            ("/owner", false, 403),
+            ("/app.js", false, 200),
+            ("/approvals/abc", false, 200),
+        ] {
+            let mut request = Request::builder().uri(url);
+            if auth {
+                request = request.header("x-veg-owner-session", &token);
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(axum::body::Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), expected, "{url}");
+            assert_eq!(
+                response.headers()["cross-origin-opener-policy"],
+                "same-origin"
+            );
+            assert_eq!(
+                response.headers()["strict-transport-security"],
+                "max-age=31536000"
+            );
+            assert!(
+                response.headers()["content-security-policy"]
+                    .to_str()
+                    .unwrap()
+                    .contains("require-trusted-types-for")
+            );
+        }
+    }
+    #[tokio::test]
     async fn valid_hex_session_and_exact_route_mapping() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         let dir = tempfile::tempdir().unwrap();

@@ -29,3 +29,20 @@ deploy/*
 **/vegos.toml
 **/*.iso
 **/.tmp*
+
+# Public PWA source and pinned workspace metadata for the static build stage.
+!package.json
+!pnpm-workspace.yaml
+!pnpm-lock.yaml
+!tsconfig.base.json
+!biome.json
+!apps/
+apps/*
+!apps/ui/
+!apps/ui/**
+apps/ui/node_modules
+apps/ui/dist
+!crates/veg-hub/openapi.json
+apps/ui/.env
+apps/ui/.env.*
+apps/ui/**/node_modules

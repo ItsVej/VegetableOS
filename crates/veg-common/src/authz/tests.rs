@@ -603,3 +603,18 @@ fn egress_and_publish_actions_require_exact_live_single_use_owner_assertions() {
         assert_eq!(actions, 1);
     }
 }
+
+#[test]
+fn shared_operation_digest_vectors() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../fixtures/operation-digests.json")).unwrap();
+    for vector in vectors.as_array().unwrap() {
+        let operation: Operation = serde_json::from_value(vector["operation"].clone()).unwrap();
+        assert_eq!(
+            crate::identity::hex(&operation.digest()),
+            vector["digest"].as_str().unwrap(),
+            "{}",
+            vector["name"]
+        );
+    }
+}
