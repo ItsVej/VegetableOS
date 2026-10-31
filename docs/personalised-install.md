@@ -573,3 +573,84 @@ to erase inaccessible flash cells hidden by a device's wear levelling.
 The single-machine installer wipe and fleet claim both require `O_DIRECT`
 read-back on block devices and abort if unavailable. Regular ISO files may use
 the buffered fallback on filesystems that do not support direct I/O.
+
+## Browser configurator (#VOBP4T8)
+
+`apps/configurator` is a standalone static Vite/React page. Run
+`pnpm --filter configurator dev` for local development; deploy its `dist/`
+with no analytics, injected scripts, remote fonts or service workers. The normal
+recursive workspace tasks include its lint, typecheck, tests and build; no new
+mise task is needed. The shared TypeScript encoder is `packages/install-config`.
+
+The form covers single-machine and unclaimed fleet profiles, public owner keys,
+network, targets, exact overrides and existing-owner authority. Import the private
+hub block made by `veg cloudflare setup`; the page never calls Cloudflare.
+For automation parity, importing `vegos.toml` uses its exact UTF-8 bytes rather
+than reserializing. Form-generated TOML uses the encoder's insertion order;
+pass that same TOML to the CLI for identical output. Comments and ordering affect
+the embedded file and the v2 digest, so semantically equivalent TOML need not
+produce the same bytes. The shared manifest is
+[`browser-parity.json`](../crates/veg-common/tests/fixtures/browser-parity.json);
+Rust and JS both consume the original TOML and expected partition digest. Tests
+cover the full 16 MiB partition, preserved ISO regions and streamed/Blob equality.
+The FAT writer follows the byte contract above, including fixed 1980 timestamps.
+
+**Integration limitation:** authenticated release downloads remain disabled.
+The CLI has no published release URL, checksum manifest, signature format or pinned
+release key. Its ISO checks are GPT header/table CRC32, backup agreement, bounds,
+non-overlap and the FAT identity, not publisher authentication. The browser mirrors
+those checks for a local ISO and explicitly disables published downloads. There
+is no invented trust root or user-supplied checksum presented as authentication.
+Before enabling downloads, define the shared release source and signing contract
+in the CLI, pin its key in the browser, implement the same signature verification
+with WebCrypto and streaming hashing, and add signed release rejection vectors.
+This requirement remains unfinished until that upstream contract exists.
+
+The largest-internal-SSD target is supported by the base CLI and installer,
+including fleet overrides. Shared schema acceptance/rejection vectors in
+`crates/veg-common/tests/fixtures/schema-vectors.json` run in Rust and TypeScript.
+A form-generated TOML fixture is checked against the form encoder and parsed by Rust.
+
+The browser refuses combining an existing config file with a separate hub block.
+Use the CLI's `--config` plus `--hub-block` merge, then import the complete config
+alone. This avoids changing config bytes through a different TOML serializer.
+
+The page's CSP is `default-src 'self'; connect-src 'self'; script-src 'self';
+style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none';
+form-action 'none'`. It permits no third-party origin, because no release origin
+exists in the base. The committed `apps/configurator/public/_headers` supplies static-host HTTP headers
+`frame-ancestors 'none'` in CSP and `X-Content-Type-Options: nosniff` (frame-ancestors
+cannot be enforced by a meta policy). Built entry script and CSS carry SHA-384
+SRI, inserted by the Vite build plugin; inline scripts are absent. SRI does not
+protect a compromised HTML document. No secrets enter URLs, logs or web storage.
+Errors from parsers are suppressed. Successful writes reset form and file inputs
+and release the config string; binary working buffers are zeroed. JavaScript
+strings, browser file buffers and garbage collection do not offer guaranteed
+physical erasure. The Blob fallback deliberately retains the resulting private
+image until the owner clears its download URL or closes the page.
+
+Validation runs before any destination dialog. Click Save after validation to
+open the picker with a fresh user gesture. Nonempty destinations are refused;
+the API cannot distinguish new files from existing empty files. The view/export
+controls display and download the exact generated TOML as a private config file.
+
+The File System Access path copies the source in 1 MiB chunks and holds one fixed
+16 MiB replacement partition. Its progress bar reports copied bytes. Cancel aborts the stream; removal of partial
+output is attempted where the handle exposes removal, otherwise the page tells
+the owner to remove it manually. After close, the saved file is reopened, GPT is
+validated again and the partition SHA-256 is compared. A failed verification
+also triggers cleanup. Blob output receives the same layout and hash verification. The Blob
+fallback uses source slices and the partition, avoiding an explicit full-image
+ArrayBuffer, but the browser may still materialize a large download internally.
+Keep enough free disk/memory. Browsers cannot write a raw USB device here: save a
+private ISO and use a raw disk imager. The browser relies on the file API's write
+success and does not provide the CLI's uncached block-device read-back guarantees.
+
+Before publishing, perform a real-browser keyboard and screen-reader pass,
+check contrast and mobile wrapping, and exercise File System Access save/cancel,
+write failure and the Blob fallback with a multi-GiB ISO. Capture the network
+with secret canaries: expect only static assets, no upload, Cloudflare, analytics,
+or other third-party requests. Check enforced CSP and built SRI in that browser.
+Axe runs for both form modes in jsdom; its contrast rule is disabled because jsdom
+has no layout engine. These manual checks and authenticated release downloads are
+not claimed as completed by the local gate.

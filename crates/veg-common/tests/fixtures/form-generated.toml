@@ -1,0 +1,14 @@
+version = 1
+
+[owner]
+ssh_keys = [ "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key" ]
+
+[install.target]
+version = 1
+largest = "internal-ssd"
+wipe = true
+
+[network]
+[machine]
+hostname = "veg-form"
+role = "hub"

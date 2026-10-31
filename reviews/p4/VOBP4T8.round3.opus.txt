@@ -1,0 +1,48 @@
+**Not a clean review.** All four round 2 Low findings are fixed, with structured field keys and tests, and nothing has regressed. I found one new Low issue in the fallback path the remediation introduced. Apart from that one item and the two things you listed as known, there is nothing else to act on.
+
+I applied the code-review, security-review and accessibility-review criteria myself rather than starting their sub-agents.
+
+**Tests:** I ran both on this host, in this worktree, at `ffcd018`, and both passed.
+- `pnpm --filter @vegetableos/install-config test`: 91 passed.
+- `pnpm --filter ./apps/configurator test`: 15 passed (6 in round 2).
+
+I did not re-run `mise run check` or the Rust tests. I relied on the round 2 record for those, plus the fact that no Rust files changed.
+
+## The four round 2 findings
+
+| # | Status | Evidence |
+|---|---|---|
+| L1 ERASE | **Fixed** | `config.ts:22` throws `ValidationError("erase", …)`. `app.tsx:95-99` looks up the exact key, finds no mapping, and falls through to the `#erase` element, so substring matching is gone. The test at `app.test.tsx:70` checks the ERASE error text, `aria-invalid`, focus, that Target stays valid, and that Save is not offered. |
+| L2 ISO with an imported config | **Fixed** | A failure validating imported bytes is reported as `ValidationError("config")`. A missing ISO and every `locate()` failure are reported as `ValidationError("iso")` whether or not a config was imported (`app.tsx:143-157`). The `it.each` test covers both a missing ISO and a zeroed-GPT ISO alongside a valid imported config. |
+| L3 hub size and decimals | **Fixed** | The oversized hub block now carries the `hub_block` key (`config.ts:35`). Number inputs get `step=1` (`app.tsx:30`). `n()` checks every active numeric field for a non-empty safe integer before encoding and reports "Enter a whole number." (`config.ts:7-16`). The form uses `noValidate`, so this check is the one that runs. Tests cover all four fields. |
+| L4 accessible names | **Fixed** | Every help and error `<small>` is now a sibling of its `<label>`, with `htmlFor` and `aria-describedby` kept. The tests check the exact name and description, the checkbox names, and that there are zero `label small` elements. |
+
+**Key coverage:** I listed every `fail()` and `table()` key in `index.ts`. Every key a form-built config can realistically hit maps to a real input:
+- `machine`, `owner.*`, `fleet.*`, `join.*`, `adoption.*`, `network.wifi.*` and `target.*`.
+- The hub keys `hub block`, `hub credentials`, `hub block syntax` and `hub block fleet ID`, plus `hub/claim` and `cloudflare`.
+
+Only `claim`, `version`, `install`, `network` and `config` are unmapped, and the form never produces bad values for them.
+
+## No regressions
+
+- **CLI parity:** only message strings changed in `index.ts`; which configs are accepted or rejected did not. The shared vectors and the form-fixture tests still pass.
+- **CSP:** `public/_headers`, `index.html` and SRI are untouched, and no new network code was added.
+- **Save/verify:** `media.ts` is unchanged. `setPrepared` is still reached only after both config and ISO validation pass, and the new tests check that Save is not offered on every failure path.
+
+## New finding
+
+**Low 1. Some form errors now fall back to the "Existing vegos.toml" input even when nothing was imported** (`apps/configurator/src/app.tsx:95` and `:99`, `packages/install-config/src/index.ts:248` and `:260`).
+- **What happens:** an error that isn't a `ValidationError`, or that has an unmapped key such as `vegos.toml syntax` or `integer fields`, is sent to `"config"`. That happens even when the owner built the config with the form.
+- **Example:** in fleet mode, enter `[{"serial":"A","target":{"rule":{"bus":"nvme","min_size":1.5,"max_size":2147483648,"model":"X"},"wipe":true}}]` in the overrides field.
+  - `JSON.parse` gives `1.5`, which `encodeConfig` writes as a TOML float.
+  - `parseConfig`'s converter calls `fail("integer fields")` inside the `try`, and that gets re-thrown as `vegos.toml syntax`.
+  - The page shows "Check Existing vegos.toml (optional)." and focuses an input the owner never used.
+- **Relation to round 2:** this is the same kind of misrouting as round 2's L3, except the fallback field is now the config import instead of the ISO.
+- **Severity:** a narrow edge case. It doesn't affect safety, because the config is still refused and Save is never offered.
+- **Fix:** only fall back to `"config"` when a config was actually imported. Otherwise, in fleet mode with overrides present, use `"overrides"`, and use a form-level message when nothing else fits. A test with a decimal inside the overrides JSON would cover it.
+
+## Known and accepted (not counted)
+
+Authenticated downloads stay off until the separate signed-release task, and the manual browser evidence (network capture, screen-reader pass, multi-GiB save) is still pending. The record at `reviews/p4/VOBP4T8.md:75-77` says both plainly and claims neither.
+
+There was already a `/tmp/VOBP4T8.round3.opus.txt` file, so I left it alone and wrote this report only here.
