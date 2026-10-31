@@ -167,6 +167,8 @@ for package, expected in base.get('packages', {}).items():
 BASE_PACKAGES
 mkdir -p root/usr/share/vegetableos
 cp /definition/tools.json /definition/updater-pattern.txt /definition/THIRD_PARTY_NOTICES.md root/usr/share/vegetableos/
+python3 /definition/agents-md.py /work/root /toolkit.md
+chroot root chown -R ubuntu:ubuntu /home/ubuntu/.codex /home/ubuntu/.config/opencode /home/ubuntu/.mcp.json
 umount root/dev root/proc root/sys
 umount root
 losetup -d "$loop"; loop=''

@@ -37,13 +37,22 @@ try:
             with source.open('rb') as stream:
                 assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
             shutil.copyfile(source, stage / artifact['name'])
-    if sys.argv[2:] in (['--workspace'], ['--restore'], ['--containment'], ['--egress'], ['--owner-plane']):
+    if sys.argv[2:] in (['--guest-mcp'], ['--workspace'], ['--restore'], ['--containment'], ['--egress'], ['--owner-plane']):
         shutil.copyfile(root / 'xtask/itest/worktree-guest.sh', stage / 'worktree-guest.sh')
         binaries = {}
         for name in ('veg-node',):
             source = root / 'target/debug' / name
             shutil.copyfile(source, stage / name)
             binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if sys.argv[2:] in (['--guest-mcp'], ['--owner-plane']):
+            for source_name, dest in [('vegetableos-node-tenant.socket', 'node-tenant.socket'), ('vegetableos-node-tenant@.service', 'node-tenant@.service'), ('veg-broker.service', 'broker.service')]:
+                source = root / 'image/rootfs/usr/lib/systemd/system' / source_name
+                shutil.copyfile(source, stage / dest)
+                binaries[dest] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if sys.argv[2:] == ['--guest-mcp']:
+            for source in (root / 'target/debug/veg-broker', root / 'xtask/itest/guest-mcp.py'):
+                shutil.copyfile(source, stage / source.name)
+                binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
         if sys.argv[2:] == ['--egress']:
             for source in (root / 'deploy/smokescreen').iterdir():
                 if source.is_file() and not source.name.startswith('.'):

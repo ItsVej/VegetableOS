@@ -72,6 +72,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     "CREATE INDEX records_publisher_request ON records(node, actor, trust, json_extract(payload,'$.request'));",
     // New closed Decision rule code, existing payload kind.
     "SELECT 1;",
+    "INSERT INTO record_kinds VALUES ('tenant_request');",
 ];
 
 pub(super) fn migrate(conn: &mut Connection) -> Result<(), String> {

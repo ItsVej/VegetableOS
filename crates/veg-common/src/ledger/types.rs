@@ -73,6 +73,12 @@ states!(SnapshotEvent: Created, Pruned, RestoreStarted, Restored, RestoreFailed)
     deny_unknown_fields
 )]
 pub enum Payload {
+    TenantRequest {
+        task: String,
+        request_digest: String,
+        body_hex: String,
+        truncated: bool,
+    },
     Task {
         task: String,
         workspace: String,
@@ -206,10 +212,20 @@ impl Payload {
         {
             return Err("Vej scores are untrusted shadow observations only".into());
         }
+        if let Self::TenantRequest {
+            request_digest,
+            body_hex,
+            ..
+        } = self
+            && (trust != Trust::Untrusted || !digest(request_digest, 64) || !tenant_body(body_hex))
+        {
+            return Err("invalid untrusted tenant request".into());
+        }
         let value = serde_json::to_value(self).map_err(|e| e.to_string())?;
         for (key, value) in value["payload"].as_object().ok_or("invalid payload")? {
             if let Some(s) = value.as_str() {
                 let valid = match key.as_str() {
+                    "body_hex" => true, // Validated above with a separate bounded hex grammar.
                     "repo" => repository(s),
                     "branch" => branch(s),
                     _ => identifier(s),
@@ -240,4 +256,12 @@ pub struct Record {
     pub corrects: Option<i64>,
     #[serde(flatten)]
     pub data: Payload,
+}
+
+fn tenant_body(body: &str) -> bool {
+    body.len() <= 2048
+        && body.len().is_multiple_of(2)
+        && body
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }

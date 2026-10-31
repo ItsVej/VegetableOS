@@ -1,0 +1,34 @@
+[Unit]
+Description=Fixed tenant node operation
+After=incus.service
+
+[Service]
+Type=exec
+User=root
+ExecStart=/usr/bin/veg-node tenant-socket
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/vegetableos /run/vegetableos /run/incus /run/lock/lvm -/run/lvm
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# LVM queries device state through udev netlink; Incus uses the local Unix socket.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+TimeoutStartSec=150
+RuntimeMaxSec=150
+MemoryMax=256M
+TasksMax=32

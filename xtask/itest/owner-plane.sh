@@ -45,17 +45,18 @@ ready() {
     incus info ws-alpha --show-log || :
     return 1
 }
-veg-node workspace create alpha
-veg-node workspace start alpha
-ready
 systemctl stop veg-broker.service || :
 install -m 755 veg-broker /run/restore-bin/
+cp node-tenant.socket /etc/systemd/system/vegetableos-node-tenant.socket
+cp node-tenant@.service /etc/systemd/system/vegetableos-node-tenant@.service
+systemctl daemon-reload
+systemctl start vegetableos-node-tenant.socket
 install -d -m 700 /run/owner-broker /var/lib/vegetableos/snapshots
 python3 - <<'CONFIG'
 import json,time
 cap={"dollars_micros":1000000,"tokens":100000,"requests":1000}
 c={"state_dir":"/run/owner-broker/state","workspace_dir":"/var/lib/vegetableos/snapshots",
-"epoch_day":int(time.time())//86400,"listen":"10.231.0.1:8444",
+"epoch_day":int(time.time())//86400,"listen":"127.0.0.1:8444",
 "upstream":None,"credential_file":None,"route":"subscription","models":["gpt-test"],
 "price_micros":1,"task_limit":cap,"day_limit":cap,"max_output_tokens":1024,"max_input_tokens":4096}
 open('/etc/vegetableos/broker.json','w').write(json.dumps(c))
@@ -63,6 +64,9 @@ CONFIG
 chmod 600 /etc/vegetableos/broker.json
 veg-broker /etc/vegetableos/broker.json > /run/owner-broker.log 2>&1 &
 for _ in {1..50}; do [[ -S /run/owner-broker/state/control.sock ]] && break; sleep .1; done
+veg-node workspace create alpha
+veg-node workspace start alpha
+ready
 python3 - <<'ISSUE'
 import socket,json
 s=socket.socket(socket.AF_UNIX);s.connect('/run/owner-broker/state/control.sock')
@@ -108,6 +112,8 @@ REVOKED
 nft list table inet veg_panic | grep -q drop
 nft list table bridge veg_panic | grep -q drop
 if veg-node workspace start alpha; then exit 1; fi
+if veg-node tenant checkpoint alpha 2>/run/owner-plane-tenant.err; then exit 1; fi
+grep -q 'passkey thaw required' /run/owner-plane-tenant.err
 if veg-node workspace snapshot-tick; then exit 1; fi
 api -X POST "$url/nodes/restore-test-node/thaw" > /run/thaw-pending.json
 jq '{operation:.operation,assertion:{}}' /run/thaw-pending.json > /run/bad-thaw.json

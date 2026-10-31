@@ -5,6 +5,9 @@ After=network.target incus.service
 StartLimitIntervalSec=0
 ConditionPathExists=/etc/vegetableos/broker.json
 
+Requires=vegetableos-node-tenant.socket
+After=vegetableos-node-tenant.socket
+
 [Service]
 Type=exec
 User=root
@@ -21,6 +24,7 @@ StateDirectory=vegetableos/broker
 StateDirectoryMode=0700
 TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro
 BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json /var/lib/vegetableos/cliproxyapi/broker-key
+BindPaths=/run/vegetableos/node-tenant.sock
 PrivateTmp=yes
 PrivateDevices=yes
 ProtectKernelTunables=yes

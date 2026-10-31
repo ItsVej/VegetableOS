@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub(crate) enum Kind {
     Clean,
     Crash,
+    Tenant,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
@@ -22,6 +23,7 @@ impl Snapshot {
         let kind = match parts[0] {
             "clean" => Kind::Clean,
             "crash" => Kind::Crash,
+            "tenant" => Kind::Tenant,
             _ => return Err("invalid snapshot kind".into()),
         };
         let number = |s: &str| -> Result<u64, String> {
@@ -54,7 +56,7 @@ impl Snapshot {
     fn expires(&self) -> u64 {
         self.created.saturating_add(match self.kind {
             Kind::Clean => 7 * 86400,
-            Kind::Crash => 86400,
+            Kind::Crash | Kind::Tenant => 86400,
         })
     }
 }
@@ -66,7 +68,7 @@ fn prunable(rows: &[Snapshot], now: u64, limit: usize, protected: &[&str]) -> Ve
         .filter(|s| s.kind == Kind::Clean)
         .max_by_key(|s| s.order())
         .map(|s| s.name.as_str());
-    let mut sorted: Vec<_> = rows.iter().collect();
+    let mut sorted: Vec<_> = rows.iter().filter(|s| s.kind != Kind::Tenant).collect();
     sorted.sort_by_key(|s| s.order());
     let protected =
         |s: &Snapshot| newest == Some(s.name.as_str()) || protected.contains(&s.name.as_str());
@@ -75,7 +77,7 @@ fn prunable(rows: &[Snapshot], now: u64, limit: usize, protected: &[&str]) -> Ve
         .filter(|s| !protected(s) && now >= s.created && now >= s.expires())
         .map(|s| s.name.clone())
         .collect();
-    let mut left = rows.len() - selected.len();
+    let mut left = sorted.len() - selected.len();
     for s in sorted {
         if left <= limit {
             break;
@@ -282,9 +284,42 @@ fn verify_pair(project: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 fn prune(project: &str, limit: usize, protected: &[&str]) -> Result<(), String> {
+    prune_class(project, limit, protected, false)
+}
+fn tenant_prunable(rows: &[Snapshot], now: u64, limit: usize) -> Vec<String> {
+    let mut rows: Vec<_> = rows.iter().filter(|s| s.kind == Kind::Tenant).collect();
+    rows.sort_by_key(|s| s.order());
+    rows.iter()
+        .enumerate()
+        .filter(|(i, s)| {
+            *i < rows.len().saturating_sub(limit) || (now >= s.created && now >= s.expires())
+        })
+        .map(|(_, s)| s)
+        .map(|s| s.name.clone())
+        .collect()
+}
+fn tenant_budget(rows: &[Snapshot], now: u64, interval: u64) -> Result<(), String> {
+    if rows
+        .iter()
+        .any(|s| s.kind == Kind::Tenant && now < s.created.saturating_add(interval))
+    {
+        return Err("tenant checkpoint rate limit".into());
+    }
+    Ok(())
+}
+fn prune_class(
+    project: &str,
+    limit: usize,
+    protected: &[&str],
+    tenant: bool,
+) -> Result<(), String> {
     allow_start(project)?; // An interrupted restore pins every pair for recovery.
     let all = rows(project)?;
-    for name in prunable(&all, clock()?, limit, protected) {
+    for name in if tenant {
+        tenant_prunable(&all, clock()?, limit)
+    } else {
+        prunable(&all, clock()?, limit, protected)
+    } {
         let s = Snapshot::parse(&name)?;
         // A failed deletion leaves a non-ready record and blocks more captures.
         save(project, &s, false, true)?;
@@ -294,7 +329,12 @@ fn prune(project: &str, limit: usize, protected: &[&str]) -> Result<(), String> 
         remove(&directory(project)?, &format!("{name}.json"))?;
         println!("SNAPSHOT-PRUNED: {project} {name}");
     }
-    if rows(project)?.len() > limit {
+    if rows(project)?
+        .iter()
+        .filter(|s| (s.kind == Kind::Tenant) == tenant)
+        .count()
+        > limit
+    {
         return Err("snapshot count cap is pinned; refusing capture".into());
     }
     Ok(())
@@ -344,7 +384,7 @@ fn recover_pending(
     let owner = if marker.exists() {
         let name = fs::read_to_string(&marker).map_err(|e| e.to_string())?;
         let snapshot = Snapshot::parse(&name)?;
-        if snapshot.kind != Kind::Crash {
+        if !matches!(snapshot.kind, Kind::Crash | Kind::Tenant) {
             return Err("invalid capture freeze marker".into());
         }
         Some(name)
@@ -359,14 +399,17 @@ fn recover_pending(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?
         .into_iter()
-        .filter(|e| e.file_name().to_string_lossy().starts_with("crash-"))
+        .filter(|e| {
+            e.file_name().to_string_lossy().starts_with("crash-")
+                || e.file_name().to_string_lossy().starts_with("tenant-")
+        })
         .map(|e| {
             safe_path(&e.path())?;
             let record: Record =
                 serde_json::from_slice(&fs::read(e.path()).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
             if e.file_name().to_str() != Some(&format!("{}.json", record.snapshot.name))
-                || record.snapshot.kind != Kind::Crash
+                || !matches!(record.snapshot.kind, Kind::Crash | Kind::Tenant)
             {
                 return Err("invalid crash journal record".into());
             }
@@ -436,11 +479,17 @@ fn freeze_for_capture(
     durable(dir, CAPTURE_FREEZE, name.as_bytes())?;
     freeze()
 }
+#[allow(clippy::too_many_lines)] // Keep panic admission, retention and paired capture in one auditable sequence.
 pub(crate) fn capture(
     project: &str,
     kind: Kind,
     protected: &[&str],
 ) -> Result<Option<Snapshot>, String> {
+    // Tenant captures must refuse before pruning or freezing, including when only the
+    // broker revocation or nft fence survived panic. The caller holds the workspace lock.
+    if kind == Kind::Tenant {
+        crate::panic::allow_operations()?;
+    }
     // A crash capture freezes the VM, and resuming it needs the full (broker and nft) panic
     // check. Never freeze a VM this capture could not resume: skip it while that check fails.
     if kind == Kind::Crash
@@ -457,8 +506,22 @@ pub(crate) fn capture(
     if instance["status_code"] != expected {
         return Err("clean capture requires stopped VM; crash capture requires running VM".into());
     }
-    prune(project, CAP - 1, protected)?;
-    if kind == Kind::Crash {
+    if kind == Kind::Tenant {
+        let interval = std::env::var("VEG_TENANT_CHECKPOINT_INTERVAL_SECONDS")
+            .map_or(Ok(600), |s| {
+                s.parse::<u64>().map_err(|_| "invalid checkpoint interval")
+            })?;
+        if interval == 0 {
+            return Err("checkpoint interval must be positive".into());
+        }
+        tenant_budget(&rows(project)?, clock()?, interval)?;
+        prune_class(project, 7, &[], true)?;
+    } else {
+        prune(project, CAP - 1, protected)?;
+    }
+    if kind == Kind::Clean {
+        crate::pool::snapshot_admit()?;
+    } else {
         let mut admitted = false;
         crash_if_admitted(crate::pool::snapshot_admit(), || {
             admitted = true;
@@ -467,14 +530,14 @@ pub(crate) fn capture(
         if !admitted {
             return Ok(None);
         }
-    } else {
-        crate::pool::snapshot_admit()?;
     }
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?;
     let label = if kind == Kind::Clean {
         "clean"
+    } else if kind == Kind::Tenant {
+        "tenant"
     } else {
         "crash"
     };
@@ -493,7 +556,7 @@ pub(crate) fn capture(
     }
     save(project, &s, false, false)?;
     let started = Instant::now();
-    if kind == Kind::Crash {
+    if kind != Kind::Clean {
         freeze_for_capture(&directory(project)?, &s.name, || {
             ws::state(project, "freeze")
         })?;
@@ -519,7 +582,7 @@ pub(crate) fn capture(
     })();
     // Always attempt resume even when either storage operation fails. If the
     // process is killed, the next tick recovers only a proven no-mutation record.
-    if kind == Kind::Crash {
+    if kind != Kind::Clean {
         let resumed = ws::state(project, "unfreeze");
         println!(
             "SNAPSHOT-PAUSE: {project} {:.3} ms (freeze request through resume completion)",
@@ -679,6 +742,7 @@ fn tick() -> Result<(), String> {
                     }
                 })?;
             }
+            prune_class(project, 8, &[], true)?;
             prune(project, CAP, &[])?;
             if instance["status_code"] == 103 {
                 capture(project, Kind::Crash, &[])?;
@@ -698,7 +762,7 @@ fn tick() -> Result<(), String> {
 }
 pub(crate) fn accepts(args: &[String]) -> bool {
     matches!(args, [a] if a == "snapshot-tick")
-        || matches!(args, [a,_] if a == "snapshot" || a == "snapshots")
+        || matches!(args, [a,_] if a == "snapshot" || a == "snapshots" || a == "checkpoint" || a == "tenant-checkpoint")
         || matches!(args, [a,_,flag] if a == "snapshot" && flag == "--stop")
         || matches!(args, [a,_,_,flag] if a == "restore" && (flag == "--break-glass" || flag == "--prepare"))
         || matches!(args, [a,_,_,flag,_] if a == "restore" && flag == "--approval")
@@ -706,6 +770,12 @@ pub(crate) fn accepts(args: &[String]) -> bool {
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     match args[0].as_str() {
         "snapshot-tick" => tick(),
+        "tenant-checkpoint" => capture(&args[1], Kind::Tenant, &[])?
+            .ok_or_else(|| "checkpoint skipped: pool admission".into())
+            .map(|_| ()),
+        "checkpoint" => capture(&args[1], Kind::Crash, &[])?
+            .ok_or_else(|| "checkpoint skipped: pool admission".into())
+            .map(|_| ()),
         "snapshot" => clean(&args[1], args.len() == 3),
         "restore" => {
             if crate::init::effective_uid()? != "0" {
@@ -751,6 +821,15 @@ pub(crate) fn forget(project: &str) -> Result<(), String> {
     let dir = directory(project)?;
     safe_path(&dir)?;
     fs::remove_dir_all(dir).map_err(|e| e.to_string())
+}
+
+pub(crate) fn latest_tenant(project: &str) -> Result<Value, String> {
+    let snapshot = rows(project)?
+        .into_iter()
+        .filter(|s| s.kind == Kind::Tenant)
+        .max_by_key(Snapshot::order)
+        .ok_or("checkpoint unavailable")?;
+    Ok(json!({"snapshot":snapshot.name,"timestamp":snapshot.created}))
 }
 
 #[cfg(test)]
@@ -1059,6 +1138,68 @@ mod tests {
         assert_eq!(prunable(&rows[3..], 86402, 64, &[]), vec!["crash-2-1"]);
         let edge = Snapshot::parse("crash-18446744073709551615-0").unwrap();
         assert!(prunable(&[edge], 100, 64, &[]).is_empty());
+    }
+    #[test]
+    fn checkpoint_projection_and_recovery_use_only_tenant_metadata() {
+        let _journal = Journal::new();
+        let s = Snapshot::parse("tenant-10-1").unwrap();
+        save("alpha", &s, true, true).unwrap();
+        save("alpha", &Snapshot::parse("clean-20-1").unwrap(), true, true).unwrap();
+        assert_eq!(
+            latest_tenant("alpha").unwrap(),
+            json!({"snapshot":"tenant-10-1","timestamp":10})
+        );
+        let dir = directory("alpha").unwrap();
+        durable(&dir, CAPTURE_FREEZE, s.name.as_bytes()).unwrap();
+        recover_pending(&dir, true, || Ok(())).unwrap();
+        allow_start("alpha").unwrap();
+    }
+    #[test]
+    fn tenant_bursts_cannot_evict_owner_history() {
+        let mut rows = vec![
+            Snapshot::parse("clean-1-0").unwrap(),
+            Snapshot::parse("crash-1-0").unwrap(),
+        ];
+        for now in 1000..1100 {
+            if tenant_budget(&rows, now, 600).is_ok() {
+                rows.push(Snapshot::parse(&format!("tenant-{now}-0")).unwrap());
+            }
+        }
+        assert_eq!(rows.len(), 3);
+        assert!(tenant_budget(&rows, 1599, 600).is_err());
+        assert!(tenant_budget(&rows, 1600, 600).is_ok());
+        assert!(tenant_budget(&rows, 1, 600).is_err());
+        for now in 2..20 {
+            rows.push(Snapshot::parse(&format!("tenant-{now}-0")).unwrap());
+        }
+        let prune = tenant_prunable(&rows, 0, 7);
+        assert_eq!(prune.len(), rows.len() - 2 - 7);
+        assert!(prune.iter().all(|name| name.starts_with("tenant-")));
+        let owner = prunable(&rows, 0, 64, &[]);
+        assert!(owner.is_empty());
+    }
+    #[test]
+    fn tenant_expiry_preserves_owner_recent_and_future_snapshots() {
+        let rows: Vec<_> = [
+            "clean-0-0",
+            "crash-0-0",
+            "tenant-1-0",
+            "tenant-2-0",
+            "tenant-90000-0",
+        ]
+        .iter()
+        .map(|name| Snapshot::parse(name).unwrap())
+        .collect();
+        assert!(tenant_prunable(&rows, 0, 8).is_empty());
+        assert_eq!(tenant_prunable(&rows, 86401, 8), vec!["tenant-1-0"]);
+        assert_eq!(
+            tenant_prunable(&rows, 86402, 8),
+            vec!["tenant-1-0", "tenant-2-0"]
+        );
+        assert_eq!(
+            tenant_prunable(&rows, 86402, 1),
+            vec!["tenant-1-0", "tenant-2-0"]
+        );
     }
     #[test]
     fn names_bind_kind_and_creation_time() {

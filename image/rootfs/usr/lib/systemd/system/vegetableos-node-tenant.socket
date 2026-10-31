@@ -1,0 +1,11 @@
+[Unit]
+Description=Root-local tenant node operations
+
+[Socket]
+ListenStream=/run/vegetableos/node-tenant.sock
+SocketMode=0600
+DirectoryMode=0755
+SocketUser=root
+SocketGroup=root
+Accept=yes
+MaxConnections=16

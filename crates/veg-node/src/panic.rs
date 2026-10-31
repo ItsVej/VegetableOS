@@ -1280,6 +1280,59 @@ mod tests {
         }
     }
     #[test]
+    fn tenant_checkpoint_refuses_every_panic_barrier_before_capture() {
+        let fixture = Fixture::new();
+        let args = ["tenant-checkpoint".into(), "alpha".into()];
+        for path in [marker(), fallback()] {
+            fs::write(&path, "active").unwrap();
+            assert!(ws::run(&args).unwrap_err().contains("panic"));
+            fs::remove_file(path).unwrap();
+        }
+        for state in [
+            "clear",
+            "broker",
+            "nft",
+            "broker-unavailable",
+            "nft-unavailable",
+        ] {
+            EFFECT.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |action, _| match action {
+                    "panic_status" if state == "broker" => Ok(json!("active")),
+                    "panic_status" if state == "broker-unavailable" => Err("unavailable".into()),
+                    "panic_status" => Ok(json!("clear")),
+                    "drop-status" if state == "nft-unavailable" => Err("unavailable".into()),
+                    "drop-status" => Ok(json!(state == "nft")),
+                    _ => panic!("tenant checkpoint reached capture effect {action}"),
+                }));
+            });
+            let expected = match state {
+                "broker" | "nft" => Some("node panic containment active; passkey thaw required"),
+                "broker-unavailable" | "nft-unavailable" => Some("unavailable"),
+                _ => None,
+            };
+            let error =
+                crate::snapshot::capture("alpha", crate::snapshot::Kind::Tenant, &[]).unwrap_err();
+            if let Some(expected) = expected {
+                // Refused by the tenant guard itself, not by a later Incus failure.
+                assert_eq!(error, expected, "{state}");
+                assert_eq!(ws::run(&args).unwrap_err(), expected, "{state}");
+            } else {
+                // Positive control: with every panic state clear the guard lets the call through,
+                // and it only fails later because no Incus instance exists in a unit test.
+                assert!(
+                    !error.contains("panic containment") && error != "unavailable",
+                    "{error}"
+                );
+            }
+        }
+        assert_eq!(
+            fs::read_dir(fixture.0.path().join("snapshots/alpha"))
+                .unwrap()
+                .count(),
+            0
+        );
+    }
+    #[test]
     fn narrowing_checks_only_files_while_widening_requires_broker_and_nft() {
         let _fixture = Fixture::new();
         let narrowing = [

@@ -165,7 +165,11 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         .strip_prefix("Bearer ")
         .unwrap_or("")
         .to_owned();
-    let authentication = shared.lock().map_err(|_| "lock")?.authenticate(&token);
+    let authentication = if request.url() == "/tenant" {
+        shared.lock().map_err(|_| "lock")?.tenant_scope(&token)
+    } else {
+        shared.lock().map_err(|_| "lock")?.authenticate(&token)
+    };
     let Ok((workspace, task)) = authentication else {
         static LAST_LOG: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let now = crate::now();
@@ -194,6 +198,19 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         workspace,
     };
     let path = request.url().to_owned();
+    if path == "/tenant" && request.method() == &tiny_http::Method::Post {
+        let result = request.body().and_then(|bytes| {
+            tenant_request(shared, &token, &bytes, crate::tenant::node).map_err(io::Error::other)
+        });
+        match result {
+            Ok(value) => {
+                let _ = request
+                    .respond(Response::from_string(value.to_string()).with_header(json_header()));
+            }
+            Err(_) => reply(request, 400, "tenant request refused"),
+        }
+        return Ok(());
+    }
     let models = path == "/v1/models" && request.method() == &tiny_http::Method::Get;
     if !(models
         || request.method() == &tiny_http::Method::Post
@@ -716,6 +733,36 @@ impl Drop for Watchdog {
             let _ = thread.join();
         }
     }
+}
+
+pub(crate) fn tenant_request(
+    shared: &Shared,
+    token: &str,
+    bytes: &[u8],
+    call: impl FnOnce(&str, &str) -> Result<Value>,
+) -> Result<Value> {
+    let value = shared.lock().map_err(|_| "lock")?.tenant(token, bytes)?;
+    if let (Some(action), Some(workspace)) =
+        (value["node_action"].as_str(), value["workspace"].as_str())
+    {
+        // Identity was resolved at startup; action I/O holds no broker mutex.
+        tenant_node(shared, token, action, workspace, call)
+    } else {
+        Ok(value)
+    }
+}
+
+pub(crate) fn tenant_node(
+    shared: &Shared,
+    token: &str,
+    action: &str,
+    workspace: &str,
+    call: impl FnOnce(&str, &str) -> Result<Value>,
+) -> Result<Value> {
+    shared.lock().map_err(|_| "lock")?.authenticate(token)?;
+    let value = call(action, workspace)?;
+    shared.lock().map_err(|_| "lock")?.authenticate(token)?;
+    Ok(value)
 }
 
 #[cfg(test)]
