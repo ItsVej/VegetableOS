@@ -171,24 +171,29 @@ print('TEMPLATE-RUNTIME-OFFLINE PASS: uv venv and cargo compile/run without netw
 assert pathlib.Path('/proc/sys/kernel/apparmor_restrict_unprivileged_userns').read_text().strip() == '1'
 assert pathlib.Path('/sys/module/apparmor/parameters/enabled').read_text().strip() == 'Y'
 profiles = pathlib.Path('/sys/kernel/security/apparmor/profiles').read_text().splitlines()
-for profile in ('vegetableos-chromium', 'vegetableos-headless'):
-    assert profile + ' (unconfined)' in profiles, profiles
-profile = pathlib.Path('/etc/apparmor.d/vegetableos-chromium').read_text()
-assert profile.count('userns,') == 2 and '*' not in profile
-assert '/opt/vegetableos/playwright/chromium-1223/chrome-linux64/chrome.real ' in profile
-assert '/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell.real ' in profile
-print('TEMPLATE-APPARMOR PASS: userns restriction=1; two exact pinned binary profiles loaded', flush=True)
-# Check the launchers/real binaries and every ancestor are root-owned and not
-# writable by the workspace user. The exact .real profile also covers the
-# zygote/renderer re-exec through /proc/self/exe (observed below as root).
+assert 'vegetableos-brave (unconfined)' in profiles, profiles
+profile = pathlib.Path('/etc/apparmor.d/vegetableos-brave').read_text()
+assert profile.count('userns,') == 1 and '*' not in profile
+real_browser = '/opt/brave.com/brave/brave.real'
+assert real_browser + ' ' in profile
+print('TEMPLATE-APPARMOR PASS: userns restriction=1; exact Brave binary profile loaded', flush=True)
 browser_paths = {
     'chromium': '/opt/vegetableos/playwright/chromium-1223/chrome-linux64/chrome',
-    'headless-shell': '/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell',
+    'default': '/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/chrome-headless-shell',
+    'chrome': '/opt/google/chrome/chrome',
 }
-for binary in browser_paths.values():
-    for leaf in (pathlib.Path(binary), pathlib.Path(binary + '.real')):
-        for path in (leaf, *leaf.parents):
-            assert path.stat().st_uid == 0 and path.stat().st_mode & 0o022 == 0, path
+for binary in (*browser_paths.values(), real_browser, '/opt/brave.com/brave/brave'):
+    for path in (pathlib.Path(binary), *pathlib.Path(binary).parents):
+        assert path.stat().st_uid == 0 and path.stat().st_mode & 0o022 == 0, path
+assert not pathlib.Path('/opt/brave.com/brave/chrome-sandbox').exists()
+assert not pathlib.Path('/opt/brave.com/brave/cron').exists()
+policy = json.load(open('/etc/brave/policies/managed/vegetableos.json'))
+for key in ('BraveRewardsDisabled', 'BraveWalletDisabled', 'BraveVPNDisabled', 'TorDisabled', 'BraveNewsDisabled'):
+    assert policy[key] is True, key
+for key in ('BraveAIChatEnabled', 'BraveLocalAIEnabled', 'BraveP3AEnabled', 'BraveStatsPingEnabled',
+            'BraveWebDiscoveryEnabled', 'MetricsReportingEnabled', 'ComponentUpdatesEnabled'):
+    assert policy[key] is False, key
+print('TEMPLATE-BRAVE-POLICY PASS: root-managed Brave services/telemetry/component policies; no updater or setuid helper', flush=True)
 
 
 def browser_check(command, cwd='/home/ubuntu'):
@@ -200,14 +205,23 @@ def browser_check(command, cwd='/home/ubuntu'):
         subprocess.run(['chown', 'ubuntu:ubuntu', directory], check=True)
         ready = pathlib.Path(directory) / 'ready.json'
         with concurrent.futures.ThreadPoolExecutor(max_workers=1) as executor:
-            future = executor.submit(login, [*command, '--inspection-dir=' + directory], cwd=cwd)
+            trace = pathlib.Path(directory) / 'connect.trace'
+            def traced():
+                # Trace as root across runuser, browser, sandboxed children and
+                # shutdown. An unprivileged tracer would interfere with userns.
+                return subprocess.run(['strace', '-f', '-qq', '-s', '256', '-e', 'trace=connect', '-o', str(trace),
+                    'runuser', '-u', 'ubuntu', '--', 'env', '-i', 'HOME=/home/ubuntu',
+                    'USER=ubuntu', 'LOGNAME=ubuntu', 'PATH=/usr/bin:/bin', '/usr/bin/fish', '--login',
+                    '-c', shlex.join([*command, '--inspection-dir=' + directory])],
+                    capture_output=True, text=True, cwd=cwd, timeout=120)
+            future = executor.submit(traced)
             while not future.done():
                 if ready.exists():
                     report = json.loads(ready.read_text())
                     engine = report['engine']
                     browser_pid, = (p['id'] for p in report['processInfo'] if p['type'] == 'browser')
                     pids = {browser_pid, *(p['id'] for p in report['processInfo'] if p['type'] == 'renderer')}
-                    expected = 'vegetableos-chromium' if engine == 'chromium' else 'vegetableos-headless'
+                    expected = 'vegetableos-brave'
                     while pids:
                         pid = pids.pop()
                         proc = pathlib.Path(f'/proc/{pid}')
@@ -218,7 +232,7 @@ def browser_check(command, cwd='/home/ubuntu'):
                         kind_match = re.search(rb'(?:^|[\x00 ])--type=([^\x00 ]+)', args)
                         kind = kind_match[1].decode() if kind_match else 'browser'
                         label = (proc / 'attr/current').read_text().strip()
-                        assert executable == browser_paths[engine] + '.real', (pid, kind, executable)
+                        assert executable == real_browser, (pid, kind, executable)
                         assert label in (expected, expected + ' (unconfined)'), (pid, kind, label)
                         seen.add((engine, kind))
                         if pid != browser_pid:
@@ -227,10 +241,13 @@ def browser_check(command, cwd='/home/ubuntu'):
                             pids.add(parent)
                     ready.unlink()
                     (pathlib.Path(directory) / 'checked').touch()
-                    print(f'TEMPLATE-BROWSER-REEXEC PASS: {engine} browser/zygote/renderer exe={browser_paths[engine]}.real profile={expected}', flush=True)
+                    print(f'TEMPLATE-BROWSER-REEXEC PASS: {engine} browser/zygote/renderer exe={real_browser} profile={expected}', flush=True)
                 time.sleep(0.02)
             result = future.result()
-    print(result.stdout, result.stderr, flush=True)
+        sys.path.insert(0, '/usr/share/vegetableos')
+        from brave_trace import verify_connects
+        print(result.stdout, result.stderr, flush=True)
+        verify_connects(trace.read_text())
     assert result.returncode == 0, 'sandboxed browser test failed'
     for engine in browser_paths:
         for kind in ('browser', 'zygote', 'renderer'):
@@ -270,18 +287,17 @@ with tempfile.TemporaryDirectory(prefix='playwright-project-', dir='/home/ubuntu
         assert json.loads(package.read_text())['version'] == artifact['version']
     browser_check(['env', '-u', 'NODE_PATH', 'node', '--no-global-search-paths', str(project_script), '--project-local'], cwd=directory)
     browser_check(['env', '-u', 'NODE_PATH', 'node', '--no-global-search-paths', str(project_script), '--project-local', '--disable-sandboxes'], cwd=directory)
-# Scratch-only negative controls: alter launch selection, never the assertion or
-# installed files. Both real binaries must render, then fail the same assertion.
+# Scratch-only negative control: Brave must render, then fail the unchanged assertion.
 with tempfile.TemporaryDirectory(prefix='browser-red-', dir='/home/ubuntu') as directory:
     subprocess.run(['chown', 'ubuntu:ubuntu', directory], check=True)
-    for engine, binary in browser_paths.items():
+    for engine, binary in [('brave', real_browser)]:
         source = script.read_text()
-        channel = '"chromium"' if engine == 'chromium' else 'undefined'
-        source = source.replace('for (const channel of [undefined, "chromium"])', 'for (const channel of [' + channel + '])')
-        launch = 'const browser = await chromium.launch({ headless: true, channel, args });'
+        channel = 'undefined'
+        source = source.replace('for (const channel of [undefined, "chromium", "chrome"])', 'for (const channel of [' + channel + '])')
+        launch = 'const browser =\n        channel || args.length ? await chromium.launch({ channel, args }) : await chromium.launch();'
         assert source.count(launch) == 1
         source = source.replace(launch, 'const browser = await chromium.launch({ headless: true, executablePath: '
-                                + json.dumps(binary + '.real') + ', args: ["--no-sandbox"] });')
+                                + json.dumps(binary) + ', args: ["--no-sandbox"] });')
         scratch = pathlib.Path(directory) / (engine + '.cjs')
         scratch.write_text(source)
         result = login(['node', str(scratch)])
@@ -405,7 +421,7 @@ for tool in manifest['tools']:
 for project in ('ast-grep', 'yq', 'duckdb', 'watchexec', 'uv', 'mise', 'volta',
                 'node', 'pnpm', 'bun', 'ruff', 'rust', 'tofu', 'terraform',
                 'kubectl', 'helm', 'kubeconform', 'gitleaks', 'trivy', 'sops', 'hello-world', 'playwright', 'playwright-core',
-                'chromium', 'chromium-headless-shell'):
+                'brave'):
     directory = pathlib.Path('/usr/share/doc/vegetableos') / project
     assert directory.is_dir() and any(directory.iterdir()), project
 terraform_licenses = list(pathlib.Path('/usr/share/doc/vegetableos/terraform').glob('*LICENSE.txt'))
@@ -445,8 +461,8 @@ print(f'TEMPLATE-UPDATERS PASS: {len(updaters)} masked and inactive units; no ap
 # files in /usr/local and /opt, rather than treating parser constants as keys.
 release_bins = {(pathlib.Path('/usr/local/bin') / t['name']).resolve()
                 for t in manifest['tools'] if 'package' not in t}
-release_bins.update(pathlib.Path(binary + '.real') for binary in browser_paths.values())
-release_bins.update(pathlib.Path('/opt/vegetableos/playwright').rglob('chrome_crashpad_handler'))
+release_bins.add(pathlib.Path(real_browser))
+release_bins.add(pathlib.Path('/opt/brave.com/brave/chrome_crashpad_handler'))
 release_bins.update(pathlib.Path('/usr/local/libexec') / name for name in ('terraform', 'tofu', 'sops', 'trivy'))
 # These four public npm reference files contain the same XXXX key placeholder.
 # Exempt only the exact bytes extracted from the checksum-locked Node archive;
@@ -457,19 +473,8 @@ public_references = {
     "/home/ubuntu/.volta/tools/image/node/24.19.0/lib/node_modules/npm/docs/content/using-npm/config.md": "8098f0448d103e7a959665689661023509fc1367d4425913b4a43aad91aa597e",
     "/home/ubuntu/.volta/tools/image/node/24.19.0/lib/node_modules/npm/docs/output/using-npm/config.html": "31c4eb228602871ede0126a9f573db0e343887c671ccc6f7681593798379df78"
 }
-# Adjacent public Dutch ChromeOS kiosk strings match the token heuristic.
-# As with npm references, changed bytes must pass the ordinary credential scan.
-public_references.update({
-    "/opt/vegetableos/playwright/chromium-1223/chrome-linux64/locales/nl.pak": "90c6cbf2ece006ef29282fb0c60187e20f71840637942a046ae3887415226337",
-    "/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/locales/nl.pak": "90c6cbf2ece006ef29282fb0c60187e20f71840637942a046ae3887415226337"
-})
-# Verified browser ELF libraries also contain public generated sk- identifiers.
-public_references.update({
-    "/opt/vegetableos/playwright/chromium-1223/chrome-linux64/libvk_swiftshader.so": "943425f2e82c9cc4c0e1ecd5680c14b595cae18f23878757c405e0ee4ca5b219",
-    "/opt/vegetableos/playwright/chromium-1223/chrome-linux64/libvulkan.so.1": "8848d82cedd4bea8f3e4cb27d4defd05cb34d640aa9fc9917601a1cac0575fdc",
-    "/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/libvk_swiftshader.so": "943425f2e82c9cc4c0e1ecd5680c14b595cae18f23878757c405e0ee4ca5b219",
-    "/opt/vegetableos/playwright/chromium_headless_shell-1223/chrome-headless-shell-linux64/libvulkan.so.1": "8848d82cedd4bea8f3e4cb27d4defd05cb34d640aa9fc9917601a1cac0575fdc"
-})
+# Public Brave resources: exemptions require exact verified package bytes.
+public_references.update({'/opt/brave.com/brave/libvk_swiftshader.so': 'fe223029200bdafad59b4313903797c39d62d3239f4736e2047a24358949f9b3', '/opt/brave.com/brave/libvulkan.so.1': '51f3b10270214f9a51ce99f9842a398fbcd8adf569e0f064d728f40657d0b861', '/opt/brave.com/brave/locales/de.pak': '9e379167adf77d4c59a942f815196c11c6cf453104b84de8b030f5539865330f', '/opt/brave.com/brave/locales/nb.pak': '4047b85ad3c6f11d3cd70bb3bf165620f37345b9fb3cf6ef95a343d87f1babc3', '/opt/brave.com/brave/locales/nl.pak': '5e932a0a6c7289f2b6803d6fa3eb157c408a1718efef43ef57f74355edf4b4e7'})
 secret = re.compile(rb'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})')
 for directory in ('/etc', '/root', '/home', '/var/lib', '/opt', '/usr/local'):
     for current, dirs, files in os.walk(directory):

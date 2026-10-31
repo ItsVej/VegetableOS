@@ -1072,7 +1072,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
 
 Stack: `vob-p3-broker`  
 Base: `master` at the approved Phase 2 tip  
-PR order: `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t6-codex-live` -> `vob/p3/t7-gate`
+PR order: `vob/p3/t7-brave` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t6-codex-live` -> `vob/p3/t8-gate` (#VOBP3T7 was added after the plan and has no dependencies, so it sits at the bottom)
 
 - [ ] #VOBP3T1 Add the ledger in `veg-common::ledger`:
   - per-node SQLite that guests cannot write to;
@@ -1210,7 +1210,14 @@ PR order: `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `v
   - Opus review: OPUS(#VOBP3T6; `code-review`, `security-review`; ordering gate, absence of direct-provider fallback).
   - Commit: `#VOBP3T6: Gate live Codex on containment drill 2`
 
-- [ ] #VOBP3T7 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T6.
+- [ ] #VOBP3T7 Replace Google's Chrome for Testing and chrome-headless-shell in the workspace template with **headless Brave** (decision 45; Phase 2 gate run 2, F2). Added after the plan; it has no Phase 3 dependencies and sits at the bottom of the stack.
+  - Pinned Brave release from Brave's signed packages, hash-locked and installed offline; Playwright keeps working for any copy through the #VOBP2T5 launchers and AppArmor profile, with the sandbox always on; Brave's online features off by managed policy.
+  - Evidence: template built twice with identical `tools.json` and notices; `IT` template (Playwright renders through Brave from the global and a project-local package; sandbox and red checks; no outside connect attempts under `strace`), workspace and worktree pass.
+  - PR: base `master`.
+  - Opus review: OPUS(#VOBP3T7; `code-review`, `security-review`; sandbox and launcher parity, policy hardening, licences, no network).
+  - Commit: `#VOBP3T7: Replace Chrome for Testing with headless Brave`
+
+- [ ] #VOBP3T8 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T7.
   - Review:
     - Inspect the full stack, with a security focus on the broker, egress and publisher.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1224,10 +1231,10 @@ PR order: `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `v
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P3 T1..T6] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
+        S[P3 T1..T7] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
       ```
-  - Opus review: OPUS(#VOBP3T7; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP3T7: Record independent Phase 3 review`
+  - Opus review: OPUS(#VOBP3T8; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP3T8: Record independent Phase 3 review`
 
 ## Phase 4: Hub v0, owner authorisation and UI v0 (week 4)
 

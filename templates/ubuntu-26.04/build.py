@@ -112,7 +112,7 @@ def verify_root_growth(before, after):
 def install_debs(cache, root, lock):
     # Reject stale/foreign inputs before copying or invoking dpkg. The keyring
     # is a verified build input, explicitly excluded from the install list.
-    locked = {a['name'] for a in lock['artifacts'] if a.get('kind') in ('deb', 'keyring')}
+    locked = {a['name'] for a in lock['artifacts'] if a.get('kind') in ('deb', 'keyring') or a.get('browser') == 'brave'}
     staging = root / 'opt/template-debs'
     for directory in (cache, staging):
         unexpected = {p.name for p in directory.glob('*.deb')} - locked

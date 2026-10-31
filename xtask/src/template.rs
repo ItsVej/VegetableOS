@@ -133,20 +133,12 @@ fn notices(definition: &str) -> Result<String, String> {
     )
     .map_err(|e| e.to_string())?;
     text.push_str("## Browser, document and media licences\n\n\
-                   Playwright and playwright-core are Apache-2.0. The browser archives in downloads.json\n\
-                   are Google Chrome for Testing and chrome-headless-shell from the Chrome for Testing\n\
-                   distribution, exposed through the historical chromium command names. For full Chrome\n\
-                   for Testing, the maintainer confirms that Google Chrome terms apply to the binary:\n\
-                   https://github.com/GoogleChromeLabs/chrome-for-testing/issues/21 and\n\
-                   https://www.google.com/chrome/terms/ (LicenseRef-Google-Chrome-Terms). Chromium source\n\
-                   includes BSD-3-Clause code and many other component licences. The pinned headless-shell\n\
-                   archive's LICENSE.headless_shell starts with Chromium BSD-3-Clause and retains its\n\
-                   complete bundled third-party notices. Full Chrome also includes WidevineCdm/LICENSE,\n\
-                   which states that Widevine is proprietary and needs a separate distribution agreement.\n\
-                   Archive notices are retained; the BSD identifier is not a licence for full Chrome.\n\
-                   chrome://credits exposes full Chrome's bundled notices. The Apache-2.0 licence on the\n\
-                   dashboard repository covers its code, not the downloaded browser binaries. Before any\n\
-                   image distribution, review the binary terms and complete bundled notices.\n\
+                   Playwright and playwright-core are Apache-2.0. Brave is MPL-2.0; its bundled\n\
+                   Chromium and other third-party components retain their own licences. The signed\n\
+                   Brave package's LICENSE and distro copyright/changelog are retained. brave://credits\n\
+                   exposes the complete bundled third-party notices. Collect and review these notices\n\
+                   and applicable source obligations before distributing a built image. Google Chrome\n\
+                   for Testing and Google's chrome-headless-shell are not installed.\n\
                    Poppler and Pandoc are GPL-2.0-or-later. FFmpeg's distro build includes GPL components\n\
                    alongside LGPL libraries (see /usr/share/doc/ffmpeg/copyright and ffmpeg -L). libvips is\n\
                    LGPL-2.1-or-later. Ghostscript is AGPL-3.0-or-later, OCRmyPDF and LibreOffice are MPL-2.0,\n\
@@ -234,7 +226,7 @@ mod tests {
         let actual: Inventory =
             serde_json::from_str(include_str!("../../templates/ubuntu-26.04/tools.json")).unwrap();
         assert_eq!(actual, expected);
-        assert_eq!(actual.tools.len(), 95);
+        assert_eq!(actual.tools.len(), 94);
         assert_eq!(
             include_str!("../../templates/ubuntu-26.04/THIRD_PARTY_NOTICES.md"),
             notices(d).unwrap()
@@ -273,8 +265,7 @@ mod tests {
             "sops",
             "age",
             "playwright",
-            "chromium",
-            "chromium-headless-shell",
+            "brave",
             "poppler-utils",
             "pandoc",
             "tesseract",

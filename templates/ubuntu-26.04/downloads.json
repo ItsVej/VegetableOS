@@ -3853,26 +3853,31 @@
       "sha256": "8b1df81ba75e90a41eb5c996350ea7ecc1c915ea643ec55138f91c949c5a25bf"
     },
     {
-      "name": "chromium-1223.zip",
-      "url": "https://cdn.playwright.dev/chrome-for-testing-public/148.0.7778.96/linux64/chrome-linux64.zip",
-      "browser": "chromium",
-      "version": "148.0.7778.96",
-      "revision": "1223",
-      "provides": {
-        "chromium": "148.0.7778.96"
-      },
-      "sha256": "e58a0612f6156ad287ff392c681f6e1154d0c938feccf631d0c5d7abf3bbf81a"
+      "name": "brave-browser-archive-keyring.gpg",
+      "url": "https://brave-browser-apt-release.s3.brave.com/brave-browser-archive-keyring.gpg",
+      "sha256": "c85e85aa3d1783ffaa649ee8dbbc22af7f87192d304602d37e3018226b394788"
     },
     {
-      "name": "chromium-headless-shell-1223.zip",
-      "url": "https://cdn.playwright.dev/chrome-for-testing-public/148.0.7778.96/linux64/chrome-headless-shell-linux64.zip",
-      "browser": "chromium-headless-shell",
-      "version": "148.0.7778.96",
-      "revision": "1223",
+      "name": "brave-InRelease",
+      "url": "https://brave-browser-apt-release.s3.brave.com/dists/stable/InRelease",
+      "sha256": "558e75bfa538bbfba145ec72a2a73ba70711bdba23d8b4da716c38800a450e97"
+    },
+    {
+      "name": "brave-Packages",
+      "url": "https://brave-browser-apt-release.s3.brave.com/dists/stable/main/binary-amd64/Packages",
+      "sha256": "e2df99b1de1fcfbecb1cab9137d7fc0dc51ab49b750e4870ce66c3b1e4e903c9"
+    },
+    {
+      "name": "brave-browser_1.98.62_amd64.deb",
+      "url": "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_1.98.62_amd64.deb",
+      "sha256": "fb2b6c767726db2b562d766198618bc29a590e98f82996ade2a3a29153b555c1",
+      "browser": "brave",
+      "version": "1.98.62",
+      "chromium_version": "156.0.8078.74",
       "provides": {
-        "chromium-headless-shell": "148.0.7778.96"
-      },
-      "sha256": "88817c574c1838a39f88fda0bbd043b4481fd385fb10e92c323e230844d636ce"
+        "brave": "1.98.62"
+      }
     }
-  ]
+  ],
+  "brave_signer": "DBF1A116C220B8C7164F98230686B78420038257"
 }
