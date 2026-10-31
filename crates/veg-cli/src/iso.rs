@@ -213,7 +213,10 @@ fn inspect(path: &Path) -> Result<(), String> {
     let p = veg_common::media::locate_device(&mut file, size)?;
     println!("VEGCONFIG: offset={} size={}", p.offset, p.size);
     match read_config(&mut file, &p)? {
-        None => println!("Generic installer; no vegos.toml."),
+        None => println!(
+            "Generic installer; no vegos.toml.\n{}",
+            veg_common::install_config::Storage::default().summary()
+        ),
         Some(text) => match MediaConfig::parse(&text)? {
             MediaConfig::Single(c) => println!("{}", summary(&c)),
             MediaConfig::Fleet(c) => {
@@ -222,7 +225,18 @@ fn inspect(path: &Path) -> Result<(), String> {
                     "Install target: {}",
                     wizard::target_summary(&c.fleet.install.target)
                 );
+                println!("Storage: {}", c.fleet.install.storage.summary());
                 for o in &c.fleet.overrides {
+                    if let Some(storage) = &o.storage {
+                        println!(
+                            "Override {} storage: {}",
+                            o.serial
+                                .as_deref()
+                                .or(o.dmi.as_deref())
+                                .unwrap_or("unknown"),
+                            storage.summary()
+                        );
+                    }
                     if let Some(target) = &o.target {
                         println!(
                             "Override {}: {}",
@@ -257,7 +271,7 @@ fn inspect(path: &Path) -> Result<(), String> {
 fn summary(c: &InstallConfig) -> String {
     // Only validated identifiers and categorical values can reach the terminal.
     format!(
-        "vegos.toml v{}: hostname={} role={:?}; owner keys={}; target={}; Wi-Fi={}; Cloudflare={}; adoption={}. Secrets redacted.",
+        "vegos.toml v{}: hostname={} role={:?}; owner keys={}; target={}; Wi-Fi={}; Cloudflare={}; adoption={}. Secrets redacted.\nStorage: {}",
         c.version,
         c.machine.hostname,
         c.machine.role,
@@ -271,7 +285,8 @@ fn summary(c: &InstallConfig) -> String {
         },
         c.network.wifi.is_some(),
         c.cloudflare.is_some(),
-        c.adoption.is_some()
+        c.adoption.is_some(),
+        c.install.storage.summary()
     )
 }
 pub fn run(args: &[String]) -> Result<(), String> {

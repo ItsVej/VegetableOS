@@ -1,5 +1,7 @@
 //! V2 fleet media. There are exactly two valid states: a hub block, or a claim.
-use super::{Cloudflare, Install, InstallConfig, Machine, Network, Owner, Role, Secret, Target};
+use super::{
+    Cloudflare, Install, InstallConfig, Machine, Network, Owner, Role, Secret, Storage, Target,
+};
 use crate::validation::{safe_text, valid_hostname, valid_uuid};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
@@ -56,6 +58,7 @@ pub struct Override {
     pub dmi: Option<String>,
     pub hostname: Option<String>,
     pub target: Option<Target>,
+    pub storage: Option<Storage>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -172,6 +175,9 @@ impl FleetConfig {
                 })
             {
                 return Err("invalid or repeated machine override selector");
+            }
+            if let Some(storage) = &o.storage {
+                storage.validate()?;
             }
             if let Some(target) = &o.target {
                 let mut c = self.base("veg-validation".into(), None);

@@ -1071,7 +1071,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
 
 Stack: `vob-p3-broker`  
 Base: `master` at the approved Phase 2 tip  
-PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardware` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t6-codex-live` -> `vob/p3/t10-gate` (#VOBP3T7–T9 were added after the plan and have no Phase 3 dependencies, so they sit at the bottom)
+PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardware` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t10-pool-partition` -> `vob/p3/t6-codex-live` -> `vob/p3/t11-gate` (#VOBP3T7–T9 were added after the plan and have no Phase 3 dependencies, so they sit at the bottom; #VOBP3T10 sits below #VOBP3T6 because the hub needs a workspace pool before Codex runs live)
 
 - [ ] #VOBP3T1 Add the ledger in `veg-common::ledger`:
   - per-node SQLite that guests cannot write to;
@@ -1231,7 +1231,14 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardw
   - Opus review: OPUS(#VOBP3T9; `code-review`, `security-review`; package additions, console exposure of non-secret facts, agetty escaping, VMD honesty).
   - Commit: `#VOBP3T9: Make the node image work on real laptops`
 
-- [ ] #VOBP3T10 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T9.
+- [ ] #VOBP3T10 Reserve a workspace pool partition at install (found by the first `veg-xps-01` install, 2026-10-31; decision 48).
+  - The installer gives the OS a 100 GiB root and leaves the rest of the target disk as one blank Linux LVM GPT partition labelled `vegetableos-pool`, when the disk is at least root + 67 GiB (167 GiB by default); smaller disks install whole-disk and say there is no pool. `vegos.toml` v1, v2 and fleet machine overrides gain an optional, strictly validated storage setting. `veg-node pool ensure` finds the partition on the running root disk by exact label and type, with no device argument, after stable-identity, blankness and busy checks. Existing whole-disk installs are not repartitioned.
+  - Evidence: `RUST`; image and ISO build; `IT installer` passes all scenarios including the two new pool scenarios (S18 pool created on the installed node and a second `ensure` unchanged; S19 no-pool disk).
+  - PR: parent `vob/p3/t5-publisher`.
+  - Opus review: OPUS(#VOBP3T10; `code-review`, `security-review`, `tdd`; GPT append safety, disk identity, no data loss on non-target disks, pool discovery).
+  - Commit: `#VOBP3T10: Reserve a workspace pool partition at install`
+
+- [ ] #VOBP3T11 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T10.
   - Review:
     - Inspect the full stack, with a security focus on the broker, egress and publisher.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1245,10 +1252,10 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardw
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P3 T1..T9] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
+        S[P3 T1..T10] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
       ```
-  - Opus review: OPUS(#VOBP3T10; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP3T10: Record independent Phase 3 review`
+  - Opus review: OPUS(#VOBP3T11; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP3T11: Record independent Phase 3 review`
 
 ## Phase 4: Hub v0, owner authorisation and UI v0 (week 4)
 

@@ -1,5 +1,5 @@
-//! One Incus-owned VG on an explicitly named, otherwise unused partition.
-//! No discovery-based target selection and no force/reuse/repair path.
+//! One Incus-owned VG on an unused dedicated partition. Default discovery is
+//! restricted to the installer reservation on the running root disk.
 use crate::{
     admission::{self, Admission},
     incus,
@@ -12,12 +12,13 @@ use std::{
     path::{Component, Path, PathBuf},
     process::Command,
 };
+use veg_common::install_config::{MIN_POOL_BYTES, POOL_LABEL, POOL_TYPE};
 
 const VG: &str = "veg-workspaces";
 const THIN: &str = "IncusThinPool";
 const METADATA: &str = "1GiB";
 const MIN_BYTES: u64 = 16 * 1024 * 1024 * 1024;
-const USAGE: &str = "usage: veg-node pool ensure --device /dev/disk/by-partuuid/<uuid>|/dev/disk/by-id/<partition-id> | veg-node pool admit";
+const USAGE: &str = "usage: veg-node pool ensure [--device /dev/disk/by-partuuid/<uuid>|/dev/disk/by-id/<partition-id>] | veg-node pool admit";
 
 fn output(program: &str, args: &[&str]) -> Result<String, String> {
     let result = Command::new("/usr/bin/timeout")
@@ -46,6 +47,10 @@ struct Device {
     #[serde(rename = "type")]
     kind: String,
     pkname: Option<String>,
+    partlabel: Option<String>,
+    parttype: Option<String>,
+    partuuid: Option<String>,
+    fstype: Option<String>,
     size: u64,
     ro: bool,
     mountpoints: Vec<Option<String>>,
@@ -63,6 +68,69 @@ fn find<'a>(devices: &'a [Device], path: &str) -> Option<&'a Device> {
             find(&d.children, path)
         }
     })
+}
+// bootc composefs mounts the physical root at /sysroot. Refuse indirect
+// (LVM/crypt/RAID) roots and ambiguous topology instead of guessing a disk.
+fn reserved(devices: &[Device]) -> Result<&Device, String> {
+    let roots: Vec<_> = devices
+        .iter()
+        .flat_map(|d| &d.children)
+        .filter(|p| {
+            p.mountpoints
+                .iter()
+                .flatten()
+                .any(|m| m == "/sysroot" || m == "/")
+        })
+        .collect();
+    let [root] = roots.as_slice() else {
+        return Err("cannot uniquely identify running physical root partition".into());
+    };
+    let disk = root
+        .pkname
+        .as_deref()
+        .and_then(|p| find(devices, p))
+        .ok_or("cannot identify root disk")?;
+    if root.kind != "part"
+        || root.fstype.as_deref() != Some("ext4")
+        || disk.kind != "disk"
+        || disk.ro
+    {
+        return Err("root must be a direct ext4 partition on a writable disk".into());
+    }
+    let pools: Vec<_> = disk
+        .children
+        .iter()
+        .filter(|p| p.partlabel.as_deref() == Some(POOL_LABEL))
+        .collect();
+    let [pool] = pools.as_slice() else {
+        return Err("no unique vegetableos-pool partition on root disk; provision separate storage explicitly".into());
+    };
+    if pool.kind != "part"
+        || pool.path == root.path
+        || pool.pkname.as_deref() != Some(&disk.path)
+        || !pool
+            .parttype
+            .as_deref()
+            .is_some_and(|t| t.eq_ignore_ascii_case(POOL_TYPE))
+        || pool.size < MIN_POOL_BYTES
+        || pool.ro
+        || pool.partuuid.as_deref().is_none_or(str::is_empty)
+    {
+        return Err("invalid reserved workspace partition identity, type or size".into());
+    }
+    Ok(pool)
+}
+fn discover() -> Result<String, String> {
+    let snapshot = devices()?;
+    let pool = reserved(&snapshot.blockdevices)?;
+    let requested = format!(
+        "/dev/disk/by-partuuid/{}",
+        pool.partuuid.as_deref().ok_or("missing pool PARTUUID")?
+    );
+    if resolve_device(&requested)? != Path::new(&pool.path) {
+        return Err("reserved partition identity changed".into());
+    }
+    Ok(requested)
 }
 fn explicit(device: &str) -> Result<(), String> {
     let path = Path::new(device);
@@ -112,8 +180,9 @@ fn devices() -> Result<Devices, String> {
             "--json",
             "--bytes",
             "--paths",
+            "--tree",
             "--output",
-            "PATH,TYPE,PKNAME,SIZE,RO,MOUNTPOINTS",
+            "PATH,TYPE,PKNAME,SIZE,RO,MOUNTPOINTS,PARTLABEL,PARTTYPE,PARTUUID,FSTYPE",
         ],
     )?)
     .map_err(|e| format!("lsblk: {e}"))
@@ -127,7 +196,11 @@ fn validate_identity<'a>(devices: &'a [Device], path: &str) -> Result<&'a Device
 }
 fn validate_blank(devices: &[Device], path: &str) -> Result<(), String> {
     let partition = validate_identity(devices, path)?;
-    if partition.ro || partition.size < MIN_BYTES || mounted(partition) {
+    if partition.ro
+        || partition.size < MIN_BYTES
+        || mounted(partition)
+        || partition.fstype.is_some()
+    {
         return Err("require an unmounted writable dedicated partition of at least 16 GiB".into());
     }
     let parent = partition
@@ -135,9 +208,10 @@ fn validate_blank(devices: &[Device], path: &str) -> Result<(), String> {
         .as_deref()
         .and_then(|p| find(devices, p))
         .ok_or("cannot identify partition's physical disk; refusing")?;
-    // Conservative: reject the whole disk if ANY sibling is mounted, including
-    // bootc's /sysroot, /var, ESP, swap and mounts reached through dm/LVM/crypt.
-    if parent.kind != "disk" || parent.ro || mounted(parent) {
+    // Only the exact installer reservation may share the mounted root disk.
+    // Every other explicit device retains P2T1's conservative sibling check.
+    let reservation = reserved(devices).is_ok_and(|p| p.path == path);
+    if parent.kind != "disk" || parent.ro || (mounted(parent) && !reservation) {
         return Err("refusing boot disk or disk with mounted/in-use partitions".into());
     }
     Ok(())
@@ -176,6 +250,9 @@ struct LogicalVolume {
     metadata_percent: String,
     lv_metadata_size: String,
     lv_size: String,
+    /// With `--binary`, "1" when the thin pool zeroes newly provisioned chunks.
+    #[serde(default)]
+    zero: String,
 }
 fn pvs() -> Result<Vec<Pv>, String> {
     let r: Report<PvReport> = serde_json::from_str(&output(
@@ -332,8 +409,9 @@ fn usage() -> Result<(f64, f64), String> {
             "--units",
             "b",
             "--nosuffix",
+            "--binary",
             "--options",
-            "lv_name,segtype,data_percent,metadata_percent,lv_metadata_size,lv_size",
+            "lv_name,segtype,data_percent,metadata_percent,lv_metadata_size,lv_size,zero",
             VG,
         ],
     )?)
@@ -363,6 +441,13 @@ fn usage() -> Result<(f64, f64), String> {
         );
     }
     let pool = &pools[0];
+    // The pool reuses a disk tail that `bootc --wipe` only cleared of signatures, so a guest must
+    // never be handed unzeroed chunks that could still hold the previous system's data.
+    if pool.zero.trim() != "1" {
+        return Err(
+            "workspace thin pool must zero new chunks (lvm thin_pool_zero); refusing".into(),
+        );
+    }
     let metadata_size = parse(&pool.lv_metadata_size)?;
     if !metadata_size.is_finite() || metadata_size < 1024.0 * 1024.0 * 1024.0 {
         return Err(
@@ -373,7 +458,15 @@ fn usage() -> Result<(f64, f64), String> {
     admission::evaluate(metrics.0, metrics.1)?;
     Ok(metrics)
 }
-fn ensure(requested: &str) -> Result<(), String> {
+fn ensure(requested: Option<&str>) -> Result<(), String> {
+    let automatic = requested.is_none();
+    let discovered;
+    let requested = if let Some(requested) = requested {
+        requested
+    } else {
+        discovered = discover()?;
+        &discovered
+    };
     let path = resolve_device(requested)?;
     local_server()?;
     if let Some(pool) = incus::pool()? {
@@ -384,7 +477,7 @@ fn ensure(requested: &str) -> Result<(), String> {
     unused(&path)?;
     // Re-resolve immediately before the only destructive request. An error or
     // interruption leaves any partial Incus/VG state for operator inspection.
-    if resolve_device(requested)? != path {
+    if resolve_device(requested)? != path || (automatic && discover()? != requested) {
         return Err("partition identity changed".into());
     }
     incus::create(&incus::NewStoragePool {
@@ -434,6 +527,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         return Err("pool requires effective uid 0".into());
     }
     if !matches!(args, [a] if a == "admit")
+        && !matches!(args, [a] if a == "ensure")
         && !matches!(args, [a,b,_] if a == "ensure" && b == "--device")
     {
         return Err(USAGE.into());
@@ -451,7 +545,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     lock.try_lock()
         .map_err(|e| format!("pool operation already running: {e}"))?;
     if args[0] == "ensure" {
-        ensure(&args[2])
+        ensure(args.get(2).map(String::as_str))
     } else {
         admit()
     }
@@ -556,6 +650,10 @@ mod tests {
             path: "/dev/vdb2".into(),
             kind: "part".into(),
             pkname: Some("/dev/vdb".into()),
+            partlabel: None,
+            parttype: None,
+            partuuid: None,
+            fstype: None,
             size: MIN_BYTES,
             ro: false,
             mountpoints: vec![Some("/sysroot".into())],
@@ -616,5 +714,50 @@ mod tests {
                 "{key}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod discovery_tests {
+    use super::*;
+    fn snapshot() -> Devices {
+        serde_json::from_value(serde_json::json!({"blockdevices":[
+            {"path":"/dev/vda","type":"disk","size":214_748_364_800_u64,"ro":false,"mountpoints":[null],"children":[
+                {"path":"/dev/vda1","pkname":"/dev/vda","type":"part","size":1_073_741_824,"ro":false,"mountpoints":["/boot"],"partlabel":"EFI System"},
+                {"path":"/dev/vda2","pkname":"/dev/vda","type":"part","size":107_374_182_400_u64,"ro":false,"mountpoints":["/sysroot"],"fstype":"ext4"},
+                {"path":"/dev/vda3","pkname":"/dev/vda","type":"part","size":106_300_440_576_u64,"ro":false,"mountpoints":[null],"partlabel":"vegetableos-pool","parttype":"e6d6d379-f507-44c2-a23c-238f2a3df928","partuuid":"00000000-0000-4000-8000-000000000003"}
+            ]},
+            {"path":"/dev/vdb","type":"disk","size":214_748_364_800_u64,"ro":false,"mountpoints":[null],"children":[
+                {"path":"/dev/vdb1","pkname":"/dev/vdb","type":"part","size":107_374_182_400_u64,"ro":false,"mountpoints":[null],"partlabel":"vegetableos-pool","parttype":"e6d6d379-f507-44c2-a23c-238f2a3df928","partuuid":"00000000-0000-4000-8000-000000000004"}
+            ]}
+        ]})).unwrap()
+    }
+    #[test]
+    fn reserved_partition_is_exactly_on_root_disk_and_blank_before_creation() {
+        let mut d = snapshot();
+        assert_eq!(reserved(&d.blockdevices).unwrap().path, "/dev/vda3");
+        assert!(validate_blank(&d.blockdevices, "/dev/vda3").is_ok());
+        d.blockdevices[0].children[2].partlabel = Some("vegetableos-pool-copy".into());
+        assert!(reserved(&d.blockdevices).is_err()); // never fall back to /dev/vdb1
+        assert!(validate_blank(&d.blockdevices, "/dev/vda3").is_err());
+        d.blockdevices[0].children[2].partlabel = Some("vegetableos-pool".into());
+        d.blockdevices[0].children[2].fstype = Some("ext4".into());
+        assert!(validate_blank(&d.blockdevices, "/dev/vda3").is_err());
+    }
+    #[test]
+    fn reserved_discovery_refuses_ambiguous_missing_or_indirect_root_and_wrong_type() {
+        let mut d = snapshot();
+        d.blockdevices[0].children[2].parttype = Some("linux".into());
+        assert!(reserved(&d.blockdevices).is_err());
+        let mut d = snapshot();
+        d.blockdevices[0].children[1].mountpoints = vec![Some("/var".into())];
+        assert!(reserved(&d.blockdevices).is_err());
+        let mut d = snapshot();
+        d.blockdevices[1].children[0].mountpoints = vec![Some("/sysroot".into())];
+        assert!(reserved(&d.blockdevices).is_err());
+        let mut d = snapshot();
+        let duplicate: Device = serde_json::from_value(serde_json::json!({"path":"/dev/vda4","type":"part","pkname":"/dev/vda","size":68_719_476_736_u64,"ro":false,"mountpoints":[null],"partlabel":"vegetableos-pool","parttype":"e6d6d379-f507-44c2-a23c-238f2a3df928","partuuid":"duplicate"})).unwrap();
+        d.blockdevices[0].children.push(duplicate);
+        assert!(reserved(&d.blockdevices).is_err());
     }
 }

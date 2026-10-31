@@ -60,6 +60,7 @@ fn strict_claim_states_and_expiry_fields() {
 fn overrides_are_exact_unique_and_names_are_provisional() {
     let mut c = FleetConfig::parse(CONFIG).unwrap();
     c.fleet.overrides.push(Override {
+        storage: None,
         serial: Some("FAKE-A".into()),
         dmi: None,
         hostname: Some("veg-xps-01".into()),
@@ -72,6 +73,7 @@ fn overrides_are_exact_unique_and_names_are_provisional() {
     assert!(provisional.starts_with("veg-xps-"));
     assert_ne!(provisional, c.hostname("FAKE-C", "", "XPS", false).unwrap());
     c.fleet.overrides.push(Override {
+        storage: None,
         serial: None,
         dmi: Some("FAKE-DMI".into()),
         hostname: Some("veg-probook-01".into()),
@@ -97,4 +99,42 @@ fn existing_owner_authority_is_pinned_without_normalising_origin() {
     let pin = c.fleet.owner_passkey.as_mut().unwrap();
     pin.origin = "https://evil.invalid".into();
     assert!(c.validate().is_err());
+}
+
+#[test]
+fn fleet_storage_and_machine_override_are_strict_and_roundtrip() {
+    let text = format!("{CONFIG}\n[fleet.install.storage]\nversion = 1\nroot_gib = 80\n");
+    let mut c = FleetConfig::parse(&text).unwrap();
+    assert_eq!(c.fleet.install.storage.root_gib, 80);
+    c.fleet.overrides.push(Override {
+        serial: Some("STORAGE-SSD".into()),
+        dmi: None,
+        hostname: None,
+        target: None,
+        storage: Some(Storage {
+            version: 1,
+            root_gib: 48,
+        }),
+    });
+    let c = FleetConfig::parse(&toml::to_string(&c).unwrap()).unwrap();
+    assert_eq!(
+        c.machine_override("STORAGE-SSD", "")
+            .unwrap()
+            .unwrap()
+            .storage
+            .as_ref()
+            .unwrap()
+            .root_gib,
+        48
+    );
+    for value in [
+        "version = 2\nroot_gib = 48",
+        "version = 1\nroot_gib = 8",
+        "version = 1\nroot_gib = 48\nunknown = true",
+    ] {
+        let bad = format!(
+            "{CONFIG}\n[[fleet.overrides]]\nserial = 'STORAGE-SSD'\n[fleet.overrides.storage]\n{value}\n"
+        );
+        assert!(FleetConfig::parse(&bad).is_err());
+    }
 }
