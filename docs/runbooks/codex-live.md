@@ -112,9 +112,13 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
    host control seam is manual: send `issue` with the bound workspace/task and
    short TTL to the root-only broker control socket. Deliver its result through
    host provisioning to the Codex process as `VEG_TASK_TOKEN`, never in argv,
-   logs, the template, a committed file or the publisher. For a restored workspace
-   invalidate old tokens before clearing the restore barrier. Run the launcher
-   with an allowlisted model and ask for a harmless text change in the test repo.
+   logs, the template, a committed file or the publisher. Never put it in Incus
+   instance config (`environment.*`, `user.*`, cloud-init or any other key):
+   restore rolls instance config back, which would put a revoked token back in
+   the guest (the broker still refuses it, but the guest must not hold it). For
+   a restored workspace invalidate old tokens before clearing the restore
+   barrier. Run the launcher with an allowlisted model and ask for a harmless
+   text change in the test repo.
 7. Have Codex commit to `agent/<task>`. The guest-to-publisher Git transport is
    still a documented seam: do **not** invent a host port or mount the receiver
    socket. Until a workspace-identity-bound broker transport exists, transfer a
