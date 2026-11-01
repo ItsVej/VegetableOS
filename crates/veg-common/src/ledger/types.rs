@@ -1,0 +1,227 @@
+//! Closed payload schemas: never store credentials, assertions or raw model output.
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trust {
+    Trusted,
+    Untrusted,
+}
+macro_rules! states {
+    ($name:ident: $($variant:ident),+) => {
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        pub enum $name { $($variant),+ }
+    };
+}
+states!(TaskState: Started, Completed, Stopped, Failed);
+states!(DecisionOutcome: Allow, Deny);
+states!(RuleCode: WithinPolicy, BudgetExceeded, InvalidRequest, TaskRevoked, ApprovalRequired, ReplayRejected, PolicyDenied, LegacyRecord);
+states!(OperationKind: Egress, Publish, Budget, Restore, Thaw, Legacy);
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReservationRoute {
+    #[default]
+    Subscription,
+    Metered,
+}
+
+pub(super) fn identifier(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+}
+
+fn repository(s: &str) -> bool {
+    let parts: Vec<_> = s.split('/').collect();
+    parts.len() == 2
+        && parts
+            .iter()
+            .all(|p| identifier(p) && !matches!(*p, "." | ".."))
+}
+
+// git check-ref-format --branch rules, bounded to 255 bytes for ledger storage.
+#[allow(clippy::case_sensitive_file_extension_comparisons)] // Git refs are case-sensitive.
+fn branch(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 255
+        && s != "@"
+        && !s.starts_with('-')
+        && !s.ends_with('.')
+        && !s.contains("..")
+        && !s.contains("@{")
+        && !s
+            .bytes()
+            .any(|b| b <= 32 || b == 127 || b"~^:?*[\\".contains(&b))
+        && s.split('/')
+            .all(|p| !p.is_empty() && !p.starts_with('.') && !p.ends_with(".lock"))
+}
+states!(ReservationState: Reserved, Committed, Released);
+states!(ApprovalState: Pending, Verified, Rejected, Expired, Consumed);
+states!(SnapshotKind: Clean, Crash);
+states!(SnapshotEvent: Created, Pruned, RestoreStarted, Restored, RestoreFailed);
+
+/// Integer millionths of a US dollar avoid floating-point budget rounding.
+/// Quotas and amounts describe this event, not a mutable balance. The broker
+/// must enforce transitions and ceilings atomically in its own policy layer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "payload",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Payload {
+    Task {
+        task: String,
+        workspace: String,
+        template: String,
+        state: TaskState,
+    },
+    Decision {
+        task: String,
+        outcome: DecisionOutcome,
+        rule: RuleCode,
+        detail: Option<String>,
+        reservation: Option<String>,
+        request: String,
+        operation_digest: Option<String>,
+    },
+    Reservation {
+        task: String,
+        reservation: String,
+        route: ReservationRoute,
+        utc_day: u64,
+        state: ReservationState,
+        dollars_micros: u64,
+        tokens: u64,
+        requests: u64,
+    },
+    Approval {
+        task: String,
+        operation: OperationKind,
+        expires_utc: u64,
+        operation_digest: String,
+        state: ApprovalState,
+    },
+    PublishBinding {
+        task: String,
+        repo: String,
+        branch: String,
+        expected_head_sha: String,
+        payload_digest: String,
+    },
+    Snapshot {
+        workspace: String,
+        snapshot_kind: SnapshotKind,
+        pair_name: String,
+        created_utc: u64,
+        expires_utc: u64,
+        event: SnapshotEvent,
+    },
+    VejScore {
+        task: String,
+        operation_digest: String,
+        score_basis_points: Option<u16>,
+        shadow_only: bool,
+    },
+}
+
+impl Payload {
+    /// Check semantic constraints as well as the closed serde field schema.
+    /// # Errors
+    /// Rejects invalid digests, ranges, strings or trusted/non-shadow Vej scores.
+    pub fn validate(&self, trust: Trust) -> Result<(), String> {
+        let digest = |s: &str, n| {
+            s.len() == n
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        };
+        if let Self::Decision {
+            operation_digest: Some(d),
+            ..
+        } = self
+            && !digest(d, 64)
+        {
+            return Err("invalid operation digest".into());
+        }
+        if let Self::Approval {
+            state: ApprovalState::Verified | ApprovalState::Consumed,
+            ..
+        } = self
+            && trust != Trust::Trusted
+        {
+            return Err("verified/consumed approvals must be trusted".into());
+        }
+        match self {
+            Self::PublishBinding {
+                expected_head_sha,
+                payload_digest,
+                ..
+            } if !digest(expected_head_sha, 40) || !digest(payload_digest, 64) => {
+                return Err(
+                    "publish binding requires SHA-1 head and SHA-256 payload digests".into(),
+                );
+            }
+            Self::Approval {
+                operation_digest, ..
+            }
+            | Self::VejScore {
+                operation_digest, ..
+            } if !digest(operation_digest, 64) => return Err("invalid operation digest".into()),
+            Self::Snapshot {
+                created_utc,
+                expires_utc,
+                ..
+            } if expires_utc <= created_utc => {
+                return Err("snapshot expiry must follow creation".into());
+            }
+            _ => {}
+        }
+        if let Self::VejScore {
+            score_basis_points,
+            shadow_only,
+            ..
+        } = self
+            && (trust != Trust::Untrusted
+                || !shadow_only
+                || score_basis_points.is_some_and(|s| s > 10000))
+        {
+            return Err("Vej scores are untrusted shadow observations only".into());
+        }
+        let value = serde_json::to_value(self).map_err(|e| e.to_string())?;
+        for (key, value) in value["payload"].as_object().ok_or("invalid payload")? {
+            if let Some(s) = value.as_str() {
+                let valid = match key.as_str() {
+                    "repo" => repository(s),
+                    "branch" => branch(s),
+                    _ => identifier(s),
+                };
+                if !valid {
+                    return Err(format!("invalid payload field: {key}"));
+                }
+            }
+            if let Some(n) = value.as_u64()
+                && n > i64::MAX.cast_unsigned()
+            {
+                return Err("numeric value exceeds ledger range".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// UTC timestamps are Unix seconds; `utc_day` is Unix seconds divided by 86400.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Record {
+    pub id: i64,
+    pub timestamp_utc: u64,
+    pub node: String,
+    pub actor: String,
+    pub trust: Trust,
+    pub corrects: Option<i64>,
+    #[serde(flatten)]
+    pub data: Payload,
+}

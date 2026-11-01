@@ -1,6 +1,7 @@
 //! Shared types, configuration and primitives for VegetableOS daemons.
 
 pub mod install_config;
+pub mod ledger;
 pub mod media;
 pub mod validation;
 

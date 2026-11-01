@@ -1,0 +1,39 @@
+**Round 3 verdict: not a clean review, but mergeable.** All three round-2 Low findings are fixed. I found one new Low finding, which affects only the tests, plus two nits. Nothing touches trust tagging or permissions in production code, and nothing blocks the merge.
+
+**Scope and evidence.** I read `git diff f344f46 HEAD`, the parts of the v3 migration and `open_mode` that the changes touch, and the existing correction and migration tests. I didn't run any tests: this session is read-only, and the `mise run check` and `cargo deny` passes on db-xps-02 come from the author's report, not from me. I applied the code-review and tdd criteria directly rather than running the skill's sub-agents.
+
+## Round-2 findings
+
+| ID | Status | Evidence |
+|---|---|---|
+| L1: correction lookup scanned the table | Fixed | `schema.rs:71` adds `CREATE UNIQUE INDEX records_one_correction ON records(corrects)`. It's created after the rebuilt table, so the rebuild doesn't drop it. NULLs stay non-unique, so records that correct nothing are unaffected. The trigger's `EXISTS(... corrects=NEW.corrects)` now uses the index, and the index enforces "one correction per record" even if the trigger changes. |
+| L2: `route` defaulted silently | Fixed | `types.rs:94` no longer has `#[serde(default)]`. The v3 migration still writes `$.route='subscription'` into legacy reservations (`schema.rs:49`), and `legacy_payloads_migrate_with_explicit_unknown_links` asserts it (`tests.rs:668`). `ReservationRoute::default()` remains only as a Rust default used in tests. No other code reads it during deserialisation. |
+| L3: tests depended on checkout directory modes | Fixed, with one gap (new L1 below) | `secure_test_dir()` (`tests.rs:712-728`, `export.rs:160-175`) tries the checkout, then `$HOME`, and fails with a clear message if neither is safe. |
+
+## New findings
+
+### Low
+
+**L1. The test helper's ancestor check is looser than the ledger's own check** (`tests.rs:714-717`, `export.rs:162-165` against `mod.rs:76-79`).
+- **The mismatch:** the ledger checks ancestors with `fs::symlink_metadata`, and rejects any ancestor that is not a real directory or is owned by someone other than the owner or root. The helper uses `fs::metadata`, which follows symlinks, and checks only the `0o022` bits.
+- **Failure scenario:** take a Fedora Atomic or bootc host, the same family as the node image, where `/home` is a symlink to `var/home`. Suppose the checkout fails the check because umask 002 left its directories group-writable, and `$HOME=/home/lode`. The helper accepts `$HOME`, because `metadata("/home")` reports a 0755 directory. Then `Ledger::open_owned` rejects the symlinked `/home` with `insecure ledger ancestor`. That is the round-2 L3 symptom again, with the misleading message the helper was meant to replace.
+- **Fix:** use the ledger's predicate in the helper: `symlink_metadata`, `is_dir()`, and an owner of the current uid or 0. Or canonicalise the candidate path (`fs::canonicalize`) before checking it and calling `tempdir_in`. Doing both is simplest.
+- **Scope:** test-only, and only on hosts with that layout. I haven't confirmed it on a real host.
+
+### Nits
+
+- **The unique index has no test of its own.** The `records_correction` trigger rejects a duplicate correction before the index is reached, so the existing raw-SQL test (`tests.rs:398`) can't tell whether the index works. The index's only stated job is to hold if the trigger changes, so one assertion would cover it: drop the trigger in a test connection, then show a second correction of the same record still fails.
+- **The index applies to legacy rows during migration, but the trigger doesn't.** The legacy rows are copied (`schema.rs:46-51`) before the trigger is created, so the trigger never checks them. The index is created after the copy, so a v2 ledger that already had two corrections of one record would fail the v3 migration, and the ledger couldn't be opened. Other bad legacy corrections, such as a mismatched kind, are carried over without complaint. This is harmless because v1 and v2 were never released. Collapsing the migrations into a single v1, as round 2 suggested, removes the inconsistency.
+
+## Still open from round 2 (optional, not reopened)
+
+- `read_only_open_never_creates_or_migrates` (`tests.rs:560-584`) still opens the read-only connection while a writer is open. Opening read-only with no `-wal` or `-shm` files present is still untested.
+- The long-line nit in `docs/operations/ledger.md` is still open. I couldn't check it: the line-length command needed an approval this session doesn't have.
+
+## What I checked and found sound
+
+- **Trust and untrusted tagging:** the `CHECK`s, the correction trigger, and the `validate` paths are unchanged in this round.
+- **Permissions:** the production `open_mode` ancestor and sidecar checks are unchanged. Only the test helpers changed.
+- **Invariants:** nothing touches guests, credentials or the passkey path. Nothing in this round widens scope.
+
+**Recommendation:** merge. L1 is a few lines in two test helpers and worth doing now. The nits are optional.
