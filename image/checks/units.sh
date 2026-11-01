@@ -136,6 +136,14 @@ done
 # Exactly loopback and the workspace subnet: no LAN/public allowance.
 [ "$(sed -n 's/^IPAddressAllow=//p' /usr/lib/systemd/system/veg-broker.service)" = "$(printf 'localhost\n10.231.0.0/16')" ] || fail=1
 
+# The hub must remain role-gated and bounded on persistent startup failure.
+for setting in 'User=root' 'ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role' \
+  'ExecStart=/usr/bin/veg-hub' 'StartLimitIntervalSec=60' 'StartLimitBurst=3' \
+  'Restart=on-failure' 'RestartSec=5' 'ProtectSystem=strict' \
+  'ReadWritePaths=/var/lib/vegetableos' 'CapabilityBoundingSet='; do
+  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-hub.service || fail=1
+done
+
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
 systemctl list-unit-files --state=enabled --no-legend --no-pager | awk '{print $1}' | sort > /tmp/enabled-actual.txt

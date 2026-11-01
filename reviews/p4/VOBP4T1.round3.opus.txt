@@ -1,0 +1,38 @@
+No actionable findings: **CLEAN REVIEW** for round 3 of #VOBP4T1 (HEAD `d845df4` on `master` `2e5e1e1`).
+
+`cargo test -p veg-hub -p veg-common` passed on `db-xps-02`, in this worktree: veg-common 24/24 and veg-hub 9/9. That includes both new tests. I reviewed only `git diff HEAD~1 HEAD` and `reviews/p4/VOBP4T1.md`, and compared against the round 2 commit `4bf4c1c`.
+
+## Round 2 findings
+
+| # | Status | Evidence |
+|---|---|---|
+| **N1** renewal while running | **Fixed** | `serve_nodes` (`crates/veg-hub/src/main.rs:496-511`) checks `ServingTls::needs_renewal` on an interval, daily in production (`main.rs:482`). A malformed certificate also counts as due (`unwrap_or(true)`). When renewal is due it returns `Err`, which reaches `main` through `result?` (`main.rs:483`). That gives a non-zero exit, so `Restart=on-failure` restarts the hub. The running check and the startup check in `enroll` share one function, `leaves_need_renewal` (`tls.rs:150`), so they can't disagree and cause a loop where startup never renews. Test: `running_hub_exits_with_error_when_renewal_is_due`. |
+| **N2** journal negative tests | **Fixed** | `renewal_journal_that_changes_ca_or_matches_no_pin_is_refused` (`nodeapi.rs:1042-1076` in the diff) covers a different CA, a different CA key, and a registry that matches neither pin. It checks that `local.json` and `fleet-nodes.json` stay byte-for-byte unchanged. |
+| **N3** CA end of life | **Recorded** | `TODO(#VOBP8T1)` at `tls.rs:74-76`, and listed as a known limitation in the review record. |
+| Nits | **Done or accepted** | `node_principal` is now `#[cfg(test)]`. Leaving the temporary key buffers unzeroized is recorded as accepted. |
+
+## Checks for regressions from the fixes
+
+- **The `select!` in `serve_nodes`:** dropping the losing branch loses nothing.
+  - `Semaphore::acquire_owned` and `TcpListener::accept` are both safe to cancel. A dropped accept future either never took the permit or releases it, and a pending connection stays queued in the kernel.
+  - The timer branch is ready once a day, so it can't starve accepts.
+- **Interval behaviour:**
+  - The first tick fires straight away. Startup has just renewed the leaves, so it passes. This also means the loopback test (`real_accept_loop_binds_certificate_to_node_routes`) would fail if the check always returned `Err`.
+  - The renewal test times out and fails if the check never fires. So neither obvious mutation survives.
+  - `MissedTickBehavior::Skip` is correct. `Duration::from_hours` is stable on the pinned 1.98.0 toolchain.
+- **Restart behaviour:** a renewal exit uses one of the unit's 3 starts per 60 s about every 60 days, which is harmless. If startup renewal keeps failing (the N3 case), the unit stops after 3 starts and stays failed. That is the intended loud failure.
+- **Owner branch:** `axum::serve` only returns on an I/O error, so the `select!` in `main` can't end in a clean exit 0 that systemd wouldn't restart.
+
+## Non-blocking observations
+
+1. **Accept errors stop the hub** (`main.rs:507-510`). Any `accept` error now ends the hub through `?`. Combined with `StartLimitBurst=3` (`vegetableos-hub.service:7`), three such errors within 60 s leave the unit failed until someone intervenes. Linux can return pending network errors from `accept`, and memory pressure can return `ENOBUFS`. This isn't a regression: the round 2 code already used `?` on accept. Suggestion for a later task: log and retry transient accept errors, and keep the non-zero exit for the renewal case.
+2. **The N1 test only asserts `is_err()`** (`main.rs:658`). It would also pass on an unrelated accept error. Matching on the renewal message would make it more precise. It also ages only the client leaf, so the server-leaf part of `leaves_need_renewal` isn't separately tested. Both leaves are always issued together, so the risk is low.
+3. **The N2 test doesn't cover two refusal conditions** (`nodeapi.rs:883-887`): local material matching neither pin, and a mismatched `node_id`. Neither was requested.
+4. **The review record is out of date in places** (`reviews/p4/VOBP4T1.md`):
+   - The title still says "round 1 remediation".
+   - The Validation section describes the round 1 run and doesn't say whether `mise run check` was re-run after the round 2 fixes.
+   - The image build and VM boot (L6) are still not run and still listed as deferred. That evidence needs to come from the ProBook bench before merge.
+
+Invariants 1–4 are unaffected. The owner listener is loopback-only and always `Anonymous`, there are still no approval routes, bearer tokens and Access headers carry no authority, and serving holds neither the CA key nor the client private key.
+
+**CLEAN REVIEW**

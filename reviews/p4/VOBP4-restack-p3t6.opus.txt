@@ -1,0 +1,45 @@
+I found one high-severity issue, so this is **not a clean review**: one of the kept suites, `t3-access`, now fails every time.
+
+## Method
+I couldn't run `git range-diff`, and the sandbox wouldn't let me write comparison files. So I compared the old tip with the new tip (`git diff bf9258a 5240590`) and checked it against the base change (`git diff 01a7d7b 241b9ab`). Where the two differ, the restack introduced something. I then read each affected file at the restacked commits. AGENTS.md invariants 1–6 and the code-review/security-review criteria were applied to that delta only.
+
+## Findings
+
+### High: the `t3-access` suite now fails every run after the restack
+- `xtask/itest/t3-access.sh:54-55` binds the alternate source `10.9.0.1` with `s.bind((source,0))`. That call sits outside the `try`.
+- In P3T6, `egress.sh` gained a `cleanup()` that removes `10.9.0.1` (`xtask/itest/egress.sh:15`) and runs before the end marker. Line 352 even asserts the address is gone.
+- `devvm.rs` builds the `t3-access` script as egress.sh followed by t3-access.sh. So the bind now fails with `EADDRNOTAVAIL` and the uncaught `OSError` fails the suite.
+- On the old base this worked only because the old `egress.sh` left `10.9.0.1` on `lo`.
+- **Fix:** in `t3-access.sh`, run `ip addr add 10.9.0.1/32 dev lo` before the Python block and delete it afterwards, so the "wrong source can't reach guest SSH" check still means something. Leave `egress.sh` unchanged.
+
+### Medium: the 3.2.0 bump is in T9 (5240590), which is the wrong place
+- T5 (a5a1899) is the first commit after 3.1.0 that changes what ships in the template:
+  - it adds `[mcp_servers.veg-mcp]` to `/etc/vegetableos/codex.toml`;
+  - it adds the copied `~/.codex/config.toml`, `AGENTS.md`/`CLAUDE.md` and the opencode and `.mcp.json` registrations (`build.sh` runs `agents-md.py`).
+- T5 through T8 still call this template `3.1.0` (`workspace.rs:99`, `template.json:4`, `tools.json:4`). That is the version whose containment-2 drill gated live Codex. If master stops anywhere in T5–T8, it builds a different image under the drilled version's name.
+- T9 also mixes this cross-task bump into its own T3 scope.
+- **Recommendation:** move the bump to T5. That means `TEMPLATE`, `template.json`, `tools.json`, the generated notices, the README, `deploy/smokescreen/ubuntu-26.04-3.2.0.json` and the `Containerfile` COPY line. T9 then adds sshd and the T3 prerequisites to the same unreleased 3.2.0 and extends the README sentence.
+- The bump itself is internally consistent:
+  - `TEMPLATE` matches `template.json` and `tools.json`;
+  - the README and THIRD_PARTY_NOTICES say 3.2.0;
+  - the 3.2.0 policy is `[]` (the same as 3.0.0 and 3.1.0, so no direct provider can be reached) and the image ships it;
+  - `shipped_egress_policy_matches_the_workspace_template` ties all of these together.
+
+### Low (both existed before the restack)
+- `docs/workspaces.md:14` still names the `ubuntu-26.04-3.0.0` alias.
+- `cargo xtask itest egress` on a clean `target/` fails: `test-input.py:58` requires `veg-broker` for `--egress`, but `devvm.rs:545` builds it only for owner-plane, guest-mcp and containment-2. P3T6 had the same gap. Adding `"egress"` to that condition fixes it.
+
+## Verified clean
+- **Conflict resolutions** in `devvm.rs`, `itest.rs` and `test-input.py` keep every suite. All 13 suites are dispatched and listed in the usage text. Each one's marker, `test-input.py` flag, build steps and staged files are intact. Containment-2 still reuses the egress script with the end marker swapped and stages the broker and drill scripts. The containment-2 build step now also builds `veg-hub`, which is harmless.
+- **Combined Codex config:** the fixed `vegetableos` broker provider (`env_key = VEG_TASK_TOKEN`, no retries) sits alongside the `veg-mcp` stdio registration. There is no `api.openai.com` and no fallback provider. `codex-launch.py` is unchanged from P3T6: it still refuses `-c`, `-p`/`--profile`, `--oss`, `--enable`, `--local-provider` and login/logout, and still clears the OpenAI and Codex environment variables. It passes the `mcp_servers` keys through as `-c` overrides. No credential enters the guest, so invariants 1, 2 and 4 hold.
+- **no_proxy union:** the launcher sets `10.231.0.1,127.0.0.1,localhost` and `/etc/environment` sets `127.0.0.1,localhost,10.231.0.1`. That is the same set, it covers the broker and loopback T3, and `test_cache.py` and `test_codex.py` assert it.
+
+## Tests
+- I ran these on this host, at `HEAD` cabe5d4 rather than 5240590. The P5 commits after 5240590 don't touch `templates/`, `devvm.rs`, `workspace.rs` or `deploy/smokescreen`.
+  - `cargo test -p xtask -p veg-node --locked`: all passed (4, 97, 2, 23 and 0 tests).
+  - `python3 -m unittest discover -s templates/ubuntu-26.04`: 26 tests, OK.
+- Not run: `test-agents-md.py` and `test-input.py`. `unittest discover` skips files with hyphens in the name, and the sandbox blocked running `test-agents-md.py` directly, so the T5 config assertions were checked only by reading them.
+
+## Still needs bench evidence
+- A 3.2.0 template build. `test_codex.py --binary` now applies a config that includes `mcp_servers`, so Codex will try to start `veg-guest`. The no-fallback ptrace result needs a fresh run.
+- Bench runs on 3.2.0 of containment-2, guest-mcp, owner-plane, egress and `t3-access` (after the fix above).

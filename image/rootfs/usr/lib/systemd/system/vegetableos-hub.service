@@ -1,0 +1,42 @@
+[Unit]
+Description=VegetableOS hub node and owner ingress
+After=network.target vegetableos-firstboot.service
+ConditionPathExists=/etc/vegetableos/role
+ConditionKernelCommandLine=!veg.install
+
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=root
+ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role
+ExecStart=/usr/bin/veg-hub
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/var/lib/vegetableos
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+MemoryDenyWriteExecute=yes
+InaccessiblePaths=-/etc/cloudflared -/root
+
+[Install]
+WantedBy=multi-user.target
