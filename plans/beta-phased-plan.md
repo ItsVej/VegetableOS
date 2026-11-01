@@ -1300,7 +1300,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
   - Opus review: OPUS(#VOBP4T1; `code-review`, `security-review`, `tdd`; authz matrix, mutual TLS configuration).
   - Commit: `#VOBP4T1: Separate node and owner authorisation`
 
-- [ ] #VOBP4T2 Add owner authorisation in `veg-common::authz`. WebAuthn registration uses an RP ID set to the **exact PWA hostname**. Each node verifies assertions itself with `webauthn-rs`: pinned owner key, `rpIdHash`, exact `clientDataJSON.origin`, operation digest, single-use ID and expiry. Wire it into restore, egress approval and publish approval.
+- [ ] #VOBP4T2 Add owner authorisation in `veg-common::authz`. WebAuthn registration uses an RP ID set to the **exact PWA hostname**. Each node verifies assertions itself with `webauthn-rs`: pinned owner key, `rpIdHash`, exact `clientDataJSON.origin`, operation digest, single-use ID and expiry. Wired into restore, workspace-specific expiring egress grants, and exact-digest publish through node-local approval commands. The Phase 3 wiring follow-up is complete: break-glass audit (decision 49) now writes a trusted per-node ledger Decision before restore, retaining the fsynced file and journal. Keep this task unticked until independent review.
   - Evidence:
     - `RUST` passes, with negative tests rejecting:
       - a wrong origin;

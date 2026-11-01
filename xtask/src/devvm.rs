@@ -495,6 +495,17 @@ fn prepare_offline_test(
         ]))?;
     }
     if suite == "restore" {
+        execute(Command::new("cargo").args([
+            "build",
+            "--locked",
+            "--offline",
+            "-p",
+            "xtask",
+            "--features",
+            "itest-authenticator",
+            "--bin",
+            "restore-authenticator",
+        ]))?;
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-cli"]))?;
         execute(Command::new("cargo").args([
             "build",

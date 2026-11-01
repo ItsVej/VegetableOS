@@ -1,0 +1,191 @@
+# Node-verified owner authorisation
+
+The node owns `/var/lib/vegetableos/authorization` (0700). Its
+`owner.sqlite3` (0600) holds the pinned credential public key and credential ID,
+exact PWA RP ID and origin, registration state, signature counter and consumed
+operation IDs. It stays outside workspace snapshots. Never delete or restore
+this database to recover a workspace: that would reset replay protection.
+
+## Bootstrap and rotation
+
+Bootstrap registration happens **once per fleet**, with a stable fleet-owner
+user handle. Registration options exclude the currently pinned credential.
+Additional nodes import the same public pin, never re-register the owner:
+
+```sh
+# On the first node (public credential id, COSE public key, RP and exact origin):
+veg-node approve export-owner > owner-public.json
+# On the additional node, via trusted local root console/CLI:
+veg-node approve pin-owner owner-public.json
+```
+
+Import refuses an existing pin; it cannot reset counters or replay state.
+Adoption (#VOBP8T*) and fleet media (decision 40) will distribute this same pin.
+The export includes the credential counter/backup metadata along with its key.
+
+Only a trusted local root operator may start/finish bootstrap registration:
+
+```sh
+veg-node approve register-start vegos.lodekennes.com https://vegos.lodekennes.com --first-node
+veg-node approve register-finish registration.json
+```
+
+On an unpinned node, `register-start` requires `--first-node`; otherwise it refuses
+and points to `pin-owner` for additional nodes. The first command returns WebAuthn
+creation options. The browser registration response goes into `registration.json`;
+registration state stays on the node and expires after 120 seconds. UP and UV are mandatory. The RP must match the exact
+HTTPS origin hostname. The initial registration is trusted local bootstrap,
+not a remotely accessible first-writer-wins endpoint. P4T3 must not expose these
+commands as unauthenticated hub routes.
+
+After initial pinning, `registration_finish` refuses replacement without an
+assertion from the currently pinned credential. `rotation_operation` verifies
+the candidate registration and returns the canonical operation to display and
+sign: kind `rotate-owner`, target `owner`, node identity, and parameter
+`credential` = lowercase hexadecimal SHA-256 of the serialized candidate owner
+record (RP, origin and complete credential). The node issues a fresh random 32-byte ID and a bounded expiry,
+and persists the canonical operation as pending. Finishing registration revalidates the candidate and
+consumes the old key's approval in the same transaction as replacing the pin.
+Replay IDs remain consumed across rotations. The root bootstrap CLI deliberately
+does not offer an unsigned rotation escape hatch; rotation uses this library API.
+
+## Canonical operation and verification
+
+`Operation::digest` is SHA-256 over these bytes, in order:
+
+1. ASCII `VegetableOS/owner-approval/v1` followed by a zero byte.
+2. Kind, destination node, target: each UTF-8 field prefixed with its byte length
+   as unsigned 64-bit big-endian.
+3. Parameter count as unsigned 64-bit big-endian, then each key and value encoded
+   as above, sorted by key (`BTreeMap`, byte-equivalent UTF-8 ordering).
+4. Raw 32-byte single-use ID, then expiry (Unix seconds, unsigned 64-bit big-endian).
+
+JSON is a transport only, not the signed encoding. Parameter values are strings;
+callers must construct them canonically from the actual action. Callers construct
+the expected operation themselves, never trust action fields returned by a relay,
+and use the digest bytes as the browser's WebAuthn challenge. Assertion options
+must specify the pinned credential, exact RP ID and `userVerification: required`.
+
+The node persists pending operations before returning them. TTL defaults to five
+minutes and cannot exceed fifteen minutes. `consume` requires a still-pending
+node-issued ID and byte-equivalent canonical operation including the recorded
+expiry; it also rejects expiries beyond now plus fifteen minutes. Expired
+operations cannot be revived by changing their expiry. Issuing an operation prunes
+expired pending rows. Verification also rejects IDs recorded in `consumed`, even
+if a pending row reappears.
+
+`Store::consume` checks the destination node and expiry, reads the pinned
+credential inside an immediate SQLite transaction, and checks the raw client
+origin for exact string equality. `webauthn-rs-core` then checks credential ID,
+client data/type/challenge, origin and cross-origin policy, exact RP hash, UP,
+UV, authenticator data, signature and increasing nonzero counter. Zero after a
+previous nonzero counter is also rejected. No AppID fallback or subdomain/port
+relaxation is enabled. Only then are the single-use ID and updated counter
+committed together with SQLite `synchronous=FULL`. The action runs after commit;
+a failed action or crash burns the ID, requiring a fresh approval.
+
+Core is used because the high-level API generates random ceremony challenges.
+A narrow adapter builds core 0.5.5's pinned serializable `AuthenticationState`
+with the node's operation digest and node-held credential, retaining library
+verification rather than implementing WebAuthn parsing or signature checks.
+Dependencies are unmodified. Per-crate MPL-2.0 exceptions follow beta-conclusion
+row 27, without widening the global licence allow list.
+
+## Restore
+
+```sh
+veg restore project clean-123-0 --prepare > pending.json
+# Display operation and digest; sign that digest with the owner passkey.
+veg restore project clean-123-0 --approval approval.json
+```
+
+This remains a root-local CLI delegated to `veg-node`. The approval JSON contains
+only `id` (32-byte array), `expires` (Unix seconds) and `assertion` (browser
+WebAuthn response). The node reconstructs kind `restore`, its enrolled `tls/local.json` node credential
+identity (read once), target project and the `snapshot` parameter from the actual CLI
+arguments. Verification/consumption completes before entering the existing
+restore implementation. Bare restore commands are rejected.
+
+The pre-existing root operator recovery capability remains explicitly available:
+
+```sh
+veg restore project clean-123-0 --break-glass
+```
+
+This is **local root recovery (decision 49)** and requires effective
+UID 0 on the node. Before restore it appends a JSON event to
+`authorization/break-glass.jsonl` (0600 inside 0700), fsyncs the file and directory,
+and emits a journal message with `logger`. Audit failure prevents restore. The
+application only appends; local root can still alter host state. The per-node ledger receives a Trusted Decision with the closed `break_glass_restore`
+rule, project and snapshot before either audit sink and before restore. A ledger failure
+refuses restore. Schema v5 adds this rule through a forward-only migration. It
+must never be relayed by the hub, exposed in an owner HTTP handler or offered
+through fleet MCP. Root already controls the host and its authorization store.
+Restore affects local workspace disks/configuration only; it cannot undo pushes,
+messages or spend.
+
+## Egress and publish
+
+These root-local commands are the host supervisor seams; no guest listener exposes them:
+
+```sh
+veg-node approve egress project REQUEST_LEDGER_ID --prepare
+veg-node approve egress project REQUEST_LEDGER_ID --approval approval.json
+veg-node approve publish ROOT_CONFIG FRESH_BINDING --prepare
+veg-node approve publish ROOT_CONFIG FRESH_BINDING --approval approval.json
+```
+
+Egress loads the Untrusted pending request and its ordered preimage chunks from the
+per-node ledger. It validates the node, workspace, canonical HTTPS hostname, port 443,
+expiry and recomputed request digest. The node-issued operation has kind `egress`,
+target workspace, and workspace/host/port/expiry/task/request parameters. After `consume`,
+a Trusted Consumed approval is appended before an atomic, fsynced workspace policy write.
+The guard combines template policy with only that workspace's live grants, checking expiry
+on each CONNECT. Removal remains a local root policy edit. Existing tunnels retain their
+one-hour maximum lifetime. An expiry prevents new connections, not bytes on an existing tunnel.
+
+Publish requires a live Trusted pending publisher record with the exact `Binding::digest`.
+Use a **fresh binding ID** after the original pending attempt; the original ID stays consumed.
+The node checks enrolled node identity, the per-node ledger path, root config/key permissions,
+publication repository and production destination. Kind `publish`, target workspace and
+parameters bind operation_digest, request ID, repo, branch, expected_head, new_head, task and
+workspace; the operation itself binds the destination node. The digest includes all of
+repo/branch/new_head/task/node/workspace and expected_head. The publisher's root-only
+`publish_authorized` callback consumes the assertion after its durable binding replay check,
+then appends a Trusted Consumed approval before external effects. Failed attempts burn both IDs.
+The normal publisher command cannot bypass pending guards. No ledger row alone grants permission.
+
+An exact approval permits branch/tag/deletion/force or workflow-path changes that were pending;
+workflow safety validation and remote-head CAS still apply. Unknown or oversized workflow
+inspection remains blocked even with approval. For workflow/path content that fails deterministic
+safety checks, fix the commit before requesting approval. The callback is a host library seam,
+not a guest-callable authorization API. Authz key material and assertions never enter the ledger.
+
+## Integration boundary and residual risks
+
+The hub only transports canonical operations and browser responses; it has no
+signing key. Access sessions, bearer tokens and node credentials cannot call
+`consume` successfully without a valid assertion. Egress and publisher adapters call `consume` with their own exact operations before
+mutating policy or publishing. Hub routes and browser UI follow
+in P4T3/P4T4. Hardware-backed browser registration and live Incus restore have not
+been exercised by these software-authenticator tests.
+
+A compromised hub or Cloudflare-served PWA can misrepresent what the owner is
+asked to sign (the beta's accepted residual risk). Protect the root state store
+and system clock; rolling back either is outside the guest/relay threat model.
+Consumed IDs are retained indefinitely; pruning needs a separately designed
+clock/retention policy. The `veg-common/authz` feature is enabled by veg-node and the explicit itest
+helper only. The CLI and hub do not pull in authz or OpenSSL (the image builds veg-hub in its own
+Cargo invocation); every daemon already links the per-node ledger's bundled SQLite. OpenSSL is
+vendored (Perl and make required at build time) and links statically into veg-node. This does not
+claim that glibc itself links statically.
+
+## Restore integration fixture
+
+`cargo xtask itest restore` builds the opt-in `restore-authenticator` binary
+(`xtask --features itest-authenticator`) into read-only test transport. It is
+never shipped in the image or copied into a workspace guest. The NIC-less dev
+node uses synthetic enrollment and an ephemeral software owner key under `/run`,
+registers through the local bootstrap path, then uses pending operations and
+valid assertions for happy-path restores. Fault-injection restores use explicit
+break-glass so every existing barrier assertion still reaches its target.

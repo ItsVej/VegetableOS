@@ -660,13 +660,27 @@ pub(crate) fn accepts(args: &[String]) -> bool {
     matches!(args, [a] if a == "snapshot-tick")
         || matches!(args, [a,_] if a == "snapshot" || a == "snapshots")
         || matches!(args, [a,_,flag] if a == "snapshot" && flag == "--stop")
-        || matches!(args, [a,_,_] if a == "restore")
+        || matches!(args, [a,_,_,flag] if a == "restore" && (flag == "--break-glass" || flag == "--prepare"))
+        || matches!(args, [a,_,_,flag,_] if a == "restore" && flag == "--approval")
 }
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     match args[0].as_str() {
         "snapshot-tick" => tick(),
         "snapshot" => clean(&args[1], args.len() == 3),
-        "restore" => restore(&args[1], &args[2]),
+        "restore" => {
+            if crate::init::effective_uid()? != "0" {
+                return Err("restore requires local root".into());
+            }
+            if args[3] == "--prepare" {
+                return crate::approve::prepare_restore(&args[1], &args[2]);
+            }
+            if args[3] == "--approval" {
+                crate::approve::restore(&args[1], &args[2], &args[4])?;
+            } else {
+                crate::approve::break_glass(&args[1], &args[2])?;
+            }
+            restore(&args[1], &args[2])
+        }
         "snapshots" => {
             ws::checked_instance(&args[1])?;
             println!(
@@ -1012,5 +1026,33 @@ mod tests {
         ] {
             assert!(Snapshot::parse(bad).is_err(), "{bad}");
         }
+    }
+}
+
+#[cfg(test)]
+mod approval_cli_tests {
+    #[test]
+    fn restore_requires_explicit_approval_or_local_recovery() {
+        let args = |parts: &[&str]| parts.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert!(!super::accepts(&args(&["restore", "project", "clean-1-0"])));
+        assert!(!super::accepts(&args(&[
+            "restore",
+            "project",
+            "clean-1-0",
+            "--unknown"
+        ])));
+        assert!(super::accepts(&args(&[
+            "restore",
+            "project",
+            "clean-1-0",
+            "--break-glass"
+        ])));
+        assert!(super::accepts(&args(&[
+            "restore",
+            "project",
+            "clean-1-0",
+            "--approval",
+            "approval.json"
+        ])));
     }
 }
