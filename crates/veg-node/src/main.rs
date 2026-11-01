@@ -27,6 +27,12 @@ fn main() -> std::process::ExitCode {
         bootstrap::run()
     } else if args.first().is_some_and(|s| s == "recipe-stage") {
         veg_node::recipe::stage(&args[1..])
+    } else if args == ["operator-fence"] {
+        net::ensure_operator()
+    } else if args == ["operator-check"] {
+        net::check_operator()
+    } else if args == ["operator-start"] {
+        net::start_operator()
     } else if args == ["monitoring"] {
         monitoring::run()
     } else if args == ["tenant-socket"] {

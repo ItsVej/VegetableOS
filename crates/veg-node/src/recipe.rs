@@ -306,6 +306,23 @@ fn stage_payload(
 mod tests {
     use super::*;
     #[test]
+    fn operator_requires_change_set() {
+        let bytes = include_bytes!("../../../recipes/opencode-operator/manifest.json");
+        let expected = include_str!("../../../recipes/opencode-operator/manifest.sha256").trim();
+        let manifest = parse(bytes, expected).unwrap();
+        let recipe = VerifiedRecipe {
+            manifest,
+            digest: expected.into(),
+            payload: BTreeMap::new(),
+        };
+        assert_eq!(
+            recipe.classify(&BTreeSet::new()),
+            Classification::RequiresChangeSet
+        );
+        assert!(recipe.free_payload(&BTreeSet::new()).is_err());
+    }
+
+    #[test]
     fn rakazo_cannot_be_freely_installed_even_with_granted_egress() {
         let bytes = include_bytes!("../../../recipes/rakazo/manifest.json");
         let expected = include_str!("../../../recipes/rakazo/manifest.sha256").trim();

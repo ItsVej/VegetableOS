@@ -114,6 +114,13 @@ fn container(root: &Path, dir: &Path, iso: Option<&Path>, owner: &str) -> Comman
     .arg(format!("OWNER={owner}"));
     if offline(dir) {
         cmd.args(["--env", "POOL_DISK=1", "--network", "none"]);
+        if dir
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "operator")
+        {
+            cmd.args(["--env", "OPERATOR_SUITE=1"]);
+        }
     }
     if let Some(iso) = iso {
         cmd.arg("--mount").arg(format!(
@@ -178,6 +185,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
             || n == "egress"
             || n == "owner-plane"
             || n == "t3-access"
+            || n == "operator"
     }) {
         // Only the offline worktree suite requires the prebuilt image.
         output(Command::new("docker").args([
@@ -400,6 +408,7 @@ pub(super) fn offline_test(suite: &str) -> Result<(), String> {
             | "owner-plane"
             | "t3-access"
             | "recipe-codex"
+            | "operator"
     );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
@@ -452,7 +461,9 @@ pub(super) fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "recipe-codex" {
+    let marker = if suite == "operator" {
+        "OPERATOR-SUITE-COMPLETE"
+    } else if suite == "recipe-codex" {
         "RECIPE-CODEX-SUITE-COMPLETE"
     } else if suite == "containment-2" {
         "CONTAINMENT-2-SUITE-COMPLETE"
@@ -493,6 +504,11 @@ fn prepare_offline_test(
     suite: &str,
     template: bool,
 ) -> Result<(), String> {
+    let operator_script = format!(
+        "{}\n{}",
+        include_str!("../itest/egress.sh"),
+        include_str!("../itest/operator.sh")
+    );
     let recipe_script = format!(
         "{}\n{}",
         include_str!("../itest/egress.sh"),
@@ -510,7 +526,9 @@ fn prepare_offline_test(
             "bash /run/workspace-input/containment-2.sh"
         ),
     );
-    let script: &[u8] = if suite == "recipe-codex" {
+    let script: &[u8] = if suite == "operator" {
+        operator_script.as_bytes()
+    } else if suite == "recipe-codex" {
         recipe_script.as_bytes()
     } else if suite == "containment-2" {
         combined.as_bytes()
@@ -565,6 +583,7 @@ fn prepare_offline_test(
             | "owner-plane"
             | "t3-access"
             | "recipe-codex"
+            | "operator"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
@@ -581,6 +600,7 @@ fn prepare_offline_test(
             | "guest-mcp"
             | "t3-access"
             | "recipe-codex"
+            | "operator"
     ) {
         execute(Command::new("cargo").args([
             "build",
@@ -633,8 +653,11 @@ fn prepare_offline_test(
                             | "owner-plane"
                             | "t3-access"
                             | "recipe-codex"
+                            | "operator"
                     ) {
-                        vec![if suite == "guest-mcp" {
+                        vec![if suite == "operator" {
+                            "--operator"
+                        } else if suite == "guest-mcp" {
                             "--guest-mcp"
                         } else if suite == "containment-1" {
                             "--containment"
@@ -784,6 +807,20 @@ mod tests {
                 .iter()
                 .any(|s| s == "--publish" || s.contains("id_ed25519"))
         );
+    }
+
+    #[test]
+    fn operator_profile_reserves_memory_without_network_publication() {
+        let cmd = container(
+            Path::new("/repo"),
+            Path::new("/repo/target/itest/operator/pool-devvm"),
+            None,
+            "1000:1000",
+        );
+        let args: Vec<_> = cmd.get_args().map(|s| s.to_string_lossy()).collect();
+        assert!(args.windows(2).any(|p| p == ["--env", "OPERATOR_SUITE=1"]));
+        assert!(args.windows(2).any(|p| p == ["--network", "none"]));
+        assert!(!args.iter().any(|s| s == "--publish"));
     }
 
     #[test]

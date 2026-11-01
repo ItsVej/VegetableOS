@@ -1,0 +1,47 @@
+CLEAN REVIEW apart from the live IT operator run
+
+I reviewed `git diff bb86799 745f0b7` with the code-review and security-review checks in AGENTS.md, without sub-agents. All four round-2 fixes hold, I found no regressions, and nothing new needs fixing before merge.
+
+**What I ran** (this worktree, nothing changed):
+- `CARGO_INCREMENTAL=0 cargo test -p veg-node -p veg-hub --locked --offline`: all pass (133 + 46 + 17 + 2 + 0). veg-node grew from 132 to 133 tests with the new boot-record test.
+- `python3 recipes/opencode-operator/test_operator.py`: 6/6 OK.
+- `bash -n` on `xtask/itest/operator.sh` and `xtask/itest/installer/devvm.sh`: OK.
+
+## Round-2 items
+
+**#1 High (live `IT operator` run): still open.** You're handling it with the ProBook run and the recorded log. Nothing in this round makes it worse.
+
+**#2 Medium (spoof probe): fixed.**
+- **Routing and reverse-path filtering no longer explain the denial.** A temporary host route to 10.232.0.6/32 on `vegbr-op` (`recipes/opencode-operator/bench.py:105`) gives the spoofed packet a valid return path, and it is removed in `finally`.
+- **The fence itself must count the drop.** `spoof_drop_packets` (`bench.py:17-27`) finds exactly one operator bridge-prerouting drop rule and requires its packet counter to rise.
+- **That counter comes first.** Incus's per-NIC address filtering hooks the bridge input and forward stages, which run after prerouting. So the operator fence sees the spoofed frame before Incus can drop it.
+- **A correct-source positive runs while the route is in place** (`bench.py:113-114`).
+- **The unit test covers the parsing** (`test_operator.py:24-38`): it extracts the counter from the fixture and refuses a missing or duplicate drop rule.
+
+**#3 Low (`raw.*` keys and eth0 MAC): fixed.**
+- `operator_contract` (`crates/veg-node/src/net.rs:591-605`) refuses any `raw.*` key, even with an empty value, and a missing config object. It also requires `hwaddr=00:16:3e:23:20:02`.
+- Tests cover six `raw.*` keys plus a wrong and a missing MAC (`net.rs:698-714`).
+- `bench.py:45` and `:56`, and README step 3, say the same.
+
+**#4 Low (shipped unit never exercised): fixed.**
+- **The real unit now runs.** `bench-host.py:89-124` installs the unmodified `host-proxy.service` under `/run/systemd/system` as `veg-operator-proxy@.service`.
+- **Fake credentials arrive only through `LoadCredential`.** They are root-owned, mode 0600, and created with `O_EXCL`.
+- **The only fixture change is the certificate trust.** A drop-in sets `SSL_CERT_FILE`, and the fixture certificate lives under `/run`, so the unit's `PrivateTmp` doesn't hide it. `ProtectSystem=strict` still allows reading it.
+- **Both safety checks run through the real unit.** A stale boot record must fail in `ExecStartPre`, and each running proxy must have a non-root UID.
+- **Teardown order is safe.**
+  - In the stale-boot test, the unit is stopped before the boot record is restored.
+  - The units stop before the credential files are deleted.
+- **Fixed path is fine.** `ExecStart` runs `/usr/bin/python3` explicitly, so the copied proxy script doesn't need execute permission.
+
+**Info item (boot-record path): fixed.** `check_operator` now reads the boot record through `runtime_directory()`, the same function the writer uses (`net.rs:560-577`). The new `operator_boot_record_refuses_missing_and_stale` test covers the missing, stale and current cases.
+
+## Info (non-blocking; neither can cause a false pass)
+
+1. **The stale-boot check doesn't confirm why the start failed** (`recipes/opencode-operator/bench-host.py:111-113`).
+   - It only looks for `status=1` in the `ExecStartPre` property, so `operator-check` failing for an unrelated reason would also satisfy it.
+   - Because the unit has `Restart=on-failure`, the property might also be read during a restart and miss `status=1`. That would be a flaky failure, not a false pass.
+   - Checking the unit's journal for "operator fence validation belongs to another boot" would make it specific and deterministic.
+2. **The spoof counter belongs to the catch-all drop rule** (`bench.py:17-27`).
+   - Any other blocked guest frame in that window also raises it, such as stray IPv6 traffic or an ARP request from 10.232.0.6.
+   - The rule's exact address pins are still proven by `operator-check`, which runs first and compares the live tables exactly with the generator. The fixture locks the generator.
+   - A tighter assertion would be optional hardening, for example also confirming that the spoofed connection timed out rather than being refused.

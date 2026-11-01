@@ -1,0 +1,67 @@
+# Independent review: #VOBP6T1 (`25125a7` on `957ddc2`)
+
+**Verdict: NOT CLEAN.** There is one blocking gap between the plan's evidence and what was run, one medium isolation gap in the contract, and a few low items. I found no defect in the shipped fence or in how credentials are handled.
+
+**What I ran (db-xps-02, read-only, this worktree):**
+- `python3 recipes/opencode-operator/test_operator.py`: 4/4 OK.
+- `cargo test -p veg-node -p veg-hub --locked --offline`: all suites pass (131 + 46 + 17 + 2 + 0), including the two new operator tests.
+- I did not regenerate the operator ruleset. Running the test with the dump environment variable needed approval, and the implementer's `/tmp` dump was outside the allowed paths. I read the generated rules from the code in `net.rs`.
+
+## High
+
+1. **The plan's evidence is not met.** The plan (`plans/beta-phased-plan.md:1832`) requires "`IT operator` passes. From the operator VM, only the fleet MCP and the broker are reachable." Only `--dry-run` ran, and the handoff defers the live suite until after P6T2.
+   - The operator fence has also never been checked by `validate_fence` against a real kernel `nft -j list ruleset` listing. It only went through `nft -c` in a namespace. This fails closed: a listing mismatch makes `operator-fence` refuse rather than open anything. But reachability is still unproven.
+   - To merge, either record a founder-approved evidence deferral (a plan amendment that moves the live part of IT operator to P6T2's gate), or run it on the ProBook with an owner-made manual deployment. A manual bench deployment is not a product bypass.
+
+## Medium
+
+2. **`boot.autostart=false` is missing from the operator contract.** It is absent from `recipes/opencode-operator/README.md:29` and not asserted by `bench.py:26-32`.
+   - Workspaces pin it (`crates/veg-node/src/workspace.rs:117`).
+   - The `veg_operator` tables are not persistent across reboots. Without the pin, Incus restores the persistent `op-operator` at daemon start, before `veg-node operator-fence` reapplies the tables.
+   - In that window the guest can reach every host listener on 10.232.0.1, including the hub node API on `0.0.0.0:9443` (`crates/veg-hub/src/main.rs:72`). That breaks invariant 4.
+   - The README's "reapply/validate before each boot" can't be enforced unless the executor owns every boot. Add the key to step 3 and assert it in `bench.py`.
+
+## Low
+
+3. **The host proxy's systemd unit has a boot-ordering problem.** `host-proxy.service:3` is ordered only `After=incus.service`, and `:17` sets `WantedBy=multi-user.target`.
+   - At boot, binding 10.232.0.1 can fail before the bridge exists. Fast `Restart=on-failure` retries then exhaust the start limit, and the proxy stays failed.
+   - It also starts regardless of fence validation, against the README's own rule at line 47.
+   - Fix: drop the `[Install]` section so the executor starts it, or bind the unit to a fence/bridge unit.
+4. **`bench.py:26-32` checks the NIC but not the rest of the device set.** The README requires refusing extra NICs, proxy devices, host mounts and nesting, but the bench does not check any of these. Assert that the expanded devices are exactly `root` + `eth0`, and that `security.nesting` is unset or false.
+5. **The operator unit test is weak** (`crates/veg-node/src/net.rs`, `operator_fence_is_exact_and_independent`).
+   - It compares the generator with itself.
+   - It checks that `vegbr-ws`, `10.231.0.1` and port 22 are absent, but not that `ws-*` is absent and `op-*` present.
+   - It doesn't positively check that every accept rule holds the `10.232.0.2` pin together with `daddr 10.232.0.1` and the ports `{4750,8444}`.
+6. **Operator failures produce workspace error messages.** The shared paths say "workspace bridge IPv4 forwarding must be off" and "workspace nftables rule order changed" (`net.rs:322`, `:327`, `:413`). This misleads diagnosis on the operator path; it is cosmetic.
+
+## Info (no change needed)
+
+- **Dead methods on the fleet proxy:** it allows `GET` and `DELETE` on `/mcp`, but the hub routes only `POST` (`crates/veg-hub/src/fleet_mcp/mod.rs:85`). They return 405 and are harmless.
+- **OpenCode's `/config` exposes the broker token:** `GET /config` returns the task token as `apiKey`, and `PATCH /config` can rewire providers and MCP servers inside the guest. The fence makes rewiring harmless, and `docs/decisions/opencode-api.md:45` already tells P6T3 to allowlist routes. Make sure P6T3 never relays `/config`.
+- **The tool permission rule is unproven:** `/config` accepted `"*": "deny"`, but nothing shows OpenCode enforces it. That's acceptable only because it's documented as defence in depth, not a boundary.
+
+## Verified as sound
+
+- **Fence (from code):**
+  - The `veg_operator` bridge/inet/arp tables are kept separate from the workspace tables.
+  - The only accepts are guest → 10.232.0.1 on TCP 4750/8444 (bridge prerouting/input and inet input). Every accept is pinned to source `10.232.0.2`.
+  - Replies need `ct established` and are pinned to destination `.2`. ARP covers only gateway resolution, pinned the same way.
+  - Forward chains drop everything. The `op-*` tap-prefix drops cover reserved-MAC bypass. There is no SSH exception and no IPv6.
+  - The bridge is `/30` with no DHCP, DNS, NAT or forwarding, and its live address is checked. The workspace validator still filters by table, so the two fences can't mask each other.
+- **No port clash:** the egress guard and the broker bind `10.231.0.1` specifically, so `10.232.0.1:4750/8444` neither clashes with them nor falls through to the general egress proxy.
+- **Credentials (invariant 2):**
+  - The guest gets only the broker task token, delivered through `/run/veg-task-token` with mode 0600, as in P5T8.
+  - The fleet bearer and Access service token reach only the host, through `LoadCredential` under `DynamicUser`. The proxy overwrites the `Authorization`/`CF-Access-*` headers and drops cookies, `Host` and `Origin`.
+  - The proxy has a fixed upstream, exact paths and an exact peer. It refuses redirects, uses verified TLS, logs nothing, and bounds bodies, threads and timeouts.
+  - The model path allows only `POST /v1/responses`, so the broker's `/tenant` is unreachable.
+  - `OPENCODE_SERVER_PASSWORD` is never set in the guest.
+- **Invariant 3:** the fleet MCP tool set is `nodes, status, list_tasks, start_task, stop_task, checkpoint, ledger_query, metrics, panic`. None of these approves, raises a budget, edits policy, restores or thaws.
+- **Classification:** ports `[4096]` plus credential types → `RequiresChangeSet`, and `free_payload` refuses the recipe (tested). Neither `operator-fence` nor `itest operator` creates a VM or approves anything.
+- **Pins and licences (decision 52):**
+  - The manifest SHA-256 and every local artifact digest match.
+  - The npm archive is pinned by SHA-256.
+  - MIT, LGPL-2.0-or-later and LGPL-2.1-only are declared in the existing recipe format and pass the parser's SPDX allowlist. Nothing is redistributed and the repository licence gates are unchanged.
+- **API evidence:** `docs/decisions/opencode-api.md` records reproducible commands, archive, `/doc` and upstream OpenAPI hashes, and OpenAPI 3.1.0 with `info.version` 1.0.0. It correctly refuses the "v2" claim. The plan's "`/doc` fetched and version recorded" is satisfied. I could not independently re-fetch the upstream sources offline.
+- **Scope:** the files touched beyond the plan's list (`main.rs`, `recipe.rs`, `itest.rs`, `scripts/operator.test.mjs`) are justified wiring and tests.
+
+**To reach a clean review:** fix #2 and either clear #1 or record its deferral. #3–#6 can land in this PR or be tracked for P6T2.

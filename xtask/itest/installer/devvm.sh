@@ -45,6 +45,8 @@ boot)
     if [[ ${POOL_DISK:-0} == 1 ]]; then
         # Two 2 GiB workspaces plus the node fit without exhausting a 15 GiB bench.
         memory=8192
+        # Operator contract reserves 8 GiB, plus a peer and the nested node.
+        if [[ ${OPERATOR_SUITE:-0} == 1 ]]; then memory=12288; fi
         # Reuse the installer suite's offline boot drill: no NIC or SSH keys.
         . /suite/credentials.sh
         creds /work/pool-test.sh

@@ -241,7 +241,10 @@ fn normalize(mut object: Value) -> Value {
     object
 }
 fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
-    let expected: Vec<_> = objects_at(addresses).into_iter().map(normalize).collect();
+    validate_fence(live, objects_at(addresses), TABLE)
+}
+fn validate_fence(live: &Value, objects: Vec<Value>, table: &str) -> Result<(), String> {
+    let expected: Vec<_> = objects.into_iter().map(normalize).collect();
     let mut actual = Vec::new();
     for object in live["nftables"]
         .as_array()
@@ -260,7 +263,7 @@ fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
             .get("table")
             .or_else(|| fields.get("name"))
             .and_then(Value::as_str)
-            != Some(TABLE)
+            != Some(table)
         {
             continue;
         }
@@ -296,7 +299,7 @@ fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
                             && c.get("packets").is_some_and(Value::is_u64)
                             && c.get("bytes").is_some_and(Value::is_u64)
                     }) {
-                        return Err("invalid workspace drop counter; refusing".into());
+                        return Err(format!("invalid {table} drop counter; refusing"));
                     }
                     *counter = json!({"packets":0,"bytes":0});
                 }
@@ -316,12 +319,14 @@ fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
                     .collect::<Vec<_>>()
             };
             if rules(&actual) != rules(&expected) {
-                return Err("workspace nftables rule order changed; refusing".into());
+                return Err(format!("{table} nftables rule order changed; refusing"));
             }
         }
     }
     if actual.len() != expected.len() || expected.iter().any(|e| !actual.contains(e)) {
-        return Err("workspace deny-all nftables fence missing or changed; refusing".into());
+        return Err(format!(
+            "{table} deny-all nftables fence missing or changed; refusing"
+        ));
     }
     Ok(())
 }
@@ -375,7 +380,7 @@ fn check_bridge() -> Result<(), String> {
     let forwarding = std::fs::read_to_string("/proc/sys/net/ipv4/conf/vegbr-ws/forwarding")
         .map_err(|e| e.to_string())?;
     if forwarding.trim() != "0" {
-        return Err("workspace bridge IPv4 forwarding must be off".into());
+        return Err("bridge IPv4 forwarding must be off".into());
     }
     Ok(())
 }
@@ -407,7 +412,7 @@ fn disable_forwarding(path: &std::path::Path) -> Result<(), String> {
         .trim()
         != "0"
     {
-        return Err("workspace bridge IPv4 forwarding must be off".into());
+        return Err("bridge IPv4 forwarding must be off".into());
     }
     Ok(())
 }
@@ -449,6 +454,353 @@ pub fn ensure() -> Result<(), String> {
         "/proc/sys/net/ipv4/conf/vegbr-ws/forwarding",
     ))?;
     check()
+}
+
+/// Operator network uses the same audited L2/L3 fence, with no SSH exception.
+/// The approved-change-set executor must call this before attaching a guest.
+pub fn ensure_operator() -> Result<(), String> {
+    let marker = crate::workspace::runtime_directory()?.join("operator-fence-boot");
+    match std::fs::remove_file(&marker) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
+    crate::workspace::command("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
+    bridge_filtering()?;
+    let mut commands = Vec::new();
+    for family in ["bridge", "inet", "arp"] {
+        commands.push(json!({"add":{"table":{"family":family,"name":"veg_operator"}}}));
+        commands.push(json!({"delete":{"table":{"family":family,"name":"veg_operator"}}}));
+    }
+    commands.extend(operator_objects().into_iter().map(|o| json!({"add":o})));
+    crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "-f", "-"],
+        Some(&json!({"nftables":commands}).to_string()),
+    )?;
+    let mut config = bridge_config();
+    config["ipv4.address"] = json!("10.232.0.1/30");
+    if crate::incus::api("GET", "/networks/vegbr-op", None, true)?.is_none() {
+        crate::incus::api(
+            "POST",
+            "/networks",
+            Some(&json!({"name":"vegbr-op","type":"bridge","config":config})),
+            false,
+        )?;
+    }
+    disable_forwarding(std::path::Path::new(
+        "/proc/sys/net/ipv4/conf/vegbr-op/forwarding",
+    ))?;
+    validate_operator()?;
+    let path = crate::workspace::runtime_directory()?.join("operator-fence-boot");
+    std::fs::write(
+        path,
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())
+}
+
+fn validate_operator() -> Result<(), String> {
+    bridge_filtering()?;
+    let mut config = bridge_config();
+    config["ipv4.address"] = json!("10.232.0.1/30");
+    let live = crate::incus::api("GET", "/networks/vegbr-op", None, false)?
+        .ok_or("operator bridge missing")?;
+    let actual = live["config"]
+        .as_object()
+        .ok_or("operator bridge config missing")?;
+    if live["type"] != "bridge"
+        || live["managed"] != true
+        || config
+            .as_object()
+            .ok_or("operator config")?
+            .iter()
+            .any(|(k, v)| actual.get(k) != Some(v))
+        || actual
+            .keys()
+            .any(|k| config.get(k).is_none() && !k.starts_with("volatile."))
+    {
+        return Err("conflicting operator bridge configuration".into());
+    }
+    if std::fs::read_to_string("/proc/sys/net/ipv4/conf/vegbr-op/forwarding")
+        .map_err(|e| e.to_string())?
+        .trim()
+        != "0"
+    {
+        return Err("operator bridge IPv4 forwarding must be off".into());
+    }
+    let addresses: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/ip",
+        &["-json", "address", "show", "dev", "vegbr-op"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    if !addresses.as_array().is_some_and(|a| {
+        a.len() == 1
+            && a[0]["addr_info"].as_array().is_some_and(|info| {
+                info.len() == 1
+                    && info[0]["family"] == "inet"
+                    && info[0]["local"] == "10.232.0.1"
+                    && info[0]["prefixlen"] == 30
+            })
+    }) {
+        return Err("operator bridge kernel addresses differ from pin".into());
+    }
+    let live: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "list", "ruleset"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    validate_fence(&live, operator_objects(), "veg_operator")
+}
+
+/// Recheck the live fence and require a successful validation in this boot.
+pub fn check_operator() -> Result<(), String> {
+    let boot =
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|e| e.to_string())?;
+    require_operator_boot(
+        &crate::workspace::runtime_directory()?.join("operator-fence-boot"),
+        &boot,
+    )?;
+    validate_operator()
+}
+
+fn require_operator_boot(path: &std::path::Path, boot: &str) -> Result<(), String> {
+    let recorded = std::fs::read_to_string(path)
+        .map_err(|_| "operator fence has not been validated in this boot")?;
+    if boot != recorded {
+        return Err("operator fence validation belongs to another boot".into());
+    }
+    Ok(())
+}
+
+/// Local executor helper only; approval remains the caller's responsibility.
+pub fn start_operator() -> Result<(), String> {
+    check_operator()?;
+    let vm = crate::incus::api("GET", "/instances/op-operator", None, false)?
+        .ok_or("operator VM missing")?;
+    operator_contract(&vm)?;
+    crate::workspace::command("/usr/bin/incus", &["start", "op-operator"], None)?;
+    Ok(())
+}
+
+fn operator_contract(vm: &Value) -> Result<(), String> {
+    let config = &vm["expanded_config"];
+    let keys = config.as_object().ok_or("operator config missing")?;
+    let devices = vm["expanded_devices"]
+        .as_object()
+        .ok_or("operator devices missing")?;
+    if keys.keys().any(|key| key.starts_with("raw."))
+        || config["boot.autostart"] != "false"
+        || config["security.guestapi"] != "false"
+        || !matches!(config["security.nesting"].as_str(), None | Some("false"))
+        || devices.len() != 2
+        || !devices.contains_key("root")
+        || !devices.contains_key("eth0")
+        || devices["root"]["type"] != "disk"
+        || devices["root"]["path"] != "/"
+        || devices["root"].get("source").is_some_and(|v| v != "")
+        || devices["eth0"]["hwaddr"] != "00:16:3e:23:20:02"
+        || devices["eth0"]["network"] != "vegbr-op"
+        || devices["eth0"]["host_name"] != "op-operator"
+        || devices["eth0"]["ipv4.address"] != "10.232.0.2"
+        || devices["eth0"]["ipv6.address"] != "none"
+        || [
+            "security.mac_filtering",
+            "security.ipv4_filtering",
+            "security.ipv6_filtering",
+        ]
+        .iter()
+        .any(|k| devices["eth0"][k] != "true")
+    {
+        return Err("operator VM violates the fenced install contract".into());
+    }
+    Ok(())
+}
+
+fn operator_objects() -> Vec<Value> {
+    fn translate(value: &mut Value) {
+        match value {
+            Value::String(s) => {
+                match s.as_str() {
+                    "veg_workspace" => "veg_operator",
+                    "vegbr-ws" => "vegbr-op",
+                    "ws-*" => "op-*",
+                    "10.231.0.1" => "10.232.0.1",
+                    _ => return,
+                }
+                .clone_into(s);
+            }
+            Value::Array(a) => a.iter_mut().for_each(translate),
+            Value::Object(o) => o.values_mut().for_each(translate),
+            _ => (),
+        }
+    }
+    let mut objects = objects_at(&[]);
+    for object in &mut objects {
+        translate(object);
+        // Pin IP identity on every admitted IPv4/ARP frame in both directions.
+        // Incus additionally pins the MAC and IP on the single operator NIC.
+        if let Some(rule) = object.get_mut("rule") {
+            let reply = rule["chain"] == "output";
+            let Some(expr) = rule["expr"].as_array_mut() else {
+                continue;
+            };
+            if expr.last().is_some_and(|e| e.get("accept").is_some()) {
+                let arp = expr
+                    .iter()
+                    .any(|e| e["match"]["left"]["payload"]["protocol"] == "arp");
+                expr.insert(1, json!({"match":{"op":"==","left":{"payload":{
+                    "protocol":if arp {"arp"} else {"ip"},
+                    "field":if arp {if reply {"daddr ip"} else {"saddr ip"}} else if reply {"daddr"} else {"saddr"}
+                }},"right":"10.232.0.2"}}));
+            }
+        }
+    }
+    objects
+}
+
+#[cfg(test)]
+mod operator_tests {
+    use super::*;
+    #[test]
+    fn operator_boot_record_refuses_missing_and_stale() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("operator-fence-boot");
+        assert_eq!(
+            require_operator_boot(&path, "current").unwrap_err(),
+            "operator fence has not been validated in this boot"
+        );
+        std::fs::write(&path, "previous").unwrap();
+        assert_eq!(
+            require_operator_boot(&path, "current").unwrap_err(),
+            "operator fence validation belongs to another boot"
+        );
+        std::fs::write(&path, "current").unwrap();
+        assert!(require_operator_boot(&path, "current").is_ok());
+    }
+
+    #[test]
+    fn operator_start_refuses_unsafe_expanded_contract() {
+        let vm = json!({"expanded_config":{"boot.autostart":"false", "security.guestapi":"false"},
+            "expanded_devices":{"root":{"type":"disk", "path":"/", "pool":"workspaces"},
+            "eth0":{"type":"nic", "network":"vegbr-op", "host_name":"op-operator", "hwaddr":"00:16:3e:23:20:02",
+                "ipv4.address":"10.232.0.2", "ipv6.address":"none", "security.mac_filtering":"true",
+                "security.ipv4_filtering":"true", "security.ipv6_filtering":"true"}}});
+        assert!(operator_contract(&vm).is_ok());
+        for key in ["boot.autostart", "security.guestapi", "security.nesting"] {
+            let mut bad = vm.clone();
+            bad["expanded_config"][key] = json!("true");
+            assert!(operator_contract(&bad).is_err());
+        }
+        for key in [
+            "raw.qemu",
+            "raw.qemu.conf",
+            "raw.apparmor",
+            "raw.lxc",
+            "raw.idmap",
+            "raw.future",
+        ] {
+            let mut bad = vm.clone();
+            bad["expanded_config"][key] = json!("");
+            assert!(operator_contract(&bad).is_err(), "{key}");
+        }
+        for mac in [json!("00:16:3e:23:20:03"), Value::Null] {
+            let mut bad = vm.clone();
+            bad["expanded_devices"]["eth0"]["hwaddr"] = mac;
+            assert!(operator_contract(&bad).is_err());
+        }
+        let mut extra = vm.clone();
+        extra["expanded_devices"]["host"] = json!({"type":"proxy"});
+        assert!(operator_contract(&extra).is_err());
+        let mut missing = vm.clone();
+        missing["expanded_config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("boot.autostart");
+        assert!(operator_contract(&missing).is_err());
+    }
+
+    #[test]
+    fn operator_fence_is_exact_and_independent() {
+        let objects = operator_objects();
+        let live: Value = serde_json::from_str(include_str!("../tests/operator-nft.json")).unwrap();
+        assert_eq!(live["nftables"], json!(objects));
+        assert!(validate_fence(&live, objects.clone(), "veg_operator").is_ok());
+        for i in 0..objects.len() {
+            let mut bad = live.clone();
+            bad["nftables"].as_array_mut().unwrap().remove(i);
+            assert!(validate_fence(&bad, operator_objects(), "veg_operator").is_err());
+        }
+        for (i, object) in objects.iter().enumerate() {
+            if object["rule"]["expr"]
+                .as_array()
+                .is_some_and(|e| e.last().is_some_and(|v| v.get("accept").is_some()))
+            {
+                let mut bad = live.clone();
+                bad["nftables"][i]["rule"]["expr"]
+                    .as_array_mut()
+                    .unwrap()
+                    .remove(1);
+                assert!(validate_fence(&bad, operator_objects(), "veg_operator").is_err());
+            }
+        }
+        for object in &objects {
+            let rule = &object["rule"];
+            let Some(expr) = rule["expr"].as_array() else {
+                continue;
+            };
+            if !expr.iter().any(|e| e.get("accept").is_some()) {
+                continue;
+            }
+            let reply = rule["chain"] == "output";
+            let arp = expr
+                .iter()
+                .any(|e| e["match"]["left"]["payload"]["protocol"] == "arp");
+            let pin = |protocol, field, value| json!({"match":{"op":"==","left":{"payload":{"protocol":protocol,"field":field}},"right":value}});
+            assert!(expr.contains(&pin(
+                if arp { "arp" } else { "ip" },
+                if arp {
+                    if reply { "daddr ip" } else { "saddr ip" }
+                } else if reply {
+                    "daddr"
+                } else {
+                    "saddr"
+                },
+                json!("10.232.0.2")
+            )));
+            assert!(expr.contains(&pin(
+                if arp { "arp" } else { "ip" },
+                if arp {
+                    if reply { "saddr ip" } else { "daddr ip" }
+                } else if reply {
+                    "saddr"
+                } else {
+                    "daddr"
+                },
+                json!("10.232.0.1")
+            )));
+            if !arp {
+                assert!(expr.contains(&pin(
+                    "tcp",
+                    if reply { "sport" } else { "dport" },
+                    json!({"set":[4750,8444]})
+                )));
+            }
+        }
+        let text = live.to_string();
+        assert!(!text.contains("ws-*"));
+        assert!(text.contains("op-*"));
+        assert!(!text.contains("vegbr-ws"));
+        assert!(!text.contains("10.231.0.1"));
+        assert!(!text.contains("\"right\":22"));
+        if let Ok(path) = std::env::var("VEG_OPERATOR_NFT_DUMP") {
+            let commands: Vec<_> = objects.into_iter().map(|o| json!({"add":o})).collect();
+            std::fs::write(path, json!({"nftables":commands}).to_string()).unwrap();
+        }
+    }
 }
 
 #[cfg(test)]
