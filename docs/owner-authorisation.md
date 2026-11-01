@@ -189,3 +189,90 @@ node uses synthetic enrollment and an ephemeral software owner key under `/run`,
 registers through the local bootstrap path, then uses pending operations and
 valid assertions for happy-path restores. Fault-injection restores use explicit
 break-glass so every existing barrier assertion still reaches its target.
+
+## Hub sessions and panic recovery
+
+The temporary owner session file `/var/lib/vegetableos/owner-session` is a
+root-owned, single-link regular file with mode 0600. Its text is exactly 64 hex
+characters encoding 32 random bytes; surrounding whitespace is trimmed. Send the
+hex text in `x-veg-owner-session`. Comparison uses constant-time byte equality.
+The session only accesses the owner plane; the node still verifies every widening
+operation with the owner's passkey.
+
+Panic writes `panic.json` and a fallback marker under `/run/vegetableos`, drops
+egress with separate bridge/inet `veg_panic` tables, and revokes broker tokens
+before waiting up to 60 seconds for the workspace lock. Timeout triggers
+force-stop-all and reports incomplete containment. Lifecycle commands refuse
+immediately if another workspace operation holds the lock. Partial panic never
+rolls containment back. Thaw binds a random per-panic epoch and resumes only the
+VMs recorded as owned by panic. Proven interrupted capture recovery clears its
+journal without resuming; restore and uncertain-mutation barriers remain blocked.
+A failed thaw reasserts containment and invalidates outstanding thaw operations.
+
+The `veg_panic` nftables tables do not survive reboot. This is safe because the
+durable panic marker blocks workspace starts, VM configuration disables autostart,
+and broker token revocation persists. The `/run` marker backs up a failed durable
+write during the current boot. A passkey thaw never restores revoked tokens.
+
+Egress and publication assertions received through the hub queue are relayed to
+P4T2's existing node adapters. Publication uses the host-owned service config
+`/etc/vegetableos/publisher/WORKSPACE.json` and reconstructs the binding from the
+canonical operation; the adapter checks it against the host ledger before acting.
+
+Access-widening operations (create, start/resume, and egress, publish, template
+and restore applies) are refused when either
+barrier exists, the root-local broker reports durable panic revocation, or nft
+reports either `veg_panic` table. Failed broker/nft queries refuse those operations; a successful nft exit with
+stderr warnings is accepted. Stop, delete, snapshot-tick and local root
+`restore --break-glass` check only the barrier files; `snapshot <p> --stop`, which
+restarts the VM afterwards, takes the full check up front. Any snapshot recovery
+resume still requires the full broker/nft check, so a crash capture first runs that
+check and skips the capture (leaving the VM running) when it fails: a broker outage
+costs crash snapshots, never freezes running workspaces.
+The broker persists `panic-revoked` in its configured state directory before
+revoking all tokens and refuses new tokens until passkey thaw clears that state;
+thaw never restores old tokens. Its root-only control socket adds `panic_status`,
+`panic_revoke` and `panic_clear`; the hub HTTP API and OpenAPI do not change.
+
+If both node barrier writes fail, panic reports **CRITICAL: BOTH PANIC BARRIER
+WRITES FAILED** and still attempts every containment step. Broker state supplies
+an independent durable barrier; drop tables supply a current-boot barrier.
+If all persistent writes fail, no software can promise that containment survives
+a reboot. Keep the node offline and repair storage through local root recovery;
+do not treat a volatile drop table or `/run` fallback as durable evidence.
+
+Thaw checks the same panic epoch immediately before removing the fence and each
+barrier. A mismatch reasserts containment and fails. Panic reasserts both barrier
+files and drop tables after its lock wait, including timeout and instance-list
+failure paths. Publication checks both node barrier paths again immediately
+before its Git push; a push already in progress cannot be recalled by panic.
+
+If panic cannot revoke through the broker control socket, its fallback stops
+`veg-broker.service`. A manual stop does not trigger `Restart=on-failure`.
+Root must run `systemctl start veg-broker.service` on the node before retrying
+thaw, and resolve any broker startup/configuration error first. Restarting the
+broker retains durable revocations. Thaw requires a successful `panic_status`
+response before consuming the passkey approval, resuming VMs or removing the
+fence. An unavailable broker leaves the approval unconsumed and containment in
+place; retry the approval only while it remains valid, otherwise request a fresh
+one. Thaw still recontains if the broker fails later during cleanup.
+
+### Unreadable durable panic barrier
+
+An older node interrupted during an in-place write may have an empty or invalid
+`/var/lib/vegetableos/panic.json`. Operations remain refused, but preparing or
+applying thaw cannot parse it. Do not delete the marker or the authorisation
+database to bypass this state. From a trusted root console on the node, run
+`veg-node control panic` again to establish a fresh epoch and reassert containment. If it
+reports incomplete containment, resolve the reported disk, broker or Incus errors
+and repeat panic before preparing a fresh passkey thaw. An unreadable old record
+cannot prove which already-frozen VMs panic owned: inspect those VMs locally and
+keep them frozen until their ownership and recovery state are established; the
+new thaw does not automatically resume them. Revoked tokens stay revoked.
+
+Barrier and template writes now atomically replace a same-directory, 0600
+`<filename>.tmp` file after syncing its contents, then sync the directory. Writers
+serialize on the directory lock; the next write unlinks a stale temporary entry
+without following symlinks. A crash before rename retains the previous target;
+a crash after rename leaves a complete replacement (directory sync makes the
+rename durable). A leftover temporary file never authorises thaw.

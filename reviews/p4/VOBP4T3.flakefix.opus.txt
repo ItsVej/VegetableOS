@@ -1,0 +1,39 @@
+I found nothing that blocks merge. I'm not calling this a CLEAN REVIEW, because two Low test findings can still be acted on. Fix them or defer them in `reviews/p4/VOBP4T3.md`; neither is a reason to hold the merge.
+
+## What I checked
+
+- **Diff `2635262..27f4962`:** only `crates/veg-node/src/panic.rs` and `reviews/p4/VOBP4T3.md` change. The old stack top `9d9fc20` and the new top differ in the same two files, so T4 and T5 replayed unchanged.
+- **Product behaviour:** the only product change is moving the existing lock retry into `wait_for_operation_lock` (`panic.rs:335-349`). The deadline, the 50 ms sleep and the error message `workspace lock timed out: {e}; force-stop-all fallback` (`panic.rs:375`) are the same as before. Nothing else in the product code changed.
+- **The hook can't run outside tests:** the type, the thread-local and the check that reads it (`panic.rs:331-339`) are all `#[cfg(test)]`, so release builds don't contain them. The hook is a `FnOnce` that is taken when used, `Fixture::drop` clears it (`panic.rs:730`), and it only affects the thread that set it.
+- **Root cause:** confirmed. In the old version the timeout branch released thaw at `stop-all`, before panic's final barrier rewrite at `panic.rs:428`. Thaw could then read a half-written `panic.json` and fail on the JSON. That path refuses the thaw and re-panics via `panic_locked`, so it failed closed. The flake was a test-ordering problem, not a product bug.
+- **Both branches of `thaw_cannot_remove_a_panic_started_during_unfreeze` (`panic.rs:934-1015`):**
+  - In both branches, the hook first proves the real workspace lock is held (`unwrap_err` at line 977).
+  - **Lock acquired:** thaw resumes only after panic's first barrier write. Thaw fails its epoch check at line 551 before `fence(false)`. Panic gets the lock only after the main thread drops it and sends `unlocked`.
+  - **Lock timeout:** `panic_node` finishes, including the final writes, before `release` is sent, so the race is gone.
+  - Both branches assert the epoch-mismatch error, that both barrier files survive, that fencing stays on and that operations stay refused. The two results are now checked separately: success (line 1009) versus the exact fallback error (line 1007).
+  - If thaw's epoch check were removed, the `epoch mismatch` assertion would fail. So the test does prove that a thaw cannot remove a panic started during its unfreeze.
+- **Tests I ran on `db-xps-02`:** `cargo test -q -p veg-node --locked -- --test-threads=8` passed: 4 + 80 + 2 + 0 tests, 0 failed. The permission sandbox blocked my loop of repeated runs, so I did not reproduce the handoff's 200-iteration run myself.
+- **Skills:** I applied the code-review and tdd criteria by hand. I did not invoke the skills, because code-review spawns parallel sub-agents.
+
+## Findings
+
+**Low 1: the tests now hang instead of failing on some regressions.** At `panic.rs:961` (`wait_entered.recv()`), the matching sender lives in the main thread's `EFFECT` closure. That closure is only dropped when `Fixture` drops, which happens after `worker.join()`.
+- If a regression made thaw return an error containing "epoch mismatch" before it reached `unfreeze` (for example from the early check at line 525), `join()` at line 1005 would block forever. cargo test has no default timeout, so the suite would hang.
+- The same pattern is at lines 780, 804, 949 and 982, though those mostly fail when the other thread's thread-locals are dropped.
+- Fix: use `recv_timeout(Duration::from_secs(30))` purely as a failure guard. The channels still control the ordering, so the test stays deterministic.
+
+**Low 2 (existed before this fix): no test covers the barrier reassert at `panic.rs:426-432`.** In both branches, panic's first `write_barriers` finishes before thaw resumes, so thaw always fails its epoch check and never removes anything.
+- The case the reassert exists for is a panic that starts *after* thaw's last `require_epoch` (lines 559/565) and before `remove_file`. Nothing exercises it.
+- I worked through both branches by hand and believe they would stay green with lines 428-432 deleted. I did not mutation-test this.
+- Follow-up: add a third case that pauses thaw at `panic_clear` (line 556), runs panic there, and asserts the barriers and fencing exist after both finish.
+
+## Should barrier writes be atomic?
+
+Yes, I recommend it, but it does not block this merge. Right now `save()` (`panic.rs:126-141`) truncates the file and rewrites it in place. Two product cases can expose the empty or half-written file:
+
+1. **Two panics at once.** Panic doesn't take the lock, so a second panic can read the previous barrier (`panic.rs:359-363`) while the first is mid-truncate. `barrier().ok()` then returns `None` and the frozen list becomes empty. VMs already in status 110 that aren't capture-owned are not added back (lines 389-393). If that panic's barrier is written last, a later thaw won't unfreeze those VMs.
+2. **A crash in the middle of `save()`.** That can leave an empty `panic.json` in durable storage, while the `/run` fallback disappears on reboot. Operations stay refused because `allow_narrowing` only checks that the file exists. But `thaw` and `prepare-thaw` can't parse the file, so the node stays panicked until someone panics it again. Nothing documents that recovery step.
+
+Both cases fail closed: isolation and policy still hold, so this is an availability and ownership issue, not a security one. That is why it doesn't block merge. Fixing it changes product code, which is outside a test-only flake fix and needs its own test.
+
+The fix: write a temporary file in the same directory with `create_new` and mode 0600, write it, `sync_all`, `rename` it over the target, then fsync the directory. With rename, `try_exists` never sees a gap. `task-templates.json`, which also goes through `save()`, gets the same protection. I'd track it as a separate Phase 4 hardening task.

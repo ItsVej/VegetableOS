@@ -767,6 +767,29 @@ fn publish_inner(
     }
     result
 }
+fn check_panic_barriers(paths: &[&Path]) -> Result<(), String> {
+    for path in paths {
+        if path.try_exists().map_err(|e| e.to_string())? {
+            return Err("node panic active; publish refused".into());
+        }
+    }
+    Ok(())
+}
+#[cfg(test)]
+#[test]
+fn publish_barrier_refuses_either_marker_and_query_errors() {
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("panic.json");
+    let fallback = dir.path().join("panic-fallback");
+    assert!(check_panic_barriers(&[&marker, &fallback]).is_ok());
+    for path in [&marker, &fallback] {
+        fs::write(path, "panic").unwrap();
+        assert!(check_panic_barriers(&[&marker, &fallback]).is_err());
+        fs::remove_file(path).unwrap();
+    }
+    fs::write(&marker, "panic").unwrap();
+    assert!(check_panic_barriers(&[&marker.join("invalid")]).is_err());
+}
 #[allow(
     clippy::too_many_lines,
     clippy::case_sensitive_file_extension_comparisons
@@ -864,6 +887,12 @@ fn guarded_publish(c: &Config, b: &Binding, approved: bool) -> Result<(), String
         {
             return Err("expected head mismatch".into());
         }
+        // Panic writes these outside the workspace lock, including while remote
+        // head inspection is in flight. Recheck at the last point before push.
+        check_panic_barriers(&[
+            Path::new("/var/lib/vegetableos/panic.json"),
+            Path::new("/run/vegetableos/panic-fallback"),
+        ])?;
         let pushed = git_timeout(
             &c.staging,
             &[

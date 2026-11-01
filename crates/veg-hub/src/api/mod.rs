@@ -1,0 +1,405 @@
+//! Loopback owner plane; sessions transport assertions, never authorize nodes.
+use crate::{
+    authz::{self, Listener, Principal, Route},
+    nodeapi::Inbox,
+};
+use axum::{
+    Json, Router,
+    extract::{DefaultBodyLimit, Path, Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
+    response::Response,
+    routing::{get, post},
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
+pub const ROUTES: &[(&str, &str)] = &[
+    ("get", "/owner/status"),
+    ("get", "/owner/approvals"),
+    ("post", "/owner/approvals"),
+    ("get", "/owner/tasks"),
+    ("get", "/owner/completions"),
+    ("get", "/owner/nodes/{node}/templates"),
+    ("post", "/owner/nodes/{node}/templates/{name}"),
+    ("post", "/owner/nodes/{node}/panic"),
+    ("post", "/owner/panic"),
+    ("post", "/owner/nodes/{node}/thaw"),
+    ("get", "/owner/openapi.json"),
+];
+type Shared = Arc<Mutex<Inbox>>;
+type Result<T> = std::result::Result<Json<T>, (StatusCode, String)>;
+#[allow(clippy::needless_pass_by_value)] // map_err consumes errors.
+fn error(e: impl ToString) -> (StatusCode, String) {
+    (StatusCode::BAD_REQUEST, e.to_string())
+}
+pub fn router(inbox: Shared) -> Router {
+    router_session(inbox, "/var/lib/vegetableos/owner-session".into(), 0)
+}
+fn router_session(inbox: Shared, path: std::path::PathBuf, uid: u32) -> Router {
+    let mut router = Router::new();
+    // ROUTES is also the router's source of truth: undocumented routes cannot be mounted.
+    for (method, path) in ROUTES {
+        let handler = match (*method, *path) {
+            ("get", "/owner/status") => get(|| async { Json(json!({"status":"ok"})) }),
+            ("get", "/owner/approvals") => get(approvals),
+            ("post", "/owner/approvals") => post(approve),
+            ("get", "/owner/tasks") => get(tasks),
+            ("get", "/owner/completions") => get(completions),
+            ("get", "/owner/nodes/{node}/templates") => get(templates),
+            ("post", "/owner/nodes/{node}/templates/{name}") => post(template),
+            ("post", "/owner/nodes/{node}/panic") => post(panic_node),
+            ("post", "/owner/panic") => post(panic_fleet),
+            ("post", "/owner/nodes/{node}/thaw") => post(thaw),
+            ("get", "/owner/openapi.json") => get(|| async { Json(crate::openapi::spec()) }),
+            _ => unreachable!("route without a handler"),
+        };
+        router = router.route(path, handler);
+    }
+    router
+        .layer(DefaultBodyLimit::max(16 * 1024))
+        .layer(middleware::from_fn(move |headers, request, next| {
+            session(path.clone(), uid, headers, request, next)
+        }))
+        .with_state(inbox)
+}
+async fn session(
+    path: std::path::PathBuf,
+    uid: u32,
+    headers: HeaderMap,
+    request: Request,
+    next: Next,
+) -> Response {
+    use axum::response::IntoResponse;
+    use std::os::unix::fs::MetadataExt;
+    let safe = std::fs::symlink_metadata(&path).is_ok_and(|m| {
+        m.is_file() && m.uid() == uid && m.mode() & 0o7777 == 0o600 && m.nlink() == 1
+    });
+    let expected = if safe {
+        std::fs::read_to_string(&path)
+    } else {
+        Err(std::io::Error::other("unsafe session file"))
+    };
+    let valid = expected.is_ok_and(|v| {
+        use subtle::ConstantTimeEq;
+        let token = v.trim().as_bytes();
+        token.len() == 64
+            && token.iter().all(u8::is_ascii_hexdigit)
+            && headers
+                .get("x-veg-owner-session")
+                .is_some_and(|h| bool::from(token.ct_eq(h.as_bytes())))
+    });
+    // MatchedPath comes from the actual router, not a user-controlled suffix.
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map_or(Route::Unknown, |p| {
+            classify(request.method().as_str(), p.as_str())
+        });
+    if !valid || !authz::permitted(Listener::Owner, &Principal::Owner, route) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+fn classify(method: &str, path: &str) -> Route<'static> {
+    match (method, path) {
+        ("GET", "/owner/status") => Route::OwnerStatus,
+        (
+            "GET",
+            "/owner/approvals"
+            | "/owner/tasks"
+            | "/owner/completions"
+            | "/owner/nodes/{node}/templates"
+            | "/owner/openapi.json",
+        ) => Route::OwnerRead,
+        ("POST", "/owner/approvals") => Route::RelayAssertion,
+        ("POST", "/owner/nodes/{node}/templates/{name}" | "/owner/nodes/{node}/thaw") => {
+            Route::PrepareOperation
+        }
+        ("POST", "/owner/panic" | "/owner/nodes/{node}/panic") => Route::Panic,
+        _ => Route::Unknown,
+    }
+}
+/// P4T1 enrolls only the local node. Never derive SSH destinations from request data.
+async fn node(node: String, args: Vec<String>) -> Result<Value> {
+    tokio::task::spawn_blocking(move || {
+        let identity: Value = serde_json::from_slice(
+            &std::fs::read("/var/lib/vegetableos/tls/local.json").map_err(error)?,
+        )
+        .map_err(error)?;
+        if identity["node_id"] != node {
+            return Err((
+                StatusCode::SERVICE_UNAVAILABLE,
+                "no enrolled transport for node".into(),
+            ));
+        }
+        let output = std::process::Command::new("/usr/bin/systemd-run")
+            // The hub unit has no capabilities and a read-only host filesystem.
+            // PID 1 runs the fixed node executable with node privileges, never
+            // request-supplied programs or shell text.
+            .args([
+                "--quiet",
+                "--pipe",
+                "--wait",
+                "--collect",
+                "--property=UMask=0077",
+                "--property=RuntimeMaxSec=900",
+                "/usr/bin/veg-node",
+                "control",
+            ])
+            .args(args)
+            .output()
+            .map_err(error)?;
+        if !output.status.success() {
+            return Err((
+                StatusCode::CONFLICT,
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ));
+        }
+        // Restore may emit progress before control prints its final JSON result.
+        let stdout = String::from_utf8(output.stdout).map_err(error)?;
+        Ok(Json(
+            serde_json::from_str(
+                stdout
+                    .lines()
+                    .last()
+                    .ok_or_else(|| error("missing node result"))?,
+            )
+            .map_err(error)?,
+        ))
+    })
+    .await
+    .map_err(error)?
+}
+async fn approvals(State(s): State<Shared>) -> Json<Value> {
+    Json(json!(
+        s.lock()
+            .await
+            .requests
+            .iter()
+            .map(|(node, body)| json!({"node":node,"canonical":body}))
+            .collect::<Vec<_>>()
+    ))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Approval {
+    operation: veg_common::authz::Operation,
+    assertion: Value,
+}
+async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Value> {
+    let canonical = json!({"operation":a.operation,"assertion":a.assertion});
+    let op = &a.operation;
+    if !s
+        .lock()
+        .await
+        .requests
+        .iter()
+        .any(|(n, v)| n == &op.node && v["operation"] == canonical["operation"])
+    {
+        return Err(error("operation is not pending"));
+    }
+    let result = node(op.node.clone(), vec!["apply".into(), canonical.to_string()]).await?;
+    s.lock()
+        .await
+        .requests
+        .retain(|(n, v)| n != &op.node || v["operation"] != canonical["operation"]);
+    Ok(result)
+}
+async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value> {
+    let pending = node(node_id.clone(), args).await?;
+    let mut inbox = s.lock().await;
+    if inbox.requests.len() >= 128 {
+        return Err((StatusCode::TOO_MANY_REQUESTS, "queue full".into()));
+    }
+    inbox.requests.push((node_id, pending.0.clone()));
+    Ok(pending)
+}
+async fn templates(Path(n): Path<String>) -> Result<Value> {
+    node(n, vec!["templates".into()]).await
+}
+async fn template(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    if !v.is_object() {
+        return Err(error("template must be an object"));
+    }
+    prepare(s, n, vec!["prepare-template".into(), name, v.to_string()]).await
+}
+async fn thaw(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    prepare(s, n, vec!["prepare-thaw".into()]).await
+}
+async fn panic_node(Path(n): Path<String>) -> Result<Value> {
+    node(n, vec!["panic".into()]).await
+}
+async fn panic_fleet(State(s): State<Shared>) -> Result<Value> {
+    let identity: Value = serde_json::from_slice(
+        &std::fs::read("/var/lib/vegetableos/tls/local.json").map_err(error)?,
+    )
+    .map_err(error)?;
+    let mut nodes: std::collections::BTreeSet<String> =
+        s.lock().await.telemetry.keys().cloned().collect();
+    nodes.insert(
+        identity["node_id"]
+            .as_str()
+            .ok_or_else(|| error("identity"))?
+            .into(),
+    );
+    let mut results = Vec::new();
+    let mut failed = false;
+    for n in nodes {
+        match node(n.clone(), vec!["panic".into()]).await {
+            Ok(v) => results.push(json!({"node":n,"result":v.0})),
+            Err((_, e)) => {
+                failed = true;
+                results.push(json!({"node":n,"error":e}));
+            }
+        }
+    }
+    if failed {
+        Err((StatusCode::SERVICE_UNAVAILABLE, json!(results).to_string()))
+    } else {
+        Ok(Json(json!(results)))
+    }
+}
+async fn projection(s: Shared, key: &str) -> Json<Value> {
+    Json(json!(
+        s.lock()
+            .await
+            .telemetry
+            .iter()
+            .map(|(n, v)| json!({"node":n,"items":v[key].as_array().cloned().unwrap_or_default()}))
+            .collect::<Vec<_>>()
+    ))
+}
+async fn tasks(State(s): State<Shared>) -> Json<Value> {
+    projection(s, "tasks").await
+}
+async fn completions(State(s): State<Shared>) -> Json<Value> {
+    projection(s, "completions").await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tower::ServiceExt;
+    #[tokio::test]
+    async fn valid_hex_session_and_exact_route_mapping() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("session");
+        let token = "ab".repeat(32);
+        std::fs::write(&path, format!("{token}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        let uid = std::fs::metadata(&path).unwrap().uid();
+        for (method, pattern) in ROUTES {
+            assert_ne!(classify(&method.to_uppercase(), pattern), Route::Unknown);
+            let uri = pattern.replace("{node}", "a").replace("{name}", "template");
+            let response = router_session(Arc::default(), path.clone(), uid)
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method(method.to_uppercase().as_str())
+                        .uri(uri)
+                        .header("x-veg-owner-session", &token)
+                        .header("content-type", "application/json")
+                        .body(axum::body::Body::from("{}"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert!(
+                !matches!(
+                    response.status(),
+                    StatusCode::FORBIDDEN | StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED
+                ),
+                "{method} {pattern}"
+            );
+        }
+        for (method, uri) in [
+            ("POST", "/owner/status"),
+            ("DELETE", "/owner/approvals"),
+            ("GET", "/owner/nodes/a/thaw"),
+            ("POST", "/owner/new"),
+            ("GET", "/owner/new"),
+        ] {
+            assert_eq!(classify(method, uri), Route::Unknown);
+            let response = router_session(Arc::default(), path.clone(), uid)
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("x-veg-owner-session", &token)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert!(!response.status().is_success());
+        }
+        for bad in ["00".repeat(32), "ab".repeat(31)] {
+            let response = router_session(Arc::default(), path.clone(), uid)
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri("/owner/status")
+                        .header("x-veg-owner-session", bad)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+    }
+    #[tokio::test]
+    async fn session_cannot_substitute_a_canonical_operation() {
+        let operation = veg_common::authz::Operation {
+            kind: "thaw".into(),
+            node: "a".into(),
+            target: "node".into(),
+            parameters: std::collections::BTreeMap::new(),
+            id: [1; 32],
+            expires: u64::MAX,
+        };
+        let inbox: Shared = Arc::default();
+        inbox
+            .lock()
+            .await
+            .requests
+            .push(("a".into(), json!({"operation":operation})));
+        let mut replaced = operation.clone();
+        replaced.target = "different".into();
+        let rejected = approve(
+            State(inbox),
+            Json(Approval {
+                operation: replaced,
+                assertion: json!({}),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(rejected.0, StatusCode::BAD_REQUEST);
+    }
+    #[tokio::test]
+    async fn every_owner_route_rejects_bearer_and_node_without_session() {
+        for (method, path) in ROUTES {
+            let path = path.replace("{node}", "a").replace("{name}", "template");
+            let response = router(Arc::default())
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method(method.to_uppercase().as_str())
+                        .uri(path)
+                        .header("Authorization", "Bearer owner")
+                        .header("Cf-Access-Jwt-Assertion", "owner")
+                        .body(axum::body::Body::from("{}"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+    }
+}

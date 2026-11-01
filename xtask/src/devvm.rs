@@ -163,11 +163,13 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
         return Err("dev VM container is not running; inspect it before reuse".into());
     }
     let root = itest::workspace()?;
-    if dir
-        .parent()
-        .and_then(Path::file_name)
-        .is_some_and(|n| n == "worktree" || n == "restore" || n == "containment-1" || n == "egress")
-    {
+    if dir.parent().and_then(Path::file_name).is_some_and(|n| {
+        n == "worktree"
+            || n == "restore"
+            || n == "containment-1"
+            || n == "egress"
+            || n == "owner-plane"
+    }) {
         // Only the offline worktree suite requires the prebuilt image.
         output(Command::new("docker").args([
             "image",
@@ -342,6 +344,10 @@ pub fn worktree_test() -> Result<(), String> {
     offline_test("worktree")
 }
 
+pub fn owner_plane_test() -> Result<(), String> {
+    offline_test("owner-plane")
+}
+
 pub fn restore_test() -> Result<(), String> {
     offline_test("restore")
 }
@@ -373,6 +379,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
             | "containment-1"
             | "egress"
             | "containment-2"
+            | "owner-plane"
     );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
@@ -427,6 +434,8 @@ fn offline_test(suite: &str) -> Result<(), String> {
     }
     let marker = if suite == "containment-2" {
         "CONTAINMENT-2-SUITE-COMPLETE"
+    } else if suite == "owner-plane" {
+        "OWNER-PLANE-SUITE-COMPLETE"
     } else if suite == "egress" {
         "EGRESS-SUITE-COMPLETE"
     } else if suite == "containment-1" {
@@ -463,6 +472,8 @@ fn prepare_offline_test(
     );
     let script: &[u8] = if suite == "containment-2" {
         combined.as_bytes()
+    } else if suite == "owner-plane" {
+        include_bytes!("../itest/owner-plane.sh")
     } else if suite == "egress" {
         include_bytes!("../itest/egress.sh")
     } else if suite == "containment-1" {
@@ -481,20 +492,28 @@ fn prepare_offline_test(
     fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
     if matches!(
         suite,
-        "workspace" | "worktree" | "restore" | "containment-1" | "egress" | "containment-2"
+        "workspace"
+            | "worktree"
+            | "restore"
+            | "containment-1"
+            | "egress"
+            | "containment-2"
+            | "owner-plane"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
-    if matches!(suite, "egress" | "containment-2") {
+    if suite == "egress" || suite == "owner-plane" || suite == "containment-2" {
         execute(Command::new("cargo").args([
             "build",
             "--locked",
             "--offline",
             "-p",
             "veg-broker",
+            "-p",
+            "veg-hub",
         ]))?;
     }
-    if suite == "restore" {
+    if suite == "restore" || suite == "owner-plane" {
         execute(Command::new("cargo").args([
             "build",
             "--locked",
@@ -531,11 +550,14 @@ fn prepare_offline_test(
                             | "containment-1"
                             | "egress"
                             | "containment-2"
+                            | "owner-plane"
                     ) {
                         vec![if suite == "containment-1" {
                             "--containment"
                         } else if suite == "egress" || suite == "containment-2" {
                             "--egress"
+                        } else if suite == "owner-plane" {
+                            "--owner-plane"
                         } else if suite == "restore" {
                             "--restore"
                         } else {

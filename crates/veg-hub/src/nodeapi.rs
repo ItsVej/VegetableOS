@@ -21,8 +21,8 @@ use veg_common::{identity, tls::FleetTls};
 // Fixed-size inboxes: only the latest telemetry and 128 pending requests.
 #[derive(Default, Debug)]
 pub struct Inbox {
-    telemetry: BTreeMap<String, serde_json::Value>,
-    requests: Vec<(String, serde_json::Value)>,
+    pub(crate) telemetry: BTreeMap<String, serde_json::Value>,
+    pub(crate) requests: Vec<(String, serde_json::Value)>,
 }
 #[derive(Clone, Debug)]
 struct Connection {
@@ -81,7 +81,15 @@ async fn submit(c: Connection, id: String, body: Bytes, request: bool) -> Status
     };
     let mut inbox = c.inbox.lock().await;
     if request {
-        // TODO(#VOBP4T3): drain this inbox into the pending-request ledger.
+        // Inert transport cache; node retains durable pending operations.
+        let Ok(op) =
+            serde_json::from_value::<veg_common::authz::Operation>(value["operation"].clone())
+        else {
+            return StatusCode::BAD_REQUEST;
+        };
+        if op.node != id || value["digest"] != identity::hex(&op.digest()) {
+            return StatusCode::BAD_REQUEST;
+        }
         if inbox.requests.len() >= 128 {
             return StatusCode::TOO_MANY_REQUESTS;
         }
@@ -457,7 +465,10 @@ mod tests {
                                 .uri(path)
                                 .header("Authorization", "Bearer untrusted")
                                 .header("Cf-Access-Jwt-Assertion", "untrusted")
-                                .body(Body::from("{}"))
+                                .body(Body::from(if path.ends_with("/requests") {
+                                let op = veg_common::authz::Operation {kind:"thaw".into(),node:"a".into(),target:"node".into(),parameters:BTreeMap::new(),id:[1;32],expires:1};
+                                serde_json::json!({"digest":identity::hex(&op.digest()),"operation":op}).to_string()
+                            } else { "{}".into() }))
                                 .unwrap(),
                         )
                         .await
