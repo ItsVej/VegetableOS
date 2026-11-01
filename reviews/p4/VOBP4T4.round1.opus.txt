@@ -1,0 +1,78 @@
+# #VOBP4T4 independent review: Canopy PWA v0 (`git diff HEAD~1 HEAD`, 2ff284b on 1cd4750)
+
+**Verdict:** not a clean review. I found no Critical or High issues. There are four Medium and several Low findings. The main approval-integrity property holds: the passkey challenge is computed in the browser from the same validated fields the screen shows (`apps/ui/src/lib/approval.ts:36-66`, `passkey.ts:59-65`). The hub-supplied digest is only compared against it, never signed.
+
+**Tests (run on this host, in this worktree):**
+- `pnpm --filter ./apps/ui test`: 9 tests in 4 files passed.
+- `cargo test -p veg-hub --locked`: 14 tests passed.
+- The browser digest vectors match the Rust ones exactly (`approval.test.tsx:74,78` and `static.rs:126,134`).
+
+## Medium
+
+1. **The generic host image is hard-wired to the founder's hostname.** `apps/ui/src/lib/passkey.ts:3-6` falls back to `vegos.lodekennes.com` for both the RP ID and the origin. `image/Containerfile` (the new `ui` stage) passes no `VITE_RP_ID` or `VITE_PWA_ORIGIN`.
+   - **Effect:** every image ships the founder's RP. Any other fleet's `checkOrigin()` (`passkey.ts:7-16`) fails, so that fleet can't approve anything. This conflicts with decisions 34–36: the image stays generic, and per-fleet settings live only in `VEGCONFIG`.
+   - **Fix:** use `location.hostname` and `location.origin` at runtime, or serve a small per-fleet config file from the hub. The browser-side check adds little security anyway, because the node enforces the exact `rpIdHash` and origin (row 8).
+
+2. **Hidden Unicode characters can make a canonical field look like something else.** The approval screen renders fields as plain React text (`components/approval.tsx:48-66`), which is safe from XSS. But bidirectional overrides (U+202E, U+2066–2069), zero-width characters and other invisible characters display as-is.
+   - `serde_json`'s `to_string` (used for the `template` parameter in `veg-node/src/panic.rs:360`) escapes control characters but not these.
+   - A template string or target supplied by an assistant or guest could therefore reorder or hide content on screen while the signed bytes differ from what the owner reads. Row 19 explicitly defends against a compromised assistant or guest, so this matters.
+   - **Fix:** show invisible characters as visible escapes (for example `\u{202E}`) with a warning badge, and add a test for it.
+
+3. **The CSP was never tested in a real browser with the production build.** The screenshots come from the Vite dev server, not from the hub serving the build with the `CSP` header (`static.rs:14`).
+   - Radix `AlertDialog` locks page scrolling through `react-remove-scroll`, which injects a `<style>` element. With `style-src 'self'` and no nonce, the browser blocks it. The likely result is CSP violations in the console and a page that still scrolls behind the panic dialog.
+   - **Fix:** serve `dist/` through `veg-hub` (or a header-equivalent preview), check the console for CSP reports, and record the result in the review. If the style is blocked, either accept the loss of scroll locking or add a nonce.
+
+4. **The pinned credential ID is held in memory only.** It lives in React state (`home.tsx:10`, `authentication.tsx:126-132`). After every reload or PWA relaunch, the owner must paste a base64url ID before any approval works (`passkey.ts:58`). That is a real obstacle for the phone flow the plan requires.
+   - The ID is public, so storing it in `localStorage` is fine. Alternatively, drop `allowCredentials` and use a discoverable credential, since the node pins the key anyway.
+
+## Low
+
+5. **The approval confirmation is never seen.** `approval.tsx:79` shows "Approval delivered…", but the queue invalidation in `home.tsx:79` immediately unmounts the card. The node's result (for example a thaw report) is also discarded. Lift the success message and result into a status region in `Home`.
+
+6. **The digest shown on screen is the hub's, before it has been checked.** `approval.tsx:66` renders `pending.digest`. Show the browser-computed digest instead, or label the hub's value "claimed by hub" until it is verified.
+
+7. **The panic copy mixes "Freeze" and "Frost".** `panic.tsx:23,28,51` say "Frost …", "Freeze … ?" and "Confirm frost". Row 28 maps panic to "frost", so use one term consistently. Separately, after "Confirm", focus returns to a trigger that is disabled while busy (`panic.tsx:22`), so focus falls back to the page body.
+
+8. **The destructive button's contrast may be below AA.** In `panic-mobile.png`, "Confirm frost" is red text on a pale pink tint (the radix-nova `destructive` variant). It looks below 4.5:1. Measure it, and darken the text or use a solid background if it fails.
+
+9. **Some security headers are missing** from `static.rs:16-33`:
+   - `Cross-Origin-Opener-Policy: same-origin`
+   - `Permissions-Policy` limiting `publickey-credentials-get` and `publickey-credentials-create` to `self` and disabling everything else
+   - `require-trusted-types-for 'script'` in the CSP (React is compatible)
+   - HSTS, unless Cloudflare is confirmed to set it
+
+10. **pnpm is fetched without an integrity pin.** The `Containerfile` UI stage runs `npx --yes pnpm@12.15.0`, which downloads pnpm at build time unverified. Prefer corepack with the `packageManager` hash.
+
+11. **A malformed queue row can crash the whole page.** `home.tsx:27` casts unvalidated queue data. A non-string `assistant` value thrown into React has no error boundary, so it blanks the screen. Only a compromised hub could cause this, which is already an accepted risk, but an error boundary around each card is cheap.
+
+## Will need to change with the hub API revision
+
+- **Typed schemas:** `Pending` is hand-written (`lib/api.ts:40`), and the `assistant` field doesn't exist in the hub's response. Switch `rows` and `Pending` to the generated response schemas once they exist.
+- **Thaw epoch:** `validateOperation` requires an exact top-level key set and string-only parameters (`approval.ts:8,18`), and the encoder is hand-mirrored. If the epoch is added as a top-level field, the validator, encoder and vectors must change together. Move the shared vectors into `veg-common` and add a thaw-with-epoch vector.
+- **Deny-by-default routes:** the static router is merged as the owner router's fallback (`main.rs`, `.merge(r#static::router(...))`). If the revised API router gains its own fallback, axum's `merge` panics at startup. Today `/owner/*` returns 404 only because of a check inside the static handler (`static.rs:49-51`). Add a test of the merged router itself, which no current test covers.
+- **Owner session:** the UI sends no `x-veg-owner-session` header, so every owner call returns 403 until #VOBP4T6's proxy exists. The handoff states this; keep it in the PR risks.
+
+## Checked and clean
+
+- **XSS:** there are no `dangerouslySetInnerHTML`, `innerHTML` or browser-storage uses anywhere in `src`. Assistant text, the hub's template listing, error bodies and panic reports are all rendered as text and labelled untrusted.
+- **WebAuthn:** the challenge is the 32 raw digest bytes, the RP ID is set exactly, user verification is `required` for approvals, registration and sign-in, and the RP is checked before registration and sign-in.
+- **Expiry:** expired operations and expiries beyond 15 minutes are refused. The node issues 300 s, so this is consistent.
+- **Static serving:**
+  - **Traversal:** encoded paths, `.` and `..` segments, backslashes and NUL are rejected.
+  - **Containment:** symlinks are resolved and must stay inside the UI directory.
+  - **Content types:** served from an allowlist; anything else gets 404.
+  - **Methods:** only GET and HEAD.
+  - **SPA fallback:** applies only to extension-less paths outside `/assets/`.
+  - **Headers:** `nosniff`, `no-referrer` and `frame-ancestors 'none'` are set.
+- **Service worker:** it never handles `/owner*`, non-GET requests or URLs with query strings. Navigation goes to the network first, with the shell as the offline fallback. Hashed assets are cache-first under a cache name tied to the build's `index.html`.
+- **shadcn:** `components.json`, the `@/` path aliases in both tsconfig and Vite, and `cn` are present. `Card` and `Button` are used on the approval screen.
+- **Garden vocabulary:** it appears only in visible copy. Identifiers, cache names, CSS classes and API paths stay plain. The restore copy keeps invariant 5 ("local disk only").
+
+## Open evidence before merge
+
+These are pending per the handoff and the plan entry:
+- the recorded manual passkey flow on the founder's phone;
+- the image build and static-asset deployment check on the ProBook dev bench;
+- the in-browser CSP check from finding 3.
+
+The review record must note all three.

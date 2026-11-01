@@ -1,0 +1,43 @@
+**CLEAN REVIEW.** M-new, L-new-1 and L-new-2 are all fixed, and I found no regressions. Nothing actionable is left apart from the pending phone and bench evidence.
+
+**Tests (run in this worktree):**
+- `pnpm --filter ./apps/ui test`: 21 tests in 5 files passed.
+- `cargo test -p veg-hub --locked`: 15 tests passed.
+
+I applied the AGENTS.md invariants and the criteria of code-review, security-review and design:accessibility-review directly rather than invoking the skills, since `code-review` would have started its own sub-agents.
+
+## M-new: fixed
+
+- **Only one path can request an assertion.** The sign-in button and its flow are gone (`apps/ui/src/components/authentication.tsx:16-54`). A search of `src/` and `public/` finds `navigator.credentials.get` only at `src/lib/passkey.ts:62`, inside `signOperation`. Its only caller is `ApprovalScreen.approve` (`approval.tsx:58`).
+- **The challenge is computed in the browser.** `signOperation` takes its challenge from `verifiedChallenge(pending)` (`passkey.ts:60`), which re-derives the digest from the operation the screen displays. The RP ID comes from `location`, user verification is required and `allowCredentials` holds only the pinned ID.
+- **Registration options are rebuilt from an allowlist** (`authentication.tsx:27-47`). Every nested object is rebuilt field by field. The RP ID must match exactly and is then replaced with `config.rpId`. User verification is forced to `required`, the timeout is fixed, attestation is `none`, and pasted `extensions` or unknown fields are dropped at every level. `authentication.test.tsx` checks the exact object passed to `create`.
+- **Registration can't be turned into an approval.** A `create` ceremony yields `clientDataJSON.type = "webauthn.create"`, and the node rejects that type (`crates/veg-common/src/authz/tests.rs:130`, `wrong_type`).
+- **Hooks still run first.** The new `now` state and its interval sit before the early return for an invalid operation (`approval.tsx:23-27`), so validation still fails closed.
+
+## L-new-1: fixed
+
+- **Identifiers:** kind, node, target and parameter keys now escape everything outside printable ASCII, `/[^\x20-\x7E]/u` (`approval.ts:72`). The warning badge checks the same set (`approval.tsx:50-52`).
+- **Values:** every class named in round 2 is now escaped. Variation selectors U+FE00–FE0F and U+E0100–E01EF are nonspacing marks, so `\p{M}` covers them as the comment says.
+- **Signing is unchanged.** The signed bytes are the same and the tests compare digests before and after.
+
+## L-new-2: fixed
+
+- The expiry row now shows the raw seconds, the local time and the minutes remaining, refreshed every second and stopping at zero (`approval.tsx:97-100`). The timer is cleared on unmount.
+- Signing still checks the original absolute expiry.
+- Accessibility: the countdown isn't a live region, so screen readers aren't interrupted every second. That's the right choice.
+
+## Nits (optional, none blocking)
+
+1. **A few blank-looking characters still render as-is in values** (`apps/ui/src/lib/approval.ts:73`). The value pattern lists spaces one by one and misses U+1680 (Ogham space mark). It also misses unassigned characters that browsers render as nothing: U+FFF0–FFF8 and the unassigned parts of U+E0000–E0FFF. Adding `\p{Zs}` and `\p{Default_Ignorable_Code_Point}`, with `(?! )` to keep the ordinary space, would cover them in one place. Identifiers are already strict ASCII, so this only affects how parameter values look.
+2. **Escapes and literal text can look the same.** The escape format `\u{…}` isn't itself escaped, so the typed ASCII text `a\u{00A0}b` and `a` + U+00A0 + `b` display identically. The warning badge only partly tells them apart. Escaping `\` in values would make the display unambiguous. This dates from round 1 and is low impact.
+3. **The single-entry-point test can be fooled** (`apps/ui/src/lib/passkey.test.tsx:65-75`). It searches the source text, so a call written as `credentials["get"](...)` or through a destructured `get` would slip past it. It works as a tripwire, not as a guarantee.
+4. **Approve stays enabled at "0.0 minutes remaining"** (`approval.tsx:99,116`). The expiry check before signing still refuses it, but disabling the button or showing "Expired" would be clearer.
+5. **Blocking file reads in the static handler** (`static.rs`): unchanged, and fine for v0 as noted in round 2.
+
+## Still pending (not findings)
+
+- the founder's phone passkey flow, with server-issued sign-in, on the real HTTPS RP and origin, after #VOBP4T6;
+- the ProBook image build, static deployment and Incus owner-plane suite;
+- the deployed edge's headers, including any HSTS that Cloudflare adds.
+
+`reviews/p4/VOBP4T4.md` already lists all three.

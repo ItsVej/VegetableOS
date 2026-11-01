@@ -1,8 +1,9 @@
-//! Host-only hub ingress. No approval routes and no bearer/Access authentication.
+//! Host-only hub ingress and owner API/static listener. Nodes remain the approval authority.
 mod api;
 mod authz;
 mod nodeapi;
 mod openapi;
+mod r#static;
 use authz::{Listener, Principal};
 use std::{
     fs,
@@ -50,7 +51,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let nodes = TcpListener::bind("0.0.0.0:9443").await?;
     let owners = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 9080))).await?;
     let inbox = Arc::default();
-    let owner_app = api::router(Arc::clone(&inbox));
+    let owner_app = owner_router(
+        api::router(Arc::clone(&inbox)),
+        "/usr/share/vegetableos/ui".into(),
+    );
     let owner = async { axum::serve(owners, owner_app).await };
     // Leaves are renewed only at startup; check daily and exit non-zero when renewal is
     // due so `Restart=on-failure` restarts the hub and startup renews them.
@@ -116,6 +120,13 @@ async fn serve_nodes(
     }
     #[allow(unreachable_code)]
     Ok::<(), Box<dyn std::error::Error>>(())
+}
+
+// Exactly one fallback: public shell dispatch denies every unknown owner path.
+fn owner_router(api: axum::Router, root: std::path::PathBuf) -> axum::Router {
+    api.reset_fallback()
+        .merge(r#static::router(root))
+        .layer(axum::middleware::from_fn(r#static::headers))
 }
 
 #[cfg(test)]
