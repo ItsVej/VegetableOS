@@ -1,0 +1,40 @@
+**Verdict: not clean.** There is one actionable functional bug (Medium), plus one Low issue in the documentation. No finding weakens the fence or lets a credential into a guest, so invariants 2 and 4 hold. I reviewed `git diff HEAD~1 HEAD` (`039c101` on `d01eab4`), the plan entry, the review record and the bench report, applying the code-review and security-review criteria directly rather than spawning skill subagents.
+
+## Medium
+
+**M1. The image ships the egress policy for the wrong template version. The fixture change hides this instead of exposing it.**
+- `image/Containerfile:117` copies only `deploy/smokescreen/ubuntu-26.04-2.6.0.json` into `/etc/vegetableos/egress/`.
+- The node creates workspaces from `ubuntu-26.04-3.0.0` (`crates/veg-node/src/workspace.rs:77`, `:307`), and the bench built template 3.0.0.
+- The guard loads `POLICIES / f'{template}.json'` (`deploy/smokescreen/guard.py:114`). On a production node that file doesn't exist, so every proxied CONNECT from a workspace is refused.
+- This fails closed, so it is not a security hole. But allowlisted egress is broken in the shipped image.
+- `xtask/itest/egress.sh:111` now writes `ubuntu-26.04-$version.json` itself. The positive egress control therefore passes because the test wrote the missing file, not because the product supplies it.
+- **Fix:** rename the shipped policy to `ubuntu-26.04-3.0.0.json` and update `Containerfile:117`. Have the fixture assert that the shipped `/etc/vegetableos/egress/ubuntu-26.04-$version.json` exists (`test -f`) before overwriting it with test hosts. Ideally add a static check that ties the shipped policy filename to `TEMPLATE` in `workspace.rs`.
+
+## Low
+
+**L1. The evidence statement overstates what was tested.**
+- `plans/beta-phased-plan.md:1245` says the suites passed "against an ISO built from this commit's tree". The bench report shows the image came from `96563b1`, with stack start `b2d32c8` (`reviews/p3/VOBP3T11.bench.txt:8,17`).
+- `reviews/p3/VOBP3T11.md` itself says the bench ran before the #VOBP3T10 round-1 follow-up, and that `IT pool` and the installer pool scenario are still pending.
+- Its Rounds table is also empty.
+- **Fix:** reword the evidence to name the commit that was actually tested, or rerun on `039c101` and record the results.
+
+## Checked, no finding
+
+- **Guest networking (`crates/veg-node/src/workspace.rs:263`):**
+  - Netplan merges definitions with different IDs that match the same NIC. Removing `50-cloud-init.yaml` is therefore what actually turns DHCP off, and `network: {config: disabled}` stops cloud-init regenerating it on later boots.
+  - `set -eu` with the retry loop means a failed `netplan apply` returns an error and the workspace stays fenced.
+  - A guest can't get a DHCP or wrong address that escapes the fence, for three reasons:
+    - The bridge has `ipv4.dhcp=false`.
+    - The NIC sets `security.ipv4_filtering`, `security.ipv6_filtering`, `mac_filtering` and `port_isolation`, with `ipv4.address` pinned on the host (`workspace.rs:90`).
+    - The host's nft fence is untouched.
+  - A first boot that tries DHCP before provisioning can't get an address.
+  - Nit (optional): putting `network: {config: disabled}` in the template's `99-vegetableos.cfg` (`templates/ubuntu-26.04/build.sh:125`) would stop even the first-boot DHCP attempt. Doing it per workspace is acceptable because the change stays small.
+- **Skopeo source (`image/Containerfile:50`):** `docker.io/library/fedora@sha256:43b29f…` stays digest-pinned, and Skopeo verifies the digest. The local destination tag (`:44`) and the `FROM` lines still carry the same digest, and `xtask/src/iso.rs:10` is unaffected.
+- **`.dockerignore`:** re-including all of `deploy/cliproxyapi/` and `deploy/smokescreen/` adds no secrets. `config.json` holds only the placeholder `OWNER_PROVISIONED_BROKER_KEY`, and the exclusion block for personal and private files comes later, so it still wins. Nit (optional): list files one by one, as for `cloudflared`.
+- **`nsenter --net=/run/netns/egress-upstream`:** this behaves the same as `ip netns exec` for every call here: the netlink `ip`/`ss` calls and the socket bind. If `version` resolved to `null`, the guard would refuse and the positive control would fail, so it fails loudly.
+- **Workspace refusal (`xtask/itest/workspace.sh:335`):** the test still requires `verify` to exit non-zero first, so it can't pass trivially. With the tables deleted, the rule-order check in `net.rs:267` fires before the missing-fence check in `net.rs:272`, so the new expected string is correct. The "missing" message is now effectively unreachable for a fully deleted fence. That is a wording issue predating this PR.
+- **Containment observers (`containment.py:290`):**
+  - The inet observers at -10 and +10 bracket the production priority 0, and the bridge observers at -310 and -290 still bracket -300.
+  - The new self-test reads the pinned `egress-nft.json` priorities and asserts `before < prio < after`, which catches future drift.
+  - In the red case, an auxiliary drop at -5 sits between the -10 observer and the priority-0 fence. That keeps the "only the drop-counter guard fails" property.
+  - `containment-channels.py` now measures delivery after the production inet fence (+10) instead of the old -290, which sat before it, and the paired positive controls still show packets get through when unfenced.

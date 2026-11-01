@@ -1071,7 +1071,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
 
 Stack: `vob-p3-broker`  
 Base: `master` at the approved Phase 2 tip  
-PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardware` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t10-pool-partition` -> `vob/p3/t6-codex-live` -> `vob/p3/t11-gate` (#VOBP3T7–T9 were added after the plan and have no Phase 3 dependencies, so they sit at the bottom; #VOBP3T10 sits below #VOBP3T6 because the hub needs a workspace pool before Codex runs live)
+PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardware` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t10-pool-partition` -> `vob/p3/t11-bench-fixes` -> `vob/p3/t6-codex-live` -> `vob/p3/t12-gate` (#VOBP3T7–T9 were added after the plan and have no Phase 3 dependencies, so they sit at the bottom; #VOBP3T10 sits below #VOBP3T6 because the hub needs a workspace pool before Codex runs live)
 
 - [ ] #VOBP3T1 Add the ledger in `veg-common::ledger`:
   - per-node SQLite that guests cannot write to;
@@ -1238,7 +1238,17 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardw
   - Opus review: OPUS(#VOBP3T10; `code-review`, `security-review`, `tdd`; GPT append safety, disk identity, no data loss on non-target disks, pool discovery).
   - Commit: `#VOBP3T10: Reserve a workspace pool partition at install`
 
-- [ ] #VOBP3T11 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T10.
+- [ ] #VOBP3T11 Fix what the Phase 3 bench run found (2026-11-01). Running the image build and `IT egress`, `IT workspace`, `IT containment-1` and `IT restore` on the ProBook against an ISO built from the stack found two image-build bugs, one guest-networking bug and three stale test fixtures:
+  - **Image:** the build context omitted `deploy/cliproxyapi` and `deploy/smokescreen` (`.dockerignore`), and Skopeo rejects a source with both a tag and a digest (the CLIProxyAPI base image keeps only its digest pin).
+  - **Guest networking:** cloud-init's earlier DHCP definition overrode the workspace's static netplan; cloud-init network regeneration is disabled and its file removed before the static address is applied.
+  - **Egress policy:** the image shipped the proxy policy for template 2.6.0 while workspaces are created from 3.0.0, so every proxied CONNECT was refused; the policy is renamed, a test ties its file name to the workspace template, and the egress suite checks the shipped file exists before writing its test hosts.
+  - **Fixtures:** the egress fixture uses `nsenter` (with SELinux enforcing) instead of `ip netns exec` and follows the template's version for its policy file; the workspace suite expects the Phase 3 fence refusal; the containment observers bracket the Phase 3 inet fence priority (0) instead of Phase 2's (-300).
+  - Evidence: on the ProBook, the image and ISO build, and `IT egress`, `IT workspace`, `IT containment-1` and `IT restore` passed against an ISO built from the bench fixes on `b2d32c8` (bench run 1); `IT pool` and `IT egress` then pass on an ISO built from the final tree, which also ships the egress policy for the 3.0.0 template (bench run 2). Both are recorded in `reviews/p3/VOBP3T11.md`.
+  - PR: parent `vob/p3/t10-pool-partition`.
+  - Opus review: OPUS(#VOBP3T11; `code-review`, `security-review`; each fix is minimal and correct, no fence weakened, fixtures still fail on a real breach).
+  - Commit: `#VOBP3T11: Fix the Phase 3 bench findings`
+
+- [ ] #VOBP3T12 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T11.
   - Review:
     - Inspect the full stack, with a security focus on the broker, egress and publisher.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1252,10 +1262,10 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardw
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P3 T1..T10] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
+        S[P3 T1..T11] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
       ```
-  - Opus review: OPUS(#VOBP3T11; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP3T11: Record independent Phase 3 review`
+  - Opus review: OPUS(#VOBP3T12; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP3T12: Record independent Phase 3 review`
 
 ## Phase 4: Hub v0, owner authorisation and UI v0 (week 4)
 

@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 import time
-from containment import BRIDGE, drop_count, guest, nft, run, table, restore
+from containment import BRIDGE, drop_count, guest, nft, run, table, restore, observe, observed
 
 
 def count(family, name, chain):
@@ -58,9 +58,7 @@ def link_local(configs):
     nft('add table netdev containment_ingress')
     for phase, vm in senders.items():
         nft(f'add chain netdev containment_ingress {phase} {{ type filter hook ingress device "{taps[vm]}" priority -500; policy accept; }}')
-    # No iifname constraint: reserved MACs can arrive on a tap, not vegbr-ws.
-    nft('add table inet containment_input\n'
-        'add chain inet containment_input seen { type filter hook input priority -290; policy accept; }')
+    nft('add table inet containment_observe')
     rows = []
     production = json.loads(run('incus', 'query', '/1.0/instances/ws-alpha'))['expanded_devices']['eth0']
     try:
@@ -75,8 +73,9 @@ def link_local(configs):
                     for phase in senders:
                         nft(f'flush chain netdev containment_ingress {phase}\n'
                             f'add rule netdev containment_ingress {phase} ether daddr {destination} {match} counter')
-                    nft('flush chain inet containment_input seen\n'
-                        f'add rule inet containment_input seen {match} counter')
+                    # The shared observer brackets the production inet priority.
+                    # No iifname constraint: reserved MACs can arrive on a tap.
+                    observe(case, '', 'inet')
                     observations = {}
                     for phase, vm in senders.items():
                         if phase.startswith('positive'):
@@ -85,14 +84,14 @@ def link_local(configs):
                         else:
                             restore(legacy if phase == 'baseline' else saved)
                         before = count('netdev', 'containment_ingress', phase)
-                        seen = count('inet', 'containment_input', 'seen')
+                        seen = observed('inet')['after']
                         drops = {f'{f}/{hook}': drop_count(f, hook) for f, hook in (('bridge', 'prerouting'), ('bridge', 'input'), ('inet', 'input'))} if not phase.startswith('positive') else {}
                         iface, mac = configs[vm]
                         result = guest(vm, 'python3', '/run/containment.py', 'probe', json.dumps(case), iface, mac, destination)
                         assert json.loads(result) == 'sent'
                         time.sleep(0.03)
                         emitted = count('netdev', 'containment_ingress', phase) - before
-                        delivered = count('inet', 'containment_input', 'seen') - seen
+                        delivered = observed('inet')['after'] - seen
                         delta = {key: drop_count(*key.split('/')) - n for key, n in drops.items()}
                         assert emitted > 0, (case, emitted)
                         observations[phase] = dict(emitted=emitted, input=delivered, drops=delta)
@@ -111,7 +110,7 @@ def link_local(configs):
                 (Path('/proc/sys/net/ipv6/conf') / tap / key).write_text(value)
         for path, value in rp_saved.items():
             path.write_text(value)
-        nft('delete table netdev containment_ingress\ndelete table inet containment_input')
+        nft('delete table netdev containment_ingress\ndelete table inet containment_observe')
     return rows
 
 

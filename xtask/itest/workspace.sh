@@ -332,7 +332,7 @@ nft delete table inet veg_workspace
 nft delete table arp veg_workspace
 if veg-node workspace verify alpha >/run/workspace-nft-red.log 2>&1; then echo 'missing nft fence was accepted'; exit 1; fi
 cat /run/workspace-nft-red.log
-grep -q 'deny-all nftables fence missing or changed' /run/workspace-nft-red.log
+grep -q 'workspace nftables rule order changed' /run/workspace-nft-red.log
 echo 'WORKSPACE-NFT-RED PASS: unchanged isolation assertion fails with tables removed'
 # start-running re-establishes the fence, then verifies all preconditions.
 veg-node workspace start alpha
