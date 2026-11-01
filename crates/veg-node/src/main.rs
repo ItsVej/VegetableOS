@@ -2,6 +2,7 @@
 mod admission;
 mod approve;
 mod export;
+mod fleet_mcp;
 mod incus;
 mod init;
 mod metrics;

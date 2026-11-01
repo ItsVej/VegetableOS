@@ -1,0 +1,42 @@
+I'm done reviewing round 2 of #VOBP5T1. All eight round-1 findings are fixed and I found no regressions against invariants 1–3. One small low-severity mismatch is left, so this is **not quite a CLEAN REVIEW**.
+
+**Tests:** I ran `cargo test -p veg-hub -p veg-node --locked` on this host, in this worktree. Everything passed: veg-hub 24/24, veg-node 94/94, containment 4/4 and `tests/fleet.rs` 2/2.
+
+## The eight findings
+
+| # | Status | Evidence |
+|---|---|---|
+| 1. Audit doesn't say what was acted on | Fixed | `mod.rs:259-269` adds the checked node and the template or task to each record, e.g. `pre.start_task.node.local.template.demo`. The longest possible label is about 117 characters, under the ledger's 128-character limit. The client name stays in `task`. `tests.rs:364-377` checks pre and post records for every tool. |
+| 2. Routing and containment untested | Fixed | The relay can now be swapped out for tests (`mod.rs:42-46`). Tests now send real `tools/call` requests through `rpc`: arguments relayed unchanged, the 64 KiB cap (including JSON escaping, `tests.rs:305,333-339`), `isError`, `-32602`, the 429 when the gate is held, the `Origin` refusal (`:160-174`), and panic getting through while a checkpoint holds the ordinary gate (`:387-450`). Two new node-side tests cover an unknown template and a start refused while panicked (`panic.rs:969-987`). |
+| 3. Owner-plane test passed for the wrong reason | Fixed | `tests.rs:146-159` sends only the service JWT, with no `Authorization` header, so the `common_name` check is what rejects it. |
+| 4. Panic blocked by audit failures and the budget | Fixed | The middleware audit is gone. Panic has its own 600/min budget (`tokens.rs:111-123`) and its own gate. A failed pre-dispatch audit is logged and panic still relays (`mod.rs:274-284`). |
+| 5. `revoke` succeeds for unknown names | Fixed | It now requires exactly one active row to change (`tokens.rs:76-86`). Unknown and already-revoked names are tested. |
+| 6. Bad tokens fill the ledger | Fixed | At most one ledger row per service identity per minute, with a suppressed count (`tokens.rs:125-158`). Each row is keyed on the configured identity, never on token text an attacker could vary. |
+| 7. Ledger cursor can get stuck | Fixed | `ledger/mod.rs:290-293` replaces an oversized row with a marker that keeps `id` and `trust`. A regression test shows the cursor moves past it. |
+| 8. Small audit inaccuracies | Fixed | A missing `id` is now denied and audited before the call is admitted (`mod.rs:270-273`). A failed post-dispatch audit keeps the relay outcome and adds `auditFailed` and `operationCompleted` (`:306-311`). |
+
+**Panic path:** it only narrows the envelope, so letting it relay without an audit record doesn't widen anything.
+- Authentication (service JWT plus bearer token) and revocation still apply, and the token database, which also gates authentication, fails closed.
+- Only a fully valid `panic` call takes this path (`:249`). A malformed one falls back to the ordinary budget and gets `-32602`.
+- The flood limit is one panic in flight at a time (`try_lock`) plus 600 per client per minute.
+
+**Swappable relay:** it can't be enabled in production. `App` and its fields are private to the module, and the only production constructor is `configured()`, which hard-wires `api::node` (`mod.rs:71`). The only other places that build an `App` are in `#[cfg(test)] mod tests`.
+
+## Findings
+
+**High / Medium:** none.
+
+**Low (actionable)**
+
+- **L1. A node response over 64 KiB on its own is reported as rejected even though it completed.** In `mod.rs:299-304`, when `v.to_string().len() > 65536` the call gets the default-arm text "Node rejected operation or transport unavailable". Meanwhile `completed` is true and the post-dispatch audit records Allow. That contradicts the runbook (`fleet-mcp.md`, "Oversized responses also report that dispatch occurred") and the outer cap's wording at `:326`. A client could retry an operation that already ran. The fix is to split the match arm: oversized `Ok` should say it was dispatched and not to retry. `tests.rs:304/322` only checks `isError` for this case, so it should also check the text.
+
+**Nits (not blocking)**
+
+- **N1.** Unknown non-`tools/call` methods are audited as allowed, as `pre.protocol` with Allow, and then answered with `-32601` (`mod.rs:278`, `:316`). This is a leftover from finding 8 and doesn't affect enforcement.
+- **N2.** The 600/min panic limit is never tested at its boundary. The tests only show it is separate from the ordinary budget (`tests.rs:222`).
+- **N3.** The label `authentication.suppressed_previous_minute.N` really reports the last *observed* window, which could be hours earlier. The runbook explains this, but a name like `suppressed_since_last_record` would be more accurate.
+- **N4.** The ordinary budget is used up before the gate check (`mod.rs:250-253`), so a 429 from a busy gate still counts against it. This is harmless.
+
+## Verdict
+
+This is **not a CLEAN REVIEW yet**, only because of L1. It's a one-arm change plus a stronger test assertion. With L1 fixed, I'd count this as a **CLEAN REVIEW** apart from the live deployment evidence still outstanding (Access routing, workstation client setup, and ProBook Incus lifecycle, checkpoint and panic), which the runbook and `reviews/p5/VOBP5T1.md` correctly don't claim.

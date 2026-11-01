@@ -1,6 +1,7 @@
 //! Host-only hub ingress and owner API/static listener. Nodes remain the approval authority.
 mod api;
 mod authz;
+mod fleet_mcp;
 mod nodeapi;
 mod openapi;
 mod owner;
@@ -26,6 +27,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         || fs::read_to_string("/etc/vegetableos/role")?.trim() != "hub"
     {
         return Err("veg-hub requires the root-owned hub role".into());
+    }
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return fleet_mcp::cli(&std::env::args().skip(2).collect::<Vec<_>>());
     }
     let state = Path::new("/var/lib/vegetableos");
     for path in state
@@ -146,7 +150,7 @@ fn configured_owner_router(
         return Err("unsafe owner Access configuration".into());
     }
     let auth = owner::Auth::new(serde_json::from_slice(&fs::read(path)?)?)?;
-    Ok(authenticated_owner_router(inbox, root, auth))
+    Ok(authenticated_owner_router(inbox, root, auth).merge(fleet_mcp::configured()?))
 }
 
 fn authenticated_owner_router(

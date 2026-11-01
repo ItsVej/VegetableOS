@@ -6,6 +6,10 @@
 # Access authenticates identity; only node-verified operation assertions approve.
 tunnel: "{{TUNNEL_ID}}"
 credentials-file: /etc/cloudflared/{{TUNNEL_ID}}.json
+# Fleet MCP opt-in: after creating a separate path-specific Service Auth app,
+# insert a route for the owner's exact hostname and path /mcp before BEGIN OWNER.
+# Use service http://127.0.0.1:9080 and originRequest.access with that app's AUD.
+# Do not reuse UI_AUD or broaden the owner app. See docs/runbooks/fleet-mcp.md.
 ingress:
   # BEGIN OWNER
   - hostname: "{{UI_HOSTNAME}}"

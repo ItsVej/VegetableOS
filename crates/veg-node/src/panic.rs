@@ -378,7 +378,7 @@ fn wait_for_operation_lock() -> Result<ws::OperationLock, String> {
         }
     }
 }
-fn panic_node() -> Result<Value, String> {
+pub(crate) fn panic_node() -> Result<Value, String> {
     let mut errors = Vec::new();
     let epoch = match veg_common::identity::random_hex(32) {
         Ok(epoch) => Some(epoch.to_string()),
@@ -671,7 +671,7 @@ fn apply(a: Approval) -> Result<Value, String> {
         _ => Err("unsupported operation; no authorization consumed".into()),
     }
 }
-fn read_templates() -> Result<BTreeMap<String, Value>, String> {
+pub(crate) fn read_templates() -> Result<BTreeMap<String, Value>, String> {
     let p = root().join("task-templates.json");
     safe_path(&p)?;
     match fs::read(p) {
@@ -686,6 +686,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     }
     if matches!(args, [action] if action == "panic") {
         println!("{}", panic_node()?);
+        return Ok(());
+    }
+    if args.first().is_some_and(|a| a == "fleet") {
+        println!("{}", crate::fleet_mcp::run(&args[1..])?);
         return Ok(());
     }
     let _lock = ws::operation_lock()?;
@@ -959,6 +963,41 @@ mod tests {
         assert!(
             state.1.iter().position(|s| s == "drop") < state.1.iter().position(|s| s == "freeze")
         );
+    }
+    #[test]
+    fn fleet_start_refuses_unknown_templates_and_panic() {
+        let fixture = Fixture::new();
+        fs::write(
+            fixture.0.path().join("task-templates.json"),
+            br#"{"demo":{"workspace":"alpha"}}"#,
+        )
+        .unwrap();
+        assert!(
+            crate::fleet_mcp::run(&["start_task".into(), "missing".into()])
+                .unwrap_err()
+                .contains("unknown owner-defined template")
+        );
+        save(&marker(), &json!({"active":true})).unwrap();
+        assert!(
+            crate::fleet_mcp::run(&["start_task".into(), "demo".into()])
+                .unwrap_err()
+                .contains("panic active")
+        );
+    }
+    #[test]
+    fn fleet_panic_reaches_containment() {
+        let _fixture = Fixture::new();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(|action, _| {
+                if action == "instances" {
+                    return Ok(json!([]));
+                }
+                Ok(Value::Null)
+            }));
+        });
+        crate::fleet_mcp::run(&["panic".into()]).unwrap();
+        assert_eq!(barrier().unwrap()["active"], true);
+        assert!(allow_operations().is_err());
     }
     #[test]
     fn withheld_thaw_cannot_apply_after_repanic() {

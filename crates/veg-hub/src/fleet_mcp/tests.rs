@@ -1,0 +1,490 @@
+#![allow(clippy::unwrap_used)]
+use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use openssl::{hash::MessageDigest, pkey::PKey, rsa::Rsa, sign::Signer};
+use std::os::unix::fs::PermissionsExt;
+use tower::ServiceExt;
+#[test]
+fn inventory_and_arguments_are_closed() {
+    assert_eq!(
+        TOOLS,
+        [
+            "nodes",
+            "status",
+            "list_tasks",
+            "start_task",
+            "stop_task",
+            "checkpoint",
+            "ledger_query",
+            "metrics",
+            "panic"
+        ]
+    );
+    for tool in inventory()["tools"].as_array().unwrap() {
+        assert_eq!(tool["inputSchema"]["required"][0], "node");
+        assert_eq!(tool["inputSchema"]["additionalProperties"], false);
+    }
+    for name in [
+        "approve",
+        "budget",
+        "policy",
+        "restore",
+        "thaw",
+        "egress",
+        "template_edit",
+        "apply",
+        "prepare-thaw",
+    ] {
+        assert!(command(name, json!({"node":"local"})).is_err());
+    }
+    for v in [
+        json!({"node":"local","template":"demo","prompt":"go"}),
+        json!({"node":"local","template":"demo","assertion":{}}),
+        json!({"node":"local","command":"id"}),
+        json!({"template":"demo"}),
+        json!({"node":"-x","template":"demo"}),
+    ] {
+        assert!(command("start_task", v).is_err());
+    }
+    assert_eq!(
+        command("start_task", json!({"node":"local","template":"demo"}))
+            .unwrap()
+            .1,
+        ["fleet", "start_task", "demo"]
+    );
+    assert_eq!(
+        command("panic", json!({"node":"local"})).unwrap().1,
+        ["fleet", "panic"]
+    );
+}
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // Keep the credential matrix and its shared signing fixture together.
+async fn signed_access_and_bearer_matrix_revocation_limits_and_ledger() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let token = tokens::issue(dir.path(), "codex").unwrap();
+    let rsa = Rsa::generate(2048).unwrap();
+    let keys = vec![
+        json!({"kid":"test","kty":"RSA","n":B64.encode(rsa.n().to_vec()),"e":B64.encode(rsa.e().to_vec())}),
+    ];
+    let key = PKey::from_rsa(rsa).unwrap();
+    let sign = |service: bool| {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        let mut claims =
+            json!({"aud":["b".repeat(64)],"iss":"https://test.cloudflareaccess.com","exp":now+300});
+        if service {
+            claims["common_name"] = json!("client.access");
+        } else {
+            claims["email"] = json!("owner@example.test");
+            claims["sub"] = json!("person");
+        }
+        let message = format!(
+            "{}.{}",
+            B64.encode(br#"{"alg":"RS256","kid":"test"}"#),
+            B64.encode(claims.to_string())
+        );
+        let mut signer = Signer::new(MessageDigest::sha256(), &key).unwrap();
+        format!(
+            "{message}.{}",
+            B64.encode(signer.sign_oneshot_to_vec(message.as_bytes()).unwrap())
+        )
+    };
+    let service = sign(true);
+    let owner = sign(false);
+    let app = router(Arc::new(App {
+        auth: crate::owner::test_service(keys.clone(), true).await,
+        service_identity: "client.access".into(),
+        relay: Box::new(|_, _| Box::pin(async { Ok(Json(json!({"ok":true}))) })),
+        root: dir.path().into(),
+        minute: Box::new(|| Ok(42)),
+        gate: Mutex::new(()),
+        panic_gate: Mutex::new(()),
+    }));
+    for (jwt, bearer, cookie, expected) in [
+        (&service[..], &token[..], false, 200),
+        (&owner, &token, false, 403),
+        (&service, "", false, 403),
+        ("", &token, false, 403),
+        (&service, &token, true, 403),
+        (&service, &service, false, 403),
+        (&owner, &owner, false, 403),
+    ] {
+        let mut request = Request::builder()
+            .method("POST")
+            .uri("/mcp")
+            .header("content-type", "application/json")
+            .header("cf-access-jwt-assertion", jwt)
+            .header("authorization", format!("Bearer {bearer}"));
+        if cookie {
+            request = request.header("cookie", "__Host-veg-owner=anything");
+        }
+        let response = app
+            .clone()
+            .oneshot(
+                request
+                    .body(axum::body::Body::from(
+                        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status().as_u16(), expected);
+    }
+    // A service JWT alone reaches the owner JWT check and is rejected there.
+    let owner_app = Router::new()
+        .route(
+            "/owner/status",
+            axum::routing::get(|| async { StatusCode::OK }),
+        )
+        .layer(middleware::from_fn_with_state(
+            crate::owner::test_service(keys, false).await,
+            crate::owner::access,
+        ));
+    assert_eq!(
+        owner_app
+            .oneshot(
+                Request::builder()
+                    .uri("/owner/status")
+                    .header("cf-access-jwt-assertion", &service)
+                    .body(axum::body::Body::empty())
+                    .unwrap()
+            )
+            .await
+            .unwrap()
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+    let origin = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("origin", "https://example.test")
+                .header("cf-access-jwt-assertion", &service)
+                .header("authorization", format!("Bearer {token}"))
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(origin.status(), StatusCode::FORBIDDEN);
+    for _ in 0..20 {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/mcp")
+                    .header("cf-access-jwt-assertion", &service)
+                    .header("authorization", "Bearer wrong")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    // Summaries are bounded by identity, not attacker-chosen token strings.
+    let db = tokens::open(dir.path()).unwrap();
+    db.execute("UPDATE denied SET window=0", []).unwrap();
+    assert_eq!(
+        tokens::denied(dir.path(), "client.access", 42)
+            .unwrap()
+            .unwrap(),
+        "authentication.suppressed_previous_minute.21"
+    );
+    let ledger = Ledger::open_owned(
+        &dir.path().join("ledger.sqlite"),
+        (
+            rustix::process::geteuid().as_raw(),
+            rustix::process::getegid().as_raw(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(ledger.records_for_actor("fleet-mcp").unwrap().len(), 2);
+    assert!(
+        !std::fs::read(dir.path().join("clients.sqlite"))
+            .unwrap()
+            .windows(token.len())
+            .any(|w| w == token.as_bytes())
+    );
+    for _ in 0..59 {
+        tokens::budget(dir.path(), "codex", false, 42).unwrap();
+    }
+    assert_eq!(
+        tokens::budget(dir.path(), "codex", false, 42).unwrap_err(),
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    tokens::budget(dir.path(), "codex", true, 42).unwrap();
+    assert!(tokens::revoke(dir.path(), "typo").is_err());
+    tokens::revoke(dir.path(), "codex").unwrap();
+    assert!(tokens::revoke(dir.path(), "codex").is_err());
+    assert_eq!(
+        tokens::authorize(dir.path(), &token).unwrap_err(),
+        StatusCode::FORBIDDEN
+    );
+    let rescue = tokens::issue(dir.path(), "rescue").unwrap();
+    drop(ledger);
+    std::fs::remove_file(dir.path().join("ledger.sqlite")).unwrap();
+    std::fs::create_dir(dir.path().join("ledger.sqlite")).unwrap();
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .header("cf-access-jwt-assertion", &service)
+                .header("authorization", format!("Bearer {rescue}"))
+                .body(axum::body::Body::from(
+                    request("panic", json!({"node":"local"})).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let result: Value = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(result["result"]["isError"], false);
+    assert_eq!(result["result"]["auditFailed"], true);
+}
+
+async fn call(app: Arc<App>, body: Value) -> (StatusCode, Value) {
+    let response = Router::new()
+        .route("/mcp", post(rpc))
+        .with_state(app)
+        .layer(axum::Extension("codex".to_owned()))
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/mcp")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 100_000)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+fn request(name: &str, arguments: Value) -> Value {
+    let mut call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name}});
+    call["params"]["arguments"] = arguments;
+    call
+}
+#[tokio::test]
+async fn real_calls_relay_bound_errors_audit_and_missing_id() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let app = Arc::new(App {
+        auth: crate::owner::test_service(vec![], true).await,
+        service_identity: "client.access".into(),
+        root: dir.path().into(),
+        minute: Box::new(|| Ok(42)),
+        gate: Mutex::new(()),
+        panic_gate: Mutex::new(()),
+        relay: Box::new(|node, args| {
+            Box::pin(async move {
+                assert_eq!(node, "local");
+                assert_eq!(args[0], "fleet");
+                match args[1].as_str() {
+                    "metrics" => Ok(Json(json!("x".repeat(65536)))),
+                    "ledger_query" if args[2] == "1" => Ok(Json(json!("\"".repeat(20000)))),
+                    "status" => Err((StatusCode::CONFLICT, "rejected".into())),
+                    _ => Ok(Json(json!({"args":args}))),
+                }
+            })
+        }),
+    });
+    for name in TOOLS {
+        let arguments = match *name {
+            "start_task" => json!({"node":"local","template":"demo"}),
+            "stop_task" | "checkpoint" => json!({"node":"local","task":"demo"}),
+            _ => json!({"node":"local"}),
+        };
+        let (status, result) = call(app.clone(), request(name, arguments)).await;
+        assert_eq!(status, StatusCode::OK, "{name}");
+        assert_eq!(
+            result["result"]["isError"],
+            matches!(*name, "status" | "metrics")
+        );
+        if *name == "metrics" {
+            // A completed but oversized node response must say it was dispatched, never "rejected".
+            let text = result["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(text.contains("operation was dispatched"), "{text}");
+        }
+        if *name == "start_task" {
+            assert!(
+                result["result"]["content"][0]["text"]
+                    .as_str()
+                    .unwrap()
+                    .contains("demo")
+            );
+        }
+    }
+    let (_, result) = call(
+        app.clone(),
+        request("ledger_query", json!({"node":"local","after":1})),
+    )
+    .await;
+    assert_eq!(result["result"]["isError"], true);
+    assert!(result.to_string().len() <= 65536);
+    let (_, invalid) = call(
+        app.clone(),
+        request(
+            "start_task",
+            json!({"node":"local","template":"demo","command":"id"}),
+        ),
+    )
+    .await;
+    assert_eq!(invalid["error"]["code"], -32602);
+    let (_, result) = call(app.clone(), request("thaw", json!({"node":"local"}))).await;
+    assert_eq!(result["error"]["code"], -32602);
+    let mut missing = request("start_task", json!({"node":"local","template":"demo"}));
+    missing.as_object_mut().unwrap().remove("id");
+    let (_, result) = call(app.clone(), missing).await;
+    assert_eq!(result["error"]["code"], -32600);
+    let ledger = Ledger::open_owned(
+        &dir.path().join("ledger.sqlite"),
+        (
+            rustix::process::geteuid().as_raw(),
+            rustix::process::getegid().as_raw(),
+        ),
+    )
+    .unwrap();
+    let rows = ledger.records_for_actor("fleet-mcp").unwrap();
+    for name in TOOLS {
+        for phase in ["pre", "post"] {
+            let target = match *name {
+                "start_task" => ".template.demo",
+                "stop_task" | "checkpoint" => ".task.demo",
+                _ => "",
+            };
+            assert!(rows.iter().any(|r| {
+                serde_json::to_string(&r.data)
+                    .unwrap()
+                    .contains(&format!("{phase}.{name}.node.local{target}"))
+            }));
+        }
+    }
+    assert!(matches!(
+        &rows.last().unwrap().data,
+        Payload::Decision {
+            outcome: DecisionOutcome::Deny,
+            ..
+        }
+    ));
+}
+#[tokio::test]
+async fn panic_bypasses_held_ordinary_call_budget_and_failed_audit() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let release = Arc::new(tokio::sync::Notify::new());
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let app = Arc::new(App {
+        auth: crate::owner::test_service(vec![], true).await,
+        service_identity: "client.access".into(),
+        root: dir.path().into(),
+        minute: Box::new(|| Ok(42)),
+        gate: Mutex::new(()),
+        panic_gate: Mutex::new(()),
+        relay: Box::new({
+            let entered = entered.clone();
+            let release = release.clone();
+            move |_, args| {
+                let entered = entered.clone();
+                let release = release.clone();
+                Box::pin(async move {
+                    if args[1] == "checkpoint" {
+                        entered.notify_one();
+                        release.notified().await;
+                    }
+                    Ok(Json(json!({"relayed":args[1]})))
+                })
+            }
+        }),
+    });
+    let ordinary = tokio::spawn(call(
+        app.clone(),
+        request("checkpoint", json!({"node":"local","task":"demo"})),
+    ));
+    tokio::time::timeout(std::time::Duration::from_secs(3), entered.notified())
+        .await
+        .unwrap();
+    assert_eq!(
+        call(app.clone(), request("status", json!({"node":"local"})))
+            .await
+            .0,
+        StatusCode::TOO_MANY_REQUESTS
+    );
+    for _ in 0..58 {
+        tokens::budget(dir.path(), "codex", false, 42).unwrap();
+    }
+    assert_eq!(
+        tokens::budget(dir.path(), "codex", false, 42),
+        Err(StatusCode::TOO_MANY_REQUESTS)
+    );
+    // The pre-dispatch record succeeded; all subsequent writes fail deterministically.
+    std::fs::remove_file(dir.path().join("ledger.sqlite")).unwrap();
+    std::fs::create_dir(dir.path().join("ledger.sqlite")).unwrap();
+    let (_, panic) = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        call(app.clone(), request("panic", json!({"node":"local"}))),
+    )
+    .await
+    .unwrap();
+    assert_eq!(panic["result"]["isError"], false);
+    assert_eq!(panic["result"]["auditFailed"], true);
+    release.notify_one();
+    let (status, completed) = ordinary.await.unwrap();
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(completed["result"]["operationCompleted"], true);
+    assert_eq!(completed["result"]["auditFailed"], true);
+}
+
+#[test]
+fn minute_rollover_resets_both_budgets_and_denial_summary() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    for (panic, limit) in [(false, 60), (true, 600)] {
+        for _ in 0..limit {
+            tokens::budget(dir.path(), "codex", panic, 42).unwrap();
+        }
+        assert_eq!(
+            tokens::budget(dir.path(), "codex", panic, 42),
+            Err(StatusCode::TOO_MANY_REQUESTS)
+        );
+        tokens::budget(dir.path(), "codex", panic, 43).unwrap();
+    }
+    assert!(
+        tokens::denied(dir.path(), "client.access", 42)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        tokens::denied(dir.path(), "client.access", 42)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        tokens::denied(dir.path(), "client.access", 43)
+            .unwrap()
+            .unwrap(),
+        "authentication.suppressed_previous_minute.1"
+    );
+}
