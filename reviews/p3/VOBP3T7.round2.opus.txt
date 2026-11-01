@@ -1,0 +1,39 @@
+# Independent review, round 2: #VOBP3T7 (`2e5e1e1..b86ebd3`)
+
+**CLEAN REVIEW.** All three round-1 findings are fixed, and the round-2 changes introduce no new issues. I found nothing actionable.
+
+I read the round-2 changes (`git diff a45e759 HEAD`), the full PR diff against the parent stack, the PR description, the implementation note in `reviews/p3/VOBP3T7.md`, and my round-1 review. I did not build, run tests or use the network.
+
+## Round-1 findings
+
+**Low 1 (a caller's `--` dropped the hardening switches): fixed.** `templates/ubuntu-26.04/browser_media.py:42-57`
+- The launcher now finds the first bare `--`. It puts the hardening switches before it and keeps the caller's arguments after it unchanged.
+- It now reads the caller's `--disable-features` only from before the `--`. That is correct, because a value after the `--` is no longer a switch, and merging it would have been wrong.
+- Sandbox-switch filtering still applies to every argument, including those after `--`. This is stricter than Chromium needs: it drops a positional argument that is literally `--no-sandbox`. That is harmless and safe.
+- **The VM evidence still applies.** Without a `--`, the position of the `--` is the end of the list. The exec'd argv is then `[real, *args, *hardening]`, byte-for-byte the same as round 1. Playwright never passes `--`, so every launch path the VM suite tested at `8e88682` behaves the same at HEAD. Only the generated launcher text in the image is different.
+- **The test is adequate.** `test_cache.py:85-90` checks that the hardening switches come before the `--` and that everything from `--` on is unchanged, including a `--no-pings` after the `--`. The round-1 launcher would fail that check.
+- The README note at `README.md:353-354` is accurate.
+
+**Low 2 (the "no network" claim was too broad): fixed.**
+- Decision 45 (`beta-conclusion.md:380-383`) and `README.md:417-421` now limit the claim to `connect(2)` attempts during launch, render and shutdown in the offline test VM.
+- They say plainly that unconnected UDP sends and delayed or online-only fetches are not observed.
+- They name the managed policies as the control and the egress proxy allowlist as the boundary, which matches invariant 4.
+- The plan's evidence line ("no outside connect attempts under `strace`") matches this.
+
+**Low 3 (decision 45 cited an updater policy that doesn't exist): fixed.**
+- Decision 45 now says no updater is installed: no cron job, apt source or maintainer scripts, so Brave changes only through a reviewed template rebuild.
+- The policy list no longer includes auto-update.
+- This matches `README.md:331,355` and the implementation note.
+
+## New issues from the round-2 changes
+
+None.
+- The change doesn't touch the inventory or notices, so `tools.json` and `THIRD_PARTY_NOTICES.md` are unchanged.
+- Template identity (`3.0.0`) and the node pin are unaffected.
+- No credential, host, egress or policy surface changed. Invariants 1–6 still hold.
+- Licence handling is unchanged since round 1: MPL-2.0, notices retained, and a review required before distribution.
+
+## Non-blocking notes
+
+- The PR description and implementation note give `8e88682` as the commit the tests ran on. When you write the review record in `reviews/p3/VOBP3T7.md`, say that the VM suite was not rerun after the launcher-ordering change. Also note why that is acceptable: the argv is identical when there is no `--`, and the new unit test covers the `--` case.
+- The open item from #VOBP2T5 still applies: switches that change how child processes are launched (`--renderer-cmd-prefix` and similar) are outside the launcher's guarantee. The `import shutil`-in-a-loop nit also still stands. Neither was reopened.

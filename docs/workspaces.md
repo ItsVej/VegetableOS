@@ -11,11 +11,11 @@ shell, or guest execution channel. Projects use 1–40 lowercase ASCII letters,
 digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
-`ubuntu-26.04-2.6.0` image alias, resolving it to a fingerprint before creation.
+`ubuntu-26.04-3.0.0` image alias, resolving it to a fingerprint before creation.
 Each VM has a 12 GiB root and its own 4 GiB custom **block** volume, also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never
-mounts its filesystem. Template 2.6.0's guest-side service formats only the
+mounts its filesystem. Template 3.0.0's guest-side service formats only the
 blank disk with the exact Incus serial `incus_workspace`, refuses other
 filesystems, and mounts it at **`/workspace`** with `compress=zstd:1,noatime,user_subvol_rm_allowed`.
 The `ubuntu` account owns the mounted filesystem. The underlying empty
@@ -137,7 +137,7 @@ adds no SSH access or provisioned credentials to guests.
 
 ## Warm worktrees inside a workspace
 
-Template **2.6.0** installs `veg-guest 0.1.0`, a guest-only executable with no
+Template **3.0.0** installs `veg-guest 0.1.0`, a guest-only executable with no
 credentials, listener, host counterpart or remote execution path. Run it as
 `ubuntu` inside the workspace VM. The host CLI, node and broker do not call it.
 The future #VOBP4T5 stdio tenant MCP can call the same local commands.

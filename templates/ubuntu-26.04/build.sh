@@ -23,6 +23,12 @@ for a in json.load(open('/definition/downloads.json'))['artifacts']:
  with open('/work/cache/'+a['name'],'rb') as f:
   assert hashlib.file_digest(f,'sha256').hexdigest()==a['sha256'], a['name']
 PY
+PYTHONPATH=/definition python3 - <<'BRAVE'
+import json
+from pathlib import Path
+from brave import verify
+verify(Path('/work/cache'), json.load(open('/definition/downloads.json')))
+BRAVE
 mkdir -p keyring
 cd keyring
 python3 - <<'KEYRING'

@@ -90,7 +90,7 @@ that needs a credential or new network reach goes through the tenant MCP (`reque
 | SOPS | Add if a project adopts encrypted configuration in Git; no decryption keys are provisioned. | conditional | T4 |
 | age | Encryption backend for that optional SOPS workflow. | conditional | T4 |
 | Playwright | Default browser automation and browser-testing library. | install | T5 |
-| Chromium | Default browser engine for the Playwright worker profile. | install | T5 |
+| Headless Brave | Sandbox-enforced Chromium engine for global and project-local Playwright, with managed policies disabling optional services and telemetry. | install | T5 |
 | Poppler utilities | Extract PDF text and metadata, and render PDF pages. | install | T5 |
 | Pandoc | Convert documents between supported formats when needed. | install | T5 |
 | Tesseract | OCR engine for scanned documents and images. | install | T5 |

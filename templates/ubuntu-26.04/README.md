@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **2.6.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **3.0.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Harnesses and model clients remain separate tasks.
 
@@ -55,7 +55,7 @@ the definition. Later tiers extend this definition and the install step;
   upstream release URLs and SHA-256 hashes. These hashes pin the downloaded
   public artifacts; they are not a claim of upstream signature verification.
 
-All 95 inventory entries (42 from T2, 18 runtime, 16 T4, 17 T5 and two T7 entries) are pinned.
+All 94 inventory entries (42 from T2, 18 runtime, 16 T4, 16 T5 and two T7 entries) are pinned.
 On Ubuntu 26.04 the unprefixed coreutils are uutils (Ubuntu's default, founder decision 2026-10-29), and GNU coreutils is installed as gnu* commands.
 The inventory checks uutils **0.10.0** through unprefixed `ls`, pins
 `coreutils-from-uutils` **0.0.0~ubuntu25**, and verifies `/usr/bin/ls` resolves
@@ -311,34 +311,62 @@ checksum-locked npm release tarballs into `/usr/local/lib/node_modules`.
 any directory; a project's nearer `node_modules` takes normal precedence.
 No npm lifecycle script or browser installer runs during assembly.
 
-Both matching Chromium **148.0.7778.96**, revision **1223**, archives (full
-Chromium and headless shell) come from Playwright's CDN, independently SHA-256
-locked. They live under `/opt/vegetableos/playwright`, owned by root and shared
-by users. `PLAYWRIGHT_BROWSERS_PATH` and `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`
-are in Bash, Fish, `/etc/environment` and systemd `environment.d`, just like
-T3's runtime variables. Non-shell system services running as **ubuntu** must
-load `EnvironmentFile=/etc/environment`; Incus exec itself does not load PAM.
-The CLI wrapper supplies the browser variables even without a shell.
-The snapshot supplies required shared libraries and the small DejaVu/Liberation
-font set. No browser update service, telemetry agent or crash-upload opt-in is
-installed. Playwright supplies its background-networking, component-update and
-Breakpad opt-outs; direct Chromium wrappers supply the same kinds of opt-outs.
+Brave stable **1.98.62**, bundling Chromium **156.0.8078.74**, replaces both
+Google Chrome for Testing and Google's chrome-headless-shell (founder decision
+2026-10-31). The signed package changelog dates it to **2026-10-28**; the next
+stable package, 1.98.63, dates to October 30, after the October 29 cutoff.
+The official apt objects also report October 28 and October 30 respectively
+in their `Last-Modified` headers.
+Playwright **1.60.0** remains unchanged: the offline suite exercises its CDP
+compatibility against Brave rather than requiring matching Chromium versions.
+Brave's version command combines Chromium's major and Brave's release as
+`156.1.98.62`; its stable-channel label is blank. The inventory pins that format.
+
+`downloads.json` locks the official Brave apt signing key, signed InRelease,
+Packages index and versioned amd64 deb by SHA-256. Every offline assembly
+requires a valid InRelease signature from pinned key
+`DBF1A116C220B8C7164F98230686B78420038257`, its SHA-256/size entry for Packages,
+and that index's SHA-256/size/version/architecture/filename entry for the deb.
+The signed payload is extracted selectively: no maintainer scripts, apt source,
+cron updater, vendor AppArmor profile, management service or setuid helper is
+installed. Cached signed metadata is immutable by hash; an upstream metadata
+rotation requires retaining those cache inputs or reviewing a new lock.
+The snapshot supplies shared libraries and DejaVu/Liberation fonts.
+
+One unmodified Brave binary lives at `/opt/brave.com/brave/brave.real`. Root-owned
+launchers occupy the paths that Playwright 1.60.0 resolves for default
+`chromium.launch()`, `channel: 'chromium'` and `channel: 'chrome'`, including
+the historical revision-1223 headless-shell path. These paths contain launchers,
+not Google binaries. `brave-browser`, `chromium` and `chromium-headless-shell`
+commands resolve to the same Brave launcher. `PLAYWRIGHT_BROWSERS_PATH` and
+`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` are loaded by Bash, Fish,
+`/etc/environment` and systemd `environment.d`. Non-shell services running as
+**ubuntu** must load `EnvironmentFile=/etc/environment`; Incus exec does not
+load PAM. The Playwright CLI wrapper supplies these variables itself.
+
+`brave-policy.json` installs as `/etc/brave/policies/managed/vegetableos.json`.
+Mandatory policies disable Rewards, Wallet, VPN, Leo/AI (including local AI),
+Tor, News, P3A, stats pings, web discovery, metrics/crash reporting, component
+updates and background mode. They also disable sign-in/sync, suggestions,
+translation, spellcheck, DNS-over-HTTPS, network prediction and Safe Browsing
+fetches. Launcher switches disable crash reporting, background networking,
+component updates, domain reliability, sync and pings on every entrypoint (placed
+before any bare `--`, after which Chromium treats arguments as plain arguments).
+The template is updated only by a reviewed rebuild; no Brave auto-updater runs.
+Safe Browsing's online checks are unavailable in this offline automation profile.
 
 ### Chromium sandbox
 
-Upstream Playwright disables the Chromium sandbox by default. Root-owned launchers
-at **both pinned browser paths** remove sandbox-disabling switches and exec the
-unmodified binaries beside them, named `chrome.real` and
-`chrome-headless-shell.real`. This applies to **any Playwright copy** that uses
-these shared paths, including an ordinary project-local `npx playwright test`
-with upstream's default `--no-sandbox`. Launches continue sandboxed rather than
-being refused. No Playwright file is modified: the former global `coreBundle.js`
-patch is redundant and removed. The CLI's Node path comes from the locked Node
-runtime version.
+Upstream Playwright disables the Chromium sandbox by default. The root-owned
+launchers remove sandbox-disabling switches and exec Brave. This applies to
+**any Playwright copy** using these shared paths, including an ordinary
+project-local `npx playwright test` with upstream's default `--no-sandbox`.
+No Playwright file is modified. The CLI's Node path comes from the locked pin.
 
 The launchers strip these switch names, matched as Chromium parses them on Linux
 (after trimming ASCII whitespace, with a `--` or `-` prefix and any `=value`), while
-passing all other arguments through verbatim:
+passing all other arguments through verbatim. The caller's final disabled-feature
+list is preserved when the launcher adds its fixed opt-outs:
 
 | Switch | Reason |
 | --- | --- |
@@ -352,36 +380,48 @@ passing all other arguments through verbatim:
 | `--no-zygote` | Bypasses the zygote used to create sandboxed children. |
 
 Ubuntu 26.04's `kernel.apparmor_restrict_unprivileged_userns=1` remains enabled.
-`/etc/apparmor.d/vegetableos-chromium` follows Ubuntu's Chrome profile pattern:
-two named `flags=(unconfined)` profiles granting `userns`, attached **only** to
-the full pinned paths ending in `chrome.real` and `chrome-headless-shell.real`.
-Chromium's `/proc/self/exe` re-exec resolves to these real binaries. The guest
-test observes the browser, zygote and renderer executable paths and their
-retained exact AppArmor profiles for both engines. There are no path wildcards,
-no blanket namespace exception, and no setuid browser helper.
+`/etc/apparmor.d/vegetableos-brave` contains one named `flags=(unconfined)`
+profile granting `userns`, attached **only** to `/opt/brave.com/brave/brave.real`.
+Chromium's `/proc/self/exe` re-exec resolves to that same binary. The guest test
+observes browser, zygote and renderer paths and labels for all three launch
+forms. There are no path wildcards, global namespace exception or setuid helper.
 
 The guarantee covers launches through the shared launcher paths. A process that
-execs a `.real` binary directly with `--no-sandbox` bypasses the launcher.
+execs the real Brave binary directly with `--no-sandbox` bypasses the launcher.
 Arbitrary other executables, browser archives and launch mechanisms are outside
 this guarantee. The profiles do not confine browser file/network access; the
 **VM remains the security boundary**, with the node/proxy enforcing the fleet
 envelope. No credential is provisioned, and no new egress is granted.
 
-The NIC-less integration test requires AppArmor enabled, both profiles loaded
+The NIC-less integration test requires AppArmor enabled, the exact Brave profile loaded
 and the global userns restriction still set to 1. As ubuntu, **both the global
 package and an independent project-local playwright@1.60.0** render a local
-file, check DOM text and PNG screenshots with both engines. The project package
+file, check DOM text and PNG screenshots with all three launch forms. The project package
 and its core dependency are installed with offline npm from the same
 SHA-256-verified tarballs transported on the test input disk, with no lifecycle
 scripts or global module resolution. Each renderer must have an extra PID
 namespace, a distinct user namespace mapping and `Seccomp=2`. Both packages are
 also tested with all switches in the table explicitly supplied to the launchers.
 Installed global package files are compared byte for byte with the tarballs.
+Playwright rejects leading-whitespace arguments before launch; those switch
+variants are exercised directly by the generated-launcher regression test.
 
-Scratch-only negative controls launch **each real binary** directly with
-`--no-sandbox`: each must render first, then fail the **unchanged** namespace
+A scratch-only negative control launches **the real Brave binary** directly
+with `--no-sandbox`: it must render first, then fail the **unchanged** namespace
 assertion. A browser startup failure cannot count as a successful negative
 control. Installed browser/test files are not changed for these controls.
+
+The browser smoke runs under root `strace -f -e trace=connect`, following the
+ubuntu launcher and sandboxed children from launch through render and shutdown.
+It rejects **attempts**, including failed connects, to every non-loopback IPv4
+or IPv6 address, and rejects unparsed connects. This covers `connect(2)` during
+launch, render and shutdown in an offline test VM only: unconnected UDP sends and
+delayed or online-only background fetches are not observed, so the managed
+policies above are the control for optional services, and the egress proxy
+allowlist is the boundary. Local IPC is permitted. The
+unit test challenges the parser with failed IPv4/IPv6 external connections,
+unknown addresses and an empty trace. The `brave://policy` update event verifies the
+managed settings are recognized, mandatory platform policies at runtime.
 
 A project pinning a **different Playwright version** must deliberately acquire
 that version's matching browsers through admitted proxy inputs, verify each
@@ -404,9 +444,10 @@ Pandoc are GPL; FFmpeg includes GPL components and LGPL libraries; libvips is
 LGPL; Ghostscript is **AGPL-3.0-or-later**. OCRmyPDF and LibreOffice are MPL-2.0.
 They are standalone guest tools, never linked into VegetableOS. The repository
 source dependency licence policy is unchanged, and built images are not
-published. Chromium's BSD primary licence does not replace its bundled
-third-party notices: archive notices are retained and full Chromium exposes
-`chrome://credits`; collect/review all bundled notices before any distribution.
+published. Brave's MPL-2.0 primary licence does not replace its bundled third-party
+licences. The package's LICENSE and copyright/changelog are retained;
+`brave://credits` exposes bundled notices. Collect/review them and applicable
+source obligations before any distribution.
 
 LibreOffice **26.2.6.3** is included for conditional use when a project needs
 office conversion: only the Writer/Calc/Impress **-nogui** package closure,
@@ -430,12 +471,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-2.6.0.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-3.0.0.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-2.6.0.metadata.tar.xz \
-  target/template/ubuntu-26.04-2.6.0.qcow2 --alias ubuntu-26.04-2.6.0
+incus image import target/template/ubuntu-26.04-3.0.0.metadata.tar.xz \
+  target/template/ubuntu-26.04-3.0.0.qcow2 --alias ubuntu-26.04-3.0.0
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -529,6 +570,26 @@ original builds. The llama.cpp row shows that compressed size can shrink while
 used filesystem space grows; it does not establish the cause of that gap. No claim is made that llama.cpp saves disk.
 Filesystem times also vary. The paired office result, input archive totals and
 used filesystem deltas are recorded alongside the exact full-build sizes.
+
+### Brave replacement measurements (3.0.0)
+
+Measured on `db-probook-01` using the same 12 GiB virtual root disk. The recorded
+2.6.0 baseline is 3,903,221,248 bytes (3.635 GiB). Both final Brave builds use
+identical source inputs and produce byte-identical inventory and notices.
+
+| Template | qcow2 bytes | GiB | Delta from recorded 2.6.0 baseline |
+| --- | ---: | ---: | --- |
+| 3.0.0 (Brave build 1) | 3,950,902,784 | 3.680 | +47,681,536 bytes (+45.5 MiB) |
+| 3.0.0 (Brave build 2) | 3,812,864,000 | 3.551 | -90,357,248 bytes (-86.2 MiB) |
+
+Fresh qcow2 sizes vary with filesystem allocation and freed staging blocks;
+these measurements do not establish a fixed browser-only compressed delta.
+The offline template suite passes 94 tool checks, all 12 positive launches
+(global and independent project-local Playwright, defaults and disabling-switch
+challenges, each in default/chromium/chrome form), and the real Brave sandbox
+red control. The four root strace runs capture 44 local IPC connects and zero
+Internet connection attempts across launch, rendering and shutdown. Runtime
+policy inspection confirms all 27 mandatory settings are recognized and loaded.
 
 ## Isolation and credentials
 

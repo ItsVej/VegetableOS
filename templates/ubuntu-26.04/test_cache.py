@@ -75,15 +75,99 @@ class CacheTest(unittest.TestCase):
                         '--disable-seccomp-filter-sandbox', '--disable-setuid-sandbox',
                         '--disable-gpu-sandbox', '--single-process', '--in-process-gpu', '--no-zygote']
             kept = ['--headless', '', 'space in argument', '--user-data-dir=a b', '--no-sandbox-extra',
-                    '-no-sandbox-extra', 'no-sandbox']
+                    '-no-sandbox-extra', 'no-sandbox', '--disable-features=AgentFeature']
             single = [s[1:] for s in stripped]
             padded = [' --no-sandbox', '--no-sandbox ', '\t-single-process', '--no-zygote\n', '\r\n--in-process-gpu=1']
             args = [*stripped, *(s + '=true' for s in stripped), *single, *(s + '=1' for s in single), *padded, *kept]
-            self.assertEqual(json.loads(subprocess.check_output([str(launcher), *args])), kept)
+            output = json.loads(subprocess.check_output([str(launcher), *args]))
+            self.assertEqual(output[:len(kept)], kept)
+            self.assertTrue(any(a.startswith('--disable-features=AgentFeature,') for a in output))
+            # Hardening switches stay switches when the caller ends switches with a bare '--'.
+            output = json.loads(subprocess.check_output([str(launcher), '--headless', '--', 'page.html', '--no-pings']))
+            end = output.index('--')
+            self.assertEqual(output[0], '--headless')
+            self.assertIn('--disable-background-networking', output[:end])
+            self.assertEqual(output[end:], ['--', 'page.html', '--no-pings'])
         for binary in (CHROMIUM, HEADLESS):
             self.assertTrue(binary.startswith('/opt/vegetableos/playwright/'))
             self.assertIn(REVISION, binary)
             self.assertNotIn('*', binary)
+
+    def test_brave_trace_rejects_failed_external_and_unparsed_connects(self):
+        from brave_trace import verify_connects
+        local = '42 connect(3, {sa_family=AF_UNIX, sun_path="/run/dbus/system_bus_socket"}, 110) = 0'
+        verify_connects(local)
+        verify_connects(local + '\n43 connect(4, {sa_family=AF_INET, sin_port=htons(80), sin_addr=inet_addr("127.0.0.1")}, 16) = 0')
+        verify_connects(local + '\n43 connect(4, {sa_family=AF_INET6, sin6_addr=inet_pton(AF_INET6, "::1", &sin6_addr)}, 28) = 0')
+        for trace in ('', local + '\n43 connect(4, {sa_family=AF_INET, sin_addr=inet_addr("203.0.113.1")}, 16) = -1 ENETUNREACH',
+                      local + '\n43 connect(4, {sa_family=AF_INET6, sin6_addr=inet_pton(AF_INET6, "2001:db8::1", &sin6_addr)}, 28) = -1 ENETUNREACH',
+                      local + '\n43 connect(4, 0x1234, 16) = -1 EFAULT'):
+            with self.subTest(trace=trace), self.assertRaises(AssertionError):
+                verify_connects(trace)
+
+    def test_brave_signed_index_binds_package_bytes_and_signer(self):
+        from brave import verify
+        with tempfile.TemporaryDirectory() as directory:
+            cache = pathlib.Path(directory)
+            package = dict(name='brave.deb', browser='brave', version='1.2.3',
+                           url='https://brave-browser-apt-release.s3.brave.com/pool/brave.deb')
+            (cache / package['name']).write_bytes(b'package')
+            package['sha256'] = hashlib.sha256(b'package').hexdigest()
+            index = ('Package: brave-browser\nVersion: 1.2.3\nArchitecture: amd64\n'
+                     'Filename: pool/brave.deb\nSize: 7\nSHA256: ' + package['sha256'] + '\n')
+            (cache / 'brave-Packages').write_text(index)
+            release = ('\nSHA256:\n ' + hashlib.sha256(index.encode()).hexdigest() + ' ' +
+                       str(len(index)) + ' main/binary-amd64/Packages\nSHA512:\n')
+            (cache / 'brave-InRelease').write_text(release)
+            (cache / 'brave-browser-archive-keyring.gpg').write_bytes(b'key')
+            lock = dict(brave_signer='A' * 40, artifacts=[package])
+            for name in ('brave-Packages', 'brave-InRelease', 'brave-browser-archive-keyring.gpg'):
+                lock['artifacts'].append(dict(name=name, sha256=hashlib.sha256((cache / name).read_bytes()).hexdigest()))
+            signed = subprocess.CompletedProcess([], 0, '[GNUPG:] VALIDSIG ' + 'A' * 40 + ' 2026-10-30', '')
+            with patch('brave.subprocess.run', return_value=signed):
+                self.assertEqual(verify(cache, lock), package)
+                lock['brave_signer'] = 'B' * 40
+                with self.assertRaisesRegex(ValueError, 'missing VALIDSIG'):
+                    verify(cache, lock)
+                lock['brave_signer'] = 'A' * 40
+                # Even a reviewed package hash cannot override the signed index.
+                (cache / package['name']).write_bytes(b'changed')
+                package['sha256'] = hashlib.sha256(b'changed').hexdigest()
+                with self.assertRaises(AssertionError):
+                    verify(cache, lock)
+                (cache / 'brave-Packages').write_text(index + 'changed')
+                lock['artifacts'][1]['sha256'] = hashlib.sha256((index + 'changed').encode()).hexdigest()
+                with self.assertRaises(AssertionError):
+                    verify(cache, lock)
+
+    def test_brave_package_payload_and_policy_lock(self):
+        from brave import payload
+        with tempfile.TemporaryDirectory() as directory:
+            source = pathlib.Path(directory) / 'test.deb'
+            data = io.BytesIO()
+            with tarfile.open(fileobj=data, mode='w:xz') as archive:
+                member = tarfile.TarInfo('./opt/brave.com/brave/brave')
+                member.size = 4
+                archive.addfile(member, io.BytesIO(b'ELF!'))
+            content = data.getvalue()
+            header = f"{'data.tar.xz/':<16}{0:<12}{0:<6}{0:<6}{'100644':<8}{len(content):<10}`\n".encode()
+            source.write_bytes(b'!<arch>\n' + header + content + b'\n' * (len(content) % 2))
+            with payload(source) as archive:
+                self.assertEqual(archive.extractfile('./opt/brave.com/brave/brave').read(), b'ELF!')
+        lock = json.loads((DEFINITION / 'downloads.json').read_text())
+        self.assertRegex(lock['brave_signer'], '^[0-9A-F]{40}$')
+        self.assertEqual([a['browser'] for a in lock['artifacts'] if 'browser' in a],
+                         ['playwright', 'playwright-core', 'brave'])
+        policy = json.loads((DEFINITION / 'brave-policy.json').read_text())
+        self.assertFalse(policy['ComponentUpdatesEnabled'])
+        self.assertFalse(policy['BraveP3AEnabled'])
+
+    def test_brave_version_matches_stable_binary_output(self):
+        tool = next(t for t in json.loads((DEFINITION / 'template.json').read_text())['tools']
+                    if t['name'] == 'brave')
+        # Brave combines Chromium's major and Brave's release. Stable's label is blank.
+        self.assertRegex('Brave Browser 156.1.98.62 \n', tool['pattern'])
+        self.assertIsNone(re.search(tool['pattern'], 'Brave Browser 156.1.98.63 \n'))
 
     def test_ocrmypdf_version_matches_snapshot_repack_output(self):
         tool = next(t for t in json.loads((DEFINITION / 'template.json').read_text())['tools']

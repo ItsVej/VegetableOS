@@ -54,7 +54,7 @@ async function verifySandbox(browser) {
   try {
     const file = path.join(directory, "index.html");
     fs.writeFileSync(file, "<!doctype html><title>Offline</title><h1>VegetableOS offline browser</h1>");
-    for (const channel of [undefined, "chromium"]) {
+    for (const channel of [undefined, "chromium", "chrome"]) {
       // Unmodified Playwright defaults include --no-sandbox. The second launch
       // also challenges every disabling switch (including their =value forms).
       const args = process.argv.includes("--disable-sandboxes")
@@ -69,9 +69,41 @@ async function verifySandbox(browser) {
             "--no-zygote",
           ]
         : [];
-      const browser = await chromium.launch({ headless: true, channel, args });
+      if (process.argv.includes("--disable-sandboxes")) {
+        args.push(...args.map((arg) => arg.slice(1)));
+      }
+      const browser =
+        channel || args.length ? await chromium.launch({ channel, args }) : await chromium.launch();
       try {
         const page = await browser.newPage();
+        if (!channel && !process.argv.includes("--disable-sandboxes")) {
+          await page.goto("brave://policy");
+          const policies = await page.evaluate(async () => {
+            const { addWebUiListener } = await import("chrome://resources/js/cr.js");
+            return await new Promise((resolve, reject) => {
+              const timer = setTimeout(() => reject(new Error("policy event timeout")), 5000);
+              addWebUiListener("policies-updated", (_names, values) => {
+                clearTimeout(timer);
+                resolve(values.policyGroups.chrome.policies);
+              });
+              chrome.send("listenPoliciesUpdates");
+              chrome.send("reloadPolicies");
+            });
+          });
+          const expected = JSON.parse(
+            fs.readFileSync("/etc/brave/policies/managed/vegetableos.json", "utf8"),
+          );
+          for (const [key, value] of Object.entries(expected)) {
+            assert(policies[key], `unrecognized policy ${key}`);
+            assert.deepEqual(policies[key].value, value, JSON.stringify(policies[key]));
+            assert(!policies[key].error, JSON.stringify(policies[key]));
+            assert.equal(policies[key].source, "platform", key);
+            assert.equal(policies[key].level, "mandatory", key);
+          }
+          console.log(
+            `TEMPLATE-BRAVE-POLICIES-LOADED PASS: ${Object.keys(expected).length} mandatory platform policies`,
+          );
+        }
         await page.goto(pathToFileURL(file).href);
         assert.equal(await page.locator("h1").textContent(), "VegetableOS offline browser");
         const screenshot = path.join(directory, "page.png");
@@ -79,18 +111,16 @@ async function verifySandbox(browser) {
         assert(fs.statSync(screenshot).size > 100);
         assert.equal(fs.readFileSync(screenshot).subarray(1, 4).toString(), "PNG");
         console.log(
-          `TEMPLATE-BROWSER-RENDER PASS: ${channel || "headless-shell"} local DOM and PNG ${fs.statSync(screenshot).size} bytes`,
+          `TEMPLATE-BROWSER-RENDER PASS: ${channel || "default"} local DOM and PNG ${fs.statSync(screenshot).size} bytes`,
         );
+        assert(["156.0.8078.74", "156.1.98.62"].includes(browser.version()), browser.version());
         const processInfo = await verifySandbox(browser);
         const inspection = process.argv.find((arg) => arg.startsWith("--inspection-dir="));
         if (inspection) {
           const directory = inspection.slice("--inspection-dir=".length);
           const ready = path.join(directory, "ready.json");
           const checked = path.join(directory, "checked");
-          fs.writeFileSync(
-            ready + ".partial",
-            JSON.stringify({ engine: channel || "headless-shell", processInfo }),
-          );
+          fs.writeFileSync(ready + ".partial", JSON.stringify({ engine: channel || "default", processInfo }));
           fs.renameSync(ready + ".partial", ready);
           const deadline = Date.now() + 30000;
           while (!fs.existsSync(checked)) {

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "template_version": "2.6.0",
+  "template_version": "3.0.0",
   "tools": [
     {
       "name": "uutils",
@@ -797,22 +797,13 @@
       "pattern": "^Version 1\\.60\\.0$"
     },
     {
-      "name": "chromium",
-      "version": "148.0.7778.96",
-      "license": "LicenseRef-Google-Chrome-Terms",
-      "source_url": "https://www.google.com/chrome/terms/",
-      "purpose": "Pinned Playwright Chromium browser with an exact-path AppArmor userns profile. No update service or crash upload.",
-      "command": ["chromium", "--version"],
-      "pattern": "148\\.0\\.7778\\.96"
-    },
-    {
-      "name": "chromium-headless-shell",
-      "version": "148.0.7778.96",
-      "license": "BSD-3-Clause",
-      "source_url": "https://googlechromelabs.github.io/chrome-for-testing/",
-      "purpose": "Pinned Playwright Chromium browser with an exact-path AppArmor userns profile. No update service or crash upload.",
-      "command": ["chromium-headless-shell", "--version"],
-      "pattern": "148\\.0\\.7778\\.96"
+      "name": "brave",
+      "version": "1.98.62",
+      "license": "MPL-2.0",
+      "source_url": "https://github.com/brave/brave-browser",
+      "purpose": "Headless Brave (Chromium 156.0.8078.74) behind sandbox-enforcing launchers for default and channel Playwright launches; managed policies disable optional services and telemetry.",
+      "command": ["brave-browser", "--version"],
+      "pattern": "^Brave Browser 156\\.1\\.98\\.62[ \\t]*$"
     },
     {
       "name": "poppler-utils",

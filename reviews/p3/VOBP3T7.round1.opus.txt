@@ -1,0 +1,57 @@
+# Independent review: #VOBP3T7 (`git diff 2e5e1e1 a45e759`)
+
+**Verdict: no blocking findings. Not a CLEAN REVIEW.** There are three Low findings, all small fixes (wording, plus one optional one-line code change). Once they are fixed or explicitly accepted, this PR can take a CLEAN REVIEW.
+
+I read the PR diff, the parent's decision 45 and plan edits, the PR description, the evidence file and the #VOBP2T5 review record. I applied the code-review and security-review criteria directly instead of running those skills' sub-agent workflows. Per the brief, I did not build, run tests or use the network. The only changes between the tested commit `8e88682` and HEAD are `plans/beta-phased-plan.md` and `research/council/beta-conclusion.md` (17+/5−), so the evidence applies to the code at HEAD.
+
+## What holds up (checked against the #VOBP2T5 design)
+
+- **Launcher parity:**
+  - All four launcher paths (the default headless-shell path for revision 1223, the `chromium-1223` path, `/opt/google/chrome/chrome` and `/opt/brave.com/brave/brave`) are the same generated launcher. Each one execs only `/opt/brave.com/brave/brave.real` (`browser_media.py:91-94`).
+  - The `/usr/local/bin` names are symlinks to that one launcher.
+  - Switch filtering is unchanged: single and double dash, trimmed whitespace, `=value`.
+  - The smoke test checks that every launcher, the real binary and all of their parent directories are root-owned and not group- or world-writable (`smoke.py:807-809`).
+- **Sandbox:**
+  - The AppArmor profile is one `userns` profile on the exact `brave.real` path, with no wildcards, and the global restriction stays at 1.
+  - In the VM, the browser, zygote and renderer all report `exe=brave.real` with label `vegetableos-brave` in all three launch forms, for both the global and the project-local package (12 passes in the evidence).
+  - The renderer checks for the extra PID namespace, its own user namespace and `Seccomp=2` are unchanged.
+  - The negative control launches `brave.real` directly with `--no-sandbox`: it renders first, then fails the same assertion (evidence line 3063).
+  - The setuid `chrome-sandbox`, `chrome-management-service`, the cron updater and the vendor AppArmor profile are all removed. Extraction masks mode bits with `&= 0o777`, uses `filter='data'` and accepts only regular files and directories.
+- **Supply chain:**
+  - The key, InRelease, Packages and the `.deb` are each locked by SHA-256.
+  - `gpgv` checks InRelease against the pinned keyring, and `VALIDSIG` must name the pinned fingerprint.
+  - The Packages hash and size come from the signed InRelease. The `.deb` hash, size, architecture and filename are bound to the URL.
+  - The Brave `.deb` has no `kind: deb`, so `install_debs` never stages it or runs `dpkg` on it, which means no maintainer scripts and no apt source (`build.py:115-121`).
+  - The unit tests check signer mismatch, a package hash that "passes review" but disagrees with the signed index, and a tampered index.
+- **Policies:** At runtime, all 27 keys are checked through `brave://policy` for the expected value, no error, `source=platform` and `level=mandatory`. That is a strong check.
+- **Licences:**
+  - The MPL-2.0 primary licence, the retained `LICENSE` plus copyright and changelog, and `brave://credits` are all documented, with an explicit note to review before distribution.
+  - The Google Chrome terms and the Widevine caveat are removed along with the binaries.
+  - This is a standalone guest tool, so `deny.toml` is unaffected.
+- **Scope:** The template goes to 3.0.0, `veg-node` gets the matching identity pin, and the docs, inventory count (94), regenerated notices and plan or decision text all agree. Nothing touches host config, credentials or guest reach. No credential enters the guest, and invariants 1–6 hold.
+
+## Findings
+
+**Low 1: a caller-supplied `--` turns off every opt-out switch the launcher adds.** `templates/ubuntu-26.04/browser_media.py:54`
+- The launcher puts `*hardening` after the caller's arguments. In Chromium's command-line parser, everything after `--` is treated as a plain argument, not a switch.
+- So `chromium -- x` or `launch({args: ['--', ...]})` silently drops `--disable-background-networking`, `--disable-component-update`, `--no-pings` and the extra `--disable-features` entries. Chromium would also treat those dropped switches as URLs or relative file paths to open.
+- Sandbox filtering is not affected (a sandbox switch after `--` is no longer a switch either), and the managed policies still apply. The previous `/usr/local/bin` wrappers put their switches *before* `"$@"`, so this is a small regression for that entrypoint.
+- The README's "on every entrypoint" (`README.md:353`) overstates it.
+- Fix: insert `hardening` before the first `--`, or note the exception in the README.
+
+**Low 2: the "no network" claim is broader than the evidence.** `research/council/beta-conclusion.md:381`, `README.md:415`, `smoke.py:212`
+- Decision 45 says the browser "makes no outside network connections", and the README says the test "rejects attempts to every non-loopback" address. The evidence is narrower:
+  - It traces `connect(2)` only. A UDP `sendto` or `sendmsg` without `connect` is not seen.
+  - It runs in a VM with no network interface, where Chromium believes it is offline and may skip background fetches.
+  - Each traced session lasts seconds, so pings on a delay never get a chance to fire.
+- This is not a security gap: the proxy allowlist is the boundary (invariant 4), and the 27 checked policies are the real control against delayed or online-only pings.
+- Fix: scope the wording, for example "no connect attempts during launch, render and shutdown in the offline test; optional services are off by checked managed policy". Optionally add `sendto,sendmsg,sendmmsg` to the `strace` filter, which costs little.
+
+**Low 3: decision 45 says "auto-update … off by managed policy".** `beta-conclusion.md:380-381`
+- There is no updater policy. Auto-update is prevented because the updater pieces (cron job, apt source, maintainer scripts) are never installed, and the template only changes through a reviewed rebuild.
+- Fix: say that, so the decision doesn't point at a control that doesn't exist.
+
+## Not counted against this PR
+
+- The #VOBP2T5 follow-up still applies unchanged: switches that change how child processes are launched (`--renderer-cmd-prefix`, `--utility-cmd-prefix`, `--gpu-launcher`, `--browser-subprocess-path`) are outside the launcher's guarantee. This PR neither widens nor fixes that gap.
+- Nit: `import shutil` sits inside a loop in `brave.py:436`.

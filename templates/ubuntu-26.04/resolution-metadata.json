@@ -78,5 +78,9 @@
   {
     "url": "https://cdn.playwright.dev/dbazure/download/playwright/builds/chromium/1194/chromium-headless-shell-linux.zip",
     "sha256": "d745c7210cc88b73c7991a22c9624819960d84bc3de77ac7336d2de841a8c91f"
+  },
+  {
+    "url": "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_1.98.63_amd64.deb",
+    "sha256": "24227cd5a9259ebdc5108db394cc5998df5ac3635f84f8838a7464a7b5cddd55"
   }
 ]

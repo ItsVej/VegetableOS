@@ -374,6 +374,13 @@ All of the following must hold.
    `reviews/p2/containment-1.md`). Nothing secret may live in a workspace's Incus instance config. Any other AF_VSOCK
    listener is refused when a workspace is created or started (node) or when the template is built (guest); neither is
    monitored continuously.
+45. **Workspace browser: headless Brave (2026-10-31, founder choice).** The workspace template's browser is Brave
+   (open-source, MPL-2.0, built on Chromium), driven headless by Playwright through the root-owned sandbox launchers of
+   #VOBP2T5. It replaces Google's Chrome for Testing (Google's Chrome terms, proprietary parts) and chrome-headless-shell.
+   Brave's Rewards, Wallet, VPN, Leo/AI, Tor, News, telemetry, crash upload and component updates are off by checked
+   managed policy. No updater is installed (no cron job, apt source or maintainer scripts), so Brave changes only through
+   a reviewed template rebuild. In the offline test it makes no outside connect attempts during launch, render and
+   shutdown; the egress proxy allowlist remains the boundary (#VOBP3T7).
 
 **Prerequisites the founder provides:**
 - **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.
