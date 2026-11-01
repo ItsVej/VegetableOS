@@ -5,7 +5,7 @@ install -d -m 700 /run/itest-broker /var/lib/vegetableos/snapshots
 install -m 755 veg-broker /run/itest-broker/
 chcon --reference=/usr/bin/veg-broker /run/itest-broker/veg-broker
 mkdir -p /etc/systemd/system/vegetableos-node-tenant@.service.d
-printf '[Service]\nEnvironment=VEG_TENANT_DEV_NODE=itest-node\n' > /etc/systemd/system/vegetableos-node-tenant@.service.d/itest.conf
+printf '[Service]\nEnvironment=VEG_TENANT_DEV_NODE=%s\n' "${VEG_ITEST_NODE:-itest-node}" > /etc/systemd/system/vegetableos-node-tenant@.service.d/itest.conf
 systemctl daemon-reload
 systemctl start vegetableos-node-tenant.socket
 python3 - <<'CONFIG'

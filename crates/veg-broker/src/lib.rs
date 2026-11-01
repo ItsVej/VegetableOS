@@ -383,7 +383,7 @@ impl Broker {
             } = &record.data
             {
                 match detail.as_str() {
-                    "overrun_pause_cleared" => {
+                    "overrun_pause_cleared" | "overrun_pause_cleared_node_relay" => {
                         paused.remove(task);
                         recovered_overruns.remove(task);
                     }
@@ -537,11 +537,43 @@ impl Broker {
             owner,
         })
     }
-    /// Root control only; Phase 4 must gate this widening operation by passkey.
-    pub fn clear_pause(&mut self, task: &str) -> Result<()> {
-        if !id(task) {
-            return Err("invalid task".into());
+    pub fn paused_tasks(&self) -> Vec<String> {
+        self.paused.iter().cloned().collect()
+    }
+    /// The reservation ID identifies this exact durable pause across restarts.
+    pub fn pause_epoch(&self, task: &str) -> Result<String> {
+        if !id(task) || !self.paused.contains(task) {
+            return Err("task is not paused".into());
         }
+        self.ledger
+            .records_for_actor("broker")?
+            .into_iter()
+            .rev()
+            .find_map(|r| match r.data {
+                Payload::Decision {
+                    task: t,
+                    detail: Some(d),
+                    request,
+                    ..
+                } if t == task && d == "overrun_pause_set" => Some(request),
+                _ => None,
+            })
+            .ok_or("pause record unavailable".into())
+    }
+    /// Root-only control command. Relay provenance is asserted by the trusted host.
+    pub fn clear_pause(
+        &mut self,
+        operation: &veg_common::authz::Operation,
+        node_relayed: bool,
+    ) -> Result<()> {
+        let task = &operation.target;
+        if operation.kind != "clear-pause"
+            || operation.parameters.len() != 1
+            || operation.parameters.get("pause") != Some(&self.pause_epoch(task)?)
+        {
+            return Err("unpause operation mismatch".into());
+        }
+        let digest = veg_common::identity::hex(&operation.digest());
         self.ledger.append(
             "local",
             "broker",
@@ -550,10 +582,17 @@ impl Broker {
                 task: task.into(),
                 outcome: DecisionOutcome::Allow,
                 rule: RuleCode::WithinPolicy,
-                detail: Some("overrun_pause_cleared".into()),
+                detail: Some(
+                    if node_relayed {
+                        "overrun_pause_cleared_node_relay"
+                    } else {
+                        "overrun_pause_cleared"
+                    }
+                    .into(),
+                ),
                 reservation: None,
                 request: random()?,
-                operation_digest: None,
+                operation_digest: Some(digest),
             },
             None,
         )?;
@@ -604,14 +643,20 @@ impl Broker {
         }
     }
     pub fn issue(&mut self, workspace: &str, task: &str, ttl: u64) -> Result<String> {
+        if self.paused.contains(task) {
+            return Err("paused".into());
+        }
+        if ttl == 0 || ttl > 86400 {
+            return Err("invalid binding".into());
+        }
+        self.issue_replacement(workspace, task, now() + ttl)
+    }
+    fn issue_replacement(&mut self, workspace: &str, task: &str, expires: u64) -> Result<String> {
         if self.panic_status()? {
             return Err("node panic active".into());
         }
-        if !id(workspace) || !id(task) || ttl == 0 || ttl > 86400 {
+        if !id(workspace) || !id(task) || expires <= now() || expires > now() + 86400 {
             return Err("invalid binding".into());
-        }
-        if self.paused.contains(task) {
-            return Err("paused".into());
         }
         self.tokens.retain(|_, b| b.expires > now());
         let workspaces: std::collections::BTreeSet<_> =
@@ -625,7 +670,7 @@ impl Broker {
             Binding {
                 workspace: workspace.into(),
                 task: task.into(),
-                expires: now() + ttl,
+                expires,
             },
         );
         self.save_tokens()?;
@@ -666,6 +711,57 @@ impl Broker {
     pub fn invalidate_workspace(&mut self, workspace: &str) -> Result<()> {
         self.tokens.retain(|_, b| b.workspace != workspace);
         self.save_tokens()
+    }
+    /// Called only behind the host restore barrier. Preserve scopes and remaining TTL;
+    /// revoke durably before attempting issuance, including when a task is paused.
+    pub fn reissue_workspace(&mut self, workspace: &str) -> Result<BTreeMap<String, String>> {
+        if !id(workspace) {
+            return Err("invalid workspace".into());
+        }
+        if !self
+            .config
+            .workspace_dir
+            .join(workspace)
+            .join("broker-refresh-required")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            return Err("restore barrier required".into());
+        }
+        let mut bindings = BTreeMap::<String, u64>::new();
+        for binding in self
+            .tokens
+            .values()
+            .filter(|b| b.workspace == workspace && b.expires > now())
+        {
+            let expires = bindings.entry(binding.task.clone()).or_default();
+            *expires = (*expires).max(binding.expires);
+        }
+        self.invalidate_workspace(workspace)?;
+        let mut replacements = BTreeMap::new();
+        for (task, expires) in bindings {
+            let ttl = expires.saturating_sub(now());
+            if ttl > 0 {
+                let token = self.issue_replacement(workspace, &task, expires)?;
+                self.ledger.append(
+                    "local",
+                    "broker",
+                    Trust::Trusted,
+                    Payload::Decision {
+                        task: task.clone(),
+                        outcome: DecisionOutcome::Allow,
+                        rule: RuleCode::WithinPolicy,
+                        detail: Some("workspace_token_rotated".into()),
+                        reservation: None,
+                        request: random()?,
+                        operation_digest: None,
+                    },
+                    None,
+                )?;
+                replacements.insert(task, token);
+            }
+        }
+        Ok(replacements)
     }
     fn binding(&self, token: &str, workspace: &str, task: &str) -> Result<()> {
         if self.panic_status()? {

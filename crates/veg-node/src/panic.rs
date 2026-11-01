@@ -5,7 +5,7 @@ use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     fs,
-    io::{BufRead, BufReader, Write},
+    io::{BufRead, BufReader, Read, Write},
     os::unix::{fs::OpenOptionsExt, net::UnixStream},
     path::Path,
 };
@@ -15,7 +15,7 @@ const ROOT: &str = "/var/lib/vegetableos";
 #[cfg(test)]
 type TestEffect = Box<dyn FnMut(&str, Value) -> Result<Value, String>>;
 #[cfg(test)]
-thread_local! { static EFFECT: std::cell::RefCell<Option<TestEffect>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { pub(crate) static EFFECT: std::cell::RefCell<Option<TestEffect>> = const { std::cell::RefCell::new(None) }; }
 #[cfg(test)]
 pub(crate) fn effect(name: &str, value: Value) -> Option<Result<Value, String>> {
     EFFECT.with(|f| f.borrow_mut().as_mut().map(|f| f(name, value)))
@@ -89,6 +89,45 @@ fn drop_tables_present() -> Result<bool, String> {
         .ok_or("invalid nft ruleset")?
         .iter()
         .any(|v| v["table"]["name"] == "veg_panic"))
+}
+pub(crate) fn broker_request(value: &Value) -> Result<String, String> {
+    #[cfg(test)]
+    if let Some(result) = effect("broker-request", value.clone()) {
+        return result?
+            .as_str()
+            .map(str::to_owned)
+            .ok_or("invalid broker response".into());
+    }
+    let config: Value = serde_json::from_slice(
+        &fs::read("/etc/vegetableos/broker.json").map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    let path =
+        Path::new(config["state_dir"].as_str().ok_or("broker state_dir")?).join("control.sock");
+    let mut socket = UnixStream::connect(path).map_err(|e| e.to_string())?;
+    let timeout = std::time::Duration::from_secs(match value["command"].as_str() {
+        Some("paused_tasks" | "pause_epoch") => 5,
+        _ => 120,
+    });
+    // Ledger lock waits up to 5 s; rotation also fsyncs per task. A timeout
+    // remains indeterminate under stalled I/O: restore keeps its barriers.
+    socket
+        .set_read_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    socket
+        .set_write_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    writeln!(socket, "{value}").map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(socket)
+        .take(1024 * 1024)
+        .read_line(&mut line)
+        .map_err(|e| e.to_string())?;
+    let response: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+    response["result"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or("broker control failed".into())
 }
 fn broker_control(command: &str) -> Result<String, String> {
     #[cfg(test)]
@@ -177,9 +216,9 @@ fn identity() -> Result<String, String> {
     Ok(node.into())
 }
 fn store() -> Result<Store, String> {
-    let p = Path::new("/var/lib/vegetableos/authorization");
-    safe_path(p)?;
-    Store::open(p, &identity()?).map_err(|e| e.to_string())
+    let p = root().join("authorization");
+    safe_path(&p)?;
+    Store::open(&p, &identity()?).map_err(|e| e.to_string())
 }
 fn instances() -> Result<Vec<(String, u64)>, String> {
     #[cfg(test)]
@@ -516,6 +555,7 @@ fn panic_locked(previous: &Value) -> Result<(), String> {
     }
 }
 #[derive(Deserialize)]
+#[cfg_attr(test, derive(Clone))]
 #[serde(deny_unknown_fields)]
 struct Approval {
     operation: Operation,
@@ -652,6 +692,16 @@ fn apply(a: Approval) -> Result<Value, String> {
             result?;
             Ok(json!({"status":"restored","scope":"local disk only"}))
         }
+        "clear-pause" => {
+            allow_operations()?;
+            validate_task(&op.target)?;
+            if op.parameters.len() != 1 || !op.parameters.contains_key("pause") {
+                return Err("invalid unpause parameters".into());
+            }
+            consume(op, a.assertion)?;
+            broker_request(&json!({"command":"clear_pause","operation":op,"node_relayed":true}))?;
+            Ok(json!({"status":"applied"}))
+        }
         "template-edit" => {
             allow_operations()?;
             ws::validate_name(&op.target)?;
@@ -670,6 +720,33 @@ fn apply(a: Approval) -> Result<Value, String> {
         }
         _ => Err("unsupported operation; no authorization consumed".into()),
     }
+}
+fn prepare_clear_pause(task: &str) -> Result<Value, String> {
+    allow_operations()?;
+    validate_task(task)?;
+    let pause = broker_request(&json!({"command":"pause_epoch","task":task}))?;
+    Ok(pending(
+        &store()?
+            .issue(
+                "clear-pause",
+                task,
+                BTreeMap::from([("pause".into(), pause)]),
+                300,
+            )
+            .map_err(|e| e.to_string())?,
+    ))
+}
+fn validate_task(task: &str) -> Result<(), String> {
+    if task.is_empty()
+        || task.len() > 128
+        || !task.bytes().any(|b| b != b'.')
+        || !task
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    {
+        return Err("invalid task".into());
+    }
+    Ok(())
 }
 pub(crate) fn read_templates() -> Result<BTreeMap<String, Value>, String> {
     let p = root().join("task-templates.json");
@@ -692,6 +769,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         println!("{}", crate::fleet_mcp::run(&args[1..])?);
         return Ok(());
     }
+    if matches!(args, [action] if action == "paused-tasks") {
+        let value: Value =
+            serde_json::from_str(&broker_request(&json!({"command":"paused_tasks"}))?)
+                .map_err(|e| e.to_string())?;
+        println!("{value}");
+        return Ok(());
+    }
     let _lock = ws::operation_lock()?;
     let value=match args {
         [action] if action=="bot-status"=>veg_node::bot::status(&root())?,
@@ -706,6 +790,9 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         [action] if action=="prepare-thaw"=> {
             if !marker().try_exists().map_err(|e|e.to_string())? {return Err("node is not panicked".into());}
             pending(&store()?.issue("thaw","node",BTreeMap::from([("epoch".into(),barrier()?["epoch"].as_str().ok_or("invalid panic epoch")?.into())]),300).map_err(|e|e.to_string())?)
+        }
+        [action,task] if action=="prepare-clear-pause"=> {
+            prepare_clear_pause(task)?
         }
         [action,name,template] if action=="prepare-template"=> {
             ws::validate_name(name)?;
@@ -1549,6 +1636,110 @@ mod tests {
     #[test]
     fn apply_relays_publish_binding_and_approval() {
         relay_apply("publish");
+    }
+    #[test]
+    fn paused_tasks_does_not_take_operation_lock() {
+        let _fixture = Fixture::new();
+        let lock = ws::operation_lock().unwrap();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(|action, value| {
+                assert_eq!(action, "broker-request");
+                assert_eq!(value, json!({"command":"paused_tasks"}));
+                Ok(json!("[]"))
+            }));
+        });
+        run(&["paused-tasks".into()]).unwrap();
+        drop(lock);
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(|_, _| {
+                let _lock = ws::operation_lock().expect("poll must not hold the lock");
+                Ok(json!("[]"))
+            }));
+        });
+        run(&["paused-tasks".into()]).unwrap();
+    }
+    #[test]
+    fn prepare_clear_pause_requires_active_pause_and_binds_record() {
+        let _fixture = Fixture::new();
+        let task = ".Task_".to_owned() + &"x".repeat(120);
+        validate_task(&task).unwrap();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(|action, value| {
+                if action == "broker-request" {
+                    assert_eq!(value["command"], "pause_epoch");
+                    return Err("task is not paused".into());
+                }
+                Ok(Value::Null)
+            }));
+        });
+        assert_eq!(
+            run(&["prepare-clear-pause".into(), task.clone()]).unwrap_err(),
+            "task is not paused"
+        );
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(|action, value| {
+                if action == "broker-request" {
+                    assert_eq!(value["command"], "pause_epoch");
+                    return Ok(json!("pause-1"));
+                }
+                Ok(Value::Null)
+            }));
+        });
+        let prepared = prepare_clear_pause(&task).unwrap();
+        assert_eq!(
+            prepared["operation"]["parameters"],
+            json!({"pause":"pause-1"})
+        );
+        assert_eq!(prepared["operation"]["target"], task);
+        assert_eq!(prepared["operation"]["node"], "node-a");
+        assert_eq!(prepared["operation"]["kind"], "clear-pause");
+    }
+    #[test]
+    fn clear_pause_consumes_before_exact_root_relay_and_rejects_wrong_scope() {
+        let _fixture = Fixture::new();
+        let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let observed = calls.clone();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |action, value| {
+                observed.borrow_mut().push((action.to_owned(), value));
+                Ok(json!(if action == "panic_status" {
+                    "clear"
+                } else {
+                    "ok"
+                }))
+            }));
+        });
+        let mut a = approval("unused");
+        a.operation.kind = "clear-pause".into();
+        a.operation.target = ".Task_1".into();
+        a.operation.parameters = BTreeMap::from([("pause".into(), "pause-1".into())]);
+        a.operation.node = "wrong-node".into();
+        assert_eq!(apply(a.clone()).unwrap_err(), "wrong destination");
+        a.operation.node = "node-a".into();
+        a.operation.parameters.insert("extra".into(), "x".into());
+        assert_eq!(apply(a.clone()).unwrap_err(), "invalid unpause parameters");
+        a.operation.parameters.remove("extra");
+        a.operation.parameters.clear();
+        assert_eq!(apply(a.clone()).unwrap_err(), "invalid unpause parameters");
+        a.operation
+            .parameters
+            .insert("pause".into(), "pause-1".into());
+        calls.borrow_mut().clear();
+        apply(a.clone()).unwrap();
+        let calls = calls.borrow();
+        let consume = calls
+            .iter()
+            .position(|(name, _)| name == "consume")
+            .unwrap();
+        let relay = calls
+            .iter()
+            .position(|(name, _)| name == "broker-request")
+            .unwrap();
+        assert!(consume < relay);
+        assert_eq!(
+            calls[relay].1,
+            json!({"command":"clear_pause","operation":a.operation,"node_relayed":true})
+        );
     }
     #[test]
     fn template_apply_consumes_before_write() {

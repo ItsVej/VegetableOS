@@ -61,9 +61,21 @@ def validate(args):
         i += 1
 
 
+def task_token():
+    if 'VEG_TASK_TOKEN' not in os.environ:
+        try:
+            os.environ['VEG_TASK_TOKEN'] = Path('/run/veg-task-token').read_text()
+        except OSError:
+            sys.exit('Task token unavailable; start the task through the node')
+    token = os.environ['VEG_TASK_TOKEN']
+    if not token or any(not (c.isascii() and (c.isalnum() or c in '-_.')) for c in token):
+        sys.exit('Invalid task token')
+
+
 def main():
     args = sys.argv[1:]
     validate(args)
+    task_token()
     for name in ('OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CHATGPT_BASE_URL', 'CODEX_API_KEY'):
         os.environ.pop(name, None)
     os.environ['NO_PROXY'] = os.environ['no_proxy'] = '10.231.0.1,127.0.0.1,localhost'

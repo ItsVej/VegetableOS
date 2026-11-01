@@ -104,10 +104,66 @@ per connection and replies with `{"result":...}` or a generic error:
 - `{"command":"issue","workspace":"project","task":"task-1","ttl":3600}`
   returns a random 256-bit token once; only its SHA-256 hash is stored.
 - `{"command":"revoke","token":"..."}` durably revokes that token.
-- `{"command":"clear_pause","task":"task-1"}` durably clears an overrun pause.
-  This is root-only for now; Phase 4 must add node-verified passkey approval.
+- `clear_pause` accepts only a verified node-issued `operation` on the root-only
+  socket. The node first verifies and consumes the fresh passkey assertion using
+  its pinned owner store, which remains inaccessible to the broker. Bare commands
+  and bearer credentials fail. Prepare through Canopy's paused-task control or
+  `POST /owner/nodes/{node}/tasks/{task}/clear-pause` (local root:
+  `veg-node control prepare-clear-pause TASK`); then approve in Canopy's queue.
+  The operation binds kind, node, task, current pause reservation ID (`pause`), ID
+  and expiry. Prepare refuses unpaused tasks; the broker rejects a changed pause
+  and records the verified operation digest before clearing it.
 - `{"command":"invalidate_workspace","workspace":"project"}` durably revokes
   every binding for that workspace, without issuing any replacement.
+
+- `{"command":"reissue_workspace","workspace":"project"}` revokes all old
+  bindings durably before issuing replacements with the same tasks and remaining
+  TTL. Returns a JSON-encoded task-to-token map. Requires the node restore barrier
+  throughout rotation; do not call manually on a running workspace.
+
+Restore writes `broker-refresh-required` before rollback, then automatically
+calls re-issue and saves the map to the root-only host snapshot journal's
+`broker-tokens.json` (outside both restored disks). Only then does it clear the
+broker marker and restore journal. The VM stays stopped. Its next node workspace
+start delivers the replacement to `/run/veg-task-token` through Incus file push
+with stdin, mode 0600 and UID/GID 1000, then deletes/fsyncs the host map. Fresh
+workspace starts issue a 24-hour token for task ID equal to the workspace name
+through the root-only broker socket. Fleet MCP and hub template starts use this
+same node lifecycle. The MCP and Codex launcher read the file when their
+`VEG_TASK_TOKEN` environment variable is absent. Stop/delete invalidates all
+workspace bindings and removes the guest file; `/run` is guest tmpfs. Start
+failure removes the guest copy and stops the VM, reporting cleanup failures.
+Before successful restored-token delivery, it preserves the private host map and
+live broker bindings so retries retain the original task ID and absolute expiry.
+Fresh-start failures revoke workspace bindings. Before delivery, the node checks
+the restored token's live broker scope. A dead or expired binding is replaced
+with a fresh 24-hour token under the original task ID; paused tasks still refuse
+issuance. Only successful delivery deletes/fsyncs the map. Starting an already
+running workspace re-runs network and T3 provisioning, keeps a live token
+("already running; token unchanged") and replaces a dead or expired one under the
+same task ID ("already running; token replaced"); a provisioning or token-check
+failure revokes and stops the VM. Restart clients after a replacement or any other
+rotation; an explicit environment token takes precedence.
+Deleting an absent VM and volume skips broker revocation and works while the
+broker is down. Deleting an existing workspace requires successful revocation;
+if the broker is down, deletion refuses and leaves the workspace intact.
+Only one restored task can be delivered to the current single-user launcher;
+multiple restored tasks fail closed and require explicit host provisioning.
+`veg-node workspace take-broker-tokens WORKSPACE` remains a root-only recovery
+escape hatch, deleting/fsyncing the host map before returning its bytes. Never
+log those bytes. No Incus configuration, cloud-init or `environment.*` carries a
+token. Re-issue failure retains barriers and reports that the workspace is
+blocked. Keep it stopped: inspect the restored disks and
+broker state before local recovery; never simply remove the barriers. If issuance
+partially failed, revoke every workspace binding and explicitly re-provision its
+known tasks under the barrier before completing recovery. Expired bindings have
+no replacement; restore never extends TTL, clears pauses or resets quotas.
+Paused task bindings are replaced too, but remain denied at admission. Multiple
+bindings for a task preserve the longest remaining TTL. Each rotation is ledgered.
+The node allows 120 seconds for control replies, covering the ledger's 5-second
+SQLite lock wait and per-task fsyncs under normal disk latency. Disk stalls are
+unbounded: a timeout is an indeterminate result; retain barriers and inspect the
+ledger before recovery, never retry by clearing barriers.
 
 This socket is not an HTTP route and must never be forwarded or mounted into guests.
 Revocation is synchronous for admission. A stopped task loses access within
@@ -116,13 +172,6 @@ barrier; a one-second watchdog also checks while the upstream is silent and clos
 the request's upstream sockets. Aborted streams settle at worst case.
 The `revoke` command also accepts `hash`, or `workspace` plus `task`,
 so the node need not retain the raw token. Expired bindings are pruned on writes.
-
-P2T8 leaves a restored VM stopped with `broker-refresh-required` in its workspace
-state directory. That marker blocks admission even before the node calls control.
-Before clearing it or starting the VM, the node must call `invalidate_workspace`,
-wait for success, issue and deliver a fresh task token through its host provisioning
-channel, then durably remove the marker. This task exposes that API; automatic node
-provisioning is left to the live-Codex integration. Never remove the marker first.
 
 ## Accounting and failures
 

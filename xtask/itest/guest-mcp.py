@@ -6,6 +6,8 @@ import pathlib
 import subprocess
 import tomllib
 
+assert 'VEG_TASK_TOKEN' not in os.environ
+assert pathlib.Path('/run/veg-task-token').is_file()
 home = pathlib.Path.home()
 names = {'worktree', 'status', 'checkpoint', 'request_egress', 'request_publish', 'ask_owner', 'budget', 'metrics'}
 registrations = {

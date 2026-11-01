@@ -246,6 +246,10 @@ fn sync_policy(
 }
 
 pub(crate) fn provision(project: &str) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("t3-provision", serde_json::json!(project)) {
+        return result.map(|_| ());
+    }
     if !is_hub() {
         return Ok(());
     }

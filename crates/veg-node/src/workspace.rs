@@ -353,6 +353,10 @@ fn allocations_in(dir: &Path) -> Result<Vec<(String, String)>, String> {
 }
 
 fn register_network(project: &str, allow_old: bool) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("register_network", json!(project)) {
+        return result.map(|_| ());
+    }
     let dir = Path::new("/var/lib/vegetableos-egress");
     match fs::DirBuilder::new().mode(0o755).create(dir) {
         Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
@@ -421,6 +425,10 @@ fn reservation_matches(text: &str, project: &str, allow_old: bool) -> Result<boo
 }
 
 fn configure_network(project: &str) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("configure_network", json!(project)) {
+        return result.map(|_| ());
+    }
     // Incus agent over decision-44 vsock, no DHCP, DNS, cloud-init or new
     // guest listener. The root-owned netplan survives guest reboot.
     // Remove cloud-init's earlier matching definition and prevent its regeneration.
@@ -508,6 +516,58 @@ fn create(project: &str, size: u64) -> Result<(), String> {
     println!("WORKSPACE-CREATED: {project} (stopped; /workspace is guest-local btrfs)");
     Ok(())
 }
+fn finish_start(project: &str, result: Result<(), String>) -> Result<(), String> {
+    if let Err(error) = result {
+        let cleanup = crate::task_token::failed_start(project);
+        let stopped = state(project, "stop");
+        return Err(format!(
+            "task start refused: {error}; token cleanup: {cleanup:?}; VM stop: {stopped:?}"
+        ));
+    }
+    Ok(())
+}
+
+// Repeat starts refresh owner keys too. Provisioning failures deliberately use
+// finish_start: revoke the delivered binding and stop even an already running VM.
+fn provision_start(project: &str, running: bool) -> Result<(), String> {
+    let mut replaced = false;
+    let result = (|| {
+        register_network(project, true)?;
+        configure_network(project)?;
+        crate::t3_access::provision(project)?;
+        replaced = crate::task_token::start(project, running)?;
+        Ok(())
+    })();
+    finish_start(project, result)?;
+    if running {
+        let status = if replaced { "replaced" } else { "unchanged" };
+        println!("WORKSPACE-UNCHANGED: {project} already running; token {status}");
+    } else {
+        println!("WORKSPACE-STARTED: {project}; task token delivered");
+    }
+    Ok(())
+}
+
+fn terminate(project: &str, instance: &Value) -> Result<(), String> {
+    let cleanup = crate::task_token::stop(project, instance["status_code"] == 103);
+    maintenance_stop(project, instance)?;
+    if instance["status_code"] == 103 {
+        println!("WORKSPACE-STOPPED: {project}");
+    } else {
+        println!("WORKSPACE-UNCHANGED: {project} already stopped");
+    }
+    cleanup
+}
+
+// Restore must stop the VM without terminating its broker task bindings.
+pub(crate) fn maintenance_stop(project: &str, instance: &Value) -> Result<(), String> {
+    match instance["status_code"].as_u64() {
+        Some(103) => state(project, "stop"),
+        Some(102) => Ok(()),
+        _ => Err("workspace is neither stopped nor running; inspect it".into()),
+    }
+}
+
 pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
     lifecycle_size(action, project, DEFAULT_SIZE_GIB)
 }
@@ -529,39 +589,40 @@ fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(), String> 
         "upgrade" => upgrade(project),
         "start" => {
             let instance = checked_instance(project)?;
-            register_network(project, true)?;
+            // A stopped VM must not boot with a changed or unapproved-template reservation (#VOBP5T7).
+            // A running VM skips this guard so provision_start's failure path revokes and stops it.
+            if instance["status_code"].as_u64() == Some(102) {
+                register_network(project, true)?;
+            }
             crate::net::check()?;
             crate::vsock::check()?;
-            match instance["status_code"].as_u64() {
-                Some(103) => println!("WORKSPACE-UNCHANGED: {project} already running"),
+            let running = match instance["status_code"].as_u64() {
+                Some(103) => true,
                 Some(102) => {
                     state(project, "start")?;
-                    println!("WORKSPACE-STARTED: {project}");
+                    false
                 }
                 _ => return Err("workspace is neither stopped nor running; inspect it".into()),
-            }
-            configure_network(project)?;
-            crate::t3_access::provision(project)?;
+            };
+            provision_start(project, running)?;
             Ok(())
         }
         "stop" => {
             let instance = checked_instance(project)?;
-            match instance["status_code"].as_u64() {
-                Some(102) => println!("WORKSPACE-UNCHANGED: {project} already stopped"),
-                Some(103) => {
-                    state(project, "stop")?;
-                    println!("WORKSPACE-STOPPED: {project}");
-                }
-                _ => return Err("workspace is neither stopped nor running; inspect it".into()),
-            }
-            Ok(())
+            terminate(project, &instance)
         }
         "delete" => {
-            if get_instance(project)?.is_some() {
+            let exists = get_instance(project)?.is_some();
+            if exists {
                 let instance = checked_instance(project)?;
                 if instance["status_code"] != 102 {
                     return Err("stop workspace before deleting it".into());
                 }
+            }
+            if exists || get_volume(project)?.is_some() {
+                crate::task_token::stop(project, false)?;
+            }
+            if exists {
                 crate::snapshot::delete_all(project)?;
                 // Only our dedicated VM and its owned custom volume; Incus
                 // removes the VM root/config volumes. Never force or cascade.
@@ -877,6 +938,156 @@ mod tests {
         old["expanded_devices"]["eth0"]["network"] = json!("other");
         assert!(upgraded_instance(&old, "alpha").is_err());
     }
+    #[test]
+    fn repeat_start_refreshes_network_and_t3_and_keeps_or_replaces_binding() {
+        use std::{cell::RefCell, rc::Rc};
+        for live in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+            // A restored task may have a different ID from its workspace.
+            let workspace = crate::snapshot::directory("demo").unwrap();
+            fs::write(
+                workspace.join("broker-tokens.json"),
+                br#"{"original-task":"original-token"}"#,
+            )
+            .unwrap();
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let recorded = calls.clone();
+            crate::panic::EFFECT.with(|e| {
+                *e.borrow_mut() = Some(Box::new(move |name, value| {
+                    recorded.borrow_mut().push((name.to_owned(), value.clone()));
+                    Ok(match value["command"].as_str() {
+                        Some("binding_live") => json!("true"),
+                        _ => json!("ok"),
+                    })
+                }));
+            });
+            crate::task_token::start("demo", false).unwrap();
+            calls.borrow_mut().clear();
+            let recorded = calls.clone();
+            crate::panic::EFFECT.with(|e| {
+                *e.borrow_mut() = Some(Box::new(move |name, value| {
+                    recorded.borrow_mut().push((name.to_owned(), value.clone()));
+                    Ok(match value["command"].as_str() {
+                        Some("binding_live") => {
+                            assert_eq!(value["task"], "original-task");
+                            assert_eq!(value["token"], "original-token");
+                            json!(live.to_string())
+                        }
+                        Some("issue") => {
+                            assert_eq!(value["task"], "original-task");
+                            json!("fresh-token")
+                        }
+                        Some(other) => panic!("unexpected broker command: {other}"),
+                        None => json!("ok"),
+                    })
+                }));
+            });
+            provision_start("demo", true).unwrap();
+            let calls = calls.borrow();
+            assert_eq!(calls[0].0, "register_network");
+            assert_eq!(calls[1].0, "configure_network");
+            assert_eq!(calls[2].0, "t3-provision");
+            assert_eq!(calls[3].1["command"], "binding_live");
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|(_, v)| v["command"] == "issue")
+                    .count(),
+                usize::from(!live)
+            );
+            let expected = if live {
+                "original-token"
+            } else {
+                "fresh-token"
+            };
+            assert_eq!(calls.last().unwrap().1["input"], expected);
+            let stored: Value = serde_json::from_slice(
+                &fs::read(workspace.join("delivered-binding.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(stored["original-task"], expected);
+            assert_eq!(
+                fs::metadata(workspace.join("delivered-binding.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            // New delivery records must not be interpreted as snapshot journals.
+            crate::snapshot::delete_all("demo").unwrap();
+            crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn repeat_start_provision_failure_revokes_before_stopping_running_vm() {
+        use std::{cell::RefCell, rc::Rc};
+        let dir = tempfile::tempdir().unwrap();
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let recorded = calls.clone();
+        crate::panic::EFFECT.with(|e| {
+            *e.borrow_mut() = Some(Box::new(move |name, value| {
+                recorded.borrow_mut().push((name.to_owned(), value));
+                if name == "t3-provision" {
+                    Err("provision failed".into())
+                } else {
+                    Ok(json!("ok"))
+                }
+            }));
+        });
+        assert!(
+            provision_start("demo", true)
+                .unwrap_err()
+                .contains("VM stop: Ok")
+        );
+        let calls = calls.borrow();
+        assert_eq!(calls[3].1["command"], "invalidate_workspace");
+        assert_eq!(calls[4].0, "token-guest");
+        assert_eq!(calls[5].0, "stop");
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
+
+    #[test]
+    fn failed_start_and_termination_stop_after_cleanup_but_restore_only_stops() {
+        use std::{cell::RefCell, rc::Rc};
+        let dir = tempfile::tempdir().unwrap();
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let recorded = calls.clone();
+        crate::panic::EFFECT.with(|e| {
+            *e.borrow_mut() = Some(Box::new(move |name, value| {
+                recorded.borrow_mut().push((name.to_owned(), value));
+                if name == "broker-request" {
+                    Err("broker down".into())
+                } else {
+                    Ok(json!("ok"))
+                }
+            }));
+        });
+        assert!(
+            finish_start("demo", Err("provision failed".into()))
+                .unwrap_err()
+                .contains("VM stop: Ok")
+        );
+        assert_eq!(calls.borrow()[0].1["command"], "invalidate_workspace");
+        assert_eq!(calls.borrow()[1].0, "token-guest");
+        assert_eq!(calls.borrow()[2].0, "stop");
+        calls.borrow_mut().clear();
+        assert!(terminate("demo", &json!({"status_code":103})).is_err());
+        assert_eq!(calls.borrow()[0].1["command"], "invalidate_workspace");
+        assert_eq!(calls.borrow()[2].0, "stop");
+        calls.borrow_mut().clear();
+        maintenance_stop("demo", &json!({"status_code":103})).unwrap();
+        assert_eq!(*calls.borrow(), vec![("stop".to_owned(), json!("demo"))]);
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
+
     #[test]
     fn shipped_egress_policy_matches_the_workspace_template() {
         let policy = Path::new(env!("CARGO_MANIFEST_DIR"))

@@ -62,6 +62,14 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                     v["task"].as_str().ok_or("task")?,
                     v["ttl"].as_u64().ok_or("ttl")?,
                 ),
+                Some("binding_live") => {
+                    let workspace = v["workspace"].as_str().ok_or("workspace")?;
+                    let task = v["task"].as_str().ok_or("task")?;
+                    let token = v["token"].as_str().ok_or("token")?;
+                    Ok(b.authenticate(token)
+                        .is_ok_and(|scope| scope == (workspace.into(), task.into()))
+                        .to_string())
+                }
                 Some("revoke") => {
                     if let Some(token) = v["token"].as_str() {
                         b.revoke(token)?;
@@ -75,10 +83,20 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                     }
                     Ok("ok".into())
                 }
+                Some("paused_tasks") => {
+                    serde_json::to_string(&b.paused_tasks()).map_err(|e| e.to_string())
+                }
+                Some("pause_epoch") => b.pause_epoch(v["task"].as_str().ok_or("task")?),
                 Some("clear_pause") => {
-                    b.clear_pause(v["task"].as_str().ok_or("task")?)?;
+                    let operation = serde_json::from_value(v["operation"].clone())
+                        .map_err(|_| "verified operation required")?;
+                    b.clear_pause(&operation, v["node_relayed"].as_bool().unwrap_or(false))?;
                     Ok("ok".into())
                 }
+                Some("reissue_workspace") => Ok(serde_json::to_string(
+                    &b.reissue_workspace(v["workspace"].as_str().ok_or("workspace")?)?,
+                )
+                .map_err(|e| e.to_string())?),
                 Some("invalidate_workspace") => {
                     b.invalidate_workspace(v["workspace"].as_str().ok_or("workspace")?)?;
                     Ok("ok".into())
@@ -323,7 +341,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         std::thread::scope(|s| {
-            s.spawn(|| control_loop(&listener, &b, 9));
+            s.spawn(|| control_loop(&listener, &b, 12));
             let command = |v: serde_json::Value| {
                 let mut socket = UnixStream::connect(&path).unwrap();
                 writeln!(socket, "{v}").unwrap();
@@ -338,6 +356,18 @@ mod tests {
                 .unwrap()
                 .to_owned();
             assert!(b.lock().unwrap().authenticate(&t).is_ok());
+            assert_eq!(
+                command(
+                    serde_json::json!({"command":"binding_live","workspace":"ws","task":"task","token":t})
+                )["result"],
+                "true"
+            );
+            assert_eq!(
+                command(
+                    serde_json::json!({"command":"binding_live","workspace":"other","task":"task","token":t})
+                )["result"],
+                "false"
+            );
             assert_eq!(
                 command(serde_json::json!({"command":"panic_revoke"}))["result"],
                 "ok"
@@ -354,13 +384,19 @@ mod tests {
                 command(serde_json::json!({"command":"panic_status"}))["result"],
                 "clear"
             );
+            assert_eq!(
+                command(
+                    serde_json::json!({"command":"binding_live","workspace":"ws","task":"task","token":t})
+                )["result"],
+                "false"
+            );
             command(serde_json::json!({"command":"revoke","workspace":"ws","task":"task"}));
             assert!(b.lock().unwrap().authenticate(&t).is_err());
             assert!(command(serde_json::json!({"command":"invalid"}))["error"].is_string());
             command(serde_json::json!({"command":"revoke","hash":"missing"}));
             assert_eq!(
-                command(serde_json::json!({"command":"clear_pause","task":"task"}))["result"],
-                "ok"
+                command(serde_json::json!({"command":"clear_pause","task":"task"}))["error"],
+                "control failed"
             );
         });
     }

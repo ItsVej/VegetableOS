@@ -18,7 +18,7 @@ install -m 755 veg-node veg veg-node-release restore-authenticator /run/restore-
 chcon --reference=/usr/bin/veg-node /run/restore-bin/veg-node /run/restore-bin/veg-node-release
 mount --bind /run/restore-bin/veg-node /usr/bin/veg-node
 export PATH=/run/restore-bin:/usr/sbin:/usr/bin
-source ./broker-fixture.sh
+VEG_ITEST_NODE=restore-test-node source ./broker-fixture.sh
 # Synthetic host-only test credentials; never installed in the image or guest VM.
 umask 077
 install -d -m 700 /var/lib/vegetableos/tls
@@ -173,6 +173,15 @@ test ! -e "$journal/restore.json"
 incus exec ws-alpha -- sha256sum /root/current /workspace/current > /run/target-policy-hashes
 cmp /run/current-hashes /run/target-policy-hashes
 echo 'RESTORE-TARGET-POLICY PASS: injected unsafe saved config refused before stop; disks unchanged'
+# Host-only synthetic token; never log it or write it into Incus configuration.
+python3 - <<'TOKENS'
+import json, socket, pathlib
+with socket.socket(socket.AF_UNIX) as s:
+    s.connect('/var/lib/vegetableos/broker/control.sock')
+    s.sendall(b'{"command":"issue","workspace":"alpha","task":"restore-test","ttl":3600}\n')
+    token = json.loads(s.makefile().readline())['result']
+pathlib.Path('/run/old-task-token').write_text(token)
+TOKENS
 approved_restore alpha "$clean" | tee /run/restored
 grep -q "Restore rolls back this workspace's local disks and the instance's own Incus configuration and devices to the snapshot." /run/restored
 grep -q 'does not undo pushes, messages, spend or anything outside the VM' /run/restored
@@ -180,7 +189,44 @@ pre=$(awk '/PRE-RESTORE-SNAPSHOT:/ {print $2}' /run/restored)
 [[ -n $pre && $(incus list ws-alpha --format json | jq -r '.[0].status') == Stopped ]]
 incus query "/1.0/instances/ws-alpha/snapshots/$pre"
 incus query "/1.0/storage-pools/workspaces/volumes/custom/ws-alpha/snapshots/$pre"
-test -f "$journal/broker-refresh-required"
+test ! -e "$journal/broker-refresh-required"
+test "$(stat -c %a "$journal/broker-tokens.json")" == 600
+python3 - <<'TOKENS'
+import json, pathlib, urllib.request, urllib.error
+old = pathlib.Path('/run/old-task-token').read_text()
+import subprocess
+new = json.loads(subprocess.check_output(['veg-node','workspace','take-broker-tokens','alpha']))['restore-test']
+assert not pathlib.Path('/var/lib/vegetableos/snapshots/alpha/broker-tokens.json').exists()
+assert old != new
+for token, expected in [(old, 401), (new, 200)]:
+    req = urllib.request.Request('http://127.0.0.1:8444/v1/models', headers={'Authorization': 'Bearer ' + token})
+    try:
+        status = urllib.request.urlopen(req, timeout=5).status
+    except urllib.error.HTTPError as e:
+        status = e.code
+    assert status == expected, (status, expected)
+pathlib.Path('/run/new-task-token').write_text(new)
+TOKENS
+# Cause a real settlement overrun with the same broker library while stopped.
+kill "$fixture_broker"
+wait "$fixture_broker" || :
+restore-authenticator overrun /etc/vegetableos/broker.json /run/new-task-token
+/run/itest-broker/veg-broker /etc/vegetableos/broker.json > /run/itest-broker/broker.log 2>&1 &
+fixture_broker=$!
+for _ in {1..50}; do
+    veg-node control paused-tasks > /run/paused-tasks.json 2>/dev/null && break
+    sleep .1
+done
+jq -e 'index("restore-test") != null' /run/paused-tasks.json
+echo 'RESTORE-TOKEN PASS: old token refused; new token works; private host delivery file'
+veg-node control prepare-clear-pause restore-test > /run/unpause-pending.json
+restore-authenticator sign /run/test-owner.pem /run/unpause-pending.json > /run/unpause-assertion.json
+jq -n --slurpfile p /run/unpause-pending.json --slurpfile a /run/unpause-assertion.json '{operation:$p[0].operation,assertion:$a[0].assertion}' > /run/unpause-body.json
+veg-node control apply "$(cat /run/unpause-body.json)"
+veg-node control paused-tasks > /run/paused-tasks.json
+jq -e 'index("restore-test") == null' /run/paused-tasks.json
+if veg-node control apply "$(cat /run/unpause-body.json)" >/run/unpause-replay-refused 2>&1; then exit 1; fi
+echo 'RESTORE-UNPAUSE PASS: node-issued passkey operation accepted once; replay refused'
 test ! -e "$journal/restore.json"
 veg-node workspace start alpha
 ready
@@ -356,6 +402,18 @@ rm /run/vegetableos/snapshot-test-clock "$journal/restore.json"
 approved_restore alpha "$pre_fault"
 test ! -e "$journal/restore.json"
 echo 'RESTORE-BARRIER-CLEAR PASS: successful rollback clears barrier'
+# Fail token persistence at the real filesystem boundary after rollback.
+mkdir /var/lib/vegetableos/broker/tokens.new
+if veg restore alpha "$pre_fault" --break-glass >/run/reissue-failed 2>&1; then exit 1; fi
+grep -q 'broker token re-issue failed; workspace stays blocked' /run/reissue-failed
+test -f "$journal/broker-refresh-required"
+test -f "$journal/restore.json"
+if veg-node workspace start alpha >/run/reissue-start-refused 2>&1; then exit 1; fi
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Stopped ]]
+echo 'RESTORE-REISSUE-FAIL PASS: failed persistence keeps workspace stopped and blocked'
+rmdir /var/lib/vegetableos/broker/tokens.new
+# Disposable fixture cleanup only, after retaining failure evidence.
+rm "$journal/restore.json" "$journal/broker-refresh-required"
 veg-node workspace delete alpha
 [[ $(incus list --format json | jq length) == 0 ]]
 [[ $(incus storage volume list workspaces --format json | jq '[.[] | select(.type != "image")] | length') == 0 ]]

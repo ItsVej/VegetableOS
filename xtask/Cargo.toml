@@ -18,11 +18,12 @@ webauthn-rs-core = { version = "=0.5.5", optional = true }
 serde_cbor_2 = { version = "0.13", optional = true }
 ring = { version = "0.17", optional = true }
 veg-common.workspace = true
+veg-broker = { path = "../crates/veg-broker", optional = true }
 serde.workspace = true
 serde_json.workspace = true
 
 [features]
-itest-authenticator = ["veg-common/authz", "dep:openssl", "dep:webauthn-rs-core", "dep:serde_cbor_2", "dep:ring"]
+itest-authenticator = ["dep:veg-broker", "veg-common/authz", "dep:openssl", "dep:webauthn-rs-core", "dep:serde_cbor_2", "dep:ring"]
 
 [[bin]]
 name = "restore-authenticator"

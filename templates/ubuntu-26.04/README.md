@@ -706,7 +706,9 @@ Rust and JS repository dependencies are unchanged.
 
 `/usr/local/bin/codex` applies the root-owned `/etc/vegetableos/codex.toml`
 as CLI overrides so non-login launches also get the broker provider. It reads
-only the host-issued `VEG_TASK_TOKEN` capability; it ships no auth store, API key,
+only the host-issued task capability (read from `/run/veg-task-token` when
+`VEG_TASK_TOKEN` is absent, delivered at node task start with mode 0600 for
+UID/GID 1000); it ships no auth store, API key,
 ChatGPT login or provider secret. Provider/profile overrides and login are refused
 by the launcher. The VM firewall remains authoritative even if root bypasses it.
 `no_proxy` and `NO_PROXY` explicitly exclude the broker; inherited egress proxy

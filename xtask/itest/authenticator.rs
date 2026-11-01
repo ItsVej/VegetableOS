@@ -67,6 +67,15 @@ fn main() {
                 serde_json::to_string(&registration(&challenge, &key)).unwrap()
             );
         }
+        "overrun" => {
+            let config = veg_broker::Config::load(Path::new(&args[1])).unwrap();
+            let mut broker = veg_broker::Broker::open(config).unwrap();
+            let token = fs::read_to_string(&args[2]).unwrap();
+            let reservation = broker.reserve(&token, "alpha", "restore-test", 1).unwrap();
+            broker.settle(&reservation, Some(2), false).unwrap();
+            assert!(broker.authenticate(&token).is_err());
+            assert!(broker.pause_epoch("restore-test").is_ok());
+        }
         "sign" => {
             let key = PKey::private_key_from_pem(&fs::read(Path::new(&args[1])).unwrap()).unwrap();
             let request: serde_json::Value =
