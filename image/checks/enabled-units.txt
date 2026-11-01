@@ -48,4 +48,5 @@ vegetableos-egress.service
 vegetableos-facts.service
 vegetableos-facts.timer
 vegetableos-hub.service
+vegetableos-monitoring.timer
 vegetableos-snapshots.timer

@@ -4,6 +4,7 @@ import { api, type Assertion, type Queue } from "@/lib/api";
 import { ApprovalScreen } from "./approval";
 import { Authentication } from "./authentication";
 import { Bot } from "./bot";
+import { Monitoring } from "@/routes/monitoring/-metrics";
 import { Panic } from "./panic";
 import { Button } from "./ui/button";
 class QueueCardBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
@@ -75,6 +76,7 @@ export function Home() {
       <nav aria-label="Main">
         <a href="#approvals">Approvals</a>
         <a href="#bot">Rakazo team</a>
+        <a href="#monitoring">Monitoring</a>
         <a href="#templates">Templates & beds</a>
         <a href="#owner">Passkey</a>
       </nav>
@@ -109,6 +111,7 @@ export function Home() {
         ))}
       </section>
       <Bot />
+      <Monitoring />
       <section id="templates" aria-labelledby="templates-title">
         <h2 id="templates-title">Templates & beds</h2>
         <p>Prepare a change here, then review and sign it in the queue.</p>

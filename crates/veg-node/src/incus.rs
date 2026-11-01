@@ -173,6 +173,44 @@ pub fn resources() -> Result<Resources, String> {
         .ok_or("Incus storage resources unavailable".into())
 }
 
+/// Raw `OpenMetrics` is not wrapped in an Incus JSON response.
+pub(crate) fn metrics() -> Result<String, String> {
+    let output = Command::new("/usr/bin/curl")
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--proxy",
+            "",
+            "--proto",
+            "=http",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "1048576",
+            "--unix-socket",
+            SOCKET,
+            "http://localhost/1.0/metrics",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() || output.stdout.len() > 1_048_576 {
+        return Err("Incus metrics unavailable".into());
+    }
+    // Reject only the non-UTF-8 line, preserving other VMs in the scrape.
+    Ok(metrics_text(&output.stdout))
+}
+fn metrics_text(bytes: &[u8]) -> String {
+    bytes
+        .split(|b| *b == b'\n')
+        .filter_map(|line| std::str::from_utf8(line).ok())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -202,5 +240,16 @@ mod tests {
         ] {
             assert!(decode::<StoragePool>(bad, false).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod metrics_encoding_tests {
+    #[test]
+    fn invalid_utf8_only_drops_its_own_line() {
+        assert_eq!(
+            super::metrics_text(b"good 1\nbad\xff 2\nneighbor 3"),
+            "good 1\nneighbor 3"
+        );
     }
 }

@@ -6,11 +6,13 @@ mod fleet_mcp;
 mod incus;
 mod init;
 mod metrics;
+mod monitoring;
 mod net;
 mod panic;
 mod pool;
 mod snapshot;
 mod t3_access;
+mod telemetry;
 mod vsock;
 mod workspace;
 
@@ -18,6 +20,8 @@ fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let result = if args.first().is_some_and(|s| s == "recipe-stage") {
         veg_node::recipe::stage(&args[1..])
+    } else if args == ["monitoring"] {
+        monitoring::run()
     } else if args == ["tenant-socket"] {
         metrics::serve()
     } else if args.first().is_some_and(|s| s == "tenant") {

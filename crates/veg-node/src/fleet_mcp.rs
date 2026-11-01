@@ -25,9 +25,6 @@ pub(crate) fn run(args: &[String]) -> Result<Value, String> {
                 json!({"node":node["node_id"],"panic":Path::new("/var/lib/vegetableos/panic.json").try_exists().map_err(|e|e.to_string())?}),
             )
         }
-        [action] if action == "metrics" => {
-            Ok(json!({"available":false,"reason":"monitoring not implemented"}))
-        }
         [action] if action == "list_tasks" => {
             let _lock = ws::operation_lock()?;
             let templates = crate::panic::read_templates()?;

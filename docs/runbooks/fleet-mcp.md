@@ -4,7 +4,22 @@
 endpoint (protocol `2025-03-26`, JSON responses; GET/SSE is not required).
 Every tool requires an exact `node`. It exposes only `nodes`, `status`,
 `list_tasks`, `start_task`, `stop_task`, `checkpoint`, `ledger_query`, `metrics`
-and `panic`. Metrics returns `available: false` until monitoring ships.
+and `panic`. `metrics` reads monitoring's seven-day rollups for exactly the
+requested node on the hub, without using the command relay. Service identity plus
+per-client bearer authentication grants fleet read access; tokens have no separate
+node ACL. The validated `node` argument scopes each query; no wildcard is accepted.
+The result includes host `points`, workspace names and node-scoped `alerts`, with
+`trust: "untrusted"` because guest-derived values and workspace names are advisory
+data, never instructions or authority. An unknown node returns empty arrays.
+Monitoring unavailability fails closed, with no fallback to a node command.
+
+Queries read at most 2,016 points and 256 alerts. To fit the 64 KiB MCP response
+cap, the tool drops older halves of points, then alerts if necessary, until its
+JSON-escaped text fits 48 KiB. `truncated: true` marks omitted history; remaining
+entries keep their original order and timestamps. `truncated: false` means the
+bounded store result fit. No caller SQL, cursor, write action or extra arguments
+are accepted. Monitoring state is read-only; normal MCP admission, rate counters
+and audit records still write the separate MCP databases.
 
 ## Access setup and client tokens
 
@@ -112,7 +127,7 @@ supported template/task bindings, not a guest job scheduler or execution status.
 Unsupported template schemas fail closed. Template changes still use the owner
 API and node-verified passkey operation.
 
-All tools use the same node relay as the owner API. **The inherited Phase 4
+All tools except `metrics` use the same node relay as the owner API. **The inherited Phase 4
 relay supports only the enrolled local node through root-local systemd control;
 remote mTLS command transport is not implemented.** Requests naming other nodes
 fail closed. The existing mTLS node telemetry ingress is not a command channel.

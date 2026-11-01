@@ -19,6 +19,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/status"),
     ("get", "/owner/nodes/{node}/bot"),
     ("post", "/owner/nodes/{node}/bot"),
+    ("get", "/owner/metrics"),
+    ("get", "/owner/nodes/{node}/metrics"),
+    ("get", "/owner/nodes/{node}/workspaces/{workspace}/metrics"),
     ("get", "/owner/approvals"),
     ("post", "/owner/approvals"),
     ("get", "/owner/tasks"),
@@ -47,6 +50,9 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/nodes/{node}/bot") => get(bot_status),
             ("post", "/owner/nodes/{node}/bot") => post(bot_request),
             ("get", "/owner/status") => get(|| async { Json(json!({"status":"ok"})) }),
+            ("get", "/owner/metrics") => get(metric_nodes),
+            ("get", "/owner/nodes/{node}/metrics") => get(node_metrics),
+            ("get", "/owner/nodes/{node}/workspaces/{workspace}/metrics") => get(workspace_metrics),
             ("get", "/owner/approvals") => get(approvals),
             ("post", "/owner/approvals") => post(approve),
             ("get", "/owner/tasks") => get(tasks),
@@ -80,6 +86,28 @@ fn routes(inbox: Shared) -> Router {
         ))
         .with_state(inbox)
 }
+async fn metric_nodes(State(s): State<Shared>) -> Result<Value> {
+    crate::rollup::run(&s, |store| store.nodes())
+        .await
+        .map(Json)
+        .map_err(error)
+}
+async fn node_metrics(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    metrics_query(s, n, None).await
+}
+async fn workspace_metrics(
+    State(s): State<Shared>,
+    Path((n, w)): Path<(String, String)>,
+) -> Result<Value> {
+    metrics_query(s, n, Some(w)).await
+}
+async fn metrics_query(s: Shared, n: String, w: Option<String>) -> Result<Value> {
+    crate::rollup::run(&s, move |store| store.query(&n, w.as_deref()))
+        .await
+        .map(Json)
+        .map_err(error)
+}
+
 #[cfg(test)]
 fn router_session(inbox: Shared, _path: std::path::PathBuf, _uid: u32) -> Router {
     let auth = crate::owner::test_session();
@@ -94,6 +122,9 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             "GET",
             "/owner/approvals"
             | "/owner/nodes/{node}/bot"
+            | "/owner/metrics"
+            | "/owner/nodes/{node}/metrics"
+            | "/owner/nodes/{node}/workspaces/{workspace}/metrics"
             | "/owner/tasks"
             | "/owner/completions"
             | "/owner/nodes/{node}/templates"
@@ -306,6 +337,52 @@ mod tests {
             classify("POST", "/owner/nodes/{node}/bot"),
             Route::PrepareOperation
         );
+    }
+    #[tokio::test]
+    async fn production_monitoring_preserves_task_completion_telemetry() {
+        let inbox = Arc::new(Mutex::new(Inbox {
+            monitoring: Some(Arc::new(std::sync::Mutex::new(
+                crate::rollup::Store::open(std::path::Path::new(":memory:")).unwrap(),
+            ))),
+            ..Default::default()
+        }));
+        let ingress =
+            crate::nodeapi::router(Listener::Node, Principal::Node("a".into()), inbox.clone());
+        for (route, payload) in [
+            (
+                "telemetry",
+                json!({"tasks":[{"id":"task"}],"completions":[{"id":"done"}]}),
+            ),
+            (
+                "metrics",
+                json!({"host":{"cpu_percent":10},"workspaces":{"bad":{"cpu_percent":101},"malformed":{"cpu_seconds":"text"},"good":{"cpu_seconds":1}}}),
+            ),
+        ] {
+            let response = ingress
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/nodes/a/{route}"))
+                        .body(axum::body::Body::from(payload.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        }
+        assert_eq!(
+            tasks(State(inbox.clone())).await.0[0]["items"][0]["id"],
+            "task"
+        );
+        assert_eq!(
+            completions(State(inbox.clone())).await.0[0]["items"][0]["id"],
+            "done"
+        );
+        let result = crate::rollup::run(&inbox, |store| store.query("a", None))
+            .await
+            .unwrap();
+        assert_eq!(result["workspaces"], json!(["good"]));
     }
     #[tokio::test]
     async fn merged_owner_router_keeps_api_denial_and_static_shell() {

@@ -97,6 +97,7 @@ async fn signed_access_and_bearer_matrix_revocation_limits_and_ledger() {
     let app = router(Arc::new(App {
         auth: crate::owner::test_service(keys.clone(), true).await,
         service_identity: "client.access".into(),
+        inbox: Arc::new(Mutex::new(crate::nodeapi::Inbox::default())),
         relay: Box::new(|_, _| Box::pin(async { Ok(Json(json!({"ok":true}))) })),
         root: dir.path().into(),
         minute: Box::new(|| Ok(42)),
@@ -294,6 +295,7 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
     let app = Arc::new(App {
         auth: crate::owner::test_service(vec![], true).await,
         service_identity: "client.access".into(),
+        inbox: Arc::new(Mutex::new(crate::nodeapi::Inbox::default())),
         root: dir.path().into(),
         minute: Box::new(|| Ok(42)),
         gate: Mutex::new(()),
@@ -303,7 +305,7 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
                 assert_eq!(node, "local");
                 assert_eq!(args[0], "fleet");
                 match args[1].as_str() {
-                    "metrics" => Ok(Json(json!("x".repeat(65536)))),
+                    "nodes" => Ok(Json(json!("x".repeat(65536)))),
                     "ledger_query" if args[2] == "1" => Ok(Json(json!("\"".repeat(20000)))),
                     "status" => Err((StatusCode::CONFLICT, "rejected".into())),
                     _ => Ok(Json(json!({"args":args}))),
@@ -321,9 +323,9 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
         assert_eq!(status, StatusCode::OK, "{name}");
         assert_eq!(
             result["result"]["isError"],
-            matches!(*name, "status" | "metrics")
+            matches!(*name, "status" | "metrics" | "nodes")
         );
-        if *name == "metrics" {
+        if *name == "nodes" {
             // A completed but oversized node response must say it was dispatched, never "rejected".
             let text = result["result"]["content"][0]["text"].as_str().unwrap();
             assert!(text.contains("operation was dispatched"), "{text}");
@@ -399,6 +401,7 @@ async fn panic_bypasses_held_ordinary_call_budget_and_failed_audit() {
     let app = Arc::new(App {
         auth: crate::owner::test_service(vec![], true).await,
         service_identity: "client.access".into(),
+        inbox: Arc::new(Mutex::new(crate::nodeapi::Inbox::default())),
         root: dir.path().into(),
         minute: Box::new(|| Ok(42)),
         gate: Mutex::new(()),
@@ -487,4 +490,124 @@ fn minute_rollover_resets_both_budgets_and_denial_summary() {
             .unwrap(),
         "authentication.suppressed_previous_minute.1"
     );
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // Real store, write traps and hostile argument matrix share one fixture.
+async fn metrics_reads_real_scoped_rollups_without_writes_or_relay() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let path = dir.path().join("monitoring.sqlite");
+    let store = crate::rollup::Store::open(&path).unwrap();
+    let mut db = rusqlite::Connection::open(&path).unwrap();
+    let tx = db.transaction().unwrap();
+    let mut sample = veg_common::monitoring::Sample::default();
+    sample.host.insert("cpu_percent".into(), 37.0);
+    sample
+        .workspaces
+        .insert("vm-a".into(), [("metrics_missing".into(), 1.0)].into());
+    for bucket in 0..2016 {
+        tx.execute(
+            "INSERT INTO samples VALUES(?,?,?,?)",
+            rusqlite::params![
+                "node-a",
+                bucket,
+                bucket * 300,
+                serde_json::to_string(&sample).unwrap()
+            ],
+        )
+        .unwrap();
+    }
+    sample.host.insert("cpu_percent".into(), 91.0);
+    sample.workspaces.clear();
+    sample.workspaces.insert(
+        "private-vm-b".into(),
+        [("memory_bytes".into(), 999.0)].into(),
+    );
+    tx.execute(
+        "INSERT INTO samples VALUES(?,?,?,?)",
+        rusqlite::params![
+            "node-b",
+            2015,
+            2015 * 300,
+            serde_json::to_string(&sample).unwrap()
+        ],
+    )
+    .unwrap();
+    tx.execute_batch("INSERT INTO nodes VALUES('node-a',604500),('node-b',604500);
+        INSERT INTO alerts(node,workspace,rule,observed,bucket) VALUES('node-a','vm-a','stuck_vm',300,1);").unwrap();
+    tx.commit().unwrap();
+    // Any monitoring write, including housekeeping, now fails. Reads must still work.
+    for table in ["samples", "nodes", "alerts", "missing", "offline"] {
+        for event in ["INSERT", "UPDATE", "DELETE"] {
+            db.execute_batch(&format!("CREATE TRIGGER deny_{table}_{event} BEFORE {event} ON {table} BEGIN SELECT RAISE(ABORT, 'metrics must not write'); END;")).unwrap();
+        }
+    }
+    drop(db);
+    let before = std::fs::read(&path).unwrap();
+    let app = Arc::new(App {
+        auth: crate::owner::test_service(vec![], true).await,
+        service_identity: "client.access".into(),
+        inbox: Arc::new(Mutex::new(crate::nodeapi::Inbox {
+            monitoring: Some(Arc::new(std::sync::Mutex::new(store))),
+            ..Default::default()
+        })),
+        root: dir.path().into(),
+        minute: Box::new(|| Ok(42)),
+        gate: Mutex::new(()),
+        panic_gate: Mutex::new(()),
+        relay: Box::new(|_, _| panic!("metrics must never reach a node command or write path")),
+    });
+    for (node, cpu, truncated) in [("node-a", 37.0, true), ("node-b", 91.0, false)] {
+        let (status, result) = call(app.clone(), request("metrics", json!({"node":node}))).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(result["result"]["isError"], false);
+        assert!(result.to_string().len() <= 65536);
+        let metrics: Value =
+            serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(metrics["node"], node);
+        assert_eq!(metrics["trust"], "untrusted");
+        assert_eq!(metrics["truncated"], truncated);
+        let points = metrics["points"].as_array().unwrap();
+        assert!(!points.is_empty());
+        assert!(points.iter().all(|p| p["metrics"]["cpu_percent"] == cpu));
+        assert_eq!(points.last().unwrap()["observed_at"], 2015 * 300);
+        assert!(
+            metrics["alerts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|a| a["node"] == node)
+        );
+        if node == "node-a" {
+            assert!(!metrics.to_string().contains("private-vm-b"));
+            assert!(
+                metrics["alerts"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a["rule"] == "stuck_vm")
+            );
+        }
+    }
+    let (_, empty) = call(app.clone(), request("metrics", json!({"node":"unknown"}))).await;
+    let metrics: Value =
+        serde_json::from_str(empty["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(metrics["node"], "unknown");
+    assert_eq!(metrics["points"], json!([]));
+    for arguments in [
+        json!({"node":"node-a","command":"panic"}),
+        json!({"node":"node-a","task":"vm-a"}),
+        json!({"node":"node-a","template":"demo"}),
+        json!({"node":"node-a","policy":{}}),
+        json!({"node":"node-a","sql":"DELETE FROM samples"}),
+        json!({"node":"node-a","after":0}),
+        json!({"node":"node-a","limit":1}),
+        json!({"node":"../node-b"}),
+        json!({}),
+    ] {
+        let (_, result) = call(app.clone(), request("metrics", arguments)).await;
+        assert_eq!(result["error"]["code"], -32602);
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), before);
 }
