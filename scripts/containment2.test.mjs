@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
 test("Codex launcher refusals, positional prompts and environment scrubbing", () => {
-  execFileSync("python3", ["templates/ubuntu-26.04/test_codex.py"]);
+  execFileSync("python3", ["recipes/codex/test_codex.py"]);
 });
 
 test("egress cleanup runs before the composed containment-2 fixture", () => {
@@ -40,4 +40,36 @@ test("egress cleanup runs before the composed containment-2 fixture", () => {
   assert.ok(source.indexOf("\ncleanup\n") < source.indexOf("echo EGRESS-SUITE-COMPLETE"));
   assert.ok(source.includes('test -z "$(ip route show default)"'));
   assert.ok(output.endsWith("CONTAINMENT-2-START\n"));
+});
+
+test("recipe VM assertions require launcher refusals for both commands", () => {
+  const source = readFileSync("xtask/itest/recipe-codex.sh", "utf8");
+  const assertions = source.slice(
+    source.indexOf("for args in login"),
+    source.indexOf("\nincus exec ws-alpha -- python3", source.indexOf("for args in login")),
+  );
+  assert.ok(assertions.includes("exec -c model_provider=openai"));
+  for (const failure of ["none", "login", "exec"]) {
+    for (const status of [0, 1]) {
+      const result = spawnSync(
+        "bash",
+        [
+          "-euc",
+          `
+        incus() {
+          if [[ $5 == "$FAILURE" ]]; then
+            echo 'ordinary failure'
+            return "$STATUS"
+          fi
+          echo 'Workspace Codex uses the host task token and fixed broker provider' >&2
+          return 1
+        }
+        ${assertions}
+      `,
+        ],
+        { env: { ...process.env, FAILURE: failure, STATUS: String(status) }, encoding: "utf8" },
+      );
+      assert.equal(result.status === 0, failure === "none", `${failure}: ${status}`);
+    }
+  }
 });

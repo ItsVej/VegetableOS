@@ -41,7 +41,6 @@ There are no fleet, approval, restore, policy or budget-increase tools.
     for home in ('etc/skel', 'home/ubuntu', 'root'):
         directory = root / home
         for relative, content in {
-            '.codex/config.toml': (definition / 'codex.toml').read_text(),
             '.config/opencode/opencode.json': json.dumps({'mcp': {'veg-mcp': {'type': 'local', 'command': ['/usr/local/bin/veg-guest', 'mcp'], 'enabled': True, 'environment': {'VEG_TASK_TOKEN': '{env:VEG_TASK_TOKEN}'}}}}, indent=2) + '\n',
             '.mcp.json': json.dumps({'mcpServers': {'veg-mcp': {'command': '/usr/local/bin/veg-guest', 'args': ['mcp'], 'env': {'VEG_TASK_TOKEN': '${VEG_TASK_TOKEN}'}}}}, indent=2) + '\n',
         }.items():

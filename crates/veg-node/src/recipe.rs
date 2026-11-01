@@ -1,0 +1,476 @@
+//! Catalog trust boundary. Pins come from trusted catalog state, never the submitted manifest.
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, BTreeSet};
+use veg_common::identity::digest_hex;
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    pub schema_version: u8,
+    pub name: String,
+    pub version: String,
+    pub egress: Vec<String>,
+    pub ports: Vec<u16>,
+    pub credential_types: Vec<String>,
+    pub skills: Vec<String>,
+    pub mcp: Vec<String>,
+    pub installer: String,
+    pub artifacts: Vec<Artifact>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Artifact {
+    pub name: String,
+    #[serde(deserialize_with = "required_url")]
+    pub url: Option<String>,
+    pub sha256: String,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Classification {
+    FreeInstall,
+    RequiresChangeSet,
+}
+
+/// Phase 6 consumes the exact manifest digest and requested capabilities to compute
+/// its canonical diff. This is a request, never evidence of owner approval.
+#[derive(Debug)]
+pub struct VerifiedRecipe {
+    manifest: Manifest,
+    digest: String,
+    payload: BTreeMap<String, Vec<u8>>,
+}
+
+fn required_url<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Option::deserialize(d)
+}
+
+fn token(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 128
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+        && s != "."
+        && s != ".."
+}
+fn pin(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// Check manifest syntax and its trusted catalog pin.
+///
+/// # Errors
+/// Returns an error for a digest mismatch or invalid manifest.
+pub fn parse(bytes: &[u8], expected_sha256: &str) -> Result<Manifest, String> {
+    if !pin(expected_sha256) || digest_hex(bytes) != expected_sha256 {
+        return Err("recipe manifest SHA-256 mismatch".into());
+    }
+    let m: Manifest = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if m.schema_version != 1
+        || !token(&m.name)
+        || !token(&m.version)
+        || !token(&m.installer)
+        || m.artifacts.is_empty()
+        || m.ports.contains(&0)
+        || m.credential_types.iter().chain(&m.mcp).any(|s| !token(s))
+        || m.skills.iter().any(|s| !pin(s))
+        || m.egress.iter().any(|s| !valid_egress(s))
+    {
+        return Err("invalid recipe manifest".into());
+    }
+    let mut names = BTreeSet::new();
+    for a in &m.artifacts {
+        if !token(&a.name)
+            || !pin(&a.sha256)
+            || !names.insert(&a.name)
+            || a.url.as_ref().is_some_and(|s| {
+                !s.starts_with("https://")
+                    || s.contains(['#', '?', '\n', '\r', ' '])
+                    || s.get(8..).is_none_or(|rest| {
+                        rest.split('/')
+                            .next()
+                            .is_none_or(|host| host.is_empty() || host.contains('@'))
+                    })
+            })
+        {
+            return Err("invalid or duplicate artifact".into());
+        }
+    }
+    if !names.contains(&m.installer) {
+        return Err("installer must be a pinned artifact".into());
+    }
+    Ok(m)
+}
+
+fn valid_egress(s: &str) -> bool {
+    let Some((host, port)) = s.split_once(':') else {
+        return false;
+    };
+    !host.is_empty()
+        && host.len() <= 253
+        && host.split('.').all(|part| {
+            !part.is_empty()
+                && !part.starts_with('-')
+                && !part.ends_with('-')
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        && port
+            .parse::<u16>()
+            .is_ok_and(|p| p != 0 && p.to_string() == port)
+}
+
+/// All bytes are checked before an installer or artifact can be returned to a caller.
+/// Fetch is host-only; it must not execute artifacts or forward credentials to guests.
+///
+/// # Errors
+/// Returns an error if parsing, fetching or any artifact digest check fails.
+pub fn verify(
+    bytes: &[u8],
+    expected_sha256: &str,
+    mut fetch: impl FnMut(&Artifact) -> Result<Vec<u8>, String>,
+) -> Result<VerifiedRecipe, String> {
+    let manifest = parse(bytes, expected_sha256)?;
+    let mut payload = BTreeMap::new();
+    for a in &manifest.artifacts {
+        let data = fetch(a)?;
+        if digest_hex(&data) != a.sha256 {
+            return Err(format!("artifact SHA-256 mismatch: {}", a.name));
+        }
+        payload.insert(a.name.clone(), data);
+    }
+    Ok(VerifiedRecipe {
+        manifest,
+        digest: expected_sha256.into(),
+        payload,
+    })
+}
+
+impl VerifiedRecipe {
+    #[must_use]
+    pub fn manifest(&self) -> &Manifest {
+        &self.manifest
+    }
+    #[must_use]
+    pub fn digest(&self) -> &str {
+        &self.digest
+    }
+    /// `granted_egress` is loaded by the node from owner-approved policy, not the recipe.
+    #[must_use]
+    pub fn classify(&self, granted_egress: &BTreeSet<String>) -> Classification {
+        if !self.manifest.ports.is_empty()
+            || !self.manifest.credential_types.is_empty()
+            || self
+                .manifest
+                .egress
+                .iter()
+                .any(|e| !granted_egress.contains(e))
+        {
+            Classification::RequiresChangeSet
+        } else {
+            Classification::FreeInstall
+        }
+    }
+    /// No approval flag or bearer-token bypass. Phase 6 must implement node-verified
+    /// passkey approval separately; this API only permits installation within policy.
+    ///
+    /// # Errors
+    /// Refuses recipes requiring an owner-approved change set.
+    pub fn free_payload(
+        &self,
+        granted_egress: &BTreeSet<String>,
+    ) -> Result<&BTreeMap<String, Vec<u8>>, String> {
+        if self.classify(granted_egress) != Classification::FreeInstall {
+            return Err("requires_change_set: ports, credentials or egress outside owner-approved policy; node-verified passkey required".into());
+        }
+        Ok(&self.payload)
+    }
+}
+
+/// Local host staging for image assembly and bench tooling. No networking, VM
+/// execution, policy edits or approval capability. Output must be a new directory.
+///
+/// # Errors
+/// Rejects invalid inputs, changes requiring approval, existing output or I/O failure.
+pub fn stage(args: &[String]) -> Result<(), String> {
+    let [directory, expected, output] = args else {
+        return Err("usage: veg-node recipe-stage <recipe-directory> <trusted-manifest-sha256> <new-output-directory>".into());
+    };
+    let directory = std::path::Path::new(directory);
+    let bytes = std::fs::read(directory.join("manifest.json")).map_err(|e| e.to_string())?;
+    let verified = verify(&bytes, expected, |a| {
+        std::fs::read(directory.join(&a.name)).map_err(|e| e.to_string())
+    })?;
+    let payload = verified.free_payload(&BTreeSet::new())?;
+    stage_payload(payload, std::path::Path::new(output), |file, bytes| {
+        use std::io::Write;
+        file.write_all(bytes)
+    })
+}
+
+fn stage_payload(
+    payload: &BTreeMap<String, Vec<u8>>,
+    output: &std::path::Path,
+    mut write: impl FnMut(&mut std::fs::File, &[u8]) -> std::io::Result<()>,
+) -> Result<(), String> {
+    let parent = output
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(std::path::Path::new("."));
+    let temporary = tempfile::Builder::new()
+        .prefix(".recipe-")
+        .tempdir_in(parent)
+        .map_err(|e| e.to_string())?;
+    for (name, bytes) in payload {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(temporary.path().join(name))
+            .map_err(|e| e.to_string())?;
+        write(&mut file, bytes).map_err(|e| e.to_string())?;
+    }
+    // Publish the complete payload without replacing even an empty existing directory.
+    rustix::fs::renameat_with(
+        rustix::fs::CWD,
+        temporary.path(),
+        rustix::fs::CWD,
+        output,
+        rustix::fs::RenameFlags::NOREPLACE,
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const CODEX: &[u8] = include_bytes!("../../../recipes/codex/manifest.json");
+    fn fixture(value: &serde_json::Value) -> VerifiedRecipe {
+        let bytes = serde_json::to_vec(value).unwrap();
+        verify(&bytes, &digest_hex(&bytes), |_| Ok(b"checked".to_vec())).unwrap()
+    }
+    fn manifest() -> serde_json::Value {
+        let mut m: serde_json::Value = serde_json::from_slice(CODEX).unwrap();
+        m["artifacts"] =
+            serde_json::json!([{"name":"install.py","url":null,"sha256":digest_hex(b"checked")}]);
+        m
+    }
+    #[test]
+    fn catalog_schema_and_all_local_pins() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../recipes/codex");
+        let pin = std::fs::read_to_string(root.join("manifest.sha256")).unwrap();
+        let m = parse(CODEX, pin.trim()).unwrap();
+        assert_eq!(m.version, "0.166.0");
+        for a in m.artifacts.iter().filter(|a| a.url.is_none()) {
+            assert_eq!(
+                digest_hex(&std::fs::read(root.join(&a.name)).unwrap()),
+                a.sha256
+            );
+        }
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../recipes/schema.json")).unwrap();
+        assert_eq!(schema["additionalProperties"], false);
+        let fields: BTreeSet<_> = serde_json::to_value(&m)
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(
+            fields,
+            schema["required"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|v| v.as_str().unwrap().to_owned())
+                .collect()
+        );
+        for (key, value) in [
+            ("unknown", serde_json::json!(true)),
+            ("ports", serde_json::json!([0])),
+            ("skills", serde_json::json!(["unpinned"])),
+            ("egress", serde_json::json!(["*.example.org:443"])),
+        ] {
+            let mut bad = manifest();
+            bad[key] = value;
+            let bytes = serde_json::to_vec(&bad).unwrap();
+            assert!(parse(&bytes, &digest_hex(&bytes)).is_err());
+        }
+    }
+    #[test]
+    fn digest_mismatches_fail_closed() {
+        assert!(parse(CODEX, &"0".repeat(64)).is_err());
+        let bytes = serde_json::to_vec(&manifest()).unwrap();
+        assert!(verify(&bytes, &digest_hex(&bytes), |_| Ok(b"tampered".to_vec())).is_err());
+    }
+    #[test]
+    fn port_credential_and_egress_never_install_freely() {
+        assert!(fixture(&manifest()).free_payload(&BTreeSet::new()).is_ok());
+        for (key, value) in [
+            ("ports", serde_json::json!([443])),
+            ("credential_types", serde_json::json!(["github"])),
+            ("egress", serde_json::json!(["example.org:443"])),
+        ] {
+            let mut m = manifest();
+            m[key] = value;
+            let v = fixture(&m);
+            assert_eq!(
+                v.classify(&BTreeSet::new()),
+                Classification::RequiresChangeSet
+            );
+            assert!(
+                v.free_payload(&BTreeSet::new())
+                    .unwrap_err()
+                    .contains("requires_change_set")
+            );
+        }
+        let mut m = manifest();
+        m["egress"] = serde_json::json!(["example.org:443"]);
+        assert!(
+            fixture(&m)
+                .free_payload(&BTreeSet::from(["example.org:443".into()]))
+                .is_ok()
+        );
+    }
+    #[test]
+    fn invalid_schema_and_artifact_shapes_are_rejected() {
+        for (key, value) in [
+            ("schema_version", serde_json::json!(2)),
+            ("ports", serde_json::json!([65536])),
+            (
+                "credential_types",
+                serde_json::json!([{"secret":"forbidden"}]),
+            ),
+            ("installer", serde_json::json!("../escape")),
+            ("artifacts", serde_json::json!([])),
+        ] {
+            let mut m = manifest();
+            m[key] = value;
+            let bytes = serde_json::to_vec(&m).unwrap();
+            assert!(parse(&bytes, &digest_hex(&bytes)).is_err());
+        }
+        let mut m = manifest();
+        let duplicate = m["artifacts"][0].clone();
+        m["artifacts"].as_array_mut().unwrap().push(duplicate);
+        let bytes = serde_json::to_vec(&m).unwrap();
+        assert!(parse(&bytes, &digest_hex(&bytes)).is_err());
+    }
+
+    #[test]
+    fn unsafe_urls_and_artifact_paths_are_rejected() {
+        for url in [
+            "http://example.org/file",
+            "https://user@example.org/file",
+            "https://example.org/file?query",
+            "https://example.org/file#fragment",
+        ] {
+            let mut m = manifest();
+            m["artifacts"][0]["url"] = serde_json::json!(url);
+            let bytes = serde_json::to_vec(&m).unwrap();
+            assert!(parse(&bytes, &digest_hex(&bytes)).is_err(), "{url}");
+        }
+        let mut m = manifest();
+        m["artifacts"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!({
+                "name": "../escape", "url": null, "sha256": digest_hex(b"checked")
+            }));
+        let bytes = serde_json::to_vec(&m).unwrap();
+        assert!(parse(&bytes, &digest_hex(&bytes)).is_err());
+    }
+
+    #[test]
+    fn staging_is_atomic_on_mid_write_failure() {
+        use std::io::Write;
+        let temp = tempfile::tempdir().unwrap();
+        let output = temp.path().join("output");
+        let payload = BTreeMap::from([
+            ("a".into(), b"first".to_vec()),
+            ("b".into(), b"second".to_vec()),
+        ]);
+        let mut writes = 0;
+        let result = stage_payload(&payload, &output, |file, bytes| {
+            writes += 1;
+            if writes == 2 {
+                file.write_all(&bytes[..1])?;
+                return Err(std::io::Error::other("injected mid-write failure"));
+            }
+            file.write_all(bytes)
+        });
+        assert!(result.unwrap_err().contains("injected mid-write failure"));
+        assert_eq!(writes, 2);
+        assert!(!output.exists());
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn staging_publishes_complete_payload_and_refuses_existing_output() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let output = temp.path().join("output");
+        std::fs::create_dir(&source).unwrap();
+        let bytes = serde_json::to_vec(&manifest()).unwrap();
+        std::fs::write(source.join("manifest.json"), &bytes).unwrap();
+        std::fs::write(source.join("install.py"), b"checked").unwrap();
+        let args = [
+            source.to_str().unwrap().into(),
+            digest_hex(&bytes),
+            output.to_str().unwrap().into(),
+        ];
+        // Refuse an empty existing directory too; rename must never replace it.
+        std::fs::create_dir(&output).unwrap();
+        assert!(stage(&args).is_err());
+        assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
+        std::fs::remove_dir(&output).unwrap();
+        stage(&args).unwrap();
+        assert_eq!(
+            std::fs::read(output.join("install.py")).unwrap(),
+            b"checked"
+        );
+        assert!(stage(&args).is_err());
+        assert_eq!(
+            std::fs::read(output.join("install.py")).unwrap(),
+            b"checked"
+        );
+        assert_eq!(std::fs::read_dir(temp.path()).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn staging_never_writes_on_mismatch_or_change_set() {
+        let temp = tempfile::tempdir().unwrap();
+        let source = temp.path().join("source");
+        let output = temp.path().join("output");
+        std::fs::create_dir(&source).unwrap();
+        for (m, content) in [
+            (manifest(), b"corrupt".as_slice()),
+            (
+                {
+                    let mut m = manifest();
+                    m["ports"] = serde_json::json!([8080]);
+                    m
+                },
+                b"checked".as_slice(),
+            ),
+        ] {
+            let bytes = serde_json::to_vec(&m).unwrap();
+            std::fs::write(source.join("manifest.json"), &bytes).unwrap();
+            std::fs::write(source.join("install.py"), content).unwrap();
+            assert!(
+                stage(&[
+                    source.to_str().unwrap().into(),
+                    digest_hex(&bytes),
+                    output.to_str().unwrap().into()
+                ])
+                .is_err()
+            );
+            assert!(!output.exists());
+        }
+    }
+}

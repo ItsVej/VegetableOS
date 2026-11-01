@@ -11,6 +11,10 @@ import ctypes
 import http.server
 import importlib.util
 import json
+import io
+import shutil
+import subprocess
+import tarfile
 import os
 from pathlib import Path
 import signal
@@ -45,14 +49,61 @@ class ConfigTest(unittest.TestCase):
         self.assertEqual(config['web_search'], 'disabled')
         self.assertFalse(config['features']['image_generation'])
         self.assertNotIn('api.openai.com', (ROOT / 'codex.toml').read_text())
-        lock = json.loads((ROOT / 'downloads.json').read_text())
-        artifact, = [a for a in lock['artifacts'] if 'codex' in a]
-        self.assertEqual(artifact['codex'], '0.166.0')
+        lock = json.loads((ROOT / 'manifest.json').read_text())
+        artifact, = [a for a in lock['artifacts'] if a['name'].endswith('.tgz')]
+        self.assertEqual(lock['version'], '0.166.0')
         self.assertEqual(len(artifact['sha256']), 64)
-        self.assertEqual(hashlib.sha256((ROOT / 'assets/codex.NOTICE').read_bytes()).hexdigest(),
+        self.assertEqual(hashlib.sha256((ROOT / 'codex.NOTICE').read_bytes()).hexdigest(),
                          '9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915')
-        self.assertEqual(hashlib.sha256((ROOT / 'assets/codex.LICENSE').read_bytes()).hexdigest(),
+        self.assertEqual(hashlib.sha256((ROOT / 'codex.LICENSE').read_bytes()).hexdigest(),
                          'd17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc')
+
+
+class InstallTest(unittest.TestCase):
+    def test_offline_install_layout_modes_config_and_licenses(self):
+        with tempfile.TemporaryDirectory(prefix='veg-codex-install-') as tmp:
+            source = Path(tmp) / 'payload'
+            root = Path(tmp) / 'root'
+            source.mkdir()
+            for name in ('install.py', 'codex-launch.py', 'codex.toml', 'codex.LICENSE', 'codex.NOTICE'):
+                shutil.copyfile(ROOT / name, source / name)
+            members = {
+                'package/vendor/linux/bin/codex': b'synthetic codex binary',
+                'package/LICENSE': b'archive license',
+                'package/voice/NOTICE': b'archive notice',
+                'package/voice/third-party/COPYRIGHT': b'archive copyright',
+                'package/voice/voice-runtime': b'not installed',
+                'package/README': b'not installed',
+            }
+            with tarfile.open(source / 'codex-0.166.0-linux-x64.tgz', 'w:gz') as archive:
+                for name, content in members.items():
+                    member = tarfile.TarInfo(name)
+                    member.size = len(content)
+                    member.mode = 0o600
+                    archive.addfile(member, io.BytesIO(content))
+            subprocess.run([sys.executable, str(source / 'install.py'), str(root)], check=True)
+            expected = {
+                'usr/local/libexec/codex': members['package/vendor/linux/bin/codex'],
+                'usr/local/bin/codex': (ROOT / 'codex-launch.py').read_bytes(),
+                'etc/vegetableos/codex.toml': (ROOT / 'codex.toml').read_bytes(),
+                'usr/share/doc/vegetableos/codex/LICENSE': (ROOT / 'codex.LICENSE').read_bytes(),
+                'usr/share/doc/vegetableos/codex/NOTICE': (ROOT / 'codex.NOTICE').read_bytes(),
+            }
+            for name in ('package/LICENSE', 'package/voice/NOTICE', 'package/voice/third-party/COPYRIGHT'):
+                expected['usr/share/doc/vegetableos/codex/npm/' + name] = members[name]
+            for home in ('etc/skel', 'home/ubuntu', 'root'):
+                name = home + '/.codex/config.toml'
+                expected[name] = (ROOT / 'codex.toml').read_bytes()
+                config = tomllib.loads((root / name).read_text())
+                self.assertEqual(config['model_provider'], 'vegetableos')
+                self.assertEqual(config['model_providers']['vegetableos']['env_key'], 'VEG_TASK_TOKEN')
+                self.assertEqual(config['mcp_servers']['veg-mcp']['command'], '/usr/local/bin/veg-guest')
+                self.assertEqual(config['mcp_servers']['veg-mcp']['args'], ['mcp'])
+            # Exact installed file set proves notices stay under doc/ and bundled runtimes stay out.
+            installed = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+            self.assertEqual(installed, expected)
+            for name in ('usr/local/libexec/codex', 'usr/local/bin/codex'):
+                self.assertEqual((root / name).stat().st_mode & 0o777, 0o755)
 
 
 class LauncherTest(unittest.TestCase):
