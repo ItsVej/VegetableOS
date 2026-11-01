@@ -37,6 +37,11 @@ try:
             with source.open('rb') as stream:
                 assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
             shutil.copyfile(source, stage / artifact['name'])
+    if (artifacts / 'codex-recipe').is_dir():
+        recipe = root / 'recipes/codex'
+        shutil.copytree(root / 'target/template/codex-recipe', stage / 'recipe-input')
+        shutil.copyfile(recipe / 'manifest.json', stage / 'recipe-input/manifest.json')
+        shutil.copyfile(recipe / 'manifest.sha256', stage / 'recipe.sha256')
     if sys.argv[2:] in (['--guest-mcp'], ['--workspace'], ['--restore'], ['--containment'], ['--egress'], ['--owner-plane'], ['--t3-access']):
         shutil.copyfile(root / 'xtask/itest/worktree-guest.sh', stage / 'worktree-guest.sh')
         binaries = {}

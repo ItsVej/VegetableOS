@@ -694,8 +694,8 @@ is SHA-256 locked in `downloads.json`; offline assembly extracts only its static
 `codex` binary. No npm install script, optional dependency resolver, voice runtime,
 or download runs in the guest. The npm package metadata declares Apache-2.0;
 [upstream licence](https://github.com/openai/codex/blob/rust-v0.166.0/LICENSE)
-is retained in `assets/codex.LICENSE`. The same tag's upstream NOTICE is
-retained in `assets/codex.NOTICE`; both install under
+is retained in [`recipes/codex/codex.LICENSE`](../../recipes/codex/codex.LICENSE). The same tag's upstream NOTICE is
+retained in [`recipes/codex/codex.NOTICE`](../../recipes/codex/codex.NOTICE); both install under
 `/usr/share/doc/vegetableos/codex/`. All licence/notice/copyright files in the
 pinned npm archive (including its voice NOTICE and licences) are also retained
 there under `npm/`, even though those voice binaries are not installed.
@@ -714,8 +714,8 @@ settings remain available for approved tool downloads. Hosted web search, image
 generation, plugins, telemetry, remote discovery and update checks are disabled.
 Select a host-allowlisted model with `--model` when the task template requires it.
 
-Run `python3 templates/ubuntu-26.04/test_codex.py` for config/pin checks and
-`python3 templates/ubuntu-26.04/test_codex.py --binary PATH` for the real CLI
+Run `python3 recipes/codex/test_codex.py` for config/pin checks and
+`python3 recipes/codex/test_codex.py --binary PATH` for the real CLI
 no-fallback test. The latter uses Linux x86-64 ptrace (including forked threads),
 a clean environment/home, a synthetic token and a fake broker returning 401.
 Other explicit IPv4/IPv6 destinations in connect, sendto, sendmsg and
@@ -729,3 +729,7 @@ This must pass on the pinned extracted binary before a version bump is accepted.
 Template **3.2.0** combines Codex 0.166.0 and its fixed broker provider with the
 tenant MCP, generated workspace instructions, sshd and T3 prerequisites. Both proxy
 bypass variables include the broker and loopback addresses.
+
+Codex installation is now defined in the [verified recipe catalog](../../recipes/README.md).
+The default image consumes that catalog offline; version, launcher protections and
+3.2.0 egress policy remain unchanged.

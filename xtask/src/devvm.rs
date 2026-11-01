@@ -378,7 +378,7 @@ pub fn containment2_test() -> Result<(), String> {
     offline_test("containment-2")
 }
 
-fn offline_test(suite: &str) -> Result<(), String> {
+pub(super) fn offline_test(suite: &str) -> Result<(), String> {
     let root = itest::workspace()?;
     let template = matches!(
         suite,
@@ -392,6 +392,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
             | "containment-2"
             | "owner-plane"
             | "t3-access"
+            | "recipe-codex"
     );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
@@ -444,7 +445,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "containment-2" {
+    let marker = if suite == "recipe-codex" {
+        "RECIPE-CODEX-SUITE-COMPLETE"
+    } else if suite == "containment-2" {
         "CONTAINMENT-2-SUITE-COMPLETE"
     } else if suite == "owner-plane" {
         "OWNER-PLANE-SUITE-COMPLETE"
@@ -483,11 +486,18 @@ fn prepare_offline_test(
     suite: &str,
     template: bool,
 ) -> Result<(), String> {
+    let recipe_script = format!(
+        "{}\n{}",
+        include_str!("../itest/egress.sh"),
+        include_str!("../itest/recipe-codex.sh")
+    );
     let combined = String::from_utf8_lossy(include_bytes!("../itest/egress.sh")).replace(
         "echo EGRESS-SUITE-COMPLETE",
         "bash /run/workspace-input/containment-2.sh",
     );
-    let script: &[u8] = if suite == "containment-2" {
+    let script: &[u8] = if suite == "recipe-codex" {
+        recipe_script.as_bytes()
+    } else if suite == "containment-2" {
         combined.as_bytes()
     } else if suite == "owner-plane" {
         include_bytes!("../itest/owner-plane.sh")
@@ -539,6 +549,7 @@ fn prepare_offline_test(
             | "containment-2"
             | "owner-plane"
             | "t3-access"
+            | "recipe-codex"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
@@ -546,6 +557,7 @@ fn prepare_offline_test(
         || suite == "owner-plane"
         || suite == "guest-mcp"
         || suite == "containment-2"
+        || suite == "recipe-codex"
     {
         execute(Command::new("cargo").args([
             "build",
@@ -597,6 +609,7 @@ fn prepare_offline_test(
                             | "containment-2"
                             | "owner-plane"
                             | "t3-access"
+                            | "recipe-codex"
                     ) {
                         vec![if suite == "guest-mcp" {
                             "--guest-mcp"
@@ -604,7 +617,10 @@ fn prepare_offline_test(
                             "--containment"
                         } else if suite == "t3-access" {
                             "--t3-access"
-                        } else if suite == "egress" || suite == "containment-2" {
+                        } else if suite == "egress"
+                            || suite == "containment-2"
+                            || suite == "recipe-codex"
+                        {
                             "--egress"
                         } else if suite == "owner-plane" {
                             "--owner-plane"

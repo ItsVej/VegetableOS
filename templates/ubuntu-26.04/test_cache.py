@@ -346,6 +346,7 @@ class CacheTest(unittest.TestCase):
         guest = tomllib.loads((DEFINITION.parents[1] / 'crates/veg-guest/Cargo.toml').read_text())
         self.assertEqual(tools.pop('veg-guest'), guest['package']['version'])
         artifacts = json.loads((DEFINITION / 'downloads.json').read_text())['artifacts']
+        artifacts += [{**a, 'codex': '0.166.0'} for a in json.loads((DEFINITION.parents[1] / 'recipes/codex/manifest.json').read_text())['artifacts'] if a['url']]
         upstreams = {}
         for artifact in artifacts:
             provided = artifact.get('provides', {})

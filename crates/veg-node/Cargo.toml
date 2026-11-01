@@ -18,12 +18,12 @@ veg-publisher = { path = "../veg-publisher" }
 mdns-sd = { version = "0.17", default-features = false }
 serde_json.workspace = true
 serde.workspace = true
+tempfile = "3"
 rustix = { version = "1", features = ["fs", "net"] }
 zeroize = "1"
 
 [dev-dependencies]
 rusqlite = "0.38"
-tempfile = "3"
 
 [lints]
 workspace = true

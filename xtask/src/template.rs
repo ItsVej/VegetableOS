@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn codex_provider_is_broker_only() {
         let status = Command::new("python3")
-            .arg(crate::image::workspace_root().join("templates/ubuntu-26.04/test_codex.py"))
+            .arg(crate::image::workspace_root().join("recipes/codex/test_codex.py"))
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .status()
             .unwrap();

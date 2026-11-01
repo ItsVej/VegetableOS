@@ -16,7 +16,9 @@ mod workspace;
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let result = if args == ["tenant-socket"] {
+    let result = if args.first().is_some_and(|s| s == "recipe-stage") {
+        veg_node::recipe::stage(&args[1..])
+    } else if args == ["tenant-socket"] {
         metrics::serve()
     } else if args.first().is_some_and(|s| s == "tenant") {
         metrics::run(&args[1..])
