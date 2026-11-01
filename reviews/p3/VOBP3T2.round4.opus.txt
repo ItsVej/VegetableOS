@@ -1,0 +1,66 @@
+# VOBP3T2 review, round 4 (HEAD `1ab0596` on `8d9bb05`)
+
+**Verdict: not clean.** All seven round 3 items are fixed, and I found no regressions in reservation atomicity, crash recovery, token handling or credential confinement. But I found one new Medium issue, one Low gap in the L1 fix, and two nits.
+
+**What I ran:** `cargo test -p veg-broker` in this worktree. It passed 29 tests: 3 library, 4 binary, 9 HTTP and 13 policy.
+
+**What I couldn't check:** I couldn't confirm the mapped-address bind (L1 below) by running it, and I couldn't check the snapshot directory's mode in `veg-node`. Both commands needed approval I didn't have. The L1 conclusion comes from how the Linux kernel handles IPv4-mapped binds.
+
+## Round 3 findings
+
+| # | Status | Evidence |
+|---|---|---|
+| L1 unsafe bridge addresses | Fixed, with one gap (L1 below) | `lib.rs:263-266` rejects unspecified, multicast, loopback and IPv4 broadcast addresses. Tested in `tests/policy.rs` (`startup_rejects_unsafe_bridge_directory_and_oversized_capacity`). |
+| L2 `workspace_dir` | Fixed | `open` requires exactly `/var/lib/vegetableos/snapshots` (`lib.rs:254`), which matches the unit's bind. `lib.rs:290-295` checks that the directory and its ancestors are real directories, root-owned, with no group or other write access. Tests cover a missing path, a file, a symlink, a 0777 directory and a production path mismatch. If the snapshot directory's mode is wrong, the broker refuses to start, which is the safe direction. |
+| L3 header capacity | Fixed in code, but undermined by the unit's `TasksMax` (M1 below) | `header_capacity()` is `max_workspaces × header_readers_per_peer`, at most 256. `main.rs:115-120` uses it. |
+| L3 concurrency configs | Fixed | Startup refuses configs whose product is above 64 or overflows (`lib.rs:267-274`). The silent clamp is gone. |
+| L3 `max_workspaces` in `issue()` | Fixed | `lib.rs:500-505` counts distinct workspaces with live bindings. `workspace_capacity_counts_distinct_live_bindings` covers restart, revocation and expiry. |
+| Nit: trusted release tag | Fixed | `lib.rs:678` uses `usage.is_some() && !rejected`. The only caller that passes both usage and `rejected` is the failed-admission release (`lib.rs:659`). A confirmed upstream 4xx passes no usage, so it was already Trusted. Tested. |
+| Nit: recovered overrun decision | Fixed | `lib.rs:376-392` appends the missing decision once. Any later pause set/clear decision in ledger order resolves it. The append happens after `broker.lock` is taken (`lib.rs:308`). The test checks exactly one decision across repeated restarts. |
+| Nit: suppressed-denial summaries | Fixed (see N1) | `lib.rs:740-760`. The two-window counts (96, then 97) match the code. |
+
+## Medium
+
+**M1. The unit's `TasksMax=128` is below the broker's own thread demand.** At full load this leaks capacity for good, or restarts the broker.
+- **Where:** `image/rootfs/usr/lib/systemd/system/veg-broker.service:42`, `proxy.rs:631`, `main.rs:97-105`, `main.rs:130`.
+- **Baseline threads:** the main thread, the control thread (`main.rs:26`) and `streaming_capacity()` workers. That is 66 with the defaults.
+- **Per-request threads:**
+  - Each upstream request spawns a `Watchdog` thread (`proxy.rs:631`).
+  - Each pending header read spawns a thread (`main.rs:130`).
+  - Both use `std::thread::spawn`, which panics when the cgroup's pids limit is reached.
+- **Legitimate full load fails:** 16 workspaces × 4 concurrent streams gives 66 + 64 = 130 threads, which is over 128. The 63rd concurrent request makes `Watchdog::new` panic inside a worker.
+  - That worker unwinds out of its loop, so it skips `active.fetch_sub` (`main.rs:104`) and is never replaced.
+  - Each such panic permanently removes one worker and one active slot, until the broker restarts.
+  - The guard's `Drop` charges the worst case for a request that was never sent. This is safe for spend, but it is wrong.
+- **Pre-authentication:** about 62 slow-header connections from distinct peers push the thread count past 128 on their own. The spawn at `main.rs:130` then panics on the accept thread, and the broker process dies (`Restart=on-failure`). Startup validation accepts a header capacity of 256, so the documented bounds can't be reached under this unit.
+- **Why now:** this existed before, but the round 3 L3 change doubled the default header pool and documents 64–256.
+- **Fix:**
+  - Size `TasksMax` from the validated maximums (2 + 2 × 64 + 256, plus headroom for ureq, e.g. 512). Assert it in `image/checks/units.sh`.
+  - Use `std::thread::Builder::spawn` at both spawn sites. Reply 503 on failure, and release the reservation, since nothing was sent.
+  - Move the `active` decrement into a drop guard so a panicking handler can't leak a slot.
+  - Add a test that a failed spawn returns 503 without leaking.
+
+## Low
+
+**L1. The bridge check misses IPv4-mapped IPv6 addresses** (`lib.rs:263-266`).
+- `"guest_bridge_address": "::ffff:0.0.0.0"` with `"listen": "[::ffff:0.0.0.0]:8090"` passes every check. Rust's `is_unspecified`, `is_loopback` and `is_multicast` don't recognise mapped addresses.
+- On Linux, with dual-stack sockets (the default), that bind listens on every IPv4 address, the LAN included. That is the case L1 was meant to close. `::ffff:127.0.0.1` and `::ffff:255.255.255.255` get through in the same way.
+- Today `IPAddressAllow=localhost` contains it, but #VOBP3T4 widens that.
+- **Fix:** run the checks on `guest_bridge_address.to_canonical()`, or refuse mapped addresses outright. Add `::ffff:0.0.0.0` and `::ffff:127.0.0.1` to the policy test.
+
+## Nits
+
+- **N1. The summary record carries the wrong rule** (`lib.rs:~748`). The `suppressed_denials_<n>` record takes the rule of the denial that triggers the next window, not the rules that were suppressed. A window of `BudgetExceeded` denials followed by an `InvalidRequest` is filed under `InvalidRequest`. Either use a neutral rule, or keep counts per rule.
+- **N2. The two overrun decisions are tagged differently.**
+  - In the live path, the overrun decision inherits `trust` from settlement, so it is `Untrusted` (`lib.rs:~720`).
+  - The recovered decision is tagged `Trusted` (`lib.rs:378`).
+  - Either is defensible, but the same fact gets two tags. The pause decision is the host's, so `Trusted` everywhere is the better choice.
+
+## Checked and sound
+
+- **Reservation atomicity:** unchanged. The reservation is written first, then the totals, then the decision. A failed decision triggers a release, with the trust tag now fixed.
+- **Crash recovery:** recovery runs under the lock. Replay is in ledger order, and the recovered-overrun map is cleared correctly by later pause set/clear decisions.
+- **Token handling:** the expiry `retain` that `issue` runs before its capacity check also happens in `save_tokens`, so nothing new is dropped. The paused-task check still comes before the capacity check.
+- **Credential confinement:** no change to the credential path, redaction, proxy/redirect settings or unit binds.
+
+**Not a clean review:** fix M1 and L1 before merge.

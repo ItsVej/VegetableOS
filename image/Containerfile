@@ -10,7 +10,7 @@ COPY deploy/cloudflared/ deploy/cloudflared/
 RUN cargo build --locked --release -p veg-install
 
 FROM installer AS node
-RUN cargo build --locked --release -p veg-node
+RUN cargo build --locked --release -p veg-node -p veg-broker
 
 # Go 1.27.3; the builder never enters the OS image.
 FROM golang:1.27.3@sha256:9048d5e7751706200eb1719c7dae0436950d362f29a1da91fa05e5c63867c60f AS smokescreen
@@ -90,6 +90,7 @@ COPY --from=smokescreen /smokescreen /usr/bin/smokescreen
 COPY --from=installer /src/target/release/veg-install /usr/bin/veg-install
 COPY --from=installer /src/target/release/veg-install /usr/libexec/vegetableos-firstboot
 COPY --from=node /src/target/release/veg-node /usr/bin/veg-node
+COPY --from=node /src/target/release/veg-broker /usr/bin/veg-broker
 COPY deploy/cloudflared/ssh.yml /usr/share/vegetableos/cloudflared-ssh.yml
 COPY image/rootfs/ /
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt

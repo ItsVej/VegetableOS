@@ -16,7 +16,7 @@ macro_rules! states {
 }
 states!(TaskState: Started, Completed, Stopped, Failed);
 states!(DecisionOutcome: Allow, Deny);
-states!(RuleCode: WithinPolicy, BudgetExceeded, InvalidRequest, TaskRevoked, ApprovalRequired, ReplayRejected, PolicyDenied, LegacyRecord);
+states!(RuleCode: WithinPolicy, UsageOverrun, BudgetExceeded, InvalidRequest, TaskRevoked, ApprovalRequired, ReplayRejected, PolicyDenied, LegacyRecord);
 states!(OperationKind: Egress, Publish, Budget, Restore, Thaw, Legacy);
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
