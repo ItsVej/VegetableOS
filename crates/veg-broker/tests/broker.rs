@@ -11,7 +11,7 @@ fn owner(p: &std::path::Path) -> (u32, u32) {
     (m.uid(), m.gid())
 }
 fn send(b: &proxy::Shared, token: &str, path: &str, stream: bool) -> (u16, String) {
-    let data = serde_json::json!({"model":"test-model","messages":[{"role":"user","content":"hello"}],"max_tokens":10,"max_output_tokens":10,"stream":stream}).to_string();
+    let data = serde_json::json!({"model":"gpt-test","messages":[{"role":"user","content":"hello"}],"max_tokens":10,"max_output_tokens":10,"stream":stream}).to_string();
     send_data(b, token, path, &data)
 }
 fn send_data(b: &proxy::Shared, token: &str, path: &str, data: &str) -> (u16, String) {
@@ -199,7 +199,7 @@ fn error_release_and_ambiguous_failure_keep_accounting_safe() {
     let token = b.lock().unwrap().issue("ws", "task", 60).unwrap();
     std::thread::scope(|s| {
         s.spawn(|| {
-            for status in [400, 500] {
+            for status in [400, 404, 422, 401, 403, 429, 500] {
                 upstream
                     .recv()
                     .unwrap()
@@ -210,12 +210,57 @@ fn error_release_and_ambiguous_failure_keep_accounting_safe() {
                     .unwrap();
             }
         });
-        for _ in 0..2 {
+        for upstream_status in [400, 404, 422, 401, 403, 429, 500] {
             let (status, out) = send(&b, &token, "/v1/chat/completions", false);
-            assert_eq!(status, 502);
+            assert_eq!(
+                status,
+                if upstream_status >= 500 || [401, 403, 429].contains(&upstream_status) {
+                    503
+                } else {
+                    502
+                }
+            );
+            assert_eq!(
+                out.contains("models paused"),
+                [401, 403, 429, 500].contains(&upstream_status)
+            );
             assert!(!out.contains("private"));
         }
         assert_eq!(send(&b, &token, "/v1/chat/completions", false).0, 429);
+    });
+}
+
+#[test]
+fn terminal_subscription_auth_failure_releases_but_generic_5xx_stays_charged() {
+    let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let (_dir, _c, b, token) = setup(Some(format!("http://{}", upstream.server_addr())));
+    b.lock().unwrap().config.task_limit.requests = 1;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for code in [
+                "upstream_authentication_required",
+                "upstream_authentication_required",
+                "internal_server_error",
+            ] {
+                upstream
+                    .recv()
+                    .unwrap()
+                    .respond(
+                        tiny_http::Response::from_string(
+                            serde_json::json!({"error":{"code":code,"message":"private"}})
+                                .to_string(),
+                        )
+                        .with_status_code(503),
+                    )
+                    .unwrap();
+            }
+        });
+        for _ in 0..3 {
+            let (status, body) = send(&b, &token, "/v1/responses", false);
+            assert_eq!(status, 503);
+            assert!(!body.contains("private"));
+        }
+        assert_eq!(send(&b, &token, "/v1/responses", false).0, 429);
     });
 }
 
@@ -299,11 +344,14 @@ fn unauthenticated_flood_writes_nothing_and_authenticated_identity_is_from_token
         owner(dir.path()),
     )
     .unwrap();
-    assert!(ledger.records_for_actor("broker").unwrap().is_empty());
+    assert_eq!(ledger.records_for_actor("broker").unwrap().len(), 1);
     let other = b.lock().unwrap().issue("other", "real-task", 60).unwrap();
     assert_eq!(send_data(&b, &other, "/invalid", "not json").0, 404);
     for r in ledger.records_for_actor("broker").unwrap() {
         if let veg_common::ledger::Payload::Decision { task, .. } = r.data {
+            if task == "host" {
+                continue;
+            }
             assert_eq!(task, "real-task");
         }
     }
@@ -372,7 +420,7 @@ fn in_flight_revocation_silent_upstream_and_client_disconnect_commit_worst_case(
                 .set_read_timeout(Some(Duration::from_secs(5)))
                 .unwrap();
             let body =
-                r#"{"model":"test-model","input":"hello","stream":true,"max_output_tokens":10}"#;
+                r#"{"model":"gpt-test","input":"hello","stream":true,"max_output_tokens":10}"#;
             write!(client,"POST /v1/responses HTTP/1.1\r\nAuthorization: Bearer {token}\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
             rx.recv_timeout(Duration::from_secs(5)).unwrap();
             let mut initial = vec![0; 30_000];
@@ -406,7 +454,7 @@ fn in_flight_revocation_silent_upstream_and_client_disconnect_commit_worst_case(
                     r.data,
                     veg_common::ledger::Payload::Reservation {
                         state: veg_common::ledger::ReservationState::Committed,
-                        tokens: 4106,
+                        tokens: 5120,
                         ..
                     }
                 ))
@@ -450,4 +498,209 @@ fn upstream_usage_overrun_is_not_clipped() {
                 }
             ))
     );
+}
+
+#[test]
+fn subscription_down_pauses_and_metered_never_uses_configured_upstream() {
+    for metered in [false, true] {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let stub = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let mut c = Config::test(
+            dir.path(),
+            Limits {
+                dollars_micros: 100_000,
+                tokens: 100_000,
+                requests: 10,
+            },
+        );
+        c.upstream = Some(format!("http://{}", stub.server_addr()));
+        if metered {
+            c.route = veg_common::ledger::ReservationRoute::Metered;
+        }
+        let addr = stub.server_addr();
+        drop(stub);
+        let b = Arc::new(Mutex::new(
+            Broker::open_owned(c.clone(), owner(dir.path())).unwrap(),
+        ));
+        let token = b.lock().unwrap().issue("ws", "task", 60).unwrap();
+        for _ in 0..30 {
+            let (status, body) = send(&b, &token, "/v1/chat/completions", false);
+            assert_eq!(status, 503, "{addr}");
+            assert!(body.contains("models paused"));
+        }
+        drop(b);
+        let ledger = veg_common::ledger::Ledger::open_owned(
+            &c.state_dir.join("ledger.sqlite"),
+            owner(dir.path()),
+        )
+        .unwrap();
+        let records = ledger.records_for_actor("broker").unwrap();
+        assert!(!records.iter().any(|r| matches!(
+            r.data,
+            veg_common::ledger::Payload::Reservation {
+                state: veg_common::ledger::ReservationState::Committed,
+                ..
+            }
+        )));
+    }
+}
+
+#[test]
+fn metered_switch_cannot_contact_even_a_healthy_subscription_stub() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let stub = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let mut c = Config::test(
+        dir.path(),
+        Limits {
+            dollars_micros: 100_000,
+            tokens: 100_000,
+            requests: 10,
+        },
+    );
+    c.upstream = Some(format!("http://{}", stub.server_addr()));
+    c.route = veg_common::ledger::ReservationRoute::Metered;
+    let b = Arc::new(Mutex::new(
+        Broker::open_owned(c.clone(), owner(dir.path())).unwrap(),
+    ));
+    let token = b.lock().unwrap().issue("ws", "task", 60).unwrap();
+    assert_eq!(send(&b, &token, "/v1/chat/completions", false).0, 503);
+    assert!(
+        stub.recv_timeout(std::time::Duration::from_millis(20))
+            .unwrap()
+            .is_none()
+    );
+    drop(b);
+    let ledger = veg_common::ledger::Ledger::open_owned(
+        &c.state_dir.join("ledger.sqlite"),
+        owner(dir.path()),
+    )
+    .unwrap();
+    assert!(ledger.records_for_day(veg_broker::now()/86400).unwrap().iter().any(|r| matches!(&r.data, veg_common::ledger::Payload::Decision { detail: Some(d), .. } if d == "paused")));
+}
+
+#[test]
+fn host_policy_rejects_other_providers_and_non_loopback_origins() {
+    for model in ["claude-opus", "gpt-claude", "gemini-pro", "grok-4"] {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let mut c = Config::test(
+            dir.path(),
+            Limits {
+                dollars_micros: 1,
+                tokens: 1,
+                requests: 1,
+            },
+        );
+        c.models = vec![model.into()];
+        assert!(Broker::open_owned(c, owner(dir.path())).is_err());
+    }
+    for origin in [
+        "https://api.openai.com",
+        "http://192.168.1.1",
+        "http://localhost:8317",
+        "http://127.0.0.1:8317/v1",
+        "http://user@127.0.0.1:8317",
+    ] {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let mut c = Config::test(
+            dir.path(),
+            Limits {
+                dollars_micros: 1,
+                tokens: 1,
+                requests: 1,
+            },
+        );
+        c.upstream = Some(origin.into());
+        assert!(Broker::open_owned(c, owner(dir.path())).is_err());
+    }
+}
+
+#[test]
+fn missing_credential_pauses_without_contact_or_quota_charge() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let stub = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let mut c = Config::test(
+        dir.path(),
+        Limits {
+            dollars_micros: 100_000,
+            tokens: 100_000,
+            requests: 1,
+        },
+    );
+    let key = dir.path().join("key");
+    std::fs::write(&key, "synthetic-key").unwrap();
+    std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+    c.credential_file = Some(key.clone());
+    c.upstream = Some(format!("http://{}", stub.server_addr()));
+    let b = Arc::new(Mutex::new(
+        Broker::open_owned(c.clone(), owner(dir.path())).unwrap(),
+    ));
+    let token = b.lock().unwrap().issue("ws", "task", 60).unwrap();
+    std::fs::remove_file(key).unwrap();
+    for _ in 0..4 {
+        let (status, out) = send(&b, &token, "/v1/chat/completions", false);
+        assert_eq!(status, 503);
+        assert!(out.contains("credential unavailable"));
+    }
+    assert!(
+        stub.recv_timeout(std::time::Duration::from_millis(20))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn startup_ledger_reports_paused_for_metered_and_null_upstream() {
+    use veg_common::ledger::{DecisionOutcome, Ledger, Payload, ReservationRoute, RuleCode};
+    for (route, upstream) in [
+        (
+            ReservationRoute::Metered,
+            Some("http://127.0.0.1:8317".into()),
+        ),
+        (ReservationRoute::Subscription, None),
+    ] {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let mut c = Config::test(
+            dir.path(),
+            Limits {
+                dollars_micros: 1,
+                tokens: 1,
+                requests: 1,
+            },
+        );
+        c.route = route;
+        c.upstream = upstream;
+        drop(Broker::open_owned(c.clone(), owner(dir.path())).unwrap());
+        let ledger =
+            Ledger::open_owned(&c.state_dir.join("ledger.sqlite"), owner(dir.path())).unwrap();
+        assert!(ledger.records_for_actor("broker").unwrap().iter().any(|r| matches!(&r.data, Payload::Decision { task, outcome: DecisionOutcome::Deny, rule: RuleCode::PolicyDenied, detail: Some(d), .. } if task == "host" && d == "paused")));
+    }
+}
+
+#[test]
+fn subscription_reserves_host_maximum_despite_guest_limit() {
+    use veg_common::ledger::{Ledger, Payload, ReservationState};
+    // Missing usage makes the final charge conservative as well as admission.
+    for path in ["/v1/responses", "/v1/chat/completions"] {
+        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let (dir, c, b, token) = setup(Some(format!("http://{}", upstream.server_addr())));
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                upstream
+                    .recv()
+                    .unwrap()
+                    .respond(tiny_http::Response::from_string("{}"))
+                    .unwrap();
+            });
+            let data = r#"{"model":"gpt-test","input":"hello","max_output_tokens":1,"max_completion_tokens":1}"#;
+            assert_eq!(send_data(&b, &token, path, data).0, 200);
+        });
+        let ledger =
+            Ledger::open_owned(&c.state_dir.join("ledger.sqlite"), owner(dir.path())).unwrap();
+        let records = ledger.records_for_actor("broker").unwrap();
+        for state in [ReservationState::Reserved, ReservationState::Committed] {
+            assert!(records.iter().any(|r| matches!(r.data,
+                Payload::Reservation { state: actual, tokens, .. }
+                if actual == state && tokens == c.max_input_tokens + c.max_output_tokens)));
+        }
+    }
 }

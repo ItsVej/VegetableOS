@@ -36,10 +36,19 @@ ADD --checksum=sha256:10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b2869
     https://github.com/starship/starship/releases/download/v1.27.0/starship-x86_64-unknown-linux-musl.tar.gz \
     /starship.tar.gz
 
+# CLIProxyAPI v8.0.48 static no-plugin release (MIT); verified once locally.
+FROM scratch AS cliproxyapi
+ADD --checksum=sha256:fb3bada1cdd05a8ef84b9f3b777c1019092c87def6405d057fbe1b2be9def22f \
+    https://github.com/router-for-me/CLIProxyAPI/releases/download/v8.0.48/CLIProxyAPI_8.0.48_linux_amd64_no-plugin.tar.gz \
+    /cliproxyapi.tar.gz
+
 # Render tools never enter the host. Same pinned Fedora builder as the ISO.
 FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 AS logo
 RUN dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
-      chafa librsvg2-tools ImageMagick && dnf clean all
+      chafa librsvg2-tools ImageMagick skopeo && dnf clean all
+# Bundle the pinned base as an OCI archive; startup imports locally with Pull=never.
+RUN skopeo copy docker://docker.io/library/fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 \
+      oci-archive:/cliproxyapi-base.oci.tar:localhost/vegetableos-cliproxyapi-base:44
 COPY image/brand/ /brand/
 RUN sh /brand/render.sh && cd / && sha256sum --check /brand/vej-pod.sha256
 
@@ -86,6 +95,15 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     # and the container marker, remove everything else in /run.
     && find /run -mindepth 1 -maxdepth 1 ! -name systemd ! -name .containerenv -exec rm -rf {} + \
     && find /run/systemd -mindepth 1 -maxdepth 1 ! -name resolve -exec rm -rf {} +
+RUN --mount=type=bind,from=cliproxyapi,target=/mnt/cliproxyapi \
+    tar -xzf /mnt/cliproxyapi/cliproxyapi.tar.gz -C /usr/libexec cli-proxy-api \
+    && chmod 0755 /usr/libexec/cli-proxy-api
+COPY --from=logo /cliproxyapi-base.oci.tar /usr/share/vegetableos/cliproxyapi/base.oci.tar
+COPY deploy/cliproxyapi/cliproxyapi.container /usr/share/containers/systemd/cliproxyapi.container
+COPY deploy/cliproxyapi/config.json /usr/share/vegetableos/cliproxyapi/config.json
+COPY deploy/cliproxyapi/LICENSE /usr/share/licenses/cliproxyapi/LICENSE
+COPY deploy/cliproxyapi/check.sh /usr/libexec/vegetableos-cliproxyapi-check
+COPY deploy/cliproxyapi/login.sh /usr/sbin/veg-model-login
 COPY --from=smokescreen /smokescreen /usr/bin/smokescreen
 COPY --from=installer /src/target/release/veg-install /usr/bin/veg-install
 COPY --from=installer /src/target/release/veg-install /usr/libexec/vegetableos-firstboot
@@ -107,6 +125,7 @@ RUN set -eu; \
         vegetableos-console.service vegetableos-console.timer; \
     sh /tmp/checks/boot.sh; \
     sh /tmp/checks/units.sh; \
+    sh /tmp/checks/cliproxyapi.sh; \
     sh /tmp/checks/selinux.sh; \
     sh /tmp/checks/firstboot.sh; \
     rm -rf /tmp/checks; \

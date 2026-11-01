@@ -18,8 +18,9 @@ The host must configure that address to the guest bridge, never the LAN.
 Broker state is confined to `/var/lib/vegetableos/broker`; workspace markers
 are read-only. Private read-only temporary filesystems hide all other fleet state
 and configuration, including files created after startup. Only snapshots, broker.json
-and the optional `/etc/vegetableos/broker-upstream.key` are bound read-only;
-`StateDirectory=` binds broker state writable. The CLIProxyAPI auth directory must
+and `/var/lib/vegetableos/cliproxyapi/broker-key` are bound read-only;
+`StateDirectory=` binds broker state writable. `PrivatePIDs=yes` also hides host/adapter processes and their `/proc` roots and
+memory from the broker. The CLIProxyAPI auth directory must
 never be bound into the broker. If its upstream key path changes, adjust only that
 specific file bind. The snapshot directory must exist before the unit starts. The broker requires
 `workspace_dir` to equal `/var/lib/vegetableos/snapshots` in production and checks
@@ -48,7 +49,7 @@ Example configuration (contains no secret):
   "task_limit": {"dollars_micros": 0, "tokens": 1000000, "requests": 100},
   "day_limit": {"dollars_micros": 0, "tokens": 10000000, "requests": 1000},
   "default_output_tokens": 8192,
-  "max_output_tokens": 8192,
+  "max_output_tokens": 131072,
   "max_input_tokens": 131072
 }
 ```
@@ -78,9 +79,15 @@ positive `max_tokens`/`max_completion_tokens` (chat) or `max_output_tokens`
 (Responses). When Codex omits the Responses limit, the host's `max_output_tokens`
 ceiling is injected. Chat requests without a limit use `default_output_tokens`
 (default 1024), capped at `max_output_tokens`. Set both explicitly for the chosen
-model. Reasoning tokens count toward output: a low ceiling can cause incomplete
-turns and costly retries. #VOBP3T3 must verify how CLIProxyAPI handles the injected
-`max_output_tokens` for its ChatGPT backend before live routing. Explicit values above that maximum are refused. Multi-completion requests are refused. Input reservation uses the host-configured full upstream input context
+model. Explicit values above that maximum are refused. On the subscription route,
+CLIProxyAPI strips the forwarded output limits. Admission therefore always reserves
+`max_input_tokens + config.max_output_tokens`, regardless of a smaller guest limit.
+The host `max_output_tokens` must be at least the selected model's real output
+limit (including hidden reasoning), or the sum of input and output bounds must
+cover its full context window. For multiple models, cover the largest limits.
+There is no fixed per-model startup minimum: the OpenAI-name allowlist permits
+new model names and subscription aliases whose limits must be verified by the
+owner before enabling routing. Larger reservations reduce quota concurrency. Multi-completion requests are refused. Input reservation uses the host-configured full upstream input context
 `max_input_tokens`, plus maximum output tokens, so host-injected instructions
 cannot escape reservation. Set this input bound to the upstream model's maximum
 context size, including any host prompt; request bytes may not exceed it. The
@@ -204,3 +211,11 @@ image-generation tools (`features.image_generation = false`). Hosted `web_search
 old sessions containing media history must start fresh. `access_programs` is also
 refused; workspace templates must leave special access programs unset. These
 restrictions require matching template configuration in the live Codex task.
+
+
+Pinned CLIProxyAPI v8.0.48 strips the forwarded output ceiling on its Codex
+channel. The host-sized worst-case reservation preserves the spend invariant
+when the configured bounds cover the upstream model limits. Actual usage settles
+normally; the durable overrun pause remains a tripwire for a misconfigured limit,
+not the mechanism that enforces the budget.
+See the [source evidence and containment-2 checks](../../deploy/cliproxyapi/README.md).

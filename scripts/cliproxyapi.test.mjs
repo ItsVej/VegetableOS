@@ -1,0 +1,203 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  symlinkSync,
+  copyFileSync,
+  existsSync,
+  readFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+
+test("image check rejects wildcard binding, auto-start and missing config", () => {
+  const root = mkdtempSync(join(tmpdir(), "veg-cliproxy-check-"));
+  const put = (path, content, mode = 0o644) => {
+    const full = join(root, path);
+    mkdirSync(dirname(full), { recursive: true });
+    writeFileSync(full, content);
+    chmodSync(full, mode);
+  };
+  const config = JSON.parse(execFileSync("cat", ["deploy/cliproxyapi/config.json"], { encoding: "utf8" }));
+  try {
+    for (const path of [
+      "usr/libexec/cli-proxy-api",
+      "usr/libexec/vegetableos-cliproxyapi-check",
+      "usr/sbin/veg-model-login",
+    ])
+      put(path, "#!/bin/sh\n", 0o755);
+    mkdirSync(join(root, "usr/share/containers/systemd"), { recursive: true });
+    copyFileSync(
+      "deploy/cliproxyapi/cliproxyapi.container",
+      join(root, "usr/share/containers/systemd/cliproxyapi.container"),
+    );
+    put("usr/share/vegetableos/cliproxyapi/config.json", JSON.stringify(config));
+    put("usr/share/vegetableos/cliproxyapi/base.oci.tar", "fixture archive");
+    put(
+      "usr/lib/systemd/system/veg-broker.service",
+      readFileSync("image/rootfs/usr/lib/systemd/system/veg-broker.service", "utf8"),
+    );
+    put(
+      "usr/lib/tmpfiles.d/vegetableos.conf",
+      readFileSync("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf", "utf8"),
+    );
+    put("bin/matchpathcon", "#!/bin/sh\necho system_u:object_r:container_ro_file_t:s0\n", 0o755);
+    put(
+      "bin/systemctl",
+      '#!/bin/sh\nif [ "$1" = --version ]; then echo systemd 259; elif [ "$1" = is-enabled ]; then echo generated; fi\n',
+      0o755,
+    );
+    const run = () =>
+      spawnSync("sh", ["image/checks/cliproxyapi.sh"], {
+        env: { ...process.env, VEG_IMAGE_ROOT: root, PATH: `${root}/bin:${process.env.PATH}` },
+        encoding: "utf8",
+      }).status;
+    assert.equal(run(), 0);
+    const systemctl = readFileSync(join(root, "bin/systemctl"), "utf8");
+    put("bin/systemctl", systemctl.replace("systemd 259", "systemd 256"), 0o755);
+    assert.notEqual(run(), 0);
+    put("bin/systemctl", systemctl, 0o755);
+    const brokerPath = "usr/lib/systemd/system/veg-broker.service";
+    const brokerUnit = readFileSync(join(root, brokerPath), "utf8");
+    for (const unsafe of [
+      brokerUnit.replace("PrivatePIDs=yes\n", ""),
+      brokerUnit + "\nPrivatePIDs=no\n",
+      brokerUnit + "\nPrivatePIDs=\n",
+      brokerUnit.replace("/var/lib/vegetableos:ro", ""),
+      brokerUnit.replace(" /var/lib/vegetableos/cliproxyapi/broker-key", ""),
+      brokerUnit.replace(
+        "/var/lib/vegetableos/cliproxyapi/broker-key",
+        "-/var/lib/vegetableos/cliproxyapi/broker-key",
+      ),
+      brokerUnit + "\nBindReadOnlyPaths=/var/lib/vegetableos/cliproxyapi/auth\n",
+      brokerUnit + "\nBindReadOnlyPaths=/var/lib/vegetableos\n",
+      brokerUnit + "\nBindPaths=/var/lib/vegetableos/cliproxyapi\n",
+      brokerUnit + "\nTemporaryFileSystem=\n",
+      brokerUnit + "\nStateDirectory=vegetableos/cliproxyapi/auth\n",
+      brokerUnit + "\n  BindReadOnlyPaths = /var/lib/vegetableos/cliproxyapi/config.json\n",
+    ]) {
+      put(brokerPath, unsafe);
+      assert.notEqual(run(), 0, unsafe);
+    }
+    // Split directives have the same effective confinement.
+    put(
+      brokerPath,
+      brokerUnit.replace(
+        " /var/lib/vegetableos/cliproxyapi/broker-key",
+        "\nBindReadOnlyPaths=/var/lib/vegetableos/cliproxyapi/broker-key",
+      ),
+    );
+    assert.equal(run(), 0);
+    put(brokerPath, brokerUnit);
+    const tmpfilesPath = "usr/lib/tmpfiles.d/vegetableos.conf";
+    const tmpfiles = readFileSync(join(root, tmpfilesPath), "utf8");
+    put(
+      tmpfilesPath,
+      tmpfiles.replace(
+        "d /var/lib/vegetableos/cliproxyapi/auth 0700",
+        "d /var/lib/vegetableos/cliproxyapi/auth 0755",
+      ),
+    );
+    assert.notEqual(run(), 0);
+    put(tmpfilesPath, tmpfiles);
+    config.server.host = "0.0.0.0";
+    put("usr/share/vegetableos/cliproxyapi/config.json", JSON.stringify(config));
+    assert.notEqual(run(), 0);
+    config.server.host = "127.0.0.1";
+    put("usr/share/vegetableos/cliproxyapi/config.json", JSON.stringify(config));
+    put("bin/systemctl", "#!/bin/sh\necho enabled\n", 0o755);
+    assert.notEqual(run(), 0);
+    rmSync(join(root, "usr/share/vegetableos/cliproxyapi/config.json"));
+    assert.notEqual(run(), 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("check and login fail closed against credential/config fixtures", () => {
+  const fixture = mkdtempSync(join(tmpdir(), "veg-cliproxy-helpers-"));
+  const root = join(fixture, "store");
+  const template = join(fixture, "template.json");
+  const bin = join(fixture, "bin");
+  const put = (path, content, mode = 0o600) => {
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, content);
+    chmodSync(path, mode);
+  };
+  const rewrite = (path) =>
+    readFileSync(path, "utf8")
+      .replaceAll("/var/lib/vegetableos/cliproxyapi", root)
+      .replaceAll("/usr/share/vegetableos/cliproxyapi/config.json", template)
+      .replaceAll("/usr/libexec/vegetableos-cliproxyapi-check", join(bin, "check"))
+      .replaceAll("/usr/libexec/cli-proxy-api", join(bin, "adapter"));
+  const config = JSON.parse(readFileSync("deploy/cliproxyapi/config.json", "utf8"));
+  const key = "a".repeat(64);
+  try {
+    mkdirSync(join(root, "auth"), { recursive: true, mode: 0o700 });
+    chmodSync(root, 0o700);
+    put(template, JSON.stringify(config));
+    put(join(root, "broker-key"), key);
+    put(join(bin, "id"), "#!/bin/sh\necho 0\n", 0o755);
+    // Mock only ownership: retain actual fixture modes and symlink/file checks.
+    put(
+      join(bin, "stat"),
+      '#!/bin/sh\nmode=$(/usr/bin/stat -c %a "$3")\nprintf "0:0:%s\\n" "$mode"\n',
+      0o755,
+    );
+    put(join(bin, "systemctl"), "#!/bin/sh\nexit 0\n", 0o755);
+    put(join(bin, "adapter"), "#!/bin/sh\nexit 0\n", 0o755);
+    put(join(bin, "check"), rewrite("deploy/cliproxyapi/check.sh"), 0o755);
+    put(join(bin, "login"), rewrite("deploy/cliproxyapi/login.sh"), 0o755);
+    const run = (helper) =>
+      spawnSync("sh", [join(bin, helper)], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        encoding: "utf8",
+      });
+    const valid = () => {
+      config.access["api-keys"] = [key];
+      // Match jq's canonical formatting used by the checker.
+      put(join(root, "config.json"), execFileSync("jq", ["."], { input: JSON.stringify(config) }));
+      put(join(root, "auth/codex.json"), JSON.stringify({ type: "codex", access_token: "fixture" }));
+    };
+    valid();
+    assert.equal(run("check").status, 0);
+    assert.equal(run("login").status, 0);
+    assert.ok(existsSync(join(root, "ready")));
+    for (const failure of [
+      "provider",
+      "drift",
+      "mode",
+      "empty",
+      "hidden",
+      "hidden-link",
+      "hidden-dir",
+      "double-dot",
+    ]) {
+      rmSync(join(root, "auth"), { recursive: true, force: true });
+      mkdirSync(join(root, "auth"), { mode: 0o700 });
+      valid();
+      if (failure === "hidden") put(join(root, "auth/.other.json"), '{"type":"other"}');
+      if (failure === "double-dot") put(join(root, "auth/..other.json"), '{"type":"other"}');
+      if (failure === "hidden-link") symlinkSync("missing", join(root, "auth/.link"));
+      if (failure === "hidden-dir") mkdirSync(join(root, "auth/.dir"));
+      if (failure === "provider")
+        put(join(root, "auth/codex.json"), '{"type":"other","access_token":"fixture"}');
+      if (failure === "drift") put(join(root, "config.json"), "{}");
+      if (failure === "mode") chmodSync(join(root, "auth/codex.json"), 0o644);
+      if (failure === "empty") rmSync(join(root, "auth/codex.json"));
+      assert.notEqual(run("check").status, 0, failure);
+      assert.ok(!existsSync(join(root, "expected.json")), failure);
+      const result = run("login");
+      // Login deliberately repairs modes and regenerates config before checking.
+      assert.equal(result.status === 0, ["mode", "drift"].includes(failure), failure);
+      assert.equal(existsSync(join(root, "ready")), result.status === 0, failure);
+    }
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});

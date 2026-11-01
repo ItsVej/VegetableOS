@@ -28,7 +28,7 @@ Agents run on these machines in Incus VMs and never hold credentials. The founde
 | Image | Fedora bootc image and the generic ISO |
 | Workspaces | Incus with LVM-thin storage; snapshots and restore |
 | Egress | nftables plus smokescreen |
-| Models | CLIProxyAPI, with a metered OpenAI fallback |
+| Models | CLIProxyAPI with the ChatGPT subscription only (decision 47) |
 | Publishing | Host git publisher |
 | Owner plane | WebAuthn owner plane |
 | Remote access | Cloudflare Tunnel plus Access, including the bypass exception for Rakazo |
@@ -69,7 +69,6 @@ Agents run on these machines in Incus VMs and never hold credentials. The founde
   - a newly registered guest domain on the same Cloudflare account;
   - a hardware key on the Cloudflare account;
   - a GitHub App on the ItsVej org;
-  - an OpenAI API key (the fallback);
   - hosted Vej Pea access.
 - **P0. Dev bench.** The ProBook (`192.168.1.222`) runs QEMU, OVMF and swtpm **inside a Docker container**, with `/dev/kvm` passed through, so no host packages are installed. Docker also runs image builds and `bootc-image-builder`. The founder updates the fleet registry so that the `veg-*` identities are marked "skip apply / no offload".
 
@@ -78,7 +77,7 @@ Agents run on these machines in Incus VMs and never hold credentials. The founde
 | Risk | Mitigation |
 |---|---|
 | Host enablement eats the schedule | Kill test 1 at #VOBP4T7; fallback to Ubuntu `.deb` |
-| OpenAI terms forbid ChatGPT proxying (likely, per Grok R9) | The metered fallback is built first in #VOBP3T2; CLIProxyAPI is added in #VOBP3T3 only after the terms check |
+| OpenAI terms forbid ChatGPT proxying (likely, per Grok R9) | Terms checked in #VOBP3T3; the founder accepts the risk with no metered fallback (decision 47); Sign in with ChatGPT is the recorded alternative |
 | Rakazo is immature | Kill test 10 at #VOBP6T5; OpenClaw fallback |
 | OpenCode Server API ("v2") is unconfirmed | Verified in #VOBP6T1; kill test 7 at #VOBP7T4 |
 | GARM's Incus provider | Kill test 8 at #VOBP7T4 |
@@ -1122,28 +1121,27 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardw
   - Opus review: OPUS(#VOBP3T2; `code-review`, `security-review`, `tdd`; atomicity, concurrency, token scoping, key confinement).
   - Commit: `#VOBP3T2: Add model broker with reservation spend cap`
 
-- [ ] #VOBP3T3 Check OpenAI's terms for proxying a ChatGPT subscription and record the outcome in `docs/decisions/openai-terms.md`. If proxying is allowed, add CLIProxyAPI as a host-only podman quadlet with its management API disabled, reachable only by the broker, behind a broker routing switch. If it is not allowed, record the fallback and ship the switch defaulting to metered.
+- [ ] #VOBP3T3 Check OpenAI's terms for proxying a ChatGPT subscription and record the outcome in `docs/decisions/openai-terms.md`. Add CLIProxyAPI as a pinned, host-only podman quadlet with its management API disabled, reachable only by the broker, with an owner device-code login on the hub. Per decision 47 there is no metered fallback: when the subscription is unavailable, the broker returns an explicit "models paused" error.
   - Evidence:
-    - The decision record cites OpenAI's terms.
-    - `IT broker-route` passes for the enabled route.
+    - The decision record cites OpenAI's terms and the founder's accepted risk (decision 47).
+    - `IT broker-route` passes for the subscription route, and the paused route contacts no upstream.
     - A port scan from a guest shows CLIProxyAPI unreachable.
   - PR: parent `vob/p3/t2-broker`.
-    - **What:** connecting the subscription, or its fallback.
-    - **Changed:** `deploy/cliproxyapi/*.container`, `crates/veg-broker/src/route.rs`, `docs/decisions/openai-terms.md`.
-    - **Not changed:** no other providers.
+    - **What:** connecting the ChatGPT subscription.
+    - **Changed:** `deploy/cliproxyapi/*`, `crates/veg-broker/src/route.rs`, `docs/decisions/openai-terms.md`, decision 47.
+    - **Not changed:** no other providers, no metered key.
     - **Risks:**
-      - Terms compliance.
+      - Terms compliance (accepted by the founder).
       - The management API must stay off.
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        B[broker route] -->|terms OK| C[CLIProxyAPI host-only]
-        B -->|fallback| M[metered OpenAI key]
+        B[broker route] -->|subscription| C[CLIProxyAPI host-only]
+        B -->|unavailable| P[503 models paused]
         C --> OAI[OpenAI]
-        M --> OAI
       ```
-  - Opus review: OPUS(#VOBP3T3; `code-review`, `security-review`; terms evidence, exposure of CLIProxyAPI, route switching).
-  - Commit: `#VOBP3T3: Route ChatGPT via CLIProxyAPI or metered fallback`
+  - Opus review: OPUS(#VOBP3T3; `code-review`, `security-review`; terms evidence, exposure of CLIProxyAPI, paused routing).
+  - Commit: `#VOBP3T3: Route the subscription through host-only CLIProxyAPI`
 
 - [ ] #VOBP3T4 Add egress control. smokescreen runs with a per-template allowlist. nftables on `vegbr-ws` permits only the broker and smokescreen ports on the host. `request_egress` creates a pending approval in the ledger; it cannot be approved yet, because approvals arrive in P4.
   - Evidence:

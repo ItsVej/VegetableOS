@@ -1,0 +1,46 @@
+**Not a clean review.** I found one low-severity finding, which I couldn't confirm locally. There are no high or medium findings. Low 1 from round 4 is fixed, and the conflict resolution with the parent is correct.
+
+## Round 4 items
+
+**Low 1 (stop latency under `PrivatePIDs`): fixed.**
+- `image/rootfs/usr/lib/systemd/system/veg-broker.service:31-34` sets `PrivatePIDs=yes` and then `KillSignal=SIGKILL`. A comment explains why: the broker is PID 1 of its namespace, has no SIGTERM handler, and the ledger is durable.
+- `image/checks/units.sh:124` now requires the exact line `KillSignal=SIGKILL`.
+- Containment-2 item 7 is added at `deploy/cliproxyapi/README.md:234-236`.
+- `rg SuccessExitStatus|KillSignal` finds no other copy of the setting that could drift.
+
+**Conflict resolution with parent `50ecc3d`: correct.** I checked it against `git diff 1ab0596 50ecc3d` and `git diff 20aa592 HEAD`.
+- **Fallible `Watchdog::new`:** `proxy.rs` builds the agent with `TrackedConnector`, then calls the parent's `let Ok(_watchdog) = Watchdog::new(...) else { rejected = true; finish; 503 }`.
+  - The failure path runs before `outbound.send`, so nothing has gone upstream and releasing the reservation is correct.
+  - The PR's own send-failure path still uses `sent.load(...)` to decide between release and charge, as in round 4.
+- **`TasksMax=512`:** kept in both the unit (`:46`) and `units.sh:124`, together with this PR's bind list (`/var/lib/vegetableos/cliproxyapi/broker-key`). This PR spawns no new threads in `transport.rs`, so the 386-thread budget comment still holds.
+- **Two adjusted parent tests:**
+  - `denial_summaries_keep_each_suppressed_rule` (`lib.rs`) only adds a `base` offset for this PR's startup route record. The parent's indices 4, 5 and 6, its rules and its counts are unchanged.
+  - `failed_watchdog_spawn_replies_503...` (`proxy.rs:754`) only swaps `test-model` for `gpt-test`, which matches `Config::test`'s allowlist (`lib.rs:134`). Without that change it would be refused by the allowlist before it reached the watchdog, which would make it pass for the wrong reason. All other assertions (503, no upstream accept, zero totals, all reservations released, slot and budget reusable) are untouched.
+- **Mapped-address canonicalisation:** the parent's `to_canonical` lives only in `valid_listen` and `open_owned`. The subscription origin rule in `route.rs:15` still accepts only the literals `127.0.0.1` and `[::1]`, as round 4 asked.
+- **Other restack changes:** the only other differences from `20aa592` are the parent's own changes (denial summaries per rule, overrun decisions recorded as `Trusted`, the policy tests and `main.rs`) and the new Round 4 section in `reviews/p3/VOBP3T3.md`, which describes the restack accurately.
+
+## Findings
+
+**Low 1 (plausible, not run): a SIGKILL stop probably leaves `veg-broker.service` in the `failed` state.**
+- **Where:** `veg-broker.service:34`, `units.sh:124`, `README.md:234-236`.
+- **Mechanism:**
+  - systemd counts only SIGHUP, SIGINT, SIGTERM and SIGPIPE as clean exits unless `SuccessExitStatus=` adds others.
+  - When the main process dies of SIGKILL during a stop job, I expect systemd to record `Result: signal`, so the unit ends up `failed` rather than `inactive`.
+  - Because the stop was explicit, `Restart=on-failure` won't restart it. But `systemctl --failed`, `is-failed` and any later health rollup will report the broker as failed after every intentional stop. That is the same kind of misleading signal that round 4's Low 1 was about.
+- **Evidence:** this is from my reading of how systemd handles a service's exit. I tried a throwaway `systemd-run --user -p KillSignal=SIGKILL` unit to check, but that command wasn't approved, so this is unverified.
+- **Fix:**
+  - Add `SuccessExitStatus=SIGKILL` to the unit and require it in `units.sh`.
+  - Extend containment-2 item 7 so that after `systemctl stop veg-broker`, `systemctl show -p Result,ActiveState veg-broker` reports `Result=success` and `ActiveState=inactive`, not just that the stop was quick.
+  - If item 7 shows the unit already ends `inactive` without the extra line, drop this finding.
+
+## Security
+This round adds no new credential path, guest reachability or approval surface.
+- Invariant 2 still holds: the bind list exposes only `broker-key`, read-only.
+- Invariant 4 still holds: the subscription origin is loopback literals only.
+- Decision 47 and row 10 still hold: the subscription is the only route, and models pause when it is unavailable.
+- Using SIGKILL doesn't weaken spend accounting, because the ledger is durable and committed before any reply.
+
+## Validation (local, this worktree, HEAD `b74f3cb`)
+- `cargo test -p veg-broker`: every suite passed (7, 6, 16, 13 and 0 tests).
+- `node --test scripts/cliproxyapi.test.mjs`: 2 of 2 passed.
+- I didn't build the image, run systemd or Podman, or run `git range-diff`, which needed approval; I compared the trees with `git diff` instead.

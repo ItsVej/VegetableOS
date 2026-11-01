@@ -1,0 +1,34 @@
+#!/bin/sh
+# Fail closed before serving: only device-login-created Codex OAuth files.
+set -eu
+umask 077
+root=/var/lib/vegetableos/cliproxyapi
+trap 'status=$?; rm -f "$root/expected.json"; if [ "$status" != 0 ]; then echo "CLIProxyAPI preflight failed: verify root-only Codex store and immutable config" >&2; fi; exit "$status"' EXIT
+trap 'exit 1' HUP INT TERM
+[ "$(id -u)" = 0 ]
+[ "$(stat -c '%u:%g:%a' "$root")" = 0:0:700 ]
+[ "$(stat -c '%u:%g:%a' "$root/auth")" = 0:0:700 ]
+[ ! -L "$root" ] && [ ! -L "$root/auth" ]
+[ "$(stat -c '%u:%g:%a' "$root/config.json")" = 0:0:600 ]
+[ ! -L "$root/config.json" ]
+# Generated config must equal the immutable template except the local API key.
+[ -f "$root/broker-key" ] && [ ! -L "$root/broker-key" ]
+[ "$(stat -c '%u:%g:%a' "$root/broker-key")" = 0:0:600 ]
+key=$(cat "$root/broker-key")
+[ "${#key}" = 64 ]
+case "$key" in *[!0-9a-f]*) exit 1 ;; esac
+jq --arg key "$key" '.access["api-keys"] = [$key]' /usr/share/vegetableos/cliproxyapi/config.json > "$root/expected.json"
+cmp -s "$root/expected.json" "$root/config.json"
+rm "$root/expected.json"
+# POSIX globs cover dotfiles, including names starting with two dots.
+for file in "$root"/auth/.[!.]* "$root"/auth/..?*; do
+  if [ -e "$file" ] || [ -L "$file" ]; then exit 1; fi
+done
+found=false
+for file in "$root"/auth/*; do
+  [ -f "$file" ] && [ ! -L "$file" ]
+  [ "$(stat -c '%u:%g:%a' "$file")" = 0:0:600 ]
+  jq -e '.type == "codex" and (.access_token | type == "string")' "$file" >/dev/null
+  found=true
+done
+[ "$found" = true ]

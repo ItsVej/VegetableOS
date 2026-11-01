@@ -1,0 +1,58 @@
+{
+  "config-version": 8,
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8317,
+    "max-request-body-bytes": 1048576,
+    "discovery": {
+      "enabled": false
+    }
+  },
+  "management": {
+    "allow-remote": false,
+    "secret-key": "",
+    "disable-control-panel": true,
+    "disable-auto-update-panel": true
+  },
+  "access": {
+    "api-keys": ["OWNER_PROVISIONED_BROKER_KEY"]
+  },
+  "api-keys": {},
+  "oauth": {
+    "auth-dir": "/var/lib/vegetableos/cliproxyapi/auth",
+    "excluded-models": {
+      "claude": ["*"],
+      "aistudio": ["*"],
+      "vertex": ["*"],
+      "antigravity": ["*"],
+      "kimi": ["*"],
+      "xai": ["*"],
+      "meta": ["*"],
+      "gemini": ["*"],
+      "gemini-interactions": ["*"],
+      "devin": ["*"],
+      "kimi-ai": ["*"],
+      "kimi.ai": ["*"],
+      "kimi.com": ["*"],
+      "gemini-cli": ["*"],
+      "qwen": ["*"],
+      "iflow": ["*"],
+      "openai-compatibility": ["*"]
+    }
+  },
+  "routing": {
+    "retry": {
+      "request-retry": 0
+    }
+  },
+  "observability": {
+    "logs": {
+      "debug": false,
+      "logging-to-file": false,
+      "request-log": false
+    },
+    "pprof": {
+      "enable": false
+    }
+  }
+}
