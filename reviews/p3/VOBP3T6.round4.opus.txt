@@ -1,0 +1,44 @@
+**Review round 4: PR #VOBP3T6 (`baa5b08` on `01a7d7b`, diff `5489cc6..HEAD`)**
+
+**What ran:** `python3 -m unittest discover -s templates/ubuntu-26.04 -p 'test_codex.py'` ran locally and passed (3 tests, OK). I also wanted to run a script that feeds edge cases straight into `validate()`, but it needed approval I didn't have. The traces below come from reading the code. I applied the code-review and security-review criteria myself rather than starting their sub-agents.
+
+**Scope check:** only three things changed, and nothing else did.
+- `templates/ubuntu-26.04/codex-launch.py:31-57`
+- one line of tests at `test_codex.py:60`
+- the R2-L1 note in `reviews/p3/VOBP3T6.md:119-122`
+
+The round 1–3 Opus outputs were also committed (review files only). Nothing else changed.
+
+## R3-L1: Fixed
+
+The `positionals` counter and the `<= 2` limit are gone. `login`/`logout` is now refused in any positional slot unless a known subcommand came first (`codex-launch.py:52`). Two other parts of the fix also hold:
+- **Unknown options:** an unknown option is skipped one token at a time (`:43-47`). It sets `after_unknown_option` unless its value is inline (`=`).
+- **Recognising the subcommand:** `command` is only set when the token is in `KNOWN_COMMANDS` and can't be an unknown option's value (`:55`). So the old way round is also closed: `--x exec login` no longer accepts `exec` as the subcommand.
+
+How each case traces:
+
+| Input | Result | Why |
+| --- | --- | --- |
+| `--a x --b y --c z --d w login` | refused | `command` stays `None` no matter how many unknown options come first |
+| `--disable a --disable b login` (round 3's case) | refused | same |
+| `--x a --y b login` (new test) | refused | same |
+| `--x exec login` (new test) | refused | `exec` might be `--x`'s value, so it is not the subcommand |
+| `-m exec login` | refused | known value option skips `exec` |
+| `--x --y login` | refused | |
+| `exec login`, `e login` | allowed | known subcommand first, as intended (tested at `:68`) |
+| `--x=1 exec login` | allowed | value is inline, so `exec` really is the subcommand. Correct |
+| `-- login`, `exec -- logout` | allowed | the loop stops at `--` (`:35`); clap reads these as prompts (tested at `:67`) |
+| `--x a exec login` | allowed, safe | either `a` is `--x`'s value (subcommand `exec`, prompt `login`) or `a` is `apply` with `exec login` as its arguments. Neither reaches top-level login |
+| `hello login` | now refused | before, `hello` counted as the command. This errs on the safe side, and `--` is the documented workaround |
+
+Every remaining ambiguity resolves to a refusal, never to letting login through. The launcher only adds checks: the network fence, the `[]` proxy policy and the host-side token stay the real boundary. Invariants 1, 2 and 4 are untouched by this change.
+
+## Findings
+
+**Critical, High, Medium, Low: none in this change.**
+
+**Informational (older code, outside this change, not blocking):** `KNOWN_COMMANDS` includes `mcp`, so `codex mcp login <server>` passes the launcher. If the pinned Codex 0.166.0 has `mcp login` (an OAuth flow for MCP servers), it would try to store a third-party token in the guest. I couldn't confirm that Codex has this subcommand. The egress allowlist should block the flow anyway. It's worth a later check against `codex mcp --help` on the bench, and denying `mcp login` explicitly if it exists.
+
+**Still pending, not counted:** the containment drill 2 has not run on the bench, the hub or live.
+
+**CLEAN REVIEW**

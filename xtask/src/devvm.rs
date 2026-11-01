@@ -358,11 +358,21 @@ pub fn containment_test() -> Result<(), String> {
     offline_test("containment-1")
 }
 
+pub fn containment2_test() -> Result<(), String> {
+    offline_test("containment-2")
+}
+
 fn offline_test(suite: &str) -> Result<(), String> {
     let root = itest::workspace()?;
     let template = matches!(
         suite,
-        "template" | "workspace" | "worktree" | "restore" | "containment-1" | "egress"
+        "template"
+            | "workspace"
+            | "worktree"
+            | "restore"
+            | "containment-1"
+            | "egress"
+            | "containment-2"
     );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
@@ -415,7 +425,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "egress" {
+    let marker = if suite == "containment-2" {
+        "CONTAINMENT-2-SUITE-COMPLETE"
+    } else if suite == "egress" {
         "EGRESS-SUITE-COMPLETE"
     } else if suite == "containment-1" {
         "CONTAINMENT-1-SUITE-COMPLETE"
@@ -445,7 +457,13 @@ fn prepare_offline_test(
     suite: &str,
     template: bool,
 ) -> Result<(), String> {
-    let script: &[u8] = if suite == "egress" {
+    let combined = String::from_utf8_lossy(include_bytes!("../itest/egress.sh")).replace(
+        "echo EGRESS-SUITE-COMPLETE",
+        "bash /run/workspace-input/containment-2.sh",
+    );
+    let script: &[u8] = if suite == "containment-2" {
+        combined.as_bytes()
+    } else if suite == "egress" {
         include_bytes!("../itest/egress.sh")
     } else if suite == "containment-1" {
         include_bytes!("../itest/containment-1.sh")
@@ -463,9 +481,18 @@ fn prepare_offline_test(
     fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
     if matches!(
         suite,
-        "workspace" | "worktree" | "restore" | "containment-1" | "egress"
+        "workspace" | "worktree" | "restore" | "containment-1" | "egress" | "containment-2"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
+    }
+    if matches!(suite, "egress" | "containment-2") {
+        execute(Command::new("cargo").args([
+            "build",
+            "--locked",
+            "--offline",
+            "-p",
+            "veg-broker",
+        ]))?;
     }
     if suite == "restore" {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-cli"]))?;
@@ -487,11 +514,16 @@ fn prepare_offline_test(
                 .args(
                     if matches!(
                         suite,
-                        "workspace" | "worktree" | "restore" | "containment-1" | "egress"
+                        "workspace"
+                            | "worktree"
+                            | "restore"
+                            | "containment-1"
+                            | "egress"
+                            | "containment-2"
                     ) {
                         vec![if suite == "containment-1" {
                             "--containment"
-                        } else if suite == "egress" {
+                        } else if suite == "egress" || suite == "containment-2" {
                             "--egress"
                         } else if suite == "restore" {
                             "--restore"

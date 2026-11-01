@@ -1,4 +1,5 @@
 //! Explicit, slow integration tests. Never included in the local check gate.
+pub mod containment2;
 pub mod installer;
 
 use std::{
@@ -8,7 +9,7 @@ use std::{
 };
 
 pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
-const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke|pool|template|workspace|worktree|restore|containment-1|egress>\n  installer  Build the ISO (or use --iso), then run S1–S19 in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
+const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke|pool|template|workspace|worktree|restore|containment-1|containment-2|egress>\n  installer  Build the ISO (or use --iso), then run S1–S19 in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -16,6 +17,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
             println!("{USAGE}");
             Ok(())
         }
+        Some("containment-2") => containment2::run(&args[1..]),
         Some("installer") => installer::run(&args[1..]),
         Some("smoke") if args.len() == 1 => super::devvm::smoke(),
         Some("egress") if args.len() == 1 => super::devvm::egress_test(),

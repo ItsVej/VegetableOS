@@ -115,6 +115,7 @@ COPY deploy/cloudflared/ssh.yml /usr/share/vegetableos/cloudflared-ssh.yml
 COPY deploy/smokescreen/guard.py /usr/libexec/vegetableos-egress-guard
 COPY deploy/smokescreen/vegetableos-smokescreen.service deploy/smokescreen/vegetableos-egress.service /usr/lib/systemd/system/
 COPY deploy/smokescreen/ubuntu-26.04-3.0.0.json /etc/vegetableos/egress/
+COPY deploy/smokescreen/ubuntu-26.04-3.1.0.json /etc/vegetableos/egress/
 RUN chmod 0755 /usr/libexec/vegetableos-egress-guard
 COPY image/rootfs/ /
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt

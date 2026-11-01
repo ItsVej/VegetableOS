@@ -173,7 +173,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if !args.is_empty() && args != ["--manifest-only"] {
         return Err("usage: cargo xtask template [--manifest-only]".into());
     }
-    let root = itest::workspace()?;
+    let root = if args == ["--manifest-only"] {
+        crate::image::workspace_root()
+    } else {
+        itest::workspace()?
+    };
     let out = itest::directory(&root.join("target/template"), &root)?;
     let _lock = itest::lock(&out)?;
     let dir = root.join("templates/ubuntu-26.04");
@@ -210,6 +214,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn codex_provider_is_broker_only() {
+        let status = Command::new("python3")
+            .arg(crate::image::workspace_root().join("templates/ubuntu-26.04/test_codex.py"))
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    #[test]
     fn download_cache_fails_closed() {
         let status = Command::new("python3")
             .arg(crate::image::workspace_root().join("templates/ubuntu-26.04/test_cache.py"))
@@ -226,7 +240,7 @@ mod tests {
         let actual: Inventory =
             serde_json::from_str(include_str!("../../templates/ubuntu-26.04/tools.json")).unwrap();
         assert_eq!(actual, expected);
-        assert_eq!(actual.tools.len(), 94);
+        assert_eq!(actual.tools.len(), 95);
         assert_eq!(
             include_str!("../../templates/ubuntu-26.04/THIRD_PARTY_NOTICES.md"),
             notices(d).unwrap()

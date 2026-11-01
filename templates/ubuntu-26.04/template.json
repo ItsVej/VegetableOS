@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "architecture": "x86_64",
   "source_date_epoch": 1793232000,
   "tools": [
@@ -980,6 +980,15 @@
       "package_version": "6.17.1-1build1",
       "license": "GPL-2.0-only",
       "source_url": "https://github.com/kdave/btrfs-progs"
+    },
+    {
+      "name": "codex",
+      "version": "0.166.0",
+      "purpose": "Task-scoped coding client using only the host broker Responses API.",
+      "command": ["codex", "--version"],
+      "pattern": "^codex-cli 0\\.166\\.0$",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/openai/codex/tree/rust-v0.166.0"
     }
   ],
   "hello_world": {

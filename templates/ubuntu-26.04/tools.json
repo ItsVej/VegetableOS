@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "template_version": "3.0.0",
+  "template_version": "3.1.0",
   "tools": [
     {
       "name": "uutils",
@@ -978,6 +978,15 @@
       "purpose": "Create, snapshot and remove agent-owned subvolumes on the workspace volume.",
       "command": ["btrfs", "--version"],
       "pattern": "^btrfs-progs v6\\.17\\.1$"
+    },
+    {
+      "name": "codex",
+      "version": "0.166.0",
+      "license": "Apache-2.0",
+      "source_url": "https://github.com/openai/codex/tree/rust-v0.166.0",
+      "purpose": "Task-scoped coding client using only the host broker Responses API.",
+      "command": ["codex", "--version"],
+      "pattern": "^codex-cli 0\\.166\\.0$"
     }
   ]
 }

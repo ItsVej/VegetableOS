@@ -347,6 +347,8 @@ class CacheTest(unittest.TestCase):
         upstreams = {}
         for artifact in artifacts:
             provided = artifact.get('provides', {})
+            if 'codex' in artifact:
+                upstreams['codex'] = artifact
             if 'tool' in artifact:
                 provided = {artifact['tool']: artifact['version']}
             for name, version in provided.items():

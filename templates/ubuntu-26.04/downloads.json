@@ -3877,6 +3877,13 @@
       "provides": {
         "brave": "1.98.62"
       }
+    },
+    {
+      "name": "codex-0.166.0-linux-x64.tgz",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.166.0-linux-x64.tgz",
+      "sha256": "cbc00a26d3d0e2ceefc4be8891f8a81ef1e349b3b175bc0ae308762bc001fd93",
+      "codex": "0.166.0",
+      "version": "0.166.0"
     }
   ],
   "brave_signer": "DBF1A116C220B8C7164F98230686B78420038257"
