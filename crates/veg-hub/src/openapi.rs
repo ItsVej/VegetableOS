@@ -85,13 +85,12 @@ pub fn spec() -> Value {
         op["responses"] = responses;
     }
 
-    bot_paths(&mut spec);
     let metrics = json!({"type":"object","additionalProperties":{"type":"number","minimum":0}});
     let series = json!({"type":"object","required":["node","workspace","trust","points","workspaces","alerts"],"properties":{
         "node":{"type":"string"},"workspace":{"type":["string","null"]},"trust":{"const":"untrusted"},
         "workspaces":{"type":"array","maxItems":32,"items":{"type":"string"}},
         "points":{"type":"array","maxItems":2016,"items":{"type":"object","required":["observed_at","metrics"],"properties":{"observed_at":{"type":"integer"},"metrics":metrics}}},
-        "alerts":{"type":"array","maxItems":256,"items":{"type":"object","required":["id","node","workspace","rule","observed_at"],"properties":{"id":{"type":"integer"},"node":{"type":"string"},"workspace":{"type":"string"},"rule":{"type":"string","enum":["pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline"]},"observed_at":{"type":"integer"}}}}
+        "alerts":{"type":"array","maxItems":256,"items":{"type":"object","required":["id","node","workspace","rule","observed_at"],"properties":{"id":{"type":"integer"},"node":{"type":"string"},"workspace":{"type":"string"},"rule":{"type":"string","enum":["pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline","node_recovered","pool_recovered","memory_pressure_recovered","spend_near_ceiling_recovered","stuck_vm_recovered"]},"observed_at":{"type":"integer"}}}}
     }});
     for path in [
         "/owner/nodes/{node}/metrics",
@@ -101,8 +100,39 @@ pub fn spec() -> Value {
             json!({"application/json":{"schema":series}});
     }
     spec["paths"]["/owner/metrics"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"array","maxItems":16,"items":{"type":"object","required":["node","last_seen"],"properties":{"node":{"type":"string"},"last_seen":{"type":"integer"}}}}}});
+    extend_paths(&mut spec);
     spec
 }
+fn extend_paths(spec: &mut Value) {
+    push_paths(spec);
+    bot_paths(spec);
+}
+fn push_paths(spec: &mut Value) {
+    for (method, path, schema) in [
+        ("get", "/owner/push", Value::Null),
+        (
+            "post",
+            "/owner/push",
+            json!({"type":"object","required":["endpoint","keys"],"additionalProperties":false,"properties":{"endpoint":{"type":"string"},"keys":{"type":"object","required":["p256dh","auth"],"additionalProperties":false,"properties":{"p256dh":{"type":"string"},"auth":{"type":"string"}}}}}),
+        ),
+        (
+            "post",
+            "/owner/push/revoke",
+            json!({"type":"object","required":["id"],"additionalProperties":false,"properties":{"id":{"type":"string"}}}),
+        ),
+    ] {
+        let mut op = json!({"security":[{"AccessIdentity":[],"OwnerSession":[]}],"responses":{"200":{"description":"Push settings","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"403":{"description":"Owner passkey session required"},"400":{"description":"Invalid subscription"},"503":{"description":"Busy, retry"}}});
+        if method == "get" {
+            op["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["publicKey","devices","deliveryFailures"],"properties":{"publicKey":{"type":"string"},"devices":{"type":"array","items":{"type":"string"}},"deliveryFailures":{"type":"integer","minimum":0}}});
+        }
+        if !schema.is_null() {
+            op["requestBody"] =
+                json!({"required":true,"content":{"application/json":{"schema":schema}}});
+        }
+        spec["paths"][path][method] = op;
+    }
+}
+
 fn bot_paths(spec: &mut Value) {
     let agent = json!({"type":"object","additionalProperties":false,"required":["id","role","delegates"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9-]{1,64}$"},"role":{"type":"string","minLength":1,"maxLength":4096},"delegates":{"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"string"}}}});
     let config = json!({"type":"object","additionalProperties":false,"required":["guest_hostname","agents"],"properties":{"guest_hostname":{"type":"string","maxLength":253},"agents":{"type":"array","minItems":1,"maxItems":16,"items":agent}}});

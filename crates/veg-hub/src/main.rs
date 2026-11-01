@@ -6,6 +6,7 @@ mod fleet_mcp;
 mod nodeapi;
 mod openapi;
 mod owner;
+mod push;
 mod rollup;
 mod r#static;
 use authz::{Listener, Principal};
@@ -65,7 +66,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok::<_, String>(store)
     })
     .await??;
+    let push = push::Push::open(state)?;
     let inbox = Arc::new(tokio::sync::Mutex::new(nodeapi::Inbox {
+        push: Some(push.clone()),
         monitoring: Some(Arc::new(std::sync::Mutex::new(store))),
         ..Default::default()
     }));
@@ -79,6 +82,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             {
                 eprintln!("monitoring maintenance: {error}");
             }
+        }
+    });
+    let digest = push.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            let p = digest.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                p.digest(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs()),
+                )
+            })
+            .await;
         }
     });
     let config_path = Path::new("/etc/vegetableos/owner-access.json");
@@ -174,7 +193,11 @@ fn configured_owner_router(
     if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
         return Err("unsafe owner Access configuration".into());
     }
-    let auth = owner::Auth::new(serde_json::from_slice(&fs::read(path)?)?)?;
+    let config = serde_json::from_slice(&fs::read(path)?)?;
+    if let Some(push) = inbox.try_lock()?.push.as_ref() {
+        push.configure_subject(&config)?;
+    }
+    let auth = owner::Auth::new(config)?;
     Ok(authenticated_owner_router(inbox.clone(), root, auth).merge(fleet_mcp::configured(inbox)?))
 }
 
@@ -183,13 +206,17 @@ fn authenticated_owner_router(
     root: std::path::PathBuf,
     auth: Arc<owner::Auth>,
 ) -> axum::Router {
+    let push = inbox.try_lock().ok().and_then(|i| i.push.clone());
+    let mut api = api::router(inbox);
+    if let Some(push) = push {
+        api = api.merge(push::router(push));
+    }
     owner_router(
-        api::router(inbox)
-            .layer(axum::middleware::from_fn_with_state(
-                auth.clone(),
-                owner::session,
-            ))
-            .merge(owner::router(auth.clone())),
+        api.layer(axum::middleware::from_fn_with_state(
+            auth.clone(),
+            owner::session,
+        ))
+        .merge(owner::router(auth.clone())),
         root,
     )
     .layer(axum::middleware::from_fn_with_state(auth, owner::access))

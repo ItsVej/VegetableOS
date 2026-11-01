@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { request } from "@/lib/api";
+import { scrollToHashOnce } from "@/lib/scroll-once";
 
 type Point = { observed_at: number; metrics: Record<string, number> };
 type Series = {
@@ -96,6 +97,9 @@ function NodeMetrics({ node, lastSeen }: { node: string; lastSeen: number }) {
     refetchInterval: 60_000,
   });
   const query = workspace ? vm : host;
+  useEffect(() => {
+    if (query.data) scrollToHashOnce(/^#alert-[1-9][0-9]*$/);
+  }, [query.data]);
   const points = query.data?.points ?? [];
   const latest = points.at(-1);
   const stale = Date.now() / 1000 - lastSeen >= 180;
@@ -136,7 +140,7 @@ function NodeMetrics({ node, lastSeen }: { node: string; lastSeen: number }) {
       {!host.error && !host.isPending && (host.data?.alerts?.length ?? 0) === 0 && <p>No recorded alerts.</p>}
       <ul>
         {host.data?.alerts?.map((a) => (
-          <li key={a.id}>
+          <li key={a.id} id={`alert-${a.id}`}>
             {a.rule.replaceAll("_", " ")}
             {a.workspace && `: ${a.workspace}`} — {new Date(a.observed_at * 1000).toLocaleString()}
           </li>

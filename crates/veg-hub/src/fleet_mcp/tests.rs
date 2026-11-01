@@ -538,7 +538,7 @@ async fn metrics_reads_real_scoped_rollups_without_writes_or_relay() {
         INSERT INTO alerts(node,workspace,rule,observed,bucket) VALUES('node-a','vm-a','stuck_vm',300,1);").unwrap();
     tx.commit().unwrap();
     // Any monitoring write, including housekeeping, now fails. Reads must still work.
-    for table in ["samples", "nodes", "alerts", "missing", "offline"] {
+    for table in ["samples", "nodes", "alerts", "missing", "offline", "active"] {
         for event in ["INSERT", "UPDATE", "DELETE"] {
             db.execute_batch(&format!("CREATE TRIGGER deny_{table}_{event} BEFORE {event} ON {table} BEGIN SELECT RAISE(ABORT, 'metrics must not write'); END;")).unwrap();
         }

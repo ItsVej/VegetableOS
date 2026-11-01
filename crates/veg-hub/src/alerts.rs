@@ -17,7 +17,7 @@ pub fn rules(sample: &Sample) -> Vec<(String, &'static str)> {
     }
     alerts
 }
-/// P5T5 consumes persisted alert IDs; delivery and deduplication belong there.
+/// Monitoring persists transition IDs; Web Push and the owner UI share these IDs.
 #[derive(Debug, serde::Serialize)]
 pub struct Notification {
     pub id: i64,

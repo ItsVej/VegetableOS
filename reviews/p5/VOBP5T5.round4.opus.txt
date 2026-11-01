@@ -1,0 +1,26 @@
+**CLEAN REVIEW.** The round-3 Low (T5-L2, deep-link scroll repeating on every refetch) is fixed correctly, and nothing else changed in behaviour. I found no Critical, High, Medium or Low findings. The only thing still outstanding is the real-phone evidence.
+
+**The fix** (`git diff ad46f5a HEAD`)
+- `apps/ui/src/lib/scroll-once.ts` remembers which hashes it has already scrolled to, in a module-level `Set`. It returns early if:
+  - the hash doesn't match the pattern,
+  - the hash has already been scrolled to, or
+  - the target element doesn't exist yet.
+
+  It only records the hash once the element exists, so an item that renders on a later fetch still gets its one scroll.
+- Both screens use it:
+  - `routes/monitoring/-metrics.tsx:101` uses `#alert-<id>`; the anchor is at `:143`.
+  - `components/home.tsx:53` uses `#approvals-<64 hex>`; the anchor is at `:169`.
+
+  The regexes are unchanged from before, so the hash validation is no looser.
+- **Each notification tap still scrolls once.** `public/sw.js:66` opens the link with `clients.openWindow`, which loads the page fresh and empties the `Set`. Every tap therefore gets its own scroll, while the 60 s refetches, resource switches and other nodes loading no longer pull the owner back.
+- **Tests** (`scroll-once.test.ts`) cover the scroll firing once when called twice, an item that appears after the first call, and a non-matching pattern being ignored. `resetScrolledHashesForTests` runs in `afterEach`, so state doesn't leak between tests.
+
+**Nothing else changed.** The remaining edits are formatter-only: import reordering in `approval.test.tsx`, `authentication.tsx`, `home.tsx` and `passkey.ts`, plus blank lines in two test files. The review record gains a short "Round 3 remediation" note, and the raw round 1 and round 3 Opus outputs are now committed.
+
+**Nit (optional):** Round 3 suggested a component-level test, where a second resolved fetch with different `points` doesn't call `scrollIntoView` again. The new tests are unit-level on the helper instead. Since each component calls the helper in one line, I don't consider this blocking.
+
+**Tests:** I ran `pnpm --filter ./apps/ui test` in this worktree at `ffd76e7`: 36/36 passed in 9 files, up from 34 in 8 at round 3. I didn't run `cargo test` or `mise run check`, because the Rust code didn't change since round 3.
+
+**Process:** I applied the code-review and TDD criteria myself rather than invoking the skills. The code-review skill's parallel sub-agents weren't worth it for a diff this small.
+
+**Still outstanding:** real-phone evidence that Apple accepts the subject, plus enrol, receive, tap-through with a fresh passkey, and revoke.

@@ -611,7 +611,12 @@
                               "memory_pressure",
                               "spend_near_ceiling",
                               "stuck_vm",
-                              "node_offline"
+                              "node_offline",
+                              "node_recovered",
+                              "pool_recovered",
+                              "memory_pressure_recovered",
+                              "spend_near_ceiling_recovered",
+                              "stuck_vm_recovered"
                             ],
                             "type": "string"
                           },
@@ -1056,7 +1061,12 @@
                               "memory_pressure",
                               "spend_near_ceiling",
                               "stuck_vm",
-                              "node_offline"
+                              "node_offline",
+                              "node_recovered",
+                              "pool_recovered",
+                              "memory_pressure_recovered",
+                              "spend_near_ceiling_recovered",
+                              "stuck_vm_recovered"
                             ],
                             "type": "string"
                           },
@@ -1229,6 +1239,162 @@
           }
         ],
         "summary": "POST /owner/panic"
+      }
+    },
+    "/owner/push": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "deliveryFailures": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "devices": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "publicKey": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["publicKey", "devices", "deliveryFailures"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Push settings"
+          },
+          "400": {
+            "description": "Invalid subscription"
+          },
+          "403": {
+            "description": "Owner passkey session required"
+          },
+          "503": {
+            "description": "Busy, retry"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "endpoint": {
+                    "type": "string"
+                  },
+                  "keys": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "auth": {
+                        "type": "string"
+                      },
+                      "p256dh": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["p256dh", "auth"],
+                    "type": "object"
+                  }
+                },
+                "required": ["endpoint", "keys"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Push settings"
+          },
+          "400": {
+            "description": "Invalid subscription"
+          },
+          "403": {
+            "description": "Owner passkey session required"
+          },
+          "503": {
+            "description": "Busy, retry"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ]
+      }
+    },
+    "/owner/push/revoke": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": ["id"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Push settings"
+          },
+          "400": {
+            "description": "Invalid subscription"
+          },
+          "403": {
+            "description": "Owner passkey session required"
+          },
+          "503": {
+            "description": "Busy, retry"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ]
       }
     },
     "/owner/status": {
