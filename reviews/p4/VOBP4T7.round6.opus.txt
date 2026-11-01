@@ -1,0 +1,57 @@
+## Verdict: **VOBP4T7: CLEAN REVIEW**
+
+Both round 5 Lows and all four nits are fixed. What's left is two cosmetic nits in the review record, and neither blocks.
+
+I reviewed this on `db-xps-02`, in worktree `p4-final`, with HEAD at `eb51b76` and `52d41aa` in its ancestry. As you asked, I read AGENTS.md and applied the code-review skill's two axes myself, without sub-agents. I ran `python3 scripts/kill-test-1.py VOBP4T6` and `git rev-parse kill-test-1-tally` and wrote no files.
+
+### Round 5 findings, re-checked
+
+- **L1, stale by-phase prose: fixed** (`reviews/p4/kill-test-1.md:17-19`). I added the rounds up from the per-task table:
+
+  | Phase | Host rounds | All rounds | Share |
+  | --- | ---: | ---: | ---: |
+  | 1 | 67 | 96 | 70% |
+  | 2 | 0 | 32 | 0% |
+  | 3 | 9 | 43 | 21% |
+  | 4 | 0 | 25 | 0% |
+  | After Phase 1 | 9 | 100 | 9% |
+
+  - The phases sum to 196, which matches the total.
+  - The host-line shares (59.1%, 1.5%, 14.5%, 2.0%) match the script's per-phase output.
+- **L2, missing tag: fixed.** `git rev-parse kill-test-1-tally` gives `95e9c7b5e959a53483e91e0b43d26ffecb62a17f`, which is the `#VOBP4T6` pre-restack commit. I couldn't query origin, so "on `origin`" (`kill-test-1.md:38`) rests on your word that the tag was pushed.
+- **49 vs 50: fixed.** `kill-test-1.md:7` now says "the 50 task commits".
+- **157-character line: fixed.** `kill-test-1.md` has no lines over 120 characters.
+- **Matching by subject: fixed** (`scripts/kill-test-1.py:39-42`).
+  - The script now matches `subject.startswith("#VOBP4T6: ")` against `%s` in Python, not `--grep`.
+  - It requires exactly one match, so a squash body that lists the commits can't win, and duplicates fail loudly.
+  - It resolves to `e41ae3a`.
+- **Duplicate rounds table: fixed.** `VOBP4T7.md` has a single table at lines 18-24.
+
+### Tally reproduction
+
+- The script runs with no extra arguments and exits cleanly.
+- Its 50 per-task rows are identical to `kill-test-1.md:61-110`.
+- The totals match the report, the T7 record (`VOBP4T7.md:36-38`) and the commit body:
+  - lines: 17,444 of 71,363 (24.4%)
+  - task commits: 16 of 50 (32.0%)
+  - review rounds: 76 of 196 (38.8%)
+- Every review record the T7 record links to exists at `52d41aa`, including `VOBP4-restack-p3t6.opus.txt` and `VOB-integration-r2.opus.txt`.
+
+### Findings
+
+**Standards**
+- **Nit** (`reviews/p4/VOBP4T7.md:16` and `:26`): two long, unwrapped prose lines. Line 26 runs past 200 characters, then wraps at line 27 partway through a sentence. This is the same problem round 5 flagged in `kill-test-1.md`, now in the task record. The table rows at lines 20-24 are fine as they are.
+- **Nit** (`reviews/p4/VOBP4T7.md:26`): the record still reads "pending the round 6 confirmation". Before merge it should name this round's raw output and verdict.
+
+**Spec** (beta conclusion §7, kill test 1)
+- **Nit** (`reviews/p4/kill-test-1.md:18-19`): "9 of 100 since Phase 1" means after Phase 1. "Since" could be read as including Phase 1, so "after Phase 1" would be clearer.
+- No other findings. The report:
+  - states the rule;
+  - reports all three proxies, including the review-round share over one third;
+  - records the founder's dated sign-off, given with that proxy in view and the corrected figures sent;
+  - makes no claim beyond what the tally shows.
+- The commit has one subject in the `#VOBP4T7: …` form, and it changes no product code, so invariants 1–6 aren't touched.
+
+**Summary:** Standards has 2 nits, the worst being the unwrapped lines at `VOBP4T7.md:16` and `:26`. Spec has 1 nit, the "since Phase 1" wording. There are no findings at Low or above.
+
+**VOBP4T7: CLEAN REVIEW**
