@@ -1,4 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::many_single_char_names)]
+#[path = "support/passkey.rs"]
+mod passkey_fixture;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use veg_broker::{Broker, Config, Limits};
 use veg_common::ledger::{Payload, RuleCode};
@@ -73,13 +75,18 @@ fn scope_expiry_revocation_and_restore_are_immediate() {
     )
     .unwrap();
     assert!(b.reserve(&t, "workspace", "task", 1).is_err());
-    b.invalidate_workspace("workspace").unwrap();
+    assert!(
+        b.tenant(&t, br#"{"tool":"status","arguments":{}}"#)
+            .is_err()
+    );
+    let replacements = b.reissue_workspace("workspace").unwrap();
+    assert!(b.authenticate(&replacements["task"]).is_err());
     std::fs::remove_file(c.workspace_dir.join("workspace/broker-refresh-required")).unwrap();
     drop(b);
     let mut b = Broker::open_owned(c, owner(dir.path())).unwrap();
     assert!(b.reserve(&t, "workspace", "task", 1).is_err());
-    let fresh = b.issue("workspace", "task", 60).unwrap();
-    assert!(b.reserve(&fresh, "workspace", "task", 1).is_ok());
+    let fresh = &replacements["task"];
+    assert!(b.reserve(fresh, "workspace", "task", 1).is_ok());
 }
 #[test]
 fn property_concurrent_reservations_obey_all_three_limits() {
@@ -272,7 +279,7 @@ fn overrun_is_recorded_in_full_and_pauses_across_restart() {
     let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
     assert!(b.authenticate(&token).is_err());
     assert!(b.issue("ws", "task", 60).is_err());
-    b.clear_pause("task").unwrap();
+    approve_unpause(&mut b);
     let fresh = b.issue("ws", "task", 60).unwrap();
     drop(b);
     let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
@@ -280,7 +287,7 @@ fn overrun_is_recorded_in_full_and_pauses_across_restart() {
     assert!(b.reserve(&fresh, "ws", "task", 76).is_err());
     let ledger = Ledger::open_owned(&c.state_dir.join("ledger.sqlite"), owner(dir.path())).unwrap();
     let rows = ledger.records_for_actor("broker").unwrap();
-    for detail in ["overrun_pause_set", "overrun_pause_cleared"] {
+    for detail in ["overrun_pause_set", "overrun_pause_cleared_node_relay"] {
         let decisions: Vec<_> = rows
             .iter()
             .filter(|r| {
@@ -403,7 +410,7 @@ fn overrun_crash_replay_blocks_issue_without_deleting_persisted_tokens() {
     );
     drop(b);
     let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
-    b.clear_pause("task").unwrap();
+    approve_unpause(&mut b);
     drop(b);
     let b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
     assert!(b.authenticate(&token).is_ok());
@@ -494,4 +501,170 @@ fn startup_rejects_unsafe_bridge_directory_and_oversized_capacity() {
     assert_eq!(valid.streaming_capacity(), 64);
     assert_eq!(valid.header_capacity(), 256);
     assert!(Broker::open_owned(valid, owner(dir.path())).is_ok());
+}
+
+fn approve_unpause(b: &mut Broker) {
+    let mut f = passkey_fixture::Fixture::new(false);
+    let epoch = b.pause_epoch("task").unwrap();
+    let op = f
+        .store
+        .issue(
+            "clear-pause",
+            "task",
+            std::collections::BTreeMap::from([("pause".into(), epoch)]),
+            300,
+        )
+        .unwrap();
+    let assertion = f.good(&op, 1);
+    f.store.consume(&op, &assertion).unwrap(); // node's responsibility
+    let mut wrong = op.clone();
+    wrong.parameters.insert("pause".into(), "stale".into());
+    assert!(b.clear_pause(&wrong, true).is_err());
+    b.clear_pause(&op, true).unwrap();
+    assert!(b.clear_pause(&op, true).is_err());
+    assert!(f.store.consume(&op, &assertion).is_err());
+}
+
+#[test]
+fn direct_root_clear_records_host_provenance() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let config = Config::test(
+        dir.path(),
+        Limits {
+            dollars_micros: 100,
+            tokens: 100,
+            requests: 100,
+        },
+    );
+    let mut broker = Broker::open_owned(config.clone(), owner(dir.path())).unwrap();
+    let token = broker.issue("ws", "task", 60).unwrap();
+    let reservation = broker.reserve(&token, "ws", "task", 10).unwrap();
+    broker.settle(&reservation, Some(25), false).unwrap();
+    let mut fixture = passkey_fixture::Fixture::new(false);
+    let operation = fixture
+        .store
+        .issue(
+            "clear-pause",
+            "task",
+            std::collections::BTreeMap::from([(
+                "pause".into(),
+                broker.pause_epoch("task").unwrap(),
+            )]),
+            300,
+        )
+        .unwrap();
+    // Trusted host root can clear directly without consuming an assertion.
+    broker.clear_pause(&operation, false).unwrap();
+    drop(broker);
+    let ledger = veg_common::ledger::Ledger::open_owned(
+        &config.state_dir.join("ledger.sqlite"),
+        owner(dir.path()),
+    )
+    .unwrap();
+    let rows = ledger.records_for_actor("broker").unwrap();
+    assert!(matches!(&rows.last().unwrap().data,
+        Payload::Decision { detail: Some(detail), operation_digest: Some(_), .. }
+        if detail == "overrun_pause_cleared"));
+    assert!(
+        Broker::open_owned(config, owner(dir.path()))
+            .unwrap()
+            .paused_tasks()
+            .is_empty()
+    );
+}
+
+#[test]
+fn failed_reissue_blocks_old_tokens_and_retains_barrier_across_restart() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let c = Config::test(
+        dir.path(),
+        Limits {
+            dollars_micros: 100,
+            tokens: 100,
+            requests: 100,
+        },
+    );
+    let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
+    let old = b.issue("workspace", "task", 60).unwrap();
+    assert!(b.reissue_workspace("workspace").is_err()); // no restore barrier
+    std::fs::create_dir(c.state_dir.join("tokens.new")).unwrap();
+    let barrier = c.workspace_dir.join("workspace/broker-refresh-required");
+    std::fs::create_dir_all(barrier.parent().unwrap()).unwrap();
+    std::fs::write(&barrier, "pending").unwrap();
+    assert!(b.reissue_workspace("workspace").is_err());
+    assert!(barrier.exists());
+    assert!(b.authenticate(&old).is_err());
+    drop(b);
+    std::fs::remove_dir(c.state_dir.join("tokens.new")).unwrap();
+    let b = Broker::open_owned(c, owner(dir.path())).unwrap();
+    assert!(barrier.exists());
+    assert!(b.authenticate(&old).is_err());
+}
+
+#[test]
+fn reissue_preserves_paused_and_multiple_tasks_and_longest_ttl() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let c = Config::test(
+        dir.path(),
+        Limits {
+            dollars_micros: 1000,
+            tokens: 1000,
+            requests: 100,
+        },
+    );
+    let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
+    let old = b.issue("ws", "task", 600).unwrap();
+    b.issue("ws", "task", 60).unwrap();
+    let other = b.issue("ws", "other", 300).unwrap();
+    let original: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(c.state_dir.join("tokens.json")).unwrap()).unwrap();
+    let r = b.reserve(&old, "ws", "task", 10).unwrap();
+    b.settle(&r, Some(25), false).unwrap();
+    // Crash after durable overrun but before revoked-token persistence.
+    std::fs::write(
+        c.state_dir.join("tokens.json"),
+        serde_json::to_vec(&original).unwrap(),
+    )
+    .unwrap();
+    drop(b);
+    let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
+    let pause = b.pause_epoch("task").unwrap();
+    assert!(b.pause_epoch("other").is_err());
+    std::fs::create_dir_all(c.workspace_dir.join("ws")).unwrap();
+    std::fs::write(
+        c.workspace_dir.join("ws/broker-refresh-required"),
+        b"restore",
+    )
+    .unwrap();
+    let replacements = b.reissue_workspace("ws").unwrap();
+    assert_eq!(replacements.len(), 2);
+    assert!(b.authenticate(&replacements["task"]).is_err());
+    assert_eq!(b.pause_epoch("task").unwrap(), pause);
+    let saved: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(c.state_dir.join("tokens.json")).unwrap()).unwrap();
+    let expiry = |rows: &serde_json::Value| {
+        rows.as_object()
+            .unwrap()
+            .values()
+            .filter(|b| b["task"] == "task")
+            .map(|b| b["expires"].as_u64().unwrap())
+            .max()
+            .unwrap()
+    };
+    assert_eq!(expiry(&saved), expiry(&original));
+    std::fs::remove_file(c.workspace_dir.join("ws/broker-refresh-required")).unwrap();
+    assert!(b.authenticate(&other).is_err());
+    assert!(b.authenticate(&replacements["other"]).is_ok());
+    approve_unpause(&mut b);
+    assert!(b.authenticate(&old).is_err());
+    assert!(b.authenticate(&replacements["task"]).is_ok());
+    drop(b);
+    let b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
+    assert!(b.authenticate(&replacements["task"]).is_ok());
+    let ledger = veg_common::ledger::Ledger::open_owned(
+        &c.state_dir.join("ledger.sqlite"),
+        owner(dir.path()),
+    )
+    .unwrap();
+    assert_eq!(ledger.records_for_actor("broker").unwrap().iter().filter(|r| matches!(&r.data, Payload::Decision {detail:Some(d), ..} if d == "workspace_token_rotated")).count(), 2);
 }

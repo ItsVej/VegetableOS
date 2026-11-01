@@ -4,7 +4,6 @@ import importlib.util
 import json
 import pathlib
 import tempfile
-import tomllib
 import unittest
 
 HERE = pathlib.Path(__file__).parent
@@ -29,8 +28,8 @@ class Instructions(unittest.TestCase):
                 self.assertEqual(opencode['mcp']['veg-mcp']['command'], ['/usr/local/bin/veg-guest', 'mcp'])
                 generic = json.loads((base / '.mcp.json').read_text())
                 self.assertIn('veg-mcp', generic['mcpServers'])
-                self.assertEqual(opencode['mcp']['veg-mcp']['environment']['VEG_TASK_TOKEN'], '{env:VEG_TASK_TOKEN}')
-                self.assertEqual(generic['mcpServers']['veg-mcp']['env']['VEG_TASK_TOKEN'], '${VEG_TASK_TOKEN}')
+                self.assertNotIn('environment', opencode['mcp']['veg-mcp'])
+                self.assertNotIn('env', generic['mcpServers']['veg-mcp'])
                 self.assertEqual((base / 'CLAUDE.md').readlink(), pathlib.Path('AGENTS.md'))
             self.assertNotIn('VEG_TASK_TOKEN', text)
 

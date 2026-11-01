@@ -178,3 +178,16 @@ oversized rows with an explicit `truncated` marker retaining id and trust, so
 clients can advance the cursor. `stop_task` and `checkpoint` accept any valid
 workspace name, including workspaces not started from a template; both only
 narrow the envelope.
+
+Repeating `start_task` on a running workspace refreshes network registration,
+network configuration and T3 owner SSH keys. The node checks the exact delivered
+broker binding: a live token keeps its task ID and absolute expiry and reports
+"already running; token unchanged". A dead token (including expiry or panic
+followed by thaw) is issued and delivered afresh under the same task ID and
+reports "already running; token replaced". Issuance still refuses paused tasks.
+If no host delivery record exists, start uses normal fresh issuance.
+
+Provisioning or token-check/delivery failure on a repeat start goes through
+`finish_start`: the node revokes the binding and stops the VM, failing closed.
+Stop and cleanup failures are reported explicitly. Restored-token recovery maps
+retain their existing failure/retry semantics.

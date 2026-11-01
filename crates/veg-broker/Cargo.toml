@@ -13,7 +13,7 @@ name = "veg-broker"
 path = "src/main.rs"
 
 [dependencies]
-veg-common.workspace = true
+veg-common = { workspace = true, features = ["authz"] }
 
 serde.workspace = true
 serde_json.workspace = true
@@ -24,6 +24,9 @@ tiny_http = "0.12"
 
 [dev-dependencies]
 socket2 = "0.6"
+openssl = "0.10"
+serde_cbor_2 = "0.13"
+webauthn-rs-core = "=0.5.5"
 tempfile = "3"
 
 [lints]

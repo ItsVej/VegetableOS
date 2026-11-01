@@ -43,7 +43,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value, String> {
                 .remove(template)
                 .ok_or("unknown owner-defined template")?;
             let workspace = resolve_template(value)?;
-            // Never create an image, change resource limits, egress or credentials.
+            // Never create an image or change resource limits, egress or host credentials.
             // Starting an existing workspace performs all normal node panic/recovery checks.
             ws::allow_command(&["start".into(), workspace.clone()])?;
             ws::lifecycle("start", &workspace)?;

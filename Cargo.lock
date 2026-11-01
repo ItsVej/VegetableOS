@@ -2650,8 +2650,10 @@ checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 name = "veg-broker"
 version = "0.0.0"
 dependencies = [
+ "openssl",
  "ring",
  "serde",
+ "serde_cbor_2",
  "serde_json",
  "sha2",
  "socket2",
@@ -2659,6 +2661,7 @@ dependencies = [
  "tiny_http",
  "ureq",
  "veg-common",
+ "webauthn-rs-core",
 ]
 
 [[package]]
@@ -2720,6 +2723,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tempfile",
  "toml",
  "ureq",
 ]
@@ -3185,6 +3189,7 @@ dependencies = [
  "serde_cbor_2",
  "serde_json",
  "tempfile",
+ "veg-broker",
  "veg-common",
  "webauthn-rs-core",
 ]

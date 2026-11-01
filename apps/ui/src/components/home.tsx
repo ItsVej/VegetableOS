@@ -59,6 +59,27 @@ export function Home() {
     enabled: !!node,
     retry: false,
   });
+  const paused = useQuery({
+    queryKey: ["paused-tasks", node],
+    queryFn: () => api.get("/owner/nodes/{node}/paused-tasks", node),
+    enabled: !!node,
+    refetchInterval: 30000,
+    retry: false,
+  });
+  const [preparingTask, setPreparingTask] = useState("");
+  async function prepareUnpause(task: string) {
+    setError("");
+    setPreparingTask(task);
+    try {
+      await api.post("/owner/nodes/{node}/tasks/{task}/clear-pause", node, task);
+      await client.invalidateQueries({ queryKey: ["approvals"] });
+      document.getElementById("approvals-title")?.focus();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setPreparingTask("");
+    }
+  }
   const rows = Array.isArray(queue.data) ? queue.data : [];
   async function prepare(thaw: boolean) {
     setError("");
@@ -129,6 +150,21 @@ export function Home() {
             {JSON.stringify(templates.data, null, 2)}
           </pre>
         )}
+        <h3>Paused tasks</h3>
+        <p>Clearing a pause requires a fresh passkey approval. Existing quotas still apply.</p>
+        {paused.isFetching && <p role="status">Loading paused tasks…</p>}
+        {paused.error && <p role="alert">Paused tasks unavailable: {String(paused.error)}</p>}
+        {Array.isArray(paused.data) &&
+          paused.data
+            .filter((task): task is string => typeof task === "string")
+            .map((task) => (
+              <div key={task} className="actions">
+                <span>{task} — paused</span>
+                <Button disabled={!!preparingTask} onClick={() => prepareUnpause(task)}>
+                  {preparingTask === task ? "Preparing…" : `Prepare clear pause for ${task}`}
+                </Button>
+              </div>
+            ))}
         <label htmlFor="template-name">Template name</label>
         <input id="template-name" value={name} onChange={(e) => setName(e.target.value)} />
         <label htmlFor="template-body">Complete template (JSON)</label>

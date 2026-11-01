@@ -45,21 +45,7 @@ pub fn spec() -> Value {
     schemas["OpenAPI"] = json!({"type":"object","required":["openapi","info","paths","components"],"properties":{"openapi":{"type":"string"},"info":{"type":"object","additionalProperties":true},"paths":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"components":{"type":"object","additionalProperties":true},"servers":{"type":"array","items":{"type":"object","additionalProperties":true}}}});
     for (method, path) in crate::api::ROUTES {
         let op = &mut spec["paths"][*path][*method];
-        let schema = match (*method, *path) {
-            ("get", "/owner/approvals") => json!({"$ref":"#/components/schemas/Queue"}),
-            (_, "/owner/tasks" | "/owner/completions") => {
-                json!({"$ref":"#/components/schemas/Projection"})
-            }
-            (_, "/owner/openapi.json") => json!({"$ref":"#/components/schemas/OpenAPI"}),
-            (_, "/owner/panic") => json!({"$ref":"#/components/schemas/FleetResult"}),
-            ("get", "/owner/nodes/{node}/templates") => {
-                json!({"type":"object","additionalProperties":{"$ref":"#/components/schemas/Template"}})
-            }
-            ("post", "/owner/nodes/{node}/templates/{name}" | "/owner/nodes/{node}/thaw") => {
-                json!({"$ref":"#/components/schemas/Pending"})
-            }
-            _ => json!({"$ref":"#/components/schemas/Result"}),
-        };
+        let schema = response_schema(method, path);
         let local_read = *method == "get" && !path.contains("{node}");
         let mut responses = json!({"200":{"description":"Success","content":{"application/json":{"schema":schema}}},"403":{"description":"Owner session required"}});
         if !local_read {
@@ -84,7 +70,6 @@ pub fn spec() -> Value {
         }
         op["responses"] = responses;
     }
-
     let metrics = json!({"type":"object","additionalProperties":{"type":"number","minimum":0}});
     let series = json!({"type":"object","required":["node","workspace","trust","points","workspaces","alerts"],"properties":{
         "node":{"type":"string"},"workspace":{"type":["string","null"]},"trust":{"const":"untrusted"},
@@ -107,6 +92,32 @@ fn extend_paths(spec: &mut Value) {
     push_paths(spec);
     bot_paths(spec);
 }
+fn response_schema(method: &str, path: &str) -> Value {
+    match (method, path) {
+        ("get", "/owner/nodes/{node}/paused-tasks") => {
+            json!({"type":"array","items":{"type":"string"}})
+        }
+        ("get", "/owner/approvals") => json!({"$ref":"#/components/schemas/Queue"}),
+        (_, "/owner/tasks" | "/owner/completions") => {
+            json!({"$ref":"#/components/schemas/Projection"})
+        }
+        (_, "/owner/openapi.json") => json!({"$ref":"#/components/schemas/OpenAPI"}),
+        (_, "/owner/panic") => json!({"$ref":"#/components/schemas/FleetResult"}),
+        ("get", "/owner/nodes/{node}/templates") => {
+            json!({"type":"object","additionalProperties":{"$ref":"#/components/schemas/Template"}})
+        }
+        (
+            "post",
+            "/owner/nodes/{node}/templates/{name}"
+            | "/owner/nodes/{node}/thaw"
+            | "/owner/nodes/{node}/tasks/{task}/clear-pause",
+        ) => {
+            json!({"$ref":"#/components/schemas/Pending"})
+        }
+        _ => json!({"$ref":"#/components/schemas/Result"}),
+    }
+}
+
 fn push_paths(spec: &mut Value) {
     for (method, path, schema) in [
         ("get", "/owner/push", Value::Null),

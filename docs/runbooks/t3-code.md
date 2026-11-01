@@ -99,7 +99,16 @@ are never approved for egress. No Claude model or agent runs in the fleet.
    start replaces its SSH policy and owner public keys through Incus vsock,
    generates a per-instance host identity, then enables SSH. The generic template
    remains key-free with SSH masked. Owner key rotation takes effect for a guest
-   on its next workspace start; rerun init with the complete owner key set first.
+   on its next workspace start, including a repeat start while running; rerun
+   init with the complete owner key set first. Repeat start refreshes network
+   registration/configuration and T3 provisioning. It checks the delivered broker
+   binding: live tokens stay unchanged; dead tokens after expiry or panic/thaw
+   are replaced through normal issuance and delivery under the same task ID
+   (paused tasks still refuse issuance). Output says "token unchanged" or
+   "token replaced" accordingly. Missing host delivery records use fresh issuance.
+   A repeat-start provisioning failure goes through `finish_start`, revoking the
+   binding and stopping the VM to fail closed; cleanup/stop failures are reported.
+   Restored-token recovery maps retain their failure/retry semantics.
 3. Run `veg workspace ssh-config <workspace>` on the workstation. It reads the
    single hub alias from `~/.ssh/config`, queries that hub's public node workspace
    identity, validates every interpolated value and prints a stanza. Install the

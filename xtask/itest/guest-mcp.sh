@@ -88,25 +88,29 @@ c['listen']='10.231.0.1:8444'; p.write_text(json.dumps(c))
 REBIND
 systemctl start veg-broker.service
 # Keep the node side root-only, never listening on another guest port.
-python3 - <<'TOKEN'
-import socket,json,pathlib,time
-# Type=exec returns before the broker replaces its stale socket after restart.
-deadline=time.monotonic()+30
+# Type=exec can return before the broker replaces its old control socket.
+python3 - <<'READY'
+import socket, json, time
+deadline = time.monotonic() + 30
 while True:
-    s=socket.socket(socket.AF_UNIX); s.settimeout(3)
     try:
-        s.connect('/var/lib/vegetableos/broker/control.sock')
+        with socket.socket(socket.AF_UNIX) as control:
+            control.settimeout(3)
+            control.connect('/var/lib/vegetableos/broker/control.sock')
+            control.sendall(b'{"command":"paused_tasks"}\n')
+            assert 'result' in json.loads(control.makefile().readline())
         break
-    except (FileNotFoundError, ConnectionRefusedError):
-        s.close()
+    except (OSError, ValueError, AssertionError):
         if time.monotonic() >= deadline: raise
         time.sleep(.1)
-s.sendall(b'{"command":"issue","workspace":"alpha","task":"task","ttl":600}\n')
-token=json.loads(s.makefile().readline())['result']
-p=pathlib.Path('/run/tenant-test/token');p.write_text(token);p.chmod(0o600)
-TOKEN
+READY
+# Task start issues and delivers through the node, without an environment token.
+veg-node workspace start alpha
+[[ $(incus exec ws-alpha -- stat -c '%a:%u:%g' /run/veg-task-token) == 600:1000:1000 ]]
+incus exec ws-alpha -- runuser -u ubuntu -- test -r /run/veg-task-token
+incus exec ws-alpha -- runuser -u nobody -- test ! -r /run/veg-task-token
 incus file push guest-mcp.py ws-alpha/tmp/guest-mcp.py
-incus exec ws-alpha -- runuser -u ubuntu -- env HOME=/home/ubuntu VEG_TASK_TOKEN="$(cat /run/tenant-test/token)" python3 /tmp/guest-mcp.py
+incus exec ws-alpha -- runuser -u ubuntu -- env HOME=/home/ubuntu python3 /tmp/guest-mcp.py
 [[ $(find /var/lib/vegetableos/snapshots/alpha -maxdepth 1 -name '*.json' ! -name 'tenant-*' -printf '%f\n' | sort) == "$owner_snapshots" ]]
 # A successful protocol response must correspond to a real durable tenant pair.
 mapfile -t tenant_snapshots < <(find /var/lib/vegetableos/snapshots/alpha -maxdepth 1 -name 'tenant-*.json')
@@ -120,10 +124,21 @@ c=sqlite3.connect('/var/lib/vegetableos/broker/ledger.sqlite')
 assert c.execute("SELECT count(*) FROM records WHERE node = 'itest-node' AND trust = 'untrusted' AND kind = 'tenant_request' AND payload LIKE '%726571756573745f7075626c697368%'").fetchone()[0] > 0
 assert c.execute("SELECT count(*) FROM records WHERE kind = 'approval' AND trust = 'untrusted'").fetchone()[0] == 0
 LEDGER
-systemctl stop veg-broker.service
 veg-node workspace verify alpha
-veg-node workspace stop alpha
+python3 - <<'REVOKED'
+import subprocess, urllib.request, urllib.error
+# Keep the handle in memory, never argv, logs or instance configuration.
+token = subprocess.check_output(['incus','exec','ws-alpha','--','cat','/run/veg-task-token'], text=True)
+subprocess.run(['veg-node','workspace','stop','alpha'], check=True)
+request = urllib.request.Request('http://10.231.0.1:8444/v1/models', headers={'Authorization': 'Bearer '+token})
+try:
+    urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request)
+    raise AssertionError('stopped token still admitted')
+except urllib.error.HTTPError as error:
+    assert error.code == 401, error.code
+REVOKED
 veg-node workspace delete alpha
 incus list --format json | jq -e 'type == "array" and all(.[]; (.name | type) == "string" and .name != "ws-alpha")'
 incus storage volume list workspaces --format json | jq -e 'type == "array" and all(.[]; (.name | type) == "string" and .name != "ws-alpha")'
+systemctl stop veg-broker.service
 echo GUEST-MCP-SUITE-COMPLETE

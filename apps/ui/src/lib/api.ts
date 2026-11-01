@@ -31,7 +31,8 @@ export const api = {
       "POST",
       path
         .replace("{node}", encodeURIComponent(node ?? ""))
-        .replace("{name}", encodeURIComponent(name ?? "")),
+        .replace("{name}", encodeURIComponent(name ?? ""))
+        .replace("{task}", encodeURIComponent(name ?? "")),
       body,
     ),
   queue: () => request("GET", "/owner/approvals") as Promise<Queue>,

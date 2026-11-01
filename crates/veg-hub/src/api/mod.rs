@@ -25,12 +25,14 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/approvals"),
     ("post", "/owner/approvals"),
     ("get", "/owner/tasks"),
+    ("get", "/owner/nodes/{node}/paused-tasks"),
     ("get", "/owner/completions"),
     ("get", "/owner/nodes/{node}/templates"),
     ("post", "/owner/nodes/{node}/templates/{name}"),
     ("post", "/owner/nodes/{node}/panic"),
     ("post", "/owner/panic"),
     ("post", "/owner/nodes/{node}/thaw"),
+    ("post", "/owner/nodes/{node}/tasks/{task}/clear-pause"),
     ("get", "/owner/openapi.json"),
 ];
 type Shared = Arc<Mutex<Inbox>>;
@@ -56,12 +58,14 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/approvals") => get(approvals),
             ("post", "/owner/approvals") => post(approve),
             ("get", "/owner/tasks") => get(tasks),
+            ("get", "/owner/nodes/{node}/paused-tasks") => get(paused_tasks),
             ("get", "/owner/completions") => get(completions),
             ("get", "/owner/nodes/{node}/templates") => get(templates),
             ("post", "/owner/nodes/{node}/templates/{name}") => post(template),
             ("post", "/owner/nodes/{node}/panic") => post(panic_node),
             ("post", "/owner/panic") => post(panic_fleet),
             ("post", "/owner/nodes/{node}/thaw") => post(thaw),
+            ("post", "/owner/nodes/{node}/tasks/{task}/clear-pause") => post(clear_pause),
             ("get", "/owner/openapi.json") => get(|| async { Json(crate::openapi::spec()) }),
             _ => unreachable!("route without a handler"),
         };
@@ -126,15 +130,19 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/metrics"
             | "/owner/nodes/{node}/workspaces/{workspace}/metrics"
             | "/owner/tasks"
+            | "/owner/nodes/{node}/paused-tasks"
             | "/owner/completions"
             | "/owner/nodes/{node}/templates"
             | "/owner/openapi.json",
         ) => Route::OwnerRead,
-        ("POST", "/owner/nodes/{node}/bot") => Route::PrepareOperation,
         ("POST", "/owner/approvals") => Route::RelayAssertion,
-        ("POST", "/owner/nodes/{node}/templates/{name}" | "/owner/nodes/{node}/thaw") => {
-            Route::PrepareOperation
-        }
+        (
+            "POST",
+            "/owner/nodes/{node}/bot"
+            | "/owner/nodes/{node}/templates/{name}"
+            | "/owner/nodes/{node}/thaw"
+            | "/owner/nodes/{node}/tasks/{task}/clear-pause",
+        ) => Route::PrepareOperation,
         ("POST", "/owner/panic" | "/owner/nodes/{node}/panic") => Route::Panic,
         _ => Route::Unknown,
     }
@@ -260,6 +268,9 @@ async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value>
     }
     Ok(pending)
 }
+async fn paused_tasks(Path(n): Path<String>) -> Result<Value> {
+    node(n, vec!["paused-tasks".into()]).await
+}
 async fn templates(Path(n): Path<String>) -> Result<Value> {
     node(n, vec!["templates".into()]).await
 }
@@ -272,6 +283,12 @@ async fn template(
         return Err(error("template must be an object"));
     }
     prepare(s, n, vec!["prepare-template".into(), name, v.to_string()]).await
+}
+async fn clear_pause(
+    State(s): State<Shared>,
+    Path((n, task)): Path<(String, String)>,
+) -> Result<Value> {
+    prepare(s, n, vec!["prepare-clear-pause".into(), task]).await
 }
 async fn thaw(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
     prepare(s, n, vec!["prepare-thaw".into()]).await

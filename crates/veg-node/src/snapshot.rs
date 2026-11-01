@@ -168,7 +168,7 @@ struct Record {
     #[serde(default = "unknown_mutation")]
     mutation_started: bool,
 }
-fn directory(project: &str) -> Result<PathBuf, String> {
+pub(crate) fn directory(project: &str) -> Result<PathBuf, String> {
     let dir = root().join(project);
     safe_path(&dir)?;
     fs::DirBuilder::new()
@@ -178,7 +178,7 @@ fn directory(project: &str) -> Result<PathBuf, String> {
         .map_err(|e| e.to_string())?;
     Ok(dir)
 }
-fn durable(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+pub(crate) fn durable(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
     let path = dir.join(name);
     let tmp = dir.join(".pending");
     safe_path(&path)?;
@@ -279,6 +279,8 @@ fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
                 | "broker-refresh-required"
                 | "template-upgrade.json"
                 | "guest-image.json"
+                | "broker-tokens.json"
+                | "delivered-binding.json"
                 | CAPTURE_FREEZE
         ) {
             continue;
@@ -727,16 +729,17 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
         validate_target(&target, &volume, project)?;
     }
     crate::pool::snapshot_admit()?;
-    ws::lifecycle("stop", project)?;
+    // This is a temporary maintenance stop, not task termination. Preserve the
+    // bindings so rotation can retain task identity, pause state and expiry.
+    // The VM's /run tmpfs disappears; start later delivers the replacement.
+    ws::maintenance_stop(project, &ws::checked_instance(project)?)?;
     with_pre_snapshot(
         || capture(project, Kind::Clean, &[name])?.ok_or("clean capture skipped".into()),
         |pre| {
             let dir = directory(project)?;
             with_restore_barrier(&dir, name, &pre.name, || {
                 println!("PRE-RESTORE-SNAPSHOT: {}", pre.name);
-                // P3 seam: persist BEFORE rollback, outside the guest and snapshot pair.
-                // Broker must revoke the previous binding and issue a fresh one before
-                // clearing this marker/allowing broker access. No credentials exist yet.
+                // Persist before rollback, outside the guest and snapshot pair.
                 durable(
                 &dir,
                 "broker-refresh-required",
@@ -760,13 +763,37 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
                     ws::apply_template(project, &restored)?;
                 }
                 ws::checked_instance(project)?;
+                refresh_broker(&dir, || {
+                    crate::panic::broker_request(
+                        &json!({"command":"reissue_workspace","workspace":project}),
+                    )
+                })?;
                 println!(
-                    "WORKSPACE-RESTORED: {project} {name}; VM left stopped; broker refresh required when P3 is enabled"
+                    "WORKSPACE-RESTORED: {project} {name}; VM left stopped; next workspace start delivers replacement task token"
                 );
                 Ok(())
             })
         },
     )
+}
+// Remove and fsync before delivering to the host provisioner. Failure never prints tokens.
+pub(crate) fn take_broker_tokens(dir: &Path) -> Result<Vec<u8>, String> {
+    let bytes = fs::read(dir.join("broker-tokens.json")).map_err(|e| e.to_string())?;
+    remove(dir, "broker-tokens.json")?;
+    Ok(bytes)
+}
+fn refresh_broker(
+    dir: &Path,
+    reissue: impl FnOnce() -> Result<String, String>,
+) -> Result<(), String> {
+    let result = (|| {
+        let tokens = reissue()?;
+        let _: std::collections::BTreeMap<String, String> =
+            serde_json::from_str(&tokens).map_err(|e| e.to_string())?;
+        durable(dir, "broker-tokens.json", tokens.as_bytes())?;
+        remove(dir, "broker-refresh-required")
+    })();
+    result.map_err(|e: String| format!("broker token re-issue failed; workspace stays blocked and stopped; retain restore.json and broker-refresh-required: {e}"))
 }
 fn validate_target(instance: &Value, volume: &Value, project: &str) -> Result<(), String> {
     let instance = json!({"name":format!("ws-{project}"), "type":"virtual-machine",
@@ -948,13 +975,24 @@ fn tick() -> Result<(), String> {
 }
 pub(crate) fn accepts(args: &[String]) -> bool {
     matches!(args, [a] if a == "snapshot-tick")
-        || matches!(args, [a,_] if a == "snapshot" || a == "snapshots" || a == "checkpoint" || a == "tenant-checkpoint")
+        || matches!(args, [a,_] if a == "snapshot" || a == "snapshots" || a == "take-broker-tokens" || a == "checkpoint" || a == "tenant-checkpoint")
         || matches!(args, [a,_,flag] if a == "snapshot" && flag == "--stop")
         || matches!(args, [a,_,_,flag] if a == "restore" && (flag == "--break-glass" || flag == "--prepare"))
         || matches!(args, [a,_,_,flag,_] if a == "restore" && flag == "--approval")
 }
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     match args[0].as_str() {
+        "take-broker-tokens" => {
+            if crate::init::effective_uid()? != "0" {
+                return Err("token delivery requires root".into());
+            }
+            // workspace::run already holds the operation lock.
+            let tokens = take_broker_tokens(&directory(&args[1])?)?;
+            std::io::stdout()
+                .lock()
+                .write_all(&tokens)
+                .map_err(|e| e.to_string())
+        }
         "snapshot-tick" => tick(),
         "tenant-checkpoint" => capture(&args[1], Kind::Tenant, &[])?
             .ok_or_else(|| "checkpoint skipped: pool admission".into())
@@ -1237,6 +1275,34 @@ mod tests {
         .unwrap();
         assert!(!dir.join("restore.json").exists());
         allow_start("alpha").unwrap();
+    }
+    #[test]
+    fn reissue_failure_keeps_restore_barriers_and_success_persists_tokens() {
+        let _journal = Journal::new();
+        let dir = directory("alpha").unwrap();
+        durable(&dir, "broker-refresh-required", b"pending").unwrap();
+        let error = with_restore_barrier(&dir, "clean-1-0", "clean-2-0", || {
+            refresh_broker(&dir, || Err("unavailable".into()))
+        })
+        .unwrap_err();
+        assert!(error.contains("workspace stays blocked"));
+        assert!(dir.join("restore.json").exists());
+        assert!(dir.join("broker-refresh-required").exists());
+        assert!(allow_start("alpha").is_err());
+        refresh_broker(&dir, || Ok(r#"{"task":"replacement"}"#.into())).unwrap();
+        assert!(!dir.join("broker-refresh-required").exists());
+        assert_eq!(
+            fs::read_to_string(dir.join("broker-tokens.json")).unwrap(),
+            r#"{"task":"replacement"}"#
+        );
+    }
+    #[test]
+    fn token_delivery_removes_private_file_before_returning_bytes() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("broker-tokens.json"), b"private tokens").unwrap();
+        assert_eq!(take_broker_tokens(dir.path()).unwrap(), b"private tokens");
+        assert!(!dir.path().join("broker-tokens.json").exists());
+        assert!(take_broker_tokens(dir.path()).is_err());
     }
     #[test]
     fn pending_pair_blocks_later_operations() {

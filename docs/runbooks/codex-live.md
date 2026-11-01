@@ -108,17 +108,40 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
    receive lock, root publication repository and root-only publication config
    exactly as in that README. Enable only that receiver instance. Apply a
    filesystem quota. Record the trusted default and initial target head.
-6. Start an owner-defined template-based task in a fresh workspace. The current
-   host control seam is manual: send `issue` with the bound workspace/task and
-   short TTL to the root-only broker control socket. Deliver its result through
-   host provisioning to the Codex process as `VEG_TASK_TOKEN`, never in argv,
-   logs, the template, a committed file or the publisher. Never put it in Incus
-   instance config (`environment.*`, `user.*`, cloud-init or any other key):
+6. Start an owner-defined template-based task in a fresh workspace through the
+   fleet MCP/hub, or run `veg-node workspace start WORKSPACE` as node root.
+   The node issues a workspace-bound task handle through the root-only broker
+   control socket and pushes it over Incus stdin to `/run/veg-task-token`, mode
+   0600, owned by the template's ubuntu user (UID/GID 1000). The MCP and Codex
+   launcher read that file when `VEG_TASK_TOKEN` is absent. Tokens never enter
+   argv, logs, Incus configuration, cloud-init, `environment.*` or the template:
    restore rolls instance config back, which would put a revoked token back in
-   the guest (the broker still refuses it, but the guest must not hold it). For
-   a restored workspace invalidate old tokens before clearing the restore
-   barrier. Run the launcher with an allowlisted model and ask for a harmless
-   text change in the test repo.
+   the guest.
+   Failed issue or delivery refuses task start and stops the VM; cleanup failures
+   are reported explicitly. Fresh-start failure revokes bindings. Before restored
+   delivery succeeds, failure retains the host map and live bindings for retry
+   with the original task ID and remaining TTL. The task handle expires after 24 hours;
+   stop/start through the node to obtain a new one without resetting task quotas.
+   Stop/delete revokes all workspace bindings and removes the guest copy (the
+   `/run` tmpfs disappears when a stopped VM shuts down).
+   Restore rotates bindings behind its durable barrier and saves a private host
+   map outside the restored disks. The VM stays stopped; its next workspace start
+   delivers the replacement through the same Incus channel and deletes/fsyncs
+   the host map only after successful delivery. A dead or expired replacement
+   gets fresh 24-hour issuance under its original task ID, subject to pause checks.
+   More than one active restored task refuses start and retains the map for
+   root-only `veg-node workspace take-broker-tokens WORKSPACE` recovery: the
+   current workspace launcher supports one task user/token.
+   Repeating start on a running workspace re-runs provisioning and keeps a live
+   token ("already running; token unchanged"), or replaces a dead one under the
+   same task ID ("already running; token replaced"); a failure revokes and stops.
+   Delete skips the broker when both VM and volume are absent; an existing
+   workspace cannot be deleted while the broker is down because revocation must
+   succeed first.
+   Failed re-issue retains restore barriers; follow the
+   [broker recovery procedure](../operations/broker.md), never remove the marker
+   merely to resume. Run the launcher with an allowlisted model and ask for a
+   harmless text change in the test repo.
 7. Have Codex commit to `agent/<task>`. The guest-to-publisher Git transport is
    still a documented seam: do **not** invent a host port or mount the receiver
    socket. Until a workspace-identity-bound broker transport exists, transfer a
@@ -134,7 +157,14 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
 9. Complete live acceptance: real credential failure/status mapping, stripped
    limits and reported actual usage, reservations/settlement, synthetic overrun
    pause surviving restart, and explicit owner recovery. Do not force real spend
-   overruns. Keep the live route paused if any evidence is missing or ambiguous.
+   overruns. Unpause requires a new node-issued `clear-pause` operation and fresh
+   passkey approval in Canopy for hub, bearer, Access and fleet MCP paths. Root on
+   the host's broker control socket is trusted and can clear a pause directly.
+   The ledger's `detail` field distinguishes `overrun_pause_cleared_node_relay`
+   (the node relayed after consuming the passkey) from `overrun_pause_cleared`
+   (direct host control). This provenance is host-asserted, not proof against root.
+   Wrong digest,
+   replay, expiry and bearer-only attempts must fail. Keep the live route paused if any evidence is missing or ambiguous.
 
 ## Evidence and remaining live checks
 

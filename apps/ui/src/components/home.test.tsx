@@ -81,3 +81,48 @@ it("keeps the node result visible after the approval card disappears on refresh"
   ).toBe(true);
   vi.restoreAllMocks();
 });
+
+it("lists paused tasks and prepares a clear-pause approval without applying it", async () => {
+  const { fireEvent, waitFor } = await import("@testing-library/react");
+  const fetch = vi.fn(async (url: string, options: RequestInit) => ({
+    ok: true,
+    json: async () => (url.endsWith("/paused-tasks") ? ["Task_1"] : options.method === "POST" ? {} : []),
+  }));
+  vi.stubGlobal("fetch", fetch);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Home />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText("Bed identity"), { target: { value: "node-a" } });
+  expect(await screen.findByText("Task_1 — paused")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Prepare clear pause for Task_1" }));
+  await waitFor(() =>
+    expect(fetch).toHaveBeenCalledWith(
+      "/owner/nodes/node-a/tasks/Task_1/clear-pause",
+      expect.objectContaining({ method: "POST" }),
+    ),
+  );
+  expect(fetch.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
+  expect(screen.getByRole("heading", { name: "Approvals & change sets" })).toHaveFocus();
+});
+it("shows preparation failure and leaves the task paused", async () => {
+  const { fireEvent } = await import("@testing-library/react");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options: RequestInit) => ({
+      ok: options.method !== "POST",
+      status: 409,
+      json: async () => (url.endsWith("/paused-tasks") ? ["task"] : []),
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Home />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(screen.getByLabelText("Bed identity"), { target: { value: "node-a" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Prepare clear pause for task" }));
+  expect(await screen.findByText(/Hub error 409/)).toBeVisible();
+  expect(screen.getByText("task — paused")).toBeVisible();
+});

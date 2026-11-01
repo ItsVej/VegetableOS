@@ -43,6 +43,8 @@ class ConfigTest(unittest.TestCase):
             'wire_api': 'responses', 'env_key': 'VEG_TASK_TOKEN',
             'requires_openai_auth': False, 'request_max_retries': 0, 'stream_max_retries': 0}})
         self.assertEqual(config['mcp_servers']['veg-mcp']['args'], ['mcp'])
+        # Codex passes the task token through to veg-mcp; veg-mcp also reads /run/veg-task-token itself.
+        self.assertEqual(config['mcp_servers']['veg-mcp']['env_vars'], ['VEG_TASK_TOKEN'])
         self.assertFalse(config['analytics']['enabled'])
         self.assertFalse(config['check_for_update_on_startup'])
         self.assertEqual(config['forced_login_method'], 'api')
@@ -99,6 +101,7 @@ class InstallTest(unittest.TestCase):
                 self.assertEqual(config['model_providers']['vegetableos']['env_key'], 'VEG_TASK_TOKEN')
                 self.assertEqual(config['mcp_servers']['veg-mcp']['command'], '/usr/local/bin/veg-guest')
                 self.assertEqual(config['mcp_servers']['veg-mcp']['args'], ['mcp'])
+                self.assertEqual(config['mcp_servers']['veg-mcp']['env_vars'], ['VEG_TASK_TOKEN'])
             # Exact installed file set proves notices stay under doc/ and bundled runtimes stay out.
             installed = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob('*') if p.is_file()}
             self.assertEqual(installed, expected)
@@ -107,6 +110,18 @@ class InstallTest(unittest.TestCase):
 
 
 class LauncherTest(unittest.TestCase):
+    def test_delivered_token_and_environment_precedence(self):
+        with patch.dict(os.environ, {}, clear=True), \
+             patch.object(launcher.Path, 'read_text', return_value='delivered-token'):
+            launcher.task_token()
+            self.assertEqual(os.environ['VEG_TASK_TOKEN'], 'delivered-token')
+            with patch.object(launcher.Path, 'read_text', side_effect=AssertionError):
+                launcher.task_token()
+        with patch.dict(os.environ, {}, clear=True), \
+             patch.object(launcher.Path, 'read_text', side_effect=FileNotFoundError), \
+             self.assertRaises(SystemExit):
+            launcher.task_token()
+
     def test_refusals(self):
         for args in (['login'], ['logout'], ['-a', 'never', 'login'], ['--add-dir', '/tmp', 'logout'],
                      ['--unknown-option', 'value', 'login'], ['--x', 'a', '--y', 'b', 'login'], ['--x', 'exec', 'login'], ['mcp', 'login', 'server'], ['mcp', 'logout', 'server'], ['exec', '-c', 'x=1'],
@@ -121,7 +136,7 @@ class LauncherTest(unittest.TestCase):
         launcher.validate(['exec', 'login'])
         with patch.object(sys, 'argv', ['codex', 'exec', 'login']), \
              patch.dict(os.environ, {k: 'canary' for k in
-                 ('OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CHATGPT_BASE_URL', 'CODEX_API_KEY')}), \
+                 ('OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CHATGPT_BASE_URL', 'CODEX_API_KEY', 'VEG_TASK_TOKEN')}), \
              patch.object(launcher.os, 'execv') as execute, \
              patch.object(launcher.Path, 'read_text', return_value=(ROOT / 'codex.toml').read_text()):
             launcher.main()

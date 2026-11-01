@@ -26,7 +26,9 @@ Snapshots restore local disk only; they cannot undo pushes, messages or spend.
 `veg-mcp` runs `veg-guest mcp` over stdio and is pre-registered in agent configurations.
 Tools: `worktree` (local btrfs helper), `status`, `checkpoint`, `request_egress`,
 `request_publish`, `ask_owner`, `budget`, `metrics` (only this workspace's usage).
-Host operations go through the task-scoped broker. All guest input is untrusted.
+Host operations go through the task-scoped broker. The node delivers a private
+`/run/veg-task-token` file for the ubuntu process user at task start; the MCP and
+Codex launcher read it automatically. All guest input is untrusted.
 There are no fleet, approval, restore, policy or budget-increase tools.
 
 ## Tool inventory
@@ -41,8 +43,8 @@ There are no fleet, approval, restore, policy or budget-increase tools.
     for home in ('etc/skel', 'home/ubuntu', 'root'):
         directory = root / home
         for relative, content in {
-            '.config/opencode/opencode.json': json.dumps({'mcp': {'veg-mcp': {'type': 'local', 'command': ['/usr/local/bin/veg-guest', 'mcp'], 'enabled': True, 'environment': {'VEG_TASK_TOKEN': '{env:VEG_TASK_TOKEN}'}}}}, indent=2) + '\n',
-            '.mcp.json': json.dumps({'mcpServers': {'veg-mcp': {'command': '/usr/local/bin/veg-guest', 'args': ['mcp'], 'env': {'VEG_TASK_TOKEN': '${VEG_TASK_TOKEN}'}}}}, indent=2) + '\n',
+            '.config/opencode/opencode.json': json.dumps({'mcp': {'veg-mcp': {'type': 'local', 'command': ['/usr/local/bin/veg-guest', 'mcp'], 'enabled': True}}}, indent=2) + '\n',
+            '.mcp.json': json.dumps({'mcpServers': {'veg-mcp': {'command': '/usr/local/bin/veg-guest', 'args': ['mcp']}}}, indent=2) + '\n',
         }.items():
             path = directory / relative
             path.parent.mkdir(parents=True, exist_ok=True)

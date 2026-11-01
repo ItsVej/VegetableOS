@@ -12,6 +12,7 @@ mod panic;
 mod pool;
 mod snapshot;
 mod t3_access;
+mod task_token;
 mod telemetry;
 mod vsock;
 mod workspace;

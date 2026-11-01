@@ -29,6 +29,18 @@ impl Broker {
 
     pub(crate) fn tenant_scope(&self, token: &str) -> Result<(String, String)> {
         let binding = self.tokens.get(&crate::hash(token)).ok_or("unauthorized")?;
+        // Status may inspect a paused task, but a restored token must not reach
+        // even that exception while the node is rotating credentials.
+        if self
+            .config
+            .workspace_dir
+            .join(&binding.workspace)
+            .join("broker-refresh-required")
+            .try_exists()
+            .map_err(|_| "restore barrier unavailable")?
+        {
+            return Err("restore pending".into());
+        }
         if binding.expires <= crate::now() {
             return Err("revoked".into());
         }

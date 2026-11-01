@@ -63,6 +63,13 @@ pub fn tools() -> Value {
     Value::Array(definitions.into_iter().map(|(name, description, properties, required)| json!({"name":name,"description":description,"inputSchema":{"type":"object","properties":properties,"required":required,"additionalProperties":false}})).collect())
 }
 
+fn task_token(environment: Option<String>, path: &std::path::Path) -> Result<String, String> {
+    environment.map_or_else(
+        || std::fs::read_to_string(path).map_err(|_| "task token unavailable".into()),
+        Ok,
+    )
+}
+
 fn call(name: &str, args: &Value) -> Result<Value, String> {
     if name == "worktree" {
         let name = args["name"].as_str().ok_or("name required")?;
@@ -80,7 +87,10 @@ fn call(name: &str, args: &Value) -> Result<Value, String> {
         return Err("unknown tool".into());
     }
     // Task tokens are scoped, revocable handles, never model/host credentials.
-    let token = std::env::var("VEG_TASK_TOKEN").map_err(|_| "task token unavailable")?;
+    let token = task_token(
+        std::env::var("VEG_TASK_TOKEN").ok(),
+        std::path::Path::new("/run/veg-task-token"),
+    )?;
     if token.is_empty()
         || !token
             .bytes()
@@ -176,6 +186,21 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
+    use super::task_token;
+    #[test]
+    fn delivered_task_token_is_read_unless_environment_is_present() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("token");
+        std::fs::write(&file, "delivered-token").unwrap();
+        assert_eq!(task_token(None, &file).unwrap(), "delivered-token");
+        assert_eq!(
+            task_token(Some("environment-token".into()), &file).unwrap(),
+            "environment-token"
+        );
+        std::fs::remove_file(&file).unwrap();
+        assert!(task_token(None, &file).is_err());
+    }
+
     #[test]
     fn rejects_invalid_worktree_names_and_oversized_lines() {
         for args in [
