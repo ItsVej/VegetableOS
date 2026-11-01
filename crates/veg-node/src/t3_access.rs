@@ -64,9 +64,10 @@ pub(crate) fn check_jump(text: &str, addresses: &[String]) -> Result<(), String>
     Ok(())
 }
 fn owner_keys() -> Result<String, String> {
-    let path = Path::new("/root/.ssh/authorized_keys");
-    crate::init::safe_path(path)?;
-    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let home = fs::canonicalize("/root").map_err(|e| e.to_string())?;
+    let path = home.join(".ssh/authorized_keys");
+    crate::init::safe_path(&path)?;
+    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
     parse_owner_keys(&text)
 }
 fn parse_owner_keys(text: &str) -> Result<String, String> {

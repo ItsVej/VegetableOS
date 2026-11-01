@@ -1,0 +1,50 @@
+## Verdict: not clean. One Medium finding in the HEAD~1 test change; HEAD itself is clean apart from two nits
+
+### Medium: the `t3-access.sh` positive control checks the wrong port, so the suite can never pass
+**`xtask/itest/t3-access.sh:42`** (HEAD~1). The script reads bytes `frame[14+ihl:16+ihl]`, which hold the TCP **source** port, and counts a frame only when that port is 22. But every probe during the capture goes from the host to the guest's port 22:
+- `ssh ubuntu@alpha`;
+- the `-W alpha:22` hop through `veg-jump`;
+- the `connect` from `10.231.0.1` to `alpha:22`.
+
+So every segment from `10.231.0.1` that the guest sees has **destination** port 22 and a random high source port. A segment from `10.231.0.1` with source port 22 would only appear if the guest connected to the host's sshd. Nothing does that inside the window; the ws-beta check runs after the capture stops, from another VM. `control` therefore stays 0, and `test "$sniff_control" -gt 0` at line 97 always fails.
+
+This fails closed (no false pass), but the suite cannot pass, so the T9 SSH admission checks after line 97 never get a run that completes. The T10 record lists bench evidence for the other suites but not `IT t3-access`, which fits.
+
+**Fix:** compare the destination port instead: `int.from_bytes(frame[16+ihl:18+ihl],"big")==22` with `len(frame)>=14+ihl+4`. Also correct the comment, which says "source port 22". Optionally confirm the TCP SYN flag so the count means a real handshake started.
+
+### HEAD (#VOBP4T10): no blocking findings
+
+**Hub result path (`crates/veg-hub/src/api/mod.rs:121-158`)**
+- **Can't be spoofed:** the temp directory is created fresh with a random name, mode 0700, under the root-only `/var/lib/vegetableos`. The hub already had `ReadWritePaths` there, so its sandbox is no wider. The broker covers that path with a `TemporaryFileSystem` and fleet-discovery has it `Inaccessible`. Guests have no path to it.
+- **Can't truncate into a wrong success:** `--wait` still returns the service's exit status, and stdout is read only after success, when the process has exited. A `RuntimeMaxSec` kill or a non-zero exit gives 409. A missing or unparseable last line is still an error.
+- **Stays fixed:** the program is still the fixed `/usr/bin/veg-node control` with arguments only. The temp paths are alphanumeric, so the `--property=` values can't be injected into. Using `/var/lib` rather than `/tmp` correctly avoids the hub's `PrivateTmp`.
+- **Errors:** the 409 body now joins systemd-run's stderr with node stderr. This exposes nothing beyond what `--pipe` already did.
+
+**Broker unit (`veg-broker.service`)**
+- Removing `BindPaths` only narrows the sandbox: it was a writable bind of a path the broker could already see.
+- `connect()` works on the read-only `/run` that `ProtectSystem=strict` leaves, and bench `IT guest-mcp` passed this way.
+- The `units.sh` and `cliproxyapi.sh` checks now require that no `BindPaths` exists, which is stricter, not weaker.
+
+**tmpfiles:** `d /var/lib/vegetableos 0700 root root` matches what the hub's startup path-safety check expects. No non-root unit needs to traverse that directory; the DynamicUser units either don't use it or mark it inaccessible.
+
+**`t3_access.rs:67`:** `canonicalize("/root")` then `safe_path` is the same pattern `init.rs:498` already uses. The resolved path is still checked for symlinks, root ownership and group/world write.
+
+**Image build**
+- The Containerfile installs `perl` and `make` only in the build stage.
+- The `t3-provision.sh` it copies is needed by `include_str!` at `t3_access.rs:260`.
+- The `.dockerignore` additions add only that one script and `.gitignore`. No personal or secret paths enter the build context.
+- `tempfile` moved from dev-dependencies to normal dependencies. It was already in the lockfile under MIT/Apache.
+
+**Itests:** no assertion is weakened.
+- `owner-plane.sh` now runs the hub under its real sandboxed unit instead of bare, which makes the test stricter.
+- `api()` still returns curl's failure status and also prints the response body.
+- `guest-mcp.sh` adds only a diagnostic ERR trap.
+
+**Scope:** the changes match the record's commit table.
+
+### Nits
+1. **`api/mod.rs:121`:** if the hub is killed mid-request, its `.tmpXXXX` result directory stays in `/var/lib/vegetableos`. The transient unit keeps writing to it. It is root-only, so this is just leftover node output; a startup sweep of `.tmp*` would clean it up.
+2. **`reviews/p4/VOBP4T10.md`:** it says "Still owed: the suites on this exact tree". That should include `IT t3-access` once the Medium finding is fixed.
+
+### Validation
+I ran `cargo test -p veg-hub -p veg-node --locked --offline` locally and everything passed (veg-hub 20 + 4, veg-node 92 + 2, 0 failures). I did not run the itests or the image build. Everything else was read-only git and file inspection.

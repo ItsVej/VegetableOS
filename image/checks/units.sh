@@ -139,7 +139,7 @@ done
 for setting in 'User=root' 'StandardInput=socket' 'ExecStart=/usr/bin/veg-node tenant-socket' 'NoNewPrivileges=yes' 'ProtectSystem=strict' 'ReadWritePaths=/var/lib/vegetableos /run/vegetableos /run/incus /run/lock/lvm -/run/lvm' 'RestrictAddressFamilies=AF_UNIX AF_NETLINK'; do
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-node-tenant@.service || fail=1
 done
-grep -qxF 'BindPaths=/run/vegetableos/node-tenant.sock' /usr/lib/systemd/system/veg-broker.service || fail=1
+! grep -q '^BindPaths=' /usr/lib/systemd/system/veg-broker.service || fail=1
 [ "$(state vegetableos-node-tenant.socket)" = static ] || fail=1
 
 # Exactly loopback and the workspace subnet: no LAN/public allowance.

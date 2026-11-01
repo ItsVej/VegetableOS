@@ -1,7 +1,7 @@
 # UI toolchain stays in a build stage. Only static output enters the host image.
 FROM node:24.19.0-bookworm-slim@sha256:a9f5f7c91a432850b2a8a7797adf5eadb6c733ceed61167806cee7ea7fbc29df AS ui
 WORKDIR /src
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json biome.json ./
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json biome.json .gitignore ./
 COPY apps/ui/ apps/ui/
 COPY crates/veg-hub/openapi.json crates/veg-hub/openapi.json
 RUN corepack enable && corepack install && pnpm install --frozen-lockfile && pnpm --filter ui build
@@ -18,8 +18,12 @@ COPY deploy/cloudflared/ deploy/cloudflared/
 RUN cargo build --locked --release -p veg-install
 
 FROM installer AS node
+# Vendored OpenSSL needs Perl's standard modules (FindBin is absent from perl-base).
+RUN apt-get update && apt-get install -y --no-install-recommends perl make \
+    && rm -rf /var/lib/apt/lists/*
 # Separate invocations keep veg-node's authz feature out of veg-hub.
 RUN cargo build --locked --release -p veg-hub
+COPY templates/ubuntu-26.04/t3-provision.sh templates/ubuntu-26.04/t3-provision.sh
 RUN cargo build --locked --release -p veg-node -p veg-broker -p veg-publisher
 
 # Go 1.27.3; the builder never enters the OS image.

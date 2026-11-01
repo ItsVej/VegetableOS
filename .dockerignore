@@ -23,6 +23,11 @@ deploy/*
 !deploy/cloudflared/vegetableos-cloudflared.service
 !deploy/cliproxyapi/
 !deploy/smokescreen/
+!templates/
+templates/*
+!templates/ubuntu-26.04/
+templates/ubuntu-26.04/*
+!templates/ubuntu-26.04/t3-provision.sh
 
 # Personal answers, ISOs and private staging files must never enter a generic
 # image context, even from an otherwise allowed source/rootfs directory.
@@ -36,6 +41,7 @@ deploy/*
 !pnpm-lock.yaml
 !tsconfig.base.json
 !biome.json
+!.gitignore
 !apps/
 apps/*
 !apps/ui/

@@ -84,9 +84,18 @@ import secrets
 open('/var/lib/vegetableos/owner-session','w').write(secrets.token_hex(32)+'\n')
 SESSION
 chmod 600 /var/lib/vegetableos/owner-session
-veg-hub > /run/owner-hub.log 2>&1 &
+systemctl stop vegetableos-hub.service
+mount --bind /run/restore-bin/veg-hub /usr/bin/veg-hub
+systemctl reset-failed vegetableos-hub.service
+systemctl start vegetableos-hub.service
 api() {
-    curl --fail-with-body --silent --show-error -H "x-veg-owner-session: $(cat /var/lib/vegetableos/owner-session)" -H 'content-type: application/json' "$@"
+    local response result
+    response=$(curl --fail-with-body --silent --show-error -H "x-veg-owner-session: $(cat /var/lib/vegetableos/owner-session)" -H 'content-type: application/json' "$@") || {
+        result=$?
+        printf '%s\n' "$response" >&2
+        return "$result"
+    }
+    printf '%s\n' "$response"
 }
 url=http://127.0.0.1:9080/owner
 for _ in {1..100}; do api "$url/status" > /run/owner-status.json 2>/dev/null && break; sleep .1; done
