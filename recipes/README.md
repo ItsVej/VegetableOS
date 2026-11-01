@@ -47,3 +47,34 @@ pinned version, launcher refusals, synthetic broker syscall proof, exact
 production-policy checksum, stable firewall rules and workspace containment.
 No subscription credentials are needed. ISO/template build and live Incus proof
 are deliberately outside the ordinary local gate.
+
+## Licences of recipe-installed software
+
+Decision 52 distinguishes upstream installation from redistribution. The
+Apache-2.0-compatibility rule still governs VegetableOS code, build and runtime
+dependencies, host images, and release artifacts. Neither `deny.toml` nor
+`scripts/lib/licenses.mjs` gains an exception. In particular, LGPL remains
+rejected for repository dependencies.
+
+A recipe may install other OSI-approved upstream software in the owner's VM.
+Its required `licenses` array declares `{ "component": "app-name", "license":
+"Apache-2.0" }` for the app (component must equal manifest `name`), plus every
+notable bundled component whose licence is not Apache-2.0-compatible. The
+verifier accepts a bounded, schema-enumerated set of OSI-approved SPDX IDs;
+additional IDs require catalog review. Missing declarations, duplicate
+components and unknown IDs fail closed. This is disclosure, not an automated
+transitive licence audit; reviewers must compare the upstream notices and
+lockfile with the declarations before accepting a catalog pin.
+
+For Rakazo v0.3.5 this includes the Apache-2.0 app and the LGPL-3.0-or-later
+`@img/sharp-libvips-linux-x64` bundle: fribidi, glib, libexif, libheif, librsvg,
+libvips, pango and proxy-libintl. Its README also identifies MPL-1.1 cairo.
+The recipe must preserve upstream licence notices. See the published
+[libvips bundle metadata](https://registry.npmjs.org/@img%2fsharp-libvips-linux-x64/1.3.4).
+
+The host fetches pinned artifacts directly from upstream at install time.
+VegetableOS must never vendor, mirror or redistribute these artifacts, bake
+them into its host image, or cache them in release artifacts. Fetch caches
+stay local to the node. The Ubuntu workspace's existing GPL/LGPL system
+packages illustrate the same owner-VM distinction. Declaring an upstream
+licence grants no network, port, credential or approval capability.

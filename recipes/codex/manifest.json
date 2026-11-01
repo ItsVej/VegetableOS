@@ -44,5 +44,11 @@
       "url": null,
       "sha256": "e231e69d73eb18e428fb70d29b9bf170bca230ce3c72fc513429df4993be1876"
     }
+  ],
+  "licenses": [
+    {
+      "component": "codex",
+      "license": "Apache-2.0"
+    }
   ]
 }

@@ -1,0 +1,108 @@
+{
+  "schema_version": 1,
+  "name": "rakazo",
+  "version": "0.3.5",
+  "egress": ["exp.host:443"],
+  "ports": [8080],
+  "credential_types": ["broker-task-token"],
+  "skills": [],
+  "mcp": [],
+  "installer": "install.py",
+  "artifacts": [
+    {
+      "name": "configure.py",
+      "url": null,
+      "sha256": "841cf6cf939ff44c9b70404a448160fbc36729bdfa6fec0d2206b6b245c14057"
+    },
+    {
+      "name": "runtime.py",
+      "url": null,
+      "sha256": "3198d6a556384c2a234c7af59e5464e93b577a8156652f7e7f3b5f099e9aaa1d"
+    },
+    {
+      "name": "start.cjs",
+      "url": null,
+      "sha256": "77a6cb7b9d09c28b1045a73837a797c711fe23d430cb6210c4dc0edb537678b4"
+    },
+    {
+      "name": "install.py",
+      "url": null,
+      "sha256": "8f7f30188af0fcf5d3dce3e0c433fae12eade29d12c1468e47d28070a7c71b01"
+    },
+    {
+      "name": "build.py",
+      "url": null,
+      "sha256": "113ff080ccc524cae26eb55691b8ac2102555785e49a1c1c8c434c21be1868d9"
+    },
+    {
+      "name": "harden.py",
+      "url": null,
+      "sha256": "28444c6959c24b0e0af4ee49584712f0bf8c5ee314124ac16187b372eefba388"
+    },
+    {
+      "name": "publish.py",
+      "url": null,
+      "sha256": "146f177483624c63cf2425463eb28170e1267f7eecaf918b3a9e71a62fe135dc"
+    },
+    {
+      "name": "rakazo-v0.3.5.tar.gz",
+      "url": "https://codeload.github.com/elie222/rakazo/tar.gz/refs/tags/v0.3.5",
+      "sha256": "cf5497da66c6dfb7e3907b2a2003e61f526b90b5bbb7ae9c0eec44cc8f118e8e"
+    },
+    {
+      "name": "prepare.py",
+      "url": null,
+      "sha256": "0313e42b33ea093f5e3131a25694239d2670fca00758e820e103e4bfdb61f054"
+    }
+  ],
+  "licenses": [
+    {
+      "component": "rakazo",
+      "license": "Apache-2.0"
+    },
+    {
+      "component": "node",
+      "license": "MIT"
+    },
+    {
+      "component": "postgresql",
+      "license": "PostgreSQL"
+    },
+    {
+      "component": "libvips",
+      "license": "LGPL-3.0-or-later"
+    },
+    {
+      "component": "fribidi",
+      "license": "LGPL-3.0-or-later"
+    },
+    {
+      "component": "glib",
+      "license": "LGPL-3.0-or-later"
+    },
+    {
+      "component": "libexif",
+      "license": "LGPL-3.0-or-later"
+    },
+    {
+      "component": "libheif",
+      "license": "LGPL-3.0-or-later"
+    },
+    {
+      "component": "librsvg",
+      "license": "LGPL-3.0-or-later"
+    },
+    {
+      "component": "pango",
+      "license": "LGPL-3.0-or-later"
+    },
+    {
+      "component": "proxy-libintl",
+      "license": "LGPL-3.0-or-later"
+    },
+    {
+      "component": "cairo",
+      "license": "MPL-1.1"
+    }
+  ]
+}

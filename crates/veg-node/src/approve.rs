@@ -19,7 +19,7 @@ fn store(node: &str) -> Result<Store, String> {
     crate::init::safe_path(&dir.join("break-glass.jsonl"))?;
     Store::open(dir, node).map_err(|e| e.to_string())
 }
-fn enrolled_store() -> Result<Store, String> {
+pub(crate) fn enrolled_store() -> Result<Store, String> {
     store(&node_identity(Path::new(
         "/var/lib/vegetableos/tls/local.json",
     ))?)

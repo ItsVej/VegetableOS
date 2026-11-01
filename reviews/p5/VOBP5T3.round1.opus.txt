@@ -1,0 +1,82 @@
+**Verdict: not a clean review.** I'd block merge on two High findings and five Medium ones. To be fair to the PR, the bypass guarantees hold: I found no way to approve, install or publish, and the domain-separation logic is sound where it actually runs. The problems are a fail-closed publication path that can never succeed, a probe that can leave a known-password account behind, and some gaps in defence in depth.
+
+## High
+
+**H1. Publication can never pass because the sign-up probe expects the wrong response.** `recipes/rakazo/publish.py:34` only accepts a 403 whose body contains "signup", "sign-up" or "sign up". The pinned upstream source returns something else when sign-ups are off: `APIError("BAD_REQUEST", {code:"REGISTRATION_CLOSED", message:"Registration is closed"})` (`packages/auth/src/index.ts`, `/sign-up/email` hook; upstream's own `security-audit.test.ts` asserts `400 REGISTRATION_CLOSED`). So a correctly configured stack is always refused. It fails closed, but the acceptance item "sign-up is refused, then publish" can't be met. Three docs make the same wrong claim: README step 5, `reviews/p5/rakazo.md:30` ("explicit policy 403") and the handoff.
+- **Fix:** accept exactly `400` with JSON `code == "REGISTRATION_CLOSED"`.
+- **Missing test:** add one that classifies 400/REGISTRATION_CLOSED as a pass, and 200, 403-other and 3xx as refusals.
+
+**H2. The probe uses a hard-coded password from the public repo and can create a real account.** `publish.py:28-29` signs up `publication-probe@example.invalid` with the password `PublicationProbe987!`. That only matters when sign-ups are on, and that is exactly the case the probe exists to catch: upstream's `signupsOpen(undefined)` is true. In that case the probe creates a persistent account with a publicly known password. Publication is refused, but the account stays in the database. If the operator then fixes the flag and publishes, the backdoor account goes out with the stack, behind the Access bypass.
+- **Fix:** use a random per-run password. If any 2xx comes back, delete the created user (or wipe the database) before refusing, and record the cleanup.
+
+## Medium
+
+**M1. Nothing on the node or hub enforces domain separation.** `crates/veg-node/src/bot.rs:24-40` only checks hostname syntax. The owner can submit the fleet or Access hostname, or anything under the RP zone, and it gets persisted as the exact configuration the Phase 6 passkey will approve. The UI also renders a QR for it. `configure.validate` does the right containment checks, but nothing calls it from this path. The node already knows `rp_id` (`veg-common/src/install_config/fleet.rs:38`).
+- **Fix:** reject `guest_hostname` when it equals or sits under `rp_id`, the Access zone or any fleet hostname. Add a test for it.
+
+**M2. The request JSON may be rewritten by systemd before it is stored (plausible; check on the node's systemd).** `crates/veg-hub/src/api/mod.rs:334` passes the body as an argv element to `systemd-run`. In service mode, systemd-run expands `${VAR}` and `$$` in arguments by default (`--expand-environment`, systemd ≥254). A role such as `"Budget $$5"` or `"use ${HOME}"` would be stored differently from what the owner submitted, and Phase 6 would then approve the mutated bytes. The existing `prepare-template` route has the same pattern, but free-text roles make this one more likely to trigger.
+- **Fix:** add `--expand-environment=no`, or pass the body through a file.
+- **Test:** submit a role containing `$$` and `${X}` and check it round-trips unchanged.
+
+**M3. The public-facing web container can read every secret.** `runtime.py:17-18,37`: the `web` service inherits `common.volumes`. That mounts `task-token` and `runtime.json` (database password and `BETTER_AUTH_SECRET`) into the one process exposed through the Access bypass, which needs only `runtime.json.origin`.
+- **Fix:** give `web` its own volume list with just the public pages and an origin-only file.
+- **Test:** assert `web` has no `task-token` or secret mount.
+
+**M4. The model route needs a step in Rakazo's own admin UI, so setup isn't headless.** Upstream refuses a run with "Connect that model provider first" unless a connected OpenAI-compatible credential row exists (`executor.ts:~3137-3145`). The `harden.py` patch only takes effect after that row is found. `resolveDeploymentModel` has no key for `openai-compatible`, so `deploymentModelConfigured` is false, and `PI_DEFAULT_CREDENTIALS=deployment` (`runtime.py`) is a no-op.
+- **Effect:** as written, agents only run after someone adds a connection in Rakazo's admin pages, which breaks "headless setup from the dashboard".
+- **Fix:** add seeding a broker connection row to README step 4 (the Phase 6 contract), or patch the credential check too.
+
+**M5. Expo push can't reach the proxy.** The compose services get no proxy configuration, Node 22's `fetch` ignores `HTTPS_PROXY` anyway, and the platform proxy is `10.231.0.1:4750` (`templates/ubuntu-26.04/runtimes.py:129`). Direct sockets are denied, so traffic to `exp.host:443` never leaves. That's safe, but the acceptance capture showing "broker + exp.host" can't happen.
+- **Fix:** configure proxy dispatch for the push client, and record it in the README.
+
+**M6. The pending queue keeps every edit, with no ordering or pruning.** `bot.rs:95,119-140`: each team edit adds another content-addressed file. There is no sequence number, no "current" marker and no pruning, and `status` returns entries in `readdir` order.
+- **Effect:** Phase 6 can't tell which desired configuration is current, so a stale one could get approved. After 128 edits the feature is permanently "queue full".
+- **Fix:** keep one desired-config slot with a monotonic revision, superseding older requests.
+- **Missing tests:** queue full, oversize body, symlink rejection, superseding.
+
+**M7. `harden.py` relies on `assert` to guard its patches.** `harden.py:13,27,35` use `assert` to bind each patch to the expected source, and `python -O` strips asserts. The builtin-tools patch is a plain `str.replace`, so if the marker is missing it does nothing and the skill-write tools ship. Replace the asserts with explicit `raise`.
+
+## Low
+
+- **Upstream typecheck:** the injected `builtinAgentTools[i].name` fails under upstream's `noUncheckedIndexedAccess` (`tsconfig.base.json:16`). The esbuild-based Docker build tolerates it; upstream `typecheck` would not. `builtin-skills.ts` is overwritten wholesale while `index.ts` does `export *` from it, and no upstream build has run to show nothing else depended on those exports.
+- **Web proxy (`start.cjs:21-33`):**
+  - It forwards all client headers, so `X-Forwarded-For` can be spoofed.
+  - The deny regex runs on the undecoded path and is easy to evade. It's defence in depth only.
+  - `MCP_ALLOW_PRIVATE_ENDPOINT=true` widens private-endpoint access for MCP, voice and memory as well as the model, and the remote-MCP routes stay reachable on the public origin. The host enforces egress, but note the scope.
+- **Test coverage:**
+  - The `publish` tests only cover a down stack.
+  - There are no hub tests for how the bot routes are classified or authorised.
+  - The UI hostname regex (`bot.tsx:8`) accepts `a..b`, which the node rejects.
+- **UI:**
+  - Delegates aren't trimmed, so `"a, b"` gets rejected.
+  - The Rakazo section is now placed above Approvals in `home.tsx`.
+  - Status is shown as raw JSON.
+- **Evidence record:** `reviews/p5/rakazo.md:79` points to `/tmp/vob-p5t3-handoff.md`. A durable record should contain its own evidence.
+- **Phone page links:** the App Store ID and APK URL in `configure.py` are unverified.
+- **Scope:** the PR goes beyond the plan's listed "Changed" files (hub, node, UI, schema, the Codex manifest, AGENTS.md and beta-conclusion). The dashboard criteria and decision 52 justify it, but the PR description should list these files.
+
+## What I checked and found sound
+
+- **Approval and install:** no approval, install or apply fields or routes exist. `deny_unknown_fields` rejects an `approved:true` field, and `free_payload` refuses Rakazo even when its egress is already granted.
+- **Owner routes:** both use the existing owner session and fixed node transport.
+- **Credentials:** the task token never appears in Compose, Incus or Docker environment config. It arrives over stdin into a 0600 file and is read at exec time. The database and auth secrets are generated inside the VM.
+- **Compose hardening:** read-only filesystems, `cap_drop ALL`, `no-new-privileges`, CPU, memory and process limits, an internal data network, a single published port, no Docker socket, no privileged containers and no host networking.
+- **Skill writes:** only `skill_create`, `skill_update` and `skill_delete` exist upstream, and all three are removed from the tool list and blocked at the tool and API service layers. MCP stdio is off, and the upstream variable names match.
+- **Licences:** decision 52 is reflected in the manifest, schema and verifier. LGPL is still rejected for repository dependencies.
+- **QR:** built client-side and contains only the public URL. The SVG path is numeric only and React escapes the status text.
+- **Cloudflare template:** `guest.yml` routes one exact hostname to `http_status:404` otherwise.
+- **Rakazo domain validation (`configure.py`):** has correct containment tests.
+- **Model policy:** no Claude routing.
+
+## Tests run here (db-xps-02)
+
+| Command | Result |
+|---|---|
+| `cargo test -p veg-node -p veg-hub --locked --offline` | Pass, all suites |
+| `python3 recipes/rakazo/test_runtime.py` | 5 pass; source-patch test ran against the cached archive |
+| `python3 recipes/rakazo/test_configure.py` | 2 pass |
+| `pnpm --filter ./apps/ui test` | 38/38 pass |
+
+Not run: Docker build, Incus, live suite, Cloudflare, phone.
+
+Two things to know about the upstream source cache: `target/rakazo-audit/rakazo-0.3.5` has already been patched in place, so I read the patched copy. The H1 and M4 findings come from upstream code paths that `harden.py` doesn't modify, so they still apply.

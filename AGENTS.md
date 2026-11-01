@@ -38,6 +38,7 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   defined. The fleet MCP never approves, raises budgets, edits policy, restores or thaws.
 - **Remote access is Cloudflare Tunnel plus Access** (decision 15, row 18). There is no Tailscale. Rakazo is
   the only Access-bypass exception, and it lives on the separate guest domain.
+- **Recipe licences** (decision 52): upstream software fetched by digest into the owner's VM may use other OSI-approved licences if declared; never redistribute it, and never relax repository licence gates.
 - **The always-on bot is Rakazo** (decision 16). OpenClaw is only the kill-test-10 fallback.
 - **Nodes run Fedora's kernel** (decision 29; CachyOS was measured and rejected) and **boot with systemd-boot
   on bootc's composefs backend from #VOBP1T11** (decision 31). Do not swap the kernel without a founder

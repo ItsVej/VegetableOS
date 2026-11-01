@@ -694,6 +694,14 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     }
     let _lock = ws::operation_lock()?;
     let value=match args {
+        [action] if action=="bot-status"=>veg_node::bot::status(&root())?,
+        [action,body] if action=="request-bot"=>{
+            let owner = serde_json::to_value(crate::approve::enrolled_store()?.export_owner().map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+            let path = root().join("bot-domains.json");
+            crate::init::safe_path(&path)?;
+            let domains = serde_json::from_slice(&fs::read(path).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "Rakazo domain policy not provisioned (Phase 6)".to_owned() } else { e.to_string() })?).map_err(|e|e.to_string())?;
+            veg_node::bot::request(&root(),body,owner["rp"].as_str().ok_or("owner RP missing")?,&domains)?
+        },
         [action] if action=="templates"=>json!(read_templates()?),
         [action] if action=="prepare-thaw"=> {
             if !marker().try_exists().map_err(|e|e.to_string())? {return Err("node is not panicked".into());}

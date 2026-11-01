@@ -2,3 +2,5 @@
 pub mod fleet;
 
 pub mod recipe;
+
+pub mod bot;
