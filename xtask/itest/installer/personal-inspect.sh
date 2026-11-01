@@ -28,9 +28,9 @@ sed -n '1p' "$CREDENTIALS_DIRECTORY/fixture-secrets" > /run/s9-wifi-pattern
 sed -n '2p' "$CREDENTIALS_DIRECTORY/fixture-secrets" > /run/s9-tunnel-pattern
 grep -Fq -f /run/s9-wifi-pattern /etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection
 jq -r .TunnelSecret /etc/cloudflared/$id.json | grep -Fxq -f /run/s9-tunnel-pattern
-sed -e "s/{{TUNNEL_ID}}/$id/g" -e 's/{{SSH_HOSTNAME}}/fake-t18.example.invalid/g' \
+sed -e '/# BEGIN OWNER/,/# END OWNER/d' -e "s/{{TUNNEL_ID}}/$id/g" -e 's/{{SSH_HOSTNAME}}/fake-t18.example.invalid/g' \
   -e 's/{{ACCESS_TEAM}}/fake-t18-team/g' -e 's/{{ACCESS_AUD}}/0000000000000000000000000000000000000000000000000000000000000000/g' \
-  /usr/share/vegetableos/cloudflared-ssh.yml > /run/s9-expected.yml
+  /usr/share/vegetableos/cloudflared-fleet.yml > /run/s9-expected.yml
 cmp /run/s9-expected.yml /etc/cloudflared/config.yml
 grep -A 7 'originRequest:' /etc/cloudflared/config.yml
 [[ ! -e /etc/cloudflared/ACCESS-POLICY-VERIFIED ]]

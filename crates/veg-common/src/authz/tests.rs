@@ -618,3 +618,32 @@ fn shared_operation_digest_vectors() {
         );
     }
 }
+
+#[test]
+fn sign_in_cannot_approve_an_operation() {
+    let mut f = Fixture::new(false);
+    let op = f.issue();
+    let challenge = vec![91; 48];
+    assert!(f.store.sign_in_options(RP, ORIGIN, &op.digest()).is_err());
+    assert!(
+        f.store
+            .sign_in_options("wrong.example", ORIGIN, &challenge)
+            .is_err()
+    );
+    assert!(f.store.sign_in_options(RP, ORIGIN, &challenge).is_ok());
+    let client = serde_json::to_vec(&json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(challenge.clone()),"origin":ORIGIN})).unwrap();
+    let assertion = f.sign_client(&client, RP, 5, 1);
+    assert!(f.store.consume_at(&op, &assertion, 100).is_err());
+    f.store
+        .verify_sign_in(
+            RP,
+            ORIGIN,
+            &challenge,
+            serde_json::to_value(&assertion).unwrap(),
+        )
+        .unwrap();
+    // Signing in did not consume the pending operation, and cannot replace its assertion.
+    assert!(f.store.consume_at(&op, &assertion, 100).is_err());
+    let approval = f.good(&op, 2);
+    f.store.consume_at(&op, &approval, 100).unwrap();
+}

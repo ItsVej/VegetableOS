@@ -1,4 +1,4 @@
-import type { Pending } from "./api";
+import { request, type Pending } from "./api";
 import { verifiedChallenge } from "./approval";
 export const config = {
   get rpId() {
@@ -69,4 +69,28 @@ export async function signOperation(pending: Pending, credentialId: string) {
       },
     }),
   );
+}
+
+export async function signIn() {
+  checkOrigin();
+  const options = (await request("POST", "/auth/start")) as {
+    id: string;
+    publicKey: { challenge: string; rpId: string; allowCredentials: { id: string }[] };
+  };
+  const pk = options.publicKey;
+  const challenge = decode(pk.challenge);
+  if (challenge.length !== 48 || pk.rpId !== config.rpId)
+    throw new Error("Sign-in requires a 48-byte server challenge and the exact RP hostname");
+  const assertion = credentialJSON(
+    await navigator.credentials.get({
+      publicKey: {
+        challenge,
+        rpId: pk.rpId,
+        userVerification: "required",
+        timeout: 120000,
+        allowCredentials: pk.allowCredentials.map((c) => ({ type: "public-key", id: decode(c.id) })),
+      },
+    }),
+  );
+  await request("POST", "/auth/finish", { id: options.id, assertion });
 }

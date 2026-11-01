@@ -1,0 +1,376 @@
+//! Access identity and passkey sign-in. Neither is an operation approval.
+use axum::{
+    Json, Router,
+    extract::{Request, State},
+    http::{HeaderMap, StatusCode},
+    middleware::Next,
+    response::{IntoResponse, Response},
+    routing::post,
+};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    sync::Arc,
+    time::{SystemTime, UNIX_EPOCH},
+};
+use tokio::sync::Mutex;
+use veg_common::install_config::OwnerAccess;
+
+type Shared = Arc<Auth>;
+type Failure = StatusCode;
+const COOKIE: &str = "__Host-veg-owner";
+const TTL: u64 = 300;
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    sub: String,
+    email: String,
+}
+#[derive(Deserialize)]
+struct Claims {
+    aud: Vec<String>,
+    iss: String,
+    exp: u64,
+    #[serde(default)]
+    nbf: u64,
+    email: String,
+    sub: String,
+}
+#[derive(Default)]
+struct Cache {
+    keys: Vec<Value>,
+    expires: u64,
+    last_fetch: Option<u64>,
+}
+#[derive(Default)]
+struct Sessions {
+    challenges: BTreeMap<String, (Identity, u64, Vec<u8>)>,
+    sessions: BTreeMap<String, (Identity, u64)>,
+}
+pub struct Auth {
+    config: OwnerAccess,
+    keys: Mutex<Cache>,
+    sessions: Mutex<Sessions>,
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+fn random(size: usize) -> Result<Vec<u8>, Failure> {
+    use ring::rand::SecureRandom;
+    let mut bytes = vec![0; size];
+    ring::rand::SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(bytes)
+}
+fn issuer(c: &OwnerAccess) -> String {
+    format!("https://{}.cloudflareaccess.com", c.team)
+}
+fn token_kid(token: &str) -> Result<String, Failure> {
+    let denied = StatusCode::FORBIDDEN;
+    if token.len() > 16384 {
+        return Err(denied);
+    }
+    let parts: Vec<_> = token.split('.').collect();
+    if parts.len() != 3 {
+        return Err(denied);
+    }
+    let header: Value =
+        serde_json::from_slice(&B64.decode(parts[0]).map_err(|_| denied)?).map_err(|_| denied)?;
+    if header["alg"] != "RS256" {
+        return Err(denied);
+    }
+    let kid = header["kid"].as_str().ok_or(denied)?;
+    Ok(kid.to_owned())
+}
+
+fn verify(token: &str, keys: &[Value], c: &OwnerAccess, time: u64) -> Result<Identity, Failure> {
+    let denied = StatusCode::FORBIDDEN;
+    let kid = token_kid(token)?;
+    let parts: Vec<_> = token.split('.').collect();
+    let key = keys
+        .iter()
+        .find(|k| k["kid"] == kid && k["kty"] == "RSA")
+        .ok_or(denied)?;
+    let n = B64
+        .decode(key["n"].as_str().ok_or(denied)?)
+        .map_err(|_| denied)?;
+    let e = B64
+        .decode(key["e"].as_str().ok_or(denied)?)
+        .map_err(|_| denied)?;
+    let signature = B64.decode(parts[2]).map_err(|_| denied)?;
+    ring::signature::RsaPublicKeyComponents { n: &n, e: &e }
+        .verify(
+            &ring::signature::RSA_PKCS1_2048_8192_SHA256,
+            format!("{}.{}", parts[0], parts[1]).as_bytes(),
+            &signature,
+        )
+        .map_err(|_| denied)?;
+    let claims: Claims =
+        serde_json::from_slice(&B64.decode(parts[1]).map_err(|_| denied)?).map_err(|_| denied)?;
+    if claims.aud != [c.audience.clone()]
+        || claims.iss != issuer(c)
+        || claims.exp.saturating_add(30) <= time
+        || claims.nbf > time.saturating_add(60)
+        || !claims.email.eq_ignore_ascii_case(&c.email)
+        || claims.sub.is_empty()
+    {
+        return Err(denied);
+    }
+    Ok(Identity {
+        sub: claims.sub,
+        email: claims.email.to_ascii_lowercase(),
+    })
+}
+impl Auth {
+    pub fn new(config: OwnerAccess) -> Result<Shared, &'static str> {
+        if !config.valid() {
+            return Err("invalid owner Access configuration");
+        }
+        Ok(Arc::new(Self {
+            config,
+            keys: Mutex::default(),
+            sessions: Mutex::default(),
+        }))
+    }
+    async fn identity(&self, headers: &HeaderMap) -> Result<Identity, Failure> {
+        let token = headers
+            .get("cf-access-jwt-assertion")
+            .and_then(|h| h.to_str().ok())
+            .ok_or(StatusCode::FORBIDDEN)?;
+        self.identity_with_fetch(token, now(), fetch_keys(&self.config))
+            .await
+    }
+    async fn identity_with_fetch(
+        &self,
+        token: &str,
+        time: u64,
+        fetch: impl Future<Output = Result<(Vec<Value>, u64), Failure>>,
+    ) -> Result<Identity, Failure> {
+        let kid = token_kid(token)?;
+        let mut cache = self.keys.lock().await;
+        let unknown = !cache
+            .keys
+            .iter()
+            .any(|k| k["kid"] == kid && k["kty"] == "RSA");
+        if cache.expires <= time
+            || (unknown
+                && cache
+                    .last_fetch
+                    .is_none_or(|t| time >= t.saturating_add(60)))
+        {
+            // Record attempts before fetching, including failures; unknown kids cannot trigger a fetch flood.
+            if unknown
+                && cache
+                    .last_fetch
+                    .is_some_and(|t| time < t.saturating_add(60))
+            {
+                return Err(StatusCode::FORBIDDEN);
+            }
+            cache.last_fetch = Some(time);
+            let (keys, ttl) = fetch.await?;
+            cache.keys = keys;
+            cache.expires = time.saturating_add(ttl);
+        }
+        verify(token, &cache.keys, &self.config, time)
+    }
+}
+async fn fetch_keys(config: &OwnerAccess) -> Result<(Vec<Value>, u64), Failure> {
+    let url = format!("{}/cdn-cgi/access/certs", issuer(config));
+    let result = tokio::task::spawn_blocking(move || -> Result<_, ()> {
+        use std::io::Read;
+        let agent = ureq::Agent::config_builder()
+            .timeout_global(Some(std::time::Duration::from_secs(10)))
+            .max_redirects(0)
+            .build()
+            .new_agent();
+        let mut response = agent.get(&url).call().map_err(|_| ())?;
+        let ttl = response
+            .headers()
+            .get("cache-control")
+            .and_then(|h| h.to_str().ok())
+            .and_then(|s| {
+                s.split(',')
+                    .find_map(|s| s.trim().strip_prefix("max-age=")?.parse::<u64>().ok())
+            })
+            .unwrap_or(300)
+            .min(3600);
+        let mut bytes = Vec::new();
+        response
+            .body_mut()
+            .as_reader()
+            .take(1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| ())?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(());
+        }
+        let doc: Value = serde_json::from_slice(&bytes).map_err(|_| ())?;
+        Ok((doc["keys"].as_array().ok_or(())?.clone(), ttl))
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|()| StatusCode::SERVICE_UNAVAILABLE)?;
+    Ok(result)
+}
+
+fn cookie(token: &str) -> String {
+    format!("{COOKIE}={token}; Path=/; Max-Age={TTL}; Secure; HttpOnly; SameSite=Strict")
+}
+fn session_token(headers: &HeaderMap) -> Option<&str> {
+    let mut matches = headers
+        .get("cookie")?
+        .to_str()
+        .ok()?
+        .split(';')
+        .filter_map(|s| s.trim().split_once('='))
+        .filter(|(k, _)| *k == COOKIE);
+    let (_, token) = matches.next()?;
+    if matches.next().is_some() {
+        return None;
+    }
+    Some(token)
+}
+pub async fn access(State(auth): State<Shared>, mut request: Request, next: Next) -> Response {
+    match auth.identity(request.headers()).await {
+        Ok(identity) => {
+            request.extensions_mut().insert(identity);
+            next.run(request).await
+        }
+        Err(status) => status.into_response(),
+    }
+}
+pub async fn session(State(auth): State<Shared>, request: Request, next: Next) -> Response {
+    let valid = {
+        let mut sessions = auth.sessions.lock().await;
+        sessions.sessions.retain(|_, (_, exp)| *exp > now());
+        session_token(request.headers())
+            .and_then(|token| sessions.sessions.get(token))
+            .is_some_and(|(identity, _)| request.extensions().get::<Identity>() == Some(identity))
+    };
+    if !valid {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+pub fn router(auth: Shared) -> Router {
+    Router::new()
+        .route("/auth/start", post(start))
+        .route("/auth/finish", post(finish))
+        .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
+        .with_state(auth)
+}
+fn store() -> veg_common::authz::Result<veg_common::authz::Store> {
+    veg_common::authz::Store::open(
+        std::path::Path::new("/var/lib/vegetableos/authorization"),
+        "hub-sign-in",
+    )
+}
+async fn start(
+    State(auth): State<Shared>,
+    axum::Extension(identity): axum::Extension<Identity>,
+) -> Result<Json<Value>, Failure> {
+    let challenge = random(48)?;
+    let id = B64.encode(random(32)?);
+    let config = auth.config.clone();
+    let options_challenge = challenge.clone();
+    let mut options = tokio::task::spawn_blocking(move || {
+        store()?.sign_in_options(
+            &config.hostname,
+            &format!("https://{}", config.hostname),
+            &options_challenge,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::FORBIDDEN)?;
+    let mut sessions = auth.sessions.lock().await;
+    sessions.challenges.retain(|_, (_, exp, _)| *exp > now());
+    if sessions.challenges.len() >= 128 {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    sessions
+        .challenges
+        .insert(id.clone(), (identity, now() + 120, challenge));
+    options["id"] = id.into();
+    Ok(Json(options))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Finish {
+    id: String,
+    assertion: Value,
+}
+async fn finish(
+    State(auth): State<Shared>,
+    axum::Extension(identity): axum::Extension<Identity>,
+    Json(input): Json<Finish>,
+) -> Result<Response, Failure> {
+    // Burn before verification: retries, errors and identity mismatches require a new ceremony.
+    let (bound, expiry, challenge) = auth
+        .sessions
+        .lock()
+        .await
+        .challenges
+        .remove(&input.id)
+        .ok_or(StatusCode::FORBIDDEN)?;
+    if bound != identity || expiry <= now() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let config = auth.config.clone();
+    tokio::task::spawn_blocking(move || {
+        store()?.verify_sign_in(
+            &config.hostname,
+            &format!("https://{}", config.hostname),
+            &challenge,
+            input.assertion,
+        )
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::FORBIDDEN)?;
+    let token = B64.encode(random(32)?);
+    let mut sessions = auth.sessions.lock().await;
+    sessions.sessions.retain(|_, (_, exp)| *exp > now());
+    if sessions.sessions.len() >= 128 {
+        return Err(StatusCode::TOO_MANY_REQUESTS);
+    }
+    sessions
+        .sessions
+        .insert(token.clone(), (identity, now() + TTL));
+    Ok((
+        [("set-cookie", cookie(&token))],
+        Json(json!({"signed_in":true})),
+    )
+        .into_response())
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+pub fn test_identity() -> Identity {
+    Identity {
+        sub: "person".into(),
+        email: "owner@example.test".into(),
+    }
+}
+#[cfg(test)]
+pub fn test_session() -> Shared {
+    let auth = Auth::new(OwnerAccess {
+        hostname: "owner.example.test".into(),
+        team: "test".into(),
+        audience: "a".repeat(64),
+        email: "owner@example.test".into(),
+    })
+    .unwrap_or_else(|_| unreachable!());
+    auth.sessions
+        .try_lock()
+        .unwrap_or_else(|_| unreachable!())
+        .sessions
+        .insert("ab".repeat(32), (test_identity(), now() + TTL));
+    auth
+}

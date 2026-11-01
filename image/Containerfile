@@ -123,7 +123,7 @@ COPY --from=node /src/target/release/veg-publisher /usr/bin/veg-publisher
 COPY image/systemd/veg-publisher@.service /usr/lib/systemd/system/veg-publisher@.service
 COPY --from=node /src/target/release/veg-hub /usr/bin/veg-hub
 COPY --from=ui /src/apps/ui/dist/ /usr/share/vegetableos/ui/
-COPY deploy/cloudflared/ssh.yml /usr/share/vegetableos/cloudflared-ssh.yml
+COPY deploy/cloudflared/fleet.yml /usr/share/vegetableos/cloudflared-fleet.yml
 COPY deploy/smokescreen/guard.py /usr/libexec/vegetableos-egress-guard
 COPY deploy/smokescreen/vegetableos-smokescreen.service deploy/smokescreen/vegetableos-egress.service /usr/lib/systemd/system/
 COPY deploy/smokescreen/ubuntu-26.04-3.0.0.json /etc/vegetableos/egress/

@@ -78,7 +78,7 @@ it("exposes assertions only through the approval screen with a browser-computed 
   const create = vi.fn().mockResolvedValue(null);
   Object.defineProperty(navigator, "credentials", { configurable: true, value: { get, create } });
   render(<Authentication credentialId="AQ" setCredentialId={vi.fn()} />);
-  expect(screen.queryByRole("button", { name: /sign in/i })).toBeNull();
+  expect(screen.getByRole("button", { name: /sign in/i })).toBeVisible();
   fireEvent.change(screen.getByLabelText(/registration options/), {
     target: { value: JSON.stringify({ publicKey: { challenge: btoa("\0".repeat(32)), rpId: config.rpId } }) },
   });
@@ -103,4 +103,52 @@ it("exposes assertions only through the approval screen with a browser-computed 
   await waitFor(() => expect(get).toHaveBeenCalledOnce());
   expect(get.mock.calls[0]?.[0].publicKey.challenge).toEqual(digest);
   cleanup();
+});
+
+it("sign-in never accepts an operation-sized challenge", async () => {
+  const { signIn, encode } = await import("./passkey");
+  vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
+  const fetchMock = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      id: "server",
+      publicKey: {
+        challenge: encode(new Uint8Array(32).buffer),
+        rpId: "owner.example.test",
+        allowCredentials: [],
+      },
+    }),
+  });
+  vi.stubGlobal("fetch", fetchMock);
+  await expect(signIn()).rejects.toThrow("48-byte");
+  expect(fetchMock).toHaveBeenCalledOnce();
+  vi.unstubAllGlobals();
+});
+
+it("uses the server sign-in challenge and sends the assertion with same-origin credentials", async () => {
+  const { signIn, encode } = await import("./passkey");
+  const challenge = new Uint8Array(48).fill(7);
+  const get = vi.fn().mockResolvedValue(new Credential());
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get } });
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        id: "server-id",
+        publicKey: {
+          challenge: encode(challenge.buffer),
+          rpId: config.rpId,
+          allowCredentials: [{ id: "AQ" }],
+        },
+      }),
+    })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ signed_in: true }) });
+  vi.stubGlobal("fetch", fetchMock);
+  await signIn();
+  expect(get.mock.calls[0]?.[0].publicKey.challenge).toEqual(challenge);
+  expect(get.mock.calls[0]?.[0].publicKey.userVerification).toBe("required");
+  expect(fetchMock.mock.calls[1]?.[0]).toBe("/auth/finish");
+  expect(fetchMock.mock.calls[1]?.[1].credentials).toBe("same-origin");
+  expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body).id).toBe("server-id");
 });

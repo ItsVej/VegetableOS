@@ -532,7 +532,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
   - Opus review: OPUS(#VOBP1T14; `code-review`, `tdd`, `security-review`; bench isolation, test harness design, installer suite fidelity, on-screen escaping).
   - Commit: `#VOBP1T14: Add dev VM bench and committed installer itest`
 
-- [ ] #VOBP1T15 Add the hub-host bootstrap. `veg-node init --hub` sets the hostname `veg-xps-01` and writes `deploy/cloudflared/ssh.yml` to publish SSH behind Access. Add `docs/runbooks/rollback.md`.
+- [ ] #VOBP1T15 Add the hub-host bootstrap. `veg-node init --hub` sets the hostname `veg-xps-01` and writes `deploy/cloudflared/fleet.yml` to publish SSH behind Access. Add `docs/runbooks/rollback.md`.
   - Evidence:
     - `veg-xps-01` boots headless from its SSD.
     - `cloudflared access ssh` works from the workstation.
@@ -542,7 +542,7 @@ PR order: (`#VOBP1T1`–`#VOBP1T6` on `master` directly) -> `vob/p1/t7-bootc-ima
     - systemd-boot's `editor no` is set in the ESP's `loader/loader.conf` and survives a `bootc switch`; pressing `e` at the menu is refused (#VOBP1T11 handoff).
   - PR: parent `vob/p1/t14-devvm`.
     - **What:** the first real node and remote SSH.
-    - **Changed:** `.dockerignore`, `crates/veg-node/src/{main.rs,init.rs,init/tests.rs}`, `deploy/cloudflared/{ssh.yml,vegetableos-cloudflared.service}`, `docs/runbooks/{hub-bootstrap.md,rollback.md}`, `docs/dev-bench.md`, `image/{Containerfile,README.md,checks/boot.sh,checks/overview.sh}`, `image/rootfs/usr/libexec/{vegetableos-facts,vegetableos-overview-facts}`, `image/rootfs/usr/share/vegetableos/fastfetch/config.jsonc`, `xtask/src/itest.rs`, `xtask/src/itest/installer.rs`, `xtask/itest/installer/{credentials.sh,suite.sh,suite-s8.sh,hub-init.sh,inspect.sh,drill.sh,validate-s7.py}`, `plans/beta-phased-plan.md` (this task's Changed list and deviations/additions), `reviews/p1/VOBP1T15*`.
+    - **Changed:** `.dockerignore`, `crates/veg-node/src/{main.rs,init.rs,init/tests.rs}`, `deploy/cloudflared/{fleet.yml,vegetableos-cloudflared.service}`, `docs/runbooks/{hub-bootstrap.md,rollback.md}`, `docs/dev-bench.md`, `image/{Containerfile,README.md,checks/boot.sh,checks/overview.sh}`, `image/rootfs/usr/libexec/{vegetableos-facts,vegetableos-overview-facts}`, `image/rootfs/usr/share/vegetableos/fastfetch/config.jsonc`, `xtask/src/itest.rs`, `xtask/src/itest/installer.rs`, `xtask/itest/installer/{credentials.sh,suite.sh,suite-s8.sh,hub-init.sh,inspect.sh,drill.sh,validate-s7.py}`, `plans/beta-phased-plan.md` (this task's Changed list and deviations/additions), `reviews/p1/VOBP1T15*`.
     - **Deviations/additions:** bootstrap root access uses a one-time `systemd.debug_shell` edit at the physical console, removed by reboot. The owner copies the exact rendered config to `ACCESS-POLICY-VERIFIED` after verifying the Access policy; the acknowledgement covers the tunnel UUID, SSH hostname, Access team and AUD. The SSH ingress requires origin-side Access JWT validation. `docs/runbooks/hub-bootstrap.md` records the console/bootstrap and hardware procedure, including failure recording if Access SSH fails with origin validation enabled. An sshd `ExecStart` drop-in pins the executable and config path; later conflicting overrides fail closed. The overview caches the non-secret ESP editor setting and warns only when a hub's value is not `no`.
     - **Not changed:** no UI or MCP exposure yet.
     - **Risks:**

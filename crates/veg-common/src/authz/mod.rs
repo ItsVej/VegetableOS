@@ -209,6 +209,56 @@ impl Store {
             node: node.into(),
         })
     }
+    /// Build sign-in options using a distinct 48-byte challenge, never an operation digest.
+    /// # Errors
+    /// Rejects missing pins, RP/origin mismatches and invalid challenge sizes.
+    pub fn sign_in_options(
+        &self,
+        rp: &str,
+        origin: &str,
+        challenge: &[u8],
+    ) -> Result<serde_json::Value> {
+        let pin = self.export_owner()?;
+        if pin.rp != rp || pin.origin != origin || challenge.len() != 48 {
+            return Err("sign-in RP, origin or challenge mismatch".into());
+        }
+        Ok(serde_json::json!({"publicKey": {
+            "challenge": webauthn_rs_core::proto::Base64UrlSafeData::from(challenge.to_vec()),
+            "rpId": rp, "userVerification": "required", "timeout": 120_000,
+            "allowCredentials": [{"type":"public-key", "id":pin.credential.cred_id}]
+        }}))
+    }
+    /// Verify sign-in only. This cannot consume or create any pending operation.
+    /// # Errors
+    /// Rejects invalid assertions, RP/origin mismatches and operation-sized challenges.
+    pub fn verify_sign_in(
+        &mut self,
+        rp: &str,
+        origin: &str,
+        challenge: &[u8],
+        assertion: serde_json::Value,
+    ) -> Result<()> {
+        self.sign_in_options(rp, origin, challenge)?;
+        let assertion: PublicKeyCredential = serde_json::from_value(assertion)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let mut pin = owner(&tx)?;
+        exact_client(assertion.response.client_data_json.as_ref(), origin)?;
+        let state: AuthenticationState = serde_json::from_value(serde_json::json!({
+            "credentials":[pin.credential], "policy":"required", "challenge":challenge,
+            "appid":null, "allow_backup_eligible_upgrade":false
+        }))?;
+        let result = core(rp, origin)?.authenticate_credential(&assertion, &state)?;
+        pin.credential.counter = result.counter();
+        pin.credential.backup_state = result.backup_state();
+        tx.execute(
+            "UPDATE owner SET value=?1 WHERE id=1",
+            [serde_json::to_string(&pin)?],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
     /// Issue a durable, bounded pending action using a node-generated random id.
     /// # Errors
     /// Rejects invalid TTLs and storage/entropy failures.

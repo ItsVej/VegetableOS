@@ -79,6 +79,9 @@ pub(super) fn parse_block(path: &Path, bytes: &[u8]) -> Result<HubBlock, BlockEr
         || !valid_dns(&hub.ssh_hostname, true)
         || !valid_team(&hub.access_team)
         || !valid_aud(&hub.access_aud)
+        || hub.owner_access.as_ref().is_some_and(|o| {
+            !o.valid() || o.team != hub.access_team || o.hostname == hub.ssh_hostname
+        })
         || hub.validate_credentials().is_err()
     {
         return Err(BlockError::Damaged);

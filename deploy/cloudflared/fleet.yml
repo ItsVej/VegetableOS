@@ -1,0 +1,28 @@
+# Policy-as-docs: setup owns both applications and refuses unrelated resources.
+# UI: only the configured owner's exact email, security-key MFA required,
+# 15-minute Access session; no bypass, service-token or everyone policy.
+# Rakazo is on a separate guest domain and is deliberately absent here.
+# Hub additionally verifies the JWT and requires a five-minute passkey session.
+# Access authenticates identity; only node-verified operation assertions approve.
+tunnel: "{{TUNNEL_ID}}"
+credentials-file: /etc/cloudflared/{{TUNNEL_ID}}.json
+ingress:
+  # BEGIN OWNER
+  - hostname: "{{UI_HOSTNAME}}"
+    service: http://127.0.0.1:9080
+    originRequest:
+      access:
+        required: true
+        teamName: "{{ACCESS_TEAM}}"
+        audTag:
+          - "{{UI_AUD}}"
+  # END OWNER
+  - hostname: "{{SSH_HOSTNAME}}"
+    service: ssh://localhost:22
+    originRequest:
+      access:
+        required: true
+        teamName: "{{ACCESS_TEAM}}"
+        audTag:
+          - "{{ACCESS_AUD}}"
+  - service: http_status:404

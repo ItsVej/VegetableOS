@@ -106,7 +106,7 @@ fn valid_email(s: &str) -> bool {
                 && local
                     .bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
-                && valid_dns(domain, true)
+                && valid_dns(&domain.to_ascii_lowercase(), true)
         })
 }
 // Preserve the chosen file's early state across the owner prompts.
@@ -361,7 +361,7 @@ fn options(args: &[String], interactive: bool) -> Result<Options, String> {
         fleet,
         ui,
         ssh,
-        email,
+        email: email.to_ascii_lowercase(),
         user,
         hub,
         hub_checked,

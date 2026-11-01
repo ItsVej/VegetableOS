@@ -6,9 +6,8 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, Request, State},
-    http::{HeaderMap, StatusCode},
+    http::StatusCode,
     middleware::{self, Next},
-    response::Response,
     routing::{get, post},
 };
 use serde::Deserialize;
@@ -36,9 +35,9 @@ fn error(e: impl ToString) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, e.to_string())
 }
 pub fn router(inbox: Shared) -> Router {
-    router_session(inbox, "/var/lib/vegetableos/owner-session".into(), 0)
+    routes(inbox)
 }
-fn router_session(inbox: Shared, path: std::path::PathBuf, uid: u32) -> Router {
+fn routes(inbox: Shared) -> Router {
     let mut router = Router::new();
     // ROUTES is also the router's source of truth: undocumented routes cannot be mounted.
     for (method, path) in ROUTES {
@@ -60,48 +59,29 @@ fn router_session(inbox: Shared, path: std::path::PathBuf, uid: u32) -> Router {
     }
     router
         .layer(DefaultBodyLimit::max(16 * 1024))
-        .layer(middleware::from_fn(move |headers, request, next| {
-            session(path.clone(), uid, headers, request, next)
-        }))
+        .layer(middleware::from_fn(
+            |request: Request, next: Next| async move {
+                use axum::response::IntoResponse;
+                let route = request
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map_or(Route::Unknown, |p| {
+                        classify(request.method().as_str(), p.as_str())
+                    });
+                if !authz::permitted(Listener::Owner, &Principal::Owner, route) {
+                    return StatusCode::FORBIDDEN.into_response();
+                }
+                next.run(request).await
+            },
+        ))
         .with_state(inbox)
 }
-async fn session(
-    path: std::path::PathBuf,
-    uid: u32,
-    headers: HeaderMap,
-    request: Request,
-    next: Next,
-) -> Response {
-    use axum::response::IntoResponse;
-    use std::os::unix::fs::MetadataExt;
-    let safe = std::fs::symlink_metadata(&path).is_ok_and(|m| {
-        m.is_file() && m.uid() == uid && m.mode() & 0o7777 == 0o600 && m.nlink() == 1
-    });
-    let expected = if safe {
-        std::fs::read_to_string(&path)
-    } else {
-        Err(std::io::Error::other("unsafe session file"))
-    };
-    let valid = expected.is_ok_and(|v| {
-        use subtle::ConstantTimeEq;
-        let token = v.trim().as_bytes();
-        token.len() == 64
-            && token.iter().all(u8::is_ascii_hexdigit)
-            && headers
-                .get("x-veg-owner-session")
-                .is_some_and(|h| bool::from(token.ct_eq(h.as_bytes())))
-    });
-    // MatchedPath comes from the actual router, not a user-controlled suffix.
-    let route = request
-        .extensions()
-        .get::<axum::extract::MatchedPath>()
-        .map_or(Route::Unknown, |p| {
-            classify(request.method().as_str(), p.as_str())
-        });
-    if !valid || !authz::permitted(Listener::Owner, &Principal::Owner, route) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    next.run(request).await
+#[cfg(test)]
+fn router_session(inbox: Shared, _path: std::path::PathBuf, _uid: u32) -> Router {
+    let auth = crate::owner::test_session();
+    routes(inbox)
+        .layer(middleware::from_fn_with_state(auth, crate::owner::session))
+        .layer(axum::Extension(crate::owner::test_identity()))
 }
 fn classify(method: &str, path: &str) -> Route<'static> {
     match (method, path) {
@@ -311,7 +291,7 @@ mod tests {
         ] {
             let mut request = Request::builder().uri(url);
             if auth {
-                request = request.header("x-veg-owner-session", &token);
+                request = request.header("cookie", format!("__Host-veg-owner={token}"));
             }
             let response = app
                 .clone()
@@ -352,7 +332,7 @@ mod tests {
                     axum::http::Request::builder()
                         .method(method.to_uppercase().as_str())
                         .uri(uri)
-                        .header("x-veg-owner-session", &token)
+                        .header("cookie", format!("__Host-veg-owner={token}"))
                         .header("content-type", "application/json")
                         .body(axum::body::Body::from("{}"))
                         .unwrap(),
@@ -380,7 +360,7 @@ mod tests {
                     axum::http::Request::builder()
                         .method(method)
                         .uri(uri)
-                        .header("x-veg-owner-session", &token)
+                        .header("cookie", format!("__Host-veg-owner={token}"))
                         .body(axum::body::Body::empty())
                         .unwrap(),
                 )
@@ -393,7 +373,7 @@ mod tests {
                 .oneshot(
                     axum::http::Request::builder()
                         .uri("/owner/status")
-                        .header("x-veg-owner-session", bad)
+                        .header("cookie", format!("__Host-veg-owner={bad}"))
                         .body(axum::body::Body::empty())
                         .unwrap(),
                 )
@@ -436,6 +416,16 @@ mod tests {
         for (method, path) in ROUTES {
             let path = path.replace("{node}", "a").replace("{name}", "template");
             let response = router(Arc::default())
+                .layer(middleware::from_fn_with_state(
+                    crate::owner::Auth::new(veg_common::install_config::OwnerAccess {
+                        hostname: "owner.example.test".into(),
+                        team: "team".into(),
+                        audience: "a".repeat(64),
+                        email: "owner@example.test".into(),
+                    })
+                    .unwrap(),
+                    crate::owner::session,
+                ))
                 .oneshot(
                     axum::http::Request::builder()
                         .method(method.to_uppercase().as_str())
