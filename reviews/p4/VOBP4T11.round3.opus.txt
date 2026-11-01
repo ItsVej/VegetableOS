@@ -1,0 +1,24 @@
+**CLEAN REVIEW.** All the round-2 findings are fixed in `701f61d`. I found nothing new in the lines this commit changes. I did this round myself with no sub-agents, using only read-only git, grep and file reads, and ran no tests.
+
+## Round-2 findings
+
+- **M1 (#VOBP8T2): fixed.**
+  - The title "Add the hub and UI side of adoption:" is back (`plans/beta-phased-plan.md:2140`), so the colon introduces the list again.
+  - The owner-rotation fix is now its own list item (`:2149`), with its own Evidence line (`:2154`).
+  - Changed now includes `crates/veg-common/src/authz/**`, where `rotate-owner` lives (`crates/veg-common/src/authz/mod.rs:387-416`), and "the `rotate-owner` path" (`:2157-2158`).
+  - The entry follows the plan's task format in order: list, Evidence, PR (What, Changed, Not changed, Risks, Mermaid), Opus review, Commit.
+- **L1 (#VOBP5T8, the nonexistent `veg-node` `fleet_mcp.rs`): fixed.** It is replaced by `crates/veg-hub/src/fleet_mcp/**` (`:1716`). That directory doesn't exist yet, which is expected: an earlier Phase 5 task creates it, and #VOBP5T8 is stacked after that task. Every other path in the list exists today: `veg-node/src/{workspace,snapshot,panic}.rs`, `veg-hub/src/api`, `veg-broker/src/{lib,main}.rs`, `veg-common/src/authz/`, `veg-guest`, `templates/ubuntu-26.04/codex-launch.py`, `apps/ui/src` and `docs/runbooks/codex-live.md`.
+- **L2 (#VOBP5T8, the missing authz and digest files): fixed.** Changed now lists `crates/veg-common/src/authz/**` and `crates/veg-common/fixtures/operation-digests.json` (the file exists).
+- **#VOBP5T8 format:** the entry is well-formed. Its parent is `vob/p5/t7-workspace-size`, every lifecycle part has an Evidence line, and invariants 2 and 3 are named.
+- **Nit (the long line in `docs/owner-authorisation.md`): fixed.** The residual-risk paragraph is wrapped (`docs/owner-authorisation.md:176-190`), and "Protect the root state store" starts its own paragraph again (`:192`). The long lines still at `:168`, `:195` and `:197` were there before this commit.
+- **`apps/apps` typo: fixed where round 2 flagged it,** in #VOBP8T2 (`:2157`).
+
+## `reviews/p4/gate.md` rounds table
+
+- It is accurate. Round 1's row matches `VOBP4T11.round1.opus.txt`. Round 2's row ("NOT CLEAN (1 medium, 2 low, 1 nit)", #VOBP8T2 changed only in its title, a missing file and missing digest vectors in #VOBP5T8) matches `VOBP4T11.round2.opus.txt`.
+- The L2 resolution at `gate.md:44` now has the plan item it points to (`:2149`, `:2154`).
+- There is no round-3 row yet, since this is round 3. Add an "Opus 3 | CLEAN REVIEW" row, plus the raw output if you keep it, before merge.
+
+## Optional, not blocking
+
+The same `apps/apps/ui/...` typo is in four other task entries. The commit doesn't touch these lines and round 2 didn't flag them: `plans/beta-phased-plan.md:1365`, `:1656`, `:1879` and `:2176`. If you want, replace all of them in the same edit.
