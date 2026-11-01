@@ -1,0 +1,38 @@
+**VOBP4T5 is clean. VOBP4T7 is not clean, because of one wrong figure in the record.** I did everything inline with no sub-agents, on db-xps-02 in `/home/lode/.t3/worktrees/vegetableos/p4-final`.
+
+## #VOBP4T5 (`99241d9`): the lock-lifetime fix
+
+**The fix is correct.** On Linux, Rust's `File::try_lock` and `File::unlock` use `flock`. A `flock` lock belongs to the open file description, which a forked child shares until it execs. Calling `LOCK_UN` from the parent releases the lock even while the child still holds the description. Closing the descriptor alone does not, and that was the bug.
+
+- **Callers:** all of them bind the guard to a named variable, so the lock lives to the end of its scope. That covers `workspace::run` (`let _lock`), `panic::run` (`let _lock`), `panic_node` (`Option` held to function end, released after the freeze loop) and every test site. Nothing uses `let _ = operation_lock()`, which would release it immediately.
+- **Error paths:** if `try_lock` fails in `lock_file`, the bare `File` is dropped with no lock held. That is harmless even if another thread forks at that moment.
+- **Unlock failure:** `let _ = self.0.unlock()` falls back to closing the file, which is the old behaviour. In practice `LOCK_UN` cannot fail on a valid descriptor, so ignoring the error is acceptable.
+- **Test (TDD):** `operation_lock_releases_while_inherited_file_description_stays_open` uses `try_clone()`, which shares the same open file description, so it models the forked child faithfully. Before the fix it would fail: `drop(lock)` would leave the lock held by the clone, and acquiring `next` would be refused. It also checks that closing the stale clone does not release the new holder's lock. It is deterministic and needs no timing.
+- **Other locks:**
+  - `pool.rs:545` has the same pattern: a bare `File` with `try_lock`, failing with "pool operation already running".
+  - `panic.rs:132` (directory lock in `save`) and `approval_actions.rs:98` (`policy.lock`) block instead of failing, so they could only cause a short wait until the child execs.
+  - The broker, hub and guest single-instance locks are held for the whole process.
+  - `veg-install` media and `veg-cli` device locks are held through the operation.
+  - None of these needs the guard for correctness today.
+- **Security:** the change does not alter what gets serialised or what is authorised, and it touches none of the invariants.
+
+**Nits, not blocking:**
+- The record says "On a node this would surface as a spurious 'operation already running'" (`reviews/p4/VOBP4T5.md:290`). That overstates it. Every `thread::spawn`/`scope` in veg-node sits inside `#[cfg(test)]` modules, and the production `veg-node` runs each operation on a single thread. So the race can only fire in the multi-threaded test harness; in production it is latent. "Latent production bug" would be accurate.
+- `pool.lock` would need the same guard if veg-node ever becomes multi-threaded.
+
+**Tests:** `cargo test -p veg-node --locked --offline` passed 3 of 3 runs. Each run showed 4 + 92 + 2 + 0 passed and 0 failed.
+
+## #VOBP4T7 (`e3fb707`): kill test 1 record
+
+I ran `python3 scripts/kill-test-1.py VOBP4T6`:
+- The per-task table in the record matches the script row for row: 51 rows, same commits and same figures.
+- The script's totals are 17,444 host lines of 71,419 (24.4%), 16 of 51 task commits (31.4%), and 76 of 200 review rounds (38.0%). The commit body matches.
+- The by-phase prose matches the table. Review rounds are 67 of 96, 0 of 32, 9 of 47 and 0 of 25 (9 of 104 after Phase 1). Host lines are 59.1%, 1.5%, 14.5% and 2.0%.
+- The "under two points" claim holds: the shares moved 0.6, 1.3 and 1.6 points.
+- The commit column is labelled as stacked heads at tally time.
+- The tag `kill-test-1-tally` resolves locally to `95e9c7b`. I could not check it on `origin`, because `git ls-remote` needed approval.
+
+**Low:** `reviews/p4/kill-test-1.md:13` gives the denominator as **71,373**. The script prints **71,419**, which is 17,444 + 53,975 and matches the table's columns. The rounded share is still 24.4%, but the record's job is reproducible figures, so the stated number has to match. Fix: change `71,373` to `71,419`.
+
+VOBP4T5: CLEAN REVIEW
+VOBP4T7: NOT CLEAN

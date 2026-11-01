@@ -1,4 +1,5 @@
-//! Guest-local warm worktrees. No transport or host execution counterpart.
+//! Guest-local warm worktrees and tenant MCP.
+pub mod mcp;
 use std::{fs, path::Path, process::Command};
 
 /// Validate a managed worktree name.

@@ -15,3 +15,14 @@ mkdir -p /workspace
 mount -t btrfs -o compress=zstd:1,noatime,user_subvol_rm_allowed "$device" /workspace
 chown ubuntu:ubuntu /workspace
 chmod 0755 /workspace
+
+# Project paths below /workspace inherit the generated, credential-free guidance.
+for name in AGENTS.md CLAUDE.md; do
+    if [[ ! -e /workspace/$name && ! -L /workspace/$name ]]; then
+        if [[ $name == AGENTS.md ]]; then
+            ln -s /usr/share/vegetableos/AGENTS.md /workspace/AGENTS.md
+        else
+            ln -s AGENTS.md /workspace/CLAUDE.md
+        fi
+    fi
+done

@@ -768,7 +768,7 @@ fn publisher_request_lookup_uses_v4_index() {
         .conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .unwrap();
-    assert_eq!(version, 5);
+    assert_eq!(version as usize, schema::MIGRATIONS.len());
     let plan: String = db.conn.query_row("EXPLAIN QUERY PLAN SELECT 1 FROM records WHERE node='n' AND actor='publisher' AND trust='trusted' AND kind IN ('decision','publish_binding') AND json_extract(payload,'$.request')='r'", [], |r| r.get(3)).unwrap();
     assert!(plan.contains("records_publisher_request"), "{plan}");
 }
@@ -792,4 +792,22 @@ fn append_waits_out_a_write_lock_longer_than_five_seconds() {
     let rows = lock.records_for_actor("broker").unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].id, id);
+}
+
+#[test]
+fn tenant_request_is_bounded_hex_and_can_never_be_trusted() {
+    let mut row = Payload::TenantRequest {
+        task: "task".into(),
+        request_digest: "a".repeat(64),
+        body_hex: "7b7d".into(),
+        truncated: false,
+    };
+    assert!(row.validate(Trust::Untrusted).is_ok());
+    assert!(row.validate(Trust::Trusted).is_err());
+    for bad in ["a".into(), "xx".into(), "ab".repeat(1025)] {
+        if let Payload::TenantRequest { body_hex, .. } = &mut row {
+            *body_hex = bad;
+        }
+        assert!(row.validate(Trust::Untrusted).is_err());
+    }
 }

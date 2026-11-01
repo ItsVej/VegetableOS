@@ -186,3 +186,16 @@ ephemeral synthetic signing key and synthetic token. It verifies the JWT signatu
 and host HTTP authorization, negative guards, durable replay and absence of the
 token from staging config and exported ledger records. It uses Python 3, Git and
 OpenSSL, never the GitHub API or a real App. Temporary artifacts are removed.
+
+## Tenant publish requests
+
+The tenant MCP writes one `Untrusted` `TenantRequest` observation, never an
+`Approval` or a trusted `PublishBinding`. The hex body contains the guest's repo,
+branch, expected head, new head and request; the ledger actor and task are derived
+from the token. None of these guest parameters establishes a publisher binding.
+The owner plane must join a complete, untruncated request against the publisher's
+host-owned workspace/repo/branch/task binding and trusted staged new head before
+creating a canonical pending operation. It must never list an untrusted observation
+as an approval. Only the node-verified passkey over that canonical operation can
+authorise publishing. The publisher's independent staging and binding checks remain
+mandatory.

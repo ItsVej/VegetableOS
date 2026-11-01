@@ -34,3 +34,8 @@ remote_plugin = false
 remote_models = false
 remote_control = false
 skill_mcp_dependency_install = false
+
+[mcp_servers.veg-mcp]
+command = "/usr/local/bin/veg-guest"
+args = ["mcp"]
+env_vars = ["VEG_TASK_TOKEN"]

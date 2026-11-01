@@ -1380,7 +1380,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
 - [ ] #VOBP4T5 Add the **system-level tenant MCP** as one in-guest stdio server, `veg-guest mcp` (registered as `veg-mcp`), with eight tools. `worktree` runs locally through the #VOBP2T7 helper. `status`, `checkpoint`, `request_egress`, `request_publish`, `ask_owner`, `budget` and `metrics` are forwarded to the broker's tenant endpoint over the guest's only permitted path, scoped by the task token; the broker never executes anything inside the guest. `metrics` returns **only the calling workspace's** CPU, memory, disk and network usage, read by the node agent from that instance's Incus state; #VOBP5T4 later backs it with rollups. It never exposes other VMs, the node or the pool. It is **pre-registered automatically** in every agent configuration in each VM (Codex `config.toml`, OpenCode, generic MCP JSON). Add an `AGENTS.md` generator, symlinked as `CLAUDE.md` and containing no authorisation material, that lists the tenant MCP, the **tool inventory** from `tools.json`, and the **preferred libraries** from `plans/agent-toolkit.md`.
   - Evidence:
     - `RUST` passes.
-    - `IT guest-mcp` passes: Codex and OpenCode each list all eight tools from the pre-registered `veg-mcp`, `worktree` creates a worktree locally, `metrics` returns the calling workspace's usage while a request naming another workspace is refused, and `request_publish` creates a pending approval.
+    - `IT guest-mcp` passes: Codex and OpenCode each list all eight tools from the pre-registered `veg-mcp`, `worktree` creates a worktree locally, `metrics` returns the calling workspace's usage while a request naming another workspace is refused, and `request_publish` records an untrusted request without creating an approval.
   - PR: parent `vob/p4/t4-ui`.
     - **What:** the agent's front door.
     - **Changed:** `crates/veg-guest/src/mcp.rs`, `crates/veg-broker/src/tenant.rs` (broker-side tenant endpoint), `crates/veg-node/src/metrics.rs` (own-instance Incus state for the broker; extended in #VOBP5T4), `templates/ubuntu-26.04/agents-md.rs.tmpl`, and the template's agent configuration generators (Codex `config.toml`, OpenCode config, generic MCP JSON).
@@ -1397,6 +1397,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
         AGM[AGENTS.md] --> AG
       ```
   - Opus review: OPUS(#VOBP4T5; `code-review`, `security-review`; tenant scoping, absence of fleet capabilities).
+  - Follow-up before live task start: provision the revocable `VEG_TASK_TOKEN` handle into the guest agent process environment, refresh it after restore and revoke it on stop/panic. Task start does not deliver it yet; registrations explicitly pass the variable but cannot create it. Codex uses `env_vars`, OpenCode uses `{env:VEG_TASK_TOKEN}`, and generic MCP clients supporting environment substitution use `${VEG_TASK_TOKEN}`. Verify full-client discovery and token delivery on the bench.
   - Commit: `#VOBP4T5: Add tenant MCP and generated AGENTS.md`
 
 - [ ] #VOBP4T6 Publish the UI and owner API through `cloudflared` behind Access on `vegos.lodekennes.com` (decision 38). Configure the WebAuthn RP as that exact host. Write Access policy-as-docs in `deploy/cloudflared/fleet.yml`.

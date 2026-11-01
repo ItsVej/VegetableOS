@@ -24,7 +24,7 @@ fn enrolled_store() -> Result<Store, String> {
         "/var/lib/vegetableos/tls/local.json",
     ))?)
 }
-fn node_identity(path: &Path) -> Result<String, String> {
+pub(crate) fn node_identity(path: &Path) -> Result<String, String> {
     // Read the enrolled identity once; never fall back to the mutable hostname.
     #[derive(Deserialize)]
     struct Identity {

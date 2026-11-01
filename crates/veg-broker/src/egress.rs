@@ -16,34 +16,7 @@ pub fn request_egress(
     port: u16,
     expires_utc: u64,
 ) -> Result<i64, String> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_err(|e| e.to_string())?
-        .as_secs();
-    if port != 443
-        || expires_utc <= now
-        || expires_utc > now.saturating_add(3600)
-        || host.len() > 253
-        || !host.contains('.')
-        || host.parse::<std::net::IpAddr>().is_ok()
-        || host.rsplit('.').next().is_some_and(|label| {
-            label.bytes().all(|b| b.is_ascii_digit())
-                || label
-                    .strip_prefix("0x")
-                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
-        })
-        || host.split('.').any(|label| {
-            label.is_empty()
-                || label.len() > 63
-                || label.starts_with('-')
-                || label.ends_with('-')
-                || !label
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        })
-    {
-        return Err("invalid HTTPS destination or expiry (maximum one hour)".into());
-    }
+    validate_request(host, port, expires_utc)?;
     let digest = veg_common::identity::digest_hex(
         format!("vegetableos/egress/v1\0{workspace}\0{task}\0{host}\0{port}\0{expires_utc}")
             .as_bytes(),
@@ -75,6 +48,38 @@ pub fn request_egress(
         state: ApprovalState::Pending,
     });
     ledger.append_egress(node, workspace, &records)
+}
+
+pub(crate) fn validate_request(host: &str, port: u16, expires_utc: u64) -> Result<(), String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    if port != 443
+        || expires_utc <= now
+        || expires_utc > now.saturating_add(3600)
+        || host.len() > 253
+        || !host.contains('.')
+        || host.parse::<std::net::IpAddr>().is_ok()
+        || host.rsplit('.').next().is_some_and(|label| {
+            label.bytes().all(|b| b.is_ascii_digit())
+                || label
+                    .strip_prefix("0x")
+                    .is_some_and(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        })
+        || host.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+    {
+        return Err("invalid HTTPS destination or expiry (maximum one hour)".into());
+    }
+    Ok(())
 }
 
 #[cfg(test)]

@@ -164,7 +164,8 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
     }
     let root = itest::workspace()?;
     if dir.parent().and_then(Path::file_name).is_some_and(|n| {
-        n == "worktree"
+        n == "guest-mcp"
+            || n == "worktree"
             || n == "restore"
             || n == "containment-1"
             || n == "egress"
@@ -340,6 +341,10 @@ pub fn template_test() -> Result<(), String> {
     offline_test("template")
 }
 
+pub fn guest_mcp_test() -> Result<(), String> {
+    offline_test("guest-mcp")
+}
+
 pub fn worktree_test() -> Result<(), String> {
     offline_test("worktree")
 }
@@ -374,6 +379,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
         suite,
         "template"
             | "workspace"
+            | "guest-mcp"
             | "worktree"
             | "restore"
             | "containment-1"
@@ -436,6 +442,8 @@ fn offline_test(suite: &str) -> Result<(), String> {
         "CONTAINMENT-2-SUITE-COMPLETE"
     } else if suite == "owner-plane" {
         "OWNER-PLANE-SUITE-COMPLETE"
+    } else if suite == "guest-mcp" {
+        "GUEST-MCP-SUITE-COMPLETE"
     } else if suite == "egress" {
         "EGRESS-SUITE-COMPLETE"
     } else if suite == "containment-1" {
@@ -460,6 +468,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(clippy::too_many_lines)] // Keep the complete suite input and binary preparation in one place.
 fn prepare_offline_test(
     root: &Path,
     dir: &Path,
@@ -474,6 +483,8 @@ fn prepare_offline_test(
         combined.as_bytes()
     } else if suite == "owner-plane" {
         include_bytes!("../itest/owner-plane.sh")
+    } else if suite == "guest-mcp" {
+        include_bytes!("../itest/guest-mcp.sh")
     } else if suite == "egress" {
         include_bytes!("../itest/egress.sh")
     } else if suite == "containment-1" {
@@ -493,6 +504,7 @@ fn prepare_offline_test(
     if matches!(
         suite,
         "workspace"
+            | "guest-mcp"
             | "worktree"
             | "restore"
             | "containment-1"
@@ -502,7 +514,11 @@ fn prepare_offline_test(
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
-    if suite == "egress" || suite == "owner-plane" || suite == "containment-2" {
+    if suite == "egress"
+        || suite == "owner-plane"
+        || suite == "guest-mcp"
+        || suite == "containment-2"
+    {
         execute(Command::new("cargo").args([
             "build",
             "--locked",
@@ -545,6 +561,7 @@ fn prepare_offline_test(
                     if matches!(
                         suite,
                         "workspace"
+                            | "guest-mcp"
                             | "worktree"
                             | "restore"
                             | "containment-1"
@@ -552,7 +569,9 @@ fn prepare_offline_test(
                             | "containment-2"
                             | "owner-plane"
                     ) {
-                        vec![if suite == "containment-1" {
+                        vec![if suite == "guest-mcp" {
+                            "--guest-mcp"
+                        } else if suite == "containment-1" {
                             "--containment"
                         } else if suite == "egress" || suite == "containment-2" {
                             "--egress"

@@ -100,6 +100,9 @@ fn emit(rows: &[Worktree], json: bool, elapsed: Option<f64>) -> Result<(), Strin
 #[allow(clippy::too_many_lines)] // Command dispatch is kept together.
 fn run() -> Result<(), String> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if args == ["mcp"] {
+        return veg_guest::mcp::serve(std::io::stdin().lock(), std::io::stdout().lock());
+    }
     if args == ["--version"] {
         println!("veg-guest 0.1.0");
         return Ok(());

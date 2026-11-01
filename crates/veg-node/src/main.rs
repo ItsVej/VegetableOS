@@ -4,6 +4,7 @@ mod approve;
 mod export;
 mod incus;
 mod init;
+mod metrics;
 mod net;
 mod panic;
 mod pool;
@@ -13,7 +14,11 @@ mod workspace;
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let result = if args.first().is_some_and(|s| s == "ledger") {
+    let result = if args == ["tenant-socket"] {
+        metrics::serve()
+    } else if args.first().is_some_and(|s| s == "tenant") {
+        metrics::run(&args[1..])
+    } else if args.first().is_some_and(|s| s == "ledger") {
         export::run(&args[1..])
     } else if args.first().is_some_and(|s| s == "approve") {
         approve::run(&args[1..])

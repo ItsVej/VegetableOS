@@ -38,6 +38,7 @@ class ConfigTest(unittest.TestCase):
             'name': 'VegetableOS broker', 'base_url': 'http://10.231.0.1:8444/v1',
             'wire_api': 'responses', 'env_key': 'VEG_TASK_TOKEN',
             'requires_openai_auth': False, 'request_max_retries': 0, 'stream_max_retries': 0}})
+        self.assertEqual(config['mcp_servers']['veg-mcp']['args'], ['mcp'])
         self.assertFalse(config['analytics']['enabled'])
         self.assertFalse(config['check_for_update_on_startup'])
         self.assertEqual(config['forced_login_method'], 'api')
