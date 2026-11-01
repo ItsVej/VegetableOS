@@ -1,0 +1,14 @@
+[
+  {
+    "input": "vegos.toml",
+    "sha256": "vegos-fat16.sha256"
+  },
+  {
+    "input": "fleet-v2.toml",
+    "sha256": "fleet-fat16.sha256"
+  },
+  {
+    "input": "fleet-largest.toml",
+    "sha256": "fleet-largest.sha256"
+  }
+]

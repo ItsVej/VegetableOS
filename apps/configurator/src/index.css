@@ -1,0 +1,84 @@
+@import "tailwindcss";
+body {
+  margin: 0;
+  background: #fafaf9;
+  color: #0c0a09;
+  font:
+    16px / 1.6 system-ui,
+    sans-serif;
+}
+main {
+  max-width: 48rem;
+  margin: auto;
+  padding: clamp(1rem, 4vw, 3rem);
+}
+h1 {
+  font-size: 2rem;
+  line-height: 1.2;
+}
+h2,
+legend {
+  font-size: 1.25rem;
+  font-weight: 700;
+}
+fieldset,
+section {
+  border: 1px solid #78716c;
+  border-radius: 0.5rem;
+  padding: 1.25rem;
+  margin: 0 0 1.5rem;
+  min-width: 0;
+}
+label {
+  display: block;
+  font-weight: 600;
+  margin-top: 1rem;
+}
+input:not([type="checkbox"]),
+select,
+textarea {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  border: 1px solid #78716c;
+  border-radius: 0.25rem;
+  padding: 0.5rem;
+  margin-top: 0.25rem;
+  background: white;
+  color: #0c0a09;
+  font: inherit;
+}
+input[type="checkbox"] {
+  margin-right: 0.5rem;
+  width: 1.1rem;
+  height: 1.1rem;
+}
+small {
+  display: block;
+  color: #44403c;
+  font-size: 0.875rem;
+  font-weight: 400;
+  margin-top: 0.25rem;
+  overflow-wrap: anywhere;
+}
+button {
+  background: #064e3b;
+  color: white;
+  padding: 0.75rem 1rem;
+  min-height: 44px;
+  border: 0;
+  border-radius: 0.25rem;
+  font: inherit;
+  font-weight: 600;
+  margin: 0.75rem 0;
+  cursor: pointer;
+}
+button:disabled {
+  background: #57534e;
+  cursor: default;
+}
+:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 3px;
+}

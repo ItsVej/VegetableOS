@@ -1,0 +1,207 @@
+[
+  {
+    "name": "v1 baseline",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n",
+    "accept": true
+  },
+  {
+    "name": "fleet baseline",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": true
+  },
+  {
+    "name": "largest profile and override",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = { version = 1, largest = \"internal-ssd\", wipe = true }\n[fleet.naming]\nprefix = \"veg\"\n[[fleet.overrides]]\ndmi = \"hardware-123\"\ntarget = { version = 1, largest = \"internal-ssd\", wipe = true }\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": true
+  },
+  {
+    "name": "largest false wipe",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = { version = 1, largest = \"internal-ssd\", wipe = false }\n",
+    "accept": false
+  },
+  {
+    "name": "override false wipe",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[[fleet.overrides]]\ndmi = \"hardware-123\"\ntarget = { version = 1, largest = \"internal-ssd\", wipe = false }\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "largest extra key",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = { version = 1, largest = \"internal-ssd\", wipe = true, extra = 1 }\n",
+    "accept": false
+  },
+  {
+    "name": "override extra key",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[[fleet.overrides]]\ndmi = \"hardware-123\"\ntarget = { version = 1, largest = \"internal-ssd\", wipe = true, extra = 1 }\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "largest wrong version",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = { version = 2, largest = \"internal-ssd\", wipe = true }\n",
+    "accept": false
+  },
+  {
+    "name": "override wrong version",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[[fleet.overrides]]\ndmi = \"hardware-123\"\ntarget = { version = 2, largest = \"internal-ssd\", wipe = true }\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "largest bad largest",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = { version = 1, largest = \"any-disk\", wipe = true }\n",
+    "accept": false
+  },
+  {
+    "name": "override bad largest",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[[fleet.overrides]]\ndmi = \"hardware-123\"\ntarget = { version = 1, largest = \"any-disk\", wipe = true }\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "largest missing wipe",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = {version = 1, largest = \"internal-ssd\"}\n",
+    "accept": false
+  },
+  {
+    "name": "override missing wipe",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[[fleet.overrides]]\ndmi = \"hardware-123\"\ntarget = {version = 1, largest = \"internal-ssd\"}\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "dns uppercase",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"Veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n",
+    "accept": false
+  },
+  {
+    "name": "dns numeric",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"127.0.0.1\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n",
+    "accept": false
+  },
+  {
+    "name": "key framing",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n",
+    "accept": false
+  },
+  {
+    "name": "key type mismatch",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-rsa AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n",
+    "accept": false
+  },
+  {
+    "name": "trailing key newline",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\\n FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n",
+    "accept": false
+  },
+  {
+    "name": "duplicate TOML key",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n\ntarget = \"blank\"\n",
+    "accept": false
+  },
+  {
+    "name": "unknown TOML field",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n\nextra = true\n",
+    "accept": false
+  },
+  {
+    "name": "TOML numeric version float",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1.0\n\n[machine]\nhostname = \"veg-test\"\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n",
+    "accept": false
+  },
+  {
+    "name": "TOML CRLF",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\r\nversion = 1\r\n\r\n[machine]\r\nhostname = \"veg-test\"\r\nrole = \"hub\"\r\n\r\n[owner]\r\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\r\n\r\n[install]\r\ntarget = \"blank\"\r\n",
+    "accept": true
+  },
+  {
+    "name": "TOML literal and comment",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = 'veg-test' # comment\nrole = \"hub\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n",
+    "accept": true
+  },
+  {
+    "name": "invalid hub DNS",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"bad_host.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "hub tunnel mismatch",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000001\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "hub secret malformed",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"no\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "hub team numeric",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"123\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": true
+  },
+  {
+    "name": "join cap",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 0\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "join expiry",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 0\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "claimed fleet",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[claim]\nserial = \"DISK-123\"\nclaimed_at = 2000000000\nhub_public_key = \"abababababababababababababababababababababababababababababababab\"\n",
+    "accept": true
+  },
+  {
+    "name": "both claim and hub",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[hub]\ntunnel_id = \"00000000-0000-0000-0000-000000000000\"\ncredentials_json = '{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"RkFLRS1UMTgtVFVOTkVMLVNFQ1JFVC1OT1QtUkVBTCE=\"}'\nssh_hostname = \"fake-t18.example.invalid\"\naccess_team = \"fake-t18-team\"\naccess_aud = \"0000000000000000000000000000000000000000000000000000000000000000\"\n\n[claim]\nserial = \"DISK-123\"\nclaimed_at = 2000000000\nhub_public_key = \"abababababababababababababababababababababababababababababababab\"\n",
+    "accept": false
+  },
+  {
+    "name": "no hub or claim",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n",
+    "accept": false
+  },
+  {
+    "name": "claim placeholder UUID",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[claim]\nserial = \"DISK-123\"\nclaimed_at = 2000000000\nhub_public_key = \"abababababababababababababababababababababababababababababababab\"\ndmi_uuid = \"00000000-0000-0000-0000-000000000000\"\n",
+    "accept": false
+  },
+  {
+    "name": "claim timestamp zero",
+    "input": "# Obviously fake shared v2 contract fixture. Never use for a real fleet.\nversion = 2\n[join]\nsecret = \"46414b452d5431392d4a4f494e2d544553542d4f4e4c59212121212121212121\"\nexpires_at = 2000000000\nuse_cap = 2\n[fleet]\nid = \"00000000-0000-4000-8000-000000000019\"\n[fleet.owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n[fleet.install]\ntarget = \"blank\"\n[fleet.naming]\nprefix = \"veg\"\n[claim]\nserial = \"DISK-123\"\nclaimed_at = 0\nhub_public_key = \"abababababababababababababababababababababababababababababababab\"\n",
+    "accept": false
+  },
+  {
+    "name": "adoption [::1]:443",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"node\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n\n[adoption]\nhub = \"[::1]:443\"\npairing_secret = \"fake-pairing-secret\"\n",
+    "accept": true
+  },
+  {
+    "name": "adoption hub.local:443",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"node\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n\n[adoption]\nhub = \"hub.local:443\"\npairing_secret = \"fake-pairing-secret\"\n",
+    "accept": true
+  },
+  {
+    "name": "adoption 192.0.2.1",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"node\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n\n[adoption]\nhub = \"192.0.2.1\"\npairing_secret = \"fake-pairing-secret\"\n",
+    "accept": true
+  },
+  {
+    "name": "adoption hub.local:0",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"node\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n\n[adoption]\nhub = \"hub.local:0\"\npairing_secret = \"fake-pairing-secret\"\n",
+    "accept": false
+  },
+  {
+    "name": "adoption https://hub.local",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"node\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n\n[adoption]\nhub = \"https://hub.local\"\npairing_secret = \"fake-pairing-secret\"\n",
+    "accept": false
+  },
+  {
+    "name": "adoption bad_host",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"node\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n\n[adoption]\nhub = \"bad_host\"\npairing_secret = \"fake-pairing-secret\"\n",
+    "accept": false
+  },
+  {
+    "name": "adoption 127.01.0.1",
+    "input": "# Public test vector only. The all-zero key has no associated private key.\nversion = 1\n\n[machine]\nhostname = \"veg-test\"\nrole = \"node\"\n\n[owner]\nssh_keys = [\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key\"]\n\n[install]\ntarget = \"blank\"\n\n[adoption]\nhub = \"127.01.0.1\"\npairing_secret = \"fake-pairing-secret\"\n",
+    "accept": false
+  }
+]
