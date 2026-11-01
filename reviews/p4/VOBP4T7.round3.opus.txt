@@ -1,0 +1,69 @@
+**Not a clean review.** The round 2 Medium and the other findings are fixed, and the tally reproduces exactly. One citation problem left from round 2's M1 is still open, but it doesn't change the decision.
+
+I did both axes inline rather than through the skill's two sub-agents, because the diff is four small files. I applied `AGENTS.md`, `CLAUDE.md` and `reviews/README.md`. Line numbers below are for HEAD~1 (`663332a`). None of the reviewed files changed between HEAD~1 and HEAD.
+
+## Spec: are the round 2 findings fixed?
+
+| Round 2 finding | Status | Evidence |
+| --- | --- | --- |
+| **M1.** Phase 4 rounds counted twice | **Fixed** | I ran `python3 scripts/kill-test-1.py 95e9c7b VOBP3T10=2 VOBP3T11=1 VOBP4T1=3 VOBP4T2=4 VOBP4T4=3 VOBP4T6=2`. The script reads only git objects at `95e9c7b` and didn't change after HEAD~1, so this is the HEAD~1 run. All 49 rows match `kill-test-1.md:57-105`; #VOBP4T3 is now 8 and #VOBP4T5 is 5. The totals match `:13-15`: 17,442 of 69,892 = 25.0%, 16 of 49 = 32.7%, 76 of 192 = 39.6%. I summed the phase splits at `:18-19` by hand from the table: 67/96, 0/32, 9/39, 0/25, and 9 of 96 = 9.4% since Phase 1. They are correct. The commit body is updated too. |
+| **L1.** #VOBP3T10 had 0 rounds | **Fixed** | Now 2 (`:98`); see L1 below about the second round. |
+| **L2.** Method overstated which reviews count | **Fixed** | `:48-50` and the docstring at `scripts/kill-test-1.py:7-9` now say only per-task `VOBP*` outputs count, and that phase-gate, early-signoff and containment reviews don't. This matches `ROUND` at `:24`. |
+| **L3.** `VOBP4T7.md` record missing | **Fixed** | `reviews/p4/VOBP4T7.md` has the branch, author and reviewer, skill, both rounds linked to their raw outputs, and the remediation. |
+| Nit: renames | **Fixed** | `--no-renames` at `:52`. This is why #VOBP1T3 went from 122 to 138 lines, #VOBP3T11 from 83 to 85, and the denominator from 69,874 to 69,892. All three are reflected in the record. |
+| Nit: crash on a bad argument; division by zero | **Fixed** (mostly) | Arguments are checked at `:33-34`, and every division is guarded with `max(…, 1)`. See N2. |
+
+## Findings
+
+### Low
+
+**L1. Eight of the 15 extra rounds aren't in any task review record, though the method says they are** (`reviews/p4/kill-test-1.md:32-34`).
+
+The method says each extra round is "recorded in that task's review record". The records at HEAD~1 show only some of them:
+
+| Extra | Claimed | Shown in the record | Missing |
+| --- | --- | --- | --- |
+| `VOBP3T10=2` | rounds 1–2 | round 1 (`reviews/p3/VOBP3T10.md:37-39`) | round 2 |
+| `VOBP3T11=1` | round 2 | only Opus 1, which is already committed (`VOBP3T11.md:28-30`) | round 2 |
+| `VOBP4T1=3` | rounds 1–3 | rounds 1 and 2 (`VOBP4T1.md:1`, `:55-57`) | round 3 |
+| `VOBP4T2=4` | rounds 1–4 | round 2 remediation only (`VOBP4T2.md:3`) | rounds 3 and 4 |
+| `VOBP4T4=3` | rounds 1–3 | rounds 1 and 2 (`VOBP4T4.md:8`, `:57`) | round 3 |
+| `VOBP4T6=2` | rounds 1–2 | round 1 only (`VOBP4T6.md:6-11`) | round 2 |
+
+This is the same kind of problem as round 2's M1: a cited source that doesn't support the number. It doesn't change the result:
+- 1 unlisted round is on a host task and 7 are on non-host tasks.
+- Counting only listed rounds gives 75 of 184 = 40.8%. Dropping all extras gives 74 of 177 = 41.8%.
+- So 39.6% is the lowest reading. Every reading is over one third, and the founder's decision stands.
+
+**Fix:** either add the missing rounds to each task's record (round number, verdict, and a raw output if one exists), or change `:32-34` to say these rounds come from the parent's session log rather than the task records.
+
+### Nits
+
+- **N1.** Neither record shows that the founder saw the corrected figure:
+  - `kill-test-1.md:111-112` says "still over one third as the founder was told".
+  - `VOBP4T7.md:18-19` says "the corrected figure is reported to the founder".
+  - The first reads as if the founder was told only "over one third", not 39.6%. Round 2 asked for the corrected figure to be shown to the founder. A dated line ("founder shown 39.6% on 2026-11-01") would close this.
+  - Line 112 is also much longer than the ~120-column wrap used in the rest of the file.
+- **N2.** `scripts/kill-test-1.py:33-35`: the new check catches a missing `=` but not other bad arguments.
+  - `VOBP4T1=x` still crashes with a `ValueError` traceback at `int(n)`.
+  - A misspelt task key such as `VOBP4T9=3` is accepted and silently ignored, because only commit tasks are summed.
+  - Checking each argument against `^VOBP\d+T\d+=\d+$` and rejecting keys that aren't a known task would fix both.
+
+## Standards
+
+- **Passes:**
+  - The commit subject is exactly `#VOBP4T7: Record kill test 1 evaluation`.
+  - Plain words are used throughout, with no garden vocabulary.
+  - The record lives at `reviews/p4/VOBP4T7.md` as `AGENTS.md` Workflow requires, and its relative links resolve to files that exist.
+  - The scope stays on the task.
+- **Judgement calls carried over from round 2, not blocking:**
+  - Single-letter names (`c`, `p`, `r`, `s`).
+  - The repeated percentage formatting, now with `max(…, 1)` copied four times, which is duplicated code.
+  - No `__main__` guard.
+  - No test, because `test:scripts` covers only `*.test.mjs`.
+
+**Summary.**
+- **Spec:** all of round 2's findings are fixed. One Low is left (L1: 8 extra rounds aren't in any record, and the headline is conservative either way), plus 2 nits.
+- **Standards:** no hard violations; minor smells in the script only.
+
+Fixing L1 is a wording or record change. It doesn't change any number in the PR.

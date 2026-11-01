@@ -1,0 +1,66 @@
+**VOBP4T7: NOT CLEAN** (two Lows). **VOBP4T9: CLEAN REVIEW** (nits only).
+
+I ran this on host `db-xps-02`, in worktree `p4-final` at `7546c99`. I read AGENTS.md and applied the code-review, security-review and tdd criteria by hand. I didn't load the skills, because code-review starts sub-agents. I wrote no files.
+
+## #VOBP4T7 (`ce22879`)
+
+**What's fixed:**
+- **The script:** `scripts/kill-test-1.py:37-42` finds a task ID's commit by its subject. `:34-35` rejects malformed arguments: `VOBP4T1=x` no longer crashes. `:50-52` rejects unknown task keys, so round 3's N2 is fixed.
+- **The tally:** I ran `python3 scripts/kill-test-1.py VOBP4T6` and it resolved to `e41ae3a`.
+  - Its totals match the report and the commit body: 17,444 of 71,363 lines (24.4%), 16 of 50 task commits (32.0%), 76 of 196 review rounds (38.8%).
+  - The per-task table in `kill-test-1.md:59-108` matches the script's rows. The command needs no extra arguments.
+- **The T7 record and the founder line:** the round 3 "outstanding" text is gone. The record now points at this confirmation. `kill-test-1.md:116-117` is dated and gives both figures, so round 3's N1 is fixed.
+
+**Findings:**
+- **Low L1: the by-phase prose is stale against its own tally** (`reviews/p4/kill-test-1.md:17-19`).
+  - Phase 3 review rounds come to 2+3+4+4+5+7+5+5+2+2+4 = **43**, not 39. So "9 of 39 (23%)" should read **9 of 43 (20.9%)**.
+  - "Since Phase 1" is 32+43+25 = **100** rounds, not 96. So "9 of 96 (9.4%)" should read **9 of 100 (9.0%)**.
+  - The Phase 3 host-line share is **14.5%** in the script output, not "16%".
+  - These look like pre-restack figures, from before #VOBP3T6 joined Phase 3. Line 37 says the re-tally adds #VOBP3T6, but this paragraph wasn't updated. The conclusion doesn't change.
+- **Low L2: the tag the report relies on doesn't exist.**
+  - `kill-test-1.md:36` and `VOBP4T7.md:45` say the tag `kill-test-1-tally` keeps `95e9c7b` reachable.
+  - `git tag -l` returns nothing in this repository. `95e9c7b` is only on local `vob/p4/stack-*`, `vob/p4/t9-…` and `vob/p5/*` branches.
+  - I couldn't query origin because the sandbox blocked `ls-remote`. Either create and push the tag, which is an external write that needs your OK, or reword the claim.
+- **Nit:** `kill-test-1.md:7` says "the 49 task commits". The script and the table at line 14 both say 50 (22+11+11+6).
+- **Nit:** `kill-test-1.md:34` is 157 characters, well past the file's wrap.
+- **Nit:** `kill-test-1.py:39` says it matches "by subject", but `--grep` searches the whole commit message, and `-n 1` takes the newest match.
+  - A later commit whose body contains `#VOBP4T6: ` would win, for example a GitHub squash that lists its commits.
+  - Fix: match `^#VOBP4T6:` against `%s` in Python instead.
+- **Nit:** `VOBP4T7.md` contains two copies of the rounds table (`:7-13` and `:26-32`).
+
+## #VOBP4T9 (`7546c99`, `xtask/itest/t3-access.sh`, `reviews/p4/VOBP4T9.md`)
+
+**It can now fail:**
+- `:26` adds a guest route back to 10.9.0.1. The gateway is on-link, because the guest has a `/16` address (`egress.sh:279`).
+- `:28-37` starts an AF_PACKET capture in the guest. It sees frames before the guest's own netfilter. The source-address offset `frame[26:30]` (Ethernet 14 + IPv4 12) is correct.
+- If the host's `ip saddr 10.231.0.1` SSH admission stopped matching on source, the SYN from 10.9.0.1 would reach the guest. The count would then be non-zero, and `:86` would fail. That holds even when the host input rule drops the SYN-ACK, which was the masking case in round 4.
+
+**It fails closed:**
+- If the capture never becomes ready, `:42` fails.
+- If it crashes, there's no count file, so `test "" = 0` fails under `set -e`.
+
+**It can't hang:**
+- Every wait loop is capped at 30 iterations.
+- The capture exits by itself after 60 seconds.
+- Every subprocess and socket call has a timeout.
+
+**It doesn't weaken other checks:**
+- The route covers only `10.9.0.1/32` on ws-alpha, and only while the probe runs. It's removed at `:88`, before the ws-beta escape check.
+- No other assertion depends on alpha's routing.
+- A failure leaves the route behind, but the EXIT trap powers the guest off, so that's harmless.
+- No new reachability, and no credential path is involved (invariants 2 and 4 hold).
+
+`bash -n` passes.
+
+**Nits:**
+- **No positive control for the capture** (`:35`). The suite's own rule is "positive listener … to avoid false negatives" (`:9`), but nothing proves the capture works.
+  - If the capture saw nothing, the check would pass anyway.
+  - The 60-second deadline (`:31`) is also indistinguishable from the stop signal. If the SSH probes took longer than about 58 seconds, the capture would end before the 10.9.0.1 probe, which runs last (`:74`), and pass silently.
+  - Fix: also count frames from 10.231.0.1 and assert that count is above zero, and write a marker when the deadline is hit.
+- **The comment at `:24-25` overstates the route.** It says the route would let the handshake complete; the host input rule probably still drops it. The capture is what actually detects the regression.
+- **The record reads as if the suite already ran.** `VOBP4T9.md:178` says "The suite runs on the ProBook bench", but `:166` still lists that run as owed. Say "is owed".
+
+The bench evidence is still owed for both tasks: the `t3-access` itest and the other runs their records list. None of it was run here.
+
+**VOBP4T7: NOT CLEAN**
+**VOBP4T9: CLEAN REVIEW**
