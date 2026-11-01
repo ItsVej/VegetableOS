@@ -103,7 +103,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
     }
 }
 /// P4T1 enrolls only the local node. Never derive SSH destinations from request data.
-async fn node(node: String, args: Vec<String>) -> Result<Value> {
+pub(crate) async fn node(node: String, args: Vec<String>) -> Result<Value> {
     tokio::task::spawn_blocking(move || {
         let identity: Value = serde_json::from_slice(
             &std::fs::read("/var/lib/vegetableos/tls/local.json").map_err(error)?,

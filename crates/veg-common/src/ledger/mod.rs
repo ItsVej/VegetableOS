@@ -265,6 +265,41 @@ impl Ledger {
         self.conn.query_row("SELECT EXISTS(SELECT 1 FROM records WHERE node=?1 AND actor='publisher' AND trust='trusted' AND kind IN ('decision','publish_binding') AND json_extract(payload,'$.request')=?2)", params![node, request], |r| r.get(0)).map_err(|e| e.to_string())
     }
 
+    /// Read a bounded page by id, without accepting SQL or loading an entire day.
+    /// # Errors
+    /// Rejects invalid bounds, corrupt rows or database failures.
+    pub fn page(&self, after: i64, limit: u32) -> Result<Vec<serde_json::Value>, String> {
+        if after < 0 || !(1..=50).contains(&limit) {
+            return Err("invalid ledger page bounds".into());
+        }
+        let mut stmt = self.conn.prepare("SELECT id,timestamp_utc,node,actor,trust,kind,payload FROM records WHERE id>?1 ORDER BY id LIMIT ?2").map_err(|e|e.to_string())?;
+        let rows = stmt
+            .query_map(params![after, limit], |r| {
+                Ok(serde_json::json!({
+                    "id":r.get::<_,i64>(0)?, "timestamp_utc":r.get::<_,i64>(1)?,
+                    "node":r.get::<_,String>(2)?, "actor":r.get::<_,String>(3)?,
+                    "trust":r.get::<_,String>(4)?, "kind":r.get::<_,String>(5)?,
+                    "payload":r.get::<_,String>(6)?
+                }))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut page = Vec::new();
+        let mut bytes = 0;
+        for row in rows {
+            let mut row = row.map_err(|e| e.to_string())?;
+            if row.to_string().len() > 48 * 1024 {
+                // Preserve the cursor and trust, without allowing oversized metadata to defeat the cap.
+                row = serde_json::json!({"id":row["id"],"trust":row["trust"],"truncated":true,"notice":"Oversized ledger row omitted"});
+            }
+            bytes += row.to_string().len();
+            if bytes > 48 * 1024 {
+                break;
+            }
+            page.push(row);
+        }
+        Ok(page)
+    }
+
     /// Stable id order within a UTC day (days since the Unix epoch).
     /// # Errors
     /// Rejects out-of-range days, corrupt records and database failures.

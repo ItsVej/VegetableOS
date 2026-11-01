@@ -811,3 +811,38 @@ fn tenant_request_is_bounded_hex_and_can_never_be_trusted() {
         assert!(row.validate(Trust::Untrusted).is_err());
     }
 }
+
+#[test]
+fn fleet_pages_are_bounded_cursor_ordered_and_keep_trust_labels() {
+    let (_dir, mut db) = database();
+    let first = db
+        .append("node", "guest", Trust::Untrusted, task(), None)
+        .unwrap();
+    db.append("node", "node", Trust::Trusted, task(), None)
+        .unwrap();
+    let page = db.page(0, 1).unwrap();
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0]["trust"], "untrusted");
+    assert_eq!(page[0]["id"], first);
+    assert_eq!(db.page(first, 50).unwrap()[0]["trust"], "trusted");
+    for (after, limit) in [(-1, 1), (0, 0), (0, 51)] {
+        assert!(db.page(after, limit).is_err());
+    }
+}
+
+#[test]
+fn oversized_page_row_keeps_trust_and_advances_cursor() {
+    let (_dir, mut db) = database();
+    // Historical/externally produced rows can exceed the current typed payload limits.
+    db.conn.execute("INSERT INTO records(timestamp_utc,node,actor,trust,kind,payload) VALUES (1,'node','broker','untrusted','task',?1)", [serde_json::json!({"task":"x".repeat(60 * 1024)}).to_string()]).unwrap();
+    let id = db.conn.last_insert_rowid();
+    let next = db
+        .append("node", "broker", Trust::Trusted, task(), None)
+        .unwrap();
+    let page = db.page(0, 1).unwrap();
+    assert_eq!(page[0]["id"], id);
+    assert_eq!(page[0]["trust"], "untrusted");
+    assert_eq!(page[0]["truncated"], true);
+    assert!(page[0].to_string().len() < 48 * 1024);
+    assert_eq!(db.page(id, 1).unwrap()[0]["id"], next);
+}

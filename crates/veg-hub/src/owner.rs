@@ -34,7 +34,11 @@ struct Claims {
     exp: u64,
     #[serde(default)]
     nbf: u64,
+    #[serde(default)]
     email: String,
+    #[serde(default)]
+    common_name: String,
+    #[serde(default)]
     sub: String,
 }
 #[derive(Default)]
@@ -52,6 +56,7 @@ pub struct Auth {
     config: OwnerAccess,
     keys: Mutex<Cache>,
     sessions: Mutex<Sessions>,
+    service: Option<String>,
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -87,7 +92,17 @@ fn token_kid(token: &str) -> Result<String, Failure> {
     Ok(kid.to_owned())
 }
 
+#[cfg(test)]
 fn verify(token: &str, keys: &[Value], c: &OwnerAccess, time: u64) -> Result<Identity, Failure> {
+    verify_kind(token, keys, c, time, None)
+}
+fn verify_kind(
+    token: &str,
+    keys: &[Value],
+    c: &OwnerAccess,
+    time: u64,
+    service: Option<&str>,
+) -> Result<Identity, Failure> {
     let denied = StatusCode::FORBIDDEN;
     let kid = token_kid(token)?;
     let parts: Vec<_> = token.split('.').collect();
@@ -115,8 +130,14 @@ fn verify(token: &str, keys: &[Value], c: &OwnerAccess, time: u64) -> Result<Ide
         || claims.iss != issuer(c)
         || claims.exp.saturating_add(30) <= time
         || claims.nbf > time.saturating_add(60)
-        || !claims.email.eq_ignore_ascii_case(&c.email)
-        || claims.sub.is_empty()
+        || match service {
+            Some(name) => claims.common_name != name || !claims.email.is_empty(),
+            None => {
+                !claims.email.eq_ignore_ascii_case(&c.email)
+                    || claims.sub.is_empty()
+                    || !claims.common_name.is_empty()
+            }
+        }
     {
         return Err(denied);
     }
@@ -134,9 +155,15 @@ impl Auth {
             config,
             keys: Mutex::default(),
             sessions: Mutex::default(),
+            service: None,
         }))
     }
-    async fn identity(&self, headers: &HeaderMap) -> Result<Identity, Failure> {
+    pub fn service(config: OwnerAccess, name: String) -> Result<Shared, &'static str> {
+        let mut auth = Self::new(config)?;
+        Arc::get_mut(&mut auth).ok_or("shared auth")?.service = Some(name);
+        Ok(auth)
+    }
+    pub(crate) async fn identity(&self, headers: &HeaderMap) -> Result<Identity, Failure> {
         let token = headers
             .get("cf-access-jwt-assertion")
             .and_then(|h| h.to_str().ok())
@@ -175,7 +202,13 @@ impl Auth {
             cache.keys = keys;
             cache.expires = time.saturating_add(ttl);
         }
-        verify(token, &cache.keys, &self.config, time)
+        verify_kind(
+            token,
+            &cache.keys,
+            &self.config,
+            time,
+            self.service.as_deref(),
+        )
     }
 }
 async fn fetch_keys(config: &OwnerAccess) -> Result<(Vec<Value>, u64), Failure> {
@@ -235,6 +268,9 @@ fn session_token(headers: &HeaderMap) -> Option<&str> {
     Some(token)
 }
 pub async fn access(State(auth): State<Shared>, mut request: Request, next: Next) -> Response {
+    if request.headers().contains_key("authorization") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     match auth.identity(request.headers()).await {
         Ok(identity) => {
             request.extensions_mut().insert(identity);
@@ -372,5 +408,27 @@ pub fn test_session() -> Shared {
         .unwrap_or_else(|_| unreachable!())
         .sessions
         .insert("ab".repeat(32), (test_identity(), now() + TTL));
+    auth
+}
+
+#[cfg(test)]
+pub async fn test_service(keys: Vec<Value>, service: bool) -> Shared {
+    let config = OwnerAccess {
+        hostname: "owner.example.test".into(),
+        team: "test".into(),
+        audience: "b".repeat(64),
+        email: "owner@example.test".into(),
+    };
+    let auth = if service {
+        Auth::service(config, "client.access".into())
+    } else {
+        Auth::new(config)
+    }
+    .unwrap_or_else(|_| unreachable!());
+    *auth.keys.lock().await = Cache {
+        keys,
+        expires: now() + 3600,
+        last_fetch: Some(now()),
+    };
     auth
 }

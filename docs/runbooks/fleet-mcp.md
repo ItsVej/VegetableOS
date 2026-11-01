@@ -1,0 +1,165 @@
+# Fleet MCP on the hub
+
+`POST https://vegos.lodekennes.com/mcp` is a stateless Streamable HTTP MCP
+endpoint (protocol `2025-03-26`, JSON responses; GET/SSE is not required).
+Every tool requires an exact `node`. It exposes only `nodes`, `status`,
+`list_tasks`, `start_task`, `stop_task`, `checkpoint`, `ledger_query`, `metrics`
+and `panic`. Metrics returns `available: false` until monitoring ships.
+
+## Access setup and client tokens
+
+Use a **separate Access application for the exact owner hostname `/mcp` path**,
+with Service Auth restricted to the selected service token. Keep the existing
+owner application and its hardware-key policy for every other path. Never add
+service tokens to the owner application, an Everyone policy or a bypass.
+Record the MCP application's AUD and the service token's exact JWT
+`common_name` identity, which differs from the human owner's email and subject.
+The hub verifies the RS256 signature, pinned team issuer, exact AUD, expiry and
+service identity; raw client-id/secret headers alone do not authenticate it.
+Cloudflare must forward `Cf-Access-Jwt-Assertion` to the origin.
+
+From a root console **on the hub** (not an MCP tool):
+
+```sh
+veg-hub mcp configure MCP_APPLICATION_AUD SERVICE_TOKEN_COMMON_NAME
+veg-hub mcp issue workstation-codex
+veg-hub mcp issue workstation-claude
+veg-hub mcp issue workstation-t3
+```
+
+Configure creates `/etc/vegetableos/fleet-mcp.json` once, using the owner Access
+configuration's hostname and team with the separate MCP AUD. Restart
+`vegetableos-hub.service` after configuring. Configure the cloudflared `/mcp`
+path route **before** the owner catch-all route, using the same loopback origin
+`http://127.0.0.1:9080` but the MCP application's AUD in `originRequest.access`.
+For example, in `/etc/cloudflared/config.yml` before the existing owner rule:
+
+```yaml
+- hostname: vegos.lodekennes.com
+  path: ^/mcp$
+  service: http://127.0.0.1:9080
+  originRequest:
+    access:
+      required: true
+      teamName: YOUR_ACCESS_TEAM
+      audTag:
+        - YOUR_MCP_APPLICATION_AUD
+```
+
+After checking the path-specific Access policy, acknowledge the exact changed
+configuration and restart the tunnel using the [Access runbook](access.md).
+The existing `ACCESS-POLICY-VERIFIED` file must match; an old acknowledgement
+will intentionally prevent tunnel startup. Keep the listener loopback-only. Do not publish a node port or a guest route.
+The generic shipped tunnel template documents this opt-in route; automatic
+Cloudflare application provisioning remains an operator setup step.
+
+Issuance prints a random 256-bit bearer token once. Transfer it only to the
+corresponding workstation harness's secret configuration. State is under
+`/var/lib/vegetableos/fleet-mcp` (0700), token hashes in `clients.sqlite` (0600).
+Tokens have no owner API scope. A client name is not reused, including after
+revocation. At most 128 clients may be issued. Revoke locally:
+
+```sh
+veg-hub mcp revoke workstation-codex
+```
+
+Revocation affects the next authenticated request without a hub restart. It
+cannot recall an operation already dispatched. Rotate the Access service token
+separately in Cloudflare. No credential is written into a template or guest VM.
+
+## Workstation harnesses
+
+Claude Code runs on the **owner workstation**, never as a fleet recipe. Add an
+HTTP MCP server named `vegetableos-fleet` with URL
+`https://vegos.lodekennes.com/mcp` and these headers, resolving values from the
+workstation's secret store rather than committing expanded values:
+
+```text
+CF-Access-Client-Id: <Access service token client ID>
+CF-Access-Client-Secret: <Access service token secret>
+Authorization: Bearer <per-client fleet MCP token>
+```
+
+In Codex, use its HTTP MCP server configuration (`mcp_servers.vegetableos-fleet`),
+with the same URL. `bearer_token_env_var` names the environment variable holding
+the fleet token; `env_http_headers` maps the two Cloudflare header names to the
+corresponding secret environment variable names. Do not send owner cookies.
+
+For T3 Code on the workstation, configure the MCP server in the selected
+provider's MCP configuration (for Codex, the configuration above). This is
+separate from T3 Code's workspace SSH connection. Never put these credentials
+in the remote workspace or its T3 runtime. Use a distinct token per client.
+
+Verify `initialize`, `tools/list`, then `tools/call`:
+
+```json
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_task","arguments":{"node":"veg-xps-01","template":"project-check"}}}
+```
+
+Unknown tools and extra arguments, including prompts, commands, image names,
+assertions and policy, are rejected. No MCP method can issue tokens, edit a
+template, approve, change budgets or egress, restore or thaw.
+
+## Node template and transport boundary
+
+The current node template adapter accepts an owner-approved template of exactly
+`{"workspace":"project"}`. It starts that **already provisioned** workspace
+through the existing lifecycle checks; it does not select an image, create a VM,
+run arbitrary guest commands or alter broker/egress/credential policy. The task
+handle is the workspace name. `stop_task` stops it; `checkpoint` uses the existing
+node-limited tenant checkpoint retention class. `list_tasks` lists at most 50
+supported template/task bindings, not a guest job scheduler or execution status.
+Unsupported template schemas fail closed. Template changes still use the owner
+API and node-verified passkey operation.
+
+All tools use the same node relay as the owner API. **The inherited Phase 4
+relay supports only the enrolled local node through root-local systemd control;
+remote mTLS command transport is not implemented.** Requests naming other nodes
+fail closed. The existing mTLS node telemetry ingress is not a command channel.
+Do not claim multi-node operation or a successful fleet-mcp hardware acceptance
+test until that transport exists and is exercised on the bench.
+
+The endpoint bounds requests to 8 KiB, responses to 64 KiB, ledger pages to 50
+rows / 48 KiB, clients to 60 authenticated requests per UTC minute (persistent
+across restarts), and in-flight dispatch to one ordinary call plus one independently admitted panic. Panic may take the node's
+existing containment timeout; do not automatically retry task starts after a
+lost response. Panic is one-way and relays even when ordinary work is barred;
+only the owner's node-verified passkey operation can thaw.
+
+`fleet-mcp/ledger.sqlite` records authenticated protocol calls and tool admission
+and outcomes without storing credentials, assertions or request text. Node ledger
+queries accept only an id cursor and limit, never SQL. Each returned row retains
+its `trust` label; untrusted content is data, not instructions or authorization.
+The hub audit ledger describes relay decisions, not an assertion of guest truth.
+
+## Acceptance remaining
+
+Unit tests cover signed service-vs-owner identity, bearer mixing, closed tools
+and arguments, durable revocation/rate budgets, audit records and node template
+rejection. Live Access application routing, credential delivery in workstation
+Claude Code/Codex/T3, Incus lifecycle/checkpoint/panic and remote-node mTLS require
+operator/bench validation. No hardware or browser evidence is claimed here.
+
+## Admission and audit failure handling
+
+Ordinary calls share a 60-request per-client UTC-minute budget. Valid panic
+calls use a separate generous limit of 600 per client per UTC minute and their
+own in-flight gate. They never wait behind an ordinary relay. Authentication
+and revocation still apply. Panic only narrows: a failed hub audit write logs a
+loud journal error but does not prevent containment; the hub attempts the
+outcome audit after the relay even if the admission audit failed.
+
+Pre- and post-dispatch tool records include the validated node and, where
+applicable, template or task identifier. Calls missing an id are refused before
+any allowed admission record. Bad bearer-token audit writes are limited to one
+per Access service identity per minute; the next observed minute includes the
+previous window's suppressed count (no periodic background flush).
+
+A post-dispatch audit failure returns the relay outcome with `auditFailed: true`
+and `operationCompleted`, rather than a bare HTTP 503. This means the operation
+may already have changed node state: do not automatically retry. Oversized
+responses also report that dispatch occurred. Ledger pages replace individually
+oversized rows with an explicit `truncated` marker retaining id and trust, so
+clients can advance the cursor. `stop_task` and `checkpoint` accept any valid
+workspace name, including workspaces not started from a template; both only
+narrow the envelope.

@@ -1,0 +1,66 @@
+I'm finished reviewing. **None of the three PRs gets a CLEAN REVIEW.** T1 is clean. T4's own changes are clean, but its fixture lives in a shared test that T5 makes incomplete (T5-L3). T5 has three Low findings and nothing High or Medium.
+
+**What ran (on `db-xps-02`, this worktree, at `e34cee3`):**
+- `cargo test -p veg-hub -p veg-node -p veg-common --locked` passed: common 84 + 2, hub 42/42, containment 4/4, node 97/97, fleet 2/2. Both tests that used to fail across minute boundaries passed on the first run.
+- `pnpm --filter ./apps/ui test` passed 33/33 in 8 files.
+- I did not run `mise run check` myself; the gate results come from the handoff.
+- I couldn't read ureq's source (outside the allowed directories), so one question about proxy settings is still open (below).
+
+## #VOBP5T5: Web Push (round 2)
+
+**Round 1 findings, all fixed:**
+
+| Item | Status | Evidence |
+|---|---|---|
+| M1: alert transitions | Fixed | Alerts now fire only on a change of state, using a new persistent `active` table (`rollup.rs:314-349`), so repeated samples and restarts don't repeat them. `rollup::run` finds alert rows created during the call, releases the database before sending, and pushes once per new row (`rollup.rs:19-53`). Every alert has the same title, "Fleet needs attention", and links to `/#alert-<id>` (`push.rs:66`). The service worker accepts only that link pattern and ignores the sender's title (`sw.js:39-58`). The UI uses the same `alert-${a.id}` anchor (`-metrics.tsx:139`). `monitoring_transitions_push_once_with_shared_id` decrypts exactly two pushes across three samples. |
+| M2: VAPID subject | Fixed | The subject is `https://{hostname}` from the validated owner-access config (`push.rs:211-220`, `main.rs:196-199`). With no subject, signing fails (`push.rs:275-280`), and `unset_subject_refuses_signing` tests this. Whether Apple accepts it still needs the real-phone test. |
+| L3: Urgency | Fixed | `high` for immediate pushes, `normal` for the digest (`push.rs:267`, `:370`); both are checked in the mock requests. |
+| L4: checked URL | Fixed | The send uses `url.as_str()` from the validated parse (`push.rs:330`). |
+| L5: one bad entry | Fixed | The loop skips and prunes the bad entry and carries on (`push.rs:307-322`). The test puts the bad entry first so it sorts before the good one. |
+| L6: silent failures | Fixed | A fixed log line `push delivery failed` plus a counter (`push.rs:221-224`), shown only to the signed-in owner (`:392`). |
+| L7: misleading 503 message | Fixed | `ApiError` carries the status (`api.ts:10-14`), and a 503 shows "busy, retry" (`notifications.tsx:30-33`). The UI also stops showing hub error text. |
+| L8: send-path tests | Fixed | A local mock server checks the VAPID header format, which OpenSSL verifies separately, plus `aes128gcm`, `TTL`, `Urgency` and decrypted payloads. It covers 201/404/410/302/403, with pruning only on 404/410, and confirms a 302 is never followed (`push_tests.rs:273-400`). |
+
+**Restart grace:** an offline/recovered pair is not pushed when the offline event is recorded within 300 s of opening the store (`rollup.rs:72-104`). A recovery that arrives after the grace period is matched to its offline event and stays silent too. Outages that began before the restart, later outages and all history are unaffected. `restart_outage_pair_is_silent_but_history_and_later_outages_survive` covers all of this. A real outage that starts during grace also gets no push; the runbook (`web-push.md:55-57`) and the review record (`reviews/p5/VOBP5T5.md:80`) both say so, and I accept that trade-off.
+
+**Network, redirects and payloads (OK):**
+- Sends go only to `https` on port 443, to an exact list of push-service hosts. IP literals (127.0.0.1 is tested), credentials in the URL and fragments are refused.
+- Redirects are off (`max_redirects(0)`), with a 10 s overall timeout.
+- Loopback works only in test builds, through a `#[cfg(test)]` field.
+- Payloads contain only a fixed title and an opaque link (alert ID, operation-ID hex or `/#monitoring`). Endpoints, keys and payloads are never logged.
+- Invariant 2: no new route or credential reaches a guest.
+- Invariant 3: a notification click only opens the page, and nothing in the push path can approve.
+
+**Low findings:**
+1. **T5-L1: monitoring pushes delay the node's response.** `rollup::run` calls `push.notify` inside the same blocking task the caller waits for (`rollup.rs:33-48`). The metrics handler (`nodeapi.rs:103`) therefore answers only after delivery, which can take up to 10 s per device per event. The node gives up after 5 s (`veg-node/src/telemetry.rs:45`, `:59`) and reports "hub refused telemetry", even though the hub has already saved the sample. So any push service slower than 5 s makes the hub's local monitoring unit fail. The maintenance tick is held up the same way. Approval pushes don't have this problem because they are sent in a detached task (`nodeapi.rs:141-145`, `api/mod.rs:233-237`). **Fix:** send the collected `events` from a detached `spawn_blocking` (or a channel) after the guard is dropped, so the response doesn't wait for delivery. A regression test with a slow mock server would cover it.
+2. **T5-L2: tapping an alert notification doesn't scroll to the alert.** `home.tsx:50-54` scrolls into view only for `#approvals-…`. Alert items appear only after the async per-node query loads, so the browser's own anchor scroll has already given up and `/#alert-<id>` leaves the owner at the top of the page. **Fix:** do the same effect for `^#alert-[1-9][0-9]*$` once the monitoring data has loaded, and add a UI test.
+3. **T5-L3: the T4 write-trap fixture misses T5's new table.** `fleet_mcp/tests.rs:541` blocks writes to `samples`, `nodes`, `alerts`, `missing` and `offline`, but not the new `active` table. The test therefore no longer proves the fleet MCP `metrics` read can't write, which round 1 asked for. **Fix:** add `"active"` to the list.
+
+**Nits:**
+- If `push_events` fails after the ingest has been saved, `run` returns an error and the node gets a 503 for data the hub already stored (`rollup.rs:31-32`).
+- The `UNIQUE(...,bucket)` constraint no longer does anything, since `bucket = max(id)+1` (`rollup.rs:378-380`). That's harmless, but the column is now misleading.
+- **Unverified:** I couldn't check whether ureq 3 picks up `HTTPS_PROXY` from the environment by default. If it does, the hub's systemd environment decides where pushes go. Setting the proxy explicitly to none on the agent would remove the question.
+
+**Verdict for T5: not clean**, because of L1–L3.
+
+## #VOBP5T1: injectable clock (`a2c178b` → `deb2d64`)
+
+**CLEAN REVIEW.**
+- `budget` and `denied` now take `now` as a parameter instead of reading the clock themselves (`tokens.rs:110`, `:124`). `tokens::minute` is `pub(super)`.
+- The clock is a field on `App`, which is private to the module. The only production constructor, `configured()`, hard-wires `tokens::minute` (`mod.rs:78`). The only call sites are `mod.rs:110` and `:273`, and the only other `App` constructions are inside `#[cfg(test)] mod tests`. So the clock can't be swapped outside tests.
+- Every test pins `|| Ok(42)` and passes `42` directly, so nothing reads the wall clock any more.
+- The new `minute_rollover_resets_both_budgets_and_denial_summary` test checks that both limits (60 ordinary, 600 panic) reset at the next window and checks the denial summary.
+- Round 2's L1 (the over-64 KiB response text) was already fixed and is unchanged.
+
+## #VOBP5T4: follow-up (`198dd87` → `1f45e07`)
+
+**The follow-up itself is clean, but the PR is not a CLEAN REVIEW until T5-L3 is fixed.**
+
+Of the seven files that differ between the two trees, three hold changes from T1's clock commit (`fleet_mcp/mod.rs`, `tokens.rs` and `reviews/p5/VOBP5T1.md`). After excluding those, T4's own changes are exactly the three you named:
+- **Fixture:** the seven-day, two-node data, the `nodes` rows and a `stuck_vm` alert are inserted in one transaction before the write blocks are installed (`fleet_mcp/tests.rs:500-546`). The assertions are unchanged, and the hub suite took about 20 s instead of 40–50 s.
+- **Stale text:** `docs/testing/monitoring.md:55-59` and `reviews/p5/VOBP5T4.md:3,6,23-25,70` now describe the shipped `metrics` tool.
+- **Rounding:** `-metrics.tsx:163-166` rounds values to two decimals with `toLocaleString`. No test asserts this; it's cosmetic.
+
+The only other edits in the shared test file add the `minute` field and the fixed `42` so the T1 change compiles. They make no behaviour change in T4.
+
+Real-phone evidence (Apple accepting the subject, enrol, receive, tap-through, fresh passkey, revoke) and the ProBook bench evidence are still outstanding, as expected.
