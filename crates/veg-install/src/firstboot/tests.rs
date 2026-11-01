@@ -135,6 +135,10 @@ fn tunnel_credentials_are_private_but_owner_access_check_is_still_required() {
         "{CONFIG}\n[cloudflare]\ntunnel_id='00000000-0000-0000-0000-000000000000'\ncredentials_json='{{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"}}'\nssh_hostname='ssh.example.invalid'\naccess_team='fake-team'\naccess_aud='{}'\n",
         "0".repeat(64)
     );
+    let text = format!(
+        "{text}\n[cloudflare.owner_access]\nhostname='vegos.example.invalid'\nteam='fake-team'\naudience='{}'\nemail='owner@example.invalid'\n",
+        "a".repeat(64)
+    );
     let dir = prepare(&text);
     let credential = dir
         .path()
@@ -144,6 +148,19 @@ fn tunnel_credentials_are_private_but_owner_access_check_is_still_required() {
     consume(dir.path(), |cmd, args| {
         assert!(!args.contains(&"vegetableos-cloudflared.service"));
         if cmd == "veg-node" {
+            let owner: veg_common::install_config::OwnerAccess = serde_json::from_slice(
+                &fs::read(dir.path().join("etc/vegetableos/owner-access.json")).unwrap(),
+            )
+            .unwrap();
+            let config = veg_common::tunnel::render(
+                args[args.iter().position(|a| *a == "--tunnel-id").unwrap() + 1],
+                "ssh.example.invalid",
+                "fake-team",
+                &"0".repeat(64),
+                Some(&owner),
+            );
+            fs::write(dir.path().join("etc/cloudflared/config.yml"), config).unwrap();
+
             assert!(args.starts_with(&["init", "--hub", "--defer-services"]));
             for value in [
                 "--tunnel-id",
@@ -159,6 +176,17 @@ fn tunnel_credentials_are_private_but_owner_access_check_is_still_required() {
         Ok(())
     })
     .unwrap();
+    let public: serde_json::Value = serde_json::from_slice(
+        &fs::read(dir.path().join("etc/vegetableos/owner-access.json")).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(public["hostname"], "vegos.example.invalid");
+    assert_eq!(public["audience"], "a".repeat(64));
+    let config = fs::read_to_string(dir.path().join("etc/cloudflared/config.yml")).unwrap();
+    assert!(config.contains("service: http://127.0.0.1:9080"));
+    assert!(config.contains("hostname: \"vegos.example.invalid\""));
+    assert!(!config.contains("{{"));
+    assert!(config.ends_with("  - service: http_status:404\n"));
     assert_eq!(
         fs::metadata(&credential).unwrap().permissions().mode() & 0o777,
         0o600

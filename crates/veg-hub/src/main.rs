@@ -3,6 +3,7 @@ mod api;
 mod authz;
 mod nodeapi;
 mod openapi;
+mod owner;
 mod r#static;
 use authz::{Listener, Principal};
 use std::{
@@ -51,10 +52,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let nodes = TcpListener::bind("0.0.0.0:9443").await?;
     let owners = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 9080))).await?;
     let inbox = Arc::default();
-    let owner_app = owner_router(
-        api::router(Arc::clone(&inbox)),
+    let config_path = Path::new("/etc/vegetableos/owner-access.json");
+    let owner_app = configured_owner_router(
+        config_path,
+        Arc::clone(&inbox),
         "/usr/share/vegetableos/ui".into(),
-    );
+    )?;
     let owner = async { axum::serve(owners, owner_app).await };
     // Leaves are renewed only at startup; check daily and exit non-zero when renewal is
     // due so `Restart=on-failure` restarts the hub and startup renews them.
@@ -122,6 +125,47 @@ async fn serve_nodes(
     Ok::<(), Box<dyn std::error::Error>>(())
 }
 
+fn configured_owner_router(
+    path: &Path,
+    inbox: Arc<tokio::sync::Mutex<nodeapi::Inbox>>,
+    root: std::path::PathBuf,
+) -> Result<axum::Router, Box<dyn std::error::Error>> {
+    let meta = match fs::symlink_metadata(path) {
+        Ok(meta) => meta,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(axum::Router::new().fallback(|| async {
+                (
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    "owner Access is not configured",
+                )
+            }));
+        }
+        Err(e) => return Err(e.into()),
+    };
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        return Err("unsafe owner Access configuration".into());
+    }
+    let auth = owner::Auth::new(serde_json::from_slice(&fs::read(path)?)?)?;
+    Ok(authenticated_owner_router(inbox, root, auth))
+}
+
+fn authenticated_owner_router(
+    inbox: Arc<tokio::sync::Mutex<nodeapi::Inbox>>,
+    root: std::path::PathBuf,
+    auth: Arc<owner::Auth>,
+) -> axum::Router {
+    owner_router(
+        api::router(inbox)
+            .layer(axum::middleware::from_fn_with_state(
+                auth.clone(),
+                owner::session,
+            ))
+            .merge(owner::router(auth.clone())),
+        root,
+    )
+    .layer(axum::middleware::from_fn_with_state(auth, owner::access))
+}
+
 // Exactly one fallback: public shell dispatch denies every unknown owner path.
 fn owner_router(api: axum::Router, root: std::path::PathBuf) -> axum::Router {
     api.reset_fallback()
@@ -142,6 +186,37 @@ mod tests {
 
     #[tokio::test]
     async fn real_accept_loop_binds_certificate_to_node_routes() {
+        // The same startup configuration path used by main must leave node serving available.
+        use tower::ServiceExt;
+        let dir = tempfile::tempdir().unwrap();
+        let owner = configured_owner_router(
+            &dir.path().join("owner-access.json"),
+            Arc::default(),
+            dir.path().into(),
+        )
+        .unwrap();
+        for path in [
+            "/",
+            "/assets/app.js",
+            "/unknown",
+            "/owner/status",
+            "/auth/start",
+        ] {
+            let response = owner
+                .clone()
+                .oneshot(
+                    axum::http::Request::builder()
+                        .uri(path)
+                        .body(axum::body::Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.status(),
+                axum::http::StatusCode::SERVICE_UNAVAILABLE
+            );
+        }
         let mut fleet = FleetTls::generate("veg-xps-01").unwrap();
         let unpinned: FleetTls =
             serde_json::from_slice(&serde_json::to_vec(&fleet).unwrap()).unwrap();

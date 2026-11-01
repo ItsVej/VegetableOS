@@ -1,0 +1,52 @@
+**CLEAN REVIEW.** All seven round-1 findings are fixed in `1097053..73ef41d` and I found no regressions. The only open item is the founder's live evidence.
+
+## Tests
+
+Run on `db-xps-02`, in this worktree:
+- `cargo test -p veg-hub -p veg-cli -p veg-node -p veg-install --locked`: passed. 271 tests ran (79 + 20 + 62 + 23 + 4 + 81 + 2), 2 were ignored as expected, and nothing failed.
+- `pnpm --filter ./apps/ui test`: passed, 23/23 across 5 files.
+
+## Finding by finding
+
+**HIGH 1: fixed.**
+- When the file is missing, `configured_owner_router` (`crates/veg-hub/src/main.rs:128-150`) returns a router that answers every owner request with 503. `main` (`main.rs:56-60`) then carries on and starts the node listener.
+- Other failures still stop the hub on purpose: other I/O errors, unsafe ownership or mode, bad JSON, or `Auth::new` errors. That fails closed on a tampered config and is outside this finding.
+- The test at `main.rs:189-219` sends `/`, `/assets/app.js`, `/unknown`, `/owner/status` and `/auth/start` and gets 503 for each, before the real node accept-loop test.
+- Invariant 3 is untouched: no new route can approve anything.
+
+**MEDIUM 2: fixed.**
+- `crates/veg-common/src/tunnel.rs` is now the only renderer, and `veg-node init` is the only thing that writes `/etc/cloudflared/config.yml`. I searched the repo and found no other writer. `ssh.yml` is gone.
+- First boot now writes `owner-access.json` before it calls init (`crates/veg-install/src/firstboot.rs:209-219`).
+- On every run, `installed_tunnel` (`crates/veg-node/src/init.rs:159-198`) reloads the owner settings and checks that they are valid, that the team matches and that the hostnames differ. It refuses to drop existing `127.0.0.1:9080` ingress when the settings file is missing.
+- `safe_path` checks both the settings file and the config file before either is used (`init.rs:494-495`).
+- The test at `init/tests.rs:325-370` covers renders repeated across reruns, the refusal, and the old file surviving the refusal.
+- The installer fixtures `fixture-s9` and `fixture-s12` have no `owner_access`. So the `sed '/# BEGIN OWNER/,/# END OWNER/d'` expectations in `hub-init.sh:58` and `personal-inspect.sh:31` correctly match the SSH-only render.
+
+**MEDIUM 3: fixed.**
+- The production wiring now lives in `authenticated_owner_router` (`main.rs:152-167`), and `main` builds its router through it.
+- The test `composed_owner_router_protects_static_fallback_api_and_auth` (`owner/tests.rs:274-356`) uses in-memory keys and makes no network calls. It sends requests with and without the Access header and with and without the session cookie to:
+  - the shell and static assets;
+  - unknown and fallback paths, and a missing asset;
+  - `/owner/status` and `/owner/unknown`;
+  - `/auth/start` (GET and POST), `/auth/finish` and `/auth/unknown`.
+- Without the header every path returns 403, and `/owner/status` also returns 403 without the cookie. A POST to `/auth/start` without the header returns 403 before the passkey store is touched.
+
+**LOW 4–7: fixed.**
+- **Leeway (4):** `nbf` may be up to 60 s ahead and `exp` gets 30 s of grace (`owner.rs:116-117`). Tests cover both sides of each limit: `exp` 70/71 and `nbf` 160/161.
+- **Unknown-kid refetch (5):** `identity_with_fetch` (`owner.rs:147-181`) records each attempt before it touches the network, so failed fetches count toward the once-a-minute limit. The test at `owner/tests.rs:221-271` covers 59 s against 60 s, a failed fetch, a successful fetch that still lacks the kid, recovery after rotation, a cache hit with no refetch, and a failed fetch on an expired cache.
+- **Negative JWT tests (6):** all the cases round 1 listed are now pinned: `alg` none and HS256, an unknown kid, an empty and a missing `sub`, a string-form `aud` and an `aud` with several entries, a 16385-byte token, and a bad signature.
+- **Email case (7):** setup stores the email in lowercase (`crates/veg-cli/src/cloudflare/mod.rs:364`, tested at `crates/veg-cli/src/cloudflare/tests.rs:1841`). The comparison ignores ASCII case, and the identity email is lowercased, which keeps the session's (sub, email) binding stable across requests.
+
+## Non-blocking observations (no action required)
+
+1. **A failed key fetch at startup holds sign-in off for up to 60 s.** The cache starts empty, so every kid counts as unknown. After one failed fetch, requests in the next minute get 403 without a retry. This fails closed and matches the rate-limit wording in `docs/runbooks/access.md:47`.
+2. **The first-boot test checks a mock's output.** In `firstboot/tests.rs:151-162` the mock `veg-node` writes `config.yml` itself, so the later checks on that file prove nothing about the real init. What the test does prove is the ordering: the settings exist when init is called. The real rendering is covered by the init test.
+3. **SSH-only configs lost some header guidance.** Rendered SSH-only configs now carry the `fleet.yml` header comments, which talk about the UI application. They no longer include the old `ssh.yml` note "copy ONLY the tunnel-scoped credentials JSON; never cert.pem". The runbook still says no account token belongs on the hub, so this is a documentation gap only.
+
+## Outside this review
+
+These still need the founder, following the `docs/runbooks/access.md` checklist:
+- live Cloudflare Access, with Access appearing before any response on the phone;
+- a passkey registered on the UI hostname that verifies on the node;
+- the redacted curl transcript and a look at the cookie attributes;
+- the Incus, image and installer runs on the ProBook dev bench.

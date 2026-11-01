@@ -194,6 +194,31 @@ pub struct Cloudflare {
     pub ssh_hostname: String,
     pub access_team: String,
     pub access_aud: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_access: Option<OwnerAccess>,
+}
+/// Public owner-plane settings, produced only by Cloudflare setup.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OwnerAccess {
+    pub hostname: String,
+    pub team: String,
+    pub audience: String,
+    pub email: String,
+}
+impl OwnerAccess {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        valid_dns(&self.hostname, true)
+            && valid_team(&self.team)
+            && valid_aud(&self.audience)
+            && self.email.len() <= 254
+            && self.email.split_once('@').is_some_and(|(local, domain)| {
+                !local.is_empty()
+                    && !local.chars().any(char::is_whitespace)
+                    && valid_dns(&domain.to_ascii_lowercase(), true)
+            })
+    }
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -264,6 +289,9 @@ impl InstallConfig {
                 || !valid_dns(&cf.ssh_hostname, true)
                 || !valid_team(&cf.access_team)
                 || !valid_aud(&cf.access_aud)
+                || cf.owner_access.as_ref().is_some_and(|o| {
+                    !o.valid() || o.team != cf.access_team || o.hostname == cf.ssh_hostname
+                })
             {
                 return Err("invalid Cloudflare settings (hub only; supply all fields)");
             }

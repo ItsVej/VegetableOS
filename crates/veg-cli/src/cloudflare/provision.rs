@@ -413,6 +413,12 @@ impl<'a, 'b> Transaction<'a, 'b> {
             ssh_hostname: options.ssh.clone(),
             access_team: team.into(),
             access_aud: auds[1].clone(),
+            owner_access: Some(veg_common::install_config::OwnerAccess {
+                hostname: options.ui.clone(),
+                team: team.into(),
+                audience: auds[0].clone(),
+                email: options.email.clone(),
+            }),
         };
         hub.validate_credentials()?;
         Ok((

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { checkOrigin, config, credentialJSON, decode } from "@/lib/passkey";
+import { checkOrigin, config, credentialJSON, decode, signIn } from "@/lib/passkey";
 import { Button } from "./ui/button";
 // Registration consumes trusted root-console options and never mints a hub session.
 export function Authentication({
@@ -63,10 +63,24 @@ export function Authentication({
         Registration begins at the first bed’s trusted root console. Import its options, then return the
         response to register-finish within 120 seconds. Additional beds import the same public pin.
       </p>
-      <p>
-        Sign-in arrives with the tunnel (#VOBP4T6), using server-issued options and verification. Access alone
-        cannot approve an action.
-      </p>
+      <p>Sign in with the pinned owner passkey after Cloudflare Access. Sign-in never approves an action.</p>
+      <Button
+        disabled={busy}
+        onClick={async () => {
+          setBusy(true);
+          setError("");
+          try {
+            await signIn();
+            setResult("Signed in for five minutes.");
+          } catch (e) {
+            setError(String(e));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        Sign in with passkey
+      </Button>
       <label htmlFor="credential-id">Pinned public credential ID (base64url)</label>
       <input
         id="credential-id"

@@ -135,8 +135,8 @@ checks `sshd -t`, effective settings and the actual fixed systemd command (so
 with SELinux relabeling, and sets hostname and overview role. Dry-run writes
 nothing and requires root too. Forwarding is disabled: a direct cloudflared SSH
 ProxyCommand needs none; future node jumps need a separately scoped policy.
-`deploy/cloudflared/ssh.yml` is compiled into veg-node and also shipped as
-`/usr/share/vegetableos/cloudflared-ssh.yml`. No account credential or owner
+`deploy/cloudflared/fleet.yml` is compiled into veg-node and also shipped as
+`/usr/share/vegetableos/cloudflared-fleet.yml`. No account credential or owner
 private key is shipped. The local Access-verification marker is the owner's
 acknowledgement of the exact rendered config, not a remote policy check or
 operation authorization. Changed bootstrap settings disable any existing tunnel
