@@ -40,7 +40,7 @@ mount -t proc proc "$root/proc"
 mount --rbind /sys "$root/sys"
 mount --make-rslave "$root/sys"
 chroot "$root" dracut --force --no-hostonly --no-hostonly-cmdline \
-    --add 'dmsquash-live qemu' --omit 'ostree bootc plymouth' \
+    --add 'dmsquash-live qemu' --omit 'ostree bootc plymouth' --add-drivers vmd \
     /tmp/veg-live-initramfs.img "$kernel"
 cp "$root/tmp/veg-live-initramfs.img" "$esp/images/initrd.img"
 rm "$root/tmp/veg-live-initramfs.img"

@@ -518,6 +518,25 @@ print no overview. Missing facts suppress those fields without screen errors.
 The build-time `image/checks/overview.sh` exercises gates, opt-out, projection,
 missing probes and pool formatting; the QEMU evidence checks actual SSH and scp.
 
+**Console (#VOBP3T9).** The console login banner reads "VegetableOS (based on Fedora
+Linux 44)" (`/etc/issue`). Above the prompt, `vegetableos-console.service` (sandboxed,
+every minute via its timer and on NetworkManager changes) renders a reduced overview
+(`fastfetch/console.jsonc`: no boot-editor warning, image/update internals or shell) to
+`/run/vegetableos/console.issue`, linked from `/etc/issue.d/50-vegetableos.issue`
+because agetty ignores `/run/issue.d` while `/etc/issue` exists. Anyone at the keyboard
+sees it: hostname, role, first-boot result, network state, LAN addresses, Wi-Fi network
+and pool, never secrets. It leaves out uptime, memory and disk usage and repaints the
+prompt only when the rendered content changes, so kernel messages on tty1 stay visible.
+Both SSH and console show a Network section.
+
+**Wi-Fi and storage (#VOBP3T9).** The image ships NetworkManager's Wi-Fi plugin,
+`wpa_supplicant`, `wireless-regdb` and Intel, Atheros, Realtek, MediaTek and Broadcom
+Wi-Fi firmware (Fedora's `linux-firmware` leaves these as weak dependencies). The
+live initramfs adds Intel `vmd` for newer "RAID On" (VMD) platforms, and `boot.sh`
+checks the installed initramfs carries it. Older Intel RST NVMe remapping is not
+supported by Linux; when a non-VMD RAID-class controller exists and selection fails,
+the installer tells the owner to switch the firmware to AHCI.
+
 ### Non-secret facts cache
 
 `vegetableos-facts.service` runs once at boot; `vegetableos-facts.timer` refreshes

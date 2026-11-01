@@ -1072,7 +1072,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
 
 Stack: `vob-p3-broker`  
 Base: `master` at the approved Phase 2 tip  
-PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t6-codex-live` -> `vob/p3/t9-gate` (#VOBP3T7 and #VOBP3T8 were added after the plan and have no Phase 3 dependencies, so they sit at the bottom)
+PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardware` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t6-codex-live` -> `vob/p3/t10-gate` (#VOBP3T7–T9 were added after the plan and have no Phase 3 dependencies, so they sit at the bottom)
 
 - [ ] #VOBP3T1 Add the ledger in `veg-common::ledger`:
   - per-node SQLite that guests cannot write to;
@@ -1224,7 +1224,16 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t1-ledger` ->
   - Opus review: OPUS(#VOBP3T8; `code-review`, `security-review`, `tdd`; disk-selection safety, abort paths, schema compatibility, docs).
   - Commit: `#VOBP3T8: Add a largest-internal-SSD install target`
 
-- [ ] #VOBP3T9 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T8.
+- [ ] #VOBP3T9 Make the node image work on real laptops (found by the first `veg-xps-01` install, 2026-10-31).
+  - **Wi-Fi:** the image lacked NetworkManager's Wi-Fi plugin, `wpa_supplicant`, regulatory data and Wi-Fi firmware, so a personalised Wi-Fi config could never connect. Add them, with an image check.
+  - **Console:** the login banner reads "VegetableOS (based on Fedora Linux 44)", and the non-secret SSH overview (now with a Network section: state, LAN addresses, Wi-Fi) is shown above the console login prompt and refreshed every minute and on network changes, so an owner at the machine sees first-boot and network status.
+  - **RAID-mode storage:** the live initramfs explicitly includes Intel `vmd` (newer "RAID On" platforms), the installed initramfs is checked for it, and when disk selection fails while a non-VMD RAID-class controller is present, the installer explains that older Intel RST NVMe remapping is unsupported by Linux and the firmware should use AHCI.
+  - Evidence: `RUST`; image and ISO build with the new checks; `IT installer` passes; the founder's `veg-xps-01` reinstalls over Wi-Fi and shows its status on the console.
+  - PR: parent `vob/p3/t8-largest-disk`.
+  - Opus review: OPUS(#VOBP3T9; `code-review`, `security-review`; package additions, console exposure of non-secret facts, agetty escaping, VMD honesty).
+  - Commit: `#VOBP3T9: Make the node image work on real laptops`
+
+- [ ] #VOBP3T10 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T9.
   - Review:
     - Inspect the full stack, with a security focus on the broker, egress and publisher.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1238,10 +1247,10 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t1-ledger` ->
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P3 T1..T8] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
+        S[P3 T1..T9] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
       ```
-  - Opus review: OPUS(#VOBP3T9; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP3T9: Record independent Phase 3 review`
+  - Opus review: OPUS(#VOBP3T10; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP3T10: Record independent Phase 3 review`
 
 ## Phase 4: Hub v0, owner authorisation and UI v0 (week 4)
 

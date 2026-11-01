@@ -1,0 +1,60 @@
+**Verdict: not clean.** One high-severity issue means the console overview, the main feature of this PR, very likely never appears on a real node. There are also four medium and four low findings.
+
+I reviewed `git diff HEAD~1 HEAD` (9c2525e on parent #VOBP3T8) against `CLAUDE.md`/`AGENTS.md`, beta-conclusion row 5 and decision 40, and the surrounding image files and checks. I did not see the PR description on GitHub, because network commands were ruled out. I couldn't open the local `agetty` man page either, so the agetty lookup order below comes from util-linux's documented behaviour, not from a local test.
+
+## High
+
+**H1. agetty ignores `/run/issue.d` because `/etc/issue` exists.**
+- **Where:** `image/rootfs/usr/libexec/vegetableos-console-issue:5-6` and `image/rootfs/etc/issue`.
+- **Why:** Since util-linux 2.35, agetty reads `/etc/issue` and then only `/etc/issue.d/*.issue` when `/etc/issue` exists. It falls back to `/run/issue` and `/run/issue.d` only when `/etc/issue` is missing. This PR ships `/etc/issue` (and Fedora's `setup` package ships one anyway), so `50-vegetableos.issue` is never read. The node would show the new one-line banner and nothing else, which repeats the founder's original complaint.
+- **Fix:** Use the pattern Cockpit uses. Ship a symlink `/etc/issue.d/50-vegetableos.issue` → `/run/vegetableos/console.issue` (or similar) in the rootfs, and keep writing the generated file under `/run`.
+- **Test gap:** `boot.sh` only greps `/etc/issue` for "VegetableOS". Add an image or QEMU check that runs something like `agetty --show-issue` (or captures the tty1/serial prompt) and asserts that overview text such as `VM pool:` appears.
+
+## Medium
+
+**M1. The RAID hint is shown too widely and is wrong on Intel VMD machines.**
+- **Where:** `crates/veg-install/src/main.rs:545-549` and `raid_mode_storage` at `:162-171`.
+- **Problem 1:** The gate is only `!SELECTED`. The hint therefore fires on any failure before disk selection, such as bad arguments, config parse errors or hub-claim errors. The file already has a `SELECTING` flag for exactly this scoping, so the gate should be `SELECTING && !SELECTED`.
+- **Problem 2:** Intel VMD controllers also use PCI class `0x0104xx`. On a working VMD machine whose disks are visible but hold data, a "no blank disk" abort would tell the owner to switch the firmware to AHCI. The plan promises the hint only "when a RAID-class controller hides every disk", and nothing checks that.
+- **Fix:** Skip controllers whose `driver` symlink points to `vmd`, and require that no internal candidate disks were found. Add a unit test for both cases.
+
+**M2. The live-initramfs `vmd` change probably doesn't affect what the installer sees, and the founder's XPS probably isn't VMD.**
+- **Where:** `image/build-live-iso.sh:43`.
+- **Reasoning:** The live root lives on USB, and the installer probes disks after switch-root, when udev loads `vmd` from the squashfs module tree. Adding `vmd` to the live initramfs is only belt-and-braces.
+- **Which mode the XPS uses:** If veg-xps-01 is the NVIDIA XPS 15 (lk-db-xps-01: 16 threads, 30 GiB, 4 GiB discrete GPU), it is likely Comet Lake. That generation uses RST NVMe remapping, which Linux does not support at all, not VMD. That is my inference, not something I observed.
+- **What to do:** Keep the change, but don't present it as the fix for the founder's failure. The bench or founder evidence should record `lspci -nnk` for the class-0104 device (and which driver is bound), plus whether `dmesg` shows "Found N remapped NVMe devices".
+
+**M3. The console shows anyone at the keyboard which node is the hub and that its boot editor is open.**
+- **Where:** `config.jsonc`, the `Node role` and `Warning` (editor) modules, now rendered by the console service.
+- **Why it matters:** The facts are non-secret and the beta already trusts the console (row 5 shows the pairing secret there). But "Node role: hub" next to "hub boot editor is not disabled" tells an unauthenticated person exactly where an `init=` edit at the boot menu would work. These lines were designed for owner-only SSH logins.
+- **Recommendation:** Give the console its own reduced config that drops at least the editor warning, and consider dropping the digest/staged/approval lines too. Either way, write the decision down. The README currently says local logins print no overview, which is now misleading.
+
+**M4. The new console units may not survive first boot.**
+- **Where:** `image/rootfs/usr/lib/systemd/system-preset/40-vegetableos.preset`.
+- **Why:** The README says the first-boot `preset-all` disables units that the image enabled (that is why `systemd-boot-update` and `vegetableos-facts.*` have explicit `enable` lines). `vegetableos-console.service` and `.timer` are enabled only through `systemctl enable` in the Containerfile, so Fedora's `99-default-disable.preset` would switch them off on the installed node.
+- **Fix:** Add `enable vegetableos-console.service` and `enable vegetableos-console.timer`. The existing `vegetableos-snapshots.timer` may have the same gap; that's pre-existing and outside this PR.
+- **Note:** The NetworkManager dispatcher would still start the service by hand, which could hide this bug on network changes. The `enabled-units.txt` check runs at build time, so it can't catch this; only the installed-node itest can.
+
+## Low
+
+- **L1. The console service has no sandboxing.** `vegetableos-console.service` runs fastfetch as root, and fastfetch runs `/bin/sh` command modules. The facts unit, by contrast, runs under `ProtectSystem=strict`, `NoNewPrivileges`, etc. Apply the same hardening, with write access only to the `/run` output directory.
+- **L2. Fixed `COLUMNS=110` doesn't match narrow consoles.** In `vegetableos-console-issue:9`, the width ignores the real VT size. An 80-column console (low resolution, or a HiDPI 16x32 font) would wrap or garble fastfetch's side-by-side layout. Also, `Shell:` will show `sh` (the script's shell) on the console.
+- **L3. Two small cosmetic issues in the Network section.** No test covers the new section when Wi-Fi is connected, and SSID or interface names can push lines past the 80-column limit `overview.sh` enforces for SSH. The section header and its first key are both "Network".
+- **L4. The README wasn't updated.** It still says only SSH shows the overview and that local logins print none, and it doesn't mention the Wi-Fi package set, the console overview or the RAID hint.
+
+## Checked and fine
+
+- **Backslash escaping:** doubling backslashes with `sed` is correct. agetty prints unknown escapes literally, so `\\` becomes `\`. The file is written atomically to a temp file, set to 0644, then renamed.
+- **Terminal injection:** the facts fields already strip control characters, and `nmcli STATE` uses fixed words. SSIDs are printed raw, but the owner configures them.
+- **Packages:** the names and the reason (dropped weak dependencies of `linux-firmware`) are right. If the hardware is a Wi-Fi 7 card (BE200/BE201), check whether Fedora 44 needs `iwlwifi-mld-firmware`.
+- **Wi-Fi and guest isolation:** the nftables rules in `crates/veg-node/src/net.rs` match the guest side (`ws-*`), not the uplink name, so adding a Wi-Fi uplink doesn't widen what guests can reach (invariant 4).
+- **Invariants and scope:** no credentials or secrets are added, and no envelope changes. The renumbering in the plan is consistent. I found no other stale `#VOBP3T9` gate references.
+
+## What the build and itest evidence must show
+
+1. `boot.sh` passes: all the new packages are present, and the installed initramfs contains `vmd.ko`. If Fedora builds `vmd` into the kernel, this grep will fail and the check needs a `modules.builtin` branch.
+2. `units.sh` passes with an enabled set exactly matching the list (no new presets from the Wi-Fi packages).
+3. `overview.sh` passes with the Network section in the build container (80-column limit, no error text).
+4. The installed-node itest shows `vegetableos-console.{service,timer}` still enabled after first boot (M4), and the tty/serial prompt actually showing the overview (H1).
+5. `IT installer` passes.
+6. On veg-xps-01: `lspci -nnk` for the storage controller, `dmesg` for remapping, Wi-Fi association, the overview on the console, and no AVC denials from the dispatcher (`ausearch -m avc`). The 1-minute timer would mask a dispatcher denial, so it has to be checked directly.

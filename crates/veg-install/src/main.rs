@@ -156,6 +156,24 @@ fn thunderbolt_attached(devices: &Path) -> std::io::Result<bool> {
     Ok(false)
 }
 
+const RAID_HINT: &str = "A storage controller is in RAID mode. Older Intel RST \"RAID On\" modes hide \
+     NVMe disks from Linux; set SATA/NVMe Operation to AHCI in the firmware setup and boot this medium again.";
+
+/// A PCI mass-storage controller of class RAID (0x0104xx) not driven by Intel
+/// VMD, as older firmware "RAID On" (RST `NVMe` remapping) presents it. VMD shares
+/// the class but exposes its disks. Only used for the owner's hint after disk
+/// selection failed; never for disk selection.
+fn raid_mode_storage(devices: &Path) -> bool {
+    fs::read_dir(devices).is_ok_and(|entries| {
+        entries.flatten().any(|entry| {
+            let vmd = fs::read_link(entry.path().join("driver"))
+                .is_ok_and(|driver| driver.file_name().is_some_and(|name| name == "vmd"));
+            !vmd && fs::read_to_string(entry.path().join("class"))
+                .is_ok_and(|class| class.trim().starts_with("0x0104"))
+        })
+    })
+}
+
 /// Fail closed on missing disk facts and unreadable ancestor attributes. `PCIe`
 /// tunnels can look like ordinary `NVMe`: inspect every ancestor, not transport alone.
 fn internal_sysfs(path: &Path) -> bool {
@@ -528,6 +546,12 @@ fn main() -> ExitCode {
             if HUB_CLAIMED.load(Ordering::SeqCst) {
                 log(veg_install::fleet::RECOVERY);
             }
+            if SELECTING.load(Ordering::SeqCst)
+                && !SELECTED.load(Ordering::SeqCst)
+                && raid_mode_storage(Path::new("/sys/bus/pci/devices"))
+            {
+                log(RAID_HINT);
+            }
             // Dry runs are always safe on a development host, including bad args.
             let live = LIVE.load(Ordering::SeqCst);
             if live {
@@ -701,6 +725,28 @@ mod tests {
         }
         fs::write(port.join("external_facing"), "unknown").unwrap();
         assert!(!internal_sysfs(&disk));
+    }
+
+    #[test]
+    fn raid_mode_storage_detects_only_raid_class_controllers() {
+        let root = tempfile::tempdir().unwrap();
+        let devices = root.path();
+        assert!(!raid_mode_storage(&devices.join("missing")));
+        for (name, class) in [
+            ("0000:00:17.0", "0x010601\n"),
+            ("0000:01:00.0", "0x010802\n"),
+        ] {
+            fs::create_dir_all(devices.join(name)).unwrap();
+            fs::write(devices.join(name).join("class"), class).unwrap();
+        }
+        assert!(!raid_mode_storage(devices));
+        fs::write(devices.join("0000:00:17.0").join("class"), "0x010400\n").unwrap();
+        assert!(raid_mode_storage(devices));
+        // Intel VMD shares the RAID class but exposes its disks: no hint.
+        let drivers = root.path().join("drivers/vmd");
+        fs::create_dir_all(&drivers).unwrap();
+        std::os::unix::fs::symlink(&drivers, devices.join("0000:00:17.0").join("driver")).unwrap();
+        assert!(!raid_mode_storage(devices));
     }
 
     #[test]

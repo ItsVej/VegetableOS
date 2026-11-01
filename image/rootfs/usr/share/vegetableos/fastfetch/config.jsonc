@@ -68,6 +68,25 @@
     "break",
     {
       "type": "custom",
+      "format": "\u001b[1;4;38;2;124;190;142mNetwork\u001b[0m"
+    },
+    {
+      "type": "command",
+      "key": "State",
+      "text": "nmcli -t -f STATE general 2>/dev/null || echo unknown",
+      "shell": "/bin/sh"
+    },
+    {
+      "type": "localip",
+      "key": "LAN address"
+    },
+    {
+      "type": "wifi",
+      "key": "Wi-Fi"
+    },
+    "break",
+    {
+      "type": "custom",
       "format": "\u001b[1;4;38;2;124;190;142mSoftware\u001b[0m"
     },
     {

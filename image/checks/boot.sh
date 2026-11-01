@@ -7,10 +7,19 @@ rpm -q bootc composefs systemd-boot-unsigned incus incus-client curl kmod iprout
     device-mapper cryptsetup nftables podman openssh-server NetworkManager \
     tmux btop ripgrep fd-find bat eza fish fastfetch \
     chrony avahi jq pciutils dracut-live selinux-policy-targeted audit linux-firmware \
+    NetworkManager-wifi wpa_supplicant wireless-regdb iwlwifi-mvm-firmware iwlwifi-dvm-firmware \
+    atheros-firmware realtek-firmware mt7xxx-firmware brcmfmac-firmware \
     microcode_ctl systemd cloudflared clevis clevis-dracut tpm2-tools \
     incus-agent qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
     qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
     qemu-device-display-virtio-vga qemu-device-usb-redirect || fail 'required host package missing'
+grep -q 'VegetableOS' /etc/issue || fail 'console banner missing'
+[ "$(readlink /etc/issue.d/50-vegetableos.issue)" = /run/vegetableos/console.issue ] || fail 'console overview link missing'
+for unit in vegetableos-console.service vegetableos-console.timer vegetableos-snapshots.timer; do
+    grep -qx "enable $unit" /usr/lib/systemd/system-preset/40-vegetableos.preset || fail "$unit not kept by preset"
+done
+# Intel VMD ("RAID On" on newer platforms) must reach the installed initramfs.
+lsinitrd /usr/lib/modules/*/initramfs.img 2>/dev/null | grep -q '/vmd\.ko' || fail 'vmd driver missing from initramfs'
 for bin in /usr/bin/starship /usr/bin/smokescreen /usr/bin/veg-install /usr/bin/veg-node /usr/lib/systemd/systemd-oomd; do
     [ -x "$bin" ] || fail "missing host executable: $bin"
 done

@@ -1,0 +1,25 @@
+#!/bin/sh
+# Render a reduced, non-secret overview above the local console login prompt so an
+# owner at the machine sees first-boot, network and pool status without logging in.
+# /etc/issue.d/50-vegetableos.issue links here (agetty skips /run/issue.d while
+# /etc/issue exists).
+set -u
+out=/run/vegetableos/console.issue
+tmp=$(mktemp /run/vegetableos/.console.XXXXXX) || exit 0
+cols=$(stty -F /dev/tty1 size 2>/dev/null | cut -d' ' -f2)
+case "$cols" in ''|*[!0-9]*|0) cols=100 ;; esac
+if COLUMNS=$cols /usr/bin/fastfetch --config /usr/share/vegetableos/fastfetch/console.jsonc --pipe false >"$tmp" 2>/dev/null; then
+    # agetty expands backslash escapes; keep the logo and values literal.
+    sed -i 's/\\/\\\\/g' "$tmp"
+    printf '\n' >>"$tmp"
+    if cmp -s "$tmp" "$out"; then
+        rm -f "$tmp"
+        exit 0
+    fi
+    chmod 0644 "$tmp"
+    mv -f "$tmp" "$out"
+    # Repaint prompts that are already waiting, only when the content changed.
+    /usr/sbin/agetty --reload 2>/dev/null || :
+else
+    rm -f "$tmp"
+fi

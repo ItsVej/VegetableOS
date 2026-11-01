@@ -1,0 +1,31 @@
+**CLEAN REVIEW.** Round 4 of #VOBP3T9 has no actionable findings. All round-3 findings are fixed, except L2, which you chose to leave. Merging still depends on the build and hardware evidence listed below.
+
+I reviewed `git diff HEAD~1 HEAD` (c8842a8 on top of #VOBP3T8, 08648f0), read alongside `vegetableos-overview-facts`, the setup part of `overview.sh` and the round-3 record. I read files only: no edits, builds or network calls. I couldn't open the PR description without the network, so I checked the contract against the plan entry and the README instead.
+
+## Round-3 findings, re-checked
+
+| ID | Status | Evidence |
+|---|---|---|
+| H1 | Fixed | The header in `console.jsonc:128` is now `Install`. The only "uptime" left in the file is in the comment at `:3`, which is never rendered. Nothing else in the console output can hit the check's other banned words (`overview.sh:208-210`): on the mocked hub, the tunnel line is empty after the `acknowledged` loop. The keys "Install age" and "Image built" don't match "Image digest". |
+| L1 | Fixed | `overview.sh:212-215` now compares `stat -c %i`. When the content is unchanged, `cmp -s` keeps the old file and the inode stays the same. Any rewrite goes through `mv -f` of a new `mktemp` file, which always changes the inode. If `cmp` were missing from the image, the build would fail here rather than pass quietly. |
+| L2 | Left as is (your call) | `overview.sh:216` still tests a copy of the `sed` command, not the generator. It is not reopened. |
+| L3 | Fixed as documented | The disk line is `{size-total}` (`console.jsonc:58-60`). The pool's `data N%` stays, and the header comment (`:1-4`) and README (`:527-529`) now say a repaint happens only when content changes. Install age changes once a day ("N days"), so it adds no noticeable repaints. |
+| L4 | Fixed | README `:522-529` no longer claims uptime and describes the repaint-on-change behaviour. The line wrap in the `console.jsonc` header is fixed. |
+
+## Focus areas
+- **Package additions.** The Containerfile (`:59-60`) installs the Wi-Fi plugin, `wpa_supplicant`, `wireless-regdb` and six firmware packages, and `boot.sh:10-11` asserts the same list. All are Fedora-signed and redistributable firmware, with no new repositories. This matches the plan.
+- **Console exposure.** The console variant drops the boot-editor warning, digest, staged update, rollback, approval and shell lines. Facts still go through the `safe` and control-character filter. The added lines are only hostname, role, first-boot result, network state, LAN addresses, Wi-Fi network name, pool, version, kernel, install age and build date. None are secrets, so the credential and envelope invariants still hold.
+- **agetty escaping.** `/etc/issue` uses only real agetty escapes. The generator doubles every backslash before the atomic `mv`, and runs `agetty --reload` only after an actual change.
+- **VMD honesty.** The hint (`main.rs:159-160`, `:549-554`) appears only after disk selection has failed, and only when a RAID-class controller is present that is not bound to `vmd`. It is never used to choose a disk. The wording ("older Intel RST… set AHCI") matches what Linux actually supports. The unit test covers no device, non-RAID classes, a RAID class, and a RAID class bound to `vmd`.
+
+## Informational (no change requested)
+- The plan's Console bullet calls the console output "the non-secret SSH overview". It is actually the reduced variant. The README states this correctly, so the plan is only loosely worded.
+
+## Evidence still owed before merge
+1. The image and ISO build on the bench passes, including the `OVERVIEW-CONSOLE-PASS` line and `boot.sh`'s check for `/vmd\.ko`.
+2. `IT installer` passes.
+3. On `veg-xps-01` after the reinstall:
+   - Wi-Fi connects and the overview appears at the tty1 prompt.
+   - `ausearch -m avc -ts boot` shows no AVC denials.
+   - The console service, console timer and snapshots timer report `enabled`.
+   - The prompt repaints after a network change (this exercises `agetty --reload` writing to `/run/agetty.reload` inside the sandbox).
