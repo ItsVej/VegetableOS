@@ -16,12 +16,13 @@ const ACCESS: &str = "Account  Access: Apps and Policies — Edit";
 const ORG: &str = "Account  Access: Organizations, Identity Providers, and Groups — Read";
 const DNS: &str = "Zone     DNS — Edit";
 const ZONE: &str = "Zone     Zone — Read";
-// Only keys documented in the recorded Cloudflare token-template reference.
-// Tunnel is deliberately added by hand; no undocumented argotunnel key.
-pub const TEMPLATE: &str = "https://dash.cloudflare.com/profile/api-tokens?name=VegetableOS%20setup&permissionGroupKeys=%5B%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22read%22%7D%5D";
+// Keys from the recorded Cloudflare token-template reference, plus argotunnel (below).
+// argotunnel (Account Cloudflare Tunnel Edit) is not in the documented key list; the dashboard
+// silently drops unknown keys, so the steps still list that row for the owner to check.
+pub const TEMPLATE: &str = "https://dash.cloudflare.com/profile/api-tokens?name=VegetableOS%20setup&permissionGroupKeys=%5B%7B%22key%22%3A%22argotunnel%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22read%22%7D%5D";
 pub const REVOKE: &str = "https://dash.cloudflare.com/profile/api-tokens";
 pub(crate) const SUCCESS: &str = "Cloudflare set up; hub.toml written";
-const USAGE: &str = "usage: veg cloudflare setup [--plain] [--non-interactive] [--force] [--zone DOMAIN] [--fleet-id UUID] [--ui-hostname FQDN] [--ssh-hostname FQDN] [--owner-email EMAIL] [--hub-user root] [--hub-out FILE] [--ssh-config FILE] (token: hidden prompt or one line on stdin; never argv/env)";
+const USAGE: &str = "usage: veg cloudflare setup [--plain] [--non-interactive] [--force] [--restart] [--zone DOMAIN] [--fleet-id UUID] [--ui-hostname FQDN] [--ssh-hostname FQDN] [--owner-email EMAIL] [--hub-user root] [--hub-out FILE] [--ssh-config FILE] (token: hidden prompt or one line on stdin; never argv/env)";
 struct Options {
     zone: String,
     fleet: String,
@@ -33,6 +34,7 @@ struct Options {
     hub_checked: HubOutput,
     ssh_config: PathBuf,
     force: bool,
+    restart: bool,
 }
 fn parent(path: &Path) -> &Path {
     path.parent()
@@ -41,7 +43,7 @@ fn parent(path: &Path) -> &Path {
 }
 fn permissions(o: &Options) -> String {
     format!(
-        "1. Open the link printed below this box. It pre-fills the token name\n   and four of the five permission rows.\n2. Under Permissions, make the rows match this list exactly. Add\n   missing rows with \"+ Add more\" and remove any other row.\n   Account  Cloudflare Tunnel — Edit\n   Account  Access: Apps and Policies — Edit\n   Account  Access: Organizations, Identity Providers, and Groups — Read\n   Zone     DNS — Edit\n   Zone     Zone — Read\n3. Under Account Resources, choose the account for {}.\n4. Under Zone Resources, choose \"Specific zone\" and {}.\n5. Under TTL, set the end date to tomorrow. Setup accepts a token\n   with 15 minutes to 48 hours left.\n6. Continue to summary, then Create Token, then copy it.\n\nPaste it below. It is held in memory only and never written to disk.\nSetup then creates in your account: one tunnel, two DNS records and\ntwo Access applications that admit only {} with a\nhardware security key.",
+        "1. Open the link printed below this box. It pre-fills the token name\n   and the five permission rows.\n2. Under Permissions, check the rows match this list exactly. Add\n   any missing row with \"+ Add more\" and remove any other row.\n   Account  Cloudflare Tunnel — Edit\n   Account  Access: Apps and Policies — Edit\n   Account  Access: Organizations, Identity Providers, and Groups — Read\n   Zone     DNS — Edit\n   Zone     Zone — Read\n3. Under Account Resources, choose the account for {}.\n4. Under Zone Resources, choose \"Specific zone\" and {}.\n5. Under TTL, set the end date to tomorrow. Setup accepts a token\n   with 15 minutes to 48 hours left.\n6. Continue to summary, then Create Token, then copy it.\n\nPaste it below. It is held in memory only and never written to disk.\nSetup then creates in your account: one tunnel, two DNS records and\ntwo Access applications that admit only {} with a\nhardware security key.",
         o.zone, o.zone, o.email
     )
 }
@@ -203,9 +205,12 @@ fn prepare_hub_output(o: &Options) -> Result<files::Output, String> {
 #[allow(clippy::too_many_lines)]
 fn options(args: &[String], interactive: bool) -> Result<Options, String> {
     let mut values = BTreeMap::new();
-    let mut iter = args
-        .iter()
-        .filter(|s| !matches!(s.as_str(), "--plain" | "--non-interactive" | "--force"));
+    let mut iter = args.iter().filter(|s| {
+        !matches!(
+            s.as_str(),
+            "--plain" | "--non-interactive" | "--force" | "--restart"
+        )
+    });
     while let Some(flag) = iter.next() {
         if !matches!(
             flag.as_str(),
@@ -244,7 +249,9 @@ fn options(args: &[String], interactive: bool) -> Result<Options, String> {
     }
     .into();
     let hub_checked = check_hub_output(&hub, force, values.get("--fleet-id").map(String::as_str))?;
-    let existing = &hub_checked.fleet;
+    let resume = files::resume_state(&files::resume_output(&hub)?)?;
+    let saved_fleet = resume.as_ref().map(|state| state.fleet().to_owned());
+    let existing = &hub_checked.fleet.as_ref().or(saved_fleet.as_ref()).cloned();
     let replacing = force && hub_checked.exists;
     if replacing {
         note(
@@ -367,8 +374,12 @@ fn options(args: &[String], interactive: bool) -> Result<Options, String> {
         hub_checked,
         ssh_config,
         force: args.iter().any(|s| s == "--force"),
+        restart: args.iter().any(|s| s == "--restart"),
     };
     result.validate()?;
+    if let Some(state) = resume {
+        state.matches(&result)?;
+    }
     Ok(result)
 }
 impl Options {
@@ -408,6 +419,16 @@ impl Options {
                 .map(|p| p.join(self.ssh_config.file_name().unwrap_or_default()))
         {
             return Err("hub block and SSH config need distinct paths".into());
+        }
+        let resume_path = files::resume_path(&self.hub);
+        if std::fs::canonicalize(parent(&resume_path))
+            .ok()
+            .map(|p| p.join(resume_path.file_name().unwrap_or_default()))
+            == std::fs::canonicalize(parent(&self.ssh_config))
+                .ok()
+                .map(|p| p.join(self.ssh_config.file_name().unwrap_or_default()))
+        {
+            return Err("SSH config and resume file need distinct paths".into());
         }
         Ok(())
     }
@@ -491,6 +512,8 @@ fn execute(
 ) -> Result<(), String> {
     execute_progress(api, o, hub, ssh, &mut |_| {})
 }
+// Keep checkpoint, verification, publication and compensation ordered together.
+#[allow(clippy::too_many_lines)]
 fn execute_progress(
     api: &api::Api<'_>,
     o: &Options,
@@ -498,11 +521,67 @@ fn execute_progress(
     mut ssh: Option<files::Output>,
     progress: &mut impl FnMut(&str),
 ) -> Result<(), String> {
+    let mut resume_output = files::resume_output(&o.hub)?;
+    let mut saved = files::resume_state(&resume_output)?;
+    if let Some(state) = &saved {
+        state.matches(o)?;
+    }
     progress("Checking the token");
     verify(api)?;
     let mut transaction = provision::Transaction::new(api);
+    if let Some(state) = &saved {
+        transaction.check_scope(state, o).map_err(|e| format!("{e}\nSaved Cloudflare setup could not be verified. Use the same options with --restart to abandon it; nothing was changed."))?;
+    }
+    if o.restart
+        && let Some(state) = &saved
+    {
+        if !transaction.restart(state) {
+            return Err(format!(
+                "Restart cleanup incomplete. Resume file kept: retry --restart or clean up the saved objects in the Cloudflare dashboard, then delete {}.",
+                files::resume_path(&o.hub).display()
+            ));
+        }
+        std::fs::remove_file(files::resume_path(&o.hub))
+            .map_err(|_| "cannot remove resume file after cleanup")?;
+        resume_output = files::resume_output(&o.hub)?;
+        saved = None;
+    }
+    if let Some(state) = &saved {
+        transaction.recheck(state, o).map_err(|e| format!("{e}\nSaved Cloudflare setup could not be verified. Use the same options with --restart to abandon it; nothing was changed."))?;
+    }
+    let mut checkpointed = saved.is_some();
+    let mut security_mismatch = false;
     let result: Result<bool, String> = (|| {
-        let (block, old) = transaction.provision(o, progress)?;
+        let state = if let Some(state) = saved.take() {
+            state
+        } else {
+            let (block, old) = transaction.provision(o, progress)?;
+            let state = transaction.checkpoint(o, block, old);
+            state.validate_paths().map_err(
+                |_| "Internal checkpoint check failed; this run's changes are being undone.",
+            )?;
+            let text = Zeroizing::new(
+                serde_json::to_string(&state).map_err(|_| "cannot encode resume state")?,
+            );
+            resume_output.stage(text.as_bytes())?;
+            resume_output.publish()?;
+            checkpointed = true;
+            state
+        };
+        transaction.load_undo(&state);
+        progress("Verifying Access from outside");
+        for host in [&o.ui, &o.ssh] {
+            if let Err(error) = api.redirect(host, &state.hub.access_team) {
+                security_mismatch = error.security();
+                if security_mismatch {
+                    checkpointed = false;
+                }
+                return Err(error.message());
+            }
+        }
+        transaction.check_old(&state)?;
+        let block = state.hub;
+        let old = state.old;
         let text = Zeroizing::new(
             toml::to_string(&files::HubBlock {
                 fleet_id: o.fleet.clone(),
@@ -517,35 +596,64 @@ fn execute_progress(
         if let Some(ssh) = &mut ssh {
             ssh.publish()?;
         }
+        std::fs::remove_file(files::resume_path(&o.hub))
+            .map_err(|_| "cannot remove completed resume file; remove it before rotating again")?;
+        checkpointed = false;
         Ok(transaction.retire(&old))
     })();
     if matches!(result, Ok(false)) {
         return Err("New tunnel, DNS and private hub block are in place, but old tunnel retirement could not be confirmed. They were kept to avoid restoring a revoked credential. Stop the old hub's vegetableos-cloudflared.service, then delete the old tunnel in the Cloudflare dashboard once its connections close. Keep the new hub's tunnel off until you have checked the Access policy yourself.".into());
     }
     if let Err(e) = result {
+        if checkpointed {
+            let local_hub = hub.rollback().is_ok();
+            let local_ssh = ssh.as_mut().is_none_or(|ssh| ssh.rollback().is_ok());
+            return Err(format!(
+                "{e}\nKept in Cloudflare: the tunnel, both owner-only Access applications and policies, and both proxied DNS records. Private resume state is in {}. Rerun the same command with a fresh token to resume (also with --force if rotating); --force alone resumes rather than starting another rotation. To abandon, rerun with the same options and --restart to restore/delete the saved objects, then start fresh.{}",
+                files::resume_path(&o.hub).display(),
+                if local_hub && local_ssh {
+                    ""
+                } else {
+                    " Local output restoration failed; inspect hub.toml and the SSH config before retrying."
+                }
+            ));
+        }
         let changed = transaction.changed();
         if changed {
             progress("Undoing this run's changes");
         }
         let remote = transaction.rollback();
+        let local_resume = if security_mismatch {
+            remote && std::fs::remove_file(files::resume_path(&o.hub)).is_ok()
+        } else {
+            resume_output.rollback().is_ok()
+        };
         let local_hub = hub.rollback().is_ok();
         let local_ssh = ssh.as_mut().is_none_or(|ssh| ssh.rollback().is_ok());
-        if !changed && remote && local_hub && local_ssh {
+        if !changed && remote && local_hub && local_ssh && local_resume {
             return Err(e);
         }
         return Err(format!(
             "{e}\n{}",
-            if remote && local_hub && local_ssh {
+            if remote && local_hub && local_ssh && local_resume {
                 "Nothing from this run was kept. Changes were undone.".to_owned()
             } else {
                 format!(
-                    "Rollback incomplete. In the Cloudflare dashboard check tunnels named vegetableos-{}-hub-*, Access applications vegetableos-{}-ui and -ssh, and DNS records for {} and {}. Also check {} and {}. Keep the tunnel disabled until this is clean.",
+                    "Rollback incomplete. In the Cloudflare dashboard check tunnels named vegetableos-{}-hub-*, Access applications vegetableos-{}-ui and -ssh, and DNS records for {} and {}. Also check {} and {}. Keep the tunnel disabled until this is clean.{}",
                     o.fleet,
                     o.fleet,
                     o.ui,
                     o.ssh,
                     o.hub.display(),
-                    o.ssh_config.display()
+                    o.ssh_config.display(),
+                    if security_mismatch && !local_resume {
+                        format!(
+                            " Resume file kept at {}; retry with the same options and --restart.",
+                            files::resume_path(&o.hub).display()
+                        )
+                    } else {
+                        String::new()
+                    }
                 )
             }
         ));

@@ -16,7 +16,7 @@ path = "src/main.rs"
 veg-common.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-rustix = { version = "1", features = ["fs"] }
+rustix = { version = "1", features = ["fs", "process"] }
 zeroize = "1"
 base64 = "0.23"
 crc32fast = "1"

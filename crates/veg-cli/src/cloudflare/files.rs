@@ -2,7 +2,7 @@
 use std::{
     fs,
     io::{Read, Write},
-    os::unix::fs::{OpenOptionsExt, PermissionsExt},
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
     path::{Path, PathBuf},
 };
 use veg_common::{
@@ -272,5 +272,155 @@ impl Output {
         }
         self.published = false;
         Ok(())
+    }
+}
+
+pub(super) fn resume_path(hub: &Path) -> PathBuf {
+    let mut path = hub.as_os_str().to_owned();
+    path.push(".resume");
+    path.into()
+}
+pub(super) fn resume_output(hub: &Path) -> Result<Output, String> {
+    let directory =
+        fs::canonicalize(super::parent(hub)).map_err(|_| "cannot inspect resume directory")?;
+    let uid = rustix::process::geteuid().as_raw();
+    let private_group = private_primary_group(uid);
+    for (index, parent) in directory.ancestors().enumerate() {
+        let meta = fs::metadata(parent).map_err(|_| "cannot inspect resume directory")?;
+        if !trusted_directory(
+            meta.uid(),
+            meta.permissions().mode(),
+            uid,
+            index == 0,
+            private_group == Some(meta.gid()),
+        ) {
+            return Err(format!(
+                "Choose --hub-out outside directories owned or writable by other users (including group/world-writable directories) so private resume state can be kept safely. For group write, use chmod g-w {}.",
+                parent.display()
+            ));
+        }
+    }
+    let path = resume_path(hub);
+    if let Ok(meta) = fs::symlink_metadata(&path)
+        && !private_resume(&meta, rustix::process::geteuid().as_raw())
+    {
+        return Err("Resume file must be owned by the current user and have mode 0600; check its ownership and permissions.".into());
+    }
+    Output::prepare(&path, true, true)
+}
+pub(super) fn resume_state(output: &Output) -> Result<Option<super::provision::Resume>, String> {
+    if output.original.is_none() {
+        return Ok(None);
+    }
+    serde_json::from_str(output.text()?).map(Some).map_err(|_| "Invalid resume file. Clean up the saved fleet's tunnel, Access applications and DNS in the dashboard, then remove the resume file.".into())
+}
+
+// A sticky shared ancestor (e.g. /tmp) cannot rename a trusted owner's child.
+// The output directory itself must never permit other users to create entries.
+fn trusted_directory(owner: u32, mode: u32, uid: u32, output: bool, private_group: bool) -> bool {
+    (owner == 0 || owner == uid)
+        && (mode & 0o002 == 0 && (mode & 0o020 == 0 || private_group)
+            || !output && mode & 0o1000 != 0)
+}
+fn private_primary_group(uid: u32) -> Option<u32> {
+    let read = |args: &[&str]| {
+        let output = std::process::Command::new("getent")
+            .args(args)
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8(output.stdout).ok())
+            .flatten()
+    };
+    let passwd = read(&["passwd"])?;
+    let user = passwd.lines().find_map(|line| {
+        let fields: Vec<_> = line.split(':').collect();
+        (fields.len() == 7 && fields[2].parse::<u32>().ok() == Some(uid))
+            .then(|| (fields[0], fields[3]))
+    })?;
+    let group = read(&["group", user.1])?;
+    private_group_members(&passwd, &group, user.0, uid, user.1.parse().ok()?)
+}
+fn private_group_members(passwd: &str, group: &str, user: &str, uid: u32, gid: u32) -> Option<u32> {
+    let fields: Vec<_> = group.trim_end().split(':').collect();
+    if fields.len() != 4
+        || fields[2].parse::<u32>().ok() != Some(gid)
+        || fields[3]
+            .split(',')
+            .any(|member| !member.is_empty() && member != user)
+        || passwd.lines().any(|line| {
+            let fields: Vec<_> = line.split(':').collect();
+            fields.len() != 7
+                || fields[3].parse::<u32>().ok() == Some(gid)
+                    && fields[2].parse::<u32>().ok() != Some(uid)
+        })
+    {
+        return None;
+    }
+    Some(gid)
+}
+fn private_resume(meta: &fs::Metadata, uid: u32) -> bool {
+    meta.is_file()
+        && !meta.file_type().is_symlink()
+        && meta.permissions().mode() & 0o777 == 0o600
+        && meta.uid() == uid
+}
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+    use super::*;
+    #[test]
+    fn resume_ancestors_require_trusted_owners_and_handle_sticky_parents() {
+        for owner in [0, 1000] {
+            assert!(trusted_directory(owner, 0o755, 1000, true, false));
+            for mode in [0o775, 0o777, 0o1777] {
+                assert!(!trusted_directory(owner, mode, 1000, true, false));
+            }
+            assert!(trusted_directory(owner, 0o1777, 1000, false, false));
+            assert!(!trusted_directory(owner, 0o777, 1000, false, false));
+        }
+        assert!(!trusted_directory(1001, 0o755, 1000, false, false));
+        assert!(!trusted_directory(1001, 0o1777, 1000, false, false));
+    }
+    #[test]
+    fn resume_accepts_only_private_primary_group_write() {
+        let passwd = "owner:x:1000:1000::/home/owner:/bin/bash";
+        assert_eq!(
+            private_group_members(passwd, "owner:x:1000:", "owner", 1000, 1000),
+            Some(1000)
+        );
+        assert_eq!(
+            private_group_members(passwd, "owner:x:1000:owner", "owner", 1000, 1000),
+            Some(1000)
+        );
+        assert_eq!(
+            private_group_members(passwd, "owner:x:1000:other", "owner", 1000, 1000),
+            None
+        );
+        assert_eq!(
+            private_group_members(
+                &format!("{passwd}\nother:x:1001:1000::/:/bin/bash"),
+                "owner:x:1000:",
+                "owner",
+                1000,
+                1000
+            ),
+            None
+        );
+        assert!(trusted_directory(1000, 0o775, 1000, true, true));
+        assert!(!trusted_directory(1000, 0o777, 1000, true, true));
+        assert!(!trusted_directory(1000, 0o775, 1000, true, false));
+    }
+    #[test]
+    fn resume_metadata_requires_current_owner_even_with_private_mode() {
+        let file = tempfile::NamedTempFile::new_in(".").unwrap();
+        file.as_file()
+            .set_permissions(fs::Permissions::from_mode(0o600))
+            .unwrap();
+        let meta = file.as_file().metadata().unwrap();
+        assert!(private_resume(&meta, meta.uid()));
+        assert!(!private_resume(&meta, meta.uid() + 1));
     }
 }

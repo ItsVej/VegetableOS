@@ -12,6 +12,11 @@ use std::{
     },
     thread,
 };
+fn test_directory() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    dir
+}
 const TOKEN: &str = "FAKE-setup-token-NEVER-REAL";
 const FLEET: &str = "00000000-0000-0000-0000-000000000020";
 const ACCOUNT: &str = "00000000000000000000000000000000";
@@ -24,6 +29,9 @@ struct State {
     fail: usize,
     mfa_reject: bool,
     org_mfa: Option<Value>,
+    org_team: Option<String>,
+    zone_name: Option<String>,
+    app_put_alias: bool,
     shape: u8,
     attached_extra: bool,
     attached_empty: bool,
@@ -286,9 +294,9 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
     } else if path == "/user/tokens/verify" {
         s.verify.clone().unwrap_or_else(|| json!({"status":"active", "expires_on":expiry(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()+3600)}))
     } else if path == "/zones" {
-        json!([{"id":"zone1","name":"example.invalid","account":{"id":ACCOUNT}}])
+        json!([{"id":"zone1","name":s.zone_name.as_deref().unwrap_or("example.invalid"),"account":{"id":ACCOUNT}}])
     } else if path.ends_with("/access/organizations") {
-        json!({"auth_domain":"fake-team.cloudflareaccess.com", "mfa_config":s.org_mfa.clone().unwrap_or_else(|| json!({"session_duration":"15m","allowed_authenticators":["security_key","totp"]}))})
+        json!({"auth_domain":s.org_team.as_deref().unwrap_or("fake-team.cloudflareaccess.com"), "mfa_config":s.org_mfa.clone().unwrap_or_else(|| json!({"session_duration":"15m","allowed_authenticators":["security_key","totp"]}))})
     } else if path.starts_with("/redirect/") {
         status = if s.redirect_bad { 200 } else { 302 };
         location = Some(s.redirect_location.clone().unwrap_or_else(|| {
@@ -312,6 +320,12 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
                         .find(|v| v["id"] == path.rsplit('/').next().unwrap())
                         .cloned()
                         .map_or(Value::Null, |v| shaped(v, path, &s))
+                } else if s.app_put_alias && path.ends_with("/checkpoint-alias") {
+                    s.objects
+                        .values()
+                        .find(|v| v["name"] == format!("vegetableos-{FLEET}-ui"))
+                        .unwrap()
+                        .clone()
                 } else if let Some(value) = s.objects.get(path) {
                     shaped(value.clone(), path, &s)
                 } else {
@@ -387,6 +401,9 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
                     value["aud"] = "a".repeat(64).into();
                 }
                 s.objects.insert(storage, value.clone());
+                if s.app_put_alias && body["name"] == format!("vegetableos-{FLEET}-ui") {
+                    value["id"] = "checkpoint-alias".into();
+                }
                 value
             }
             "DELETE" => {
@@ -428,6 +445,7 @@ fn options_at(dir: &Path) -> Options {
         hub_checked: HubOutput::default(),
         ssh_config: dir.join("ssh-config"),
         force: false,
+        restart: false,
     }
 }
 fn perform(mock: &Mock, o: &Options) -> Result<(), String> {
@@ -439,7 +457,7 @@ fn perform(mock: &Mock, o: &Options) -> Result<(), String> {
 }
 #[test]
 fn permissions_template_and_input_boundaries() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let text = permissions(&options_at(dir.path()));
     for value in [
         "Cloudflare Tunnel",
@@ -471,11 +489,12 @@ fn permissions_template_and_input_boundaries() {
     assert_eq!(
         serde_json::from_str::<Value>(&pairs["permissionGroupKeys"]).unwrap(),
         json!([
+            {"key":"argotunnel","type":"edit"},
             {"key":"dns","type":"edit"}, {"key":"zone","type":"read"},
             {"key":"access","type":"edit"}, {"key":"access_acct","type":"read"}
         ])
     );
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let mut o = options_at(dir.path());
     o.validate().unwrap();
     for bad in [
@@ -536,7 +555,7 @@ fn missing_permissions_are_precise_and_read_only() {
     ] {
         let mock = Mock::new();
         mock.state.lock().unwrap().forbidden = path.into();
-        let dir = tempfile::tempdir().unwrap();
+        let dir = test_directory();
         let o = options_at(dir.path());
         let error = perform(&mock, &o).unwrap_err();
         assert_eq!(
@@ -553,7 +572,7 @@ fn missing_permissions_are_precise_and_read_only() {
 #[test]
 fn first_run_and_rotation_preserve_apps_dns_and_secret_privacy() {
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let mut o = options_at(dir.path());
     fs::write(
         &o.ssh_config,
@@ -589,7 +608,8 @@ fn first_run_and_rotation_preserve_apps_dns_and_secret_privacy() {
     }
     let trace = mock.trace();
     assert!(trace.last().unwrap().starts_with("DELETE /accounts/"));
-    assert!(trace[trace.len() - 2].starts_with("GET /redirect/"));
+    assert!(trace[trace.len() - 2].starts_with("GET /accounts/"));
+    assert!(trace[trace.len() - 3].starts_with("GET /redirect/"));
     let ssh = fs::read_to_string(&o.ssh_config).unwrap();
     assert!(ssh.ends_with("# workstation\nHost other\n    HostName other.invalid\n"));
     assert_eq!(ssh.matches("# BEGIN VegetableOS").count(), 1);
@@ -614,7 +634,7 @@ fn first_run_and_rotation_preserve_apps_dns_and_secret_privacy() {
 fn every_request_failure_rolls_back_new_and_preexisting_state() {
     for rotated in [false, true] {
         let baseline = Mock::new();
-        let baseline_dir = tempfile::tempdir().unwrap();
+        let baseline_dir = test_directory();
         let mut baseline_options = options_at(baseline_dir.path());
         if rotated {
             perform(&baseline, &baseline_options).unwrap();
@@ -625,7 +645,7 @@ fn every_request_failure_rolls_back_new_and_preexisting_state() {
         let count = baseline.trace().len();
         for step in 1..=count {
             let mock = Mock::new();
-            let dir = tempfile::tempdir().unwrap();
+            let dir = test_directory();
             let mut o = options_at(dir.path());
             if rotated {
                 perform(&mock, &o).unwrap();
@@ -643,6 +663,20 @@ fn every_request_failure_rolls_back_new_and_preexisting_state() {
             let request = &baseline.trace()[step - 1];
             if request.starts_with("GET /redirect/") {
                 assert!(result.is_ok(), "transient redirect failure {step}");
+                continue;
+            }
+            if rotated
+                && request.starts_with("GET ")
+                && request.contains("/cfd_tunnel/")
+                && baseline.trace()[..step - 1]
+                    .iter()
+                    .any(|r| r.starts_with("GET /redirect/"))
+            {
+                assert!(result.unwrap_err().contains("Kept in Cloudflare"));
+                assert!(files::resume_path(&o.hub).exists());
+                assert_eq!(mock.objects().len(), before.len() + 1);
+                assert_eq!(fs::read(&o.hub).ok(), hub);
+                assert_eq!(fs::read(&o.ssh_config).ok(), ssh);
                 continue;
             }
             if rotated && request.starts_with("DELETE") {
@@ -673,7 +707,7 @@ fn mfa_rejection_or_dropped_config_and_redirect_fail_closed() {
                 _ => state.redirect_bad = true,
             }
         }
-        let dir = tempfile::tempdir().unwrap();
+        let dir = test_directory();
         let o = options_at(dir.path());
         let error = perform(&mock, &o).unwrap_err();
         assert!(error.contains(if mode == 2 {
@@ -690,6 +724,7 @@ fn mfa_rejection_or_dropped_config_and_redirect_fail_closed() {
             );
         }
         assert!(mock.objects().is_empty());
+        assert!(!files::resume_path(&o.hub).exists());
         assert!(!o.hub.exists());
         assert!(!o.ssh_config.exists());
     }
@@ -739,7 +774,7 @@ fn ssh_block_and_output_safety() {
         )
         .is_err()
     );
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let file = dir.path().join("config");
     let link = dir.path().join("link");
     fs::write(&file, "old").unwrap();
@@ -753,7 +788,7 @@ fn ssh_block_and_output_safety() {
 }
 #[test]
 fn ssh_effective_config_keeps_global_options_and_disables_forwarding() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let original = "ForwardAgent yes\nUser someone\nHost other\n    HostName other.invalid\n";
     let (text, _) = files::ssh(
         original,
@@ -795,7 +830,7 @@ fn token_verification_failures_make_no_mutations() {
     ] {
         let mock = Mock::new();
         mock.state.lock().unwrap().verify = Some(value);
-        let dir = tempfile::tempdir().unwrap();
+        let dir = test_directory();
         assert!(perform(&mock, &options_at(dir.path())).is_err());
         assert_eq!(mock.trace(), ["GET /user/tokens/verify"]);
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
@@ -836,7 +871,7 @@ fn cleanup_errors_are_explicit_and_concurrent_local_edits_are_preserved() {
         state.mfa_reject = true;
         state.fail_cleanup = true;
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let error = perform(&mock, &options_at(dir.path())).unwrap_err();
     assert!(error.contains("Rollback incomplete"));
     assert!(!mock.objects().is_empty());
@@ -846,7 +881,9 @@ fn cleanup_errors_are_explicit_and_concurrent_local_edits_are_preserved() {
     mock.state.lock().unwrap().concurrent_output = Some(o.ssh_config.clone());
     let error = perform(&mock, &o).unwrap_err();
     assert!(error.contains("output changed"));
-    assert!(mock.objects().is_empty());
+    assert!(error.contains("Kept in Cloudflare"));
+    assert_eq!(mock.objects().len(), 7);
+    assert!(files::resume_path(&o.hub).exists());
     assert!(!o.hub.exists());
     assert_eq!(
         fs::read_to_string(&o.ssh_config).unwrap(),
@@ -857,7 +894,7 @@ fn cleanup_errors_are_explicit_and_concurrent_local_edits_are_preserved() {
 fn noninteractive_cli_reads_token_from_stdin_without_echo_or_persistence() {
     use std::process::{Command, Stdio};
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let o = options_at(dir.path());
     let args = vec![
         "setup",
@@ -961,7 +998,7 @@ fn noninteractive_cli_reads_token_from_stdin_without_echo_or_persistence() {
 fn creation_with_a_lost_success_response_is_reconciled_before_rollback() {
     let mock = Mock::new();
     mock.state.lock().unwrap().lose_created_response = true;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let error = perform(&mock, &options_at(dir.path())).unwrap_err();
     assert!(error.contains("Nothing from this run was kept"));
     assert!(mock.objects().is_empty());
@@ -971,7 +1008,7 @@ fn creation_with_a_lost_success_response_is_reconciled_before_rollback() {
 #[test]
 fn a_lost_retirement_response_never_restores_a_revoked_old_credential() {
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let mut o = options_at(dir.path());
     perform(&mock, &o).unwrap();
     let previous = files::import(&o.hub, Some(FLEET)).unwrap();
@@ -1020,7 +1057,7 @@ fn session_entry() {
 
 fn preflight_refuses(change: impl FnOnce(&mut State), message: &str) {
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let mut o = options_at(dir.path());
     perform(&mock, &o).unwrap();
     o.force = true;
@@ -1242,7 +1279,7 @@ fn cloudflare_response_shapes_allow_first_setup_and_rotation() {
     for shape in [1, 2, 3, 4] {
         let mock = Mock::new();
         mock.state.lock().unwrap().shape = shape;
-        let dir = tempfile::tempdir().unwrap();
+        let dir = test_directory();
         let mut o = options_at(dir.path());
         perform(&mock, &o).unwrap();
         let before = files::import(&o.hub, Some(FLEET)).unwrap();
@@ -1270,7 +1307,7 @@ fn extra_reusable_attachment_during_readback_rolls_back() {
         s.shape = 2;
         s.attached_extra = true;
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let error = perform(&mock, &options_at(dir.path())).unwrap_err();
     assert!(error.contains("has policies that setup did not create"));
     assert!(!error.contains("Nothing was changed"));
@@ -1281,7 +1318,7 @@ fn extra_reusable_attachment_during_readback_rolls_back() {
 #[test]
 fn active_connections_defer_retirement_and_keep_new_outputs() {
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let mut o = options_at(dir.path());
     perform(&mock, &o).unwrap();
     let old = files::import(&o.hub, Some(FLEET)).unwrap();
@@ -1355,7 +1392,7 @@ fn expiry_parser_and_messages_cover_calendar_offsets_and_boundaries() {
 #[test]
 fn hub_import_requires_matching_fleet_and_reports_the_id() {
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let o = options_at(dir.path());
     perform(&mock, &o).unwrap();
     let before = fs::read(&o.hub).unwrap();
@@ -1392,16 +1429,23 @@ fn realistic_response_metadata_is_not_sent_in_rollback_bodies() {
                 .map(|(key, value)| (key.clone(), shaped(value.clone(), key, &state)))
                 .collect::<BTreeMap<_, _>>()
         };
-        let dir = tempfile::tempdir().unwrap();
+        let dir = test_directory();
         let mut o = options_at(dir.path());
         perform(&mock, &o).unwrap();
         let before = snapshot();
         let hub = fs::read(&o.hub).unwrap();
         let ssh = fs::read(&o.ssh_config).unwrap();
-        mock.state.lock().unwrap().redirect_bad = true;
+        mock.state.lock().unwrap().redirect_failures = 3;
         o.force = true;
         let error = perform(&mock, &o).unwrap_err();
-        assert!(error.contains("Nothing from this run was kept."), "{error}");
+        assert!(error.contains("Kept in Cloudflare"), "{error}");
+        o.restart = true;
+        {
+            let mut state = mock.state.lock().unwrap();
+            state.trace.clear();
+            state.fail = 12;
+        }
+        perform(&mock, &o).unwrap_err();
         assert_eq!(snapshot(), before);
         assert_eq!(fs::read(&o.hub).unwrap(), hub);
         assert_eq!(fs::read(&o.ssh_config).unwrap(), ssh);
@@ -1418,7 +1462,7 @@ fn organisation_mfa_accepts_both_documented_shapes_and_rejects_disabled_state() 
             mfa["mfa_disabled"] = value.into();
         }
         mock.state.lock().unwrap().org_mfa = Some(mfa);
-        let dir = tempfile::tempdir().unwrap();
+        let dir = test_directory();
         perform(&mock, &options_at(dir.path())).unwrap();
     }
 }
@@ -1469,7 +1513,7 @@ fn shared_reusable_owner_policy_refuses_before_changes() {
 
 #[test]
 fn noninteractive_fleet_id_is_required_unless_existing_hub_supplies_it() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let mock = Mock::new();
     let o = options_at(dir.path());
     let mut args: Vec<String> = vec![
@@ -1516,7 +1560,7 @@ fn embedded_reusable_policy_without_authoritative_app_count_refuses_before_chang
 #[test]
 fn existing_hub_refuses_before_interactive_fields_and_cannot_change_fleets() {
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let o = options_at(dir.path());
     perform(&mock, &o).unwrap();
     let before = fs::read(&o.hub).unwrap();
@@ -1537,7 +1581,7 @@ fn existing_hub_refuses_before_interactive_fields_and_cannot_change_fleets() {
 }
 #[test]
 fn hub_file_errors_name_the_chosen_path_without_exposing_contents() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let path = dir.path().join("vegos.toml");
     assert_eq!(
         files::read_block(&path).err().unwrap(),
@@ -1575,7 +1619,7 @@ fn hub_file_errors_name_the_chosen_path_without_exposing_contents() {
 fn legacy_reusable_summary_with_app_reference_uses_only_full_policy() {
     let mock = Mock::new();
     mock.state.lock().unwrap().shape = 4;
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let mut o = options_at(dir.path());
     perform(&mock, &o).unwrap();
     let root = format!("/accounts/{ACCOUNT}");
@@ -1615,7 +1659,7 @@ fn legacy_reusable_summary_with_app_reference_uses_only_full_policy() {
 
 #[test]
 fn damaged_hub_force_requires_explicit_fleet_id_without_changing_bytes() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let o = options_at(dir.path());
     let mut args: Vec<String> = vec![
         "--zone".into(),
@@ -1648,7 +1692,7 @@ fn damaged_hub_force_requires_explicit_fleet_id_without_changing_bytes() {
 #[test]
 fn chosen_hub_output_checks_existence_force_and_fleet_binding() {
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let o = options_at(dir.path());
     assert!(
         check_hub_output(&o.hub, false, None)
@@ -1716,7 +1760,7 @@ fn chosen_hub_output_checks_existence_force_and_fleet_binding() {
 #[test]
 fn force_refuses_unrelated_readable_files_and_directories_before_prompts() {
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let o = options_at(dir.path());
     let args = vec![
         "--hub-out".into(),
@@ -1782,7 +1826,7 @@ fn force_refuses_unrelated_readable_files_and_directories_before_prompts() {
 #[test]
 fn chosen_output_must_match_early_existence_and_bytes_before_prepare() {
     let mock = Mock::new();
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let mut o = options_at(dir.path());
     perform(&mock, &o).unwrap();
     let valid = fs::read(&o.hub).unwrap();
@@ -1840,7 +1884,7 @@ fn chosen_output_must_match_early_existence_and_bytes_before_prepare() {
 
 #[test]
 fn setup_normalizes_owner_email() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = test_directory();
     let o = options_at(dir.path());
     let args = [
         "--zone",
@@ -1876,4 +1920,843 @@ fn setup_hub_alias_is_accepted_by_workspace_ssh_config() {
         crate::workspace::hub_alias(&config).unwrap(),
         format!("veg-hub-{fleet}")
     );
+}
+
+#[test]
+fn redirect_failure_keeps_private_checkpoint_and_resumes_without_mutations() {
+    for shape in [0, 1, 2, 3, 4] {
+        for rotation in [false, true] {
+            let mock = Mock::new();
+            mock.state.lock().unwrap().shape = shape;
+            let dir = test_directory();
+            let mut o = options_at(dir.path());
+            if rotation {
+                perform(&mock, &o).unwrap();
+                o.force = true;
+            }
+            if shape == 0 && !rotation {
+                mock.state.lock().unwrap().redirect_disconnects = 3;
+            } else {
+                mock.state.lock().unwrap().redirect_failures = 3;
+            }
+            let error = perform(&mock, &o).unwrap_err();
+            assert!(error.contains("Kept in Cloudflare"), "{error}");
+            assert!(error.contains("--restart"));
+            let path = files::resume_path(&o.hub);
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            let text = fs::read_to_string(&path).unwrap();
+            assert!(!text.contains(TOKEN));
+            let checkpoint = files::resume_state(&files::resume_output(&o.hub).unwrap())
+                .unwrap()
+                .unwrap();
+            let tunnel = checkpoint.hub.tunnel_id.clone();
+            let credentials = checkpoint.hub.credentials_json.expose().to_owned();
+            assert!(!error.contains(&credentials));
+            let before = mock.objects();
+            {
+                let mut s = mock.state.lock().unwrap();
+                s.redirect_failures = 0;
+                s.trace.clear();
+            }
+            perform(&mock, &o).unwrap();
+            let hub = files::read_block(&o.hub).unwrap();
+            assert_eq!(hub.cloudflare.tunnel_id, tunnel);
+            assert_eq!(hub.cloudflare.credentials_json.expose(), credentials);
+            assert!(hub.cloudflare.owner_access.is_some());
+            assert!(fs::read_to_string(&o.ssh_config).unwrap().contains(&o.ssh));
+            assert!(!path.exists());
+            assert!(
+                mock.trace()
+                    .iter()
+                    .all(|r| r.starts_with("GET ") || rotation && r.starts_with("DELETE "))
+            );
+            assert_eq!(
+                mock.objects().len(),
+                if rotation {
+                    before.len() - 1
+                } else {
+                    before.len()
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn resume_refuses_tampered_or_missing_remote_resources() {
+    for change in 0..13 {
+        let mock = Mock::new();
+        let dir = test_directory();
+        let o = options_at(dir.path());
+        mock.state.lock().unwrap().redirect_failures = 3;
+        perform(&mock, &o).unwrap_err();
+        {
+            let mut s = mock.state.lock().unwrap();
+            let app = s
+                .objects
+                .keys()
+                .find(|p| p.contains("/apps/") && !p.contains("/policies/"))
+                .unwrap()
+                .clone();
+            let dns = s
+                .objects
+                .keys()
+                .find(|p| p.contains("/dns_records/"))
+                .unwrap()
+                .clone();
+            let policy = s
+                .objects
+                .keys()
+                .find(|p| p.contains("/policies/"))
+                .unwrap()
+                .clone();
+            match change {
+                0 => {
+                    s.objects.get_mut(&policy).unwrap()["include"] = json!([{"everyone":{}}]);
+                }
+                1 => {
+                    s.objects.get_mut(&dns).unwrap()["proxied"] = false.into();
+                }
+                2 => {
+                    s.objects.remove(&app);
+                }
+                3 => {
+                    s.objects.get_mut(&app).unwrap()["session_duration"] = "24h".into();
+                }
+                4 => {
+                    s.objects.get_mut(&policy).unwrap()["decision"] = "bypass".into();
+                }
+                5 => {
+                    s.org_mfa = Some(json!({"mfa_disabled":true}));
+                }
+                6 => {
+                    s.objects.get_mut(&policy).unwrap()["mfa_config"] =
+                        json!({"allowed_authenticators":["totp"]});
+                }
+                7 => s.org_team = Some("changed.cloudflareaccess.com".into()),
+                8 => {
+                    s.objects.insert(
+                        format!("/accounts/{ACCOUNT}/access/apps/other"),
+                        json!({"id":"other","name":"other","domain":o.ui}),
+                    );
+                }
+                9..=11 => {
+                    let tunnel = s
+                        .objects
+                        .keys()
+                        .find(|p| p.contains("/cfd_tunnel/"))
+                        .unwrap()
+                        .clone();
+                    let (key, value) = match change {
+                        9 => ("config_src", json!("cloudflare")),
+                        10 => ("deleted_at", json!("2026-11-01T00:00:00Z")),
+                        _ => ("name", json!("unrelated-tunnel")),
+                    };
+                    s.objects.get_mut(&tunnel).unwrap()[key] = value;
+                }
+                _ => {
+                    s.objects.get_mut(&app).unwrap()["policies"] =
+                        json!([{"id":"object3"},{"id":"other"}]);
+                }
+            }
+            s.trace.clear();
+        }
+        let before = mock.objects();
+        let error = perform(&mock, &o).unwrap_err();
+        assert!(error.contains("--restart"), "{error}");
+        assert_eq!(mock.objects(), before);
+        assert!(mock.trace().iter().all(|r| r.starts_with("GET ")));
+        assert!(files::resume_path(&o.hub).exists());
+        assert!(!o.hub.exists());
+    }
+}
+
+#[test]
+fn resume_refuses_mismatched_options_even_with_force_or_restart() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let mut o = options_at(dir.path());
+    mock.state.lock().unwrap().redirect_failures = 3;
+    perform(&mock, &o).unwrap_err();
+    for field in 0..5 {
+        for restart in [false, true] {
+            let mut changed = options_at(dir.path());
+            changed.force = true;
+            changed.restart = restart;
+            match field {
+                0 => changed.fleet = "00000000-0000-0000-0000-000000000099".into(),
+                1 => changed.zone = "other.invalid".into(),
+                2 => changed.ui = "other.example.invalid".into(),
+                3 => changed.ssh = "other.example.invalid".into(),
+                _ => changed.email = "other@example.invalid".into(),
+            }
+            let trace = mock.trace();
+            assert!(
+                perform(&mock, &changed)
+                    .unwrap_err()
+                    .contains("Resume options differ")
+            );
+            assert_eq!(mock.trace(), trace);
+        }
+    }
+    // --force on its own also resumes a first setup rather than rotating again.
+    o.force = true;
+    mock.state.lock().unwrap().redirect_failures = 0;
+    let serial = mock.state.lock().unwrap().serial;
+    perform(&mock, &o).unwrap();
+    assert_eq!(mock.state.lock().unwrap().serial, serial);
+}
+
+#[test]
+fn restart_restores_saved_rotation_before_starting_fresh() {
+    for rotation in [false, true] {
+        let mock = Mock::new();
+        let dir = test_directory();
+        let mut o = options_at(dir.path());
+        if rotation {
+            perform(&mock, &o).unwrap();
+            o.force = true;
+        }
+        let before = mock.objects();
+        mock.state.lock().unwrap().redirect_failures = 3;
+        perform(&mock, &o).unwrap_err();
+        o.restart = true;
+        {
+            let mut s = mock.state.lock().unwrap();
+            s.trace.clear();
+            // Fail fresh zone lookup, after scope verification and compensation.
+            s.fail = 11;
+        }
+        let error = perform(&mock, &o).unwrap_err();
+        assert!(!error.contains("Kept in Cloudflare"));
+        assert_eq!(mock.objects(), before);
+        assert!(!files::resume_path(&o.hub).exists());
+        mock.state.lock().unwrap().redirect_failures = 0;
+        perform(&mock, &o).unwrap();
+    }
+}
+
+#[test]
+fn resume_accepts_safe_symlink_parents_and_refuses_unsafe_resolved_directories() {
+    let dir = test_directory();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o777)).unwrap();
+    assert!(
+        files::resume_output(&dir.path().join("hub.toml"))
+            .err()
+            .unwrap()
+            .contains("world-writable")
+    );
+    let dir = test_directory();
+    let safe = dir.path().join("safe");
+    let shared = dir.path().join("shared");
+    fs::create_dir(&safe).unwrap();
+    fs::create_dir(&shared).unwrap();
+    fs::set_permissions(&safe, fs::Permissions::from_mode(0o700)).unwrap();
+    fs::set_permissions(&shared, fs::Permissions::from_mode(0o700)).unwrap();
+    std::os::unix::fs::symlink(fs::canonicalize(&safe).unwrap(), shared.join("link")).unwrap();
+    // Lexical symlinks are allowed; resolved ancestors determine safety.
+    assert!(files::resume_output(&shared.join("link/hub.toml")).is_ok());
+    for mode in [0o777, 0o1777] {
+        fs::set_permissions(&safe, fs::Permissions::from_mode(mode)).unwrap();
+        assert!(files::resume_output(&shared.join("link/hub.toml")).is_err());
+    }
+    let o = options_at(dir.path());
+    let path = files::resume_path(&o.hub);
+    fs::write(&path, "private").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(files::resume_output(&o.hub).err().unwrap().contains("0600"));
+    fs::remove_file(&path).unwrap();
+    std::os::unix::fs::symlink(&o.ssh_config, &path).unwrap();
+    assert!(files::resume_output(&o.hub).is_err());
+}
+
+#[test]
+fn resume_rechecks_token_and_restart_retains_state_until_cleanup_succeeds() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let mut o = options_at(dir.path());
+    mock.state.lock().unwrap().redirect_failures = 3;
+    perform(&mock, &o).unwrap_err();
+    let before = mock.objects();
+    mock.state.lock().unwrap().verify = Some(json!({"status":"expired"}));
+    assert!(
+        perform(&mock, &o)
+            .unwrap_err()
+            .contains("token is not active")
+    );
+    assert_eq!(mock.objects(), before);
+    o.restart = true;
+    {
+        let mut s = mock.state.lock().unwrap();
+        s.verify = None;
+        s.fail_cleanup = true;
+    }
+    let error = perform(&mock, &o).unwrap_err();
+    assert!(error.contains("Restart cleanup incomplete"));
+    assert!(error.contains(&format!(
+        "then delete {}",
+        files::resume_path(&o.hub).display()
+    )));
+    assert!(files::resume_path(&o.hub).exists());
+    {
+        let mut s = mock.state.lock().unwrap();
+        s.fail_cleanup = false;
+        s.redirect_failures = 0;
+    }
+    perform(&mock, &o).unwrap();
+    assert!(!files::resume_path(&o.hub).exists());
+    assert_eq!(mock.objects().len(), 7);
+}
+
+#[test]
+fn resume_supplies_fleet_default_and_cli_checks_option_binding() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    mock.state.lock().unwrap().redirect_failures = 3;
+    perform(&mock, &o).unwrap_err();
+    let mut args = vec![
+        "--zone".into(),
+        o.zone.clone(),
+        "--owner-email".into(),
+        o.email.clone(),
+        "--hub-out".into(),
+        o.hub.to_str().unwrap().into(),
+        "--ssh-config".into(),
+        o.ssh_config.to_str().unwrap().into(),
+    ];
+    assert_eq!(options(&args, false).unwrap().fleet, FLEET);
+    args.extend([
+        "--restart".into(),
+        "--fleet-id".into(),
+        "00000000-0000-0000-0000-000000000099".into(),
+    ]);
+    assert!(options(&args, false).is_err());
+}
+
+#[test]
+fn resume_refuses_tampered_local_paths_and_credentials_before_mutation() {
+    for change in 0..16 {
+        for restart in [false, true] {
+            let mock = Mock::new();
+            let dir = test_directory();
+            let mut o = options_at(dir.path());
+            mock.state.lock().unwrap().redirect_failures = 3;
+            perform(&mock, &o).unwrap_err();
+            let path = files::resume_path(&o.hub);
+            let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            match change {
+                0 => state["apps"][0][0] = "/accounts/other/access/apps/id".into(),
+                1 => {
+                    state["apps"][0][0] =
+                        format!("/accounts/{ACCOUNT}/access/apps/id/../other").into();
+                }
+                2 => state["apps"][0][1] = "id?query=bad".into(),
+                3 => state["old"] = json!([format!("/accounts/{ACCOUNT}/access/apps/id")]),
+                4 => state["undo"][0]["path"] = "/zones/other/dns_records/id".into(),
+                5 => {
+                    state["undo"][1]["path"] =
+                        format!("/accounts/{ACCOUNT}/access/apps/id/policies/../../other").into();
+                }
+                6 => state["dns"][0] = "/zones/zone1/dns_records/id/extra".into(),
+                7 => state["dns"][0] = "/zones/other/dns_records/id".into(),
+                8 => state["hub"]["tunnel_id"] = "00000000-0000-0000-0000-000000000099".into(),
+                9 => {
+                    // Keep all paths internally consistent with the forged account;
+                    // the API zone binding must still refuse it, including --restart.
+                    let text = serde_json::to_string(&state)
+                        .unwrap()
+                        .replace(ACCOUNT, "11111111111111111111111111111111");
+                    state = serde_json::from_str(&text).unwrap();
+                }
+                10 => {
+                    state["undo"][2]["path"] =
+                        format!("/accounts/{ACCOUNT}/access/policies/id?bad").into();
+                }
+                11 => state["old"] = json!([format!("/accounts/{ACCOUNT}/cfd_tunnel/not-a-uuid")]),
+                12 => state["undo"][1]["path"] = format!("/accounts/{ACCOUNT}/access/apps/unrelated").into(),
+                13 => state["undo"][2]["path"] = format!("/accounts/{ACCOUNT}/access/policies/unrelated").into(),
+                14 => state["undo"][2]["body"] = json!({"decision":"allow","session_duration":"15m","include":[{"everyone":{}}],"mfa_config":{"allowed_authenticators":["security_key"]}}).to_string().into(),
+                _ => state["undo"][1]["body"] = json!({"type":"self_hosted","domain":o.ui,"session_duration":"24h","mfa_config":{"allowed_authenticators":["security_key"]}}).to_string().into(),
+            }
+            fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+            o.restart = restart;
+            mock.state.lock().unwrap().trace.clear();
+            let before = mock.objects();
+            assert!(
+                perform(&mock, &o).is_err(),
+                "change {change}, restart {restart}"
+            );
+            assert_eq!(mock.objects(), before);
+            assert!(mock.trace().iter().all(|r| r.starts_with("GET ")));
+            assert!(path.exists());
+        }
+    }
+}
+
+#[test]
+fn resume_after_publish_with_force_keeps_the_same_tunnel() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let mut o = options_at(dir.path());
+    mock.state.lock().unwrap().redirect_failures = 3;
+    perform(&mock, &o).unwrap_err();
+    let state = files::resume_state(&files::resume_output(&o.hub).unwrap())
+        .unwrap()
+        .unwrap();
+    // Reproduce the exact disk boundary: hub published, checkpoint still present.
+    fs::write(
+        &o.hub,
+        toml::to_string(&files::HubBlock {
+            fleet_id: o.fleet.clone(),
+            cloudflare: state.hub.clone(),
+            source: o.hub.clone(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    o.force = true;
+    mock.state.lock().unwrap().trace.clear();
+    let serial = mock.state.lock().unwrap().serial;
+    perform(&mock, &o).unwrap();
+    assert_eq!(
+        files::read_block(&o.hub).unwrap().cloudflare.tunnel_id,
+        state.hub.tunnel_id
+    );
+    assert_eq!(mock.state.lock().unwrap().serial, serial);
+    assert!(mock.trace().iter().all(|r| r.starts_with("GET ")));
+    assert!(!files::resume_path(&o.hub).exists());
+}
+
+#[test]
+fn resumed_security_mismatch_rolls_back_and_removes_checkpoint() {
+    for rotation in [false, true] {
+        let mock = Mock::new();
+        let dir = test_directory();
+        let mut o = options_at(dir.path());
+        if rotation {
+            perform(&mock, &o).unwrap();
+            o.force = true;
+        }
+        let before = mock.objects();
+        mock.state.lock().unwrap().redirect_failures = 3;
+        perform(&mock, &o).unwrap_err();
+        mock.state.lock().unwrap().redirect_bad = true;
+        let error = perform(&mock, &o).unwrap_err();
+        assert!(error.contains("security mismatch"), "{error}");
+        assert!(error.contains("Changes were undone"), "{error}");
+        assert_eq!(mock.objects(), before);
+        assert!(!files::resume_path(&o.hub).exists());
+    }
+}
+
+#[test]
+fn resumed_security_mismatch_keeps_checkpoint_until_cleanup_succeeds() {
+    for rotation in [false, true] {
+        let mock = Mock::new();
+        let dir = test_directory();
+        let mut o = options_at(dir.path());
+        if rotation {
+            perform(&mock, &o).unwrap();
+            o.force = true;
+        }
+        let before = mock.objects();
+        mock.state.lock().unwrap().redirect_failures = 3;
+        perform(&mock, &o).unwrap_err();
+        let path = files::resume_path(&o.hub);
+        let checkpoint = fs::read(&path).unwrap();
+        {
+            let mut s = mock.state.lock().unwrap();
+            s.redirect_bad = true;
+            s.fail_cleanup = true;
+        }
+        let error = perform(&mock, &o).unwrap_err();
+        assert!(error.contains("security mismatch"), "{error}");
+        assert!(error.contains("Rollback incomplete"), "{error}");
+        assert!(error.contains("Resume file kept at"), "{error}");
+        assert!(error.contains("--restart"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), checkpoint);
+        {
+            let mut s = mock.state.lock().unwrap();
+            s.fail_cleanup = false;
+            s.redirect_bad = false;
+            // Fail the fresh provision, after --restart restores the old objects.
+            s.forbidden = "access/organizations".into();
+        }
+        o.restart = true;
+        perform(&mock, &o).unwrap_err();
+        assert!(!path.exists());
+        assert_eq!(mock.objects(), before);
+    }
+}
+
+#[test]
+fn resume_refuses_unrelated_old_tunnel_but_restart_leaves_it_untouched() {
+    for restart in [false, true] {
+        let mock = Mock::new();
+        let dir = test_directory();
+        let mut o = options_at(dir.path());
+        mock.state.lock().unwrap().redirect_failures = 3;
+        perform(&mock, &o).unwrap_err();
+        let path = files::resume_path(&o.hub);
+        let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let id = "00000000-0000-0000-0000-000000000099";
+        let old = format!("/accounts/{ACCOUNT}/cfd_tunnel/{id}");
+        state["old"] = json!([old]);
+        fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+        mock.state.lock().unwrap().objects.insert(
+            old.clone(),
+            json!({"id":id,"name":"unrelated","config_src":"local"}),
+        );
+        mock.state.lock().unwrap().trace.clear();
+        let before = mock.objects();
+        o.restart = restart;
+        if restart {
+            mock.state.lock().unwrap().forbidden = "access/organizations".into();
+            perform(&mock, &o).unwrap_err();
+            assert_eq!(mock.objects().get(&old), before.get(&old));
+            assert!(!mock.trace().iter().any(|request| request.ends_with(&old)));
+            assert!(!path.exists());
+        } else {
+            let error = perform(&mock, &o).unwrap_err();
+            assert!(error.contains("old tunnel ownership"), "{error}");
+            assert_eq!(mock.objects(), before);
+            assert!(mock.trace().iter().all(|r| r.starts_with("GET ")));
+            assert!(path.exists());
+        }
+    }
+}
+
+#[test]
+fn resume_refuses_tampered_undo_targets_and_widened_rotation_restore_bodies() {
+    for tamper in 0..10 {
+        for restart in [false, true] {
+            let mock = Mock::new();
+            let dir = test_directory();
+            let mut o = options_at(dir.path());
+            perform(&mock, &o).unwrap();
+            o.force = true;
+            mock.state.lock().unwrap().redirect_failures = 3;
+            perform(&mock, &o).unwrap_err();
+            let path = files::resume_path(&o.hub);
+            let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            if tamper < 2 {
+                state["undo"][tamper + 1]["path"] = format!(
+                    "/accounts/{ACCOUNT}/access/{}/unrelated",
+                    if tamper == 0 { "apps" } else { "policies" }
+                )
+                .into();
+            } else {
+                let index = if tamper == 2 { 2 } else { 1 };
+                let mut body: Value =
+                    serde_json::from_str(state["undo"][index]["body"].as_str().unwrap()).unwrap();
+                match tamper {
+                    2 => body["include"] = json!([{"everyone":{}}]),
+                    3 => body["domain"] = "invalid/host".into(),
+                    4 => {
+                        body["policies"] =
+                            json!([{"decision":"bypass","include":[{"everyone":{}}]}]);
+                    }
+                    5 => body["policies"] = json!([{"id":"foreign","precedence":1}]),
+                    6 => {
+                        body["policies"] =
+                            json!([{"id":state["apps"][0][1],"precedence":1,"decision":"bypass"}]);
+                    }
+                    7 => body["policies"] = json!([{"id":state["apps"][0][1],"precedence":1.5}]),
+                    8 => {
+                        body["policies"] = json!([{"id":state["apps"][0][1],"precedence":1},{"id":state["apps"][0][1],"precedence":2}]);
+                    }
+                    _ => body["policies"] = json!({"id":state["apps"][0][1],"precedence":1}),
+                }
+                state["undo"][index]["body"] = body.to_string().into();
+            }
+            fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+            let before = mock.objects();
+            mock.state.lock().unwrap().trace.clear();
+            o.restart = restart;
+            assert!(
+                perform(&mock, &o)
+                    .unwrap_err()
+                    .contains("Invalid resume resource")
+            );
+            assert!(mock.trace().is_empty());
+            assert_eq!(mock.objects(), before);
+            assert!(path.exists());
+        }
+    }
+}
+
+#[test]
+fn changed_rotation_restore_shapes_allow_resume_and_restart() {
+    for restart in [false, true] {
+        for shape in [0, 1, 2] {
+            let mock = Mock::new();
+            let dir = test_directory();
+            let mut o = options_at(dir.path());
+            perform(&mock, &o).unwrap();
+            {
+                let mut s = mock.state.lock().unwrap();
+                let policies = s.objects.clone();
+                if shape == 1 {
+                    s.objects.retain(|path, _| !path.contains("/policies/"));
+                }
+                for (path, body) in &mut s.objects {
+                    if path.contains("/access/") {
+                        body["session_duration"] = "24h".into();
+                        body["mfa_config"] = json!({"allowed_authenticators":["totp"]});
+                        if !path.contains("/policies/") {
+                            match shape {
+                                0 => (),
+                                1 => body["policies"] = json!([]),
+                                _ => {
+                                    let policy = policies
+                                        .iter()
+                                        .find(|(key, _)| {
+                                            key.starts_with(&format!("{path}/policies/"))
+                                        })
+                                        .unwrap()
+                                        .1;
+                                    body["policies"] = json!([{"id":policy["id"],"precedence":7}]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            let before = mock.objects();
+            o.force = true;
+            o.ui = "new-ui.example.invalid".into();
+            o.ssh = "new-ssh.example.invalid".into();
+            o.email = "new-owner@example.invalid".into();
+            mock.state.lock().unwrap().redirect_failures = 3;
+            let error = perform(&mock, &o).unwrap_err();
+            assert!(
+                error.contains("Kept in Cloudflare"),
+                "shape {shape}: {error}"
+            );
+            let path = files::resume_path(&o.hub);
+            let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            let tunnel = saved["hub"]["tunnel_id"].as_str().unwrap();
+            o.restart = restart;
+            {
+                let mut s = mock.state.lock().unwrap();
+                s.redirect_failures = 0;
+                s.trace.clear();
+                if restart {
+                    s.forbidden = "access/organizations".into();
+                }
+            }
+            if restart {
+                perform(&mock, &o).unwrap_err();
+                assert!(!path.exists());
+                assert_eq!(mock.objects(), before);
+            } else {
+                perform(&mock, &o).unwrap();
+                assert_eq!(
+                    files::read_block(&o.hub).unwrap().cloudflare.tunnel_id,
+                    tunnel
+                );
+                assert!(
+                    mock.trace()
+                        .iter()
+                        .all(|r| r.starts_with("GET ") || r.starts_with("DELETE "))
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn resume_rejects_new_or_duplicate_old_tunnels_and_invalid_dns_restore() {
+    for tamper in 0..7 {
+        for restart in [false, true] {
+            let mock = Mock::new();
+            let dir = test_directory();
+            let mut o = options_at(dir.path());
+            perform(&mock, &o).unwrap();
+            o.force = true;
+            mock.state.lock().unwrap().redirect_failures = 3;
+            perform(&mock, &o).unwrap_err();
+            let path = files::resume_path(&o.hub);
+            let mut state: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            if tamper == 0 {
+                state["old"] = json!([format!(
+                    "/accounts/{ACCOUNT}/cfd_tunnel/{}",
+                    state["hub"]["tunnel_id"].as_str().unwrap()
+                )]);
+            } else if tamper == 1 {
+                state["old"] = json!([state["old"][0], state["old"][0]]);
+            } else {
+                let undo = state["undo"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|undo| undo["path"].as_str().unwrap().contains("/dns_records/"))
+                    .unwrap();
+                let mut body: Value = serde_json::from_str(undo["body"].as_str().unwrap()).unwrap();
+                match tamper {
+                    2 => body["type"] = "TXT".into(),
+                    3 => body["name"] = "other.example.invalid".into(),
+                    4 => body["content"] = "unrelated.cfargotunnel.com".into(),
+                    5 => body["proxied"] = false.into(),
+                    _ => body["content"] = "arbitrary.invalid".into(),
+                }
+                undo["body"] = body.to_string().into();
+            }
+            fs::write(&path, serde_json::to_vec(&state).unwrap()).unwrap();
+            mock.state.lock().unwrap().trace.clear();
+            o.restart = restart;
+            assert!(
+                perform(&mock, &o)
+                    .unwrap_err()
+                    .contains("Invalid resume resource")
+            );
+            assert!(mock.trace().is_empty());
+        }
+    }
+}
+
+#[test]
+fn edited_prior_policy_is_refused_before_any_change() {
+    for require in [false, true] {
+        let mock = Mock::new();
+        let dir = test_directory();
+        let mut o = options_at(dir.path());
+        perform(&mock, &o).unwrap();
+        {
+            let mut s = mock.state.lock().unwrap();
+            for (path, body) in &mut s.objects {
+                if path.contains("/policies/") {
+                    if require {
+                        body["require"] = json!([{"email_domain":{"domain":"example.invalid"}}]);
+                    } else {
+                        body["include"]
+                            .as_array_mut()
+                            .unwrap()
+                            .push(json!({"email":{"email":"second@example.invalid"}}));
+                    }
+                }
+            }
+            s.trace.clear();
+        }
+        let before = mock.objects();
+        o.force = true;
+        let error = perform(&mock, &o).unwrap_err();
+        assert!(error.contains("Nothing was changed"), "{error}");
+        assert_eq!(mock.objects(), before);
+        assert!(mock.trace().iter().all(|r| r.starts_with("GET ")));
+        assert!(!files::resume_path(&o.hub).exists());
+    }
+}
+
+#[test]
+fn non_proxied_prior_dns_is_refused_before_any_change() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let mut o = options_at(dir.path());
+    perform(&mock, &o).unwrap();
+    {
+        let mut s = mock.state.lock().unwrap();
+        for (path, body) in &mut s.objects {
+            if path.contains("/dns_records/") {
+                body["proxied"] = false.into();
+            }
+        }
+        s.trace.clear();
+    }
+    let before = mock.objects();
+    o.force = true;
+    let error = perform(&mock, &o).unwrap_err();
+    assert!(error.contains("set to DNS only"), "{error}");
+    assert!(error.contains("Turn proxying back on"), "{error}");
+    assert!(error.contains("Nothing was changed"), "{error}");
+    assert_eq!(mock.objects(), before);
+    assert!(mock.trace().iter().all(|r| r.starts_with("GET ")));
+    assert!(!files::resume_path(&o.hub).exists());
+}
+
+#[test]
+fn zone_change_rotation_checkpoint_allows_resume_and_restart() {
+    for restart in [false, true] {
+        let mock = Mock::new();
+        let dir = test_directory();
+        let mut o = options_at(dir.path());
+        perform(&mock, &o).unwrap();
+        let before = mock.objects();
+        o.force = true;
+        o.zone = "new.invalid".into();
+        o.ui = "ui.new.invalid".into();
+        o.ssh = "ssh.new.invalid".into();
+        {
+            let mut s = mock.state.lock().unwrap();
+            s.zone_name = Some(o.zone.clone());
+            s.redirect_failures = 3;
+        }
+        let error = perform(&mock, &o).unwrap_err();
+        assert!(error.contains("Kept in Cloudflare"), "{error}");
+        let path = files::resume_path(&o.hub);
+        let state = files::resume_state(&files::resume_output(&o.hub).unwrap())
+            .unwrap()
+            .unwrap();
+        state.matches(&o).unwrap();
+        o.restart = restart;
+        {
+            let mut s = mock.state.lock().unwrap();
+            s.redirect_failures = 0;
+            if restart {
+                s.forbidden = "access/organizations".into();
+            }
+        }
+        if restart {
+            perform(&mock, &o).unwrap_err();
+            assert_eq!(mock.objects(), before);
+        } else {
+            perform(&mock, &o).unwrap();
+            assert_eq!(
+                files::read_block(&o.hub).unwrap().cloudflare.tunnel_id,
+                state.hub.tunnel_id
+            );
+        }
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn invalid_fresh_checkpoint_is_never_published_and_rolls_back() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let mut o = options_at(dir.path());
+    perform(&mock, &o).unwrap();
+    {
+        let mut s = mock.state.lock().unwrap();
+        s.objects.retain(|path, _| !path.contains("/policies/"));
+        // Simulate a PUT response naming a different app from the one updated.
+        // Read-back still succeeds, but the undo target cannot bind to that app.
+        s.app_put_alias = true;
+        s.trace.clear();
+    }
+    let before = mock.objects();
+    let hub = fs::read(&o.hub).unwrap();
+    let ssh = fs::read(&o.ssh_config).unwrap();
+    o.force = true;
+    let mut published = false;
+    let hub_output = files::Output::prepare(&o.hub, true, true).unwrap();
+    let error = execute_progress(&mock.api(), &o, hub_output, None, &mut |_| {
+        published |= files::resume_path(&o.hub).exists();
+    })
+    .unwrap_err();
+    assert!(
+        error.contains("Internal checkpoint check failed"),
+        "{error}"
+    );
+    assert!(error.contains("Changes were undone"), "{error}");
+    assert!(!published);
+    assert!(!files::resume_path(&o.hub).exists());
+    assert_eq!(mock.objects(), before);
+    assert_eq!(fs::read(&o.hub).unwrap(), hub);
+    assert_eq!(fs::read(&o.ssh_config).unwrap(), ssh);
+    assert!(!mock.trace().iter().any(|r| r.contains("/redirect/")));
 }

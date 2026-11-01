@@ -16,3 +16,7 @@ coverage/
 vegos.toml
 !crates/veg-common/tests/fixtures/vegos.toml
 __pycache__/
+
+# Private Cloudflare hub blocks written by `veg cloudflare setup` (and its resume state).
+hub.toml
+hub.toml.resume
