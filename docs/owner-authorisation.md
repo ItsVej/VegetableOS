@@ -173,21 +173,37 @@ been exercised by these software-authenticator tests.
 A compromised hub or Cloudflare-served PWA can misrepresent what the owner is
 asked to sign (the beta's accepted residual risk).
 
-**Residual risk on the hub's own node.** `veg-hub` currently runs as root with
-`/var/lib/vegetableos` writable, and reaches the node through `systemd-run`. On
-the node that also runs the hub, a compromised hub process could therefore
-rewrite the pinned owner credential in `authorization/owner.sqlite3` or ask PID 1
-to run another program, which is a passkey bypass on that node, not only
-misrepresentation. Nodes that are already pinned are unaffected: they verify
-against their own pin (adoption through the hub arrives in Phase 8 and must keep
-this property). The likelihood is low (memory-safe Rust; the owner listener sits
-behind Cloudflare Access, and the node listener on the LAN requires mutual TLS),
-and #VOBP6T6 removes it: `veg-hub` runs unprivileged, sign-in uses a
-read-only copy of the pin with a separate counter store, and node control goes
-through a root socket-activated `veg-node control` service with a fixed argument
-grammar instead of `systemd-run`. Until then, beta-conclusion row 19's
-"a compromised hub cannot forge an approval" holds for every node except the
-hub's own.
+`veg-hub` runs as the system user `veg-hub`, with writable state confined to
+`/var/lib/vegetableos-hub`. It cannot write the node's authorization store or
+access the system D-Bus/PID 1 control sockets. A fixed root startup helper renews
+node TLS enrollment and publishes only the server leaf through systemd
+`LoadCredential`; the hub never receives the fleet CA private key.
+
+Root publishes the public owner pin atomically to
+`/var/lib/vegetableos-hub-public/owner.json` after `pin-owner` and
+`register-finish`. Run `veg-node approve sync-owner` locally as root to repair a
+failed publication or migrate an existing pin. Sign-in reloads this read-only
+copy every ceremony and retains counters in its own private store. A pin change
+replaces the sign-in pin; sign-in never changes node counters or replay state. Root startup republishes an
+existing pin as well. Access configuration is published read-only at startup;
+restart the hub after changing its root-owned configuration.
+
+For existing installations, stop the hub before upgrading. Preserve the old
+`monitoring.sqlite`, `push` and `fleet-mcp` stores from `/var/lib/vegetableos`
+under `/var/lib/vegetableos-hub`, owned by `veg-hub` with private permissions,
+before starting the new unit. Never move `tls` or `authorization` into that
+user-owned directory. Fresh installs create new hub stores automatically.
+
+Node operations use `vegetableos-node-control.socket`, activated as root with
+`veg-node control socket`. SO_PEERCRED admits only the non-root hub UID. JSON
+argument arrays have a closed grammar: panic, templates, prepare-thaw,
+prepare-template, prepare-clear-pause, paused-tasks, bot-status, request-bot and
+apply (only today's passkey operation kinds). The existing fleet MCP relay admits
+nodes/status/list_tasks, start_task, stop_task, checkpoint, ledger_query and panic;
+it cannot approve or thaw. Metrics and telemetry are projections of node pushes,
+so they require no additional control verbs. Requests and responses are limited
+to 1 MiB, reads/writes have deadlines, and systemd bounds runtime and connections.
+No executable, unit name or pipe descriptor is accepted from the hub.
 
 Protect the root state store
 and system clock; rolling back either is outside the guest/relay threat model.
@@ -214,7 +230,7 @@ The owner listener is loopback-only and requires a verified Cloudflare Access
 JWT for every response, including static files and sign-in routes. Owner API
 calls additionally require a five-minute passkey session bound to the Access
 subject and email. Sign-in uses a single-use 48-byte random challenge, a
-120-second lifetime and the same pinned credential store as the local node.
+120-second lifetime and the root-published owner pin with separate sign-in counters.
 It never creates or consumes a pending operation. Sessions and challenges are
 bounded in memory and lost on restart. The session cookie is Secure, HttpOnly,
 SameSite=Strict and host-only. The temporary owner-session file has been removed;
@@ -333,3 +349,14 @@ atomically pins the first credential. No owner session is issued. Lost or expire
 codes use the trusted root-console flow above; additional nodes still import the
 same public pin. The code is burned at ceremony start; an interrupted ceremony
 also requires console recovery. Five failed/issued attempts persist across reboots.
+
+Publisher provisioning must run `systemctl daemon-reload` after installing or
+changing root-owned `/etc/vegetableos/publisher/*.json`. The node-control systemd
+generator adds exactly each configured staging directory (resolved through the
+root-owned systemd DynamicUser state symlink) and publication parent to `ReadWritePaths`.
+Both must already exist as real directories; receiver-owned repository symlinks are
+rejected. Generated mounts use the optional `-` prefix so later removal cannot
+prevent panic or thaw from starting. Only the egress `workspaces` directory is writable. The parent
+also contains the import scratch directory. Paths must be plain absolute paths
+under `/var/lib`; configuration errors fail closed with the base read-only mounts.
+Git temporary HOME uses the control service's private `/tmp`.

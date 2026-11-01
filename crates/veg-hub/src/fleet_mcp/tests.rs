@@ -648,3 +648,24 @@ fn changeset_mcp_is_request_only() {
         );
     }
 }
+
+// Invoked before and after the root nightly export in the disposable owner-plane VM.
+#[tokio::test]
+#[ignore = "requires the disposable owner-plane VM's veg-hub identity and state"]
+async fn bench_fleet_audit_after_export() {
+    assert_ne!(rustix::process::geteuid().as_raw(), 0);
+    let app = Arc::new(App {
+        auth: crate::owner::test_service(vec![], true).await,
+        service_identity: "client.access".into(),
+        inbox: Arc::new(Mutex::new(crate::nodeapi::Inbox::default())),
+        root: "/var/lib/vegetableos-hub/fleet-mcp".into(),
+        minute: Box::new(|| Ok(42)),
+        gate: Mutex::new(()),
+        panic_gate: Mutex::new(()),
+        relay: Box::new(|_, _| Box::pin(async { Ok(Json(json!({"status":"ok"}))) })),
+    });
+    let (status, result) = call(app, request("status", json!({"node":"local"}))).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(result["result"]["isError"], false);
+    assert_ne!(result["result"]["auditFailed"], true);
+}

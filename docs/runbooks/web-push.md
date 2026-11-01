@@ -1,12 +1,12 @@
 # Web Push
 
-The hub creates `/var/lib/vegetableos/push/vapid.pk8` at first startup, using the
-OS cryptographic RNG. The directory is root-only 0700 and both key and subscription
-state are root-only 0600. Nothing is generated at image build time or placed in an
+The hub creates `/var/lib/vegetableos-hub/push/vapid.pk8` at first startup, using the
+OS cryptographic RNG. The directory is owned by `veg-hub` with mode 0700; both key and subscription
+state have mode 0600. Nothing is generated at image build time or placed in an
 image. Never print, commit, or copy the private key, subscription endpoints or auth
 secrets into logs or guests. Back up the entire push directory as confidential hub
 state. Losing/rotating the key requires revoking and re-enrolling browser subscriptions.
-Startup fails closed on unsafe permissions. The existing root hub lock serializes
+Startup fails closed on unsafe permissions. The private hub lock serializes
 state access; subscription writes use atomic rename and fsync.
 
 ## Owner setup and revocation

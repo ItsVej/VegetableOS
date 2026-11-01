@@ -10,6 +10,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::fs::OpenOptionsExt;
 use std::{
     path::{Path, PathBuf},
@@ -34,7 +35,7 @@ pub const TOOLS: &[&str] = &[
     "install_recipe",
     "add_skill",
 ];
-const ROOT: &str = "/var/lib/vegetableos/fleet-mcp";
+const ROOT: &str = "/var/lib/vegetableos-hub/fleet-mcp";
 const CONFIG: &str = "/etc/vegetableos/fleet-mcp.json";
 #[derive(Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields)]
@@ -62,11 +63,15 @@ fn fail(error: impl std::fmt::Display) -> StatusCode {
 pub fn configured(
     inbox: Arc<Mutex<crate::nodeapi::Inbox>>,
 ) -> Result<Router, Box<dyn std::error::Error>> {
-    if !Path::new(CONFIG).try_exists()? {
+    let config = Path::new("/var/lib/vegetableos-hub-public/fleet-mcp.json");
+    if !config.try_exists()? {
         return Ok(Router::new());
     }
-    tokens::secure(Path::new(CONFIG), false)?;
-    let c: Config = serde_json::from_slice(&std::fs::read(CONFIG)?)?;
+    let m = std::fs::symlink_metadata(config)?;
+    if !m.is_file() || m.uid() != 0 || m.mode() & 0o022 != 0 {
+        return Err("unsafe MCP config".into());
+    }
+    let c: Config = serde_json::from_slice(&std::fs::read(config)?)?;
     if c.service_identity.is_empty() || c.service_identity.len() > 256 {
         return Err("invalid Access service identity".into());
     }

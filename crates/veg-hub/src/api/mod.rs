@@ -12,6 +12,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::io::{Read, Write};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
@@ -151,7 +152,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
 pub(crate) async fn node(node: String, args: Vec<String>) -> Result<Value> {
     tokio::task::spawn_blocking(move || {
         let identity: Value = serde_json::from_slice(
-            &std::fs::read("/var/lib/vegetableos/tls/local.json").map_err(error)?,
+            &std::fs::read("/var/lib/vegetableos-hub-public/identity.json").map_err(error)?,
         )
         .map_err(error)?;
         if identity["node_id"] != node {
@@ -160,56 +161,38 @@ pub(crate) async fn node(node: String, args: Vec<String>) -> Result<Value> {
                 "no enrolled transport for node".into(),
             ));
         }
-        // Passing the hub's pipe FDs through D-Bus/PID 1 crosses SELinux
-        // domains. Let PID 1 open private result files instead; the hub keeps
-        // its capability-free sandbox and never supplies a program to run.
-        let results = tempfile::tempdir_in("/var/lib/vegetableos").map_err(error)?;
-        let stdout = results.path().join("stdout");
-        let stderr = results.path().join("stderr");
-        let output = std::process::Command::new("/usr/bin/systemd-run")
-            // The hub unit has no capabilities and a read-only host filesystem.
-            // PID 1 runs the fixed node executable with node privileges, never
-            // request-supplied programs or shell text.
-            .args([
-                "--quiet",
-                "--wait",
-                "--collect",
-                "--expand-environment=no",
-                "--property=UMask=0077",
-                "--property=RuntimeMaxSec=900",
-            ])
-            .arg(format!(
-                "--property=StandardOutput=file:{}",
-                stdout.display()
-            ))
-            .arg(format!(
-                "--property=StandardError=file:{}",
-                stderr.display()
-            ))
-            .args(["/usr/bin/veg-node", "control"])
-            .args(args)
-            .output()
+        let mut socket =
+            std::os::unix::net::UnixStream::connect("/run/vegetableos/node-control.sock")
+                .map_err(error)?;
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_mins(15)))
             .map_err(error)?;
-        if !output.status.success() {
-            return Err((
-                StatusCode::CONFLICT,
-                format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&output.stderr),
-                    std::fs::read_to_string(stderr).unwrap_or_default()
-                ),
-            ));
+        socket
+            .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+            .map_err(error)?;
+        let bytes = serde_json::to_vec(&args).map_err(error)?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(error("control request too large"));
         }
-        // Restore may emit progress before control prints its final JSON result.
-        let stdout = std::fs::read_to_string(stdout).map_err(error)?;
+        socket.write_all(&bytes).map_err(error)?;
+        socket.shutdown(std::net::Shutdown::Write).map_err(error)?;
+        let mut bytes = Vec::new();
+        socket
+            .take(1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(error)?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(error("control response too large"));
+        }
+        let response: Value = serde_json::from_slice(&bytes).map_err(error)?;
+        if let Some(e) = response["error"].as_str() {
+            return Err((StatusCode::CONFLICT, e.to_owned()));
+        }
         Ok(Json(
-            serde_json::from_str(
-                stdout
-                    .lines()
-                    .last()
-                    .ok_or_else(|| error("missing node result"))?,
-            )
-            .map_err(error)?,
+            response
+                .get("result")
+                .ok_or_else(|| error("missing control result"))?
+                .clone(),
         ))
     })
     .await
@@ -298,7 +281,7 @@ async fn panic_node(Path(n): Path<String>) -> Result<Value> {
 }
 async fn panic_fleet(State(s): State<Shared>) -> Result<Value> {
     let identity: Value = serde_json::from_slice(
-        &std::fs::read("/var/lib/vegetableos/tls/local.json").map_err(error)?,
+        &std::fs::read("/var/lib/vegetableos-hub-public/identity.json").map_err(error)?,
     )
     .map_err(error)?;
     let mut nodes: std::collections::BTreeSet<String> =
@@ -409,6 +392,34 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result["workspaces"], json!(["good"]));
+    }
+    #[tokio::test]
+    #[ignore = "owner-plane VM only: real veg-hub UID and node control socket required"]
+    async fn bench_http_socket_relay() {
+        assert!(!rustix::process::geteuid().is_root());
+        // Synthetic session exists only in this test executable, never veg-hub.
+        let app = router_session(Arc::default(), "/unused".into(), 0);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            for path in ["/owner/status", "/owner/nodes/restore-test-node/templates"] {
+                let mut response = ureq::get(format!("http://{address}{path}"))
+                    .header("Cookie", &format!("__Host-veg-owner={}", "ab".repeat(32)))
+                    .call()
+                    .unwrap();
+                assert_eq!(response.status().as_u16(), 200);
+                let body = response.body_mut().read_to_string().unwrap();
+                let value: Value = serde_json::from_str(&body).unwrap();
+                assert!(value.is_object());
+                if path == "/owner/status" {
+                    assert_eq!(value["status"], "ok");
+                }
+            }
+        })
+        .await
+        .unwrap();
+        server.abort();
     }
     #[tokio::test]
     async fn merged_owner_router_keeps_api_denial_and_static_shell() {

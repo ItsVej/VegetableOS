@@ -212,6 +212,43 @@ impl Store {
             node: node.into(),
         })
     }
+    /// Open a separate sign-in counter store using a root-published public pin.
+    /// # Errors
+    /// Refuses unsafe copies and storage errors. This store has no node pending operations.
+    pub fn open_sign_in(dir: &Path, copy: &Path) -> Result<Self> {
+        let meta = fs::symlink_metadata(copy)?;
+        if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return Err("unsafe sign-in owner copy".into());
+        }
+        let pin: Owner = serde_json::from_slice(&fs::read(copy)?)?;
+        let mut store = Self::open(dir, "hub-sign-in")?;
+        store.sync_sign_in_owner(&pin)?;
+        Ok(store)
+    }
+    fn sync_sign_in_owner(&mut self, pin: &Owner) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // The root copy is authoritative on every ceremony. Preserve this store's
+        // counter only while key, credential ID, RP and origin are unchanged.
+        let identity = |p: &Owner| -> Result<serde_json::Value> {
+            let mut v = serde_json::to_value(p)?;
+            if let Some(c) = v["credential"].as_object_mut() {
+                c.remove("counter");
+                c.remove("backup_state");
+            }
+            Ok(v)
+        };
+        let same = owner(&tx).is_ok_and(|old| identity(&old).ok() == identity(pin).ok());
+        if !same {
+            tx.execute(
+                "INSERT OR REPLACE INTO owner(id,value) VALUES(1,?1)",
+                [serde_json::to_string(&pin)?],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
     /// Build sign-in options using a distinct 48-byte challenge, never an operation digest.
     /// # Errors
     /// Rejects missing pins, RP/origin mismatches and invalid challenge sizes.

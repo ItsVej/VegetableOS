@@ -84,7 +84,7 @@ done
 
 # Export parses guest-influenced rows as root without network or general capabilities.
 ledger_export=/usr/lib/systemd/system/vegetableos-ledger-export.service
-for setting in 'CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH' 'PrivateNetwork=yes' 'SystemCallFilter=@system-service' 'SystemCallArchitectures=native' 'MemoryDenyWriteExecute=yes' 'RestrictNamespaces=yes' 'LockPersonality=yes' 'RestrictRealtime=yes' 'RestrictSUIDSGID=yes' 'ProtectKernelLogs=yes' 'ProtectClock=yes' 'ProtectHostname=yes' 'ProtectProc=invisible' 'ProtectSystem=strict' 'NoNewPrivileges=yes' 'PrivateDevices=yes' 'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' 'ProtectHome=yes' 'UMask=0077' 'ReadWritePaths=/var/lib/vegetableos -/var/lib/vegetableos/broker -/var/lib/vegetableos/fleet-mcp'; do
+for setting in 'CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID' 'PrivateNetwork=yes' 'SystemCallFilter=@system-service' 'SystemCallArchitectures=native' 'MemoryDenyWriteExecute=yes' 'RestrictNamespaces=yes' 'LockPersonality=yes' 'RestrictRealtime=yes' 'RestrictSUIDSGID=yes' 'ProtectKernelLogs=yes' 'ProtectClock=yes' 'ProtectHostname=yes' 'ProtectProc=invisible' 'ProtectSystem=strict' 'NoNewPrivileges=yes' 'PrivateDevices=yes' 'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' 'ProtectHome=yes' 'UMask=0077' 'ReadWritePaths=/var/lib/vegetableos -/var/lib/vegetableos/broker -/var/lib/vegetableos-hub/fleet-mcp'; do
   grep -qxF "$setting" "$ledger_export" || { echo "ledger export missing $setting"; fail=1; }
 done
 
@@ -152,12 +152,42 @@ done
 [ "$(sed -n 's/^IPAddressAllow=//p' /usr/lib/systemd/system/veg-broker.service)" = "$(printf 'localhost\n10.231.0.0/16')" ] || fail=1
 
 # The hub must remain role-gated and bounded on persistent startup failure.
-for setting in 'User=root' 'ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role' \
+for setting in 'User=veg-hub' 'ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role' \
   'ExecStart=/usr/bin/veg-hub' 'StartLimitIntervalSec=60' 'StartLimitBurst=3' \
   'Restart=on-failure' 'RestartSec=5' 'ProtectSystem=strict' \
-  'ReadWritePaths=/var/lib/vegetableos' 'CapabilityBoundingSet='; do
+  'ReadWritePaths=/var/lib/vegetableos-hub' 'CapabilityBoundingSet=' 'StateDirectory=vegetableos-hub'; do
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-hub.service || fail=1
 done
+
+# The control socket is accessible only to the hub and authenticates SO_PEERCRED.
+getent passwd veg-hub >/dev/null || fail=1
+for setting in 'ListenStream=/run/vegetableos/node-control.sock' 'SocketMode=0600' 'SocketUser=veg-hub' 'Accept=yes' 'MaxConnections=16'; do
+  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-node-control.socket || fail=1
+done
+for setting in 'User=root' 'StandardInput=socket' 'ExecStart=/usr/bin/veg-node control socket' 'StandardOutput=journal' 'PrivateTmp=yes' 'ReadWritePaths=/etc/vegetableos/egress/workspaces /var/lib/vegetableos /run/vegetableos /run/incus /run/lock/lvm -/run/lvm'; do
+  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-node-control@.service || fail=1
+done
+[ -x /usr/lib/systemd/system-generators/vegetableos-node-control ] || fail=1
+# P4T10: only a systemd-created socket crosses activation, never hub pipe FDs.
+# Validate expected SELinux policy labels, including the runtime socket path.
+for path in /usr/lib/systemd/system/vegetableos-node-control.socket /usr/lib/systemd/system/vegetableos-node-control@.service /usr/lib/systemd/system/vegetableos-hub-prepare.service; do
+  case "$(matchpathcon -n "$path")" in *:systemd_unit_file_t:*) ;; *) echo "unexpected unit label: $path"; fail=1 ;; esac
+done
+case "$(matchpathcon -n /run/vegetableos/node-control.sock)" in *:var_run_t:*) ;; *) echo 'unexpected control socket label'; fail=1 ;; esac
+# Probe the root-owned 0700 parent DAC with the real hub UID, outside the unit
+# sandbox. This does not test systemd mount restrictions. Remove probe-only dirs.
+node_dir_existed=0
+[ ! -d /var/lib/vegetableos ] || node_dir_existed=1
+auth_dir_existed=0
+[ ! -d /var/lib/vegetableos/authorization ] || auth_dir_existed=1
+install -d -m 700 /var/lib/vegetableos/authorization
+install -m 600 /dev/null /var/lib/vegetableos/authorization/privilege-probe
+if runuser -u veg-hub -- sh -c 'exec 3>/var/lib/vegetableos/authorization/privilege-probe'; then
+  echo 'hub can write node authorization state'; fail=1
+fi
+rm /var/lib/vegetableos/authorization/privilege-probe
+[ "$auth_dir_existed" = 1 ] || rmdir /var/lib/vegetableos/authorization
+[ "$node_dir_existed" = 1 ] || rmdir /var/lib/vegetableos
 
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
@@ -177,5 +207,26 @@ for needle in owner-test-jwks 127.0.0.1:19090; do
     fail=1
   fi
 done
+
+# Chat uses a systemd credential owned by the service user.
+for setting in 'User=veg-hub' 'LoadCredential=operator-chat-password:/etc/vegetableos/operator-chat-password' 'SetCredential=operator-chat-password:unset' 'InaccessiblePaths=-/run/dbus'; do
+  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-hub.service || fail=1
+done
+
+# systemd 259 ignores (with "Invalid syntax") lines it cannot parse; fail the image instead.
+# systemd-analyze leaves /run/systemd/systemd-units-load; bootc lint refuses runtime content.
+had_units_load=0
+[ -e /run/systemd/systemd-units-load ] && had_units_load=1
+for unit in /usr/lib/systemd/system/vegetableos-* /usr/lib/systemd/system/veg-*; do
+  [ -f "$unit" ] || continue
+  if systemd-analyze verify "$unit" 2>&1 | grep -E 'Invalid syntax|Unknown key|Failed to parse'; then
+    echo "$unit has a setting systemd ignores"
+    fail=1
+  fi
+done
+if [ "$had_units_load" = 0 ]; then
+  rm -rf /run/systemd/systemd-units-load
+  rmdir /run/systemd 2>/dev/null || true
+fi
 
 exit "$fail"

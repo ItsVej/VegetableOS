@@ -77,7 +77,31 @@ v=json.loads(s.makefile().readline())
 assert v.get('result'),v
 assert json.load(open('/run/owner-broker/state/tokens.json'))
 ISSUE
-# Run the actual hub listener and its fixed systemd node transport.
+# Host-only publisher fixture. No guest or real remote credentials.
+install -d -m 700 /etc/vegetableos/publisher /var/lib/private/vegetableos-publisher-alpha /var/lib/vegetableos/publication /run/publish-work
+stage=/var/lib/private/vegetableos-publisher-alpha
+pub=/var/lib/vegetableos/publication/alpha.git
+git -C /run/publish-work init -b master
+git -C /run/publish-work -c user.name=Test -c user.email=test@example.invalid commit --allow-empty -m base
+git clone --bare /run/publish-work "$stage/repo.git"
+git clone --bare /run/publish-work "$pub"
+install -m 600 /dev/null "$stage/repo.git/receive.lock"
+openssl genrsa -out /etc/vegetableos/publisher/test.pem 2048
+chmod 600 /etc/vegetableos/publisher/test.pem
+python3 - <<'PUBLISH'
+import json
+c=dict(node='restore-test-node',task='test',workspace='alpha',repo='owner/repo',default_branch='master',
+       staging='/var/lib/private/vegetableos-publisher-alpha/repo.git',
+       publish_repo='/var/lib/vegetableos/publication/alpha.git',receive_hooks='/usr/libexec/veg-publisher-hooks',
+       ledger='/var/lib/vegetableos/ledger.sqlite',remote='https://github.com/owner/repo.git',
+       api_base='https://api.github.com',app_id=1,installation_id=2,key='/etc/vegetableos/publisher/test.pem')
+open('/etc/vegetableos/publisher/alpha.json','w').write(json.dumps(c))
+PUBLISH
+restore-authenticator owner-requests /etc/vegetableos/publisher/alpha.json "$(git -C /run/publish-work rev-parse HEAD)"
+# Prepare operations using root host state; apply both only through the hub socket.
+veg-node approve egress alpha "$(cat /run/egress-id)" --prepare > /run/egress-pending.json
+veg-node approve publish /etc/vegetableos/publisher/alpha.json /run/publish-binding.json --prepare > /run/publish-pending.json
+# Run the unprivileged hub and the socket-activated root control boundary.
 install -m 755 veg-hub /run/restore-bin/
 chcon --reference=/usr/bin/veg-hub /run/restore-bin/veg-hub
 printf 'hub\n' > /etc/vegetableos/role
@@ -112,7 +136,15 @@ jwks_pid=$!
 for _ in {1..50}; do [[ -f /run/owner-jwks-ready ]] && break; sleep .1; done
 [[ -f /run/owner-jwks-ready ]]
 : > /run/owner-cookie
+
 systemctl stop vegetableos-hub.service
+systemd-sysusers /run/restore-input/vegetableos-hub.conf
+install -m 644 vegetableos-ledger-export.service vegetableos-hub.service vegetableos-hub-prepare.service vegetableos-node-control.socket vegetableos-node-control@.service /run/systemd/system/
+# Run the real generator at daemon-reload, including exact publisher paths.
+install -d /run/systemd/system-generators
+install -m 755 node-control-generator /run/systemd/system-generators/vegetableos-node-control
+chcon --reference=/usr/lib/systemd/system-generators/systemd-fstab-generator /run/systemd/system-generators/vegetableos-node-control
+systemctl daemon-reload
 mount --bind /run/restore-bin/veg-hub /usr/bin/veg-hub
 systemctl reset-failed vegetableos-hub.service
 systemctl start vegetableos-hub.service
@@ -125,6 +157,81 @@ api() {
     }
     printf '%s\n' "$response"
 }
+# The cfg(test)-only harness uses a synthetic session and the real hub API relay,
+# over HTTP and then the real PID-1 control socket. Production auth is unchanged.
+install -m 755 hub-http-tests /run/restore-bin/hub-http-tests
+chcon --reference=/usr/bin/veg-hub /run/restore-bin/hub-http-tests
+runuser -u veg-hub -- /run/restore-bin/hub-http-tests --ignored --exact api::tests::bench_http_socket_relay | tee /run/hub-http-tests.log
+grep -q "test result: ok. 1 passed" /run/hub-http-tests.log
+# Seed the real fleet ledger as veg-hub, close its writer (idle hub), then
+# export as root through the actual hardened unit and call fleet MCP again.
+fleet_audit_probe() {
+    runuser -u veg-hub -- /run/restore-bin/hub-http-tests --ignored --exact fleet_mcp::tests::bench_fleet_audit_after_export | tee /run/fleet-export-probe.log
+    grep -q 'test result: ok. 1 passed' /run/fleet-export-probe.log
+}
+fleet_audit_probe
+systemctl start vegetableos-ledger-export.service
+for export in /var/lib/vegetableos/exports/*.jsonl; do
+    head -n 1 "$export" | jq -e 'any(.coverage[]; .source_ledger == "/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite" and .status == "present")'
+done
+fleet_audit_probe
+python3 - <<'SIDECARS'
+import glob,os
+for p in glob.glob('/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite-*'):
+    assert os.stat(p).st_uid != 0, p
+SIDECARS
+[[ $(systemctl show -p User --value vegetableos-hub.service) == veg-hub ]]
+if runuser -u veg-hub -- sh -c 'exec 3>/var/lib/vegetableos/authorization/owner.sqlite3'; then exit 1; fi
+if runuser -u veg-hub -- systemd-run --no-ask-password --wait /usr/bin/true; then exit 1; fi
+# No Access bypass or synthetic HTTP session: exercise transport as the hub UID.
+cat > /run/owner-control.py <<'CONTROL'
+import json,socket,sys
+args=sys.argv[1:]
+s=socket.socket(socket.AF_UNIX);s.settimeout(900)
+s.connect('/run/vegetableos/node-control.sock')
+s.sendall(json.dumps(args).encode());s.shutdown(socket.SHUT_WR)
+v=json.loads(s.makefile().read(1048577))
+if 'error' in v: raise SystemExit(v['error'])
+print(json.dumps(v['result']))
+CONTROL
+chmod 644 /run/owner-control.py
+control() { runuser -u veg-hub -- python3 /run/owner-control.py "$@"; }
+if python3 /run/owner-control.py templates; then exit 1; fi # root peer refused
+if control systemctl start evil.service; then exit 1; fi
+if control fleet thaw; then exit 1; fi
+api() {
+    local method=GET body='' arg url
+    while (( $# )); do
+        arg=$1; shift
+        case "$arg" in
+            -X) method=$1; shift ;;
+            --data) body=$1; shift ;;
+            --data-binary) body=$(cat "${1#@}"); shift ;;
+            *) url=$arg ;;
+        esac
+    done
+    case "$url" in
+        */approvals) control apply "$body" ;;
+        */templates/build) control prepare-template build "$body" ;;
+        */templates) control templates ;;
+        */panic) control panic ;;
+        */thaw) control prepare-thaw ;;
+        *) return 1 ;;
+    esac
+}
+# Egress must succeed in the real root service mount namespace.
+for kind in egress publish; do
+    restore-authenticator sign /run/test-owner.pem "/run/$kind-pending.json" > "/run/$kind-assertion.json"
+    jq -s '{operation:.[0].operation,assertion:.[1].assertion}' "/run/$kind-pending.json" "/run/$kind-assertion.json" > "/run/$kind-approval.json"
+done
+control apply "$(cat /run/egress-approval.json)" | jq -e '.status == "applied"'
+jq -e '."example.com" > now' /etc/vegetableos/egress/workspaces/alpha.json
+# The NIC-less VM must reach token exchange, after receive.lock, private Git HOME,
+# import scratch and passkey consumption. It cannot contact real GitHub.
+if control apply "$(cat /run/publish-approval.json)" > /run/publish-result 2>/run/publish-error; then exit 1; fi
+grep -qx 'installation token exchange failed' /run/publish-error
+restore-authenticator check-publish-consumed
+[[ $(git -C "$pub" rev-parse master) == "$(git -C /run/publish-work rev-parse HEAD)" ]]
 url=http://127.0.0.1:9080/owner
 for _ in {1..100}; do [[ $(curl -s -o /dev/null -w '%{http_code}' "$url/status") == 403 ]] && break; sleep .1; done
 [[ $(curl -s -o /dev/null -w '%{http_code}' "$url/status") == 403 ]]
@@ -152,6 +259,7 @@ pathlib.Path('/run/owner-forged-jwt').write_text('.'.join(parts))
 FORGE
 [[ $(curl -s -o /dev/null -w '%{http_code}' -H "cf-access-jwt-assertion: $(cat /run/owner-forged-jwt)" -H "cookie: $(cat /run/owner-cookie)" "$url/status") == 403 ]]
 echo 'OWNER-AUTH PASS: offline JWKS fetched; Access alone refused; passkey verified; invalid signatures and replayed ceremonies refused'
+
 api -X POST --data '{"command":"test"}' "$url/nodes/restore-test-node/templates/build" > /run/template-pending.json
 restore-authenticator sign /run/test-owner.pem /run/template-pending.json > /run/template-assertion.json
 jq -s '{operation:.[0].operation,assertion:.[1].assertion}' /run/template-pending.json /run/template-assertion.json > /run/template-approval.json
@@ -212,4 +320,10 @@ done
 if api -X POST --data-binary @/run/thaw.json "$url/approvals"; then exit 1; fi
 kill "$jwks_pid"
 wait "$jwks_pid" || :
+
+# Root console commands must create hub-owned MCP state and revoke immediately.
+veg-hub mcp issue owner-plane-root-probe >/dev/null
+veg-hub mcp revoke owner-plane-root-probe
+[ "$(stat -c '%U:%a' /var/lib/vegetableos-hub/fleet-mcp)" = veg-hub:700 ]
+[ "$(stat -c '%U:%a' /var/lib/vegetableos-hub/fleet-mcp/clients.sqlite)" = veg-hub:600 ]
 echo OWNER-PLANE-SUITE-COMPLETE

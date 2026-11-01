@@ -1962,12 +1962,12 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Opus review: OPUS(#VOBP6T4; `code-review`, `security-review`, `tdd`; data minimisation, no policy influence).
   - Commit: `#VOBP6T4: Add Vej Pea shadow scoring`
 
-- [ ] #VOBP6T5 Evaluate **kill test 10**. Check whether Rakazo is reliable: models via the broker only, skills from the catalog only, the egress allowlist holding, and its app working through the bypass. Record the decision, keep Rakazo or switch to OpenClaw, in `reviews/p6/kill-test-10.md`.
-  - Evidence: a decision record with dogfood-log data and the founder's sign-off.
+- [ ] #VOBP6T5 Install Rakazo through the change-set executor and evaluate **kill test 10**. #VOBP6T2 deferred Rakazo's end-to-end adapter here: Rakazo is installed on the reinstalled `veg-xps-01` by an owner-approved change set (its runtime, egress and guest-domain ingress all in the signed diff), with the broker credential and source binding the adapter needs. Then check whether Rakazo is reliable: models via the broker only, skills from the catalog only, the egress allowlist holding, and its app working through the bypass. Record the decision, keep Rakazo or switch to OpenClaw, in `reviews/p6/kill-test-10.md`.
+  - Evidence: `IT changeset` installs Rakazo end to end through one passkey-approved change set; a decision record with dogfood-log data and the founder's sign-off.
   - PR: parent `vob/p6/t4-vej-shadow`.
     - **What:** a pre-registered pivot check.
-    - **Changed:** `reviews/p6/kill-test-10.md`.
-    - **Not changed:** code. If OpenClaw is chosen, a remediation task is added to this phase.
+    - **Changed:** the Rakazo change-set adapter (`crates/veg-node/src/changes_*.rs`, `recipes/rakazo/**`) and `reviews/p6/kill-test-10.md`.
+    - **Not changed:** the change-set approval contract. If OpenClaw is chosen, a remediation task is added to this phase.
     - **Risks:** none.
     - **Mermaid:**
       ```mermaid
@@ -1977,7 +1977,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
         D -->|no| O[OpenClaw recipe remediation]
       ```
   - Opus review: OPUS(#VOBP6T5; `code-review`; evidence sufficiency).
-  - Commit: `#VOBP6T5: Record kill test 10 evaluation`
+  - Commit: `#VOBP6T5: Install Rakazo by change set and record kill test 10`
 
 - [ ] #VOBP6T6 Run the hub unprivileged (Phase 4 gate H2). `veg-hub` runs as its own system user with no write access to `/var/lib/vegetableos/authorization`; passkey sign-in reads a read-only copy of the pinned owner credential and keeps sign counters in its own store; node control goes through a root, socket-activated `veg-node control` service with a fixed argument grammar instead of `systemd-run`. This restores beta-conclusion row 19 on the hub's own node: a compromised hub cannot forge an approval.
   - Evidence: `RUST` passes; tests show the hub user cannot open the owner store for writing or start arbitrary units, and that thaw resumes nothing before the passkey operation is consumed (Phase 4 gate L3); `IT owner-plane` passes on the bench.
@@ -2200,6 +2200,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
   - fingerprint comparison and secret entry;
   - a passkey bound to the fingerprint and the payload digest;
   - an encrypted provisioning blob containing the node credential, the owner's SSH public key and the owner's COSE key.
+  - Owner rotation must call `sync_owner` after pin replacement so hub sign-in uses the new key.
   - owner-key rotation (`rotate-owner`) shows the new key's RP ID and origin, not only a hash (Phase 4 gate L2).
   - Evidence:
     - `UI` and `RUST` pass.

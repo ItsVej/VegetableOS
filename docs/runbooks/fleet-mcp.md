@@ -68,9 +68,15 @@ will intentionally prevent tunnel startup. Keep the listener loopback-only. Do n
 The generic shipped tunnel template documents this opt-in route; automatic
 Cloudflare application provisioning remains an operator setup step.
 
+`configure` writes root-only configuration. When invoked as root, `issue` and
+`revoke` re-execute through `/usr/sbin/runuser -u veg-hub`, so the first store
+directory and its databases are created by `veg-hub` with modes 0700/0600.
+The hub StateDirectory must already exist (start the hub service first). Do not
+create the MCP store as root or relax its ownership checks.
+
 Issuance prints a random 256-bit bearer token once. Transfer it only to the
 corresponding workstation harness's secret configuration. State is under
-`/var/lib/vegetableos/fleet-mcp` (0700), token hashes in `clients.sqlite` (0600).
+`/var/lib/vegetableos-hub/fleet-mcp` (0700), token hashes in `clients.sqlite` (0600).
 Tokens have no owner API scope. A client name is not reused, including after
 revocation. At most 128 clients may be issued. Revoke locally:
 

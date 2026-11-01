@@ -737,7 +737,7 @@ fn prepare_clear_pause(task: &str) -> Result<Value, String> {
             .map_err(|e| e.to_string())?,
     ))
 }
-fn validate_task(task: &str) -> Result<(), String> {
+pub(crate) fn validate_task(task: &str) -> Result<(), String> {
     if task.is_empty()
         || task.len() > 128
         || !task.bytes().any(|b| b != b'.')
@@ -759,23 +759,24 @@ pub(crate) fn read_templates() -> Result<BTreeMap<String, Value>, String> {
     }
 }
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    println!("{}", dispatch(args)?);
+    Ok(())
+}
+pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     if !cfg!(test) && crate::init::effective_uid()? != "0" {
         return Err("control requires root".into());
     }
     if matches!(args, [action] if action == "panic") {
-        println!("{}", panic_node()?);
-        return Ok(());
+        return panic_node();
     }
     if args.first().is_some_and(|a| a == "fleet") {
-        println!("{}", crate::fleet_mcp::run(&args[1..])?);
-        return Ok(());
+        return crate::fleet_mcp::run(&args[1..]);
     }
     if matches!(args, [action] if action == "paused-tasks") {
         let value: Value =
             serde_json::from_str(&broker_request(&json!({"command":"paused_tasks"}))?)
                 .map_err(|e| e.to_string())?;
-        println!("{value}");
-        return Ok(());
+        return Ok(value);
     }
     let _lock = ws::operation_lock()?;
     let value=match args {
@@ -803,8 +804,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         [action,body] if action=="apply"=>apply(serde_json::from_str(body).map_err(|e|e.to_string())?)?,
         _=>return Err("usage: veg-node control panic|templates|prepare-thaw|prepare-template <name> <json>|apply <json>".into())
     };
-    println!("{value}");
-    Ok(())
+    Ok(value)
 }
 fn pending(op: &Operation) -> Value {
     json!({"digest":veg_common::identity::hex(&op.digest()),"operation":op})
@@ -1116,6 +1116,24 @@ mod tests {
                 .unwrap_err()
                 .contains("epoch mismatch")
         );
+    }
+    #[test]
+    fn thaw_consumption_failure_resumes_nothing() {
+        let _fixture = Fixture::new();
+        write_barriers(&json!({"epoch":"one","frozen":["ws-alpha"]})).unwrap();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(|action, _| match action {
+                "instances" => Ok(json!([["ws-alpha", 110]])),
+                "consume" => Err("invalid passkey".into()),
+                "unfreeze" | "unfence" | "panic_clear" | "remove-marker" => {
+                    panic!("effect before consume: {action}")
+                }
+                _ => Ok(Value::Null),
+            }));
+        });
+        assert_eq!(apply(approval("one")).unwrap_err(), "invalid passkey");
+        assert!(marker().exists());
+        assert!(fallback().exists());
     }
     #[test]
     fn thaw_epoch_and_ownership_and_failure_recontainment() {

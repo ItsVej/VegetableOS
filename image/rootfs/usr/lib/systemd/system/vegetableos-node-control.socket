@@ -1,0 +1,8 @@
+[Unit]
+Description=Hub-only fixed node control
+[Socket]
+ListenStream=/run/vegetableos/node-control.sock
+SocketMode=0600
+SocketUser=veg-hub
+Accept=yes
+MaxConnections=16

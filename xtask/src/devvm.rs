@@ -619,6 +619,40 @@ fn prepare_offline_test(
             "veg-hub",
         ]))?;
     }
+    if suite == "owner-plane" {
+        let output = Command::new("cargo")
+            .args([
+                "test",
+                "--no-run",
+                "--locked",
+                "--offline",
+                "-p",
+                "veg-hub",
+                "--message-format=json",
+            ])
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("hub HTTP test build failed".into());
+        }
+        let executable = String::from_utf8(output.stdout)
+            .map_err(|e| e.to_string())?
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find_map(|v| {
+                if v["reason"] == "compiler-artifact"
+                    && v["target"]["name"] == "veg-hub"
+                    && v["profile"]["test"] == true
+                {
+                    v["executable"].as_str().map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+            .ok_or("hub HTTP test artifact missing")?;
+        fs::write(dir.join("hub-http-test-path"), executable).map_err(|e| e.to_string())?;
+    }
     if matches!(suite, "restore" | "owner-plane" | "changeset") {
         execute(Command::new("cargo").args([
             "build",

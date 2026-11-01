@@ -4,6 +4,7 @@ mod approve;
 mod bootstrap;
 mod changes_runtime;
 mod changes_vm;
+mod control;
 mod dashboard_console;
 mod export;
 mod fleet_mcp;
@@ -46,7 +47,15 @@ fn main() -> std::process::ExitCode {
     } else if args.first().is_some_and(|s| s == "approve") {
         approve::run(&args[1..])
     } else if args.first().is_some_and(|s| s == "control") {
-        panic::run(&args[1..])
+        if args == ["control", "socket"] {
+            control::serve()
+        } else if let [_, command, output] = args.as_slice()
+            && command == "generate"
+        {
+            control::generate(std::path::Path::new(output))
+        } else {
+            panic::run(&args[1..])
+        }
     } else if args.first().is_some_and(|s| s == "pool") {
         pool::run(&args[1..])
     } else if args.first().is_some_and(|s| s == "workspace") {

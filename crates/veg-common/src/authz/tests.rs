@@ -860,3 +860,31 @@ fn changeset_exact_diff_requires_node_passkey_and_rejects_replay() {
     f.store.consume_at(&o, &assertion, 100).unwrap();
     assert!(f.store.consume_at(&o, &assertion, 100).is_err());
 }
+
+#[test]
+fn separate_sign_in_counters_and_root_pin_refresh() {
+    let f = Fixture::new(false);
+    let tmp = tempfile::tempdir().unwrap();
+    let mut sign_in = Store::open(&tmp.path().join("sign-in"), "hub-sign-in").unwrap();
+    let pin = f.store.export_owner().unwrap();
+    sign_in.sync_sign_in_owner(&pin).unwrap();
+    let challenge = [42; 48];
+    sign_in.verify_sign_in(RP, ORIGIN, &challenge, serde_json::to_value(f.sign_client(&serde_json::to_vec(&json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(challenge.to_vec()),"origin":ORIGIN})).unwrap(), RP, 5, 1)).unwrap()).unwrap();
+    let after = serde_json::to_value(sign_in.export_owner().unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(f.store.export_owner().unwrap()).unwrap(),
+        serde_json::to_value(&pin).unwrap()
+    );
+    sign_in.sync_sign_in_owner(&pin).unwrap();
+    assert_eq!(
+        serde_json::to_value(sign_in.export_owner().unwrap()).unwrap(),
+        after
+    );
+    let other = Fixture::new(false);
+    let next = other.store.export_owner().unwrap();
+    sign_in.sync_sign_in_owner(&next).unwrap();
+    assert_eq!(
+        serde_json::to_value(sign_in.export_owner().unwrap()).unwrap(),
+        serde_json::to_value(next).unwrap()
+    );
+}

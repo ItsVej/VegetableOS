@@ -1,0 +1,27 @@
+**CLEAN REVIEW apart from the bench runs.**
+
+## What ran
+- `CARGO_INCREMENTAL=0 cargo test --workspace --locked --offline` on `db-xps-02`, in this worktree at 7ee3f74. It exited 0 with no failures.
+- I couldn't run `cargo fmt --check` because it needed approval. I checked the one suspicious change by hand: `publisher_staging` at `control.rs:275-278` has to wrap, because its arguments go past rustfmt's 60-character limit for call arguments. So it looks correctly formatted, but I didn't run the tool.
+
+## Round 3 fixes
+- **L1 (fixed):** `publisher_staging` (`crates/veg-node/src/control.rs:111-112`) now returns `/var/lib/private/vegetableos-publisher-<ws>` instead of the `staging.git` inside it.
+  - That directory's parent, `/var/lib/private`, is root-only, so the receiver can't rename it or replace it with a symlink.
+  - The receiver can still put symlinks inside it. But the self-bind is on the directory itself, so a symlink to something like `/var/lib/incus` lands on a path that stays read-only under `ProtectSystem=strict`.
+  - The `lstat` checks on the private directory, the state directory and `staging.git` are still there. Both alias forms are still checked (root-owned symlink, exact target).
+  - The test now asserts the state directory comes back, both directly and through the alias (`control.rs:275-283`). It no longer expects the repository path.
+  - No regression: everything in that directory already belongs to the receiver, so the control service gets no write access the receiver didn't already have.
+- **N1 (fixed):** each config is handled on its own in `publisher_config_paths` (`control.rs:54-72`), which also checks its path syntax. A bad config is logged and skipped (`control.rs:38-43`), and the drop-in is still written for the other workspaces.
+  - Whole-run failures are now limited to the generator not running as root, an unsafe config directory, and `read_dir` I/O errors. All three are fleet-wide conditions, not something one receiver can trigger.
+- **N2 (fixed):** `owner-plane.sh:142-144` checks every export the unit writes (one per day, 7 days) for a coverage header saying `/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite` is `"present"`.
+  - The header is always the first line (`export.rs:154`), and the `snake_case` serde naming makes the status `present`.
+  - The check fails closed. If the hub ledger can't be read, it shows up as `missing`. If the glob matches nothing, `head` gets a literal path and fails, and `jq -e` with no input exits non-zero. The script uses `set -Eeuo pipefail`.
+
+## Non-blocking note
+`generator_skips_bad_workspace_config` (`control.rs:302-306`) runs only as root, so in the normal non-root gate it returns early and counts as a pass. The skip logic itself is a plain `match`/`eprintln`, so the risk is low. Running that test as root on the ProBook would close the gap.
+
+## Still needed on the ProBook (from round 3)
+- Build the image from 7ee3f74 first. An older image fails every control instance with 226/NAMESPACE, because the egress `ReadWritePaths` directory is missing.
+- Run the generator during a real bootc/composefs boot.
+- Export from an idle hub, which now includes the N2 coverage check.
+- Run the owner-plane suite and `units.sh`.

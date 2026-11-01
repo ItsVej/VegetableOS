@@ -1,0 +1,35 @@
+[Unit]
+Description=Hub fixed node control
+After=incus.service
+
+[Service]
+Type=exec
+User=root
+ExecStart=/usr/bin/veg-node control socket
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectHome=yes
+ReadWritePaths=/etc/vegetableos/egress/workspaces /var/lib/vegetableos /run/vegetableos /run/incus /run/lock/lvm -/run/lvm
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# LVM queries device state through udev netlink; Incus uses the local Unix socket.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+TimeoutStartSec=900
+RuntimeMaxSec=900
+MemoryMax=256M
+TasksMax=32

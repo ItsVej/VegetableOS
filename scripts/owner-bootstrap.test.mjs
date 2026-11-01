@@ -14,6 +14,6 @@ test("bootstrap restarts failures and retires without write access to /etc", () 
   assert.match(unit, /^ProtectSystem=strict$/m);
   assert.deepEqual(
     unit.split("\n").filter((line) => line.startsWith("ReadWritePaths=")),
-    ["ReadWritePaths=/var/lib/vegetableos"],
+    ["ReadWritePaths=/var/lib/vegetableos /var/lib/vegetableos-hub-public"],
   );
 });

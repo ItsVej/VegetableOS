@@ -92,7 +92,7 @@ impl RelayState {
             secret_path,
             slots: Arc::new(tokio::sync::Semaphore::new(8)),
             owners: Mutex::new(Vec::new()),
-            secret_owner: 0,
+            secret_owner: rustix::process::geteuid().as_raw(),
             upload_timeout: Duration::from_secs(5),
             backpressure_timeout: Duration::from_secs(5),
         }
@@ -118,10 +118,29 @@ impl RelayState {
         slots
     }
 }
+fn credential_path(directory: Option<std::ffi::OsString>) -> std::path::PathBuf {
+    // Missing systemd credentials fail closed; never fall back to the root source.
+    std::path::PathBuf::from(directory.unwrap_or_else(|| "/run/credentials/absent".into()))
+        .join("operator-chat-password")
+}
+#[test]
+fn chat_uses_service_credential() {
+    let path = credential_path(Some("/run/credentials/vegetableos-hub.service".into()));
+    assert_eq!(
+        path,
+        std::path::Path::new("/run/credentials/vegetableos-hub.service/operator-chat-password")
+    );
+    let state = RelayState::new(String::new(), path);
+    assert_eq!(state.secret_owner, rustix::process::geteuid().as_raw());
+    assert_ne!(
+        credential_path(None),
+        std::path::Path::new("/etc/vegetableos/operator-chat-password")
+    );
+}
 pub fn router() -> Router {
     configured_router(RelayState::new(
         "http://127.0.0.1:4097".into(),
-        "/etc/vegetableos/operator-chat-password".into(),
+        credential_path(std::env::var_os("CREDENTIALS_DIRECTORY")),
     ))
 }
 fn configured_router(state: RelayState) -> Router {
@@ -386,7 +405,6 @@ mod tests {
             format!("http://{}", listener.local_addr().unwrap()),
             secret.clone(),
         );
-        state.secret_owner = std::fs::metadata(secret).unwrap().uid();
         state.backpressure_timeout = Duration::from_millis(30);
         let worker = std::thread::spawn(move || {
             let (mut socket, _) = listener.accept().unwrap();
@@ -475,6 +493,18 @@ mod tests {
             app.oneshot(request(Body::empty())).await.unwrap().status(),
             StatusCode::TOO_MANY_REQUESTS
         );
+    }
+    #[test]
+    fn empty_credential_fallback_refuses_without_contacting_upstream() {
+        // The hub unit's SetCredential= fallback is "unset" until the owner creates the password.
+        let dir = tempfile::tempdir().unwrap();
+        let secret = dir.path().join("password");
+        std::fs::write(&secret, "unset").unwrap();
+        std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o400)).unwrap();
+        let state = RelayState::new("http://127.0.0.1:1".into(), secret);
+        let agent: ureq::Agent = ureq::Agent::config_builder().build().into();
+        let error = upstream(&state, &agent, &Method::GET, "/session", b"").unwrap_err();
+        assert_eq!(error.to_string(), "invalid chat password");
     }
     #[tokio::test]
     async fn owner_fairness_reserves_capacity_for_other_owners_and_prompts() {

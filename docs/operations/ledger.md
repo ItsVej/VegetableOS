@@ -58,7 +58,7 @@ The authoritative inventory is `authoritative_ledgers()` in
 | --- | --- |
 | `/var/lib/vegetableos/ledger.sqlite` | Node approvals, egress grants, break-glass restore decisions, root publication decisions/bindings |
 | `/var/lib/vegetableos/broker/ledger.sqlite` | Broker spend, reservations, model and tenant decisions, guest egress requests |
-| `/var/lib/vegetableos/fleet-mcp/ledger.sqlite` | Hub fleet-MCP allow/deny audit |
+| `/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite` | Hub fleet-MCP allow/deny audit |
 | Each `ledger` path in root-owned `/etc/vegetableos/publisher/*.json` | Per-workspace host Git receiver decisions; normally `/var/lib/private/vegetableos-publisher-<workspace>/ledger/events.sqlite` |
 
 Publication approval enforces the node ledger path, so it is read once. Receiver
@@ -169,3 +169,10 @@ schema v3, not a host policy denial. Decision consumers (including rollups and
 Vej scoring) must filter on trust before treating records as host policy decisions.
 The request label identifies the host chunks for preimage recovery; see the
 [egress encoding](../../deploy/smokescreen/README.md).
+
+The root exporter reads the fixed fleet-MCP ledger in a child running as `veg-hub`
+(with supplementary groups cleared), merging its JSON rows into the daily export.
+SQLite therefore creates any WAL sidecars as the hub user. The export unit has
+`CAP_SETUID` and `CAP_SETGID` solely for this drop; it does not use `CAP_CHOWN`.
+The `ledger hub-read <UTC-day>` helper refuses callers other than `veg-hub` and
+can read only that fixed ledger path.

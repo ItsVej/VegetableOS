@@ -7,6 +7,7 @@ mod nodeapi;
 mod openapi;
 mod opencode_proxy;
 mod owner;
+mod privilege;
 mod push;
 mod rollup;
 mod r#static;
@@ -47,27 +48,47 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         println!("{}", serde_json::to_string_pretty(&openapi::spec())?);
         return Ok(());
     }
-    if !rustix::process::geteuid().is_root()
+    if std::env::args().nth(1).as_deref() == Some("mcp") && rustix::process::geteuid().is_root() {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        if args.first().is_some_and(|v| v == "configure") {
+            return fleet_mcp::cli(&args);
+        }
+        let status = std::process::Command::new("/usr/sbin/runuser")
+            .args(["-u", "veg-hub", "--", "/usr/bin/veg-hub", "mcp"])
+            .args(args)
+            .status()?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err("hub token command failed".into())
+        };
+    }
+    if std::env::args().nth(1).as_deref() == Some("prepare-state") {
+        return privilege::prepare();
+    }
+    if rustix::process::geteuid().is_root()
         || fs::read_to_string("/etc/vegetableos/role")?.trim() != "hub"
     {
-        return Err("veg-hub requires the root-owned hub role".into());
+        return Err("veg-hub requires an unprivileged user and the hub role".into());
     }
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         return fleet_mcp::cli(&std::env::args().skip(2).collect::<Vec<_>>());
     }
-    let state = Path::new("/var/lib/vegetableos");
+    let state = Path::new("/var/lib/vegetableos-hub");
     for path in state
         .ancestors()
         .chain(Path::new("/etc/vegetableos/role").ancestors())
     {
         let meta = fs::symlink_metadata(path)?;
-        if meta.is_symlink() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+        if meta.is_symlink()
+            || (meta.uid() != 0 && meta.uid() != rustix::process::geteuid().as_raw())
+            || meta.mode() & 0o022 != 0
+        {
             return Err("unsafe hub state path".into());
         }
     }
     let _lock = file_lock(&state.join("hub.lock"))?;
-    let hostname = fs::read_to_string("/etc/hostname")?;
-    let tls = Arc::new(nodeapi::enroll(state, hostname.trim())?.serving());
+    let tls = Arc::new(privilege::serving()?);
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config()?));
     // IPv4 node ingress only; owner bind is deliberately not configurable yet.
     let nodes = TcpListener::bind("0.0.0.0:9443").await?;
@@ -114,7 +135,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .await;
         }
     });
-    let config_path = Path::new("/etc/vegetableos/owner-access.json");
+    let config_path = Path::new("/var/lib/vegetableos-hub-public/owner-access.json");
     let owner_app = configured_owner_router(
         config_path,
         Arc::clone(&inbox),

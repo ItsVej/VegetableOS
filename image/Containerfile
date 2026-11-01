@@ -140,6 +140,7 @@ COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt
 COPY image/checks/ /tmp/checks/
 RUN set -eu; \
     ln -sf /dev/null /usr/lib/systemd/system-generators/systemd-ssh-generator; \
+    systemd-sysusers; \
     sh /tmp/checks/caps.sh; \
     bash /tmp/checks/overview.sh; \
     set -- /usr/lib/modules/*; \

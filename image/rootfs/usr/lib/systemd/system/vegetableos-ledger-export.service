@@ -22,8 +22,9 @@ ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX
 # SQLite may recreate WAL sidecars even on read-only connections. The node
 # ledger lives directly in vegetableos; absent optional directories are ignored.
-ReadWritePaths=/var/lib/vegetableos -/var/lib/vegetableos/broker -/var/lib/vegetableos/fleet-mcp
-CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+# The hub read runs in a veg-hub child, so its sidecars never belong to root.
+ReadWritePaths=/var/lib/vegetableos -/var/lib/vegetableos/broker -/var/lib/vegetableos-hub/fleet-mcp
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID
 PrivateNetwork=yes
 SystemCallFilter=@system-service
 SystemCallArchitectures=native

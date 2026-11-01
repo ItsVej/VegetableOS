@@ -44,6 +44,12 @@ pub fn run() -> Result<(), String> {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
         let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
         let result = handle(&stream, &mut store, &config, &owner);
+        let result = result.and_then(|value| {
+            if value["registered"] == true {
+                crate::approve::sync_owner()?;
+            }
+            Ok(value)
+        });
         let response = result.unwrap_or_else(|_| json!({"error":"bootstrap refused; use root-console recovery if lost, expired, used or locked"}));
         let _ = writeln!(stream, "{response}");
     }

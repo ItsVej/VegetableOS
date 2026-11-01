@@ -105,6 +105,22 @@ try:
                 source = root / 'target/debug' / name
                 shutil.copyfile(source, stage / name)
                 binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+            source = root / 'image/rootfs/usr/lib/systemd/system-generators/vegetableos-node-control'
+            shutil.copyfile(source, stage / 'node-control-generator')
+            binaries['node-control-generator'] = hashlib.sha256(source.read_bytes()).hexdigest()
+            source = pathlib.Path((out / 'hub-http-test-path').read_text())
+            assert source.is_file() and os.access(source, os.X_OK)
+            shutil.copyfile(source, stage / 'hub-http-tests')
+            binaries['hub-http-tests'] = hashlib.sha256(source.read_bytes()).hexdigest()
+            units = root / 'image/rootfs/usr/lib/systemd/system'
+            for name in ('vegetableos-ledger-export.service', 'vegetableos-hub.service', 'vegetableos-hub-prepare.service',
+                         'vegetableos-node-control.socket', 'vegetableos-node-control@.service'):
+                source = units / name
+                shutil.copyfile(source, stage / name)
+                binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+            source = root / 'image/rootfs/usr/lib/sysusers.d/vegetableos-hub.conf'
+            shutil.copyfile(source, stage / source.name)
+            binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
         (stage / 'test-binaries.json').write_text(json.dumps(binaries))
     else:
         assert not sys.argv[2:]

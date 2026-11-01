@@ -99,6 +99,75 @@ fn main() {
                 json!({"id":request["id"],"assertion":sign_challenge(challenge, &key)})
             );
         }
+        "owner-requests" => {
+            use veg_common::ledger::{ApprovalState, Ledger, OperationKind, Payload, Trust};
+            let mut ledger = Ledger::open(Path::new(veg_common::ledger::DEFAULT_PATH)).unwrap();
+            let expiry = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                + 600;
+            let id = veg_broker::egress::request_egress(
+                &mut ledger,
+                "restore-test-node",
+                "alpha",
+                "test",
+                "example.com",
+                443,
+                expiry,
+            )
+            .unwrap();
+            fs::write("/run/egress-id", id.to_string()).unwrap();
+            let config: veg_publisher::Config =
+                serde_json::from_slice(&fs::read(&args[1]).unwrap()).unwrap();
+            let mut binding = veg_publisher::Binding {
+                id: "bench-approval".into(),
+                repo: config.repo.clone(),
+                branch: "agent/test".into(),
+                expected_head: veg_publisher::ZERO.into(),
+                new_head: args[2].clone(),
+                payload_digest: String::new(),
+            };
+            binding.payload_digest = binding.digest(&config);
+            ledger
+                .append(
+                    &config.node,
+                    "publisher",
+                    Trust::Trusted,
+                    Payload::Approval {
+                        task: config.task.clone(),
+                        operation: OperationKind::Publish,
+                        expires_utc: expiry,
+                        operation_digest: binding.digest(&config),
+                        state: ApprovalState::Pending,
+                    },
+                    None,
+                )
+                .unwrap();
+            fs::write(
+                "/run/publish-binding.json",
+                serde_json::to_vec(&binding).unwrap(),
+            )
+            .unwrap();
+        }
+        "check-publish-consumed" => {
+            use veg_common::ledger::{ApprovalState, Ledger, OperationKind, Payload};
+            let ledger = Ledger::open(Path::new(veg_common::ledger::DEFAULT_PATH)).unwrap();
+            assert!(
+                ledger
+                    .records_for_actor("publisher")
+                    .unwrap()
+                    .iter()
+                    .any(|r| matches!(
+                        &r.data,
+                        Payload::Approval {
+                            operation: OperationKind::Publish,
+                            state: ApprovalState::Consumed,
+                            ..
+                        }
+                    ))
+            );
+        }
         "identity" => {
             let tls = veg_common::tls::FleetTls::generate("restore-test-node").unwrap();
             fs::write(&args[1], serde_json::to_vec(&tls).unwrap()).unwrap();

@@ -1,0 +1,56 @@
+# #VOBP6T6 review (99f0d4e on 957ddc2): not clean, changes required
+
+I found no way back to the privileged path. The new root control service breaks owner-plane egress and publish approvals on the hub's own node, though. One of them uses up the passkey operation before it fails.
+
+The handoff file `/tmp/vob-p6t6-handoff.md` does not exist, so I reviewed against the plan entry, `reviews/p4/gate.md` H2/L3 and `docs/owner-authorisation.md`.
+
+`cargo test --workspace --locked --offline` passes in this worktree: every suite ok, 0 failed, 3 ignored. I did not run the image build, `units.sh` or `IT owner-plane`.
+
+## High
+
+**H1. Egress and publish approvals through the new control service fail on the hub's node.** `vegetableos-node-control@.service:14,16` sets `ProtectSystem=strict` and only makes `/var/lib/vegetableos /run/vegetableos /run/incus /run/lock/lvm /run/lvm` writable. The old `systemd-run` path had no such sandbox, and `apply` sends both kinds to `approve::relay`:
+- **Egress:** `approval_actions.rs:81-101` consumes the passkey operation in `finish()`. It then `create_dir_all`s and `chmod`s `/etc/vegetableos/egress/workspaces`, which now fails with a read-only filesystem error (EROFS). The approval is spent, no grant is written and no ledger approval is recorded.
+- **Publish:** `veg-publisher/src/lib.rs:505-511` opens `receive.lock` write-only in `staging`, which is `/var/lib/vegetableos-publisher-<ws>/` (in `/var/lib/private`, so read-only), and fails before consume. Past that, `lib.rs:165` creates git's HOME with `tempfile::tempdir()` in `/tmp`, which is also read-only because `strict` is set without `PrivateTmp=`.
+- **Why it was missed:** the itest's `api()` shim (`xtask/itest/owner-plane.sh:1064-1081`) only covers template edits, panic and thaw. Nothing exercises egress or publish through the socket.
+- **Fix:**
+  - Add `ReadWritePaths=` for `/etc/vegetableos/egress` and the publisher staging directories, plus `PrivateTmp=yes` or a set `TMPDIR`.
+  - Add a bench step that applies one egress approval and one publish approval through the socket.
+  - Consider moving the egress filesystem preparation to before `finish()`, so this kind of failure cannot spend an approval.
+
+## Medium
+
+**M1. The hub cannot start while a passkey registration is pending.** `privilege.rs:57-64` runs `veg-node approve sync-owner` whenever `authorization/owner.sqlite3` exists. `sync_owner` (`approve.rs:273-280`) fails on a store that has no pin.
+- The file exists without a pin as soon as `register-start` runs, and also after any earlier `store()` open, such as a guest's egress `--prepare` before the owner has registered.
+- The hub unit has `Requires=vegetableos-hub-prepare.service`, so a reboot or crash between `register-start` and `register-finish` leaves the hub down. Registration then can't be finished either, because it needs the hub's own page (`apps/ui/src/components/authentication.tsx:49`).
+- **Fix:** treat "no pin" as success, and remove any stale `owner.json`. Add a test for it.
+
+**M2. The nightly ledger export no longer covers the fleet-MCP audit ledger.** `docs/operations/ledger.md` now names `/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite`. The code still lists `/var/lib/vegetableos/fleet-mcp/ledger.sqlite` in `crates/veg-node/src/export.rs:22`, so the hub will report it as missing every night.
+- Fixing only the path is not enough: `export.rs:145` runs `safe_path` on the fixed sources and aborts the whole export when an ancestor is not root-owned. `source_owner` (`export.rs:191`) also forces root ownership (0:0) on fixed sources, but this directory is owned by `veg-hub`.
+- The export runs as root and opens a SQLite file the hub user controls, so the fix needs a deliberate owner rule and must not follow symlinks.
+
+## Low
+
+- **L1. The owner's email and Access team/audience are now world-readable.** `privilege.rs:45-49` publishes `owner-access.json` and `fleet-mcp.json` as 0644 in a 0755 directory, whatever mode the source had. Mode 0640 with group `veg-hub` would be enough.
+- **L2. The image check leaves an empty directory in the image's `/var`.** `units.sh:176-180` creates `/var/lib/vegetableos/authorization`. The probe proves the parent directory's mode 0700, not the hub's sandbox. That is the real protection, but the record should say what it tests.
+- **L3. Test gaps:**
+  - `control.rs` `closed_grammar` has no positive cases for `apply` (each allowed kind), `prepare-clear-pause`, `fleet start_task/stop_task/checkpoint` or `ledger_query`, so a grammar that is too tight would go unnoticed.
+  - The itest dropped the `/owner/status` readiness probe. The hub's HTTP-to-socket relay (`api/mod.rs:152-198`) is never exercised end to end, only `systemctl start`.
+
+## Info
+
+- **Stack position:** the plan says this PR's parent is `vob/p6/t5-killtest10`, but the commit sits on `957ddc2` (#VOBP5T10). Restack it before filing.
+- **Owner rotation won't refresh the copy:** `registration_finish(…, Some(rotation))` has no production caller yet. When Phase 8 wires up rotation, it must also call `sync_owner`, or sign-in keeps the old key until the hub restarts. I'd write that into the #VOBP8T2 plan entry.
+
+## Areas that held up
+
+- **Privileged paths from the hub user:**
+  - D-Bus and `/run/systemd/private` are inaccessible inside the unit.
+  - With `NoNewPrivileges`, setuid helpers and sudo don't help.
+  - The user has no supplementary groups (no `incus-admin`).
+  - The tenant socket and broker control socket are root-only.
+  - The only writable path is `/var/lib/vegetableos-hub`, and the hub can't write `/var/lib/vegetableos-hub-public`.
+  - The TLS server key arrives only through `LoadCredential`, from a root-owned 0600 file. The fleet CA private key is not passed.
+- **Control grammar:** it matches the hub's routes (`api/mod.rs:229-335`) and the node's fleet-MCP verbs (`fleet_mcp.rs:17-60`) exactly. `apply` admits only today's operation kinds and has no rotate-owner or approve verb.
+- **Peer credentials:** the check is UID-only, so PID races don't matter, and root is refused. The socket is 0600 and owned by `veg-hub`. The hub could `chmod` it open, but the UID check still holds. It cannot unlink the socket because `/run/vegetableos` is root-owned 0755.
+- **Counters:** sign-in counters are separate from the node's. Rollback by a compromised hub gains nothing, since the hub already verifies sign-in. A rotated pin replaces the sign-in pin, and node counters and replay state are never touched.
+- **Thaw ordering:** `thaw_consumption_failure_resumes_nothing` (`panic.rs:1120`) guards the actual effect hooks (`unfreeze`, `unfence`, `panic_clear`, `remove-marker`), and the panic marker and fallback survive a failed consume. Everything that runs before consume (`recover_for_thaw`, `allow_start`, `panic_status`) only checks or recovers state and resumes nothing, which satisfies gate L3.

@@ -1,7 +1,8 @@
 [Unit]
 Description=VegetableOS hub node and owner ingress
 Wants=vegetableos-owner-bootstrap.service
-After=vegetableos-owner-bootstrap.service network.target vegetableos-firstboot.service
+Requires=vegetableos-hub-prepare.service vegetableos-node-control.socket
+After=vegetableos-owner-bootstrap.service network.target vegetableos-firstboot.service vegetableos-hub-prepare.service vegetableos-node-control.socket
 ConditionPathExists=/etc/vegetableos/role
 ConditionKernelCommandLine=!veg.install
 
@@ -10,7 +11,15 @@ StartLimitBurst=3
 
 [Service]
 Type=exec
-User=root
+User=veg-hub
+Group=veg-hub
+StateDirectory=vegetableos-hub
+StateDirectoryMode=0700
+LoadCredential=operator-chat-password:/etc/vegetableos/operator-chat-password
+# Until the owner creates the chat password, a short placeholder keeps the hub up; the relay
+# refuses anything under 32 characters. systemd 259 rejects an empty SetCredential value.
+SetCredential=operator-chat-password:unset
+LoadCredential=serving:/var/lib/vegetableos-hub-public/serving.json
 ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role
 ExecStart=/usr/bin/veg-hub
 Restart=on-failure
@@ -19,7 +28,7 @@ UMask=0077
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
-ReadWritePaths=/var/lib/vegetableos
+ReadWritePaths=/var/lib/vegetableos-hub
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
@@ -37,7 +46,10 @@ RestrictNamespaces=yes
 LockPersonality=yes
 RestrictRealtime=yes
 MemoryDenyWriteExecute=yes
-InaccessiblePaths=-/etc/cloudflared -/root
+InaccessiblePaths=-/etc/cloudflared -/root -/var/lib/vegetableos/authorization -/var/lib/vegetableos/tls
+# Hide the D-Bus directory: Fedora's SELinux policy denies mounting over the socket file
+# itself. /run/systemd/private is root-only (0700), so veg-hub cannot open it anyway.
+InaccessiblePaths=-/run/dbus
 
 [Install]
 WantedBy=multi-user.target

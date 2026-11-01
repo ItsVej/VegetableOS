@@ -19,7 +19,7 @@ struct ExportRecord {
 const FIXED_SOURCES: [&str; 3] = [
     DEFAULT_PATH,
     "/var/lib/vegetableos/broker/ledger.sqlite",
-    "/var/lib/vegetableos/fleet-mcp/ledger.sqlite",
+    "/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite",
 ];
 
 #[derive(Debug, Serialize)]
@@ -39,6 +39,23 @@ struct Coverage {
 }
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    if let [command, day] = args
+        && command == "hub-read"
+    {
+        let owner = hub_owner()?;
+        if rustix::process::geteuid().as_raw() != owner.0
+            || rustix::process::getegid().as_raw() != owner.1
+            || owner.0 == 0
+        {
+            return Err("hub ledger read requires veg-hub".into());
+        }
+        let records = read_records(
+            Path::new(FIXED_SOURCES[2]),
+            owner,
+            day.parse().map_err(|_| "invalid UTC day")?,
+        )?;
+        return serde_json::to_writer(std::io::stdout(), &records).map_err(|e| e.to_string());
+    }
     run_with(
         args,
         &crate::init::effective_uid()?,
@@ -82,17 +99,39 @@ fn run_with(
     }
     let is_hub = fs::read_to_string("/etc/vegetableos/role").is_ok_and(|role| role.trim() == "hub");
     let (paths, gaps) = sources()?;
-    let (records, coverage) = merge(
-        day,
-        paths,
-        gaps,
-        is_hub,
-        Ledger::open_read_only_owned,
-        |message| {
-            eprintln!("{message}");
-        },
-    )?;
+    let (records, coverage) = merge(day, paths, gaps, is_hub, export_records, |message| {
+        eprintln!("{message}");
+    })?;
     write_records(output, &records, &coverage)
+}
+
+fn read_records(source: &Path, owner: (u32, u32), day: u64) -> Result<Vec<Record>, String> {
+    Ledger::open_read_only_owned(source, owner)?.records_for_day(day)
+}
+fn export_records(source: &Path, owner: (u32, u32), day: u64) -> Result<Vec<Record>, String> {
+    if source != Path::new(FIXED_SOURCES[2]) {
+        return read_records(source, owner, day);
+    }
+    // Drop credentials before SQLite opens anything in the hub's directory.
+    // clear-groups prevents inheriting root's supplementary groups.
+    let output = std::process::Command::new("/usr/bin/setpriv")
+        .args([
+            format!("--reuid={}", owner.0),
+            format!("--regid={}", owner.1),
+        ])
+        .args([
+            "--clear-groups",
+            "/usr/bin/veg-node",
+            "ledger",
+            "hub-read",
+            &day.to_string(),
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err(String::from_utf8_lossy(&output.stderr).into_owned());
+    }
+    serde_json::from_slice(&output.stdout).map_err(|e| e.to_string())
 }
 
 fn write_records(
@@ -142,7 +181,11 @@ fn authoritative_ledgers(
     // A bad publisher config costs only that receiver's coverage, never the whole export.
     let mut gaps = Vec::new();
     for source in &sources {
-        check_path(source)?;
+        // This one fixed source belongs to the hub. The read-only ledger opener
+        // checks every ancestor, database and sidecar against its explicit owner.
+        if source != Path::new(FIXED_SOURCES[2]) {
+            check_path(source)?;
+        }
     }
     check_path(config_dir)?;
     match fs::read_dir(config_dir) {
@@ -187,12 +230,36 @@ fn authoritative_ledgers(
     Ok((sources, gaps))
 }
 
-fn source_owner(source: &Path, metadata: &fs::Metadata) -> (u32, u32) {
-    if FIXED_SOURCES.iter().any(|p| source == Path::new(p)) {
+fn hub_owner() -> Result<(u32, u32), String> {
+    let id = |flag| {
+        let output = std::process::Command::new("/usr/bin/id")
+            .args([flag, "veg-hub"])
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("hub account missing".into());
+        }
+        std::str::from_utf8(&output.stdout)
+            .map_err(|e| e.to_string())?
+            .trim()
+            .parse::<u32>()
+            .map_err(|e| e.to_string())
+    };
+    Ok((id("-u")?, id("-g")?))
+}
+fn source_owner(
+    source: &Path,
+    metadata: &fs::Metadata,
+    hub: impl FnOnce() -> Result<(u32, u32), String>,
+) -> Result<(u32, u32), String> {
+    if source == Path::new(FIXED_SOURCES[2]) {
+        return hub();
+    }
+    Ok(if FIXED_SOURCES.iter().any(|p| source == Path::new(p)) {
         (0, 0)
     } else {
         (metadata.uid(), metadata.gid())
-    }
+    })
 }
 
 fn merge(
@@ -200,7 +267,7 @@ fn merge(
     sources: Vec<PathBuf>,
     gaps: Vec<Coverage>,
     is_hub: bool,
-    open: impl Fn(&Path, (u32, u32)) -> Result<Ledger, String>,
+    read: impl Fn(&Path, (u32, u32), u64) -> Result<Vec<Record>, String>,
     mut report: impl FnMut(String),
 ) -> Result<(Vec<ExportRecord>, Vec<Coverage>), String> {
     day.checked_mul(86400)
@@ -231,9 +298,9 @@ fn merge(
         }
         let result = (|| {
             let metadata = fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
-            // Fixed paths must be root-owned. Receiver paths retain their service owner.
-            let owner = source_owner(&source, &metadata);
-            open(&source, owner)?.records_for_day(day)
+            // Only fleet MCP has an explicit non-root fixed owner.
+            let owner = source_owner(&source, &metadata, hub_owner)?;
+            read(&source, owner, day)
         })();
         match result {
             Ok(rows) => {
@@ -391,7 +458,7 @@ mod tests {
             [
                 PathBuf::from("/var/lib/vegetableos/ledger.sqlite"),
                 PathBuf::from("/var/lib/vegetableos/broker/ledger.sqlite"),
-                PathBuf::from("/var/lib/vegetableos/fleet-mcp/ledger.sqlite"),
+                PathBuf::from("/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite"),
             ]
         );
         let absent = dir.path().join("absent");
@@ -474,7 +541,7 @@ mod tests {
             vec![],
             gaps,
             true,
-            |_, _| Err("unused".into()),
+            |_, _, _| Err("unused".into()),
             |m| reported.push(m),
         )
         .unwrap();
@@ -496,7 +563,7 @@ mod tests {
             vec![FIXED_SOURCES[2].into()],
             vec![],
             false,
-            |_, _| panic!("absent or not applicable"),
+            |_, _, _| panic!("absent or not applicable"),
             |_| {},
         )
         .unwrap();
@@ -509,21 +576,57 @@ mod tests {
             vec![FIXED_SOURCES[2].into()],
             vec![],
             true,
-            |_, _| Err("unavailable in test".into()),
+            |_, _, _| Err("unavailable in test".into()),
             |_| {},
         )
         .unwrap();
         assert!(matches!(hub_coverage[0].status, CoverageStatus::Missing));
         let metadata = dir.path().metadata().unwrap();
-        for source in FIXED_SOURCES {
-            assert_eq!(source_owner(Path::new(source), &metadata), (0, 0));
+        assert_eq!(
+            source_owner(Path::new(FIXED_SOURCES[2]), &metadata, || Ok((123, 456))).unwrap(),
+            (123, 456)
+        );
+        assert!(
+            source_owner(Path::new(FIXED_SOURCES[2]), &metadata, || Err(
+                "missing account".into()
+            ))
+            .is_err()
+        );
+        for source in &FIXED_SOURCES[..2] {
+            assert_eq!(
+                source_owner(Path::new(source), &metadata, || panic!("root source")).unwrap(),
+                (0, 0)
+            );
         }
         assert_eq!(
-            source_owner(&dir.path().join("receiver.sqlite"), &metadata),
+            source_owner(&dir.path().join("receiver.sqlite"), &metadata, || panic!(
+                "receiver"
+            ))
+            .unwrap(),
             (metadata.uid(), metadata.gid())
         );
     }
 
+    #[test]
+    fn hub_ledger_read_only_owner_and_symlink_checks() {
+        let dir = secure_test_dir();
+        let m = dir.path().metadata().unwrap();
+        let owner = (m.uid(), m.gid());
+        let path = dir.path().join("fleet-mcp/ledger.sqlite");
+        let writer = Ledger::open_owned(&path, owner).unwrap();
+        drop(writer);
+        let before = fs::read(&path).unwrap();
+        let explicit = source_owner(Path::new(FIXED_SOURCES[2]), &m, || Ok(owner)).unwrap();
+        Ledger::open_read_only_owned(&path, explicit).unwrap();
+        assert_eq!(before, fs::read(&path).unwrap());
+        assert!(Ledger::open_read_only_owned(&path, (owner.0.wrapping_add(1), owner.1)).is_err());
+        let link = dir.path().join("alias");
+        std::os::unix::fs::symlink(path.parent().unwrap(), &link).unwrap();
+        assert!(Ledger::open_read_only_owned(&link.join("ledger.sqlite"), explicit).is_err());
+        fs::rename(&path, path.with_extension("real")).unwrap();
+        std::os::unix::fs::symlink(path.with_extension("real"), &path).unwrap();
+        assert!(Ledger::open_read_only_owned(&path, explicit).is_err());
+    }
     #[test]
     fn closed_writer_read_only_directory_reports_gap_and_exports_other_sources() {
         use std::os::unix::fs::PermissionsExt;
@@ -559,7 +662,7 @@ mod tests {
             vec![closed.clone(), healthy.clone()],
             vec![],
             true,
-            Ledger::open_read_only_owned,
+            read_records,
             |_| {},
         )
         .unwrap();
@@ -659,24 +762,14 @@ mod tests {
             .unwrap();
             sources.push(path);
         }
-        assert!(
-            merge(
-                u64::MAX,
-                vec![],
-                vec![],
-                true,
-                Ledger::open_read_only_owned,
-                |_| {}
-            )
-            .is_err()
-        );
+        assert!(merge(u64::MAX, vec![], vec![], true, read_records, |_| {}).is_err());
         assert!(
             merge(
                 1,
                 vec!["relative.sqlite".into()],
                 vec![],
                 true,
-                Ledger::open_read_only_owned,
+                read_records,
                 |_| {}
             )
             .is_err()
@@ -684,16 +777,9 @@ mod tests {
         let missing = dir.path().join("missing/ledger.sqlite");
         sources.push(missing.clone());
         let mut reports = Vec::new();
-        let (records, coverage) = merge(
-            1,
-            sources.clone(),
-            vec![],
-            true,
-            Ledger::open_read_only_owned,
-            |m| {
-                reports.push(m);
-            },
-        )
+        let (records, coverage) = merge(1, sources.clone(), vec![], true, read_records, |m| {
+            reports.push(m);
+        })
         .unwrap();
         assert_eq!(records.len(), 5);
         assert_eq!(reports.len(), 1);
@@ -735,7 +821,7 @@ mod tests {
             vec![dir.path().to_owned()],
             vec![],
             true,
-            Ledger::open_read_only_owned,
+            read_records,
             |_| {},
         )
         .unwrap();

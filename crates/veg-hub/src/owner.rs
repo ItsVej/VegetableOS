@@ -331,10 +331,15 @@ async fn auth_status(
     axum::Extension(identity): axum::Extension<Identity>,
     headers: HeaderMap,
 ) -> Result<Json<Value>, Failure> {
-    let owner = tokio::task::spawn_blocking(|| store()?.has_owner())
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let owner = tokio::task::spawn_blocking(|| {
+        if !std::path::Path::new("/var/lib/vegetableos-hub-public/owner.json").try_exists()? {
+            return Ok(false);
+        }
+        store()?.has_owner()
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     let sessions = auth.sessions.lock().await;
     let signed_in = session_token(&headers)
         .and_then(|token| sessions.sessions.get(token))
@@ -342,9 +347,9 @@ async fn auth_status(
     Ok(Json(json!({"owner":owner, "signed_in":signed_in})))
 }
 fn store() -> veg_common::authz::Result<veg_common::authz::Store> {
-    veg_common::authz::Store::open(
-        std::path::Path::new("/var/lib/vegetableos/authorization"),
-        "hub-sign-in",
+    veg_common::authz::Store::open_sign_in(
+        std::path::Path::new("/var/lib/vegetableos-hub/sign-in"),
+        std::path::Path::new("/var/lib/vegetableos-hub-public/owner.json"),
     )
 }
 async fn start(
@@ -488,24 +493,18 @@ async fn bootstrap(
     axum::Extension(_identity): axum::Extension<Identity>,
     Json(request): Json<Value>,
 ) -> Result<Json<Value>, Failure> {
-    tokio::task::spawn_blocking(move || {
-        use std::io::{Read, Write};
-        let mut stream =
-            std::os::unix::net::UnixStream::connect("/var/lib/vegetableos/bootstrap.sock")
-                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        stream
-            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        writeln!(stream, "{request}").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        let mut response = String::new();
-        stream
-            .take(16384)
-            .read_to_string(&mut response)
-            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
-        bootstrap_response(&response)
-    })
-    .await
-    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    let identity: Value = serde_json::from_slice(
+        &std::fs::read("/var/lib/vegetableos-hub-public/identity.json")
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+    )
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let node = identity["node_id"]
+        .as_str()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let response = crate::api::node(node.into(), vec!["bootstrap".into(), request.to_string()])
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    bootstrap_response(&response.0.to_string())
 }
 
 fn bootstrap_response(response: &str) -> Result<Json<Value>, Failure> {
