@@ -1,0 +1,71 @@
+# Review of #VOBP5T8 / plan #VOBP5T9: ledger export (6f09f62 on da709d4)
+
+**Verdict: NOT CLEAN.** There are 2 High, 3 Medium and 4 Low findings. The merge logic, ordering, trust labels and export-file permissions are correct. The two High findings are both in how the export runs and gets to the workstation.
+
+I applied the review checklists myself, with no sub-agents. Only the code-review skill was loaded through the Skill tool; I applied the security-review and tdd checks from memory. I couldn't run my own SQLite probe because the permission to write a scratch script was declined. So H1 rests on reading the code plus SQLite's documented behaviour for read-only WAL databases, not on a test run.
+
+**Tests:** `cargo test -p veg-node -p veg-common --locked --offline` passed on this checkout: 85, 98, 4, 2 and 2 tests, 0 failures.
+
+## High
+
+**H1. The nightly service probably can't open WAL ledgers whose writer has exited, and then the whole export fails.**
+- **Where:** `vegetableos-ledger-export.service:15` sets `ProtectSystem=strict`. The only writable path is `exports` (`:23`).
+- **Why it fails:** SQLite opens a read-only WAL database only if the `-wal` and `-shm` files already exist or can be created (supported since SQLite 3.22). Under `strict`, `/var/lib/vegetableos`, `/var/lib/vegetableos/fleet-mcp` and `/var/lib/private/...` are read-only mounts.
+- **Why the files are often missing:** SQLite deletes `-wal` and `-shm` when the last connection closes. The node ledger is opened per operation by short-lived `veg-node` commands (`approve.rs:90`, `approval_actions.rs:66,271`). The fleet-MCP ledger is opened per request (`fleet_mcp/mod.rs:216`). Receiver ledgers lose them whenever their `veg-publisher@` instance stops.
+- **Result:** for those sources `open_mode` gets CANTOPEN, and `merge` (`export.rs:146-149`) treats that as fatal. On an ordinary quiet night, no file is written at all.
+- **Tests miss it:** the WAL test (`ledger/tests.rs:849`) and the export tests use writable temp directories with a live writer.
+- **Fix:** let the job create sidecars in the source directories, e.g. `ReadWritePaths=/var/lib/vegetableos /var/lib/private`. Running as root, SQLite creates them with the database's owner. Alternatively use `ProtectSystem=full`.
+- **Test to add:** a regression test that closes the writer cleanly, makes the directory read-only, then exports.
+
+**H2. The documented workstation pull doesn't work for non-hub nodes, and making it work would widen an enforced policy.**
+- **Where:** `docs/operations/ledger.md:99-104` documents `scp -o ProxyJump=veg-hub root@NODE_LAN_ADDRESS:...`.
+- **Why it fails:** the hub jump user's `PermitOpen` lists only workspace VM addresses (`t3_access.rs:28-41`), and `check_jump` enforces that exact value. Root on the hub has `AllowTcpForwarding no` (`tests/sshd-root.txt:42`).
+- **Result:** forwarding to a node's port 22 is refused. Only the hub-local `scp veg-hub:` form works.
+- **Envelope issue:** the doc line "the jump host must permit forwarding to that node's SSH port" pushes the owner into widening an enforced policy that decision 37 frames as "workspace VMs, never node hosts". That needs a founder decision, or a pull path that doesn't go through `veg-jump` (for example, the hub pulls node exports itself).
+- **Status:** the contract item "the workstation pulls over the hub jump host" isn't delivered for multi-node fleets.
+
+## Medium
+
+**M1. Missing-ledger reports exist only in the node's journal; the exported file shows no gaps.**
+- `export.rs:136-143` writes the report to stderr, the unit still exits 0, and the JSONL has no coverage record.
+- The owner who pulls the file can't tell a quiet day from a missing broker or node ledger without a second SSH session to read `journalctl`.
+- Every non-hub node also logs a missing fleet-MCP ledger every night, which buries the warnings that matter.
+- **Fix:** write a per-source coverage line or sidecar manifest (present / missing / not-applicable-for-role), and only expect the fleet-MCP ledger on the hub.
+
+**M2. Unit hardening is below the repo's own baseline for a root job that parses guest-influenced rows.**
+- The service lacks `CapabilityBoundingSet=` (it needs only DAC read/override), `PrivateNetwork=yes` and `SystemCallFilter=@system-service`.
+- It also lacks `SystemCallArchitectures=native`, `MemoryDenyWriteExecute`, `RestrictNamespaces`, `LockPersonality`, `RestrictRealtime`, `RestrictSUIDSGID`, `ProtectKernelLogs`, `ProtectClock`, `ProtectHostname` and `ProtectProc=invisible`. Compare the list enforced at `image/checks/units.sh:81`.
+- Nothing in `units.sh` asserts settings for the new unit.
+
+**M3. The single authoritative inventory has no test.**
+- `authoritative_ledgers()` (`export.rs:85-117`) hard-codes its paths and has no injection seam.
+- Nothing tests its contents, the parsing of the publisher config directory, deduplication of the root publish config against `DEFAULT_PATH`, or the absent-directory path.
+- `run_with` tests pass a list in directly, so a ledger silently dropped from the list (the original Phase 3 M1 bug class) would pass CI.
+- **Fix:** take the fixed list and config directory as parameters and assert the expected set.
+
+## Low
+
+**L1. The docs claim an ownership check the code doesn't make.**
+- `docs/operations/ledger.md:67` says "Fixed sources require root ownership". But `merge` passes each file's own uid/gid as the expected owner for every source (`export.rs:146`), which drops the previous `(0,0)` check.
+- Ancestor checks still limit the exposure. Either require `(0,0)` for the fixed paths or fix the doc.
+
+**L2. Removing `deny_unknown_fields` from the shared `Record` type loosens it everywhere.**
+- At `ledger/types.rs:249` it is removed for every future decoder, not just export.
+- No production decoder exists today. A dedicated export-row type would keep `Record` strict.
+
+**L3. Rows from receiver ledgers carry self-asserted trust labels.**
+- A receiver runs as a DynamicUser that faces guest pushes; if compromised, it could write `trusted` rows of any kind into its own ledger. The export keeps those labels as written.
+- `source_ledger` makes this visible. Consider limiting each source to the record kinds it may write, or documenting that trust is only as good as its source.
+
+**L4. Missed or conflicting runs.**
+- After downtime, only the previous day is exported (documented). Backfilling the days that have no file is cheap.
+- A manual export to the same filename makes the timer run fail rather than skip.
+
+## What checked out
+- **Merge:** deterministic order (timestamp, then source path, then local ID), each row names its source, and trust labels survive.
+- **Format:** the JSONL is backward-compatible and only adds `source_ledger`.
+- **Untrusted text:** guest text stays bounded and labelled untrusted.
+- **Read-only:** no write transactions, no migrations, no `immutable=1`, and a 60-second busy timeout.
+- **Inventory:** it matches every `Ledger::open*` call in the source, and break-glass is written to the node ledger first.
+- **Permissions:** the export directory is `StateDirectory` 0700 with `UMask=0077`, and files are created exclusively at 0600.
+- **Timer:** the `%%` escaping and the brace-less `$day` inside the `sh -c` word are left for the shell, as intended.

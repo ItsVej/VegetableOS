@@ -1,0 +1,44 @@
+# #VOBP5T9 round 2 review (99981fe vs 6f09f62)
+
+**Verdict: CLEAN REVIEW at High and Medium.** All nine round 1 findings are fixed and I found no regressions. Two Low findings remain, and neither blocks the merge.
+
+**Tests:** `cargo test -p veg-node -p veg-common --locked --offline` passed on this checkout (85, 101, 4, 2 and 2 tests, 0 failures). I ran no image or systemd-namespace checks, so the runtime behaviour of the sandboxed unit still needs the ProBook bench run listed in the handoff.
+
+I applied the code-review, security-review and tdd checks directly, with no sub-agents. Only the code-review skill was loaded; I applied the other two from their criteria.
+
+## Round 1 findings
+
+| # | Status | Evidence |
+|---|---|---|
+| H1 | Fixed | `vegetableos-ledger-export.service:25` makes `/var/lib/vegetableos` (plus the optional broker and fleet-mcp directories) writable, so SQLite can recreate the WAL sidecars. All writers to the fixed ledgers run as root, so any sidecars the export leaves behind (root-owned, 0600) are harmless. A failure opening or reading one source now produces a coverage entry instead of ending the run (`export.rs:201-230`). |
+| H2 | Fixed | `ledger.md` documents only the hub-local `scp veg-hub:` pull. The ProxyJump and forwarding instructions are gone, and Phase 8 mTLS collection is noted. The jump policy is not widened. |
+| M1 | Fixed | The first line of the file is a coverage header with present, missing or not-applicable status. The fleet-MCP ledger is expected only when `/etc/vegetableos/role` says `hub`, the same check as `t3_access.rs:6`. Tests cover the header. |
+| M2 | Fixed | The full hardening baseline plus the DAC-only capability bounding set are in the unit. `units.sh:86-89` asserts every setting. |
+| M3 | Fixed | The inventory now takes the fixed list, config directory and path check as parameters. Tests assert the exact set, deduplication of `DEFAULT_PATH`, skipping non-JSON files, rejecting a malformed config, and an absent directory. |
+| L1 | Fixed | `source_owner` requires `(0,0)` for fixed paths, including when a publisher config also names them. |
+| L2 | Fixed | `Record` has `deny_unknown_fields` again. A separate `ExportRecord` carries the provenance field, and a test shows strict `Record` rejects an export row. |
+| L3 | Fixed | The docs now say a trust label is only as trustworthy as the ledger it came from. |
+| L4 | Fixed | An existing file is skipped successfully, an `AlreadyExists` race also skips, and the timer backfills seven days, oldest first. |
+
+## Reporting receiver WAL failures as coverage gaps: acceptable
+
+Running receivers are fine. `veg-publisher serve` keeps its ledger open for the life of the process (`veg-publisher/src/main.rs:103-107`), so the `-wal` and `-shm` files exist and the read-only open works. The gap only affects receivers that are stopped at 00:10, such as retired workspaces or failed instances.
+
+The obvious fix would make things worse. Making `/var/lib/private` writable would let the export create root-owned 0600 sidecars there. The capability bounding set has no `CAP_CHOWN`, and SQLite ignores a failed fchown. A read-only connection doesn't delete its sidecars when it closes, so they would stay behind. The receiver's dynamic user would then be unable to open its own ledger on the next start. Fixing it properly needs a design change, such as persistent WAL on the writer side. A visible coverage gap is the right trade-off for this task.
+
+## Low
+
+**L1. One malformed publisher config aborts the whole export, including node and broker coverage.**
+- **Where:** `crates/veg-node/src/export.rs:149-152`, and `:141` / `:143` for path-check failures.
+- **Scenario:** one bad file in `/etc/vegetableos/publisher/*.json` makes `sources()` fail before `merge`. No file is written for any of the seven days, and the only signal is a failed unit in the journal.
+- **Why it matters:** this goes against the remediation's own rule that a failing source becomes a coverage gap. The config is root-owned, so the impact is limited.
+- **Fix:** record the config path as `missing` with the parse error and keep going.
+
+**L2. The docs don't say how to recover data a coverage gap left out.**
+- **Where:** `docs/operations/ledger.md:96-99`.
+- **Problem:** existing daily files are never rewritten, so a `missing` receiver's events for that day only come back through a manual export. That export has to run as root outside the sandbox, to a new filename, for example `veg-node ledger export <day> /var/lib/vegetableos/exports/<day>.reexport.jsonl`.
+- **Fix:** add one sentence with that command. Otherwise the gap looks permanent to the owner.
+
+## Test gap (already acknowledged, not a defect)
+
+The 0500-directory regression test is rejected by the ledger's private-directory check before SQLite is reached. So it proves that one failing source doesn't stop the others, but it doesn't reproduce SQLite's CANTOPEN error inside a read-only mount. The bench run covers that.

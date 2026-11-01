@@ -57,7 +57,15 @@ impl Ledger {
     /// # Errors
     /// Rejects insecure paths and any schema version other than this binary's.
     pub fn open_read_only(path: &Path) -> Result<Self, String> {
-        Self::open_mode(path, (0, 0), true)
+        Self::open_read_only_owned(path, (0, 0))
+    }
+
+    /// Read an existing host-component ledger with an explicit owner.
+    /// Uses normal SQLite read-only WAL handling, never immutable=1 on live files.
+    /// # Errors
+    /// Rejects unsafe paths, ownership, schema versions and database failures.
+    pub fn open_read_only_owned(path: &Path, owner: (u32, u32)) -> Result<Self, String> {
+        Self::open_mode(path, owner, true)
     }
 
     /// Open host-only state owned by an explicit uid/gid (for host integrations

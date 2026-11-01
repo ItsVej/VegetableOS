@@ -82,6 +82,12 @@ for setting in 'Type=exec' 'DynamicUser=yes' 'CapabilityBoundingSet=' 'PrivateDe
   grep -qxF "$setting" "$discovery" || { echo "discovery missing $setting"; fail=1; }
 done
 
+# Export parses guest-influenced rows as root without network or general capabilities.
+ledger_export=/usr/lib/systemd/system/vegetableos-ledger-export.service
+for setting in 'CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH' 'PrivateNetwork=yes' 'SystemCallFilter=@system-service' 'SystemCallArchitectures=native' 'MemoryDenyWriteExecute=yes' 'RestrictNamespaces=yes' 'LockPersonality=yes' 'RestrictRealtime=yes' 'RestrictSUIDSGID=yes' 'ProtectKernelLogs=yes' 'ProtectClock=yes' 'ProtectHostname=yes' 'ProtectProc=invisible' 'ProtectSystem=strict' 'NoNewPrivileges=yes' 'PrivateDevices=yes' 'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' 'ProtectHome=yes' 'UMask=0077' 'ReadWritePaths=/var/lib/vegetableos -/var/lib/vegetableos/broker -/var/lib/vegetableos/fleet-mcp'; do
+  grep -qxF "$setting" "$ledger_export" || { echo "ledger export missing $setting"; fail=1; }
+done
+
 # Exercise the binary under the service's privilege class. The generic image has
 # no fleet public state, so advertisement must reach that check without root.
 unprivileged_node() {

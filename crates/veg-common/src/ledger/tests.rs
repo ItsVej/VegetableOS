@@ -846,3 +846,44 @@ fn oversized_page_row_keeps_trust_and_advances_cursor() {
     assert!(page[0].to_string().len() < 48 * 1024);
     assert_eq!(db.page(id, 1).unwrap()[0]["id"], next);
 }
+
+#[test]
+fn live_read_only_wal_reader_does_not_block_concurrent_writer() {
+    let (dir, mut writer) = database();
+    let path = dir.path().join("private/ledger.sqlite");
+    writer
+        .append("n", "b", Trust::Trusted, task(), None)
+        .unwrap();
+    // A write transaction already holds the reserved lock while export opens.
+    writer.conn.busy_timeout(Duration::ZERO).unwrap();
+    writer.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let reader = Ledger::open_read_only_owned(&path, owner(&dir)).unwrap();
+    reader.conn.execute_batch("BEGIN").unwrap();
+    assert_eq!(
+        reader
+            .records_for_day(now().unwrap() / 86400)
+            .unwrap()
+            .len(),
+        1
+    );
+    writer.conn.execute_batch("INSERT INTO records(timestamp_utc,node,actor,trust,kind,payload) SELECT timestamp_utc,node,actor,trust,kind,payload FROM records; COMMIT").unwrap();
+    // Snapshot stays stable while the concurrent WAL commit succeeds.
+    assert_eq!(
+        reader
+            .records_for_day(now().unwrap() / 86400)
+            .unwrap()
+            .len(),
+        1
+    );
+    reader.conn.execute_batch("COMMIT").unwrap();
+    assert_eq!(
+        reader
+            .records_for_day(now().unwrap() / 86400)
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(reader.conn.execute_batch(
+        "INSERT INTO records(timestamp_utc,node,actor,trust,kind,payload) SELECT timestamp_utc,node,actor,trust,kind,payload FROM records"
+    ).is_err());
+}
