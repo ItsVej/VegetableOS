@@ -9,6 +9,7 @@ mod net;
 mod panic;
 mod pool;
 mod snapshot;
+mod t3_access;
 mod vsock;
 mod workspace;
 

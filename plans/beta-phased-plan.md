@@ -1463,17 +1463,26 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
 
 - [ ] #VOBP4T9 Add **T3 Code remote access to workspace VMs** (founder decision 37): a per-workspace SSH target reached with
   `cloudflared access ssh` through the hub as jump host, the T3 Code runtime prerequisites in the workspace template
-  (Node is already there; any runtime T3 Code installs comes through the egress proxy allowlist or is baked into the
-  template), and `veg workspace ssh-config` that prints the owner's `~/.ssh/config` stanza. Start with a spike proving
-  T3 Code's SSH launch honours `ProxyCommand`/`ProxyJump`; pin the T3 runtime version the template supports; T3 Connect
-  and T3 pairing tokens never run or live in a guest (decision 42).
+  (Node 24, curl, tar and sha256sum already ship), and `veg workspace ssh-config` that prints the owner's
+  SSH stanza using the node's actual reserved address. **Parent decision (2026-11-01):** VegetableOS does not
+  ship, bake, pin or redistribute the T3 runtime. The owner's desktop installs its own runtime in
+  `~/.t3/runtime` through the proxy only after #VOBP4T2 passkey approval of release hosts (`github.com` and
+  the observed redirect `release-assets.githubusercontent.com`). This is owner-chosen third-party software,
+  like a workspace package install; the Apache-compatible rule for VegetableOS code/dependencies is not
+  engaged. The observed proprietary bundled Cursor SDK terms are the owner's concern. Decision 51 allows
+  only guest-local SSH pairing state; T3 Connect/account/cloud/provider credentials stay forbidden.
+  **As built:** hub-local jump-only principal, exact workspace TCP-22 nft exception and guest SSH policy;
+  lifecycle refresh, validators, CLI/unit tests and `cargo xtask itest t3-access` are implemented.
+  Keep unticked pending ProBook itest, real owner desktop/Access evidence and independent review.
+  Phase 8 must provide authenticated hub-to-node transport for overlapping node-local subnets.
+  See `docs/runbooks/t3-code.md` for pinned upstream findings and operational steps.
   - Evidence:
     - T3 Code opens a session in a workspace VM from the workstation through Access and the hub jump host.
-    - No credential is present in the guest (scan); Codex inside reaches models only through the broker.
+    - No credential other than decision-51 guest-local T3 pairing state is present in the guest (scan); Codex inside reaches models only through the broker.
     - The host runs no T3 Code runtime and no agent.
   - PR: parent `vob/p4/t8-web-configurator`.
     - **What:** use T3 Code against the fleet's workspaces.
-    - **Changed:** `crates/veg-hub/src/ssh_jump.rs`, `crates/veg-cli/src/workspace.rs`, `templates/ubuntu-26.04/**`, `docs/runbooks/t3-code.md`.
+    - **Changed:** `crates/veg-node/src/{t3_access,init,workspace,net}.rs`, `crates/veg-cli/src/workspace.rs`, `templates/ubuntu-26.04/**`, `docs/runbooks/t3-code.md`.
     - **Not changed:** host access (needs its own decision).
     - **Risks:** inbound SSH widening guest exposure (owner key only, via the hub; guest egress rules unchanged).
     - **Mermaid:**

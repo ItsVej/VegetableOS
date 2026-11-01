@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run inside the NIC-less workspace through incus exec, with no SSH access."""
 import errno
+import shutil
 import concurrent.futures
 import hashlib
 import json
@@ -527,3 +528,8 @@ print('TEMPLATE-GUEST-VSOCK PASS: only exact incus-agent executable on port 8443
 assert not pathlib.Path('/usr/local/bin/claude').exists()
 print('TEMPLATE-CREDENTIALS PASS: no provisioned keys/tokens or account credentials', flush=True)
 print(f"TEMPLATE-TOOLS PASS: {len(manifest['tools'])} offline version checks", flush=True)
+
+# Desktop-managed T3 is owner-installed; only generic prerequisites ship here.
+for tool in ('curl', 'tar', 'sha256sum'):
+    assert shutil.which(tool), tool
+assert not pathlib.Path('/home/ubuntu/.t3/runtime').exists()

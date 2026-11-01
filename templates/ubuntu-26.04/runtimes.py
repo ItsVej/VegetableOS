@@ -126,7 +126,12 @@ def install(root, cache, artifacts):
 
     # Shared by clean Bash and Fish login shells. Mise is available on demand;
     # there is deliberately no global mise activation/shim directory.
-    env = {'VOLTA_HOME': '/home/ubuntu/.volta', 'DO_NOT_TRACK': '1',
+    env = {'https_proxy': 'http://10.231.0.1:4750',
+           'http_proxy': 'http://10.231.0.1:4750',
+           'HTTPS_PROXY': 'http://10.231.0.1:4750',
+           'HTTP_PROXY': 'http://10.231.0.1:4750',
+           'no_proxy': '127.0.0.1,localhost,10.231.0.1', 'NO_PROXY': '127.0.0.1,localhost,10.231.0.1',
+           'VOLTA_HOME': '/home/ubuntu/.volta', 'DO_NOT_TRACK': '1',
            'MISE_DISABLE_UPDATE_WARNING': '1', 'MISE_OFFLINE': '1',
            'PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS': 'false',
            'DOTNET_CLI_TELEMETRY_OPTOUT': '1',

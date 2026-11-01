@@ -170,6 +170,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
             || n == "containment-1"
             || n == "egress"
             || n == "owner-plane"
+            || n == "t3-access"
     }) {
         // Only the offline worktree suite requires the prebuilt image.
         output(Command::new("docker").args([
@@ -361,6 +362,10 @@ pub fn workspace_test() -> Result<(), String> {
     offline_test("workspace")
 }
 
+pub fn t3_access_test() -> Result<(), String> {
+    offline_test("t3-access")
+}
+
 pub fn egress_test() -> Result<(), String> {
     offline_test("egress")
 }
@@ -386,6 +391,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
             | "egress"
             | "containment-2"
             | "owner-plane"
+            | "t3-access"
     );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
@@ -444,6 +450,8 @@ fn offline_test(suite: &str) -> Result<(), String> {
         "OWNER-PLANE-SUITE-COMPLETE"
     } else if suite == "guest-mcp" {
         "GUEST-MCP-SUITE-COMPLETE"
+    } else if suite == "t3-access" {
+        "T3-ACCESS-SUITE-COMPLETE"
     } else if suite == "egress" {
         "EGRESS-SUITE-COMPLETE"
     } else if suite == "containment-1" {
@@ -500,6 +508,25 @@ fn prepare_offline_test(
     } else {
         include_bytes!("../itest/pool.sh")
     };
+    let t3_script;
+    let script = if suite == "t3-access" {
+        // Preserve every egress assertion. Initialize the current hub policy
+        // immediately after the suite installs the current node binary.
+        t3_script = format!(
+            "{}\n{}",
+            include_str!("../itest/egress.sh").replace(
+                "export PATH=/run/workspace-bin:/usr/sbin:/usr/bin",
+                concat!(
+                    "export PATH=/run/workspace-bin:/usr/sbin:/usr/bin\n",
+                    include_str!("../itest/t3-access-setup.sh")
+                )
+            ),
+            include_str!("../itest/t3-access.sh")
+        );
+        t3_script.as_bytes()
+    } else {
+        script
+    };
     fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
     if matches!(
         suite,
@@ -511,6 +538,7 @@ fn prepare_offline_test(
             | "egress"
             | "containment-2"
             | "owner-plane"
+            | "t3-access"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
@@ -568,11 +596,14 @@ fn prepare_offline_test(
                             | "egress"
                             | "containment-2"
                             | "owner-plane"
+                            | "t3-access"
                     ) {
                         vec![if suite == "guest-mcp" {
                             "--guest-mcp"
                         } else if suite == "containment-1" {
                             "--containment"
+                        } else if suite == "t3-access" {
+                            "--t3-access"
                         } else if suite == "egress" || suite == "containment-2" {
                             "--egress"
                         } else if suite == "owner-plane" {

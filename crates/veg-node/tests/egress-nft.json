@@ -12,7 +12,7 @@
         "handle": 1,
         "type": "filter",
         "hook": "prerouting",
-        "prio": -300,
+        "prio": -150,
         "policy": "accept"
       }
     },
@@ -24,7 +24,7 @@
         "handle": 7,
         "type": "filter",
         "hook": "input",
-        "prio": -300,
+        "prio": -150,
         "policy": "accept"
       }
     },
@@ -36,7 +36,7 @@
         "handle": 13,
         "type": "filter",
         "hook": "forward",
-        "prio": -300,
+        "prio": -150,
         "policy": "accept"
       }
     },
@@ -48,7 +48,7 @@
         "handle": 16,
         "type": "filter",
         "hook": "output",
-        "prio": -300,
+        "prio": -150,
         "policy": "accept"
       }
     },

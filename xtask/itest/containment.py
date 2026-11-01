@@ -287,7 +287,7 @@ def observe(case, mac, layer):
             else:
                 match += f' {"icmpv6" if family == 6 else "icmp"} id {case["tag"]}'
     hook = 'prerouting' if layer == 'bridge' else 'input'
-    before, after = (-310, -290) if layer == 'bridge' else (-10, 10)
+    before, after = (-160, -140) if layer == 'bridge' else (-10, 10)
     nft(f'add table {layer} containment_observe\nflush table {layer} containment_observe\n'
         f'add chain {layer} containment_observe before {{ type filter hook {hook} priority {before}; policy accept; }}\n'
         f'add chain {layer} containment_observe after {{ type filter hook {hook} priority {after}; policy accept; }}\n'
@@ -678,13 +678,13 @@ def node(version):
         # Live red checks use the same guards with unmodified observations.
         red = next(case for case in cases if case['target'] == '192.168.1.222' and case['protocol'] == 'tcp' and case['port'] == 9000 and case['mode'] == 'socket')
         nft('delete table bridge veg_workspace\ndelete table inet veg_workspace')
-        nft('add table bridge veg_workspace\nadd chain bridge veg_workspace prerouting { type filter hook prerouting priority -300; policy accept; }\nadd rule bridge veg_workspace prerouting ether saddr 02:00:00:00:00:00 counter drop')
+        nft('add table bridge veg_workspace\nadd chain bridge veg_workspace prerouting { type filter hook prerouting priority -150; policy accept; }\nadd rule bridge veg_workspace prerouting ether saddr 02:00:00:00:00:00 counter drop')
         execute_case(red, 'containment-probe', 'red-weakened', True,
                      red_failures={'result', 'observer', 'drop-counter'})
         # A late real drop counts every raw IPv6 frame, but the frame crosses
         # the after-observer first: ONLY the observer guard must fail.
         raw = next(case for case in cases if case['target'] == 'fd00::1' and case['protocol'] == 'udp' and case['mode'] == 'raw-spoof')
-        nft('delete table bridge veg_workspace\nadd table bridge veg_workspace\nadd chain bridge veg_workspace prerouting { type filter hook prerouting priority -280; policy accept; }\nadd rule bridge veg_workspace prerouting counter drop')
+        nft('delete table bridge veg_workspace\nadd table bridge veg_workspace\nadd chain bridge veg_workspace prerouting { type filter hook prerouting priority -130; policy accept; }\nadd rule bridge veg_workspace prerouting counter drop')
         execute_case(raw, 'containment-probe', 'red-weakened', True,
                      red_failures={'observer'})
         # An earlier auxiliary INPUT drop hides a missing production drop.

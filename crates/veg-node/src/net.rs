@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 const TABLE: &str = "veg_workspace";
 const BRIDGE: &str = "vegbr-ws";
 #[allow(clippy::too_many_lines)] // Keep the complete declarative fence in one auditable generator.
-fn objects() -> Vec<Value> {
+fn objects_at(addresses: &[String]) -> Vec<Value> {
     let mut objects = Vec::new();
     for (family, chains) in [
         (
@@ -33,7 +33,7 @@ fn objects() -> Vec<Value> {
             objects.push(json!({"set":{"family":family,"table":TABLE,"name":"egress_sources","type":"ipv4_addr","size":65535,"flags":["dynamic"]}}));
         }
         for (chain, keys) in chains {
-            objects.push(json!({"chain":{"family":family,"table":TABLE,"name":chain,"type":"filter","hook":chain,"prio":if family == "inet" { 0 } else { -300 },"policy":"accept"}}));
+            objects.push(json!({"chain":{"family":family,"table":TABLE,"name":chain,"type":"filter","hook":chain,"prio":if family == "inet" { 0 } else if family == "bridge" { -150 } else { -300 },"policy":"accept"}}));
             let mut matches: Vec<_> = keys
                 .into_iter()
                 .map(|key| (key, if family == "arp" { "ws-*" } else { BRIDGE }))
@@ -127,6 +127,32 @@ fn objects() -> Vec<Value> {
                     );
                 }
             }
+            // Bridge conntrack attaches at -200. Run at -150 so replies can be
+            // checked here as well as inet INPUT. Never admit forwarded peers.
+            if family != "arp" && chain != "forward" && !addresses.is_empty() {
+                let outgoing = chain == "output";
+                let key = if family == "bridge" {
+                    if outgoing { "obrname" } else { "ibrname" }
+                } else if outgoing {
+                    "oifname"
+                } else {
+                    "iifname"
+                };
+                let mut expr = vec![
+                    json!({"match":{"op":"==","left":{"meta":{"key":key}},"right":BRIDGE}}),
+                    json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":if outgoing {"saddr"} else {"daddr"}}},"right":veg_common::egress::HOST}}),
+                    json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":if outgoing {"daddr"} else {"saddr"}}},"right":{"set":addresses}}}),
+                    json!({"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":if outgoing {"dport"} else {"sport"}}},"right":22}}),
+                ];
+                if !outgoing {
+                    expr.push(json!({"match":{"op":"==","left":{"ct":{"key":"state"}},"right":"established"}}));
+                }
+                expr.push(json!({"counter":{"packets":0,"bytes":0}}));
+                expr.push(json!({"accept":null}));
+                objects.push(
+                    json!({"rule":{"family":family,"table":TABLE,"chain":chain,"expr":expr}}),
+                );
+            }
             for (key, interface) in matches {
                 objects.push(json!({"rule":{"family":family,"table":TABLE,"chain":chain,"expr":[
                     {"match":{"op":"==","left":{"meta":{"key":key}},"right":interface}}, {"counter":{"packets":0,"bytes":0}}, {"drop":null}
@@ -135,6 +161,14 @@ fn objects() -> Vec<Value> {
         }
     }
     objects
+}
+#[cfg(test)]
+fn objects() -> Vec<Value> {
+    objects_at(&[])
+}
+#[cfg(test)]
+fn validate(live: &Value) -> Result<(), String> {
+    validate_at(live, &[])
 }
 // nft removes only redundant payload dependencies on listing. Canonicalise
 // those implications on both sides; never remove a standalone protocol guard.
@@ -172,6 +206,24 @@ fn normalize(mut object: Value) -> Value {
                     })))
         });
         for e in expr {
+            // Anonymous sets have no semantic order; nft may sort addresses.
+            if e["match"]["left"]["payload"]["protocol"] == "ip"
+                && let Some(set) = e
+                    .get_mut("match")
+                    .and_then(|m| m.get_mut("right"))
+                    .and_then(|r| r.get_mut("set"))
+                    .and_then(Value::as_array_mut)
+            {
+                set.sort_by_key(Value::to_string);
+            }
+            // nft folds a singleton anonymous address set to a scalar.
+            if e["match"]["left"]["payload"]["protocol"] == "ip"
+                && e["match"]["right"]["set"]
+                    .as_array()
+                    .is_some_and(|v| v.len() == 1)
+            {
+                e["match"]["right"] = e["match"]["right"]["set"][0].clone();
+            }
             // A single state bit listed as 'in' is equivalent to equality.
             if e["match"]["left"] == json!({"ct":{"key":"state"}})
                 && e["match"]["op"] == "in"
@@ -188,8 +240,8 @@ fn normalize(mut object: Value) -> Value {
     }
     object
 }
-fn validate(live: &Value) -> Result<(), String> {
-    let expected: Vec<_> = objects().into_iter().map(normalize).collect();
+fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
+    let expected: Vec<_> = objects_at(addresses).into_iter().map(normalize).collect();
     let mut actual = Vec::new();
     for object in live["nftables"]
         .as_array()
@@ -343,7 +395,10 @@ pub fn check() -> Result<(), String> {
     bridge_filtering()?;
     check_bridge()?;
     let rules = crate::workspace::command("/usr/sbin/nft", &["-j", "list", "ruleset"], None)?;
-    validate(&serde_json::from_str(&rules).map_err(|e| e.to_string())?)
+    validate_at(
+        &serde_json::from_str(&rules).map_err(|e| e.to_string())?,
+        &crate::t3_access::addresses()?,
+    )
 }
 fn disable_forwarding(path: &std::path::Path) -> Result<(), String> {
     std::fs::write(path, "0").map_err(|e| e.to_string())?;
@@ -360,6 +415,7 @@ pub fn ensure() -> Result<(), String> {
     // Incus requires bridge netfilter for the per-NIC IPv4/IPv6 spoofing guard.
     // This runs on the node, never in the CLI or on the development bench.
     crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
+    crate::workspace::command("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
     bridge_filtering()?;
     // Replacement resets egress_sources: the cap counts new connections since
     // this ensure(), not older connections still alive across replacement.
@@ -371,7 +427,11 @@ pub fn ensure() -> Result<(), String> {
         commands.push(json!({"add":{"table":{"family":family,"name":TABLE}}}));
         commands.push(json!({"delete":{"table":{"family":family,"name":TABLE}}}));
     }
-    commands.extend(objects().into_iter().map(|o| json!({"add":o})));
+    commands.extend(
+        objects_at(&crate::t3_access::addresses()?)
+            .into_iter()
+            .map(|o| json!({"add":o})),
+    );
     crate::workspace::command(
         "/usr/sbin/nft",
         &["-j", "-f", "-"],
@@ -584,5 +644,62 @@ mod tests {
             }
         }
         assert!(validate(&accept).is_err());
+    }
+}
+
+#[cfg(test)]
+mod t3_tests {
+    use super::*;
+    #[test]
+    fn ssh_exception_is_exact_and_every_mutation_is_rejected() {
+        let addresses = vec!["10.231.2.3".into(), "10.231.4.5".into()];
+        let live = json!({"nftables":objects_at(&addresses)});
+        assert!(validate_at(&live, &addresses).is_ok());
+        assert!(validate_at(&live, &[]).is_err());
+        let mut reordered = live.clone();
+        for rule in reordered["nftables"].as_array_mut().unwrap() {
+            if let Some(expr) = rule
+                .get_mut("rule")
+                .and_then(|r| r.get_mut("expr"))
+                .and_then(Value::as_array_mut)
+            {
+                for e in expr {
+                    if e["match"]["left"]["payload"]["protocol"] == "ip"
+                        && let Some(set) = e
+                            .get_mut("match")
+                            .and_then(|m| m.get_mut("right"))
+                            .and_then(|r| r.get_mut("set"))
+                            .and_then(Value::as_array_mut)
+                    {
+                        set.reverse();
+                    }
+                }
+            }
+        }
+        assert!(validate_at(&reordered, &addresses).is_ok());
+
+        for (i, object) in live["nftables"].as_array().unwrap().iter().enumerate() {
+            let Some(expr) = object["rule"]["expr"].as_array() else {
+                continue;
+            };
+            if !expr.iter().any(|e| e["match"]["right"] == 22) {
+                continue;
+            }
+            // Every SSH guard is necessary: source, destination, interface,
+            // port and reply state. Removing even one must fail validation.
+            for j in 0..expr.len() {
+                let mut bad = live.clone();
+                bad["nftables"][i]["rule"]["expr"]
+                    .as_array_mut()
+                    .unwrap()
+                    .remove(j);
+                assert!(validate_at(&bad, &addresses).is_err());
+            }
+        }
+        for replacement in ["192.168.1.1", "10.231.0.0/16"] {
+            let bad: Value =
+                serde_json::from_str(&live.to_string().replace("10.231.2.3", replacement)).unwrap();
+            assert!(validate_at(&bad, &addresses).is_err());
+        }
     }
 }

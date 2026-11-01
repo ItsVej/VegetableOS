@@ -18,6 +18,18 @@ pub fn address_candidate(project: &str, probe: u32) -> String {
     format!("10.231.{}.{}", 1 + slot / 254, 1 + slot % 254)
 }
 
+/// Canonical addresses in the workspace allocator's pool (not the host).
+#[must_use]
+pub fn valid_workspace_address(value: &str) -> bool {
+    value.parse::<std::net::Ipv4Addr>().is_ok_and(|ip| {
+        let b = ip.octets();
+        b[..2] == [10, 231]
+            && (1..=254).contains(&b[2])
+            && (1..=254).contains(&b[3])
+            && ip.to_string() == value
+    })
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
