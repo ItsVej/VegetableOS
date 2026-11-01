@@ -1,0 +1,43 @@
+**Verdict: not a clean review, but only one low finding remains.** All six round-1 findings are fixed, I found no regressions, and nothing in the new code widens isolation.
+
+**What I ran:** `cargo test -p veg-node --locked --offline` on `db-xps-02`, in this worktree, at 74c6588. It passed: 109 unit tests and the 2 fleet tests, 0 failed. I did not run the Incus integration tests (`cargo xtask itest workspace` / `restore`); they still need the ProBook bench.
+
+## Round 1 findings
+
+- **M1 (relabel hides the real guest image): fixed.**
+  - `guest-image.json` is written durably (fsynced, mode 0600) in the snapshot journal directory, which is outside guest rollback. It stores `image.version` and a fingerprint check of `volatile.base_image`.
+  - Once written it is never replaced; only `forget` removes it, when the workspace is deleted.
+  - `verify`, `status`, `list` and `snapshots` print "guest image X, config Y". New snapshots store the image record, and older snapshots show "unknown".
+  - I checked that every workspace has `image.version`: `create` has required the image's `properties.version` since #VOBP2T6 (`workspace.rs:468`). So the new requirement can't break snapshot capture for existing workspaces.
+- **L1 (deleted workspace inherits an old egress policy): fixed.**
+  - `create` uses `register_network(.., false)` and refuses an older template's reservation before allocating anything.
+  - `start` now checks the reservation before the VM starts (`workspace.rs:519`). An old reservation also needs a `template-upgrade.json` whose target is the current template and whose sources include that old version.
+  - Deleting a workspace removes the whole journal directory, including the upgrade record, so a recreated workspace can't reuse it.
+  - When an upgrade is re-run, the earlier sources are carried over and checked for direction.
+- **L2 (thin-metadata estimate): fixed.**
+  - Metadata is now charged as `ceil(bytes / chunk) × 64 B + 32 MiB`, using the real `chunk_size` from `lvs`. If that is missing it falls back to 64 KiB, the LVM minimum and so the most conservative value.
+  - A chunk size below 512 bytes or not finite is refused. Both boundary cases are tested.
+- **L3 (test gaps): fixed.**
+  - All four requested unit tests are present.
+  - The itest now looks for the exact message `workspace config mismatch: security.guestapi`. It can reach that message because `upgrade` calls `upgraded_instance` → `validate_instance` before anything else could refuse.
+- **L4 (no direction or format check): fixed.**
+  - Versions must be canonical numbers: `03.1.0`, `garbage` and empty are refused.
+  - Downgrades are refused for both the live VM and saved snapshots.
+  - The upgrade record now stores `live_source` and `direction`.
+  - The docs explain how to remove an incompatible snapshot pair.
+- **P1 (task ID): fixed** in the commit subject. Renaming the branch and renumbering the plan were left to you.
+
+## New finding
+
+**L1. An existing `guest-image.json` is trusted without checking it belongs to the current VM.** `crates/veg-node/src/snapshot.rs:202-209`
+
+- When the file exists, `guest_image` returns it without comparing its `fingerprint` to the live `volatile.base_image`.
+- **Failure scenario:**
+  1. `delete` removes the VM and the volume (`workspace.rs:555, 562`) but is interrupted before `forget` (`:563`).
+  2. Nothing remains in Incus, so the next `create alpha` goes ahead.
+  3. `create` (`:492`) then reads the previous VM's record.
+  4. From then on, `verify`, `status`, `list`, `snapshots` and every new snapshot record report the old VM's image fingerprint. If the template image was re-imported under the same version, that is not the image the new VM booted from.
+- This is the kind of misleading provenance M1 was meant to prevent, though it only happens after an interrupted delete.
+- **Suggested fix:** when the record exists and the instance has `volatile.base_image`, refuse if the two fingerprints differ ("stale guest-image record; inspect"). Upgrades never change `volatile.base_image`, so a real upgrade still passes. Add a unit test where the stored and live fingerprints differ and expect a refusal.
+
+To reach a clean review, fix L1 or explicitly accept it. The two bench itests still need to run on the ProBook before merge.

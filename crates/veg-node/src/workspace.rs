@@ -96,7 +96,7 @@ fn command_inner(
 }
 
 use serde_json::{Value, json};
-const TEMPLATE: &str = "ubuntu-26.04-3.2.0";
+pub(crate) const TEMPLATE: &str = "ubuntu-26.04-3.2.0";
 fn tap_name(project: &str) -> String {
     // IFNAMSIZ is 16 including NUL. Incus refuses a name already in use; a
     // truncated-digest collision fails creation rather than sharing a port.
@@ -178,6 +178,11 @@ pub(crate) fn validate_instance(instance: &Value, project: &str) -> Result<(), S
         .ok_or("expected config")?
     {
         if config.get(key) != Some(value) {
+            if key == "user.vegetableos.template" {
+                return Err(format!(
+                    "workspace template differs from {TEMPLATE}; run veg-node workspace upgrade {project} explicitly"
+                ));
+            }
             return Err(format!("workspace config mismatch: {key}"));
         }
     }
@@ -201,15 +206,35 @@ pub(crate) fn instance_path(project: &str) -> String {
 pub(crate) fn volume_path(project: &str) -> String {
     format!("/storage-pools/workspaces/volumes/custom/ws-{project}")
 }
+pub(crate) const DEFAULT_SIZE_GIB: u64 = 4;
+pub(crate) fn size_gib(text: &str) -> Result<u64, String> {
+    let size = text
+        .strip_suffix("GiB")
+        .and_then(|n| n.parse::<u64>().ok())
+        .filter(|n| (1..=1024).contains(n) && format!("{n}GiB") == text)
+        .ok_or("workspace size must be a whole 1–1024 GiB, written as e.g. 8GiB")?;
+    Ok(size)
+}
+#[cfg(test)]
 fn volume_config(project: &str) -> Value {
-    json!({"size":"4GiB", "user.vegetableos.project":project})
+    volume_config_size(project, DEFAULT_SIZE_GIB)
+}
+fn volume_config_size(project: &str, size: u64) -> Value {
+    json!({"size":format!("{size}GiB"), "user.vegetableos.project":project})
 }
 pub(crate) fn validate_volume(volume: &Value, project: &str) -> Result<(), String> {
     if volume["name"] != format!("ws-{project}")
         || volume["type"] != "custom"
         || volume["content_type"] != "block"
         || !volume["config"].as_object().is_some_and(|config| {
-            let expected = volume_config(project);
+            let Some(size) = config
+                .get("size")
+                .and_then(Value::as_str)
+                .and_then(|s| size_gib(s).ok())
+            else {
+                return false;
+            };
+            let expected = volume_config_size(project, size);
             expected.as_object().is_some_and(|expected| {
                 expected.iter().all(|(k, v)| config.get(k) == Some(v))
                     && config
@@ -327,7 +352,7 @@ fn allocations_in(dir: &Path) -> Result<Vec<(String, String)>, String> {
     Ok(result)
 }
 
-fn register_network(project: &str) -> Result<(), String> {
+fn register_network(project: &str, allow_old: bool) -> Result<(), String> {
     let dir = Path::new("/var/lib/vegetableos-egress");
     match fs::DirBuilder::new().mode(0o755).create(dir) {
         Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
@@ -357,13 +382,42 @@ fn register_network(project: &str) -> Result<(), String> {
                 .map_err(|e| e.to_string())
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if fs::read_to_string(path).map_err(|e| e.to_string())? != value {
+            let saved = fs::read_to_string(path).map_err(|e| e.to_string())?;
+            if allow_old {
+                let identity: Value = serde_json::from_str(&saved).map_err(|e| e.to_string())?;
+                let template = identity["template"]
+                    .as_str()
+                    .ok_or("missing reservation template")?;
+                if template != TEMPLATE {
+                    crate::snapshot::require_reserved_upgrade(project, template)?;
+                }
+            }
+            if !reservation_matches(&saved, project, allow_old)? {
                 return Err("workspace IPv4 reservation changed; refusing".into());
             }
             Ok(())
         }
         Err(e) => Err(e.to_string()),
     }
+}
+
+// A reservation retains its original egress-policy version across workspace
+// upgrades. Updating VM metadata must not silently select another allowlist.
+fn reservation_matches(text: &str, project: &str, allow_old: bool) -> Result<bool, String> {
+    let identity: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let template = identity["template"]
+        .as_str()
+        .ok_or("missing reservation template")?;
+    if !template.starts_with("ubuntu-26.04-")
+        || template.len() > 80
+        || !template
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b))
+    {
+        return Err("invalid reservation template".into());
+    }
+    Ok((allow_old || template == TEMPLATE)
+        && identity == json!({"workspace":project,"template":template}))
 }
 
 fn configure_network(project: &str) -> Result<(), String> {
@@ -390,21 +444,27 @@ fn configure_network(project: &str) -> Result<(), String> {
     Err("guest static network provisioning failed; workspace remains fenced".into())
 }
 
-fn create(project: &str) -> Result<(), String> {
+fn create(project: &str, size: u64) -> Result<(), String> {
     if get_instance(project)?.is_some() {
         checked_instance(project)?;
+        let volume = get_volume(project)?.ok_or("missing workspace volume")?;
+        if volume["config"]["size"] != format!("{size}GiB") {
+            return Err("existing workspace size differs; create never resizes a volume".into());
+        }
         crate::t3_access::sync()?;
         crate::net::ensure()?;
         println!("WORKSPACE-UNCHANGED: {project} already exists");
         return Ok(());
     }
+    crate::snapshot::require_no_guest_image(project)?;
     if get_volume(project)?.is_some() {
         return Err(
             "workspace volume already exists without VM; inspect partial creation before retry"
                 .into(),
         );
     }
-    register_network(project)?;
+    crate::pool::workspace_admit(size)?;
+    register_network(project, false)?;
     // Resolve a local immutable image fingerprint before allocating anything.
     // An alias is never followed remotely and no Incus remote is consulted.
     let alias = crate::incus::api("GET", &format!("/images/aliases/{TEMPLATE}"), None, false)?
@@ -427,7 +487,7 @@ fn create(project: &str) -> Result<(), String> {
         "POST",
         "/storage-pools/workspaces/volumes/custom",
         Some(
-            &json!({"name":format!("ws-{project}"),"type":"custom","content_type":"block","config":volume_config(project)}),
+            &json!({"name":format!("ws-{project}"),"type":"custom","content_type":"block","config":volume_config_size(project, size)}),
         ),
         false,
     )?;
@@ -441,13 +501,17 @@ fn create(project: &str) -> Result<(), String> {
         ),
         false,
     )?;
-    checked_instance(project)?;
+    let instance = checked_instance(project)?;
+    crate::snapshot::guest_image(project, &instance)?;
     crate::t3_access::sync()?;
     crate::net::ensure()?;
     println!("WORKSPACE-CREATED: {project} (stopped; /workspace is guest-local btrfs)");
     Ok(())
 }
 pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
+    lifecycle_size(action, project, DEFAULT_SIZE_GIB)
+}
+fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(), String> {
     if matches!(action, "create" | "start" | "unfreeze") {
         crate::panic::allow_operations()?;
     }
@@ -461,9 +525,11 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
         crate::net::ensure()?;
     }
     match action {
-        "create" => create(project),
+        "create" => create(project, size),
+        "upgrade" => upgrade(project),
         "start" => {
             let instance = checked_instance(project)?;
+            register_network(project, true)?;
             crate::net::check()?;
             crate::vsock::check()?;
             match instance["status_code"].as_u64() {
@@ -474,7 +540,6 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
                 }
                 _ => return Err("workspace is neither stopped nor running; inspect it".into()),
             }
-            register_network(project)?;
             configure_network(project)?;
             crate::t3_access::provision(project)?;
             Ok(())
@@ -519,8 +584,15 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
             crate::net::ensure()?;
             Ok(())
         }
+        "status" => {
+            let instance = get_instance(project)?.ok_or("workspace does not exist")?;
+            println!("{project}: {}", instance["status"]);
+            println!("{}", crate::snapshot::image_status(project, &instance)?);
+            Ok(())
+        }
         "verify" => {
-            checked_instance(project)?;
+            let instance = checked_instance(project)?;
+            println!("{}", crate::snapshot::image_status(project, &instance)?);
             crate::net::check()?;
             crate::vsock::check()?;
             println!("WORKSPACE-ISOLATION PASS: {project}");
@@ -530,10 +602,99 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
     }
 }
 
+fn template_version(template: &str) -> Result<[u64; 3], String> {
+    let parts: Vec<_> = template
+        .strip_prefix("ubuntu-26.04-")
+        .ok_or("invalid source template version")?
+        .split('.')
+        .collect();
+    if parts.len() != 3 {
+        return Err("invalid source template version".into());
+    }
+    let mut version = [0; 3];
+    for (i, part) in parts.iter().enumerate() {
+        version[i] = part
+            .parse::<u64>()
+            .map_err(|_| "invalid source template version")?;
+        if version[i].to_string() != *part {
+            return Err("invalid source template version".into());
+        }
+    }
+    Ok(version)
+}
+pub(crate) fn upgrade_direction(source: &str) -> Result<&'static str, String> {
+    match template_version(source)?.cmp(&template_version(TEMPLATE)?) {
+        std::cmp::Ordering::Greater => {
+            Err("template downgrade refused; use a node supporting the newer config version".into())
+        }
+        std::cmp::Ordering::Equal => Ok("unchanged"),
+        std::cmp::Ordering::Less => Ok("upgrade"),
+    }
+}
+
+/// Upgrade only version metadata. All isolation settings must already match
+/// the current template exactly; guest disk contents are never rewritten.
+pub(crate) fn upgraded_instance(instance: &Value, project: &str) -> Result<Value, String> {
+    upgrade_direction(
+        instance["expanded_config"]["user.vegetableos.template"]
+            .as_str()
+            .unwrap_or(""),
+    )?;
+    let mut upgraded = instance.clone();
+    upgraded["expanded_config"]["user.vegetableos.template"] = json!(TEMPLATE);
+    validate_instance(&upgraded, project)?;
+    Ok(upgraded)
+}
+pub(crate) fn apply_template(project: &str, instance: &Value) -> Result<(), String> {
+    apply_template_with(project, instance, |method, path, body| {
+        crate::incus::api(method, path, Some(body), false).map(|_| ())
+    })
+}
+fn apply_template_with(
+    project: &str,
+    instance: &Value,
+    send: impl FnOnce(&str, &str, &Value) -> Result<(), String>,
+) -> Result<(), String> {
+    let upgraded = upgraded_instance(instance, project)?;
+    send(
+        "PATCH",
+        &instance_path(project),
+        &json!({"config":{"user.vegetableos.template":upgraded["expanded_config"]["user.vegetableos.template"]}}),
+    )?;
+    Ok(())
+}
+fn upgrade(project: &str) -> Result<(), String> {
+    crate::snapshot::allow_start(project)?;
+    let instance = get_instance(project)?.ok_or("workspace does not exist")?;
+    if instance["status_code"] != 102 {
+        return Err("stop workspace before explicit template upgrade (use local Incus if the old version refuses stop)".into());
+    }
+    upgraded_instance(&instance, project)?;
+    validate_volume(
+        &get_volume(project)?.ok_or("missing workspace volume")?,
+        project,
+    )?;
+    crate::snapshot::guest_image(project, &instance)?;
+    crate::snapshot::authorize_upgrade(
+        project,
+        instance["expanded_config"]["user.vegetableos.template"]
+            .as_str()
+            .ok_or("missing source template version")?,
+    )?;
+    apply_template(project, &instance)?;
+    checked_instance(project)?;
+    println!(
+        "WORKSPACE-UPGRADED: {project} to {TEMPLATE}; config metadata only, guest software unchanged"
+    );
+    Ok(())
+}
+
 // Snapshot recovery can resume a VM; those resumes also check the full guard in state().
 pub(crate) fn allow_command(args: &[String]) -> Result<(), String> {
     // `snapshot <p> --stop` restarts the VM afterwards, so it needs the full check up front.
-    if matches!(args, [action, _] if matches!(action.as_str(), "create" | "start"))
+    if args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "create" | "start" | "upgrade"))
         || matches!(args, [action, _, _, flag, _] if action == "restore" && flag == "--approval")
         || matches!(args, [action, _, flag] if action == "snapshot" && flag == "--stop")
     {
@@ -558,10 +719,28 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if !cfg!(test) && crate::init::effective_uid()? != "0" {
         return Err("workspace requires effective uid 0 on the node".into());
     }
+    if args == ["list"] {
+        let _lock = operation_lock()?;
+        let instances = crate::incus::api("GET", "/instances?recursion=1", None, false)?
+            .ok_or("missing instances")?;
+        for instance in instances.as_array().ok_or("invalid instance list")? {
+            if let Some(project) = instance["expanded_config"]["user.vegetableos.project"].as_str()
+            {
+                validate_name(project)?;
+                println!(
+                    "{project}: {} {}",
+                    instance["status"],
+                    crate::snapshot::image_status(project, instance)?
+                );
+            }
+        }
+        return Ok(());
+    }
     if !crate::snapshot::accepts(args)
-        && !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"verify"))
+        && !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"verify"|"status"|"upgrade"))
+        && !matches!(args, [action,_,flag,_] if action == "create" && flag == "--size")
     {
-        return Err("usage: veg-node workspace create|start|stop|delete|verify|snapshot|snapshots <project>; snapshot <project> [--stop]; restore <project> <snapshot> --prepare|--approval <file>|--break-glass; snapshot-tick".into());
+        return Err("usage: veg-node workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshot|snapshots <project>; list; snapshot <project> [--stop]; restore <project> <snapshot> --prepare|--approval <file>|--break-glass; snapshot-tick".into());
     }
     if args.len() > 1 {
         validate_name(&args[1])?;
@@ -571,7 +750,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if crate::snapshot::accepts(args) {
         crate::snapshot::run(args)
     } else {
-        lifecycle(&args[0], &args[1])
+        lifecycle_size(
+            &args[0],
+            &args[1],
+            if args.len() == 4 {
+                size_gib(&args[3])?
+            } else {
+                DEFAULT_SIZE_GIB
+            },
+        )
     }
 }
 
@@ -593,6 +780,102 @@ mod tests {
         assert!(lock_file(&path).is_err());
         drop(next);
         assert!(lock_file(&path).is_ok());
+    }
+    #[test]
+    fn create_refuses_old_tombstone_but_start_preserves_policy() {
+        let old = json!({"workspace":"alpha","template":"ubuntu-26.04-3.1.0"}).to_string();
+        assert!(!reservation_matches(&old, "alpha", false).unwrap());
+        assert!(reservation_matches(&old, "alpha", true).unwrap());
+        let current = json!({"workspace":"alpha","template":TEMPLATE}).to_string();
+        assert!(reservation_matches(&current, "alpha", false).unwrap());
+    }
+    #[test]
+    fn upgrade_rejects_missing_malformed_and_newer_sources() {
+        for version in [
+            Value::Null,
+            json!(""),
+            json!("garbage"),
+            json!("ubuntu-26.04-03.1.0"),
+            json!("ubuntu-26.04-3.3.0"),
+        ] {
+            let mut instance = desired("alpha");
+            instance["expanded_config"]["user.vegetableos.template"] = version;
+            assert!(upgraded_instance(&instance, "alpha").is_err());
+        }
+        let mut instance = desired("alpha");
+        instance["expanded_config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("user.vegetableos.template");
+        assert!(upgraded_instance(&instance, "alpha").is_err());
+    }
+    #[test]
+    fn apply_template_sends_only_template_key() {
+        let mut old = desired("alpha");
+        old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.1.0");
+        apply_template_with("alpha", &old, |method, path, body| {
+            assert_eq!(method, "PATCH");
+            assert_eq!(path, "/instances/ws-alpha");
+            assert_eq!(
+                *body,
+                json!({"config":{"user.vegetableos.template":TEMPLATE}})
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn template_upgrade_preserves_reservation_policy_and_exact_identity() {
+        let old = json!({"workspace":"alpha","template":"ubuntu-26.04-3.1.0"}).to_string();
+        assert!(reservation_matches(&old, "alpha", true).unwrap());
+        assert!(!reservation_matches(&old, "beta", true).unwrap());
+        assert!(
+            !reservation_matches(
+                &json!({"workspace":"alpha","template":TEMPLATE,"extra":true}).to_string(),
+                "alpha",
+                true
+            )
+            .unwrap()
+        );
+        assert!(
+            reservation_matches(
+                &json!({"workspace":"alpha","template":"../../policy"}).to_string(),
+                "alpha",
+                true
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn bounded_sizes_and_explicit_metadata_upgrade() {
+        for size in ["1GiB", "4GiB", "8GiB", "1024GiB"] {
+            assert!(size_gib(size).is_ok());
+        }
+        for size in ["0GiB", "1025GiB", "04GiB", "4", "4GB", "-1GiB", "1.5GiB"] {
+            assert!(size_gib(size).is_err());
+        }
+        let mut old = desired("alpha");
+        old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.1.0");
+        assert!(
+            validate_instance(&old, "alpha")
+                .unwrap_err()
+                .contains("upgrade alpha")
+        );
+        validate_instance(&upgraded_instance(&old, "alpha").unwrap(), "alpha").unwrap();
+        for key in [
+            "security.guestapi",
+            "security.nesting",
+            "raw.qemu",
+            "raw.lxc",
+            "cloud-init.user-data",
+        ] {
+            let mut bad = old.clone();
+            bad["expanded_config"][key] = json!("true");
+            assert!(upgraded_instance(&bad, "alpha").is_err(), "{key}");
+        }
+        old["expanded_devices"]["eth0"]["network"] = json!("other");
+        assert!(upgraded_instance(&old, "alpha").is_err());
     }
     #[test]
     fn shipped_egress_policy_matches_the_workspace_template() {
@@ -746,7 +1029,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("security.unexpected");
-        volume["config"]["size"] = "8GiB".into();
+        volume["config"]["size"] = "0GiB".into();
         assert!(validate_volume(&volume, "demo").is_err());
     }
     #[test]

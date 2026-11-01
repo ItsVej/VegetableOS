@@ -36,8 +36,23 @@ mapfile -t artifacts < <(jq -r '.artifacts[].file' artifacts.json)
 version=$(jq -r .template_version artifacts.json)
 incus image import "${artifacts[1]}" "${artifacts[0]}" --alias "ubuntu-26.04-$version"
 ss --vsock --listen --processes --no-header
-veg-node workspace create alpha
-veg-node workspace create alpha | grep 'already exists'
+veg-node workspace create alpha --size 2GiB
+[[ $(incus storage volume get workspaces custom/ws-alpha size) == 2GiB ]]
+if veg-node workspace create alpha --size 4GiB > /run/size-refused 2>&1; then exit 1; fi
+grep "existing workspace size differs" /run/size-refused
+veg-node workspace create alpha --size 2GiB | grep 'already exists'
+veg-node workspace verify alpha
+# Simulate an older template label; upgrade may only change that metadata.
+incus config set ws-alpha user.vegetableos.template ubuntu-26.04-3.1.0
+alpha_ip=$(incus config device get ws-alpha eth0 ipv4.address)
+printf '{"template":"ubuntu-26.04-3.1.0","workspace":"alpha"}' > "/var/lib/vegetableos-egress/$alpha_ip.json"
+if veg-node workspace verify alpha > /run/version-refused 2>&1; then exit 1; fi
+grep 'upgrade alpha' /run/version-refused
+incus config set ws-alpha security.guestapi true
+if veg-node workspace upgrade alpha > /run/isolation-refused 2>&1; then exit 1; fi
+grep 'workspace config mismatch: security.guestapi' /run/isolation-refused
+incus config set ws-alpha security.guestapi false
+veg-node workspace upgrade alpha
 veg-node workspace verify alpha
 incus config show ws-alpha --expanded
 echo WORKSPACE-EXPANDED-CONFIG-BEGIN

@@ -1,0 +1,18 @@
+**CLEAN REVIEW.** The round-2 Low is fixed in df42e65 and I found no regressions. I reviewed it directly against code-review, security-review and tdd, without sub-agents.
+
+**The three things you asked me to verify:**
+- **A mismatched record is refused.** `guest_image` (`crates/veg-node/src/snapshot.rs:217-221`) now refuses with "stale guest-image record; inspect" when the stored fingerprint differs from the live `volatile.base_image`. It returns before any write, so the record is left as it was.
+- **A fresh create refuses leftover provenance.** `require_no_guest_image` runs at `crates/veg-node/src/workspace.rs:447`. That is after the instance-exists check and before any volume, `pool::workspace_admit`, `register_network` or image call, so a refusal leaves nothing half-made.
+- **Real upgrades still pass.** `upgrade` (`workspace.rs:665`) reads the record against the unchanged instance. Config upgrades keep `volatile.base_image`, so the fingerprints match. `guest_provenance_survives_upgrade_and_is_shown_and_snapshotted` still passes.
+
+**Recovery and safety:**
+- **An interrupted delete can be recovered.** Rerunning `workspace delete` with no VM goes to the volume branch or the already-absent branch. Both call `snapshot::forget`, which removes the record, and after that `create` works again. The refusal never wedges a workspace permanently.
+- **The test is good.** The new test covers the fresh-create guard, the mismatch refusal and a matching re-read returning the same record, with exact error strings.
+- **Security:** both new reads go through `safe_path`, nothing new is exposed, and every refusal fails closed (it blocks the action rather than allowing it).
+
+**Validation:** I ran `cargo test -p veg-node --locked --offline` in this worktree. It passed: 4 + 110 + 2 tests, 0 failed. I did not rerun `mise run check`. The real-Incus `cargo xtask itest workspace` and `restore` runs are still pending on the ProBook bench.
+
+**Optional notes (none block):**
+1. `snapshot.rs:217`: if the live instance has no `volatile.base_image`, the check is skipped and the stored record is trusted. VMs made by `create` always have that key, and the first record write already requires it, so this can't happen today. Refusing in that case would make reads match how the record is first written.
+2. `snapshot.rs:200-201`: the comment "This host record is outside both guest rollback…" now sits above `require_no_guest_image` instead of `guest_image`. Moving it down two lines would put it back.
+3. `workspace.rs:721`: one stale record makes all of `workspace list` fail. That fails closed and is acceptable; just be aware of it.

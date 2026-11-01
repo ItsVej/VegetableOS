@@ -6,9 +6,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
     {
         return ssh_config(project);
     }
-    if !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete")) {
+    if args != ["list"]
+        && !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"upgrade"|"verify"|"status"|"snapshots"))
+        && !matches!(args, [action,_,flag,_] if action == "create" && flag == "--size")
+    {
         return Err(
-            "usage: veg workspace create|start|stop|delete <project> (run as root on the node)"
+            "usage: veg workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshots <project>; list (run as root on the node)"
                 .into(),
         );
     }

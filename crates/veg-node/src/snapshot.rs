@@ -13,6 +13,10 @@ pub(crate) struct Snapshot {
     name: String,
     kind: Kind,
     created: u64,
+    #[serde(default)]
+    template: Option<String>,
+    #[serde(default)]
+    guest_image: Option<Value>,
 }
 impl Snapshot {
     fn parse(name: &str) -> Result<Self, String> {
@@ -41,6 +45,8 @@ impl Snapshot {
             name: name.into(),
             kind,
             created,
+            template: Some(ws::TEMPLATE.into()),
+            guest_image: None,
         })
     }
     fn order(&self) -> (u64, u32) {
@@ -191,6 +197,67 @@ fn durable(dir: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())
 }
+// This host record is outside both guest rollback and upgrade authorization.
+// Only workspace deletion removes it; repeated upgrades never replace it.
+pub(crate) fn require_no_guest_image(project: &str) -> Result<(), String> {
+    let path = directory(project)?.join("guest-image.json");
+    safe_path(&path)?;
+    if path.try_exists().map_err(|e| e.to_string())? {
+        return Err("stale guest-image record; inspect before creating workspace".into());
+    }
+    Ok(())
+}
+pub(crate) fn guest_image(project: &str, instance: &Value) -> Result<Value, String> {
+    let dir = directory(project)?;
+    let path = dir.join("guest-image.json");
+    safe_path(&path)?;
+    match fs::read(&path) {
+        Ok(bytes) => {
+            let image: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            if let Some(fingerprint) = instance["expanded_config"]["volatile.base_image"].as_str()
+                && image["fingerprint"].as_str() != Some(fingerprint)
+            {
+                return Err("stale guest-image record; inspect".into());
+            }
+            Ok(image)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let config = &instance["expanded_config"];
+            let version = config["image.version"]
+                .as_str()
+                .filter(|v| !v.is_empty())
+                .ok_or("missing guest image.version; inspect original image before upgrading")?;
+            let fingerprint = config["volatile.base_image"]
+                .as_str()
+                .filter(|f| f.len() == 64 && f.bytes().all(|b| b.is_ascii_hexdigit()))
+                .ok_or("missing or invalid guest image fingerprint")?;
+            let image = json!({"version":version,"fingerprint":fingerprint});
+            durable(
+                &dir,
+                "guest-image.json",
+                &serde_json::to_vec(&image).map_err(|e| e.to_string())?,
+            )?;
+            Ok(image)
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn versions(image: &Value, template: &str) -> String {
+    format!(
+        "guest image {}, config {}",
+        image["version"].as_str().unwrap_or("unknown"),
+        template.trim_start_matches("ubuntu-26.04-")
+    )
+}
+pub(crate) fn image_status(project: &str, instance: &Value) -> Result<String, String> {
+    Ok(versions(
+        &guest_image(project, instance)?,
+        instance["expanded_config"]["user.vegetableos.template"]
+            .as_str()
+            .unwrap_or("unknown"),
+    ))
+}
+
 fn remove(dir: &Path, name: &str) -> Result<(), String> {
     fs::remove_file(dir.join(name)).map_err(|e| e.to_string())?;
     File::open(dir)
@@ -208,7 +275,11 @@ fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
             .map_err(|_| "invalid journal filename")?;
         if matches!(
             name.as_str(),
-            "restore.json" | "broker-refresh-required" | CAPTURE_FREEZE
+            "restore.json"
+                | "broker-refresh-required"
+                | "template-upgrade.json"
+                | "guest-image.json"
+                | CAPTURE_FREEZE
         ) {
             continue;
         }
@@ -228,7 +299,7 @@ fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
                 "incomplete snapshot pair {stem}; inspect Incus and node journal before continuing"
             ));
         }
-        rows.push(parsed);
+        rows.push(r.snapshot);
     }
     rows.sort_by_key(Snapshot::order);
     Ok(rows)
@@ -320,9 +391,12 @@ fn prune_class(
     } else {
         prunable(&all, clock()?, limit, protected)
     } {
-        let s = Snapshot::parse(&name)?;
+        let s = all
+            .iter()
+            .find(|s| s.name == name)
+            .ok_or("snapshot row missing")?;
         // A failed deletion leaves a non-ready record and blocks more captures.
-        save(project, &s, false, true)?;
+        save(project, s, false, true)?;
         for p in paths(project, &name) {
             incus::api("DELETE", &p, None, false)?;
         }
@@ -541,7 +615,8 @@ pub(crate) fn capture(
     } else {
         "crash"
     };
-    let s = Snapshot::parse(&format!("{label}-{}-{}", clock()?, stamp.subsec_nanos()))?;
+    let mut s = Snapshot::parse(&format!("{label}-{}-{}", clock()?, stamp.subsec_nanos()))?;
+    s.guest_image = Some(guest_image(project, &instance)?);
     if directory(project)?
         .join(format!("{}.json", s.name))
         .exists()
@@ -620,9 +695,10 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
     Snapshot::parse(name)?;
     allow_start(project)?;
     ws::checked_instance(project)?;
-    if !rows(project)?.iter().any(|s| s.name == name) {
-        return Err("no complete snapshot pair with that name".into());
-    }
+    let row = rows(project)?
+        .into_iter()
+        .find(|s| s.name == name)
+        .ok_or("no complete snapshot pair with that name")?;
     verify_pair(project, name)?;
     // Validate saved policy BEFORE stopping or rolling back either disk. Incus
     // snapshot GETs have config/devices but no expanded fields or instance type.
@@ -630,7 +706,26 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
         .ok_or("target instance snapshot missing")?;
     let volume = incus::api("GET", &paths(project, name)[1], None, false)?
         .ok_or("target volume snapshot missing")?;
-    validate_target(&target, &volume, project)?;
+    let version = target["config"]["user.vegetableos.template"]
+        .as_str()
+        .ok_or("snapshot has no template version")?;
+    if row.template.as_deref().is_some_and(|v| v != version) {
+        return Err("snapshot journal and saved template version differ; refusing".into());
+    }
+    let migration = version != ws::TEMPLATE;
+    if migration {
+        let path = directory(project)?.join("template-upgrade.json");
+        safe_path(&path)?;
+        let authorization: Value = match fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Value::Null,
+            Err(e) => return Err(e.to_string()),
+        };
+        require_upgrade(&authorization, version, project)?;
+        validate_upgrade_target(&target, &volume, project)?;
+    } else {
+        validate_target(&target, &volume, project)?;
+    }
     crate::pool::snapshot_admit()?;
     ws::lifecycle("stop", project)?;
     with_pre_snapshot(
@@ -659,6 +754,11 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
                     Some(&json!({"restore":name})),
                     false,
                 )?;
+                if migration {
+                    let restored =
+                        ws::get_instance(project)?.ok_or("restored workspace missing")?;
+                    ws::apply_template(project, &restored)?;
+                }
                 ws::checked_instance(project)?;
                 println!(
                     "WORKSPACE-RESTORED: {project} {name}; VM left stopped; broker refresh required when P3 is enabled"
@@ -678,6 +778,92 @@ fn validate_target(instance: &Value, volume: &Value, project: &str) -> Result<()
     volume["name"] = json!(format!("ws-{project}"));
     volume["type"] = json!("custom");
     ws::validate_volume(&volume, project)
+}
+
+fn require_upgrade(authorization: &Value, version: &str, project: &str) -> Result<(), String> {
+    if authorization["target"] != ws::TEMPLATE
+        || !authorization["sources"]
+            .as_array()
+            .is_some_and(|a| a.contains(&json!(version)))
+    {
+        return Err(format!(
+            "snapshot template {version} differs from current {}; run veg-node workspace upgrade {project} explicitly before restore",
+            ws::TEMPLATE
+        ));
+    }
+    Ok(())
+}
+pub(crate) fn require_reserved_upgrade(project: &str, version: &str) -> Result<(), String> {
+    let path = directory(project)?.join("template-upgrade.json");
+    safe_path(&path)?;
+    let authorization: Value = serde_json::from_slice(
+        &fs::read(path).map_err(|_| "old reservation requires an explicit workspace upgrade")?,
+    )
+    .map_err(|e| e.to_string())?;
+    require_upgrade(&authorization, version, project)
+}
+fn validate_upgrade_target(instance: &Value, volume: &Value, project: &str) -> Result<(), String> {
+    let mut instance = instance.clone();
+    ws::upgrade_direction(
+        instance["config"]["user.vegetableos.template"]
+            .as_str()
+            .unwrap_or(""),
+    )?;
+    instance["config"]["user.vegetableos.template"] = json!(ws::TEMPLATE);
+    validate_target(&instance, volume, project)
+}
+pub(crate) fn authorize_upgrade(project: &str, source: &str) -> Result<(), String> {
+    authorize_upgrade_with(project, source, |path| {
+        incus::api("GET", path, None, false)?.ok_or("snapshot missing during upgrade".into())
+    })
+}
+fn authorize_upgrade_with(
+    project: &str,
+    source: &str,
+    mut get: impl FnMut(&str) -> Result<Value, String>,
+) -> Result<(), String> {
+    let direction = ws::upgrade_direction(source)?;
+    let mut sources = std::collections::BTreeSet::from([source.to_owned()]);
+    // Retain previously checked policy sources across repeated compatibility
+    // upgrades, including a rerun with no snapshots left in the journal.
+    let previous = directory(project)?.join("template-upgrade.json");
+    safe_path(&previous)?;
+    match fs::read(previous) {
+        Ok(bytes) => {
+            let record: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            if record["target"] == source || record["target"] == ws::TEMPLATE {
+                for version in record["sources"]
+                    .as_array()
+                    .ok_or("invalid upgrade sources")?
+                {
+                    let version = version.as_str().ok_or("invalid upgrade source")?;
+                    ws::upgrade_direction(version)?;
+                    sources.insert(version.to_owned());
+                }
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.to_string()),
+    }
+
+    for row in rows(project)? {
+        let instance = get(&paths(project, &row.name)[0])?;
+        let volume = get(&paths(project, &row.name)[1])?;
+        validate_upgrade_target(&instance, &volume, project)?;
+        let version = instance["config"]["user.vegetableos.template"]
+            .as_str()
+            .ok_or("missing snapshot template version")?;
+        if row.template.as_deref().is_some_and(|v| v != version) {
+            return Err("snapshot journal and saved template version differ; refusing".into());
+        }
+        sources.insert(version.to_owned());
+    }
+    durable(
+        &directory(project)?,
+        "template-upgrade.json",
+        &serde_json::to_vec(&json!({"target":ws::TEMPLATE,"sources":sources,"live_source":source,"direction":direction}))
+            .map_err(|e| e.to_string())?,
+    )
 }
 
 fn with_restore_barrier(
@@ -792,12 +978,23 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             restore(&args[1], &args[2])
         }
         "snapshots" => {
-            ws::checked_instance(&args[1])?;
+            let instance = ws::get_instance(&args[1])?.ok_or("workspace does not exist")?;
+            println!("{}", image_status(&args[1], &instance)?);
             println!(
                 "NAME KIND CREATED_UNIX EXPIRES_UNIX (newest clean retained even after expiry)"
             );
             for s in rows(&args[1])? {
-                println!("{} {:?} {} {}", s.name, s.kind, s.created, s.expires());
+                println!(
+                    "{} {:?} {} {} {}",
+                    s.name,
+                    s.kind,
+                    s.created,
+                    s.expires(),
+                    versions(
+                        s.guest_image.as_ref().unwrap_or(&Value::Null),
+                        s.template.as_deref().unwrap_or("unknown")
+                    )
+                );
             }
             Ok(())
         }
@@ -857,6 +1054,101 @@ mod tests {
             fs::remove_dir_all(&self.0).unwrap();
         }
     }
+    #[test]
+    fn stale_guest_provenance_refuses_recreated_instance_and_fresh_create() {
+        let _journal = Journal::new();
+        require_no_guest_image("alpha").unwrap();
+        let mut instance = ws::desired("alpha");
+        instance["expanded_config"]["image.version"] = json!("3.1.0");
+        instance["expanded_config"]["volatile.base_image"] = json!("a".repeat(64));
+        let original = guest_image("alpha", &instance).unwrap();
+        assert_eq!(
+            require_no_guest_image("alpha").unwrap_err(),
+            "stale guest-image record; inspect before creating workspace"
+        );
+        instance["expanded_config"]["volatile.base_image"] = json!("b".repeat(64));
+        assert_eq!(
+            guest_image("alpha", &instance).unwrap_err(),
+            "stale guest-image record; inspect"
+        );
+        instance["expanded_config"]["volatile.base_image"] = json!("a".repeat(64));
+        assert_eq!(guest_image("alpha", &instance).unwrap(), original);
+    }
+    #[test]
+    fn guest_provenance_survives_upgrade_and_is_shown_and_snapshotted() {
+        let _journal = Journal::new();
+        let mut instance = ws::desired("alpha");
+        instance["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.1.0");
+        instance["expanded_config"]["image.version"] = json!("3.1.0");
+        instance["expanded_config"]["volatile.base_image"] = json!("a".repeat(64));
+        let original = guest_image("alpha", &instance).unwrap();
+        let upgraded = ws::upgraded_instance(&instance, "alpha").unwrap();
+        assert_eq!(guest_image("alpha", &upgraded).unwrap(), original);
+        assert_eq!(
+            image_status("alpha", &upgraded).unwrap(),
+            "guest image 3.1.0, config 3.2.0"
+        );
+        // A later upgrade must not overwrite the original host record.
+        instance["expanded_config"]["image.version"] = json!("3.2.0");
+        assert_eq!(guest_image("alpha", &instance).unwrap(), original);
+        let mut snapshot = Snapshot::parse("clean-1-0").unwrap();
+        snapshot.guest_image = Some(original.clone());
+        save("alpha", &snapshot, true, true).unwrap();
+        let row = rows("alpha").unwrap().pop().unwrap();
+        assert_eq!(row.guest_image.unwrap(), original);
+        assert_eq!(row.template.as_deref(), Some(ws::TEMPLATE));
+        authorize_upgrade_with("alpha", "ubuntu-26.04-3.1.0", |_| {
+            Err("no saved pair".into())
+        })
+        .unwrap_err();
+        assert_eq!(guest_image("alpha", &upgraded).unwrap(), original);
+    }
+    #[test]
+    fn stale_upgrade_target_with_matching_sources_is_refused() {
+        let old = "ubuntu-26.04-3.1.0";
+        assert!(require_upgrade(&json!({"target":old,"sources":[old]}), old, "alpha").is_err());
+    }
+    #[test]
+    fn authorize_upgrade_refuses_journal_saved_mismatch() {
+        let _journal = Journal::new();
+        let mut snapshot = Snapshot::parse("clean-1-0").unwrap();
+        snapshot.template = Some("ubuntu-26.04-3.0.0".into());
+        save("alpha", &snapshot, true, true).unwrap();
+        let desired = ws::desired("alpha");
+        let instance = json!({"profiles":[],"config":desired["expanded_config"],"devices":desired["expanded_devices"]});
+        let volume = json!({"content_type":"block","config":{"size":"4GiB","user.vegetableos.project":"alpha"}});
+        let error = authorize_upgrade_with("alpha", ws::TEMPLATE, |path| {
+            Ok(if path.starts_with("/instances/") {
+                instance.clone()
+            } else {
+                volume.clone()
+            })
+        })
+        .unwrap_err();
+        assert!(error.contains("journal and saved template version differ"));
+        assert!(
+            !directory("alpha")
+                .unwrap()
+                .join("template-upgrade.json")
+                .exists()
+        );
+    }
+    #[test]
+    fn upgrade_record_includes_direction_and_live_source() {
+        let _journal = Journal::new();
+        assert!(require_reserved_upgrade("alpha", "ubuntu-26.04-3.1.0").is_err());
+        authorize_upgrade_with("alpha", "ubuntu-26.04-3.1.0", |_| panic!("no snapshots")).unwrap();
+        let record: Value = serde_json::from_slice(
+            &fs::read(directory("alpha").unwrap().join("template-upgrade.json")).unwrap(),
+        )
+        .unwrap();
+        require_reserved_upgrade("alpha", "ubuntu-26.04-3.1.0").unwrap();
+        assert!(require_reserved_upgrade("alpha", "ubuntu-26.04-3.0.0").is_err());
+        assert_eq!(record["direction"], "upgrade");
+        assert_eq!(record["live_source"], "ubuntu-26.04-3.1.0");
+        authorize_upgrade_with("alpha", ws::TEMPLATE, |_| panic!("no snapshots")).unwrap();
+        require_reserved_upgrade("alpha", "ubuntu-26.04-3.1.0").unwrap();
+    }
     fn assert_blocked(message: &str) {
         assert!(allow_start("alpha").unwrap_err().contains(message));
         assert!(prune("alpha", CAP, &[]).unwrap_err().contains(message));
@@ -869,6 +1161,36 @@ mod tests {
             capture("alpha", Kind::Crash, &[])
                 .unwrap_err()
                 .contains(message)
+        );
+    }
+    #[test]
+    fn snapshot_version_requires_explicit_upgrade_and_exact_isolation() {
+        let old = "ubuntu-26.04-3.1.0";
+        assert!(
+            require_upgrade(&Value::Null, old, "alpha")
+                .unwrap_err()
+                .contains("upgrade alpha")
+        );
+        let authorization = json!({"target":ws::TEMPLATE, "sources":[old]});
+        require_upgrade(&authorization, old, "alpha").unwrap();
+        assert!(require_upgrade(&authorization, "unknown", "alpha").is_err());
+        let desired = ws::desired("alpha");
+        let mut instance = json!({"profiles":[], "config":desired["expanded_config"], "devices":desired["expanded_devices"]});
+        instance["config"]["user.vegetableos.template"] = json!(old);
+        let volume = json!({"content_type":"block", "config":{"size":"8GiB","user.vegetableos.project":"alpha"}});
+        assert!(validate_target(&instance, &volume, "alpha").is_err());
+        validate_upgrade_target(&instance, &volume, "alpha").unwrap();
+        for key in ["security.guestapi", "raw.qemu", "security.nesting"] {
+            let mut bad = instance.clone();
+            bad["config"][key] = json!("true");
+            assert!(validate_upgrade_target(&bad, &volume, "alpha").is_err());
+        }
+        instance["devices"]["eth0"]["network"] = json!("other");
+        assert!(validate_upgrade_target(&instance, &volume, "alpha").is_err());
+        let snapshot = Snapshot::parse("clean-1-0").unwrap();
+        assert_eq!(
+            serde_json::to_value(snapshot).unwrap()["template"],
+            ws::TEMPLATE
         );
     }
     #[test]
@@ -888,7 +1210,7 @@ mod tests {
         bad["devices"]["workspace"]["source"] = json!("ws-beta");
         assert!(validate_target(&bad, &volume, "alpha").is_err());
         let mut bad_volume = volume;
-        bad_volume["config"]["size"] = json!("8GiB");
+        bad_volume["config"]["size"] = json!("0GiB");
         assert!(validate_target(&instance, &bad_volume, "alpha").is_err());
     }
 
