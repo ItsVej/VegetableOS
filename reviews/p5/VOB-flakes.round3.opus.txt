@@ -1,0 +1,32 @@
+**CLEAN REVIEW.** No findings in round 3. Commit 5d313e1 fixes all four round-2 items.
+
+I reviewed `git diff 32fdc18 5d313e1`, which touches only `crates/veg-publisher/src/lib.rs`, against the round-2 record. I applied the code-review, security-review and tdd checks myself rather than delegating them.
+
+**Low 1, pgid reuse: fixed**
+- **Exit is detected without reaping.** The poll loop at `crates/veg-publisher/src/lib.rs:248-256` now uses `waitid(WaitId::Pid(group), EXITED | NOHANG | NOWAIT)` instead of `try_wait`. A signal interruption (`INTR`) retries, and any other error goes down the wait-error path.
+- **The leader is still unreaped when the group is signalled.** `kill_process_group` at `:263` runs before anything reaps the leader:
+  - **Normal or early exit:** the leader is a zombie that hasn't been reaped (NOWAIT), so it keeps the PID/PGID reserved.
+  - **Deadline:** the leader is still running.
+  - **Wait error:** nothing has reaped the leader. I searched the crate for other reapers and found only `child.wait`/`try_wait` calls on the process's own child. There is no `waitpid(-1)` and no `SIGCHLD` handling.
+- **Reaping order is right.** `child.wait()` at `:267` reaps the leader. `try_wait` was never called, so std has no cached status and really calls `waitpid`. The `waitpgid` loop at `:268-274` then reaps the rest until `ECHILD`.
+- **Results are preserved.** The `Ok(())` arm at `:277` returns the real exit status from `child.wait()`, and the deadline and error arms behave as before.
+
+**Nit 2, test used a real SIGKILL: fixed.** The deadline test at `:1263` now asserts `test_kill_process_group(group) == Err(SRCH)`, which sends signal 0.
+
+**Nit 3, no early-exit test: fixed.** `receive_early_exit_reaps_helper_before_return` (`:1274-1309`) works like this:
+- It runs `sh -c "sleep 600 & echo $!; exit 7"`, so the helper is in the same process group.
+- It blocks with a waitid NOWAIT until the leader exits, so `receive_until` really goes down the early-exit path.
+- It asserts:
+  - exit code 7 comes back;
+  - `waitpid(helper, NOHANG)` returns `ECHILD`, meaning the adopted helper was reaped and not left as a zombie;
+  - the group returns `SRCH` to signal 0.
+
+On red/green: I reasoned this through but didn't run a mutation. If cleanup were removed from the early-exit path, the helper would still be a live adopted child, so `waitpid(NOHANG)` would return `Ok(None)` and the test would fail.
+
+The Low-1 race can't be told apart from the old code in a deterministic test, because the old code passes this test too. That's expected for a PID-reuse race, and it isn't a gap.
+
+**Nit 4, subreaper comment: fixed.** The comment at `:225-228` now says that `serve` handles one connection at a time, that `publish` never sets the flag, that fork doesn't inherit it, and that `waitpgid` only reaps the private group. All of that is accurate.
+
+**Security:** the changes are confined to local process cleanup. They don't touch credentials, the guest boundary or policy, and no invariant is affected.
+
+**Tests:** I ran `cargo test -p veg-publisher --locked --offline` once, in this worktree (`/home/lode/.t3/worktrees/vegetableos/t3-7b8f6fae`) on the local host. Everything passed: 7 unit tests, including both receive cleanup tests, and 35 integration tests with 1 ignored. I didn't do a repeated-run stress pass.

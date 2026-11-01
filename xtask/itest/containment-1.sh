@@ -15,8 +15,10 @@ cd /run/containment-input
 while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r 'to_entries[] | "\(.value) \(.key)"' test-binaries.json)
 mkdir /run/containment-bin
 install -m 755 veg-node /run/containment-bin/
+chcon --reference=/usr/bin/veg-node /run/containment-bin/veg-node
 mount --bind /run/containment-bin/veg-node /usr/bin/veg-node
 export PATH=/run/containment-bin:/usr/sbin:/usr/bin
+source ./broker-fixture.sh
 # Keep the unrelated periodic snapshot capture from freezing probe senders.
 systemctl stop vegetableos-snapshots.timer
 systemctl start incus.service

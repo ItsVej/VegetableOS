@@ -15,6 +15,7 @@ cd /run/restore-input
 while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r 'to_entries[] | "\(.value) \(.key)"' test-binaries.json)
 mkdir /run/restore-bin
 install -m 755 veg-node veg veg-node-release restore-authenticator /run/restore-bin/
+chcon --reference=/usr/bin/veg-node /run/restore-bin/veg-node /run/restore-bin/veg-node-release
 mount --bind /run/restore-bin/veg-node /usr/bin/veg-node
 export PATH=/run/restore-bin:/usr/sbin:/usr/bin
 # Synthetic host-only test credentials; never installed in the image or guest VM.
@@ -47,6 +48,7 @@ ready() {
 }
 systemctl stop veg-broker.service || :
 install -m 755 veg-broker /run/restore-bin/
+chcon --reference=/usr/bin/veg-broker /run/restore-bin/veg-broker
 cp node-tenant.socket /etc/systemd/system/vegetableos-node-tenant.socket
 cp node-tenant@.service /etc/systemd/system/vegetableos-node-tenant@.service
 systemctl daemon-reload
@@ -77,6 +79,7 @@ assert json.load(open('/run/owner-broker/state/tokens.json'))
 ISSUE
 # Run the actual hub listener and its fixed systemd node transport.
 install -m 755 veg-hub /run/restore-bin/
+chcon --reference=/usr/bin/veg-hub /run/restore-bin/veg-hub
 printf 'hub\n' > /etc/vegetableos/role
 printf 'restore-test-node\n' > /etc/hostname
 python3 - <<'SESSION'

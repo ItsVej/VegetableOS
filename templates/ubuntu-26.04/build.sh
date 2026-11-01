@@ -154,7 +154,7 @@ install -D -m 644 /definition/veg-workspace-volume.service root/etc/systemd/syst
 # The unmounted path must never silently accept agent data on the root disk.
 install -d -m 0555 -o root -g root root/workspace
 mkdir -p 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d'
-printf '[Unit]\nJobRunningTimeoutSec=10s\n' > 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d/timeout.conf'
+printf '[Unit]\nJobRunningTimeoutSec=120s\n' > 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d/timeout.conf'
 chroot root systemctl enable veg-workspace-volume.service
 (cd /work && sha256sum -c veg-guest.sha256)
 install -m 755 /work/veg-guest root/usr/local/bin/veg-guest

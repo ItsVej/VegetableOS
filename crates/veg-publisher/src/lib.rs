@@ -222,6 +222,64 @@ fn bounded_git(mut c: Command, timeout: Duration) -> Result<Vec<u8>, String> {
     }
     Ok(out)
 }
+// Adopt orphaned receive helpers so cleanup can reap the whole group, not just
+// receive-pack. serve handles one connection at a time and only receive spawns
+// children there; publish never enables this flag, and fork does not inherit it.
+// Leaving it enabled is harmless: waitpgid only reaps this private receive group.
+fn spawn_receive(c: &mut Command) -> Result<std::process::Child, String> {
+    use rustix::process::Pid;
+    use std::os::unix::process::CommandExt;
+    rustix::process::set_child_subreaper(Some(Pid::INIT)).map_err(|_| "receive subreaper")?;
+    c.process_group(0)
+        .spawn()
+        .map_err(|_| "receive spawn failed".into())
+}
+fn receive_until(
+    mut child: std::process::Child,
+    deadline: Instant,
+) -> Result<std::process::ExitStatus, String> {
+    use rustix::process::{
+        Pid, Signal, WaitId, WaitIdOptions, WaitOptions, kill_process_group, waitid, waitpgid,
+    };
+    let group = Pid::from_raw(child.id().cast_signed()).ok_or("receive pid")?;
+    let status = loop {
+        // Observe exit without reaping: the leader must reserve its PID/PGID
+        // until after the group signal, including when it exits without helpers.
+        match waitid(
+            WaitId::Pid(group),
+            WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT,
+        ) {
+            Ok(Some(_)) => break Ok(()),
+            Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => break Err("receive wait failed".to_string()),
+            Ok(None) => {}
+        }
+        if Instant::now() >= deadline {
+            break Err("receive deadline exceeded".to_string());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    // Also clean up helpers after an early receive-pack exit or wait error.
+    match kill_process_group(group, Signal::KILL) {
+        Ok(()) | Err(rustix::io::Errno::SRCH) => {}
+        Err(e) => return Err(format!("receive group kill: {e}")),
+    }
+    let reaped = child.wait().map_err(|_| "receive wait failed");
+    loop {
+        match waitpgid(group, WaitOptions::empty()) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => {}
+            Err(rustix::io::Errno::CHILD) => break,
+            Err(e) => return Err(format!("receive group reap: {e}")),
+        }
+    }
+    // Preserve the existing deadline result (a killed receive is logged as denied).
+    match status {
+        Ok(()) => reaped.map_err(str::to_string),
+        Err(e) if e == "receive deadline exceeded" => reaped.map_err(str::to_string),
+        Err(e) => Err(e),
+    }
+}
+
 /// Import through a private object-only snapshot. Never ask root Git to open staging:
 /// in particular its config, refs, hooks and objects/info/alternates are excluded.
 fn import_commit(c: &Config, head: &str) -> Result<(), String> {
@@ -231,9 +289,13 @@ fn import_commit(c: &Config, head: &str) -> Result<(), String> {
 fn import_before(c: &Config, head: &str, deadline: Instant) -> Result<(), String> {
     use rustix::fs::{Mode, OFlags, open, openat};
     use std::os::{fd::AsRawFd, unix::fs::DirBuilderExt};
-    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     let stage = open(&c.staging, flags, Mode::empty()).map_err(|_| "staging directory")?;
     let objects = openat(&stage, "objects", flags, Mode::empty()).map_err(|_| "staging objects")?;
+    #[cfg(test)]
+    assert_import_cloexec(&stage);
+    #[cfg(test)]
+    assert_import_cloexec(&objects);
     // A fixed private sibling is safe to clean while holding receive.lock.
     let scratch = c.publish_repo.with_extension("import");
     if scratch.exists() {
@@ -265,6 +327,8 @@ fn import_before(c: &Config, head: &str, deadline: Instant) -> Result<(), String
             continue;
         }
         let dir = openat(&objects, name, flags, Mode::empty()).map_err(|_| "object directory")?;
+        #[cfg(test)]
+        assert_import_cloexec(&dir);
         let dest = snapshot.join("objects").join(name);
         fs::create_dir_all(&dest).map_err(|_| "snapshot objects")?;
         for file in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))
@@ -288,10 +352,12 @@ fn import_before(c: &Config, head: &str, deadline: Instant) -> Result<(), String
             let fd = openat(
                 &dir,
                 file,
-                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
                 Mode::empty(),
             )
             .map_err(|_| "object file")?;
+            #[cfg(test)]
+            assert_import_cloexec(&fd);
             let input = fs::File::from(fd);
             if !input.metadata().map_err(|_| "object metadata")?.is_file() {
                 return Err("object type".into());
@@ -329,6 +395,16 @@ fn import_before(c: &Config, head: &str, deadline: Instant) -> Result<(), String
     time_left(deadline)?;
     Ok(())
 }
+// Called on the actual import opens, including the object file openat.
+#[cfg(test)]
+fn assert_import_cloexec(fd: &impl std::os::fd::AsFd) {
+    assert!(
+        rustix::io::fcntl_getfd(fd)
+            .unwrap()
+            .contains(rustix::io::FdFlags::CLOEXEC)
+    );
+}
+
 fn time_left(deadline: Instant) -> Result<Duration, String> {
     deadline
         .checked_duration_since(Instant::now())
@@ -399,20 +475,28 @@ fn text_git(path: &Path, args: &[&str], token: Option<&str>) -> Result<String, S
         .map(|s| s.trim().to_owned())
         .map_err(|_| "non UTF-8 git output".into())
 }
+/// Releases the lock even if a concurrent fork retains its open file description.
+#[derive(Debug)]
+pub struct LockGuard(fs::File);
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 /// Serializes replay checks and ledger appends across host processes.
 /// Remote CAS is serialized by the separate per-repository receive lock.
-pub fn lock(config: &Config) -> Result<fs::File, String> {
+pub fn lock(config: &Config) -> Result<LockGuard, String> {
     lock_path(&config.ledger.with_extension("publisher.lock"))
 }
-pub fn receive_lock(config: &Config) -> Result<fs::File, String> {
+pub fn receive_lock(config: &Config) -> Result<LockGuard, String> {
     checked_receive_lock(&config.staging, Instant::now() + LOCK_TIMEOUT)
 }
-fn checked_receive_lock(staging: &Path, deadline: Instant) -> Result<fs::File, String> {
+fn checked_receive_lock(staging: &Path, deadline: Instant) -> Result<LockGuard, String> {
     use rustix::fs::{Mode, OFlags, open, openat};
     let directory = fs::File::from(
         open(
             staging,
-            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
         .map_err(|_| "staging directory")?,
@@ -421,7 +505,7 @@ fn checked_receive_lock(staging: &Path, deadline: Instant) -> Result<fs::File, S
     let fd = openat(
         &directory,
         "receive.lock",
-        OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
         Mode::empty(),
     )
     .map_err(|_| "invalid receive lock")?;
@@ -432,7 +516,7 @@ fn checked_receive_lock(staging: &Path, deadline: Instant) -> Result<fs::File, S
     }
     loop {
         match f.try_lock() {
-            Ok(()) => return Ok(f),
+            Ok(()) => return Ok(LockGuard(f)),
             Err(fs::TryLockError::WouldBlock) => {}
             Err(_) => return Err("publisher lock failed".into()),
         }
@@ -442,7 +526,7 @@ fn checked_receive_lock(staging: &Path, deadline: Instant) -> Result<fs::File, S
         std::thread::sleep(Duration::from_millis(10));
     }
 }
-fn lock_path(path: &Path) -> Result<fs::File, String> {
+fn lock_path(path: &Path) -> Result<LockGuard, String> {
     use std::os::unix::fs::OpenOptionsExt;
     let f = fs::OpenOptions::new()
         .create(true)
@@ -452,7 +536,7 @@ fn lock_path(path: &Path) -> Result<fs::File, String> {
         .open(path)
         .map_err(|e| e.to_string())?;
     f.lock().map_err(|_| "publisher lock failed")?;
-    Ok(f)
+    Ok(LockGuard(f))
 }
 /// Root-only configuration/key checks for the executable; tests use host-owned temporary state.
 pub fn private_file(path: &Path) -> Result<(), String> {
@@ -1000,7 +1084,8 @@ pub fn receive(
     let output: std::os::fd::OwnedFd = stream.into();
     let _repo_lock = receive_lock(c)?;
     let home = tempfile::tempdir().map_err(|_| "receive home")?;
-    let mut child = command()
+    let mut receive = command();
+    receive
         .env("HOME", home.path())
         .env("VEG_PUBLISH_REF", format!("refs/heads/agent/{}", c.task))
         .args([
@@ -1023,20 +1108,11 @@ pub fn receive(
         .arg(&c.staging)
         .stdin(Stdio::from(input))
         .stdout(Stdio::from(output))
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "receive spawn failed")?;
-    let deadline = Instant::now() + Duration::from_secs(c.receive_deadline_secs);
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(|_| "receive wait failed")? {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            let _ = child.kill();
-            break child.wait().map_err(|_| "receive wait failed")?;
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
+        .stderr(Stdio::null());
+    let status = receive_until(
+        spawn_receive(&mut receive)?,
+        Instant::now() + Duration::from_secs(c.receive_deadline_secs),
+    )?;
     let _ledger_lock = lock(c)?;
     ledger.append(
         &c.node,
@@ -1157,6 +1233,147 @@ pub fn receiver_workspace(workspace: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receive_deadline_reaps_group_before_unlock() {
+        use rustix::process::{Pid, test_kill_process_group};
+        use std::io::{BufRead, BufReader};
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("publisher.lock");
+        let held = lock_path(&path).unwrap();
+        let inherited = held.0.try_clone().unwrap();
+        let probe = fs::File::open(&path).unwrap();
+        let mut command = Command::new("sh");
+        // The shell waits for a helper which has itself forked. Readiness proves
+        // both generations exist before we trigger the deadline, without sleeps.
+        command
+            .args(["-c", "sh -c 'sleep 600 & echo ready; wait' & wait"])
+            .stdout(Stdio::piped());
+        let mut child = spawn_receive(&mut command).unwrap();
+        let group = Pid::from_raw(child.id().cast_signed()).unwrap();
+        let mut ready = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        assert_eq!(ready, "ready\n");
+        assert!(matches!(
+            probe.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        assert!(!receive_until(child, Instant::now()).unwrap().success());
+        assert_eq!(test_kill_process_group(group), Err(rustix::io::Errno::SRCH));
+        // Even after cleanup the repository remains locked until its guard drops.
+        assert!(matches!(
+            probe.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(held);
+        assert!(probe.try_lock().is_ok());
+        drop(inherited);
+    }
+
+    #[test]
+    fn receive_early_exit_reaps_helper_before_return() {
+        use rustix::process::{
+            Pid, WaitId, WaitIdOptions, WaitOptions, test_kill_process_group, waitid, waitpid,
+        };
+        use std::io::{BufRead, BufReader};
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", "sleep 600 & echo $!; exit 7"])
+            .stdout(Stdio::piped());
+        let mut child = spawn_receive(&mut command).unwrap();
+        let group = Pid::from_raw(child.id().cast_signed()).unwrap();
+        let mut ready = String::new();
+        BufReader::new(child.stdout.take().unwrap())
+            .read_line(&mut ready)
+            .unwrap();
+        let helper = Pid::from_raw(ready.trim().parse().unwrap()).unwrap();
+        // Block until the leader exits but leave it waitable for receive_until.
+        waitid(
+            WaitId::Pid(group),
+            WaitIdOptions::EXITED | WaitIdOptions::NOWAIT,
+        )
+        .unwrap();
+        assert_eq!(
+            receive_until(child, Instant::now() + Duration::from_secs(5))
+                .unwrap()
+                .code(),
+            Some(7)
+        );
+        // ECHILD proves the adopted helper was reaped, rather than left a zombie.
+        assert!(matches!(
+            waitpid(Some(helper), WaitOptions::NOHANG),
+            Err(rustix::io::Errno::CHILD)
+        ));
+        assert_eq!(test_kill_process_group(group), Err(rustix::io::Errno::SRCH));
+    }
+
+    #[test]
+    fn import_opens_are_cloexec() {
+        let temp = tempfile::tempdir().unwrap();
+        let stage = temp.path().join("stage.git");
+        fs::create_dir(&stage).unwrap();
+        assert!(
+            Command::new("git")
+                .args(["init", "--bare"])
+                .arg(&stage)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        // Exercise stage, objects, fanout directory and object-file opens. The
+        // invalid loose object makes fetch fail only after all CLOEXEC checks.
+        let objects = stage.join("objects/aa");
+        fs::create_dir(&objects).unwrap();
+        fs::write(objects.join("a".repeat(38)), b"invalid object").unwrap();
+        let c: Config = serde_json::from_value(json!({
+            "node": "node", "task": "task", "workspace": "workspace", "repo": "repo",
+            "default_branch": "master", "staging": stage,
+            "publish_repo": temp.path().join("publish.git"), "receive_hooks": "unused",
+            "ledger": "unused", "remote": "unused", "api_base": "unused",
+            "app_id": 1, "installation_id": 1, "key": "unused"
+        }))
+        .unwrap();
+        assert_eq!(
+            import_before(&c, &"a".repeat(40), Instant::now() + IMPORT_TIMEOUT).unwrap_err(),
+            "git operation failed"
+        );
+    }
+
+    #[test]
+    fn locks_release_while_inherited_description_remains_open() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("receive.lock");
+        fs::write(&path, "").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let ledger_path = temp.path().join("publisher.lock");
+        for (path, held) in [
+            (
+                &path,
+                checked_receive_lock(temp.path(), Instant::now() + LOCK_TIMEOUT).unwrap(),
+            ),
+            (&ledger_path, lock_path(&ledger_path).unwrap()),
+        ] {
+            assert!(
+                rustix::io::fcntl_getfd(&held.0)
+                    .unwrap()
+                    .contains(rustix::io::FdFlags::CLOEXEC)
+            );
+            // dup and fork retain the same open file description. Keep it alive
+            // deterministically, instead of racing another thread's fork/exec.
+            let inherited = held.0.try_clone().unwrap();
+            let probe = fs::File::open(path).unwrap();
+            assert!(matches!(
+                probe.try_lock(),
+                Err(fs::TryLockError::WouldBlock)
+            ));
+            drop(held);
+            assert!(probe.try_lock().is_ok());
+            drop(inherited);
+        }
+    }
     #[test]
     fn lock_and_copy_are_bounded() {
         use std::os::unix::fs::PermissionsExt;

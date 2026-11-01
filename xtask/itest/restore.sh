@@ -15,8 +15,10 @@ cd /run/restore-input
 while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r 'to_entries[] | "\(.value) \(.key)"' test-binaries.json)
 mkdir /run/restore-bin
 install -m 755 veg-node veg veg-node-release restore-authenticator /run/restore-bin/
+chcon --reference=/usr/bin/veg-node /run/restore-bin/veg-node /run/restore-bin/veg-node-release
 mount --bind /run/restore-bin/veg-node /usr/bin/veg-node
 export PATH=/run/restore-bin:/usr/sbin:/usr/bin
+source ./broker-fixture.sh
 # Synthetic host-only test credentials; never installed in the image or guest VM.
 umask 077
 install -d -m 700 /var/lib/vegetableos/tls
@@ -51,6 +53,10 @@ ready() {
         timeout 5 incus exec ws-alpha -- mountpoint -q /workspace 2>/dev/null && return 0
         sleep 1
     done
+    timeout 15 incus exec ws-alpha -- journalctl -b -u veg-workspace-volume.service --no-pager || :
+    timeout 15 incus exec ws-alpha -- systemctl status veg-workspace-volume.service --no-pager || :
+    timeout 15 incus exec ws-alpha -- lsblk -o NAME,SIZE,FSTYPE,SERIAL || :
+    timeout 15 incus exec ws-alpha -- ls -l /dev/disk/by-id/ || :
     incus info ws-alpha --show-log || :
     return 1
 }

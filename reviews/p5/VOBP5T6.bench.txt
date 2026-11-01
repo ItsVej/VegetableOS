@@ -1,0 +1,131 @@
+== Bench run 2 (ProBook worktree P4STACK, head 77ece8e: Phase 3 + Phase 4 T1-T5 + 23 bench: commits)
+-- iso: 156 PASS lines; last: #65 67.94 FIRSTBOOT-CHECK-PASS
+-- pool: 54 PASS lines; last: pool PASS: disposable dev VM and scratch disks removed
+-- egress: 26 PASS lines; last: egress PASS: disposable dev VM and scratch disks removed
+-- restore: 37 PASS lines; last: restore PASS: disposable dev VM and scratch disks removed
+-- owner-plane: 5 PASS lines; last: owner-plane PASS: disposable dev VM and scratch disks removed
+-- guest-mcp: 14 PASS lines; last: guest-mcp PASS: disposable dev VM and scratch disks removed
+-- workspace: 46 PASS lines; last: workspace PASS: disposable dev VM and scratch disks removed
+-- containment-1: 51 PASS lines; last: containment-1 PASS: disposable dev VM and scratch disks removed
+
+== Bench run 3 (ProBook worktree INTEG, head 9cc5e13: 2abbf87 + 3 bench: commits)
+INTEG bench run 3 — completed authorized work; remaining VM validation blocked by local disk capacity
+UTC: 2026-11-01T19:29:40.965476+00:00
+Host: db-probook-01 (owner-designated lk-db-probook-01 ProBook dev bench)
+Worktree: /home/lode/Projects/_agent-work/vegetableos/INTEG
+Branch: bench/integration
+Starting HEAD: 2abbf87414d9533c80dd6403fd976ffb00f8c751
+HEAD: 9cc5e13be4fcb146085d795da5c4ebd70c9c01df
+
+ISO: /home/lode/Projects/_agent-work/vegetableos/INTEG/target/iso/vegetableos-live.iso
+SIZE_BYTES: 2521786368
+SHA256: 9da5777ef68b7a76090ce5b608d2afd56c303214f98f65c8e05915d2cb3787fe
+ISO hash reverified after disk-pressure recovery.
+ISO readiness: /tmp/INTEG-iso.ready
+Installer readiness: /tmp/INTEG-installer.ready
+
+SUITE RESULTS
+
+iso: PASS
+Log: /tmp/INTEG-iso.log
+Exit code: 0
+Key PASS/progress lines:
+#68 37.01 RPM-CAPS-PASS: all installed packages; exact newuidmap newgidmap arping clockdiff values
+#68 37.66 OVERVIEW-EDITOR-PASS: cached no/yes/unknown; warning only on hub with editor not no
+#68 37.71 OVERVIEW-PROBE-PASS: bootc failed -> digest, built, staged, rollback unknown; LVM still available
+#68 37.74 OVERVIEW-PROBE-PASS: both probes failed -> VM pool unknown too
+#68 37.77 OVERVIEW-PROBE-PASS: bootc empty -> staged, rollback none; failed LVM -> VM pool unknown
+#68 37.79 OVERVIEW-PROBE-PASS: both probes empty -> staged, rollback none; VM pool not configured
+#68 37.88 OVERVIEW-ACCESS-PASS: owner check pointer within 80 columns; no instruction without pending check
+#68 37.98 OVERVIEW-CONSOLE-PASS: reduced console overview rendered, unchanged content not rewritten, backslashes doubled
+#68 37.98 OVERVIEW-CHECK-PASS: protocol gates, inherited guard, nested shells, hushlogin, 80 columns, coloured keys, facts allow-list, pool, failed and empty probes
+#68 67.78 DISCOVERY-UNPRIVILEGED-DISPATCH-PASS: public state reachable; private commands remain root-only
+#68 67.80 WORKSPACE-UNPRIVILEGED-DISPATCH-PASS: all node-local operations require root
+#68 68.36 FIRSTBOOT-CHECK-PASS
+RECHUNK-ETC-PASS: resolv.conf -> ../run/systemd/resolve/stub-resolv.conf; hosts identical (384 bytes)
+RECHUNK-ABSENT-PASS: /etc/hostname /dev/console /.dockerenv /run/.containerenv
+RECHUNK-TREE-PASS: /etc file list, types, modes, symlink targets and sizes identical
+RECHUNK-TREE-PASS: /usr file list, types, modes, symlink targets and sizes identical
+RECHUNK-SYSROOT-PASS: pruned /sysroot is empty
+OVERVIEW-EDITOR-PASS: cached no/yes/unknown; warning only on hub with editor not no
+OVERVIEW-PROBE-PASS: bootc failed -> digest, built, staged, rollback unknown; LVM still available
+OVERVIEW-PROBE-PASS: both probes failed -> VM pool unknown too
+OVERVIEW-PROBE-PASS: bootc empty -> staged, rollback none; failed LVM -> VM pool unknown
+OVERVIEW-PROBE-PASS: both probes empty -> staged, rollback none; VM pool not configured
+OVERVIEW-ACCESS-PASS: owner check pointer within 80 columns; no instruction without pending check
+OVERVIEW-CONSOLE-PASS: reduced console overview rendered, unchanged content not rewritten, backslashes doubled
+OVERVIEW-CHECK-PASS: protocol gates, inherited guard, nested shells, hushlogin, 80 columns, coloured keys, facts allow-list, pool, failed and empty probes
+RECHUNK-CHECK-PASS: boot.sh
+DISCOVERY-UNPRIVILEGED-DISPATCH-PASS: public state reachable; private commands remain root-only
+WORKSPACE-UNPRIVILEGED-DISPATCH-PASS: all node-local operations require root
+RECHUNK-CHECK-PASS: units.sh
+RECHUNK-CHECK-PASS: selinux.sh
+RPM-CAPS-PASS: all installed packages; exact newuidmap newgidmap arping clockdiff values
+RECHUNK-CHECK-PASS: caps.sh
+FIRSTBOOT-CHECK-PASS
+RECHUNK-CHECK-PASS: firstboot.sh
+Checks passed: 14
+ISO-LIVE-CAPS-PASS: four RPM capabilities preserved after Docker export
+ISO-BOOTC-VERSION-PASS: 0.1.0-beta
+Generic UEFI ISO: /home/lode/Projects/_agent-work/vegetableos/INTEG/target/iso/vegetableos-live.iso
+
+installer: PASS
+Log: /tmp/INTEG-installer.log
+Exit code: 0
+EXIT_CODE=0
+S18-install-reserved-pool          PASS
+S19-small-disk-no-pool             PASS
+S1-two-blank-abort                 PASS
+S2-data+blank-installs-blank       PASS
+S3-data-only-abort-hint+screen     PASS
+S4-serial-installs-data-disk       PASS
+S5-usb-stick-install               PASS
+S6-installed-systemd-boot-composefs PASS
+S7-composefs-switch-rollback       PASS
+S8-hub-init                        PASS
+S9-personalised-hub-rule-install   PASS
+S10-rule-aborts-without-writes     PASS
+S11-config-wiped-no-secret-leaks   PASS
+S12-fleet-hub-then-node            PASS
+S12c-failed-hub-recovery           PASS
+S12e-read-only-stick-refuses-hub   PASS
+S12b-duplicate-hub-preflight       PASS
+S12d-pinned-hub-identity           PASS
+S13-largest-internal-ssd           PASS
+S14-largest-tie-no-writes          PASS
+S15-largest-fleet-hub-and-node     PASS
+S16-largest-nvme                   PASS
+S17-largest-nvme-only-internal     PASS
+
+template: FAIL
+Log: /tmp/INTEG-template.log
+ABORTED: local disk exhausted; own disposable VM terminated
+Exit code: 1
+Key PASS/progress lines:
+DEVVM-INSTALL PASS: generic ISO installed to persistent base.qcow2
+DEVVM-UP PASS: /home/lode/Projects/_agent-work/vegetableos/INTEG/target/itest/template/pool-devvm (nested KVM: Y)
+P+q6E616D65\TEMPLATE-NODE-VSOCK PASS: no listeners or loaded/active sshd-vsock units
+TEMPLATE-NODE-VSOCK-AFTER-INCUS PASS: only Incus listeners
+
+containment-2: FAIL
+Log: /tmp/INTEG-containment-2.log
+NOT RUN: template import exhausted disk; shared older cache cleanup approval pending
+
+t3-access: FAIL
+Log: /tmp/INTEG-t3-access.log
+NOT RUN: template import exhausted disk; shared older cache cleanup approval pending
+
+egress: FAIL
+Log: /tmp/INTEG-egress.log
+NOT RUN: template import exhausted disk; shared older cache cleanup approval pending
+
+guest-mcp: FAIL
+Log: /tmp/INTEG-guest-mcp.log
+NOT RUN: template import exhausted disk; shared older cache cleanup approval pending
+
+owner-plane: FAIL
+Log: /tmp/INTEG-owner-plane.log
+NOT RUN: template import exhausted disk; shared older cache cleanup approval pending
+
+monitoring: FAIL
+Log: /tmp/INTEG-monitoring.log

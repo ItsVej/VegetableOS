@@ -20,6 +20,26 @@ use std::{
 };
 use tokio::net::TcpListener;
 
+// OpenOptions sets CLOEXEC atomically; explicit unlock also covers fork-before-exec.
+#[derive(Debug)]
+struct FileLock(fs::File);
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+fn file_lock(path: &Path) -> std::io::Result<FileLock> {
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+        .open(path)?;
+    lock.try_lock()?;
+    Ok(FileLock(lock))
+}
+
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::args().nth(1).as_deref() == Some("openapi") {
@@ -44,14 +64,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err("unsafe hub state path".into());
         }
     }
-    let lock = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
-        .open(state.join("hub.lock"))?;
-    lock.try_lock()?;
+    let _lock = file_lock(&state.join("hub.lock"))?;
     let hostname = fs::read_to_string("/etc/hostname")?;
     let tls = Arc::new(nodeapi::enroll(state, hostname.trim())?.serving());
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config()?));
@@ -233,6 +246,27 @@ fn owner_router(api: axum::Router, root: std::path::PathBuf) -> axum::Router {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn file_lock_releases_with_inherited_description_and_is_cloexec() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("test.lock");
+        let held = file_lock(&path).unwrap();
+        assert!(
+            rustix::io::fcntl_getfd(&held.0)
+                .unwrap()
+                .contains(rustix::io::FdFlags::CLOEXEC)
+        );
+        let inherited = held.0.try_clone().unwrap();
+        let probe = fs::File::open(&path).unwrap();
+        assert!(matches!(
+            probe.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(held);
+        assert!(probe.try_lock().is_ok());
+        drop(inherited);
+    }
+
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_rustls::rustls::{
         self,

@@ -27,7 +27,7 @@ install)
         -drive file=/iso/installer.iso,media=cdrom,readonly=on \
         -kernel vmlinuz -initrd initrd.img \
         -append 'root=live:CDLABEL=VEGOS-LIVE rd.live.image veg.install systemd.wants=veg-install.service console=tty0 console=ttyS0,115200 veg.abort_wait=0' \
-        -drive if=none,id=A,format=qcow2,file=base.qcow2 -device virtio-blk-pci,drive=A,serial=DEVVM-BASE
+        -drive if=none,id=A,format=qcow2,file=base.qcow2,discard=unmap,detect-zeroes=unmap -device virtio-blk-pci,drive=A,serial=DEVVM-BASE
     grep -q 'installation complete' install.serial.log
     touch installed
     chown "$OWNER" installed
@@ -40,8 +40,11 @@ boot)
     extra=()
     CREDS=()
     runner=()
+    memory=11264
     network='user,model=virtio-net-pci,hostfwd=tcp:0.0.0.0:2222-:22'
     if [[ ${POOL_DISK:-0} == 1 ]]; then
+        # Two 2 GiB workspaces plus the node fit without exhausting a 15 GiB bench.
+        memory=8192
         # Reuse the installer suite's offline boot drill: no NIC or SSH keys.
         . /suite/credentials.sh
         creds /work/pool-test.sh
@@ -50,7 +53,8 @@ boot)
         chown "$OWNER" pool.qcow2
         touch pool.drill.log
         chown "$OWNER" pool.drill.log
-        extra=(-serial file:pool.drill.log -drive if=none,id=P,format=qcow2,file=pool.qcow2 -device virtio-blk-pci,drive=P,serial=POOL-TEST)
+        # Keep guest zeroing and real thin allocation without allocating zero-filled host blocks.
+        extra=(-serial file:pool.drill.log -drive if=none,id=P,format=qcow2,file=pool.qcow2,discard=unmap,detect-zeroes=unmap -device virtio-blk-pci,drive=P,serial=POOL-TEST)
         if [[ -f template-input.raw ]]; then
             extra+=(-drive if=none,id=T,format=raw,readonly=on,file=template-input.raw -device virtio-blk-pci,drive=T,serial=TEMPLATE-INPUT)
         fi
@@ -61,12 +65,12 @@ boot)
         public=$(base64 -w0 id_ed25519.pub)
         CREDS=(-smbios "type=11,value=io.systemd.credential.binary:ssh.authorized_keys.root=$public")
     fi
-    exec "${runner[@]}" qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m 11264 -smp 4 \
+    exec "${runner[@]}" qemu-system-x86_64 -accel kvm -machine q35 -cpu host -m "$memory" -smp 4 \
         -display none -monitor none -serial file:boot.serial.log \
         -nic "$network" \
         -drive if=pflash,format=raw,readonly=on,file="$ovmf/OVMF_CODE.fd" \
         -drive if=pflash,format=raw,file=firmware.vars \
-        -drive if=none,id=A,format=qcow2,file=base.qcow2 -device virtio-blk-pci,drive=A,serial=DEVVM-BASE \
+        -drive if=none,id=A,format=qcow2,file=base.qcow2,discard=unmap,detect-zeroes=unmap -device virtio-blk-pci,drive=A,serial=DEVVM-BASE \
         "${extra[@]}" "${CREDS[@]}"
     ;;
 *) exit 2 ;;

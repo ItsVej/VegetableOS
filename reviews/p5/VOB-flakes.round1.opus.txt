@@ -1,0 +1,44 @@
+**Not a clean review.** I found one Medium issue, one Low and two Nits. Nothing blocks merge on security grounds, but the Medium one should be fixed or deliberately accepted before this is folded into #VOBP5T6.
+
+Tests: I ran `cargo test -p veg-publisher -p veg-broker --locked --offline` three times in this worktree on this host. All three passed: publisher 39 passed with 1 ignored, broker 50 passed. That matches the handoff.
+
+## Medium
+
+**1. The receive lock no longer covers git processes left running after a receive times out** — `crates/veg-publisher/src/lib.rs:432` together with `:1009` and `:1042-1044`
+
+- **Before:** `receive.lock` was opened without CLOEXEC, so `git receive-pack` and everything it started shared the lock. If the deadline killed `receive-pack`, its children kept the lock until they exited.
+- **Now:** the lock isn't inherited, and the guard explicitly releases it as `receive()` returns. But `child.kill()` only kills `receive-pack` itself. Its children can keep running and keep writing into `staging/objects`, because `index-pack` or `unpack-objects` read the guest socket directly. Root `publish` can then get the receive lock and snapshot `staging/objects` while that write is still going.
+- **How it fails:** a guest trickles a pack past `receive_deadline_secs`, then `receive-pack` is killed. The leftover `index-pack` renames `pack-X.pack` and then `.idx` while `import_before` is listing and copying them. The snapshot gets a `.pack` without its `.idx`, or misses half the push, and the import fails or comes out inconsistent.
+- **Impact:** limited. Fetch fsck and the exact `rev-parse` head check still apply, so I see no way to get a wrong commit published. What's lost is the guarantee that one publish reads a consistent snapshot of staging.
+- **Your requested check:** I confirmed that git's `index-pack` reads the inherited socket from memory of how `receive-pack` works, not by tracing it.
+- **Fix:** keep CLOEXEC and the explicit unlock. Spawn `receive-pack` in its own process group (`CommandExt::process_group(0)`), and on deadline kill the whole group and reap it before the guard drops. That restores the coverage without bringing back the fork-inheritance bug.
+
+## Low
+
+**2. Several fds still lack CLOEXEC, and some deterministically leak into root git** — `crates/veg-publisher/src/lib.rs:234-236, 267, 288-291`
+
+- This predates the commit but falls inside your "every fd that could leak to children" check.
+- In `import_before`, the `stage` and `objects` directory fds are opened with rustix and no CLOEXEC. They stay open across `git_timeout` (`git init` at `:248`, `git fetch` at `:303`). So root git, and its `git-remote-*` helpers, inherit handles to the guest-owned staging directory. That cuts against the README rule that root never has Git open staging.
+- These aren't locks, so they don't affect the flake fix.
+- **Fix:** add `OFlags::CLOEXEC` to `flags` and to the object `openat`.
+
+## Nits
+
+**3.** `crates/veg-broker/src/lib.rs:938`: the new test checks `open_owned(...).is_err()`, which would pass for any startup error. Checking for `Err(e) if e == "broker already running"` would pin it to the lock.
+
+**4.** `crates/veg-broker/src/lib.rs:351-362`: in startup error paths, the guard drops before `ledger`, so the lock is released while the ledger handle is still open. This is harmless: SQLite has its own locking, and the old behaviour was the same. In the normal `Broker` drop, `ledger` drops before `_lock`, which is the right order.
+
+## What checked out
+
+- **Lock coverage:** I searched both crates for `flock`, `try_lock`, `lock`, `lock_exclusive` and locks held as a bare `File`. Only three file locks exist: publisher `receive.lock` (`checked_receive_lock`), publisher ledger lock (`lock_path`) and broker `broker.lock`. All three now use a guard, and every caller holds that guard by scope (`lib.rs:708, 721, 727/732, 757, 1009, 1048`, and `tests/publish.rs:666-667`). Everything else that matched is a `Mutex`. Broker production code spawns no child processes.
+- **Unlock and error paths:** each guard unlocks exactly once, in `Drop`, so there is no double unlock. A failed unlock is ignored, which falls back to the old close-only behaviour. No "unlocked" state is recorded anywhere, so a failure can't leave a false one. Each guard is created right after the lock succeeds, so no early return can skip it.
+- **CLOEXEC on the lock fds:** both rustix opens on the lock path now set it. `OpenOptions`, `try_clone`, `try_clone_to_owned` and socket2 set it by default. The broker lock gets it from `OpenOptions`. SQLite opens with O_CLOEXEC and uses fcntl locks, which a child process doesn't inherit.
+- **Port fix:** it is deterministic.
+  - The socket is bound but not listening and has no SO_REUSEADDR. Any other bind of that port fails, including std listeners that set SO_REUSEADDR, because both sockets need it.
+  - The kernel won't hand an explicitly bound port to an outgoing connection, so a self-connect can't happen either.
+  - Connecting to it is refused every time. The socket stays alive through every request.
+  - socket2 0.6.5 was already in `Cargo.lock`, so no new package came in.
+- **Assertions:** none are weakened. The listener test (`tests/publish.rs:655-690`) is unchanged, with its 3 s deadlines. The broker test keeps its 503 and "models paused" checks and the ledger check, still over both routes. The diff touches only the 5 files listed, and the public API change is limited to `lock` and `receive_lock` returning an opaque guard.
+- **Security:** no credential, route, policy or isolation boundary changes, and no invariant is affected.
+
+**Out of scope, for follow-up:** `veg-hub/src/main.rs:54` and `veg-node/src/pool.rs:545` also hold file locks taken with `try_lock`. I didn't check them for the same bug.

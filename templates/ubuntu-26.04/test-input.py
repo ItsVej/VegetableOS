@@ -54,6 +54,10 @@ try:
                 source = root / 'image/rootfs/usr/lib/systemd/system' / source_name
                 shutil.copyfile(source, stage / dest)
                 binaries[dest] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if sys.argv[2:] in (['--egress'], ['--restore'], ['--workspace'], ['--containment']):
+            for source in (root / 'target/debug/veg-broker', root / 'xtask/itest/broker-fixture.sh'):
+                shutil.copyfile(source, stage / source.name)
+                binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
         if sys.argv[2:] == ['--guest-mcp']:
             for source in (root / 'target/debug/veg-broker', root / 'xtask/itest/guest-mcp.py'):
                 shutil.copyfile(source, stage / source.name)
