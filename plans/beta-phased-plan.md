@@ -1095,7 +1095,7 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardw
   - Opus review: OPUS(#VOBP3T1; `code-review`, `tdd`; schema, permissions, trusted and untrusted tagging).
   - Commit: `#VOBP3T1: Add per-node ledger with JSONL export`
 
-- [ ] #VOBP3T2 Add `veg-broker`. It is an OpenAI-compatible reverse proxy that issues guest-scoped task tokens and holds the **metered OpenAI adapter**, with the key stored only on the host. It enforces a **reservation-based spend cap**: spent plus reserved must stay at or below the ceiling, per task and per day, in dollars and in token/request quotas. Every decision is written to the ledger.
+- [ ] #VOBP3T2 Add `veg-broker`. It is an OpenAI-compatible reverse proxy that issues guest-scoped task tokens and routes to the host-only subscription adapter (#VOBP3T3). Decision 47 removed the metered OpenAI key: there is no metered upstream, and models pause when the subscription is unavailable. It enforces a **reservation-based spend cap**: spent plus reserved must stay at or below the ceiling, per task and per day, in dollars and in token/request quotas. Every decision is written to the ledger.
   - Evidence:
     - `RUST` passes, including property tests where concurrent reservations never exceed the ceiling.
     - `IT broker` passes: requests through a stub upstream work, and the cap is honoured across a broker restart.
@@ -1515,7 +1515,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
 
 Stack: `vob-p5-fleet`  
 Base: `master` at the approved Phase 4 tip  
-PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-dogfood` -> `vob/p5/t7-gate`
+PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-bench-fixes` -> `vob/p5/t7-workspace-size` -> `vob/p5/t8-token-reissue` -> `vob/p5/t9-ledger-export` -> `vob/p5/t10-cloudflare-resume` -> `vob/p5/t11-go-live` -> `vob/p5/t12-dogfood` -> `vob/p5/t13-gate`
 
 - [ ] #VOBP5T1 Add the fleet MCP on the hub. Every tool takes a `node` argument. The tools are `nodes`, `status`, `list_tasks`, `start_task` (template only), `stop_task`, `checkpoint`, `ledger_query`, `metrics` (stub) and `panic`. It has no approve, budget, policy, restore or thaw capability. Clients authenticate with an Access service token plus a per-client bearer token.
   - Evidence:
@@ -1638,9 +1638,116 @@ PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> 
   - Opus review: OPUS(#VOBP5T5; `code-review`, `security-review`; payload content, key handling).
   - Commit: `#VOBP5T5: Add Web Push notifications`
 
-- [ ] #VOBP5T6 Start daily dogfooding. Add `reviews/dogfood/log.md` for daily entries, covering unattended agent-hours by route, tasks, PRs and Rakazo use. Add the kill test 10 tracker.
-  - Evidence: the first dogfood entry exists, and the kill test 10 checklist is initialised.
+Tasks #VOBP5T6–#VOBP5T11 come from: the ProBook bench runs 2–3 (#VOBP5T6, whose harness fixes the later tasks need for
+their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 carry-overs (#VOBP5T7–#VOBP5T9 and
+#VOBP5T11; see `reviews/p3/gate.md`), and the founder's live Cloudflare setup on 2026-11-01 (#VOBP5T10).
+
+- [ ] #VOBP5T6 Fix the bench findings from ProBook runs 2 and 3. Squash the `bench:` commits those runs made (test-harness robustness on a loaded nested VM, SELinux labels on transported test binaries, node control output without cross-domain pipes, T3 provisioning in the image build, Fedora's `/var/roothome`, a commented owner route in the tunnel template) into this task, with the bench reports.
+  - Evidence: the bench reports in `reviews/p5/VOBP5T6.bench.txt`; `mise run check` passes; the suites listed there pass on the ProBook.
   - PR: parent `vob/p5/t5-webpush`.
+    - **What:** the fixes the real bench needed.
+    - **Changed:** `xtask/{src/devvm.rs,itest/**}`, `crates/veg-node/src/{incus,init,init/tests,t3_access}.rs`,
+      `crates/veg-hub/{Cargo.toml,src/api/mod.rs}`, `image/{Containerfile,checks/cliproxyapi.sh,checks/units.sh}`,
+      `image/rootfs/usr/lib/systemd/system/veg-broker.service`, `image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf`,
+      `templates/ubuntu-26.04/{build.sh,test-input.py}`, `.dockerignore` (every file the `bench:` commits touch).
+    - **Not changed:** product behaviour beyond the listed fixes.
+    - **Risks:** harness changes that hide a real failure; each fix is reviewed for that.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        B[bench run] --> F[bench: fixes] --> T[this task] --> R[rerun suites]
+      ```
+  - Opus review: OPUS(#VOBP5T6; `code-review`, `security-review`; no weakened assertions).
+  - Commit: `#VOBP5T6: Fix the ProBook bench run 2 and 3 findings`
+
+- [ ] #VOBP5T7 Add a workspace volume size option and a template-upgrade path. `veg-node workspace create` takes a bounded size (default 4 GiB, owner-capped by the pool admission rules). A template bump migrates existing workspaces and snapshots explicitly: snapshots record their template version, restore of an older-template snapshot is refused with a clear message unless the owner runs the documented upgrade, and the exact-config check stays strict (Phase 2 gate carry-overs).
+  - Evidence: `RUST` passes with size-bound and version-mismatch tests; `IT workspace` and `IT restore` pass with a non-default size and across a template bump on the ProBook bench.
+  - PR: parent `vob/p5/t6-bench-fixes`.
+    - **What:** workspaces large enough for real projects, and template bumps that do not strand snapshots.
+    - **Changed:** `crates/veg-node/src/workspace.rs`, `crates/veg-node/src/snapshot.rs`, `docs/workspaces.md`.
+    - **Not changed:** the exact-config verification itself.
+    - **Risks:** a migration that silently changes isolation config; refusing is the default.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        C[create --size] --> A{pool admission} --> W[workspace]
+        S[snapshot vN] --> R{restore on vM}
+        R -->|N=M| OK[restore]
+        R -->|N!=M| U[refuse; documented upgrade]
+      ```
+  - Opus review: OPUS(#VOBP5T7; `code-review`, `security-review`, `tdd`; isolation config unchanged by migration).
+  - Commit: `#VOBP5T7: Add workspace size option and template upgrade path`
+
+- [ ] #VOBP5T8 Re-issue broker task tokens after a restore and gate `clear_pause` behind a passkey. After a restore the node revokes the workspace's broker credentials and issues new ones through the broker (never through Incus instance config, cloud-init or `environment.*`); `clear_pause` (`crates/veg-broker/src/lib.rs`) becomes a node-verified passkey operation like budget raises.
+  - Evidence: `RUST` passes: a restored workspace's old token is refused and the new one works; `clear_pause` without a fresh assertion is refused. `IT restore` passes on the bench.
+  - PR: parent `vob/p5/t7-workspace-size`.
+    - **What:** no stale credentials after a restore, and no unapproved un-pause.
+    - **Changed:** `crates/veg-node/src/restore.rs`, `crates/veg-broker/src/lib.rs`, `crates/veg-common/src/authz.rs`, `docs/runbooks/codex-live.md`.
+    - **Not changed:** spend accounting.
+    - **Risks:** a restore window where neither token works; fail closed.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        R[restore] --> X[revoke old token] --> N[issue new token via broker]
+        P[clear_pause] --> K{node-verified passkey} --> U[unpause]
+      ```
+  - Opus review: OPUS(#VOBP5T8; `code-review`, `security-review`, `tdd`; credential lifecycle, invariant 3).
+  - Commit: `#VOBP5T8: Re-issue task tokens after restore and passkey-gate unpause`
+
+- [ ] #VOBP5T9 Export every authoritative ledger. `veg-node ledger export` reads the node, broker and publisher ledgers (and the publication ledger) through one list of authoritative paths, merges them by time with their source named, and a nightly timer writes the export where the owner's workstation pulls it (Phase 3 gate M1).
+  - Evidence: `RUST` passes with a merge test across all ledgers; the timer unit passes `systemd-analyze verify`; a bench node produces an export containing spend and publish rows.
+  - PR: parent `vob/p5/t8-token-reissue`.
+    - **What:** one export that covers every spend and publish decision.
+    - **Changed:** `crates/veg-node/src/export.rs`, `image/` (timer), `docs/operations/ledger.md`.
+    - **Not changed:** ledger schemas.
+    - **Risks:** leaking untrusted guest text into the export; rows keep their trust label.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        N[(node)] --> E[export]
+        B[(broker)] --> E
+        P[(publisher)] --> E
+        E --> W[workstation pull]
+      ```
+  - Opus review: OPUS(#VOBP5T9; `code-review`, `tdd`; completeness and trust labels).
+  - Commit: `#VOBP5T9: Export every authoritative ledger nightly`
+
+- [ ] #VOBP5T10 Make `veg cloudflare setup` reliable on a first run. The Access redirect check waits for new names (bounded 3-minute poll, hostname resolved through 1.1.1.1 DNS over HTTPS), the token link pre-fills the Cloudflare Tunnel row, a late failure keeps a private 0600 resume checkpoint validated before it is published, a rerun re-checks every object before writing `hub.toml`, and `--restart` cleans up. `hub.toml` is ignored in checkouts.
+  - Evidence: `RUST` passes (setup tests, 108); the founder's live setup on 2026-11-01 completed with this code's redirect fix; Opus rounds recorded in `reviews/p5/VOBP5T10.md`.
+  - PR: parent `vob/p5/t9-ledger-export`.
+    - **What:** a first-run setup that does not fail on DNS propagation, and a resume instead of a full redo.
+    - **Changed:** `crates/veg-cli/src/cloudflare/**`, `.gitignore`, `docs/runbooks/access.md`.
+    - **Not changed:** what setup creates in Cloudflare.
+    - **Risks:** a resume that accepts a relaxed or tampered Access object; every check is repeated on resume.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[setup] --> C{late failure?}
+        C -->|yes| K[0600 checkpoint]
+        K --> R[rerun: recheck all] --> H[hub.toml]
+        C -->|security mismatch| X[roll back]
+      ```
+  - Opus review: OPUS(#VOBP5T10; `code-review`, `security-review`, `tdd`; resume state machine, secret handling).
+  - Commit: `#VOBP5T10: Make Cloudflare setup wait for new names and resume`
+
+- [ ] #VOBP5T11 Go live with Codex. On the reinstalled `veg-xps-01`: run containment drill 2 (after its PASS on the ProBook dev VM), then the owner runs `sudo veg-model-login`, installs the GitHub App on a test repository, and completes `reviews/p3/codex-live.md` with a sanitized ledger export (#VOBP5T9). Any fix found is reviewed by Opus with the containment-2 transfer hashes regenerated (Phase 3 gate M3).
+  - Evidence: `reviews/p3/codex-live.md` filled in; containment-2 PASS on the dev VM and on `veg-xps-01`; one task opens a PR on the test repository through the bound publisher; the containment-2 port sweep includes one probe from a LAN host (Phase 3 gate L7); `IT template` passes on the Codex template (3.2.0); the drill script has a test that runs it with its system calls stubbed (`reviews/p3/VOBP3T6.md`).
+  - PR: parent `vob/p5/t10-cloudflare-resume`.
+    - **What:** the first real agent work on the fleet.
+    - **Changed:** `reviews/p3/codex-live.md`, `reviews/p5/go-live.md`.
+    - **Not changed:** product code, unless the drill finds a defect.
+    - **Risks:** going live before the drill passes; the runbook orders the steps and the adapter stays disabled until then.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        D[containment-2 dev VM] --> H[containment-2 veg-xps-01] --> L[veg-model-login] --> T[first task] --> P[PR via publisher]
+      ```
+  - Opus review: OPUS(#VOBP5T11; `code-review`, `security-review`; evidence completeness, gate order).
+  - Commit: `#VOBP5T11: Record containment drill 2 and Codex go-live`
+
+- [ ] #VOBP5T12 Start daily dogfooding. Add `reviews/dogfood/log.md` for daily entries, covering unattended agent-hours by route, tasks, PRs and Rakazo use. Add the kill test 10 tracker. Starts after go-live (#VOBP5T11), so the log records real unattended work.
+  - Evidence: the first dogfood entry exists, and the kill test 10 checklist is initialised.
+  - PR: parent `vob/p5/t11-go-live`.
     - **What:** measurement for exit criteria.
     - **Changed:** `reviews/dogfood/*`.
     - **Not changed:** code.
@@ -1650,10 +1757,10 @@ PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> 
       flowchart LR
         D[daily use] --> L[dogfood log] --> K[kill tests 3/10 trackers]
       ```
-  - Opus review: OPUS(#VOBP5T6; `code-review`; whether the metrics support §6 and §7).
-  - Commit: `#VOBP5T6: Start dogfood log and kill test 10 tracker`
+  - Opus review: OPUS(#VOBP5T12; `code-review`; whether the metrics support §6 and §7).
+  - Commit: `#VOBP5T12: Start dogfood log and kill test 10 tracker`
 
-- [ ] #VOBP5T7 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T6.
+- [ ] #VOBP5T13 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T12.
   - Review:
     - Inspect the full stack. The security focus is the fleet MCP capability set, the Rakazo bypass and domain separation, and the catalog.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1667,10 +1774,10 @@ PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> 
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P5 T1..T6] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 6 base]
+        S[P5 T1..T12] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 6 base]
       ```
-  - Opus review: OPUS(#VOBP5T7; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP5T7: Record independent Phase 5 review`
+  - Opus review: OPUS(#VOBP5T13; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP5T13: Record independent Phase 5 review`
 
 ## Phase 6: Operator assistant, change sets, Vej shadow scoring (week 6)
 

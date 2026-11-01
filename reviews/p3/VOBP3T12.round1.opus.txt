@@ -1,0 +1,58 @@
+Warning: no stdin data received in 3s, proceeding without it. If piping from a slow command, redirect stdin explicitly: < /dev/null to skip, or wait longer.
+**Not clean.** Nothing is blocking and nothing is High. There is one Medium (task order in the plan) and five Lows, mostly evidence claims that are slightly wrong or that no task owns. I applied the code-review skill myself, without sub-agents, and treated `master..HEAD~1` as the stack and `#VOBP3T12`'s gate brief plus `gate-run1.opus.txt` as the spec.
+
+## What checks out
+
+- **Stack and heads:** all 11 commits sit linearly on `2e5e1e1`. Each `origin/vob/p3/*` ref matches the head SHA in `gate.md:21-31`.
+- **Skills and verdicts:** every row's skills and final CLEAN REVIEW round match the per-task record (T10 is at `VOBP3T10.md:54`).
+- **Head vs reviewed revision:** I diffed every reviewed revision against its head.
+  - T7, T8, T2–T5, T10 and T11 differ only under `reviews/`.
+  - T9 also differs in `image/checks/overview.sh`.
+  - T6 also differs in the launcher and test (`mcp login`/`logout`) and `xtask/src/devvm.rs`.
+  - T1's head differs from `ee77d9e` only by the T7–T9 rebase plus the two round-4 test-helper files.
+- **Bench claims:** `95b49ff` and `c9ea6d8` differ only in `reviews/`. `95b49ff` is an ancestor of `2abbf87`, with 34 commits between them (Phase 4 T1–T9, Phase 5 T1/T4/T5, 22 `bench:`). Bench run 2 contains `01a7d7b`, so its Phase 3 code is the same as T11's head.
+- **L6:** decision 49 does exist, in `#VOBP4T2` commit `4a78f0a`.
+- **Plan:** the T2 text now follows decision 47. The PR order line, parent chain, renumbered dogfood/gate tasks, the "Depends on #VOBP5T1–#VOBP5T12" line and the gate Mermaid all agree. No stale `#VOBP5T6`/`T7` references remain anywhere in the repo.
+- **Runbook (L3):** step 6 forbids `environment.*`, cloud-init and any Incus instance config, which is what the gate asked for.
+
+## Findings
+
+**Medium**
+
+1. **`plans/beta-phased-plan.md:1696` – #VOBP5T9 (bench fixes) is stacked after T6–T8, which need it.**
+   - The `bench:` commits already sit directly on #VOBP5T5 in the real history (`95b49ff..2abbf87`).
+   - T6 (`:1645`) and T7 (`:1664`) require `IT workspace`/`IT restore` passes on the ProBook. Those suites only passed after harness fixes such as `2132eb5` (real offline brokers) and `2bc5c36` (wait for a writable volume after restart).
+   - As ordered, T6–T8 cannot produce their bench evidence on their own heads. Move bench fixes to right after T5 (it becomes T6) and renumber, or say how T6–T8 get the fixes.
+
+**Low**
+
+2. **`reviews/p3/gate.md:64-65` – the bench run 2 count is wrong.** `2e5e1e1..77ece8e` has **23** `bench:` commits, not 22. The extra one is `bc1370d` ("accept fail-closed barrier reads in concurrent thaw test"), which run 3 dropped.
+3. **`reviews/p3/gate.md:72` – "none weakens an assertion in Phase 3 code" is stated without qualification but isn't strictly true.**
+   - `647e5a6` and `ea8eeb4` broaden `xtask/itest/pool.sh` (T10's Phase 3 drill) to accept a second refusal message. Both still require a refusal, and one adds a check that the VG survives.
+   - `bc1370d` broadens a `panic.rs` assertion.
+   - Suggest: "two pool-drill checks accept an earlier refusal message; each still requires a refusal; #VOBP5T9's review confirms".
+4. **`reviews/p3/gate.md:88` – the L7 resolution has no owner.** It says containment-2's port sweep "adds one LAN probe (#VOBP5T11)". Neither the T11 plan text (`plans/beta-phased-plan.md:1729-1730`) nor any change to the drill schedules that probe. Add it to T11's description or evidence.
+5. **`reviews/p3/gate.md:80` – M3 is only partly owned.** Two follow-ups from the gate review have no task:
+   - the stubbed containment-2 script test (`reviews/p3/VOBP3T6.md:116`);
+   - an `IT template` run of the Codex template.
+
+   T11's evidence lists neither. Add them to T11 or record that they are accepted.
+6. **`plans/beta-phased-plan.md:1641-1642` – the provenance sentence is inaccurate.**
+   - #VOBP5T10 (Cloudflare resume) comes from neither the gate nor the bench runs, and `gate.md` doesn't mention it.
+   - M4 was resolved in the record ("recorded above"), not by a task.
+   - Name the actual sources (M1, M2, M3, bench runs 2–3, the founder's live Cloudflare setup on 2026-11-01).
+
+**Nits**
+
+7. **`docs/runbooks/codex-live.md:116-117`:**
+   - "restore … would revive a revoked token" overstates it. Revocation lives in broker state, so a rollback puts a stale token back in the guest; it doesn't make the broker accept it again (the gate itself notes the barrier fails closed). Suggest "would put a revoked token back in the guest".
+   - Line 117 is also far longer than the ~80-column wrap the rest of the file uses.
+8. **`plans/beta-phased-plan.md:1653` etc.:** the new tasks indent the Mermaid body two spaces deeper than the fence. Existing tasks (e.g. `:1633-1634`) put both at the same indent.
+9. **`reviews/p3/gate.md:39-40`:** L2 is answered as "the round 4 fix on top of `ee77d9e`" but the reviewed revision still has no SHA. That's acceptable if none was ever committed; if so, say that.
+
+## Not verified
+
+- **PR numbers #28–#38 (`gate.md:4`, column 2):** `gh` needed approval in this session.
+- **Bench run 3:** head `9cc5e13` isn't in the local repo, so its ISO hash and scenario count are unchecked.
+
+Fixing items 1 and 4–6 changes the plan, so it needs another review round. Items 2, 3 and 7–9 only change text in the record and the runbook.

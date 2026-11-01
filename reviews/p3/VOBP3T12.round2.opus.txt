@@ -1,0 +1,44 @@
+**Not clean.** Nothing is blocking, Medium or High. Most round-1 fixes are correct, but the renumbering missed two task references in `reviews/p3/gate.md`, so the record now names the wrong tasks. I applied the code-review skill directly (no sub-agents) to `git show HEAD`.
+
+## Round-1 findings
+
+| # | Status | What I checked |
+|---|---|---|
+| 1 Plan order | **Fixed** | Bench fixes are now #VOBP5T6, directly after T5. T7–T13 are renumbered, and each parent in the chain (t5 → t6-bench-fixes → … → t11-go-live) matches the PR order line at `plans/beta-phased-plan.md:1518`. T13 says "Depends on T1–T12" and its Mermaid says `T1..T12`. |
+| 2 Run 2 count | **Fixed** | `gate.md:66` says 23. Git confirms 23 `bench:` commits in `2e5e1e1..77ece8e` and 22 in `95b49ff..2abbf87`, with 34 commits in total. |
+| 3 Assertion claim | **Fixed** | `gate.md:73-76` names `647e5a6`, `ea8eeb4` and `bc1370d` and qualifies the claim as the round-1 review suggested. |
+| 4 L7 owner | **Fixed** | T11's evidence (`plan:1731`) includes the LAN probe, and `gate.md:92` points there. |
+| 5 M3 follow-ups | **Fixed** | T11's evidence includes `IT template` (3.2.0) and the stubbed drill test. Version 3.2.0 matches `2abbf87:template.json`; 3.1.0 is this tip's version, so M3's wording is also right. |
+| 6 Provenance | **Fixed** | `plan:1641-1643` gives the actual sources, including the founder's Cloudflare setup for T10. |
+| 7 Runbook | **Wording fixed, wrap not** | See N1. |
+| 8 Mermaid indent | **Fixed** | The new tasks use the same indent as the existing ones. |
+| 9 T1 revision | **Fixed** | `gate.md:39-41` now says no SHA was ever recorded. |
+
+Also still accurate: the round-1 tally (1 medium, 5 low, 3 nits) at `gate.md:123`, and the per-PR table.
+
+## New findings
+
+**Low**
+
+- **L1. `reviews/p3/gate.md:106` – stale task numbers from the renumbering.** It reads "token re-issue after restore is #VOBP5T7; the template-upgrade path and the volume size option are #VOBP5T6". After the reorder these belong to **#VOBP5T8** and **#VOBP5T7**; #VOBP5T6 is now the bench fixes. As written, this line contradicts the M2 row (`gate.md:83`) and the plan.
+- **L2. `reviews/p3/gate.md:114` – the go-live condition cites the wrong task.** Condition 3 asks for "a sanitized export from #VOBP5T8". The ledger export is **#VOBP5T9** (M1 at `gate.md:82`; T11's text at `plan:1730` also says #VOBP5T9). Since this is a go-live gate, the reference needs to be right.
+- **L3. `plans/beta-phased-plan.md:1648` – #VOBP5T6's "Changed" list leaves out files the bench commits touch.** It lists `xtask/**`, `crates/veg-node/src/{init,t3_access,control}.rs`, `image/Containerfile` and `.dockerignore`. The `bench:` commits in git also touch:
+  - `crates/veg-hub/{Cargo.toml,src/api/mod.rs}`
+  - `crates/veg-node/src/{incus,panic}.rs`
+  - `image/checks/{cliproxyapi,units}.sh`
+  - `image/rootfs/…/veg-broker.service` and `tmpfiles.d/vegetableos.conf`
+  - `templates/ubuntu-26.04/{build.sh,test-input.py}`
+
+  `init`, `t3_access` and `control` probably come from run 3's three commits on `9cc5e13`, which isn't in the local repo. The list should be complete, because T6's review must check every file for weakened assertions (a "Not changed" claim of "product behaviour beyond the listed fixes" doesn't cover unlisted files).
+
+**Nits**
+
+- **N1. `docs/runbooks/codex-live.md:118`** is still about 98 columns ("…must not hold it). For a restored workspace"). Round 1's wrap nit is only partly addressed; reflow it at about 80 columns.
+- **N2. `reviews/p3/gate.md:66`** (the bench run 2 list item) runs past the 120-column wrap the rest of the record's prose uses.
+
+## Not verified
+
+- PR numbers #28–#38 (`gh` wasn't run).
+- Bench run 3's head `9cc5e13`, its ISO hash and its scenario count: that commit isn't in the local repo.
+
+L1 and L2 are one-line fixes in the record. L3 is a plan text change. After fixing them, this needs a round-3 confirmation.

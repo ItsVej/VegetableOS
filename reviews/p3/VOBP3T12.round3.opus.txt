@@ -1,0 +1,44 @@
+**Not clean: one nit is left.** L1, L2, L3 and N1 are fixed. N2 is still open. I found nothing Medium or higher and no regressions. I applied the code-review skill and AGENTS.md myself, with no sub-agents, on `db-xps-02`, against `777888b`.
+
+## Round-2 findings
+
+| # | Status | What I checked |
+|---|---|---|
+| L1 | **Fixed** | `reviews/p3/gate.md:105-106` now says token re-issue is #VOBP5T8 and the template-upgrade path and volume size option are #VOBP5T7. That matches the plan (`plans/beta-phased-plan.md:1663`, `:1681`) and the M2 row (`gate.md:83`). |
+| L2 | **Fixed** | `gate.md:114` now cites #VOBP5T9 for the export. That matches M1 (`gate.md:82`) and T11's text (`plan:1733`). |
+| L3 | **Fixed** | See the file check below. |
+| N1 | **Fixed** | `docs/runbooks/codex-live.md:115-121` is reflowed. Every added line is ≤80 columns, the wording is unchanged and it stays inside step 6. |
+| N2 | **Not fixed** | See the nit below. |
+
+**L3 file check.** I ran `git log --grep='^bench:' --name-only 95b49ff..2abbf87`. It gives 21 unique files, and all are covered by `plan:1649-1652`:
+- `xtask/src/devvm.rs` and the 10 `xtask/itest/**` scripts.
+- `crates/veg-node/src/incus.rs`.
+- `crates/veg-hub/{Cargo.toml,src/api/mod.rs}`.
+- `image/checks/{cliproxyapi,units}.sh`.
+- `veg-broker.service` and `tmpfiles.d/vegetableos.conf`.
+- `templates/ubuntu-26.04/{build.sh,test-input.py}`.
+- `.dockerignore` and `image/Containerfile`.
+
+The list also covers the files you named for run 3's three commits (`init.rs`, `init/tests.rs`, `t3_access.rs`, `Containerfile`, `.dockerignore`). `control.rs` was dropped from the list, which is right.
+
+Round 2 listed `panic.rs`, but that was wrong. It is touched only by run 2's dropped `bc1370d`, which isn't in this range, and `gate.md:73-76` records that it was dropped. `plan:1641-1643` stays within 120 columns.
+
+## Remaining finding
+
+**Nit**
+
+- **N2. `reviews/p3/gate.md:66-67`.** The bench run 2 item is still about 170 columns on line 66, followed by a stray `PASS.` on line 67. It looks like the text was edited but never reflowed. Reflow lines 65-67 to the 120-column wrap used in the rest of the record's prose, as lines 63-64 and 68-71 already are.
+
+## Regressions
+
+I found none:
+- The Phase 5 numbers in `gate.md` (lines 73, 76, 82-84, 92, 98-102, 106, 110 and 114) all match the renumbered plan: T6 is the bench fixes, T7 is size/upgrade, T8 is tokens/`clear_pause`, T9 is ledger export, T10 is Cloudflare and T11 is go-live.
+- The round-2 row at `gate.md:124` matches the raw file's verdict (3 low, 2 nits).
+- The long lines at `gate.md:49-51` and in the findings tables are table rows, so they are exempt from the wrap.
+
+## Not verified
+
+- I didn't check the contents of bench run 3's head `9cc5e13` or its three commits, because that commit isn't in the local repo. I took their file list from your brief.
+- I didn't check PR numbers through `gh`.
+
+After N2 is reflowed, this should be a clean review. The only other change I'd expect is a round-3 row added to the table at `gate.md:121-124`.
