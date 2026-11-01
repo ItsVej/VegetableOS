@@ -1,0 +1,25 @@
+# Template only. Never merge into fleet.yml until the node has verified the
+# exact guest origin, web-only forwarding and required owner passkey approval.
+# This must be a separate registrable zone from the owner Access zone. Only this
+# exact hostname uses Access bypass. Never add a wildcard bypass or owner route.
+tunnel: "{{GUEST_TUNNEL_ID}}"
+credentials-file: /etc/cloudflared/{{GUEST_TUNNEL_ID}}.json
+ingress:
+  - hostname: "{{GUEST_HOSTNAME}}"
+    # Host-side constrained forward to the bot VM's loopback web origin only.
+    # Never point at the API, worker, supervisor, node API or Docker socket.
+    service: http://127.0.0.1:9517
+    originRequest:
+      httpHostHeader: "{{GUEST_HOSTNAME}}"
+      connectTimeout: 10s
+  - service: http_status:404
+# Edge configuration (not cloudflared YAML keys; apply with the owner's setup
+# tool/account before creating the public DNS route):
+# Access application: exact GUEST_HOSTNAME, Bypass action, everyone selector.
+# WAF phase http_request_firewall_managed: Cloudflare managed rules enabled,
+# scope expression (http.host eq "{{GUEST_HOSTNAME}}").
+# Rate limit phase http_ratelimit: block 60s after 30 requests per 60s per IP
+# to /api/auth/* on this exact hostname. Do not challenge native app requests.
+# General rate limit: block 60s after 600 requests per 60s per IP on this host.
+# Before publication verify SIGNUPS_ENABLED=false with a refused sign-up probe.
+# Keep fleet Access policies, owner cookies and fleet RP completely separate.

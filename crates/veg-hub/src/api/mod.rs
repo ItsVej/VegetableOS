@@ -17,6 +17,8 @@ use tokio::sync::Mutex;
 
 pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/status"),
+    ("get", "/owner/nodes/{node}/bot"),
+    ("post", "/owner/nodes/{node}/bot"),
     ("get", "/owner/approvals"),
     ("post", "/owner/approvals"),
     ("get", "/owner/tasks"),
@@ -42,6 +44,8 @@ fn routes(inbox: Shared) -> Router {
     // ROUTES is also the router's source of truth: undocumented routes cannot be mounted.
     for (method, path) in ROUTES {
         let handler = match (*method, *path) {
+            ("get", "/owner/nodes/{node}/bot") => get(bot_status),
+            ("post", "/owner/nodes/{node}/bot") => post(bot_request),
             ("get", "/owner/status") => get(|| async { Json(json!({"status":"ok"})) }),
             ("get", "/owner/approvals") => get(approvals),
             ("post", "/owner/approvals") => post(approve),
@@ -89,11 +93,13 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         (
             "GET",
             "/owner/approvals"
+            | "/owner/nodes/{node}/bot"
             | "/owner/tasks"
             | "/owner/completions"
             | "/owner/nodes/{node}/templates"
             | "/owner/openapi.json",
         ) => Route::OwnerRead,
+        ("POST", "/owner/nodes/{node}/bot") => Route::PrepareOperation,
         ("POST", "/owner/approvals") => Route::RelayAssertion,
         ("POST", "/owner/nodes/{node}/templates/{name}" | "/owner/nodes/{node}/thaw") => {
             Route::PrepareOperation
@@ -129,6 +135,7 @@ pub(crate) async fn node(node: String, args: Vec<String>) -> Result<Value> {
                 "--quiet",
                 "--wait",
                 "--collect",
+                "--expand-environment=no",
                 "--property=UMask=0077",
                 "--property=RuntimeMaxSec=900",
             ])
@@ -279,10 +286,27 @@ async fn completions(State(s): State<Shared>) -> Json<Value> {
     projection(s, "completions").await
 }
 
+async fn bot_status(Path(n): Path<String>) -> Result<Value> {
+    node(n, vec!["bot-status".into()]).await
+}
+async fn bot_request(Path(n): Path<String>, Json(v): Json<Value>) -> Result<Value> {
+    // The node validates, pins and persists the exact desired team configuration.
+    // There is deliberately no install/apply/approval endpoint here.
+    node(n, vec!["request-bot".into(), v.to_string()]).await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use tower::ServiceExt;
+    #[test]
+    fn bot_route_classification() {
+        assert_eq!(classify("GET", "/owner/nodes/{node}/bot"), Route::OwnerRead);
+        assert_eq!(
+            classify("POST", "/owner/nodes/{node}/bot"),
+            Route::PrepareOperation
+        );
+    }
     #[tokio::test]
     async fn merged_owner_router_keeps_api_denial_and_static_shell() {
         use std::os::unix::fs::PermissionsExt;
@@ -300,6 +324,7 @@ mod tests {
             ("/owner/status", true, 200),
             ("/owner/approvals", true, 200),
             ("/owner/status", false, 403),
+            ("/owner/nodes/test/bot", false, 403),
             ("/owner/unknown", true, 403),
             ("/owner", false, 403),
             ("/app.js", false, 200),

@@ -1,0 +1,39 @@
+**CLEAN REVIEW.** All three Round 2 Mediums and the three Lows are fixed in 074f0de, and I found nothing new to act on. Decision 52, the stock app with a URL-only QR, and "no install, approval or publish bypass before the Phase 6 executor" all still hold.
+
+## Round 2 findings
+
+- **R2-M1 (Expo push through the proxy): fixed.**
+  - `recipes/rakazo/harden.py:71-73` now imports upstream's `dispatcherFetch` and swaps the one `await fetch(url, {` call for it, still using the `ProxyAgent`. I checked this against the pinned upstream `packages/adapters/src/undici-fetch.ts`: that function uses the `undici` package's own fetch, which matches the package `ProxyAgent` (both 8.12.3), and returns a normal `Response`, so upstream's `readExpoPushBody` and its size cap still work.
+  - The new `scripts/rakazo-expo.mjs` runs the patched `postToExpo` for real, through a local CONNECT proxy, for both the send and receipt paths. If the code went back to plain `fetch`, the call would fail, return 503, and the test would fail.
+  - The test forces `proxyTunnel: true` only because its test server is plain HTTP. Production `https://exp.host` always tunnels, so this doesn't weaken anything.
+- **R2-M2 (guest hostname that is a parent of a trusted domain): fixed.**
+  - `crates/veg-node/src/bot.rs:96-99` now also rejects a guest hostname when a trusted domain sits under it.
+  - Lowercase hostnames are enforced on both sides (`bot.rs:32-34`, `:91-92`), so a plain `ends_with` check is sound.
+  - Tests cover `example.org` against `rp.example.org` and `other.test` against `fleet.other.test` (`bot.rs:248,253`), and `test_configure.py:24-31` covers the renderer.
+- **R2-M3 (`X-Forwarded-For` must carry the real client address): fixed.**
+  - `recipes/rakazo/start.cjs:40` now replaces the header with `CF-Connecting-IP`, or the socket address if that's missing. It still removes `Forwarded`.
+  - Trusting `CF-Connecting-IP` is safe here because the only way in to `10.231.0.2:8080` is the host's connector (README:70). Anything else that can reach that port is inside the same VM, and could already call the API directly.
+  - The tests check that a spoofed value is replaced by both address sources (`scripts/rakazo.test.mjs:62,76`).
+
+## Lows
+
+- **Missing `bot-domains.json`:** `crates/veg-node/src/panic.rs:702` now shows "Rakazo domain policy not provisioned (Phase 6)". Requests still fail closed, other read errors pass through unchanged, and the earlier `safe_path` check accepts a missing file, so the new message is what users see.
+- **Encoded paths:** the block rules now check the decoded, cleaned-up path while upstream receives the original `req.url` (`start.cjs:21-23,47`). I looked for a way to slip a blocked route past this split and found none:
+  - Cleaning up the path can only hide a blocked word through a `word/..` segment.
+  - Upstream's Hono 4.13.14 and oRPC don't resolve `..`, so they'd see that literal segment, which matches no blocked procedure.
+  - Double encoding is rejected by the `%` check.
+  - The public `/api` routes include no integration, connector or skill paths.
+- **Stray blank line:** removed from `runtime.py`. Both digests in `manifest.json` and `manifest.sha256` are refreshed and the tests that check them pass. The README is updated.
+- **New dependency:** the root `undici` 8.12.3 is test-only, MIT-licensed, the same version upstream pins, and adds only one lockfile importer entry.
+
+## Tests run (local worktree, this host)
+
+| Command | Result |
+|---|---|
+| `cargo test -p veg-node -p veg-hub --locked --offline` | 45 / 13 / 97 / 2 / 0 pass, 0 failed |
+| `node --test scripts/rakazo.test.mjs` | 3/3 pass, including the real CONNECT Expo run |
+| `python3 recipes/rakazo/test_runtime.py` | 8 tests OK, none skipped (upstream source cache present) |
+| `python3 recipes/rakazo/test_configure.py` | 3 tests OK |
+| `pnpm --filter ./apps/ui test` | 38/38 pass |
+
+Still not covered, as the handoff says: the Docker or full upstream build and typecheck, a live Incus install and egress capture, Cloudflare, and a real Expo push from a phone. Those stay with the ProBook bench and the owner. I didn't write the review record under `reviews/p5/` because this pass was read-only.

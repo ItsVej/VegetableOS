@@ -21,3 +21,11 @@ test("unknown syntax fails closed", () => {
   assert.throws(() => satisfiable("(MIT"));
   assert.throws(() => satisfiable("MIT OR"));
 });
+
+// Decision 52 applies only to upstream recipe installs, never repo dependencies.
+test("recipe licence decision does not permit LGPL repository dependencies", () => {
+  for (const license of ["LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later"]) {
+    assert.equal(satisfiable(license), false);
+    assert.equal(satisfiable(`MIT AND ${license}`), false);
+  }
+});

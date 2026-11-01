@@ -1,0 +1,60 @@
+**Verdict: not clean.** Three of the round-1 fixes are incomplete or create a new problem. I found no install, approval or publish bypass, and the decision 52, stock-app and public-URL-only QR constraints all still hold.
+
+## Medium
+
+**R2-M1. The M5 fix fails at runtime, so Expo push still never reaches the proxy.** See `recipes/rakazo/harden.py:72-74`.
+- **Cause:** the patch passes a `ProxyAgent` from the `undici` package (8.12.3, `packages/adapters/package.json:52`) to Node's built-in global `fetch`. Upstream's own `packages/adapters/src/undici-fetch.ts:3-10` documents that this pairing fails with `"invalid onRequestStart method" before a socket opens`.
+- **Effect:** every send and receipt request throws. It fails closed, but the "broker + exp.host" capture still can't happen.
+- **Why the tests missed it:** `test_runtime.py` only checks the patched source text.
+- **Fix:** use upstream's `dispatcherFetch` from `./undici-fetch.js`, or `fetch` from `"undici"`, together with the dispatcher.
+- **Test:** run the patched code once against a local CONNECT proxy stub.
+
+**R2-M2. M1 is only half fixed: the node still accepts a guest hostname that is a parent of an owner domain.** See `crates/veg-node/src/bot.rs:86-98`.
+- **Cause:** `Domains::validate` only rejects a guest that equals or sits under a trusted domain. It never checks the reverse direction.
+- **Examples that pass:**
+  - `guest_hostname = "example.org"` with `rp_id = "rp.example.org"`.
+  - `"other.test"` when a fleet hostname is `fleet.other.test`. This is the case in the test's own fixture.
+- **Risk:** an origin on a parent domain can set `Domain=example.org` cookies that reach the owner and RP origins (cookie tossing or session fixation), behind the Access bypass.
+- **Inconsistency:** `configure.validate` rejects this case (`under(h, zone)`), so the request the node stores can disagree with what the renderer later accepts.
+- **Fix:** also reject when any trusted domain equals or sits under the guest hostname. Add a test for the parent case.
+
+**R2-M3. Stripping `X-Forwarded-For` puts every public client into one sign-in rate limit.** See `recipes/rakazo/start.cjs:38-40`.
+- **Cause:** upstream's API (`apps/api/src/client-ip.ts:103-116`, with `TRUSTED_PROXIES` defaulting to `local-networks`) trusts the web container as a proxy and reads the client address from that header. With the header removed, every request on the guest origin is attributed to the web container. Upstream's docs say this directly: "a proxy that is not believed makes every user share one limit" (`docs/self-host.md:722`).
+- **Effect:** anyone on the internet can use up the sign-in limit on the Access-bypassed origin and lock the owner and the phone out.
+- **Fix:** overwrite the header with the real client address instead of deleting it. That is `CF-Connecting-IP`, which Cloudflare sets and overwrites, or failing that the socket peer.
+- **Test:** check that a spoofed value is replaced, not just removed.
+
+## Low
+
+- **`crates/veg-node/src/panic.rs:700-703`:** no code writes `bot-domains.json`, so every dashboard POST fails before Phase 6 with a raw `No such file or directory (os error 2)` shown in the UI. Failing closed is right and the README documents it. Map the missing file to "Rakazo domain policy not provisioned (Phase 6)".
+- **`recipes/rakazo/start.cjs:18-21`:** the forwarded path is now the decoded and re-normalised one. An encoded slash (`%2F`) in a route parameter becomes a real `/`, and any path that decodes to `%` gets a 400. This is safe, but it can break upstream routes with encoded IDs. Note it, or deny on the normalised path while forwarding the original.
+- **`recipes/rakazo/runtime.py:29`:** an empty line was left where `PI_DEFAULT_CREDENTIALS` was removed.
+
+## Verified as fixed
+
+- **H1:** the probe accepts only `400` with `code == "REGISTRATION_CLOSED"`, matching upstream `packages/auth/src/index.ts:377,504`. Classifier and live-response tests cover the other cases, and the README and review record are corrected.
+- **H2:**
+  - Each run uses a random email and password.
+  - The pending latch is created with `open('x')`, so a leftover latch blocks the next run.
+  - Cleanup checks the email's format and deletes from the `"user"` table, which matches upstream's `@@map("user")`. Most user relations cascade, and an error leaves the latch in place.
+- **M2:** `--expand-environment=no` is on the shared `systemd-run` call, and `$$` and `${X}` round-trip through node storage.
+- **M3:** the web container mounts only the public pages, `origin.json` and `start.cjs`, and reads `origin.json` in web mode.
+- **M4:** the patches bind to the pinned upstream signatures. The `') {'` lookup in `validateConnectedModelChoice` finds the real body (upstream line 726). Credential material still comes only from the broker route.
+- **M6:** there is one SQLite slot, revisions only go up, an identical retry keeps its revision, and the database path is symlink-checked. `rusqlite` gets SQLite bundled through `veg-common`.
+- **M7:** explicit raises replace the asserts. Each source-file marker is tested under `python -O`.
+- **Lows:** the UI hostname check, delegate trimming, section order, readable status, a self-contained evidence record, links labelled as unverified, and hub route classification with session-denial tests are all done.
+
+## Tests run (local worktree)
+
+| Command | Result |
+|---|---|
+| `cargo test -p veg-node -p veg-hub --locked --offline` | Pass: 45, 13, 97, 2 and 0 tests across the suites, 0 failed |
+| `python3 recipes/rakazo/test_runtime.py` | 8 tests, OK |
+| `python3 recipes/rakazo/test_configure.py` | 2 tests, OK |
+| `pnpm --filter ./apps/ui test` | 38/38 pass |
+
+Not run:
+- `node --test scripts/rakazo.test.mjs`, which is outside the commands you allowed.
+- The Docker build, the upstream typecheck, and the live, Cloudflare and phone checks.
+
+The local upstream cache (`target/rakazo-audit/rakazo-0.3.5`) holds the round-1 patched tree, so I read the upstream code paths behind R2-M1 and R2-M3 there. Neither file is modified by `harden.py`. The cached tree also contains upstream's own `AGENTS.md`, which I treated as source material, not as instructions.

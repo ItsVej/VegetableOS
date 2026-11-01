@@ -9,13 +9,20 @@ use std::{
 };
 
 pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
-const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|recipe-codex [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S19 in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
+const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|recipe-codex|recipe-rakazo [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S19 in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         None | Some("help" | "--help" | "-h") => {
             println!("{USAGE}");
             Ok(())
+        }
+        Some("recipe-rakazo") if args.len() == 1 || (args.len() == 2 && args[1] == "--dry-run") => {
+            let mut command = Command::new("python3");
+            command
+                .arg(super::image::workspace_root().join("recipes/rakazo/bench.py"))
+                .args(&args[1..]);
+            execute(&mut command)
         }
         Some("recipe-codex") if args.len() == 2 && args[1] == "--dry-run" => {
             println!(

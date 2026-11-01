@@ -16,7 +16,47 @@ pub struct Manifest {
     pub mcp: Vec<String>,
     pub installer: String,
     pub artifacts: Vec<Artifact>,
+    pub licenses: Vec<RecipeLicense>,
 }
+
+/// Upstream software declaration, not a repository dependency licence exception.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecipeLicense {
+    pub component: String,
+    pub license: String,
+}
+
+// A deliberately bounded set of OSI-approved SPDX identifiers. Extend through
+// catalog review, never by changing the repository dependency allow-list.
+const RECIPE_LICENSES: &[&str] = &[
+    "PostgreSQL",
+    "Apache-2.0",
+    "MIT",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "0BSD",
+    "Unlicense",
+    "MPL-2.0",
+    "MPL-1.1",
+    "LGPL-2.0-only",
+    "LGPL-2.0-or-later",
+    "LGPL-2.1-only",
+    "LGPL-2.1-or-later",
+    "LGPL-3.0-only",
+    "LGPL-3.0-or-later",
+    "GPL-2.0-only",
+    "GPL-2.0-or-later",
+    "GPL-3.0-only",
+    "GPL-3.0-or-later",
+    "AGPL-3.0-only",
+    "AGPL-3.0-or-later",
+    "Zlib",
+    "BSL-1.0",
+    "Artistic-2.0",
+    "EPL-2.0",
+];
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -82,6 +122,20 @@ pub fn parse(bytes: &[u8], expected_sha256: &str) -> Result<Manifest, String> {
     {
         return Err("invalid recipe manifest".into());
     }
+    let mut components = BTreeSet::new();
+    if m.licenses.is_empty()
+        || !m.licenses.iter().any(|l| l.component == m.name)
+        || m.licenses.iter().any(|l| {
+            l.component.is_empty()
+                || l.component.len() > 256
+                || l.component.trim() != l.component
+                || l.component.chars().any(char::is_control)
+                || !components.insert(&l.component)
+                || !RECIPE_LICENSES.contains(&l.license.as_str())
+        })
+    {
+        return Err("declare unique upstream components and OSI-approved recipe licences, including the app".into());
+    }
     let mut names = BTreeSet::new();
     for a in &m.artifacts {
         if !token(&a.name)
@@ -93,7 +147,7 @@ pub fn parse(bytes: &[u8], expected_sha256: &str) -> Result<Manifest, String> {
                     || s.get(8..).is_none_or(|rest| {
                         rest.split('/')
                             .next()
-                            .is_none_or(|host| host.is_empty() || host.contains('@'))
+                            .is_none_or(|host| !valid_egress(&format!("{host}:443")))
                     })
             })
         {
@@ -110,7 +164,9 @@ fn valid_egress(s: &str) -> bool {
     let Some((host, port)) = s.split_once(':') else {
         return false;
     };
-    !host.is_empty()
+    host.contains('.')
+        && host.parse::<std::net::IpAddr>().is_err()
+        && !host.is_empty()
         && host.len() <= 253
         && host.split('.').all(|part| {
             !part.is_empty()
@@ -249,6 +305,22 @@ fn stage_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rakazo_cannot_be_freely_installed_even_with_granted_egress() {
+        let bytes = include_bytes!("../../../recipes/rakazo/manifest.json");
+        let expected = include_str!("../../../recipes/rakazo/manifest.sha256").trim();
+        let manifest = parse(bytes, expected).unwrap();
+        assert_eq!(manifest.egress, ["exp.host:443"]);
+        assert_eq!(manifest.ports, [8080]);
+        let recipe = VerifiedRecipe {
+            manifest,
+            digest: expected.into(),
+            payload: BTreeMap::new(),
+        };
+        let granted = BTreeSet::from(["exp.host:443".into()]);
+        assert_eq!(recipe.classify(&granted), Classification::RequiresChangeSet);
+        assert!(recipe.free_payload(&granted).is_err());
+    }
     const CODEX: &[u8] = include_bytes!("../../../recipes/codex/manifest.json");
     fn fixture(value: &serde_json::Value) -> VerifiedRecipe {
         let bytes = serde_json::to_vec(value).unwrap();
@@ -303,6 +375,36 @@ mod tests {
             assert!(parse(&bytes, &digest_hex(&bytes)).is_err());
         }
     }
+    #[test]
+    fn upstream_license_declarations_are_required_and_fail_closed() {
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../recipes/schema.json")).unwrap();
+        assert_eq!(
+            schema["properties"]["licenses"]["items"]["properties"]["license"]["enum"],
+            serde_json::json!(RECIPE_LICENSES)
+        );
+        let mut m = manifest();
+        m["licenses"] = serde_json::json!([
+            {"component":"codex", "license":"Apache-2.0"},
+            {"component":"example-upstream-lib", "license":"LGPL-3.0-or-later"}
+        ]);
+        assert!(fixture(&m).free_payload(&BTreeSet::new()).is_ok());
+        for value in [
+            serde_json::json!([]),
+            serde_json::json!([{"component":"not-the-app","license":"MIT"}]),
+            serde_json::json!([{"component":"codex","license":"LicenseRef-unknown"}]),
+            serde_json::json!([{"component":"codex","license":"proprietary"}]),
+            serde_json::json!([{"component":"codex","license":"MIT"},{"component":"codex","license":"MIT"}]),
+        ] {
+            m["licenses"] = value;
+            let bytes = serde_json::to_vec(&m).unwrap();
+            assert!(parse(&bytes, &digest_hex(&bytes)).is_err());
+        }
+        m.as_object_mut().unwrap().remove("licenses");
+        let bytes = serde_json::to_vec(&m).unwrap();
+        assert!(parse(&bytes, &digest_hex(&bytes)).is_err());
+    }
+
     #[test]
     fn digest_mismatches_fail_closed() {
         assert!(parse(CODEX, &"0".repeat(64)).is_err());
@@ -365,6 +467,8 @@ mod tests {
     #[test]
     fn unsafe_urls_and_artifact_paths_are_rejected() {
         for url in [
+            "https://127.0.0.1/a",
+            "https://localhost/a",
             "http://example.org/file",
             "https://user@example.org/file",
             "https://example.org/file?query",

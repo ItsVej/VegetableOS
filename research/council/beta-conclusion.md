@@ -421,6 +421,8 @@ All of the following must hold.
    and production credentials. This resolves the pairing blocker for decision 42 and #VOBP4T9; it does not
    waive the project's Apache-2.0-compatible dependency licence requirement.
 
+52. **Licences of recipe-installed software (2026-11-01, founder decision relayed by the parent Opus agent; subject to founder veto).** The Apache-2.0-compatibility rule (`deny.toml`, `scripts/lib/licenses.mjs`, row 28) governs VegetableOS's own code, its build and runtime dependencies, and anything VegetableOS ships or redistributes, including host images and release artifacts. Recipes may install upstream software under other OSI-approved licences into the owner's VM, fetched by the host from upstream at install time by digest, just as the Ubuntu workspace contains GPL/LGPL packages. Each manifest must declare the app licence and every notable bundled component whose licence is not Apache-2.0-compatible (including Rakazo v0.3.5's sharp/libvips LGPL-3.0-or-later bundle). VegetableOS must never vendor, mirror, cache into release artifacts or redistribute these upstream artifacts; the host fetch cache stays local to the node. Repository licence gates remain unchanged: no `deny.toml` or `licenses.mjs` exception. This clarifies row 28 without relaxing dependency or redistribution gates.
+
 **Prerequisites the founder provides:**
 - **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.
 - **Domain:** register the guest domain.

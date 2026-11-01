@@ -85,8 +85,20 @@ pub fn spec() -> Value {
         op["responses"] = responses;
     }
 
+    bot_paths(&mut spec);
     spec
 }
+fn bot_paths(spec: &mut Value) {
+    let agent = json!({"type":"object","additionalProperties":false,"required":["id","role","delegates"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9-]{1,64}$"},"role":{"type":"string","minLength":1,"maxLength":4096},"delegates":{"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"string"}}}});
+    let config = json!({"type":"object","additionalProperties":false,"required":["guest_hostname","agents"],"properties":{"guest_hostname":{"type":"string","maxLength":253},"agents":{"type":"array","minItems":1,"maxItems":16,"items":agent}}});
+    let path = &mut spec["paths"]["/owner/nodes/{node}/bot"];
+    path["post"]["requestBody"] =
+        json!({"required":true,"content":{"application/json":{"schema":config}}});
+    for method in ["get", "post"] {
+        path[method]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","additionalProperties":true,"description":"Durable pending Phase 6 recipe request or status. Never an approval or installation."});
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
