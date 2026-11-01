@@ -22,6 +22,7 @@ use veg_common::{identity, tls::FleetTls};
 #[derive(Default, Debug)]
 pub struct Inbox {
     pub(crate) monitoring: Option<Arc<std::sync::Mutex<crate::rollup::Store>>>,
+    pub(crate) push: Option<Arc<crate::push::Push>>,
     pub(crate) telemetry: BTreeMap<String, serde_json::Value>,
     pub(crate) requests: Vec<(String, serde_json::Value)>,
 }
@@ -133,7 +134,15 @@ async fn submit(c: Connection, id: String, body: Bytes, request: bool) -> Status
         if inbox.requests.len() >= 128 {
             return StatusCode::TOO_MANY_REQUESTS;
         }
+        let push = inbox.push.clone();
+        let event = crate::push::Event::Approval(op.id);
         inbox.requests.push((id, value));
+        drop(inbox);
+        if let Some(push) = push {
+            tokio::task::spawn_blocking(move || {
+                let _ = push.notify(event);
+            });
+        }
     } else {
         inbox.telemetry.insert(id, value);
     }

@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { Gauge, Monitoring } from "./-metrics";
+
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
@@ -58,4 +59,68 @@ it("shows an error without a contradictory empty state", async () => {
   );
   expect(await screen.findByText(/Measurements unavailable/)).toBeVisible();
   expect(screen.queryByText("No measurements in the last seven days.")).not.toBeInTheDocument();
+});
+
+it("renders the push destination for each persisted alert", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url === "/owner/metrics"
+          ? [{ node: "node", last_seen: 1 }]
+          : {
+              points: [],
+              workspaces: [],
+              alerts: [{ id: 42, rule: "pool", workspace: "", observed_at: 1 }],
+            },
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Monitoring />
+    </QueryClientProvider>,
+  );
+  expect((await screen.findByText(/^pool —/)).id).toBe("alert-42");
+});
+
+it("scrolls to a notification alert after delayed measurements load", async () => {
+  history.replaceState(null, "", "/#alert-42");
+  const scroll = vi.fn();
+  const original = HTMLElement.prototype.scrollIntoView;
+  HTMLElement.prototype.scrollIntoView = scroll;
+  let resolve!: (value: unknown) => void;
+  const measurements = new Promise((done) => {
+    resolve = done;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: () =>
+        url === "/owner/metrics" ? Promise.resolve([{ node: "node", last_seen: 1 }]) : measurements,
+    })),
+  );
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Monitoring />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Loading measurements…");
+    expect(scroll).not.toHaveBeenCalled();
+    await act(async () =>
+      resolve({
+        points: [],
+        workspaces: [],
+        alerts: [{ id: 42, rule: "pool", workspace: "", observed_at: 1 }],
+      }),
+    );
+    const alert = await screen.findByText(/^pool —/);
+    await waitFor(() => expect(scroll).toHaveBeenCalled());
+    expect(scroll.mock.instances[0]).toBe(alert);
+  } finally {
+    HTMLElement.prototype.scrollIntoView = original;
+    history.replaceState(null, "", "/");
+  }
 });

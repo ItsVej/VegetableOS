@@ -1,0 +1,46 @@
+**Not a clean review.** T5-L1, T5-L3 and all three nits are fixed. T5-L2 is fixed for the first load, but the fix brings back a smaller problem: the page keeps jumping back to the alert.
+
+## Low
+
+**T5-L2 (partial): the page scrolls to the alert on every data change, not just once** (`apps/ui/src/routes/monitoring/-metrics.tsx:99-103`)
+
+The effect runs whenever `query.data` changes, and nothing clears or remembers the `#alert-<id>` hash after the first scroll.
+- **On a timer:** `host` refetches every 60 s (`:86`). The latest five-minute bucket is overwritten on each ingest, so every refetch brings new `points` and a new data reference. React Query's structural sharing doesn't stop that.
+- **Concrete case:** the owner taps an alert notification and the page scrolls to the alert, as intended. They then scroll down to the gauges, and about a minute later the page pulls them back to the alert. This repeats as long as the hash stays in the URL.
+- **Other triggers:** switching the Resource selector to a workspace and back, or any other node's `NodeMetrics` loading data, also re-runs it, because `getElementById` searches the whole document.
+- **Scope:** you asked for the page to scroll once the data loads; this scrolls many times. `home.tsx:50-54` has the same pattern, but that is outside this round.
+- **Fix:** keep a ref, or a module-level flag keyed by the hash, so it scrolls once per hash. Or clear the hash with `history.replaceState` after scrolling.
+- **Test:** add a check that a second resolved fetch with different `points` does not call `scrollIntoView` again.
+
+## Verified fixed
+
+**T5-L1: delivery no longer holds up metrics or maintenance.** `rollup.rs:26-47` collects events under the guard, releases it, and returns the result. Delivery then runs in a detached `spawn_blocking` (`:48-63`), and nothing waits for it. Approval pushes already worked this way.
+
+The regression test `push_tests.rs:453-508` delays a 503 by 2 s and requires:
+- the metrics response to return 204 within 1 s;
+- maintenance to finish within 1 s;
+- the sample to stay stored and the failure to be counted.
+
+Under the old code the 1 s timeout would trip, so the test proves the fix. Counting the failure is race-free in practice: the mock waits 100 ms before returning (`:339`).
+
+**T5-L3: the write traps cover every table.** `fleet_mcp/tests.rs:541` now traps `active` too. That covers all six tables created at `rollup.rs:72-77`.
+
+**Nits:**
+- **No 503 after a saved sample:** if `push_events` fails, it now calls `push.failure()` and returns no events instead of an error (`rollup.rs:34-42`). Saving the digest counts failures too (`push.rs:275`). `push_selection_failure_does_not_reject_saved_sample` breaks the selection query after the commit and checks for success, one saved row and a count of 1.
+- **Bucket uniqueness:** a comment at `rollup.rs:383-385` now explains it. Keeping the constraint for existing databases is reasonable.
+- **Proxy:** `.proxy(None)` is set at `push.rs:305`. This does matter: ureq 3's default config reads proxy settings from the environment. Host allowlisting, `max_redirects(0)` and the 10 s timeout are unchanged.
+
+**Security and invariants:** no new route reaches a guest and no credential is involved. Payloads and the click-through behaviour are unchanged, and the failure log line contains no endpoint or key.
+
+## Non-blocking observation
+
+Each `rollup::run` that produces events starts its own detached task, and those tasks compete for the `stored` mutex, which is not fair. Pushes from two separate ingests, such as an offline alert followed by its recovery, can therefore arrive in either order. Each has its own link, so this is cosmetic. Pushes only fire on state changes, so the number of waiting blocking threads stays small. No change needed for beta.
+
+## Tests run (locally, in this worktree at `ad46f5a`)
+- `cargo test -p veg-hub --locked`: passed 44/44, including `slow_failed_push_does_not_delay_metrics_or_maintenance`, in 11.68 s.
+- `pnpm --filter ./apps/ui test`: passed 34/34 in 8 files.
+- I did not run `mise run check` myself.
+
+Still outstanding, as expected: real-phone evidence that Apple accepts the subject, plus enrol, receive, tap-through with a fresh passkey, and revoke.
+
+**Verdict:** fix the repeated scroll in T5-L2 and add its test. After that, I expect this to be clean.

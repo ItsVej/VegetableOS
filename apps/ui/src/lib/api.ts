@@ -7,6 +7,11 @@ export type Assertion = components["schemas"]["Assertion"];
 // Session authentication is supplied by the owner reverse proxy (P4T6). No secrets in browser storage.
 type GetPath = { [P in keyof paths]: paths[P] extends { get: unknown } ? P : never }[keyof paths];
 type PostPath = { [P in keyof paths]: paths[P] extends { post: unknown } ? P : never }[keyof paths];
+export class ApiError extends Error {
+  constructor(public status: number) {
+    super(`Hub error ${status}`);
+  }
+}
 export async function request(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
   const response = await fetch(path, {
     method,
@@ -15,7 +20,7 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  if (!response.ok) throw new Error(`Untrusted hub error ${response.status}: ${await response.text()}`);
+  if (!response.ok) throw new ApiError(response.status);
   return response.json();
 }
 export const api = {

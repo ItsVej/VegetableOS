@@ -1,4 +1,4 @@
-import { request, type Pending } from "./api";
+import { type Pending, request } from "./api";
 import { verifiedChallenge } from "./approval";
 export const config = {
   get rpId() {

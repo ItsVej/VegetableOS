@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { checkOrigin, config, credentialJSON, decode, signIn } from "@/lib/passkey";
+import { Notifications } from "./notifications";
 import { Button } from "./ui/button";
 // Registration consumes trusted root-console options and never mints a hub session.
 export function Authentication({
@@ -81,6 +82,7 @@ export function Authentication({
       >
         Sign in with passkey
       </Button>
+      <Notifications />
       <label htmlFor="credential-id">Pinned public credential ID (base64url)</label>
       <input
         id="credential-id"

@@ -248,7 +248,16 @@ async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value>
     if inbox.requests.len() >= 128 {
         return Err((StatusCode::TOO_MANY_REQUESTS, "queue full".into()));
     }
+    let operation: veg_common::authz::Operation =
+        serde_json::from_value(pending.0["operation"].clone()).map_err(error)?;
+    let push = inbox.push.clone();
     inbox.requests.push((node_id, pending.0.clone()));
+    drop(inbox);
+    if let Some(push) = push {
+        tokio::task::spawn_blocking(move || {
+            let _ = push.notify(crate::push::Event::Approval(operation.id));
+        });
+    }
     Ok(pending)
 }
 async fn templates(Path(n): Path<String>) -> Result<Value> {

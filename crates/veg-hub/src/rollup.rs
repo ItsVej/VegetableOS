@@ -8,6 +8,7 @@ pub const RETENTION: i64 = 7 * 86400;
 #[derive(Debug)]
 pub struct Store {
     db: Connection,
+    started_at: i64,
 }
 /// Clone the database handle under the inbox lock, then do all SQLite work on
 /// the blocking pool under its own mutex. Never hold the inbox across disk I/O.
@@ -15,18 +16,52 @@ pub async fn run<T: Send + 'static>(
     inbox: &std::sync::Arc<tokio::sync::Mutex<crate::nodeapi::Inbox>>,
     work: impl FnOnce(&mut Store) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
-    let store = inbox
-        .lock()
-        .await
-        .monitoring
-        .clone()
-        .ok_or("monitoring unavailable")?;
-    tokio::task::spawn_blocking(move || {
+    let (store, push) = {
+        let inbox = inbox.lock().await;
+        (
+            inbox.monitoring.clone().ok_or("monitoring unavailable")?,
+            inbox.push.clone(),
+        )
+    };
+    let (result, push, events) = tokio::task::spawn_blocking(move || {
         let mut guard = store.lock().map_err(|_| "monitoring mutex poisoned")?;
-        work(&mut guard)
+        let before: i64 = guard
+            .db
+            .query_row("SELECT coalesce(max(id),0) FROM alerts", [], |r| r.get(0))
+            .map_err(|e| e.to_string())?;
+        let result = work(&mut guard)?;
+        // Select committed alert rows while serialized, then release SQLite before network I/O.
+        let events = if let Some(push) = &push {
+            guard.push_events(before).unwrap_or_else(|_| {
+                // The sample is committed. Advisory push failure must not reject it.
+                push.failure();
+                Vec::new()
+            })
+        } else {
+            Vec::new()
+        };
+        drop(guard);
+        Ok::<_, String>((result, push, events))
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| e.to_string())??;
+    if let Some(push) = push.filter(|_| !events.is_empty()) {
+        tokio::task::spawn_blocking(move || {
+            for (id, rule) in events {
+                use crate::push::AlertKind;
+                let kind = match rule.trim_end_matches("_recovered") {
+                    "pool" => AlertKind::Pool,
+                    "memory_pressure" => AlertKind::Memory,
+                    "spend_near_ceiling" => AlertKind::Spend,
+                    "stuck_vm" => AlertKind::Stuck,
+                    "node_offline" | "node" => AlertKind::Offline,
+                    _ => continue,
+                };
+                let _ = push.notify(crate::push::Event::Alert(kind, id));
+            }
+        });
+    }
+    Ok(result)
 }
 impl Store {
     pub fn open(path: &std::path::Path) -> Result<Self, String> {
@@ -38,8 +73,46 @@ impl Store {
             CREATE TABLE IF NOT EXISTS nodes(node TEXT PRIMARY KEY,last_seen INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY AUTOINCREMENT,node TEXT NOT NULL,workspace TEXT NOT NULL,rule TEXT NOT NULL,observed INTEGER NOT NULL,bucket INTEGER NOT NULL,UNIQUE(node,workspace,rule,bucket));
             CREATE TABLE IF NOT EXISTS offline(node TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS active(node TEXT NOT NULL,workspace TEXT NOT NULL,rule TEXT NOT NULL,PRIMARY KEY(node,workspace,rule));
             CREATE TABLE IF NOT EXISTS missing(node TEXT NOT NULL,workspace TEXT NOT NULL,since INTEGER NOT NULL,PRIMARY KEY(node,workspace));").map_err(|e|e.to_string())?;
-        Ok(Self { db })
+        Ok(Self {
+            db,
+            started_at: now(),
+        })
+    }
+    /// Suppress both edges of outages first observed during the restart grace period.
+    /// The canonical history is unchanged, including a recovery after grace expires.
+    fn push_events(&self, after: i64) -> Result<Vec<(i64, String)>, String> {
+        let mut stmt = self
+            .db
+            .prepare(
+                "SELECT a.id,a.rule,CASE a.rule
+                WHEN 'node_offline' THEN a.observed
+                WHEN 'node_recovered' THEN (SELECT o.observed FROM alerts o
+                    WHERE o.node=a.node AND o.rule='node_offline' AND o.id<a.id
+                    ORDER BY o.id DESC LIMIT 1)
+                END FROM alerts a WHERE a.id>? ORDER BY a.id",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([after], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, Option<i64>>(2)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut events = Vec::new();
+        for row in rows {
+            let (id, rule, outage_start) = row.map_err(|e| e.to_string())?;
+            if !outage_start
+                .is_some_and(|t| t >= self.started_at && t < self.started_at.saturating_add(300))
+            {
+                events.push((id, rule));
+            }
+        }
+        Ok(events)
     }
     pub fn register(&self, node: &str, now: i64) -> Result<(), String> {
         if !veg_common::validation::valid_team(node) {
@@ -87,9 +160,7 @@ impl Store {
         }
         tx.execute("INSERT INTO nodes VALUES(?,?) ON CONFLICT(node) DO UPDATE SET last_seen=excluded.last_seen",params![node,now]).map_err(|e|e.to_string())?;
         tx.execute("INSERT INTO samples VALUES(?,?,?,?) ON CONFLICT(node,bucket) DO UPDATE SET observed=excluded.observed,payload=excluded.payload",params![node,now/300,now,serde_json::to_string(&sample).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;
-        for (workspace, rule) in alerts::rules(&sample) {
-            record(&tx, node, &workspace, rule, now)?;
-        }
+        let mut current = alerts::rules(&sample);
         // Only absence of metrics for a host-reported running VM is a stuck signal.
         // Idle CPU is never interpreted as stuck. Recovery/removal resets the timer.
         let mut previous = tx
@@ -129,10 +200,11 @@ impl Store {
                     )
                     .map_err(|e| e.to_string())?;
                 if now - since >= alerts::STUCK_SECONDS {
-                    record(&tx, node, name, "stuck_vm", now)?;
+                    current.push((name.clone(), "stuck_vm"));
                 }
             }
         }
+        transitions(&tx, node, &current, now)?;
         tx.commit().map_err(|e| e.to_string())?;
         self.maintain(now)
     }
@@ -250,8 +322,44 @@ impl Store {
         Ok(json!(rows))
     }
 }
+fn transitions(
+    db: &Connection,
+    node: &str,
+    current: &[(String, &str)],
+    now: i64,
+) -> Result<(), String> {
+    let mut stmt = db
+        .prepare("SELECT workspace,rule FROM active WHERE node=?")
+        .map_err(|e| e.to_string())?;
+    let previous = stmt
+        .query_map([node], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
+    drop(stmt);
+    for (workspace, rule) in &previous {
+        if !current.iter().any(|(w, r)| w == workspace && r == rule) {
+            record(db, node, workspace, &format!("{rule}_recovered"), now)?;
+        }
+    }
+    db.execute("DELETE FROM active WHERE node=?", [node])
+        .map_err(|e| e.to_string())?;
+    for (workspace, rule) in current {
+        if !previous.iter().any(|(w, r)| w == workspace && r == rule) {
+            record(db, node, workspace, rule, now)?;
+        }
+        db.execute(
+            "INSERT INTO active VALUES(?,?,?)",
+            params![node, workspace, rule],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
 fn age_nodes(db: &Connection, now: i64) -> Result<(), String> {
-    for table in ["missing", "offline"] {
+    for table in ["missing", "offline", "active"] {
         db.execute(
             &format!(
                 "DELETE FROM {table} WHERE node IN (SELECT node FROM nodes WHERE last_seen<=?)"
@@ -271,20 +379,20 @@ fn record(
     rule: &str,
     now: i64,
 ) -> Result<(), String> {
-    // Thresholds deduplicate by five-minute bucket. Liveness transitions are
-    // already edge-triggered by the persistent offline table, including recovery.
+    // Producers invoke this only on transitions. Multiple edges in one second are distinct.
+    // Keep the legacy bucket column/UNIQUE constraint for existing databases. The
+    // bucket is now a distinct sequence, not a time bucket or a deduplication rule;
+    // the active table enforces transition-only recording.
     db.execute(
-        "INSERT OR IGNORE INTO alerts(node,workspace,rule,observed,bucket) VALUES(?,?,?,?,?)",
+        "INSERT INTO alerts(node,workspace,rule,observed,bucket) VALUES(?,?,?,?,?)",
         params![
             node,
             workspace,
             rule,
             now,
-            if matches!(rule, "node_offline" | "node_recovered") {
-                now
-            } else {
-                now / 300
-            }
+            db.query_row("SELECT coalesce(max(id),0)+1 FROM alerts", [], |r| r
+                .get::<_, i64>(0))
+                .map_err(|e| e.to_string())?
         ],
     )
     .map_err(|e| e.to_string())?;
@@ -298,6 +406,40 @@ pub fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn push_selection_failure_does_not_reject_saved_sample() {
+        use std::sync::{Arc, Mutex};
+        let temp = tempfile::tempdir().unwrap();
+        let push = crate::push::Push::open(temp.path()).unwrap();
+        let store = Arc::new(Mutex::new(
+            Store::open(std::path::Path::new(":memory:")).unwrap(),
+        ));
+        let inbox = Arc::new(tokio::sync::Mutex::new(crate::nodeapi::Inbox {
+            push: Some(push.clone()),
+            monitoring: Some(store.clone()),
+            ..Default::default()
+        }));
+        run(&inbox, |store| {
+            store.ingest("node", &Sample::default(), 1000)?;
+            // Fail only push selection, after a successful commit.
+            store
+                .db
+                .execute_batch("ALTER TABLE alerts RENAME COLUMN rule TO unavailable")
+                .map_err(|e| e.to_string())
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            store
+                .lock()
+                .unwrap()
+                .db
+                .query_row("SELECT count(*) FROM samples", [], |r| r.get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(push.failure_count_for_test(), 1);
+    }
     #[test]
     fn rollups_pruning_and_liveness() {
         let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
@@ -425,5 +567,61 @@ mod outage_tests {
             .ingest("new", &Sample::default(), 1000 + RETENTION)
             .unwrap();
         assert_eq!(store.nodes().unwrap().as_array().unwrap().len(), 2);
+    }
+}
+
+#[cfg(test)]
+mod restart_push_tests {
+    use super::*;
+    #[test]
+    fn restart_outage_pair_is_silent_but_history_and_later_outages_survive() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monitoring.sqlite");
+        let mut store = Store::open(&path).unwrap();
+        store.ingest("node", &Sample::default(), 1000).unwrap();
+        store
+            .ingest("already-offline", &Sample::default(), 1000)
+            .unwrap();
+        store.maintain(1180).unwrap();
+        store.ingest("node", &Sample::default(), 1181).unwrap();
+        drop(store);
+        let mut store = Store::open(&path).unwrap();
+        store.started_at = 2000;
+        let before = store
+            .db
+            .query_row("SELECT max(id) FROM alerts", [], |r| r.get::<_, i64>(0))
+            .unwrap();
+        store.maintain(2000).unwrap();
+        assert!(store.push_events(before).unwrap().is_empty());
+        // Recovery after the five-minute grace still belongs to the suppressed pair.
+        let mut sample = Sample::default();
+        sample.host.insert("pool_data_percent".into(), 80.0);
+        store.ingest("node", &sample, 2400).unwrap();
+        store
+            .ingest("already-offline", &Sample::default(), 2400)
+            .unwrap();
+        let events = store.push_events(before).unwrap();
+        assert_eq!(
+            events
+                .iter()
+                .map(|(_, rule)| rule.as_str())
+                .collect::<Vec<_>>(),
+            ["pool", "node_recovered"]
+        );
+        let history = store.notifications("node", before).unwrap();
+        assert_eq!(history[0].rule, "node_offline");
+        assert_eq!(history[1].rule, "node_recovered");
+        let cursor = events.last().unwrap().0;
+        store.maintain(2580).unwrap();
+        store.ingest("node", &sample, 2581).unwrap();
+        let later = store.push_events(cursor).unwrap();
+        assert_eq!(
+            later
+                .iter()
+                .filter(|(_, rule)| rule == "node_offline")
+                .count(),
+            2
+        );
+        assert!(later.iter().any(|(_, rule)| rule == "node_recovered"));
     }
 }

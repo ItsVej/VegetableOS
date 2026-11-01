@@ -1,12 +1,14 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Component, type ReactNode, useState } from "react";
-import { api, type Assertion, type Queue } from "@/lib/api";
+import { Component, type ReactNode, useEffect, useState } from "react";
+import { type Assertion, api, type Queue } from "@/lib/api";
+import { scrollToHashOnce } from "@/lib/scroll-once";
+import { Monitoring } from "@/routes/monitoring/-metrics";
 import { ApprovalScreen } from "./approval";
 import { Authentication } from "./authentication";
 import { Bot } from "./bot";
-import { Monitoring } from "@/routes/monitoring/-metrics";
 import { Panic } from "./panic";
 import { Button } from "./ui/button";
+
 class QueueCardBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
@@ -48,6 +50,9 @@ export function Home() {
     refetchInterval: 30000,
     retry: false,
   });
+  useEffect(() => {
+    if (queue.data) scrollToHashOnce(/^#approvals-[a-f0-9]{64}$/);
+  }, [queue.data]);
   const templates = useQuery({
     queryKey: ["templates", node],
     queryFn: () => api.get("/owner/nodes/{node}/templates", node),
@@ -164,18 +169,20 @@ function QueueCard({
   refresh: () => Promise<void>;
 }) {
   return (
-    <ApprovalScreen
-      pending={row.canonical}
-      credentialId={credentialId}
-      submit={async (assertion) => {
-        const result = await api.approve({
-          operation: row.canonical.operation,
-          assertion: assertion as Assertion,
-        });
-        onDelivered(`Approval delivered. Hub node result (untrusted): ${JSON.stringify(result)}`);
-        await refresh();
-        return result;
-      }}
-    />
+    <div id={`approvals-${row.canonical.operation.id.map((b) => b.toString(16).padStart(2, "0")).join("")}`}>
+      <ApprovalScreen
+        pending={row.canonical}
+        credentialId={credentialId}
+        submit={async (assertion) => {
+          const result = await api.approve({
+            operation: row.canonical.operation,
+            assertion: assertion as Assertion,
+          });
+          onDelivered(`Approval delivered. Hub node result (untrusted): ${JSON.stringify(result)}`);
+          await refresh();
+          return result;
+        }}
+      />
+    </div>
   );
 }

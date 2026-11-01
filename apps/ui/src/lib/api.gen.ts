@@ -385,7 +385,17 @@ export interface paths {
                 node: string;
                 observed_at: number;
                 /** @enum {string} */
-                rule: "pool" | "memory_pressure" | "spend_near_ceiling" | "stuck_vm" | "node_offline";
+                rule:
+                  | "pool"
+                  | "memory_pressure"
+                  | "spend_near_ceiling"
+                  | "stuck_vm"
+                  | "node_offline"
+                  | "node_recovered"
+                  | "pool_recovered"
+                  | "memory_pressure_recovered"
+                  | "spend_near_ceiling_recovered"
+                  | "stuck_vm_recovered";
                 workspace: string;
               }[];
               node: string;
@@ -808,7 +818,17 @@ export interface paths {
                 node: string;
                 observed_at: number;
                 /** @enum {string} */
-                rule: "pool" | "memory_pressure" | "spend_near_ceiling" | "stuck_vm" | "node_offline";
+                rule:
+                  | "pool"
+                  | "memory_pressure"
+                  | "spend_near_ceiling"
+                  | "stuck_vm"
+                  | "node_offline"
+                  | "node_recovered"
+                  | "pool_recovered"
+                  | "memory_pressure_recovered"
+                  | "spend_near_ceiling_recovered"
+                  | "stuck_vm_recovered";
                 workspace: string;
               }[];
               node: string;
@@ -964,6 +984,182 @@ export interface paths {
           content: {
             "text/plain": string;
           };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/push": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Push settings */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              deliveryFailures: number;
+              devices: string[];
+              publicKey: string;
+            };
+          };
+        };
+        /** @description Invalid subscription */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Owner passkey session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Busy, retry */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            endpoint: string;
+            keys: {
+              auth: string;
+              p256dh: string;
+            };
+          };
+        };
+      };
+      responses: {
+        /** @description Push settings */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Invalid subscription */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Owner passkey session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Busy, retry */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/push/revoke": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            id: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Push settings */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Invalid subscription */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Owner passkey session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Busy, retry */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
         };
       };
     };

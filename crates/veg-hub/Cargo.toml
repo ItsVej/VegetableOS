@@ -17,6 +17,8 @@ veg-common = { workspace = true, features = ["authz"] }
 serde.workspace = true
 rusqlite = { version = "0.38", features = ["bundled"] }
 ring = "0.17.14"
+p256 = { version = "0.14", default-features = false, features = ["ecdh"] }
+url = "2"
 base64 = "0.23"
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 
