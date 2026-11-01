@@ -17,9 +17,11 @@ while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r '
 # VM's mount namespace changes; no image rebuild or physical-host mount occurs.
 mkdir /run/workspace-bin
 install -m 755 veg-node /run/workspace-bin/
+chcon --reference=/usr/bin/veg-node /run/workspace-bin/veg-node
 mount --bind /run/workspace-bin/veg-node /usr/bin/veg-node
 # Use the current node-local entry point; no owner CLI is installed.
 export PATH=/run/workspace-bin:/usr/sbin:/usr/bin
+source ./broker-fixture.sh
 systemctl start incus.service
 incus admin waitready --timeout=60
 ss --vsock --listen --processes --no-header
@@ -209,6 +211,15 @@ incus exec fence-probe -- sh -ec '
     journalctl -b --no-pager -u veg-workspace-volume.service
 '
 echo 'WORKSPACE-MISSING-DISK PASS: service dependency fails loudly; agent cannot write /workspace'
+# Keep delayed guest network configuration from erasing the static red controls.
+# Match containment.py: only these disposable guests' network managers change.
+for vm in fence-probe ws-beta; do
+    incus exec "$vm" -- sh -ec 'for unit in systemd-networkd NetworkManager; do
+        if systemctl cat "$unit.service" >/dev/null 2>&1; then
+            systemctl mask --runtime --now "$unit.service"
+        fi
+    done'
+done
 probe_mac=$(incus config get fence-probe volatile.eth0.hwaddr)
 probe_interface=$(incus exec fence-probe -- python3 -c 'import pathlib,sys; print(next(p.name for p in pathlib.Path("/sys/class/net").iterdir() if (p/"address").read_text().strip()==sys.argv[1]))' "$probe_mac")
 bridge_mac=$(cat /sys/class/net/vegbr-ws/address)

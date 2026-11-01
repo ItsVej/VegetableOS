@@ -140,15 +140,30 @@ pub fn api(
     if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return Err("invalid Incus operation id".into());
     }
-    let operation: serde_json::Value = request(
-        "GET",
-        &format!("/operations/{id}/wait?timeout=300"),
-        None,
-        false,
-    )?
-    .ok_or("missing Incus operation")?;
+    let wait = || {
+        request::<serde_json::Value>(
+            "GET",
+            &format!("/operations/{id}/wait?timeout=300"),
+            None,
+            false,
+        )?
+        .ok_or_else(|| "missing Incus operation".to_string())
+    };
+    let mut operation = wait()?;
+    // A timed-out wait can return a still-running operation with no error.
+    // Large image clones on a loaded node may need one more bounded wait.
+    if operation["status_code"]
+        .as_u64()
+        .is_some_and(|code| (100..200).contains(&code))
+        && operation["err"].as_str() == Some("")
+    {
+        operation = wait()?;
+    }
     if operation["status_code"] != 200 || operation["err"].as_str().is_none_or(|e| !e.is_empty()) {
-        return Err(format!("Incus operation failed: {}", operation["err"]));
+        return Err(format!(
+            "Incus operation did not succeed (status {}): {}",
+            operation["status_code"], operation["err"]
+        ));
     }
     Ok(Some(operation))
 }

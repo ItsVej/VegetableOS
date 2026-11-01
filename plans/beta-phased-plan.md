@@ -1669,14 +1669,14 @@ Tasks #VOBP5T6–#VOBP5T11 come from: the ProBook bench runs 2–3 (#VOBP5T6, wh
 their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 carry-overs (#VOBP5T7–#VOBP5T9 and
 #VOBP5T11; see `reviews/p3/gate.md`), and the founder's live Cloudflare setup on 2026-11-01 (#VOBP5T10).
 
-- [ ] #VOBP5T6 Fix the bench findings from ProBook runs 2 and 3. Squash the `bench:` commits those runs made (test-harness robustness on a loaded nested VM, SELinux labels on transported test binaries, node control output without cross-domain pipes, T3 provisioning in the image build, Fedora's `/var/roothome`, a commented owner route in the tunnel template) into this task, with the bench reports.
-  - Evidence: the bench reports in `reviews/p5/VOBP5T6.bench.txt`; `mise run check` passes; the suites listed there pass on the ProBook.
+- [ ] #VOBP5T6 Fix the bench findings from ProBook runs 2 and 3. Squash the `bench:` commits those runs made (test-harness robustness on a loaded nested VM, SELinux labels on transported test binaries, pending Incus operation waits, workspace device discovery timeout, and a commented owner route in the tunnel template), plus the publisher, broker, hub and pool lock-lifetime fixes, into this task with the bench reports. T3 provisioning, Fedora's `/var/roothome` and cross-domain pipe fixes belong to #VOBP4T10.
+  - Evidence: the bench reports in `reviews/p5/VOBP5T6.bench.txt`; `mise run check` passes; the suites listed there pass on the ProBook where recorded (run 3's disk-capacity skips remain explicit).
   - PR: parent `vob/p5/t5-webpush`.
-    - **What:** the fixes the real bench needed.
-    - **Changed:** `xtask/{src/devvm.rs,itest/**}`, `crates/veg-node/src/{incus,init,init/tests,t3_access}.rs`,
-      `crates/veg-hub/{Cargo.toml,src/api/mod.rs}`, `image/{Containerfile,checks/cliproxyapi.sh,checks/units.sh}`,
-      `image/rootfs/usr/lib/systemd/system/veg-broker.service`, `image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf`,
-      `templates/ubuntu-26.04/{build.sh,test-input.py}`, `.dockerignore` (every file the `bench:` commits touch).
+    - **What:** the fixes the real bench needed, lock guards that release despite inherited descriptors, and deterministic refusal and recipe tests.
+    - **Changed:** `crates/veg-publisher/src/lib.rs`, `crates/veg-broker/{Cargo.toml,src/lib.rs,tests/broker.rs}`,
+      `crates/veg-hub/src/main.rs`, `crates/veg-node/src/{incus,init,init/tests,pool,recipe}.rs`, `Cargo.lock`,
+      `templates/ubuntu-26.04/{build.sh,test-input.py}`, `xtask/**`, `plans/beta-phased-plan.md`,
+      `reviews/p5/VOBP5T6.bench.txt`.
     - **Not changed:** product behaviour beyond the listed fixes.
     - **Risks:** harness changes that hide a real failure; each fix is reviewed for that.
     - **Mermaid:**

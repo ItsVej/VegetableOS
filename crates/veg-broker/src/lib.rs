@@ -170,6 +170,14 @@ struct Denials {
     records: u64,
     suppressed: Vec<(RuleCode, u64)>,
 }
+// close alone leaves the lock held while a concurrent fork retains the file.
+#[derive(Debug)]
+struct LockGuard(File);
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 #[derive(Debug)]
 pub struct Broker {
     pub config: Config,
@@ -185,7 +193,7 @@ pub struct Broker {
     tenant_node: Option<String>,
     #[cfg(test)]
     fail_decision: bool,
-    _lock: File,
+    _lock: LockGuard,
     owner: (u32, u32),
 }
 impl Broker {
@@ -351,6 +359,7 @@ impl Broker {
             .map_err(|e| e.to_string())?;
         private_file(&lockpath, owner)?;
         lock.try_lock().map_err(|_| "broker already running")?;
+        let lock = LockGuard(lock);
         // Never permit a changed accounting horizon to erase historical spend.
         let horizon = config.state_dir.join("epoch");
         if horizon.exists() {
@@ -916,6 +925,23 @@ fn append_reservation(ledger: &mut Ledger, key: &str, r: &Reservation, trust: Tr
 #[allow(clippy::unwrap_used)]
 mod review_tests {
     use super::*;
+    #[test]
+    #[allow(clippy::used_underscore_binding)] // Inspect the lifetime-only process lock.
+    fn broker_reopens_while_inherited_lock_description_remains_open() {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let m = dir.path().metadata().unwrap();
+        let owner = (m.uid(), m.gid());
+        let config = Config::test(dir.path(), ZERO);
+        let broker = Broker::open_owned(config.clone(), owner).unwrap();
+        let inherited = broker._lock.0.try_clone().unwrap();
+        assert!(
+            matches!(Broker::open_owned(config.clone(), owner), Err(e) if e == "broker already running")
+        );
+        drop(broker);
+        let reopened = Broker::open_owned(config, owner).unwrap();
+        drop(inherited);
+        drop(reopened);
+    }
     #[test]
     fn monitoring_counts_reservations_without_mutation() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();

@@ -184,7 +184,9 @@ fn installed_tunnel(
             }
         })
         .map_err(|e| e.to_string())?
-        .contains("http://127.0.0.1:9080")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .any(|line| line.contains("http://127.0.0.1:9080"))
     {
         return Err("refusing to drop existing owner ingress without owner-access.json".into());
     }

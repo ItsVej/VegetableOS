@@ -20,7 +20,7 @@ incus admin waitready --timeout=60
 [[ -z $(incus config get core.https_address) ]]
 incus query /1.0 | jq '{config, environment: (.environment | {server_name, server_clustered, addresses})}'
 # Explicit GPT partition identity; blank disk is a serial-checked QEMU scratch file.
-printf 'label: gpt\n,19G,L\n' | sfdisk "$disk"
+printf 'label: gpt\n,19G,L\n,512M,L\n' | sfdisk "$disk"
 udevadm settle
 part=$(blkid -s PARTUUID -o value "$partition")
 device=/dev/disk/by-partuuid/$part
@@ -38,7 +38,8 @@ echo 'POOL-BOOT-REFUSAL PASS'
 # Existing signatures and conflicting VGs are refused without erasure/adoption.
 mkfs.ext4 -q "$partition"
 if veg-node pool ensure --device "$device" >/run/signature-refusal.log 2>&1; then exit 1; fi
-grep -q 'contains signatures' /run/signature-refusal.log
+# lsblk may already see ext4, so validate_blank can refuse before wipefs does.
+grep -Eq 'contains signatures|unmounted writable dedicated partition' /run/signature-refusal.log
 [[ $(blkid -s TYPE -o value "$partition") == ext4 ]]
 wipefs -a "$partition"
 incus storage create workspaces dir
@@ -49,15 +50,22 @@ incus storage show workspaces > /run/conflicting-after
 diff -u /run/conflicting-before /run/conflicting-after
 incus storage delete workspaces
 echo 'POOL-CONFIG-CONFLICT PASS'
-pvcreate "$partition"
-vgcreate veg-workspaces "$partition"
+# Leave the candidate blank: an LVM signature on it would fail validate_blank
+# before the global VG-name conflict check. Both partitions belong to POOL-TEST.
+conflict_partition=/dev/disk/by-id/virtio-POOL-TEST-part2
+[[ -b $conflict_partition ]]
+pvcreate "$conflict_partition"
+vgcreate veg-workspaces "$conflict_partition"
 if veg-node pool ensure --device "$device" >/run/vg-refusal.log 2>&1; then exit 1; fi
-grep -q 'conflicting existing VG' /run/vg-refusal.log
+grep -Fx 'veg-node: conflicting existing VG; refusing to modify or adopt it' /run/vg-refusal.log
+[[ $(pvs --noheadings -o vg_name "$conflict_partition" | tr -d ' ') == veg-workspaces ]]
 vgremove -y veg-workspaces
-pvremove -y "$partition"
+pvremove -y "$conflict_partition"
 echo 'POOL-CONFLICT-REFUSAL PASS'
 veg-node pool ensure --device "$device" | tee /run/ensure-first.log
 grep -q '^POOL-CREATED:' /run/ensure-first.log
+[[ $(lvs --binary --noheadings -o zero veg-workspaces/IncusThinPool | tr -d ' ') == 1 ]]
+echo 'POOL-ZEROING PASS: thin pool reports zeroing on'
 # Keep a thin filesystem mounted through ensure and every admission check, as
 # Incus does with a running VM's config volume. Use a separate LV for raw pressure.
 lvcreate -V 256M -T veg-workspaces/IncusThinPool -n pool-test-mounted

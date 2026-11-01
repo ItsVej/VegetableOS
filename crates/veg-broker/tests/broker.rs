@@ -504,7 +504,19 @@ fn upstream_usage_overrun_is_not_clipped() {
 fn subscription_down_pauses_and_metered_never_uses_configured_upstream() {
     for metered in [false, true] {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-        let stub = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        // Reserve an ephemeral TCP port without listening. Connections are
+        // refused, and no parallel test can claim the port until this case ends.
+        let unavailable =
+            socket2::Socket::new(socket2::Domain::IPV4, socket2::Type::STREAM, None).unwrap();
+        unavailable
+            .bind(
+                &"127.0.0.1:0"
+                    .parse::<std::net::SocketAddr>()
+                    .unwrap()
+                    .into(),
+            )
+            .unwrap();
+        let addr = unavailable.local_addr().unwrap().as_socket().unwrap();
         let mut c = Config::test(
             dir.path(),
             Limits {
@@ -513,12 +525,10 @@ fn subscription_down_pauses_and_metered_never_uses_configured_upstream() {
                 requests: 10,
             },
         );
-        c.upstream = Some(format!("http://{}", stub.server_addr()));
+        c.upstream = Some(format!("http://{addr}"));
         if metered {
             c.route = veg_common::ledger::ReservationRoute::Metered;
         }
-        let addr = stub.server_addr();
-        drop(stub);
         let b = Arc::new(Mutex::new(
             Broker::open_owned(c.clone(), owner(dir.path())).unwrap(),
         ));
@@ -528,6 +538,7 @@ fn subscription_down_pauses_and_metered_never_uses_configured_upstream() {
             assert_eq!(status, 503, "{addr}");
             assert!(body.contains("models paused"));
         }
+        drop(unavailable);
         drop(b);
         let ledger = veg_common::ledger::Ledger::open_owned(
             &c.state_dir.join("ledger.sqlite"),

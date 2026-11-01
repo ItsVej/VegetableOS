@@ -314,6 +314,10 @@ fn unused(path: &Path) -> Result<(), String> {
         &["--no-act", "--json", path.to_str().ok_or("invalid path")?],
     )?)
     .map_err(|e| format!("wipefs: {e}"))?;
+    validate_signatures(&signatures)
+}
+
+fn validate_signatures(signatures: &serde_json::Value) -> Result<(), String> {
     if !signatures["signatures"]
         .as_array()
         .ok_or("wipefs signatures unavailable")?
@@ -522,6 +526,27 @@ fn admit() -> Result<(), String> {
     Ok(())
 }
 
+// OpenOptions sets CLOEXEC atomically; explicit unlock also covers fork-before-exec.
+#[derive(Debug)]
+struct FileLock(fs::File);
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+fn file_lock(path: &Path) -> Result<FileLock, String> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    lock.try_lock()
+        .map_err(|e| format!("pool operation already running: {e}"))?;
+    Ok(FileLock(lock))
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     if crate::init::effective_uid()? != "0" {
         return Err("pool requires effective uid 0".into());
@@ -535,15 +560,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let dir = crate::workspace::runtime_directory()?;
     let lock = dir.join("pool.lock");
     crate::init::safe_path(&lock)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(lock)
-        .map_err(|e| e.to_string())?;
-    lock.try_lock()
-        .map_err(|e| format!("pool operation already running: {e}"))?;
+    let _lock = file_lock(&lock)?;
     if args[0] == "ensure" {
         ensure(args.get(2).map(String::as_str))
     } else {
@@ -602,6 +619,50 @@ pub(crate) fn snapshot_admit() -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // lsblk normally rejects known filesystems earlier. Exercise the final
+    // wipefs guard independently, including unknown/malformed reports.
+    #[test]
+    fn wipefs_signatures_refuse_erasure() {
+        assert_eq!(
+            validate_signatures(&serde_json::json!({"signatures": []})),
+            Ok(())
+        );
+        assert_eq!(
+            validate_signatures(&serde_json::json!({"signatures": [{"type": "ext4"}]})),
+            Err("partition contains signatures; refusing to erase it".into())
+        );
+        for report in [
+            serde_json::json!({}),
+            serde_json::json!({"signatures": null}),
+        ] {
+            assert_eq!(
+                validate_signatures(&report),
+                Err("wipefs signatures unavailable".into())
+            );
+        }
+    }
+
+    #[test]
+    fn file_lock_releases_with_inherited_description_and_is_cloexec() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("test.lock");
+        let held = file_lock(&path).unwrap();
+        assert!(
+            rustix::io::fcntl_getfd(&held.0)
+                .unwrap()
+                .contains(rustix::io::FdFlags::CLOEXEC)
+        );
+        let inherited = held.0.try_clone().unwrap();
+        let probe = fs::File::open(&path).unwrap();
+        assert!(matches!(
+            probe.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(held);
+        assert!(probe.try_lock().is_ok());
+        drop(inherited);
+    }
+
     #[test]
     fn explicit_identity_only() {
         for bad in [

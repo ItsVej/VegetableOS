@@ -1,0 +1,61 @@
+# Round 2 review of #VOBP5T6 (9b1a4b8, against round-1 base ba13369)
+
+**CLEAN REVIEW.** There are no Blocking, High, Medium or Low findings. All three Low findings and the nit from round 1 are fixed, and no assertion got weaker. One documentation nit and two notes are below.
+
+9b1a4b8 and ba13369 have the same parent, 922a4f9 (#VOBP5T5). The round-2 delta touches six files: `pool.rs`, `recipe.rs`, `pool.sh`, `devvm.rs`, the plan and the bench report.
+
+## Round-1 fixes
+
+**L1, pool drill refusals: fixed, and the drill is stricter.**
+- `xtask/itest/pool.sh:23` now makes `19G` plus `512M` partitions. The scratch disk is 20G (`installer/devvm.sh:52`), so both fit, and partition 1 is still above the 16 GiB minimum.
+- `pool.sh:55-61` puts the `veg-workspaces` VG on partition 2 and leaves the candidate blank. The path through `ensure` is:
+  - `pool.rs:474` → `unused` (`:265`)
+  - → `validate_blank` (`:197`): it passes. The partition has no fstype, and the parent disk counts as unmounted because the PV on partition 2 has no mountpoints.
+  - → the VG check at `:280`, which refuses before the holders check and the wipefs check run.
+- `main.rs:45` prints that error as `veg-node: <error>`, with no wrapper in between. So `grep -Fx 'veg-node: conflicting existing VG; refusing to modify or adopt it'` matches exactly. It replaces the old `-Eq 'A|B'` alternation, which is a real tightening.
+- The survival check now runs `pvs` on the partition that holds the VG. Cleanup removes the VG and PV before the successful `ensure` at `:65`.
+- The wipefs guard now lives in `validate_signatures` (`pool.rs:320-329`), and behaviour is unchanged. `wipefs_signatures_refuse_erasure` (`pool.rs:624-643`) checks four cases:
+  - an empty report passes;
+  - an ext4 signature gets the exact refusal;
+  - `{}` and `null` both fail closed with `wipefs signatures unavailable`.
+- The other suites that use `POOL-TEST-part1` (containment-1, egress, guest-mcp) partition the disk themselves, so the change doesn't affect them.
+
+**L2, PID in the container name: fixed.**
+- `devvm.rs:9-18` now uses the digest only. A later process gets the same name, so `state()` (`:34-58`) finds a container left over from a killed run. It reports `exited` or `running`, and the guard at `:410` refuses.
+- The label check against another workspace (`:50-56`) is unchanged.
+- The test (`:754-760`) now pins the exact name, which is stronger than the old self-equality check.
+
+**L3, plan entry vs. commit: fixed.**
+- The Changed list (`plans/beta-phased-plan.md:1676-1679`) matches `git diff --stat 922a4f9 9b1a4b8` exactly. All 26 files are covered, with `xtask/**` covering `itest/*` and `src/devvm.rs`. Nothing listed is untouched.
+- The description now names the lock-lifetime fixes. It also hands T3 provisioning, `/var/roothome` and the cross-domain pipes over to #VOBP4T10.
+- `reviews/p5/VOBP5T6.bench.txt` now exists.
+- The checkbox stays `[ ]`, which is correct.
+
+**Nit, flaky recipe test: fixed.**
+- `recipe.rs:335-372` now embeds the manifest, pin and all six local artifacts at compile time. They come from the same snapshot, and Cargo tracks them for rebuilds.
+- The test first checks that the count of local artifacts matches the manifest, then looks each one up by name with its digest. Together that proves the set is exactly the manifest's.
+- I checked the six names against `recipes/codex/manifest.json`. They are the seven artifacts minus the remote tarball.
+
+## Bench report: no secrets
+- It contains no tokens, keys, passwords, IPv4 addresses, SSIDs or Wi-Fi names.
+- What it does contain:
+  - the hostname `db-probook-01`;
+  - paths under `/home/lode/Projects/_agent-work/...` that show the username;
+  - `/tmp` log paths;
+  - commit SHAs;
+  - the generic ISO's SHA-256.
+
+  All of that is acceptable.
+- Line 107 begins with `P+q6E616D65\`. That is leftover terminal capability-query noise, not data.
+
+## Nit
+- **`reviews/p5/VOBP5T6.bench.txt:130-131`:** the `monitoring: FAIL` entry stops at its `Log:` line, with no `NOT RUN:` or `ABORTED:` reason, and the file ends there. Every other failing suite gives a reason. So the plan's claim that "run 3's disk-capacity skips remain explicit" (`plans/beta-phased-plan.md:1673`) doesn't quite hold for monitoring. The source may have been truncated. Add the reason line, or say that it is missing.
+
+## Notes (not findings)
+- **The bench evidence predates this commit.** Runs 2 and 3 used heads 77ece8e and 9cc5e13. No recorded run has executed the new two-partition `POOL-CONFLICT-REFUSAL` step. In run 3, template failed, and containment-2, t3-access, egress, guest-mcp, owner-plane and monitoring have no PASS recorded at all. The plan wording ("where recorded") is accurate, but the item should stay unchecked until the ProBook reruns pool and those suites.
+- **The plan entry's Mermaid diagram is generic** (`:1685-1686`). The handoff's draft PR description has a task-specific one; use that in the PR, as CLAUDE.md requires.
+
+## How I reviewed it
+- I applied the AGENTS.md, code-review and security-review checklists myself, without sub-agents.
+- I read code only with `git show`/`git diff`/`git grep` on ba13369, 9b1a4b8 and 922a4f9. One exception: the secret-pattern scan of the bench report used `Grep` on the working-tree file, because the shell form needed approval. HEAD 2db8e6d contains 9b1a4b8, and I read the full file through `git show 9b1a4b8:` as well.
+- I ran no tests and no ProBook suites. The handoff reports `mise run check`, `mise run deny`, the workspace tests and 20 back-to-back recipe runs all passing; I did not reproduce those.

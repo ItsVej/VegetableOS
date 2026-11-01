@@ -2,11 +2,18 @@
 use crate::itest::{self, SUITE_IMAGE, execute, output};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, thread, time::Duration};
 
-fn container_name(dir: &Path) -> &'static str {
-    if dir.file_name().is_some_and(|n| n == "pool-devvm") {
-        "vegetableos-devvm-pool"
+fn offline(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| n == "pool-devvm")
+}
+
+fn container_name(dir: &Path) -> String {
+    if offline(dir) {
+        format!(
+            "vegetableos-devvm-pool-{}",
+            &veg_common::identity::digest_hex(dir.as_os_str().as_encoded_bytes())[..12]
+        )
     } else {
-        "vegetableos-devvm-t14"
+        "vegetableos-devvm-t14".into()
     }
 }
 const USAGE: &str = "usage: cargo xtask devvm <up [--iso <path>]|down|status|ssh [command ...]>\n  up      Install once, then boot in Docker/KVM (11 GiB, 4 vCPUs, SSH 127.0.0.1:2222)\n  down    Shut down the VM; retain disk, firmware, key and logs\n  status  Show container state, disk path and host nested-KVM setting\n  ssh     Open an SSH session or run a command in the dev VM";
@@ -88,7 +95,7 @@ fn container(root: &Path, dir: &Path, iso: Option<&Path>, owner: &str) -> Comman
         "--env",
         "TINI_KILL_PROCESS_GROUP=1",
         "--name",
-        container_name(dir),
+        &container_name(dir),
         "--device",
         "/dev/kvm",
         "--label",
@@ -105,7 +112,7 @@ fn container(root: &Path, dir: &Path, iso: Option<&Path>, owner: &str) -> Comman
     ))
     .arg("--env")
     .arg(format!("OWNER={owner}"));
-    if container_name(dir) == "vegetableos-devvm-pool" {
+    if offline(dir) {
         cmd.args(["--env", "POOL_DISK=1", "--network", "none"]);
     }
     if let Some(iso) = iso {
@@ -115,7 +122,7 @@ fn container(root: &Path, dir: &Path, iso: Option<&Path>, owner: &str) -> Comman
         ));
     } else {
         cmd.arg("--detach");
-        if container_name(dir) != "vegetableos-devvm-pool" {
+        if !offline(dir) {
             cmd.args(["--publish", "127.0.0.1:2222:2222"]);
         }
     }
@@ -185,7 +192,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
     }
     fs::write(dir.join(".devvm-output"), root.to_string_lossy().as_bytes())
         .map_err(|e| e.to_string())?;
-    if container_name(dir) != "vegetableos-devvm-pool" && !dir.join("id_ed25519").exists() {
+    if !offline(dir) && !dir.join("id_ed25519").exists() {
         execute(
             Command::new("ssh-keygen")
                 .args([
@@ -210,7 +217,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
         execute(&mut container(&root, dir, Some(&iso), &owner))?;
     }
     execute(&mut container(&root, dir, None, &owner))?;
-    if container_name(dir) != "vegetableos-devvm-pool" {
+    if !offline(dir) {
         ready(dir)?;
     }
     println!(
@@ -553,12 +560,19 @@ fn prepare_offline_test(
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
-    if suite == "egress"
-        || suite == "owner-plane"
-        || suite == "guest-mcp"
-        || suite == "containment-2"
-        || suite == "recipe-codex"
-    {
+    // Every suite that starts a real broker (or hub) needs the current binaries, not the ISO's.
+    if matches!(
+        suite,
+        "egress"
+            | "restore"
+            | "workspace"
+            | "containment-1"
+            | "containment-2"
+            | "owner-plane"
+            | "guest-mcp"
+            | "t3-access"
+            | "recipe-codex"
+    ) {
         execute(Command::new("cargo").args([
             "build",
             "--locked",
@@ -722,7 +736,7 @@ mod tests {
         let script = include_str!("../itest/installer/devvm.sh");
         for expected in [
             "-cpu host",
-            "-m 11264",
+            "memory=11264",
             "-smp 4",
             "ssh.authorized_keys.root",
             "id_ed25519.pub",
@@ -730,9 +744,23 @@ mod tests {
             assert!(script.contains(expected));
         }
         assert!(!script.contains("base64 -w0 id_ed25519)"));
+        assert!(script.contains("memory=8192"));
+        assert!(script.contains("-m \"$memory\""));
     }
     #[test]
     fn pool_profile_publishes_no_network_or_ssh_credentials() {
+        let first = Path::new("/first/target/itest/pool/pool-devvm");
+        let second = Path::new("/second/target/itest/pool/pool-devvm");
+        assert_eq!(
+            container_name(first),
+            format!(
+                "vegetableos-devvm-pool-{}",
+                &veg_common::identity::digest_hex(first.as_os_str().as_encoded_bytes())[..12]
+            )
+        );
+        assert_ne!(container_name(first), container_name(second));
+        assert_ne!(container_name(first), "vegetableos-devvm-pool");
+        assert_eq!(container_name(Path::new("/bench")), "vegetableos-devvm-t14");
         let cmd = container(
             Path::new("/repo"),
             Path::new("/repo/target/pool-devvm"),

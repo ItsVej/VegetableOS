@@ -309,6 +309,29 @@ fn repeatable_key_files_and_multiline_validation() {
 }
 
 #[test]
+fn ssh_only_tunnel_can_be_reinitialized_with_commented_owner_service() {
+    let dir = tempfile::tempdir().unwrap();
+    let owner_path = dir.path().join("owner-access.json");
+    let config_path = dir.path().join("config.yml");
+    let id = "11111111-1111-4111-8111-111111111111";
+    let original = render_tunnel(id, "ssh.example.invalid", "veg-test", AUD);
+    assert!(original.contains("# Use service http://127.0.0.1:9080"));
+    fs::write(&config_path, &original).unwrap();
+    assert_eq!(
+        installed_tunnel(
+            id,
+            "ssh.example.invalid",
+            "veg-test",
+            AUD,
+            &owner_path,
+            &config_path,
+        )
+        .unwrap(),
+        original
+    );
+}
+
+#[test]
 fn init_preserves_owner_ingress_and_matches_firstboot_renderer() {
     // Exercise the installed-file renderer; bootstrap separately validates trusted ancestry.
     let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();

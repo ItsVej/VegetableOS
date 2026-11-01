@@ -332,15 +332,43 @@ mod tests {
     }
     #[test]
     fn catalog_schema_and_all_local_pins() {
-        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../recipes/codex");
-        let pin = std::fs::read_to_string(root.join("manifest.sha256")).unwrap();
+        // Keep the manifest, pin and artifacts in the same compilation snapshot.
+        // Mixing include_bytes! with runtime reads races checkout/rebase edits.
+        let pin = include_str!("../../../recipes/codex/manifest.sha256");
         let m = parse(CODEX, pin.trim()).unwrap();
         assert_eq!(m.version, "0.166.0");
+        let local: BTreeMap<&str, &[u8]> = BTreeMap::from([
+            (
+                "codex-launch.py",
+                include_bytes!("../../../recipes/codex/codex-launch.py").as_slice(),
+            ),
+            (
+                "codex.LICENSE",
+                include_bytes!("../../../recipes/codex/codex.LICENSE").as_slice(),
+            ),
+            (
+                "codex.NOTICE",
+                include_bytes!("../../../recipes/codex/codex.NOTICE").as_slice(),
+            ),
+            (
+                "codex.toml",
+                include_bytes!("../../../recipes/codex/codex.toml").as_slice(),
+            ),
+            (
+                "install.py",
+                include_bytes!("../../../recipes/codex/install.py").as_slice(),
+            ),
+            (
+                "test_codex.py",
+                include_bytes!("../../../recipes/codex/test_codex.py").as_slice(),
+            ),
+        ]);
+        assert_eq!(
+            m.artifacts.iter().filter(|a| a.url.is_none()).count(),
+            local.len()
+        );
         for a in m.artifacts.iter().filter(|a| a.url.is_none()) {
-            assert_eq!(
-                digest_hex(&std::fs::read(root.join(&a.name)).unwrap()),
-                a.sha256
-            );
+            assert_eq!(digest_hex(local[a.name.as_str()]), a.sha256, "{}", a.name);
         }
         let schema: serde_json::Value =
             serde_json::from_str(include_str!("../../../recipes/schema.json")).unwrap();

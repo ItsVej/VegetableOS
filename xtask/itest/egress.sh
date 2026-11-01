@@ -45,9 +45,11 @@ while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r '
 # VM's mount namespace changes; rebuild the ISO first for smokescreen and units.
 mkdir /run/workspace-bin
 install -m 755 veg-node /run/workspace-bin/
+chcon --reference=/usr/bin/veg-node /run/workspace-bin/veg-node
 mount --bind /run/workspace-bin/veg-node /usr/bin/veg-node
 # Use the current node-local entry point; no owner CLI is installed.
 export PATH=/run/workspace-bin:/usr/sbin:/usr/bin
+source ./broker-fixture.sh
 # Boot ordering regression: start guard with Incus stopped and bridge absent.
 rebuild_required() {
     echo 'Rebuild the dev-VM ISO from this commit: smokescreen and egress units are required.' >&2
