@@ -160,23 +160,9 @@ fn refuses_nonroot_conditional_or_overridden_ssh_policy() {
     assert!(check_ssh_text("Include /unreviewed/*.conf\n").is_err());
     assert!(check_ssh_text("Match=Address 1.2.3.4\n").is_err());
     assert!(check_ssh_text("# Match User foo\nInclude /etc/ssh/sshd_config.d/*.conf\n").is_ok());
-    let effective = SSH
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .map(|l| {
-            let (k, v) = l.split_once(' ').unwrap();
-            format!(
-                "{} {}\n",
-                k.to_ascii_lowercase(),
-                if v == "prohibit-password" {
-                    "without-password"
-                } else {
-                    v
-                }
-            )
-        })
-        .collect::<Vec<_>>()
-        .concat();
+    let effective = include_str!("../../tests/sshd-root.txt")
+        .to_ascii_lowercase()
+        .replace("prohibit-password", "without-password");
     assert!(check_effective(&effective).is_ok());
     assert!(check_effective(&effective.replace("without-password", "prohibit-password")).is_ok());
     assert!(check_effective(&effective.replace("without-password", "yes")).is_err());
@@ -367,4 +353,22 @@ fn init_preserves_owner_ingress_and_matches_firstboot_renderer() {
         .contains("refusing to drop")
     );
     assert_eq!(fs::read_to_string(config_path).unwrap(), firstboot);
+}
+
+#[test]
+fn captured_effective_policy_compares_every_list_element() {
+    let text = &include_str!("../../tests/sshd-root.txt").to_ascii_lowercase();
+    assert!(check_effective(text).is_ok());
+    for wrong in [
+        text.replace("allowusers veg-jump\n", ""),
+        text.replace("allowusers root\n", ""),
+        text.clone() + "allowusers intruder\n",
+        text.replace(
+            "allowusers root\nallowusers veg-jump",
+            "allowusers root veg-jump",
+        ),
+        text.clone() + "passwordauthentication yes\n",
+    ] {
+        assert!(check_effective(&wrong).is_err());
+    }
 }

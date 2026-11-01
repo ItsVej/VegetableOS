@@ -1,0 +1,63 @@
+**Not a clean review.** I found two High and three Medium issues, plus a few Low ones, that should be fixed before the bench run. `cargo test -p veg-node -p veg-cli --locked` passes on this host (CLI 79 passed with 2 ignored; node 4 + 56 + 2). I looked only at `git diff HEAD~1 HEAD`. Running `sshd -T` here was blocked by a permission prompt, so the first finding rests on how OpenSSH prints its config, not on output I saw.
+
+## High
+
+**H1. Adding `AllowUsers root veg-jump` will probably make every hub policy check fail, which stops the hub's sshd.** `crates/veg-node/src/init.rs:21` and `:325`
+- `check_effective` looks for one effective line, `allowusers root veg-jump`. OpenSSH's `sshd -T` prints list options one value per line: `allowusers root`, then `allowusers veg-jump`.
+- If so, three things fail: `veg-node init --hub`, `t3_access::validate()`, and `sync()` on every workspace create/delete. Each leaves sshd stopped.
+- No test catches this. `/tmp/vob-p4t9-policy-check.py` never calls the Rust `check_effective` and never looks at `allowusers`, and `check_effective` has no unit test.
+- **Fix:** compare list options element by element against real `sshd -T` output, and add a unit test built from captured output.
+
+**H2. The delete-refresh checks in the itest can never fail.** `xtask/itest/t3-access.sh:73-74`
+- `! cmd | grep …` under `set -e` does not exit when the negated pipeline is false, because bash exempts `!` pipelines from errexit.
+- So if the jump `PermitOpen` list or the nft set still holds beta's address after delete, the suite still prints `T3-ACCESS-SUITE-COMPLETE`.
+- **Fix:** use `if …; then exit 1; fi`. Also anchor the match so `10.231.2.3:22` cannot match `10.231.2.31:22`.
+
+## Medium
+
+**M1. Deleting a reservation file breaks address allocation for collided workspaces.** `crates/veg-node/src/workspace.rs:447`
+- `network_address_in` probes linearly and stops at the first slot with no file. Reservations used to be permanent; deleting one punches a hole in the probe chain.
+- Example: workspace X collided with beta and was given the next slot. After beta is deleted, `start X` asks `register_network` for an address and gets beta's freed slot, so it creates a second reservation for X. `configure_network` then sets the guest to an address that differs from the NIC filter set at create.
+- From then on `allocations()` returns "duplicate workspace reservation". `t3_access::addresses()`, `net::ensure()` and `net::check()` fail for every workspace on the node.
+- **Fix:** keep tombstones, or filter `PermitOpen`/nft by existing instances instead of deleting files. The unit tests should include a collision followed by a delete.
+
+**M2. `sync()` stops the hub's sshd on every create/delete and leaves it stopped on any error.** `crates/veg-node/src/t3_access.rs:125-134`
+- Any error leaves the hub with no remote admin path. That includes H1, a comment line in `/root/.ssh/authorized_keys` (`owner_keys` only skips blank lines, `:64`), and a `restorecon` failure.
+- The workspace change itself (for example the reservation removal) has already happened at that point.
+- Failing closed is intended for bootstrap, but in the routine lifecycle this is an availability trap.
+- **Fix:** validate a staged config with `sshd -t -f <staged>`, then swap it in and reload. On failure, keep or restore the last good config instead of stopping the daemon.
+
+**M3. The new proxy variables would send guest traffic to the broker through smokescreen.** `templates/ubuntu-26.04/runtimes.py:129-133`
+- `no_proxy` lists only `127.0.0.1,localhost`. The broker is at `10.231.0.1:8444`, so any client that honours `HTTPS_PROXY` (Codex's HTTP client does) sends broker calls to smokescreen. Smokescreen denies private addresses.
+- This would break the evidence item "Codex reaches models only through the broker".
+- **Fix:** add `10.231.0.1` to both `no_proxy` and `NO_PROXY`.
+
+## Low
+
+- **L1.** The `veg-jump` account is created with shell `/bin/bash` (`t3_access.rs:82`). `MaxSessions 0` already blocks sessions, but `/usr/sbin/nologin` is a cheap extra layer and forwarding still works with it.
+- **L2.** The new SSH nft rule shape has no kernel-captured fixture. The existing fixture's priorities were hand-edited (which the runbook says). The singleton/sort normalisation and the bridge `ct state established` together with both `br_netfilter` and `nf_conntrack_bridge` loaded need the bench. Both fail closed, so this is evidence still owed, not a defect.
+- **L3.** The itest does not check that a guest can't start a connection to `10.231.0.1:22`, which the new sport-22 reply rule now borders. It probably sits under the egress suite's generic host-port denial; adding one line would make it explicit.
+- **L4.** The runbook notes the T3 runtime bundles `@anthropic-ai/claude-agent-sdk` and the Cursor SDK. Given "No Claude in the fleet", it should say those providers stay unconfigured and their hosts are never approved for egress.
+
+## Checked and fine
+- **Decision 51 wording** (AGENTS.md, beta-conclusion, plan) is narrow and consistent: only guest-local SSH pairing state. T3 Connect, account and cloud tokens and all other credentials stay forbidden.
+- **Licence position:** no T3 archive, pin or dependency is added, and the template only checks the generic prerequisites and that no runtime is present.
+- **nft exception** matches what you asked for:
+  - It is limited to `vegbr-ws`, `10.231.0.1` and the allocated set on TCP 22, with established replies only.
+  - There is no forward-chain exception.
+  - Broker and proxy rules and the final drops are unchanged.
+  - The guard-removal unit test rejects dropping any one guard.
+- **Guest sshd:**
+  - Key-only login for `ubuntu`, with no root, password or interactive auth.
+  - Agent, X11, stream-local, remote forwarding and tunnels are off.
+  - Local forwarding is allowed only to the 200 entries `127.0.0.1:3773` through `3972`.
+  - The main config is replaced, so guest drop-ins are ignored.
+- **Jump principal:**
+  - `MaxSessions 0`, no PTY, local forwarding only.
+  - `PermitOpen` lists the exact allocated addresses on port 22, or `none` when there are none.
+  - Only owner public keys authenticate it.
+  - The root policy keeps `DisableForwarding yes`.
+  - The layout validator accepts only the generated trailing include.
+- **`veg workspace ssh-config`** uses the address the hub actually reserved and validates the name, the hub alias (exactly one `veg-hub-<uuid>`) and the IPv4 address. The injection tests cover newlines, options and foreign addresses.
+
+On top of these fixes, the ProBook `cargo xtask itest t3-access` run and the real desktop session through Access are still needed, as the handoff says.

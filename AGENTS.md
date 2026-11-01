@@ -53,8 +53,10 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   (decision 46) with `wipe = true`. Joining the fleet always
   ends in a node-verified passkey approval (batch approval is allowed, decision 40). Cloudflare setup runs only in
   `veg cloudflare setup` on the owner's computer.
-- **T3 Code** (decisions 37 and 42) connects to workspace VMs through the hub jump host, never to node hosts;
-  install media never carry T3 Code credentials and T3 Connect never runs in a guest.
+- **T3 Code** (decisions 37, 42 and 51) connects to workspace VMs through the hub jump host, never to node hosts;
+  install media never carry T3 Code credentials and T3 Connect never runs in a guest. Only SSH-mode pairing
+  state authenticating the owner to the same guest's loopback T3 server is allowed there (decision 51);
+  T3 account/cloud tokens and all model, GitHub, SSH, cloud and production credentials remain forbidden.
 
 ## Layout
 

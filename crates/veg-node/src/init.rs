@@ -17,7 +17,7 @@ const SSH_PATH: &str = "/etc/ssh/sshd_config.d/00-vegetableos-hub.conf";
 const SSH_SERVICE_PATH: &str = "/etc/systemd/system/sshd.service.d/00-vegetableos-hub.conf";
 const SSH_SERVICE: &str =
     "[Service]\nExecStart=\nExecStart=/usr/sbin/sshd -D -f /etc/ssh/sshd_config\n";
-const SSH: &str = "# Managed by veg-node init --hub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nAuthorizedKeysFile /root/.ssh/authorized_keys\nAuthorizedKeysCommand none\nTrustedUserCAKeys none\nAllowUsers root\nHostbasedAuthentication no\nGSSAPIAuthentication no\nDisableForwarding yes\nAllowAgentForwarding no\nAllowTcpForwarding no\nAllowStreamLocalForwarding no\nX11Forwarding no\nPermitTunnel no\nPermitUserEnvironment no\n";
+const SSH: &str = "# Managed by veg-node init --hub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nAuthorizedKeysFile /root/.ssh/authorized_keys\nAuthorizedKeysCommand none\nTrustedUserCAKeys none\nAllowUsers root veg-jump\nHostbasedAuthentication no\nGSSAPIAuthentication no\nDisableForwarding yes\nAllowAgentForwarding no\nAllowTcpForwarding no\nAllowStreamLocalForwarding no\nX11Forwarding no\nPermitTunnel no\nPermitUserEnvironment no\n";
 const SERVICE: &str = include_str!("../../../deploy/cloudflared/vegetableos-cloudflared.service");
 
 #[derive(Debug, PartialEq, Eq)]
@@ -252,7 +252,7 @@ fn needs_change(path: &Path, content: &str, mode: u32) -> Result<bool> {
     Ok(true)
 }
 
-fn write_changed(path: &Path, content: &str, mode: u32, dry: bool) -> Result<bool> {
+pub(crate) fn write_changed(path: &Path, content: &str, mode: u32, dry: bool) -> Result<bool> {
     if !needs_change(path, content, mode)? {
         return Ok(false);
     }
@@ -299,7 +299,13 @@ fn read_optional(path: &Path) -> Result<String> {
 
 // Bootstrap targets the reviewed Fedora include layout. Refuse conditional SSH
 // policy and arbitrary includes: sshd -T alone cannot prove every Match branch.
-fn check_ssh_layout() -> Result<()> {
+pub(crate) fn check_ssh_layout() -> Result<()> {
+    check_ssh_layout_with_jump(&crate::t3_access::jump_policy(
+        &crate::t3_access::addresses()?,
+    ))
+}
+// Routine refresh replaces the jump include; all other layout checks still apply.
+pub(crate) fn check_ssh_layout_with_jump(expected_jump: &str) -> Result<()> {
     let mut paths = vec![
         PathBuf::from("/etc/ssh/sshd_config"),
         PathBuf::from("/etc/crypto-policies/back-ends/opensshserver.config"),
@@ -313,7 +319,22 @@ fn check_ssh_layout() -> Result<()> {
     for path in paths {
         // Fedora's crypto-policy backend is a root-owned symlink, read-only here.
         let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        check_ssh_text(&text)?;
+        if path == Path::new("/etc/ssh/sshd_config")
+            && text.trim_end().ends_with(crate::t3_access::JUMP_INCLUDE)
+        {
+            let base = text
+                .trim_end()
+                .strip_suffix(crate::t3_access::JUMP_INCLUDE)
+                .ok_or("missing jump include")?;
+            check_ssh_text(base)?;
+            let jump =
+                fs::read_to_string(crate::t3_access::JUMP_PATH).map_err(|e| e.to_string())?;
+            if jump != expected_jump {
+                return Err("unreviewed jump Match policy".into());
+            }
+        } else {
+            check_ssh_text(&text)?;
+        }
     }
     Ok(())
 }
@@ -344,34 +365,41 @@ fn check_ssh_text(text: &str) -> Result<()> {
     Ok(())
 }
 
-fn check_effective(text: &str) -> Result<()> {
+pub(crate) fn check_effective(text: &str) -> Result<()> {
     for line in SSH.lines().filter(|s| !s.starts_with('#')) {
         let (name, value) = line.split_once(' ').ok_or("invalid built-in SSH policy")?;
-        // Fedora prints prohibit-password; other OpenSSH versions retain the
-        // historical without-password spelling for the same key-only mode.
-        if !text.lines().any(|s| {
-            s == format!("{} {value}", name.to_ascii_lowercase())
-                || (name == "PermitRootLogin" && s == "permitrootlogin without-password")
-        }) {
-            return Err(format!(
-                "effective sshd policy differs: {name}; sshd remains stopped"
-            ));
+        let mut actual = text
+            .lines()
+            .filter_map(|s| {
+                s.split_once(' ')
+                    .filter(|(key, _)| key.eq_ignore_ascii_case(name))
+                    .map(|(_, value)| value)
+            })
+            .collect::<Vec<_>>();
+        // OpenSSH dump_cfg_strarray prints one AllowUsers entry per line.
+        let expected = if name == "AllowUsers" {
+            value.split_whitespace().collect::<Vec<_>>()
+        } else {
+            if name == "PermitRootLogin" && actual == ["without-password"] {
+                actual = vec!["prohibit-password"];
+            }
+            vec![value]
+        };
+        if actual != expected {
+            return Err(format!("effective sshd policy differs: {name}"));
         }
     }
     Ok(())
 }
 
-fn check_ssh_command(text: &str) -> Result<()> {
+pub(crate) fn check_ssh_command(text: &str) -> Result<()> {
     if !text.starts_with("{ path=/usr/sbin/sshd ; ")
         || text.matches("argv[]=").count() != 1
         || !text
             .split(" ; ")
             .any(|field| field == "argv[]=/usr/sbin/sshd -D -f /etc/ssh/sshd_config")
     {
-        return Err(
-            "effective sshd ExecStart differs from validated invocation; SSH remains stopped"
-                .into(),
-        );
+        return Err("effective sshd ExecStart differs from validated invocation".into());
     }
     Ok(())
 }
@@ -470,7 +498,18 @@ fn bootstrap(options: &Options) -> Result<()> {
     let home = fs::canonicalize("/root").map_err(|e| e.to_string())?;
     safe_path(&home)?;
     let keys = home.join(".ssh/authorized_keys");
+    let main = fs::read_to_string("/etc/ssh/sshd_config").map_err(|e| e.to_string())?;
+    let main = main
+        .trim_end()
+        .strip_suffix(crate::t3_access::JUMP_INCLUDE)
+        .unwrap_or(main.trim_end())
+        .trim_end();
     let mut files = vec![
+        (
+            PathBuf::from("/etc/ssh/sshd_config"),
+            format!("{main}\n{}\n", crate::t3_access::JUMP_INCLUDE),
+            0o600,
+        ),
         (
             PathBuf::from("/etc/hostname"),
             format!("{}\n", options.hostname),
@@ -571,8 +610,22 @@ fn bootstrap(options: &Options) -> Result<()> {
     // Reload even on a no-op so an un-reloaded conflicting override cannot pass
     // verification now and silently change the daemon's command on next boot.
     output("systemctl", &["daemon-reload"])?;
-    let validation = output("/usr/sbin/sshd", &["-t", "-f", "/etc/ssh/sshd_config"])
-        .and_then(|_| output("/usr/sbin/sshd", &["-T", "-f", "/etc/ssh/sshd_config"]))
+    output("systemctl", &["stop", "sshd.service"])?;
+    crate::t3_access::configure()?;
+    let validation = crate::t3_access::validate()
+        .and_then(|()| output("/usr/sbin/sshd", &["-t", "-f", "/etc/ssh/sshd_config"]))
+        .and_then(|_| {
+            output(
+                "/usr/sbin/sshd",
+                &[
+                    "-T",
+                    "-f",
+                    "/etc/ssh/sshd_config",
+                    "-C",
+                    "user=root,host=localhost,addr=127.0.0.1",
+                ],
+            )
+        })
         .and_then(|text| check_effective(&text))
         .and_then(|()| {
             output(

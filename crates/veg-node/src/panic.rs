@@ -214,6 +214,31 @@ fn state(name: &str, action: &str) -> Result<(), String> {
     )?;
     Ok(())
 }
+// Panic precedes the workspace accepts and covers host-initiated SSH too.
+fn fence_rules(family: &str) -> String {
+    use std::fmt::Write;
+    let mut rules = format!("add table {family} veg_panic\n");
+    for (chain, interfaces) in [
+        ("input", &["iifname"][..]),
+        ("forward", &["iifname", "oifname"][..]),
+        ("output", &["oifname"][..]),
+    ] {
+        let _ = writeln!(
+            rules,
+            "add chain {family} veg_panic {chain} {{ type filter hook {chain} priority -400; policy accept; }}"
+        );
+        for interface in interfaces {
+            for pattern in ["ws-*", "vegbr-*"] {
+                let _ = writeln!(
+                    rules,
+                    "add rule {family} veg_panic {chain} {interface} \"{pattern}\" drop"
+                );
+            }
+        }
+    }
+    rules
+}
+
 fn fence(drop: bool) -> Result<(), String> {
     #[cfg(test)]
     if let Some(result) = effect(if drop { "drop" } else { "unfence" }, Value::Null) {
@@ -229,13 +254,7 @@ fn fence(drop: bool) -> Result<(), String> {
             )
             .is_ok();
             if drop && !exists {
-                ws::command_status(
-                    "/usr/sbin/nft",
-                    &["-f", "-"],
-                    Some(&format!(
-                        "add table {family} veg_panic\nadd chain {family} veg_panic input {{ type filter hook input priority -400; policy accept; }}\nadd rule {family} veg_panic input iifname \"ws-*\" drop\nadd rule {family} veg_panic input iifname \"vegbr-*\" drop\nadd chain {family} veg_panic forward {{ type filter hook forward priority -400; policy accept; }}\nadd rule {family} veg_panic forward iifname \"vegbr-*\" drop\nadd rule {family} veg_panic forward iifname \"ws-*\" drop\n"
-                    )),
-                )?;
+                ws::command_status("/usr/sbin/nft", &["-f", "-"], Some(&fence_rules(family)))?;
             } else if !drop && exists {
                 ws::command_status(
                     "/usr/sbin/nft",
@@ -695,6 +714,32 @@ fn pending(op: &Operation) -> Value {
 mod tests {
     use super::*;
     use std::{os::unix::fs::PermissionsExt, time::Duration};
+    #[test]
+    fn panic_fences_both_directions_of_workspace_ssh() {
+        for family in ["bridge", "inet"] {
+            let rules = fence_rules(family);
+            // No port/address/state exception: all SSH destinations and established
+            // sessions are covered, before the workspace policy (-150 / 0).
+            assert_eq!(rules.lines().count(), 12);
+            for (chain, interface) in [
+                ("input", "iifname"),
+                ("output", "oifname"),
+                ("forward", "iifname"),
+                ("forward", "oifname"),
+            ] {
+                assert!(rules.contains(&format!(
+                    "type filter hook {chain} priority -400; policy accept;"
+                )));
+                for pattern in ["ws-*", "vegbr-*"] {
+                    assert!(rules.lines().any(|line| line
+                        == format!(
+                            "add rule {family} veg_panic {chain} {interface} \"{pattern}\" drop"
+                        )));
+                }
+            }
+        }
+    }
+
     #[test]
     fn failures_never_skip_other_containment_steps() {
         for failure in 0..3 {

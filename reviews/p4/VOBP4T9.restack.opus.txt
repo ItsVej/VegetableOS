@@ -1,0 +1,28 @@
+**CLEAN REVIEW.** The restacked commit `bf9258a` (on `776d18e`) has no actionable findings beyond the bench and desktop evidence that is already owed. I made no edits.
+
+## What I ran (locally, in this worktree)
+- `cargo test -p veg-node -p veg-cli -p veg-hub --locked` passed. CLI: 81 passed, 2 ignored (both ignores already existed). Hub: 20 passed. Node library: 4 passed. Node binary: 91 passed. Node integration: 2 passed.
+- `python3 -B xtask/itest/containment.py self-test` passed: the observer-priority check, 19 channel false-pass cases and 6 guard rejection cases.
+
+## Original vs restacked diff
+Files new in the restacked diff: `panic.rs`, `cloudflare/tests.rs`, `containment.py` and `owner-plane.sh`. `workspace.rs` gained one line. `devvm.rs` got smaller (58 → 31 lines changed) because the existing suite code it touched was absorbed by the base. `init.rs`, `init/tests.rs`, `t3_access.rs`, `net.rs` and the fixtures have the same line counts in both diffs.
+
+## The five conflict resolutions
+1. **veg-node init.** There is still exactly one cloudflared writer: the combined renderer at `crates/veg-node/src/init.rs:534-548`, and `t3_access.rs` never writes `/etc/cloudflared`. The restack keeps the `AllowUsers root veg-jump` jump principal (`init.rs:20`) and the include suffix handling in both bootstrap (`init.rs:501-512`) and `check_ssh_layout_with_jump` (`init.rs:322-337`). `check_effective` (`init.rs:368-392`) compares the full per-line list exactly. `captured_effective_policy_compares_every_list_element` (`init/tests.rs:358`) rejects a missing principal, an extra principal, the collapsed single-line form, and a scalar drift. T6's renderer-equality test is still there (`init/tests.rs:~330-356`).
+2. **workspace.rs.** In `lifecycle`, `panic::allow_operations` (line 440) and `snapshot::allow_start` (line 443) run before any `t3_access::sync`/`net::ensure` (lines 448-449). The `sync` calls inside `create()` (lines 384 and 433) only run after those barriers. `delete` goes through `allow_narrowing`, and its `sync` (line 506) only narrows (tombstones grant nothing). The tenant and tombstone logic is unchanged from the reviewed code.
+3. **Test inputs, devvm and itest dispatch.** These match the record: every suite's preparation, marker and dispatch entry is kept, and T3 access is added.
+4. **Panic SSH fence.** `fence_rules` (`panic.rs:218-240`) creates input (iif), forward (iif and oif) and output (oif) chains at priority -400 for both `ws-*` and `vegbr-*`, in both `bridge` and `inet`. Nothing is exempted by address, port or connection state. That catches host-initiated and already-established SSH ahead of the -150 bridge and 0 inet accepts. The unit test (`panic.rs:717-741`) pins all 12 lines. The bench check (`owner-plane.sh:114-118`, `:131-133`) checks the output chain and that thaw deletes both tables.
+5. **Hub alias.** `setup_hub_alias_is_accepted_by_workspace_ssh_config` (`cloudflare/tests.rs:1864`) feeds the real `files::ssh` output into `hub_alias` (`veg-cli/src/workspace.rs:35`), and the test passes.
+
+**Containment observer.** The bridge observers now sit at -160 and -140, around `net.rs:36`'s -150, and the self-test reads that value from `egress-nft.json` (`containment.py:749-757`). The red checks still fail on a real breach:
+- A weakened production chain at -150 is expected to fail on result, observer and drop-counter (`containment.py:681`).
+- A late drop at -130 is expected to fail only on the observer (`containment.py:687`).
+
+## Nits (none blocking)
+- `owner-plane.sh:117` only greps for `oifname "vegbr-*"` in the output chain, not `ws-*`. The unit test covers both, so this is bench-check thoroughness only.
+- The record's Restack section says "No new independent review was run." Once this review is recorded, update that line and save this output under `reviews/p4/VOBP4T9.md`.
+- The four Low items from round 2 (the template-bump tombstone, the leftover `.previous` file, the no-op `retain` test lines at `workspace.rs:607-610`, and `ssh-config` printing a tombstoned address) are unchanged and still optional follow-ups.
+
+## Still owed (bench and desktop, not run here)
+- The ProBook `cargo xtask itest t3-access` and owner-plane runs. They need to show real nft loading of the bridge `output` hook, bridge conntrack, the SELinux label and reload behaviour.
+- The owner's desktop T3 session through Access.

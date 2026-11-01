@@ -1860,3 +1860,20 @@ fn setup_normalizes_owner_email() {
         "owner@example.invalid"
     );
 }
+
+#[test]
+fn setup_hub_alias_is_accepted_by_workspace_ssh_config() {
+    let fleet = "11111111-1111-4111-8111-111111111111";
+    let (config, _) = files::ssh(
+        "",
+        fleet,
+        "vegos-ssh.example.invalid",
+        "root",
+        Path::new("config"),
+    )
+    .unwrap();
+    assert_eq!(
+        crate::workspace::hub_alias(&config).unwrap(),
+        format!("veg-hub-{fleet}")
+    );
+}

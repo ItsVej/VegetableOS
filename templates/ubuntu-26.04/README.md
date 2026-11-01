@@ -727,5 +727,5 @@ address is substituted with loopback; the shipped provider options remain intact
 This must pass on the pinned extracted binary before a version bump is accepted.
 
 Template **3.2.0** combines Codex 0.166.0 and its fixed broker provider with the
-tenant MCP and generated workspace instructions. Both proxy bypass variables
-include the broker and loopback addresses.
+tenant MCP, generated workspace instructions, sshd and T3 prerequisites. Both proxy
+bypass variables include the broker and loopback addresses.

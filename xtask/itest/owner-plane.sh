@@ -111,6 +111,11 @@ assert not json.load(open('/run/owner-broker/state/tokens.json'))
 REVOKED
 nft list table inet veg_panic | grep -q drop
 nft list table bridge veg_panic | grep -q drop
+# Panic also fences host-initiated workspace SSH, before its output accept.
+for family in bridge inet; do
+    nft list chain "$family" veg_panic output > /run/panic-output.txt
+    grep -Fq 'oifname "vegbr-*" drop' /run/panic-output.txt
+done
 if veg-node workspace start alpha; then exit 1; fi
 if veg-node tenant checkpoint alpha 2>/run/owner-plane-tenant.err; then exit 1; fi
 grep -q 'passkey thaw required' /run/owner-plane-tenant.err
@@ -123,5 +128,8 @@ restore-authenticator sign /run/test-owner.pem /run/thaw-pending.json > /run/tha
 jq -s '{operation:.[0].operation,assertion:.[1].assertion}' /run/thaw-pending.json /run/thaw-assertion.json > /run/thaw.json
 api -X POST --data-binary @/run/thaw.json "$url/approvals"
 [[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Running ]]
+for family in bridge inet; do
+    if nft list table "$family" veg_panic; then exit 1; fi
+done
 if api -X POST --data-binary @/run/thaw.json "$url/approvals"; then exit 1; fi
 echo OWNER-PLANE-SUITE-COMPLETE

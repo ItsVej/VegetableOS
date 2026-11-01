@@ -37,7 +37,7 @@ try:
             with source.open('rb') as stream:
                 assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
             shutil.copyfile(source, stage / artifact['name'])
-    if sys.argv[2:] in (['--guest-mcp'], ['--workspace'], ['--restore'], ['--containment'], ['--egress'], ['--owner-plane']):
+    if sys.argv[2:] in (['--guest-mcp'], ['--workspace'], ['--restore'], ['--containment'], ['--egress'], ['--owner-plane'], ['--t3-access']):
         shutil.copyfile(root / 'xtask/itest/worktree-guest.sh', stage / 'worktree-guest.sh')
         binaries = {}
         for name in ('veg-node',):
@@ -62,10 +62,15 @@ try:
                 source = root / 'xtask/itest' / filename
                 shutil.copyfile(source, stage / source.name)
                 binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if sys.argv[2:] in (['--egress'], ['--t3-access']):
             for source in (root / 'deploy/smokescreen').iterdir():
                 if source.is_file() and not source.name.startswith('.'):
                     shutil.copyfile(source, stage / source.name)
                     binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if sys.argv[2:] == ['--t3-access']:
+            source = root / 'xtask/itest/t3-credential-scan.py'
+            shutil.copyfile(source, stage / source.name)
+            binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
         if sys.argv[2:] == ['--containment']:
             for filename in ('containment.py', 'containment-channels.py'):
                 source = root / 'xtask/itest' / filename

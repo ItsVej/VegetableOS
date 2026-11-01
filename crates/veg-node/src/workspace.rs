@@ -222,7 +222,7 @@ pub(crate) fn validate_volume(volume: &Value, project: &str) -> Result<(), Strin
     }
     Ok(())
 }
-fn get_instance(project: &str) -> Result<Option<Value>, String> {
+pub(crate) fn get_instance(project: &str) -> Result<Option<Value>, String> {
     crate::incus::api("GET", &instance_path(project), None, true)
 }
 fn get_volume(project: &str) -> Result<Option<Value>, String> {
@@ -279,6 +279,52 @@ fn network_address_in(project: &str, directory: &Path) -> Result<String, String>
         }
     }
     Err("workspace IPv4 pool exhausted".into())
+}
+
+/// Read actual reservations, including collision probes. Never recompute an SSH target.
+pub(crate) fn allocations() -> Result<Vec<(String, String)>, String> {
+    allocations_in(Path::new("/var/lib/vegetableos-egress"))
+}
+fn allocations_in(dir: &Path) -> Result<Vec<(String, String)>, String> {
+    let mut result = Vec::new();
+    if dir.exists() {
+        let meta = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+        if !meta.is_dir() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return Err("insecure workspace identity directory".into());
+        }
+    }
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(result),
+        Err(e) => return Err(e.to_string()),
+    };
+    for entry in entries {
+        let path = entry.map_err(|e| e.to_string())?.path();
+        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        if !meta.is_file() || meta.mode() & 0o022 != 0 || meta.uid() != 0 {
+            return Err("insecure workspace reservation".into());
+        }
+        let address = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .ok_or("invalid reservation")?;
+        if path.extension().is_none_or(|s| s != "json")
+            || !veg_common::egress::valid_workspace_address(address)
+        {
+            return Err("invalid reservation address".into());
+        }
+        let value: Value =
+            serde_json::from_str(&fs::read_to_string(&path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?;
+        let name = value["workspace"].as_str().ok_or("missing workspace")?;
+        validate_name(name)?;
+        if result.iter().any(|(n, _)| n == name) {
+            return Err("duplicate workspace reservation".into());
+        }
+        result.push((name.to_owned(), address.to_owned()));
+    }
+    result.sort();
+    Ok(result)
 }
 
 fn register_network(project: &str) -> Result<(), String> {
@@ -347,6 +393,8 @@ fn configure_network(project: &str) -> Result<(), String> {
 fn create(project: &str) -> Result<(), String> {
     if get_instance(project)?.is_some() {
         checked_instance(project)?;
+        crate::t3_access::sync()?;
+        crate::net::ensure()?;
         println!("WORKSPACE-UNCHANGED: {project} already exists");
         return Ok(());
     }
@@ -394,6 +442,8 @@ fn create(project: &str) -> Result<(), String> {
         false,
     )?;
     checked_instance(project)?;
+    crate::t3_access::sync()?;
+    crate::net::ensure()?;
     println!("WORKSPACE-CREATED: {project} (stopped; /workspace is guest-local btrfs)");
     Ok(())
 }
@@ -407,6 +457,7 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
     if matches!(action, "create" | "start") {
         crate::pool::run(&["admit".into()])?;
         crate::vsock::check()?;
+        crate::t3_access::sync()?;
         crate::net::ensure()?;
     }
     match action {
@@ -425,6 +476,7 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
             }
             register_network(project)?;
             configure_network(project)?;
+            crate::t3_access::provision(project)?;
             Ok(())
         }
         "stop" => {
@@ -462,6 +514,9 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
                 crate::snapshot::forget(project)?;
                 println!("WORKSPACE-UNCHANGED: {project} already absent");
             }
+            // Reservations are permanent tombstones: holes break linear probing.
+            crate::t3_access::sync()?;
+            crate::net::ensure()?;
             Ok(())
         }
         "verify" => {
@@ -489,6 +544,17 @@ pub(crate) fn allow_command(args: &[String]) -> Result<(), String> {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    if let [action, project] = args
+        && action == "ssh-config"
+    {
+        validate_name(project)?;
+        let (_, address) = allocations()?
+            .into_iter()
+            .find(|(n, _)| n == project)
+            .ok_or("workspace not allocated")?;
+        println!("{address}");
+        return Ok(());
+    }
     if !cfg!(test) && crate::init::effective_uid()? != "0" {
         return Err("workspace requires effective uid 0 on the node".into());
     }
@@ -575,6 +641,27 @@ mod tests {
         )
         .unwrap();
         assert_eq!(network_address_in("alpha", dir.path()).unwrap(), second);
+        // Delete the first instance, not its reservation. Restart the collided
+        // workspace: register_network must reuse its exact second slot.
+        let mut instances = vec!["other", "alpha"];
+        instances.retain(|name| *name != "other");
+        assert_eq!(instances, ["alpha"]);
+        let restart = network_address_in("alpha", dir.path()).unwrap();
+        assert_eq!(restart, second);
+        fs::write(
+            dir.path().join(format!("{restart}.json")),
+            r#"{"workspace":"alpha"}"#,
+        )
+        .unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+        let alpha_reservations = fs::read_dir(dir.path())
+            .unwrap()
+            .filter(|e| {
+                let text = fs::read_to_string(e.as_ref().unwrap().path()).unwrap();
+                serde_json::from_str::<Value>(&text).unwrap()["workspace"] == "alpha"
+            })
+            .count();
+        assert_eq!(alpha_reservations, 1);
         assert_eq!(
             network_address_in("other", dir.path()).unwrap(),
             veg_common::egress::workspace_address("other")
