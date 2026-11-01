@@ -108,19 +108,26 @@ ready() {
 ready alpha
 # All network mutations below are INSIDE this NIC-less disposable QEMU node.
 mkdir -p /etc/vegetableos/egress
-printf '["allowed.test","dual.test","private.test","loopback.test","metadata.test","mixed.test"]\n' > /etc/vegetableos/egress/ubuntu-26.04-2.6.0.json
+# The shipped image must carry the policy for the template it creates workspaces from.
+test -f "/etc/vegetableos/egress/ubuntu-26.04-$version.json" || {
+    echo "EGRESS-POLICY FAIL: image ships no policy for ubuntu-26.04-$version" >&2
+    exit 1
+}
+printf '["allowed.test","dual.test","private.test","loopback.test","metadata.test","mixed.test"]\n' > "/etc/vegetableos/egress/ubuntu-26.04-$version.json"
 printf '\n93.184.216.34 allowed.test blocked.test dual.test mixed.test\n2606:4700::1111 dual.test\n10.9.0.1 private.test mixed.test\n127.0.0.1 loopback.test\n169.254.169.254 metadata.test\n' >> /etc/hosts
 ip addr add 10.9.0.1/32 dev lo
 ip addr add 169.254.169.254/32 dev lo
+# Keep fixture processes in the drill's SELinux domain when entering the network
+# namespace; ip netns exec leaves python and ss confined as ifconfig_t.
 ip netns add egress-upstream
 ip link add upstream-node type veth peer name upstream-peer
 ip link set upstream-peer netns egress-upstream
 ip addr add 93.184.216.33/30 dev upstream-node
 ip link set upstream-node up
-ip netns exec egress-upstream ip addr add 93.184.216.34/30 dev upstream-peer
-ip netns exec egress-upstream ip link set upstream-peer up
-ip netns exec egress-upstream ip link set lo up
-ip netns exec egress-upstream python3 -u - <<'PY' >/run/egress-upstream.log 2>&1 &
+nsenter --net=/run/netns/egress-upstream -- ip addr add 93.184.216.34/30 dev upstream-peer
+nsenter --net=/run/netns/egress-upstream -- ip link set upstream-peer up
+nsenter --net=/run/netns/egress-upstream -- ip link set lo up
+nsenter --net=/run/netns/egress-upstream -- python3 -u - <<'PY' >/run/egress-upstream.log 2>&1 &
 import socketserver
 class Echo(socketserver.BaseRequestHandler):
     def handle(self): self.request.sendall(self.request.recv(1024))
@@ -129,10 +136,10 @@ PY
 upstream=$!
 for _ in {1..30}; do
     kill -0 "$upstream"
-    if ip netns exec egress-upstream ss -ltn | grep -q '93.184.216.34:443'; then break; fi
+    if nsenter --net=/run/netns/egress-upstream -- ss -ltn | grep -q '93.184.216.34:443'; then break; fi
     sleep 1
 done
-ip netns exec egress-upstream ss -ltn | grep '93.184.216.34:443'
+nsenter --net=/run/netns/egress-upstream -- ss -ltn | grep '93.184.216.34:443'
 # Do not restart the guard after bridge creation.
 # Positive control on node demonstrates the upstream really exists.
 python3 - <<'PY'
@@ -165,7 +172,7 @@ for endpoint in 10.231.0.1:8444 10.231.0.1:9000 10.9.0.1:443 127.0.0.1:443 169.2
     wait_listener "$listeners" -ltn "$endpoint"
 done
 wait_listener "$listeners" -lun '10.231.0.1:53'
-ip netns exec egress-upstream ss -ltn | grep '93.184.216.34:443'
+nsenter --net=/run/netns/egress-upstream -- ss -ltn | grep '93.184.216.34:443'
 counts() { nft -j list ruleset | jq --arg verdict "$1" '[.nftables[].rule? | select(.table=="veg_workspace") | select(any(.expr[]?; has($verdict))) | .expr[]?.counter.packets // empty] | add // 0'; }
 accept_before=$(counts accept)
 drop_before=$(counts drop)
@@ -257,7 +264,7 @@ ip -6 neigh replace fd42:231::2 lladdr "$alpha_mac" nud permanent dev vegbr-ws
 # OFF, enable this bridge inside the disposable VM to test inet FORWARD in
 # isolation, then restore OFF before production verification.
 sysctl -w net.ipv4.conf.vegbr-ws.forwarding=1 net.ipv4.conf.upstream-node.forwarding=1
-ip netns exec egress-upstream ip route add 10.231.0.0/16 via 93.184.216.33
+nsenter --net=/run/netns/egress-upstream -- ip route add 10.231.0.0/16 via 93.184.216.33
 python3 -u - <<'PYLISTEN' >/run/egress-v6.log 2>&1 &
 import socket,threading
 s=socket.socket(socket.AF_INET6); s.bind(('fd42:231::1',9000)); s.listen(); threading.Event().wait()
@@ -307,7 +314,7 @@ kill -0 "$listeners" "$upstream" "$v6listener"
 wait_listener "$listeners" -ltn '10.231.0.1:9000'
 wait_listener "$listeners" -lun '10.231.0.1:53'
 wait_listener "$v6listener" -ltn '[fd42:231::1]:9000'
-ip netns exec egress-upstream ss -ltn | grep '93.184.216.34:443'
+nsenter --net=/run/netns/egress-upstream -- ss -ltn | grep '93.184.216.34:443'
 probe blocked
 nft -j list ruleset
 kill "$listeners" "$upstream" "$v6listener"

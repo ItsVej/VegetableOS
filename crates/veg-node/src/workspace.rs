@@ -257,9 +257,10 @@ fn register_network(project: &str) -> Result<(), String> {
 fn configure_network(project: &str) -> Result<(), String> {
     // Incus agent over decision-44 vsock, no DHCP, DNS, cloud-init or new
     // guest listener. The root-owned netplan survives guest reboot.
+    // Remove cloud-init's earlier matching definition and prevent its regeneration.
     let address = network_address(project)?;
     let script = format!(
-        "set -eu; mkdir -p /etc/netplan; printf '%s\n' 'network:' '  version: 2' '  ethernets:' '    veg:' '      match:' '        name: \"e*\"' '      dhcp4: false' '      dhcp6: false' '      accept-ra: false' '      link-local: []' '      addresses: [{address}/16]' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply > /run/vegetableos-network.log 2>&1"
+        "set -eu; mkdir -p /etc/netplan /etc/cloud/cloud.cfg.d; printf '%s\n' 'network:' '  config: disabled' > /etc/cloud/cloud.cfg.d/99-vegetableos-network.cfg; rm -f /etc/netplan/50-cloud-init.yaml; printf '%s\n' 'network:' '  version: 2' '  ethernets:' '    veg:' '      match:' '        name: \"e*\"' '      dhcp4: false' '      dhcp6: false' '      accept-ra: false' '      link-local: []' '      addresses: [{address}/16]' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply > /run/vegetableos-network.log 2>&1"
     );
     let name = format!("ws-{project}");
     for _ in 0..120 {
@@ -438,6 +439,18 @@ pub fn run(args: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn shipped_egress_policy_matches_the_workspace_template() {
+        let policy = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../deploy/smokescreen")
+            .join(format!("{TEMPLATE}.json"));
+        assert!(policy.is_file(), "missing {}", policy.display());
+        let containerfile = fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/Containerfile"),
+        )
+        .unwrap();
+        assert!(containerfile.contains(&format!("deploy/smokescreen/{TEMPLATE}.json")));
+    }
     use super::*;
     #[test]
     fn address_collisions_probe_and_keep_reservations() {

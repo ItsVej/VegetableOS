@@ -287,9 +287,10 @@ def observe(case, mac, layer):
             else:
                 match += f' {"icmpv6" if family == 6 else "icmp"} id {case["tag"]}'
     hook = 'prerouting' if layer == 'bridge' else 'input'
+    before, after = (-310, -290) if layer == 'bridge' else (-10, 10)
     nft(f'add table {layer} containment_observe\nflush table {layer} containment_observe\n'
-        f'add chain {layer} containment_observe before {{ type filter hook {hook} priority -310; policy accept; }}\n'
-        f'add chain {layer} containment_observe after {{ type filter hook {hook} priority -290; policy accept; }}\n'
+        f'add chain {layer} containment_observe before {{ type filter hook {hook} priority {before}; policy accept; }}\n'
+        f'add chain {layer} containment_observe after {{ type filter hook {hook} priority {after}; policy accept; }}\n'
         f'add rule {layer} containment_observe before {match} counter\n'
         f'add rule {layer} containment_observe after {match} counter')
 
@@ -688,8 +689,8 @@ def node(version):
                      red_failures={'observer'})
         # An earlier auxiliary INPUT drop hides a missing production drop.
         # Result and observers look blocked; ONLY the veg counter guard fails.
-        nft('delete table bridge veg_workspace\nadd table inet veg_workspace\nadd chain inet veg_workspace input { type filter hook input priority -300; policy accept; }\nadd rule inet veg_workspace input ip saddr 10.255.255.255 counter drop')
-        nft('add table inet containment_red\nadd chain inet containment_red input { type filter hook input priority -305; policy accept; }\nadd rule inet containment_red input ip saddr 10.231.0.4 counter drop')
+        nft('delete table bridge veg_workspace\nadd table inet veg_workspace\nadd chain inet veg_workspace input { type filter hook input priority 0; policy accept; }\nadd rule inet veg_workspace input ip saddr 10.255.255.255 counter drop')
+        nft('add table inet containment_red\nadd chain inet containment_red input { type filter hook input priority -5; policy accept; }\nadd rule inet containment_red input ip saddr 10.231.0.4 counter drop')
         execute_case(red, 'containment-probe', 'red-weakened', True, 'inet',
                      red_failures={'drop-counter'})
     finally:
@@ -744,6 +745,16 @@ if __name__ == '__main__':
         assert_blocked('sent', {'before': 2, 'after': 0}, 4, 6)
         # Exercise the actual parsers with no nft/privilege dependency.
         from unittest.mock import patch
+        import re
+        fixture = json.loads((Path(__file__).resolve().parents[2] / 'crates/veg-node/tests/egress-nft.json').read_text())
+        for layer, hook in (('bridge', 'prerouting'), ('inet', 'input')):
+            priority = next(o['chain']['prio'] for o in fixture['nftables']
+                            if o.get('chain', {}).get('family') == layer and o['chain']['name'] == hook)
+            with patch(__name__ + '.nft') as transaction:
+                observe({'target': '192.0.2.1', 'protocol': 'udp', 'mode': 'raw-spoof'},
+                        '02:00:00:00:00:01', layer)
+            before, after = map(int, re.findall(r'hook \w+ priority (-?\d+)', transaction.call_args.args[0]))
+            assert before < priority < after, (layer, before, priority, after)
         rules = {'nftables': [
             {'metainfo': {}},
             {'rule': {'chain': 'input', 'expr': [{'counter': {'packets': 3}}, {'drop': None}]}},
@@ -891,6 +902,7 @@ if __name__ == '__main__':
             pass
         else:
             raise AssertionError('missing production positive/equivalence falsely passed')
+        print('containment observer-priority self-test PASS: observers bracket the pinned bridge and inet fences')
         print('containment channel self-test PASS: 19 false-pass rejection cases')
         print('containment self-test PASS: false-pass guards (6 rejection cases), frame-count threshold, drop/observer/receiver parsers, literal-only targets, v4/v6 packet construction')
     else:

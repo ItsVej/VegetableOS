@@ -47,7 +47,7 @@ FROM fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5
 RUN dnf install -y --setopt=install_weak_deps=False --setopt=tsflags=nodocs \
       chafa librsvg2-tools ImageMagick skopeo && dnf clean all
 # Bundle the pinned base as an OCI archive; startup imports locally with Pull=never.
-RUN skopeo copy docker://docker.io/library/fedora:44@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 \
+RUN skopeo copy docker://docker.io/library/fedora@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80 \
       oci-archive:/cliproxyapi-base.oci.tar:localhost/vegetableos-cliproxyapi-base:44
 COPY image/brand/ /brand/
 RUN sh /brand/render.sh && cd / && sha256sum --check /brand/vej-pod.sha256
@@ -114,7 +114,7 @@ COPY image/systemd/veg-publisher@.service /usr/lib/systemd/system/veg-publisher@
 COPY deploy/cloudflared/ssh.yml /usr/share/vegetableos/cloudflared-ssh.yml
 COPY deploy/smokescreen/guard.py /usr/libexec/vegetableos-egress-guard
 COPY deploy/smokescreen/vegetableos-smokescreen.service deploy/smokescreen/vegetableos-egress.service /usr/lib/systemd/system/
-COPY deploy/smokescreen/ubuntu-26.04-2.6.0.json /etc/vegetableos/egress/
+COPY deploy/smokescreen/ubuntu-26.04-3.0.0.json /etc/vegetableos/egress/
 RUN chmod 0755 /usr/libexec/vegetableos-egress-guard
 COPY image/rootfs/ /
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt
