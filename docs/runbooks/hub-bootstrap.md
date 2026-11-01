@@ -101,8 +101,12 @@ after checks and local outputs succeed.
 verified local owner SSH or console, and wait for its tunnel connections to close.
 This is an owner operation; setup never connects to or stops the hub. Rotation
 replaces the credential; personalise and install again, or deliberately transfer the new credential to the existing hub. Do not
-reuse a consumed hub block. On failure setup deletes what it created and restores
-its updates. Cleanup errors are reported explicitly for owner reconciliation.
+reuse a consumed hub block. Before all remote security read-backs pass, failure
+rolls back creations and updates. After that checkpoint, setup keeps the remote
+objects and a private `<hub-out>.resume` file: rerun the same command with a fresh
+token to recheck and resume, or add `--restart` to restore/delete the saved changes
+and start fresh. See [resume and secret handling](access.md). Cleanup errors are
+reported explicitly for owner reconciliation.
 A lost create response is reconciled by its unique managed name before cleanup.
 An interrupted process or an unresolvable API outcome still needs manual
 inspection; no local transaction can make a remote API atomic. Once the validated

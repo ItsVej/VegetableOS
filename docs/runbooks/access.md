@@ -5,6 +5,27 @@ Setup is the single Cloudflare writer. It already creates and verifies both
 applications and both DNS records; this task retains those ownership checks.
 No browser configurator, installer or daemon calls the management API.
 
+After all remote read-backs pass, setup checkpoints beside `--hub-out` as
+`<hub-out>.resume` (mode 0600, atomically written; choose a persistent directory
+outside `/tmp` and `/var/tmp`). If the external Access check or local output write
+fails, it keeps the tunnel, both applications and owner policies, and both DNS
+records. Rerun the same command with a fresh short-lived token: setup re-reads
+all saved IDs and repeats the security checks before verification and publication.
+Changed options or remote state are refused. `--force` resumes a pending rotation;
+it does not start another one. Add `--restart` with the original options to
+restore/delete the saved changes and start fresh. If cleanup fails, retry
+`--restart` or reconcile the named objects in the dashboard before deleting the
+resume file. Early failures and security read-back mismatches during creation
+still roll back.
+
+The resume file contains the locally generated tunnel credential so the resumed
+`hub.toml` works; setup does not rely on retrieving credentials for a locally
+managed tunnel. Treat it as a secret, like `hub.toml`. It never contains the
+setup API token. Owned secret buffers are zeroized as in normal setup (parser
+and transport temporaries cannot be guaranteed erased). The resume file is
+removed after both local outputs are published. Revoke each setup token even
+after a failed run; do not enable the tunnel until setup and owner checks pass.
+
 ## Configure
 
 - [ ] Run `veg cloudflare setup --zone lodekennes.com --ui-hostname vegos.lodekennes.com --ssh-hostname vegos-ssh.lodekennes.com --owner-email OWNER_EMAIL --hub-out hub.toml`.
