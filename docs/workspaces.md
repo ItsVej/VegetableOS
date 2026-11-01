@@ -12,7 +12,7 @@ digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
 `ubuntu-26.04-3.2.0` image alias, resolving it to a fingerprint before creation.
-Each VM has a 12 GiB root and its own 4 GiB custom **block** volume, also named
+Each VM has a 12 GiB root and its own custom **block** volume (4 GiB by default), also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never
 mounts its filesystem. Template 3.0.0's guest-side service formats only the
@@ -26,6 +26,63 @@ a missing disk produces a dependency failure after a bounded device timeout.
 Template smoke VMs intentionally omit this disk, assert the dependency failure
 and denied agent write, and run their tool checks in `/home` and `/tmp`.
 #VOBP2T7's worktrees belong on the mounted volume.
+
+Create accepts `veg-node workspace create <project> --size 8GiB` (also
+`veg workspace create <project> --size 8GiB` locally). Sizes are canonical whole
+GiB from **1GiB through 1024GiB**, inclusive; omitted means **4GiB**.
+Repeated creation requires the same size and never resizes an existing disk.
+Verification accepts only bounded sizes and the exact remaining volume config.
+Creation runs the existing live 85% data/metadata admission gate, then projects
+the **requested** custom-volume capacity plus 256 MiB data and thin
+metadata for all requested chunks plus 32 MiB headroom. The root disk uses the shared template image; this is a
+conservative custom-volume admission estimate, not a reservation or a quota.
+Other running writers can consume capacity after admission. Owner provisioning
+and the pool's measured capacity can therefore impose a lower cap.
+There is no hub workspace-create endpoint in this base. Fleet MCP `start_task`
+only starts an existing workspace named by an owner-defined template; templates
+carry no volume size, and MCP callers cannot supply one.
+
+## Explicit template upgrade
+
+A template bump does not make old configuration valid automatically. Stop the
+workspace before updating the node binary/template when possible. If its old
+version now refuses lifecycle commands, local root can use
+`incus stop ws-<project>`, then run:
+
+```sh
+veg-node workspace upgrade <project>
+veg-node workspace verify <project>
+```
+
+The local owner command (also `veg workspace upgrade <project>`) requires a
+stopped VM and no restore barrier. It checks the live VM, volume and **every
+saved snapshot** against the new template's exact configuration, allowing only
+the template-version metadata to differ. Network, devices, `security.*`,
+`raw.*`, profiles and unknown configuration keys cannot be migrated silently:
+any difference refuses the upgrade. Such a change requires a separately
+reviewed migration; this command never widens isolation. It changes version
+metadata only, **not guest software or disk contents**. The host IPv4 reservation
+retains its original template policy selection: upgrade never switches egress
+allowlists. Keep that version's policy file installed; changing it requires the
+normal owner policy approval. Rebuild a workspace
+from the new image when new guest packages are required.
+
+New snapshot journal entries record the template version. Restore checks this
+against the saved Incus config; older journals without that field use the saved
+config as provenance. A different version is refused with upgrade guidance,
+before stopping or rolling back. Explicit upgrade writes a root-owned,
+fsynced `template-upgrade.json` in that workspace's snapshot journal, naming
+the verified source versions and exact current target. It leaves saved disks
+and snapshot configs untouched. Restore still requires its normal passkey or
+local break-glass approval, rechecks the saved config against the current exact
+config, and updates only version metadata after rollback, inside the durable
+restore barrier. Interrupted rollback or metadata update stays blocked for
+operator recovery. A future template bump requires another explicit upgrade;
+a stale authorization cannot approve a new target version.
+
+`IT workspace` and `IT restore` include 2 GiB volumes and a synthetic old
+template label, testing upgrade/refusal and old-version restore. They require
+the ProBook Incus bench; ordinary builds do not execute them.
 
 A repeated create/start/stop/delete reports already-existing/running/stopped/
 absent state. Delete requires a stopped, validated VM, removes only that VM
@@ -373,7 +430,7 @@ through both rollbacks. No simultaneous tick can delete its target or pre-pair.
 Explicit workspace deletion removes its pairs before deleting the disks.
 
 Every capture runs #VOBP2T1 admission plus conservative headroom for a pair
-(256 MiB data, 32 MiB thin metadata); projected data or metadata at 85% refuses.
+(256 MiB data, at least 32 MiB thin metadata); projected data or metadata at 85% refuses.
 The timer logs `SNAPSHOT-SKIP` on refused or unreadable pool admission. Snapshot
 extents share existing thin data; subsequent writes still consume space. These
 are point-in-time checks: unrelated running workloads can consume pool capacity
@@ -436,3 +493,33 @@ Restore refuses snapshots taken before #VOBP2T10 when their saved instance confi
 lacks `security.guestapi=false` or their NIC lacks the pinned `host_name`. Saved
 config is validated before stopping the running VM or rolling back either disk;
 older snapshots are not migrated automatically.
+
+Upgrade changes the **config compatibility version only**. It never updates guest
+packages or the original image. A root-owned `guest-image.json` beside the snapshot
+journal stores the original `image.version` and `volatile.base_image` fingerprint
+before the first upgrade and survives all later upgrades and restores. `workspace
+verify`, `workspace status <project>`, `workspace list` and `workspace snapshots
+<project>` display “guest image <x>, config <y>”; new snapshot records store both
+versions and the image fingerprint. Older journals without image provenance show
+“guest image unknown” rather than claiming the current image. A stored fingerprint that differs from the live
+instance's `volatile.base_image` is refused as a stale record. Fresh creation also
+refuses a leftover `guest-image.json` when no VM exists, before allocating storage
+or network state. Inspect the interrupted deletion and its journal before cleanup;
+creation never silently removes provenance. Config upgrades preserve
+`volatile.base_image` and continue to use the original record.
+
+Source config versions must be canonical `ubuntu-26.04-MAJOR.MINOR.PATCH` numbers.
+Downgrades are refused: run a node binary supporting the newer config version.
+The upgrade record includes the live source and direction. If an incompatible
+old snapshot blocks upgrade, inspect it and confirm that its local recovery point
+is no longer needed, then delete **both** matching Incus snapshots (instance and
+custom volume) and its matching host journal JSON as root with node operations
+stopped. Never delete an incomplete or uncertain pair without reconciling it.
+Retry the explicit upgrade afterwards.
+
+A fresh create refuses an older template's tombstoned reservation; choose a new
+workspace name. Only starting an explicitly upgraded existing workspace retains
+its original reservation policy. Pool admission charges thin metadata at 64 bytes
+per requested chunk plus 32 MiB headroom, using the real LVM chunk size when
+available or a conservative 64 KiB fallback. At 1 TiB this charges over 1 GiB of
+metadata with 64 KiB chunks.

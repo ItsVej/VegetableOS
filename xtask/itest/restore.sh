@@ -60,7 +60,29 @@ ready() {
     incus info ws-alpha --show-log || :
     return 1
 }
-veg-node workspace create alpha
+veg-node workspace create alpha --size 2GiB
+# Build an old-version pair explicitly as root, simulating a template bump.
+# The production capture path must refuse old-version workspaces.
+old=ubuntu-26.04-3.1.0
+legacy=clean-1-1
+incus config set ws-alpha user.vegetableos.template "$old"
+incus snapshot create ws-alpha "$legacy"
+incus storage volume snapshot create workspaces custom/ws-alpha "$legacy"
+install -d -m 700 /var/lib/vegetableos/snapshots/alpha
+printf '{"snapshot":{"name":"%s","kind":"clean","created":1,"template":"%s"},"ready":true,"mutation_started":true}\n' "$legacy" "$old" > "/var/lib/vegetableos/snapshots/alpha/$legacy.json"
+chmod 600 "/var/lib/vegetableos/snapshots/alpha/$legacy.json"
+incus config set ws-alpha user.vegetableos.template "ubuntu-26.04-$version"
+if approved_restore alpha "$legacy" > /run/template-refused 2>&1; then exit 1; fi
+grep 'upgrade alpha' /run/template-refused
+veg-node workspace upgrade alpha
+approved_restore alpha "$legacy"
+veg-node workspace verify alpha
+[[ $(incus storage volume get workspaces custom/ws-alpha size) == 2GiB ]]
+# Remove this ancient pair before scheduled expiry/cap fixtures.
+incus snapshot delete ws-alpha "$legacy"
+incus storage volume snapshot delete workspaces custom/ws-alpha "$legacy"
+rm "/var/lib/vegetableos/snapshots/alpha/$legacy.json"
+echo 'RESTORE-TEMPLATE-UPGRADE PASS'
 veg-node workspace start alpha
 ready
 # The fixture has deny-all networking. Record its boot delays, then mask only

@@ -572,6 +572,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
 /// metadata, in addition to P2T1's live gate. Snapshot data extents are shared.
 /// As for VM admission, unrelated running writers can consume space later.
 pub(crate) fn snapshot_admit() -> Result<(), String> {
+    headroom_admit(256.0 * 1024.0 * 1024.0)
+}
+
+pub(crate) fn workspace_admit(size_gib: u64) -> Result<(), String> {
+    let size = u32::try_from(size_gib).map_err(|_| "workspace size overflow")?;
+    headroom_admit(f64::from(size) * 1024.0 * 1024.0 * 1024.0 + 256.0 * 1024.0 * 1024.0)
+}
+fn headroom_admit(data_bytes: f64) -> Result<(), String> {
     run(&["admit".into()])?;
     let v: serde_json::Value = serde_json::from_str(&output(
         "/usr/sbin/lvs",
@@ -582,7 +590,7 @@ pub(crate) fn snapshot_admit() -> Result<(), String> {
             "b",
             "--nosuffix",
             "--options",
-            "lv_name,lv_size,lv_metadata_size,data_percent,metadata_percent",
+            "lv_name,lv_size,lv_metadata_size,data_percent,metadata_percent,chunk_size",
             VG,
         ],
     )?)
@@ -607,13 +615,48 @@ pub(crate) fn snapshot_admit() -> Result<(), String> {
     if !data_size.is_finite() || !meta_size.is_finite() || data_size <= 0.0 || meta_size <= 0.0 {
         return Err("invalid pool size".into());
     }
-    admission::evaluate(n("data_percent")?, n("metadata_percent")?)?;
-    let data = n("data_percent")? + 256.0 * 1024.0 * 1024.0 / data_size * 100.0;
-    let meta = n("metadata_percent")? + 32.0 * 1024.0 * 1024.0 / meta_size * 100.0;
-    if admission::evaluate(data, meta)? == Admission::Refused {
-        return Err("POOL-REFUSED: snapshot pair headroom would reach 85%".into());
+    if projected_admission(
+        n("data_percent")?,
+        n("metadata_percent")?,
+        data_size,
+        meta_size,
+        data_bytes,
+        row["chunk_size"]
+            .as_str()
+            .filter(|s| !s.trim().is_empty())
+            .map(|s| {
+                s.trim()
+                    .parse::<f64>()
+                    .map_err(|_| "invalid pool chunk size")
+            })
+            .transpose()?
+            .unwrap_or(64.0 * 1024.0),
+    )? == Admission::Refused
+    {
+        return Err("POOL-REFUSED: requested storage headroom would reach 85%".into());
     }
     Ok(())
+}
+
+fn projected_admission(
+    data: f64,
+    meta: f64,
+    data_size: f64,
+    meta_size: f64,
+    bytes: f64,
+    chunk_size: f64,
+) -> Result<Admission, String> {
+    admission::evaluate(data, meta)?;
+    if !chunk_size.is_finite() || chunk_size < 512.0 {
+        return Err("invalid pool chunk size".into());
+    }
+    // Charge all requested extents at 64 bytes per mapping, plus a 32 MiB floor.
+    // Unknown chunk sizes use 64 KiB, the conservative LVM default minimum.
+    let metadata_bytes = (bytes / chunk_size).ceil() * 64.0 + 32.0 * 1024.0 * 1024.0;
+    admission::evaluate(
+        data + bytes / data_size * 100.0,
+        meta + metadata_bytes / meta_size * 100.0,
+    )
 }
 
 #[cfg(test)]
@@ -663,6 +706,28 @@ mod tests {
         drop(inherited);
     }
 
+    #[test]
+    fn large_workspace_metadata_scales_with_chunk_size() {
+        let gib = 1024.0 * 1024.0 * 1024.0;
+        assert_eq!(
+            projected_admission(0.0, 40.0, 4096.0 * gib, 2.0 * gib, 1024.0 * gib, 65536.0).unwrap(),
+            Admission::Refused
+        );
+        assert_eq!(
+            projected_admission(0.0, 40.0, 4096.0 * gib, 2.0 * gib, 1024.0 * gib, 262_144.0)
+                .unwrap(),
+            Admission::Ready
+        );
+    }
+    #[test]
+    fn requested_size_counts_against_admission() {
+        let gib = 1024.0 * 1024.0 * 1024.0;
+        let project =
+            |size| projected_admission(70.0, 0.0, 100.0 * gib, gib, f64::from(size) * gib, 65536.0);
+        assert_eq!(project(4).unwrap(), Admission::Ready);
+        assert_eq!(project(15).unwrap(), Admission::Refused);
+        assert!(project(1024).is_err());
+    }
     #[test]
     fn explicit_identity_only() {
         for bad in [
