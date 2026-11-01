@@ -1,0 +1,111 @@
+# Phase 4 gate review (#VOBP4T10)
+
+I ran this read-only on `db-xps-02` against `origin/master` `2fbd394`, which is the approved Phase 3 tip, up to `HEAD` `ce06c98`. That covers the nine task commits #VOBP4T1–T9. I applied code-review, security-review and tdd directly, with no sub-agents, and wrote no files. Someone still needs to write `reviews/p4/gate.md`.
+
+**Tests on this exact tree:**
+- `cargo test --workspace --locked --offline` exited 0, with no failed tests.
+- `pnpm --filter ./apps/ui test` passed: 5 files, 23 tests.
+- No bench suites, phone, Access or T3 sessions were run.
+
+## 1. Opus records: every PR reached CLEAN REVIEW
+
+| Task | Final CLEAN | How the current head differs from the reviewed revision |
+|---|---|---|
+| T1 `a5e8a5a` | round 3 @ `d845df4` | Restacked. Covered only at chain level by `VOBP4-restack-p3t6` (NOT CLEAN, no finding against T1), then `VOB-integration-r2` (CLEAN). |
+| T2 `df42c2b` | round 4 @ `f474328` | Same chain-level coverage as T1. The CLEAN is **conditional**: the bench egress/publish/restore runs and the phone WebAuthn check must pass before merge. The phone check has not happened. |
+| T3 `db2ddd0` | round 6, then `VOBP4-confirm` CLEAN @ `5334830` | The `flakefix` and `barrier` reviews were NOT CLEAN (Lows only). Their deltas were confirmed CLEAN in `VOBP4-confirm`. |
+| T4 `d082267` | round 3 | Same chain-level coverage as T1. |
+| T5 `63ee8bc` | round 7 @ `99241d9` | Identical outside `reviews/` (`git diff` is empty). |
+| T6 `f442340` | round 2 @ `73ef41d` | Same chain-level coverage as T1. |
+| T7 `66f3a4f` | round 8 | Only the per-task table's SHAs are stale. Round 8 says that is expected after the restack. |
+| T8 `4447e53` | round 4 | Same chain-level coverage as T1. |
+| T9 `ce06c98` | confirm round 5 @ `7546c99` | After round 5 only `t3-access.sh` changed: a positive control and a deadline marker. **No Opus round reviewed that change.** I reviewed it here (see L1). |
+
+The other code changes between `1600062` and `ce06c98` are:
+- The lock-lifetime fix (`OperationLock`), reviewed in round 7.
+- The `kill-test-1.py` change to match on the subject line, reviewed in rounds 6 and 8.
+- The `codex-live.md` and plan text, which came from the merged Phase 3 base.
+
+## 2. Findings
+
+### Blocking
+None.
+
+### High
+
+**H1. The panic, thaw and approval path through the hub is known to fail on the real SELinux image as merged.**
+- Where: `crates/veg-hub/src/api/mod.rs:118-133`.
+- `node()` uses `systemd-run --pipe`. Bench run 2 found that passing the hub's pipe descriptors through PID 1 crosses SELinux domains. The fix is bench commit `58f05ad` ("return node control output without cross-domain pipe descriptors"). It is parked in #VOBP5T6 and is not in this stack.
+- Every owner route that reaches the node goes through this function: panic, fleet panic, thaw, templates and approvals.
+- So on a real node, Canopy's panic button fails. Only local `veg-node control panic` works, and panic is a safety control.
+- The P4 records still list `IT owner-plane` as owed. They never mention that bench run 2 passed it only with this fix applied (`reviews/p3/gate.md:65-67`).
+- **Fix (either):** fold `58f05ad` into this stack with an Opus delta review, or state in `gate.md` that the owner-plane panic does not work on the image until #VOBP5T6, and that #VOBP5T6 must land before any live owner-plane use.
+
+**H2. A compromised hub process can forge approvals on the node it runs on.** This contradicts beta-conclusion row 19 (`beta-conclusion.md:72`): "a compromised hub … cannot forge an approval".
+- `vegetableos-hub.service:12,21` runs as `User=root` with `ReadWritePaths=/var/lib/vegetableos`.
+- An empty capability set does not stop uid 0 writing its own 0600 files. So the hub can rewrite the pinned owner credential in `authorization/owner.sqlite3`. It already opens that store for sign-in (`owner.rs:266-271`).
+- As root it can also ask PID 1 via `systemd-run` to run any program, not just `/usr/bin/veg-node`.
+- In the beta the hub and the first node are the same host. A hub RCE (the node listener is on `0.0.0.0:9443`) is therefore a full passkey bypass on that node, not just misrepresentation.
+- The likelihood is low (memory-safe Rust, mTLS listener). But `docs/owner-authorisation.md:173-178` presents only the weaker misrepresentation risk.
+- **Fix:**
+  - Record this as an explicit residual risk and correct the doc.
+  - Schedule a task:
+    - Run `veg-hub` as an unprivileged user.
+    - Give sign-in a read-only pin copy plus a separate counter store.
+    - Replace `systemd-run` with a root socket-activated `veg-node control` that has a fixed argument grammar, like `vegetableos-node-tenant@`.
+
+### Medium
+
+- **M1. `VEG_TASK_TOKEN` delivery into the guest has no owning task.** `plans/beta-phased-plan.md:1400` lists it only as a "Follow-up before live task start". Without it, the tenant MCP cannot actually reach the broker. #VOBP5T8 covers re-issue after a restore, not first delivery. Give it an ID before #VOBP5T11.
+- **M2. The signed-release download for the configurator is still not in the plan.** It covers origin, manifest, signature, key, CSP and vectors. `reviews/p4/VOBP4T8.md:206` says the parent would add it, but searching the plan finds nothing. T8's download verification is unmet until that task exists.
+- **M3. The bench evidence in the records is inconsistent.**
+  - The T2, T3 and T5 records say restore, owner-plane and guest-mcp are owed.
+  - The P3 records say bench run 2 passed them, on a different tree plus 23 `bench:` commits.
+  - Cross-reference both, and say plainly that a run on this exact tree, without the `bench:` commits, is still owed.
+
+### Low
+
+- **L1. The positive control added to `t3-access.sh` after round 5 is weak, and Opus never reviewed it.**
+  - At `xtask/itest/t3-access.sh:38,93`, any IPv4 frame from `10.231.0.1` counts. That includes broker or proxy traffic, not just the permitted SSH probe.
+  - Count only TCP frames with source port 22 instead.
+  - Otherwise the change is correct and fails closed.
+- **L2. Owner rotation shows only a hash.** `rotate-owner` exposes only `SHA256(candidate Owner)` (`authz/mod.rs:386-394`), so the owner cannot see the new key's RP or origin. It is a local-root-only path today; note it for P8 adoption.
+- **L3. Thaw does work before the passkey check.** `thaw()` runs `recover_for_thaw` and `allow_start` before `consume` (`panic.rs:562-572`). I found no widening, because start is still blocked by the panic marker. It is worth a comment or test asserting that nothing resumes before `consume`.
+- **L4. The founder's last explicit kill-test sign-off was at 36.6%.** `kill-test-1.md` says the corrected 39.6% and 38.0% figures were "sent", which is not re-confirmed. The conclusion does not change.
+
+### Verified clean (main security properties)
+
+- **WebAuthn verification is complete.** It checks:
+  - the pinned credential, user verification required, exact `rpIdHash` (via `core`), and byte-exact `clientDataJSON.origin` with no `crossOrigin` or `topOrigin`;
+  - that the pending operation is node-issued with a random 32-byte ID, consumed once inside an IMMEDIATE transaction, and expires within 900 seconds;
+  - that sign-in uses a 48-byte challenge that cannot be confused with a 32-byte operation digest.
+- **Node adapters rebuild operations from host state.** Egress is rebuilt from the ledger, publish from the publisher config and binding, restore and thaw from local state, with an epoch bound to the panic. Unknown kinds consume nothing.
+- **Approval screen integrity holds.** The browser recomputes the v1 digest from exactly the fields it shows, with UTF-8 BTreeMap ordering and escaping of invisible and control characters. The hub's digest is only compared, never signed.
+- **The authz matrix is exhaustive and default-deny.** Owner routes need Access JWT (RS256, exact aud, iss and email) plus a passkey session. Bearer tokens, node certificates and sessions cannot approve. Tests cover each case.
+- **The tenant MCP stays scoped.** Scope comes from the token only, cross-workspace calls are refused, `request_publish` is stored as untrusted, there are no fleet tools, and no credentials are present.
+- **T3 Code access goes through the hub only.** It uses `veg-jump` with `PermitOpen <ws>:22` only, no TTY, `MaxSessions 0`, and the guest-side nft source check.
+- **The configurator CSP blocks exfiltration.** It sets `connect-src 'self'` and `form-action 'none'`, adds SRI, and the code makes no network calls.
+
+## 3. Completion criteria
+
+| Criterion | Grade | What remains, and where |
+|---|---|---|
+| Passkey owner plane end to end; node verifies pin, rpIdHash, origin, digest, single use and expiry | **PARTIAL** | Node verification is MET with negative tests. Still needed: an end-to-end run on the image (H1, #VOBP5T6) and a real phone passkey through Access (founder, after the veg-xps-01 reinstall). |
+| The UI shows the node's canonical action | **MET** (code) | The phone recording is owed with the row above. |
+| Panic and thaw work | **PARTIAL** | Unit tests are thorough, and `IT owner-plane` passed only with `bench:` fixes. The hub route is broken on the SELinux image until `58f05ad` lands (H1). |
+| Templates are passkey-gated | **MET** | `template-edit` must consume a node-issued operation. |
+| In-guest MCP and AGENTS.md are live | **PARTIAL** | Built and pre-registered. Token delivery has no task (M1). `IT guest-mcp` is owed on this tree. |
+| Kill test 1 evaluated | **MET** | See L4 for the sign-off nuance. |
+| Every PR clean under Opus; gate approved | **MET once `gate.md` records the provenance above** | T2's conditional CLEAN and T9's unreviewed post-round-5 test change are covered here. |
+
+I agree with treating the live evidence as PARTIAL rather than blocking, with one exception: H1. "Panic and thaw work" cannot be counted as met while the hub's panic route is known to fail on the real image. Either fold the fix in now, or make #VOBP5T6 a hard precondition for any owner-plane use.
+
+## Verdict: APPROVE WITH CHANGES
+
+1. **H1:** fold `58f05ad` into this stack and have Opus review it, or record in `gate.md` that the hub panic route is non-functional until #VOBP5T6, as a hard go-live precondition.
+2. **H2:** record the hub-as-root residual risk, correct `docs/owner-authorisation.md:173-178`, and schedule the de-privileging task with an ID.
+3. **M1 and M2:** add task IDs to the plan for `VEG_TASK_TOKEN` delivery and for the signed-release configurator download.
+4. **M3:** reconcile the bench-evidence statements in the T2, T3 and T5 records with bench run 2, saying which tree each ran on.
+5. Write `reviews/p4/gate.md` with the provenance table above, every PR's SHA and its Opus CLEAN round. Then have the Opus #VOBP4T10 record review confirm it.
+
+The Lows can be fixed or recorded in `gate.md`.

@@ -171,7 +171,25 @@ in P4T3/P4T4. Hardware-backed browser registration and live Incus restore have n
 been exercised by these software-authenticator tests.
 
 A compromised hub or Cloudflare-served PWA can misrepresent what the owner is
-asked to sign (the beta's accepted residual risk). Protect the root state store
+asked to sign (the beta's accepted residual risk).
+
+**Residual risk on the hub's own node.** `veg-hub` currently runs as root with
+`/var/lib/vegetableos` writable, and reaches the node through `systemd-run`. On
+the node that also runs the hub, a compromised hub process could therefore
+rewrite the pinned owner credential in `authorization/owner.sqlite3` or ask PID 1
+to run another program, which is a passkey bypass on that node, not only
+misrepresentation. Nodes that are already pinned are unaffected: they verify
+against their own pin (adoption through the hub arrives in Phase 8 and must keep
+this property). The likelihood is low (memory-safe Rust; the owner listener sits
+behind Cloudflare Access, and the node listener on the LAN requires mutual TLS),
+and #VOBP6T6 removes it: `veg-hub` runs unprivileged, sign-in uses a
+read-only copy of the pin with a separate counter store, and node control goes
+through a root socket-activated `veg-node control` service with a fixed argument
+grammar instead of `systemd-run`. Until then, beta-conclusion row 19's
+"a compromised hub cannot forge an approval" holds for every node except the
+hub's own.
+
+Protect the root state store
 and system clock; rolling back either is outside the guest/relay threat model.
 Consumed IDs are retained indefinitely; pruning needs a separately designed
 clock/retention policy. The `veg-common/authz` feature is enabled by veg-node, veg-hub and the explicit itest

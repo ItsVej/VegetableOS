@@ -1280,7 +1280,7 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardw
 
 Stack: `vob-p4-owner-plane`  
 Base: `master` at the approved Phase 3 tip  
-PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `vob/p4/t4-ui` -> `vob/p4/t5-guest-mcp` -> `vob/p4/t6-tunnel` -> `vob/p4/t7-killtest1` -> `vob/p4/t8-web-configurator` -> `vob/p4/t9-t3-access` -> `vob/p4/t10-gate`
+PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `vob/p4/t4-ui` -> `vob/p4/t5-guest-mcp` -> `vob/p4/t6-tunnel` -> `vob/p4/t7-killtest1` -> `vob/p4/t8-web-configurator` -> `vob/p4/t9-t3-access` -> `vob/p4/t10-bench-fixes` -> `vob/p4/t11-gate`
 
 - [ ] #VOBP4T1 Add role separation. `veg-hub` serves a node API over mutual TLS, where a node credential may only submit telemetry and requests for its own node. Owner routes live on a separate listener. The first node's hub enrols its own node locally.
   - Evidence:
@@ -1397,7 +1397,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
         AGM[AGENTS.md] --> AG
       ```
   - Opus review: OPUS(#VOBP4T5; `code-review`, `security-review`; tenant scoping, absence of fleet capabilities).
-  - Follow-up before live task start: provision the revocable `VEG_TASK_TOKEN` handle into the guest agent process environment, refresh it after restore and revoke it on stop/panic. Task start does not deliver it yet; registrations explicitly pass the variable but cannot create it. Codex uses `env_vars`, OpenCode uses `{env:VEG_TASK_TOKEN}`, and generic MCP clients supporting environment substitution use `${VEG_TASK_TOKEN}`. Verify full-client discovery and token delivery on the bench.
+  - Follow-up before live task start (owned by #VOBP5T8): provision the revocable `VEG_TASK_TOKEN` handle into the guest agent process environment, refresh it after restore and revoke it on stop/panic. Task start does not deliver it yet; registrations explicitly pass the variable but cannot create it. Codex uses `env_vars`, OpenCode uses `{env:VEG_TASK_TOKEN}`, and generic MCP clients supporting environment substitution use `${VEG_TASK_TOKEN}`. Verify full-client discovery and token delivery on the bench.
   - Commit: `#VOBP4T5: Add tenant MCP and generated AGENTS.md`
 
 - [ ] #VOBP4T6 Publish the UI and owner API through `cloudflared` behind Access on `vegos.lodekennes.com` (decision 38). Configure the WebAuthn RP as that exact host. Write Access policy-as-docs in `deploy/cloudflared/fleet.yml`.
@@ -1494,7 +1494,24 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
   - Opus review: OPUS(#VOBP4T9; `code-review`, `security-review`; invariant 2 and 4 compliance, jump-host scoping).
   - Commit: `#VOBP4T9: Add T3 Code remote access to workspace VMs`
 
-- [ ] #VOBP4T10 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP4T1–#VOBP4T9.
+- [ ] #VOBP4T10 Fix the Phase 4 bench findings (added by the Phase 4 gate, finding H1). Squash the ProBook `bench:` fixes that touch Phase 4 product code: the hub returns node control output without passing pipe descriptors through PID 1 (SELinux broke every owner route that reaches the node, including panic), the tenant control socket is not bind-mounted into the broker, tmpfiles creates the private node state, the image build gets its vendored-OpenSSL tools and UI build context, the image ships the T3 Code provisioning script, and T3 access resolves Fedora's `/var/roothome`.
+  - Evidence: `mise run check` passes; bench runs 2 and 3 passed the affected suites with these fixes (`reviews/p4/VOBP4T10.md`); the suites on this exact tree follow the ProBook disk cleanup.
+  - PR: parent `vob/p4/t9-t3-access`.
+    - **What:** Phase 4 works on the real SELinux image.
+    - **Changed:** `crates/veg-hub/{Cargo.toml,src/api/mod.rs}`, `crates/veg-node/src/t3_access.rs`, `image/{Containerfile,checks/cliproxyapi.sh,checks/units.sh}`, `image/rootfs/usr/lib/systemd/system/veg-broker.service`, `image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf`, `.dockerignore`, `xtask/itest/{owner-plane,guest-mcp}.sh`.
+    - **Not changed:** the harness-only bench commits (#VOBP5T6).
+    - **Risks:** a sandbox change that widens access; each one narrows or keeps it.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        H[hub owner route] --> R[systemd-run veg-node control]
+        R --> F[result file in root-only dir]
+        F --> H
+      ```
+  - Opus review: OPUS(#VOBP4T10; `code-review`, `security-review`; no weakened assertion, minimal sandbox changes).
+  - Commit: `#VOBP4T10: Fix the Phase 4 bench findings`
+
+- [ ] #VOBP4T11 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP4T1–#VOBP4T10.
   - Review:
     - Inspect the full owner-plane stack. The security focus is the WebAuthn and authz matrix, panic, and the integrity of the approval screen.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1508,10 +1525,10 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P4 T1..T9] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 5 base]
+        S[P4 T1..T10] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 5 base]
       ```
-  - Opus review: OPUS(#VOBP4T10; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP4T10: Record independent Phase 4 review`
+  - Opus review: OPUS(#VOBP4T11; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP4T11: Record independent Phase 4 review`
 
 ## Phase 5: Fleet MCP, catalog, Rakazo, monitoring, Web Push, dogfood start (week 5)
 
@@ -1688,21 +1705,28 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
   - Opus review: OPUS(#VOBP5T7; `code-review`, `security-review`, `tdd`; isolation config unchanged by migration).
   - Commit: `#VOBP5T7: Add workspace size option and template upgrade path`
 
-- [ ] #VOBP5T8 Re-issue broker task tokens after a restore and gate `clear_pause` behind a passkey. After a restore the node revokes the workspace's broker credentials and issues new ones through the broker (never through Incus instance config, cloud-init or `environment.*`); `clear_pause` (`crates/veg-broker/src/lib.rs`) becomes a node-verified passkey operation like budget raises.
-  - Evidence: `RUST` passes: a restored workspace's old token is refused and the new one works; `clear_pause` without a fresh assertion is refused. `IT restore` passes on the bench.
+- [ ] #VOBP5T8 Deliver task tokens into guests, re-issue them after a restore, and gate `clear_pause` behind a passkey (Phase 2/3 gate carry-overs and Phase 4 gate M1).
+  - **Delivery at task start:** the node issues the task token through the broker's root-only control socket and places it in the workspace through a host-controlled channel into a root-provisioned file readable only by the task's process user, never Incus instance config, cloud-init, `environment.*`, argv, logs or the template. `veg-guest mcp` and the Codex launcher read `VEG_TASK_TOKEN` from it. If issue or delivery fails, the task does not start.
+  - **Revocation:** task stop, workspace stop or delete, and panic remove the guest copy and revoke the token in the broker.
+  - **Re-issue after restore:** the node revokes the restored workspace's tokens and issues replacements (paused tasks keep their pause) through the same channel; failure keeps the workspace blocked, and no window exists where an old token works.
+  - **Unpause:** `clear_pause` is a node-verified passkey operation bound to the specific pause; the node consumes the assertion and relays only the verified operation, and the broker never touches the passkey store.
+  - Evidence: `RUST` passes: a started task's guest receives a working token and stop revokes it; failed delivery refuses the start; a restored workspace's old token is refused and the new one works; `clear_pause` without a fresh assertion, with a stale pause, or from a bearer/Access/fleet-MCP path is refused. `IT guest-mcp` (a tenant tool succeeds with a delivered token) and `IT restore` pass on the bench.
   - PR: parent `vob/p5/t7-workspace-size`.
-    - **What:** no stale credentials after a restore, and no unapproved un-pause.
-    - **Changed:** `crates/veg-node/src/restore.rs`, `crates/veg-broker/src/lib.rs`, `crates/veg-common/src/authz.rs`, `docs/runbooks/codex-live.md`.
+    - **What:** guests get, and lose, exactly the credential they should; no unapproved un-pause.
+    - **Changed:** `crates/veg-node/src/{workspace,snapshot,panic}.rs`, `crates/veg-hub/src/fleet_mcp/**`, `crates/veg-broker/src/{lib,main}.rs`, `crates/veg-common/src/authz/**`, `crates/veg-common/fixtures/operation-digests.json`, `crates/veg-guest/**`, `templates/ubuntu-26.04/codex-launch.py`, `crates/veg-hub/src/api/**`, `apps/ui/src/**`, `docs/runbooks/codex-live.md`.
     - **Not changed:** spend accounting.
-    - **Risks:** a restore window where neither token works; fail closed.
+    - **Risks:** a delivery channel that restore or a guest could replay; tokens are host-held and revoked on every lifecycle exit.
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        R[restore] --> X[revoke old token] --> N[issue new token via broker]
-        P[clear_pause] --> K{node-verified passkey} --> U[unpause]
+        S[task start] --> I[broker issue via root socket] --> D[host channel to 0600 file in guest]
+        D --> G[veg-guest mcp / Codex]
+        X[stop / delete / panic] --> R[remove copy + revoke]
+        Z[restore] --> V[revoke + re-issue] --> D
+        P[clear_pause] --> K{node consumes passkey} --> U[broker unpauses this pause]
       ```
-  - Opus review: OPUS(#VOBP5T8; `code-review`, `security-review`, `tdd`; credential lifecycle, invariant 3).
-  - Commit: `#VOBP5T8: Re-issue task tokens after restore and passkey-gate unpause`
+  - Opus review: OPUS(#VOBP5T8; `code-review`, `security-review`, `tdd`; credential lifecycle, invariants 2 and 3).
+  - Commit: `#VOBP5T8: Deliver and re-issue task tokens and passkey-gate unpause`
 
 - [ ] #VOBP5T9 Export every authoritative ledger. `veg-node ledger export` reads the node, broker and publisher ledgers (and the publication ledger) through one list of authoritative paths, merges them by time with their source named, and a nightly timer writes the export where the owner's workstation pulls it (Phase 3 gate M1).
   - Evidence: `RUST` passes with a merge test across all ledgers; the timer unit passes `systemd-analyze verify`; a bench node produces an export containing spend and publish rows.
@@ -1801,7 +1825,7 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
 
 Stack: `vob-p6-assistant`  
 Base: `master` at the approved Phase 5 tip  
-PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` -> `vob/p6/t4-vej-shadow` -> `vob/p6/t5-killtest10` -> `vob/p6/t6-gate`
+PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` -> `vob/p6/t4-vej-shadow` -> `vob/p6/t5-killtest10` -> `vob/p6/t6-hub-privilege` -> `vob/p6/t7-gate`
 
 - [ ] #VOBP6T1 Add the operator VM recipe in `recipes/opencode-operator/`. OpenCode Server runs on the `vegbr-op` bridge, where the host proxies only the fleet MCP and the broker's model endpoint. The **fleet MCP is pre-registered** in the operator's OpenCode configuration, so the web UI agent speaks to the OS out of the box. Verify the OpenCode server API version (the founder's "v2") and record it in `docs/decisions/opencode-api.md`.
   - Evidence:
@@ -1901,7 +1925,24 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Opus review: OPUS(#VOBP6T5; `code-review`; evidence sufficiency).
   - Commit: `#VOBP6T5: Record kill test 10 evaluation`
 
-- [ ] #VOBP6T6 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP6T1–#VOBP6T5.
+- [ ] #VOBP6T6 Run the hub unprivileged (Phase 4 gate H2). `veg-hub` runs as its own system user with no write access to `/var/lib/vegetableos/authorization`; passkey sign-in reads a read-only copy of the pinned owner credential and keeps sign counters in its own store; node control goes through a root, socket-activated `veg-node control` service with a fixed argument grammar instead of `systemd-run`. This restores beta-conclusion row 19 on the hub's own node: a compromised hub cannot forge an approval.
+  - Evidence: `RUST` passes; tests show the hub user cannot open the owner store for writing or start arbitrary units, and that thaw resumes nothing before the passkey operation is consumed (Phase 4 gate L3); `IT owner-plane` passes on the bench.
+  - PR: parent `vob/p6/t5-killtest10`.
+    - **What:** a compromised hub can misrepresent but cannot approve.
+    - **Changed:** `crates/veg-hub/**`, `crates/veg-node/src/control.rs`, `image/rootfs/usr/lib/systemd/system/vegetableos-{hub,node-control}*`, `docs/owner-authorisation.md`.
+    - **Not changed:** what the node verifies.
+    - **Risks:** a control grammar that admits more than today's routes; it is closed and tested.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        H[veg-hub, unprivileged] -->|fixed grammar| S[veg-node control socket, root]
+        S --> N[node operation]
+        H -. read-only .-> P[(owner pin copy)]
+      ```
+  - Opus review: OPUS(#VOBP6T6; `code-review`, `security-review`; privilege separation, invariant 3).
+  - Commit: `#VOBP6T6: Run the hub unprivileged`
+
+- [ ] #VOBP6T7 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP6T1–#VOBP6T6.
   - Review:
     - Inspect the full stack. The security focus is operator isolation, the change-set boundary and Vej data minimisation.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1915,10 +1956,10 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P6 T1..T5] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 7 base]
+        S[P6 T1..T6] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 7 base]
       ```
-  - Opus review: OPUS(#VOBP6T6; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP6T6: Record independent Phase 6 review`
+  - Opus review: OPUS(#VOBP6T7; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP6T7: Record independent Phase 6 review`
 
 ## Phase 7: GARM runners and fleet CI reviews (week 7)
 
@@ -1931,7 +1972,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
 
 Stack: `vob-p7-runners`  
 Base: `master` at the approved Phase 6 tip  
-PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-policy` -> `vob/p7/t4-killtests` -> `vob/p7/t5-gate`
+PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-policy` -> `vob/p7/t4-killtests` -> `vob/p7/t5-releases` -> `vob/p7/t6-gate`
 
 - [ ] #VOBP7T1 Run GARM on the hub as a podman quadlet with the Incus provider, scoped to the `ItsVej` org and private repos only. Runner admission respects node headroom: queue the job when memory is short, and prefer the ProBook from P8.
   - Evidence:
@@ -2014,7 +2055,25 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
   - Opus review: OPUS(#VOBP7T4; `code-review`; evidence sufficiency).
   - Commit: `#VOBP7T4: Record kill tests 3, 7 and 8 evaluations`
 
-- [ ] #VOBP7T5 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP7T1–#VOBP7T4.
+- [ ] #VOBP7T5 Publish signed releases and enable the configurator download (founder decision to make the repository public; Phase 4 gate M2). Release builds run on the fleet's own runners; the generic ISO, image digest and a manifest are signed offline with an Ed25519 release key whose public half ships in the configurator; GitHub Releases and GHCR host them. The configurator downloads the ISO from the exact release origin, verifies the manifest signature and the ISO checksum in the browser before writing, with CSP `connect-src` limited to that origin, and test vectors cover a bad signature, a wrong key and a swapped ISO.
+  - Evidence: a signed release exists; configurator tests pass for the good and every bad vector; the release key's private half never touches a runner.
+  - PR: parent `vob/p7/t4-killtests`.
+    - **What:** owners can trust a downloaded ISO without trusting the website.
+    - **Changed:** `.github/workflows/release.yml`, `xtask/src/release.rs`, `apps/configurator/**`, `docs/releases.md`.
+    - **Not changed:** the personalised-media format.
+    - **Risks:** key handling; signing is offline and the key never enters CI.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        B[runner build] --> M[manifest + digests]
+        M --> S[offline Ed25519 signature]
+        S --> R[GitHub Release / GHCR]
+        R --> C[configurator verifies, then writes]
+      ```
+  - Opus review: OPUS(#VOBP7T5; `code-review`, `security-review`; signature verification, key handling, CSP).
+  - Commit: `#VOBP7T5: Publish signed releases and enable configurator download`
+
+- [ ] #VOBP7T6 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP7T1–#VOBP7T5.
   - Review:
     - Inspect the full stack. The security focus is runner isolation and workflow escalation.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -2028,10 +2087,10 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P7 T1..T4] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 8 base]
+        S[P7 T1..T5] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 8 base]
       ```
-  - Opus review: OPUS(#VOBP7T5; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP7T5: Record independent Phase 7 review`
+  - Opus review: OPUS(#VOBP7T6; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP7T6: Record independent Phase 7 review`
 
 ## Phase 8: Adoption and second node `veg-probook-01` (week 8)
 
@@ -2087,13 +2146,16 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
   - fingerprint comparison and secret entry;
   - a passkey bound to the fingerprint and the payload digest;
   - an encrypted provisioning blob containing the node credential, the owner's SSH public key and the owner's COSE key.
+  - owner-key rotation (`rotate-owner`) shows the new key's RP ID and origin, not only a hash (Phase 4 gate L2).
   - Evidence:
     - `UI` and `RUST` pass.
     - `IT adoption-spoofing` passes: spoofed discovery, intercepted provisioning, a racing adopter, an expired join
       credential and one over its use cap are all rejected.
+    - `UI` and `RUST`: the owner-key rotation screen shows the new key's RP ID and origin.
   - PR: parent `vob/p8/t1-adopt-node`.
     - **What:** the owner adoption flow.
-    - **Changed:** `crates/veg-hub/src/adopt.rs`, `apps/apps/ui/src/routes/adopt/**`.
+    - **Changed:** `crates/veg-hub/src/adopt.rs`, `apps/ui/src/routes/adopt/**`, `crates/veg-common/src/authz/**` and the
+      `rotate-owner` path.
     - **Not changed:** adoption across networks.
     - **Risks:** UI bindings, and the provisioning payload's contents.
     - **Mermaid:**
