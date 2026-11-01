@@ -13,7 +13,6 @@ use veg_common::validation::{
 
 type Result<T> = std::result::Result<T, String>;
 const USAGE: &str = "usage: veg-node init --hub --owner-ssh-key <path> [--owner-ssh-key <path> ...] [--hostname veg-xps-01] [--tunnel-id <uuid> --ssh-hostname <fqdn> --access-team <team-name> --access-aud <AUD tag>] [--dry-run]";
-const TEMPLATE: &str = include_str!("../../../deploy/cloudflared/ssh.yml");
 const SSH_PATH: &str = "/etc/ssh/sshd_config.d/00-vegetableos-hub.conf";
 const SSH_SERVICE_PATH: &str = "/etc/systemd/system/sshd.service.d/00-vegetableos-hub.conf";
 const SSH_SERVICE: &str =
@@ -152,12 +151,50 @@ fn require_root(uid: &str) -> Result<()> {
     }
 }
 
+#[cfg(test)]
 fn render_tunnel(id: &str, hostname: &str, team: &str, aud: &str) -> String {
-    TEMPLATE
-        .replace("{{TUNNEL_ID}}", id)
-        .replace("{{SSH_HOSTNAME}}", hostname)
-        .replace("{{ACCESS_TEAM}}", team)
-        .replace("{{ACCESS_AUD}}", aud)
+    veg_common::tunnel::render(id, hostname, team, aud, None)
+}
+
+fn installed_tunnel(
+    id: &str,
+    hostname: &str,
+    team: &str,
+    aud: &str,
+    owner_path: &Path,
+    config_path: &Path,
+) -> Result<String> {
+    let owner: Option<veg_common::install_config::OwnerAccess> = match fs::read(owner_path) {
+        Ok(bytes) => {
+            Some(serde_json::from_slice(&bytes).map_err(|_| "invalid owner Access configuration")?)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.to_string()),
+    };
+    if let Some(o) = &owner {
+        if !o.valid() || o.team != team || o.hostname == hostname {
+            return Err("owner Access configuration does not match tunnel".into());
+        }
+    } else if fs::read_to_string(config_path)
+        .or_else(|e| {
+            if e.kind() == std::io::ErrorKind::NotFound {
+                Ok(String::new())
+            } else {
+                Err(e)
+            }
+        })
+        .map_err(|e| e.to_string())?
+        .contains("http://127.0.0.1:9080")
+    {
+        return Err("refusing to drop existing owner ingress without owner-access.json".into());
+    }
+    Ok(veg_common::tunnel::render(
+        id,
+        hostname,
+        team,
+        aud,
+        owner.as_ref(),
+    ))
 }
 
 fn editor_config(old: &str) -> String {
@@ -454,9 +491,18 @@ fn bootstrap(options: &Options) -> Result<()> {
         ),
     ];
     if let Some((id, host, team, aud)) = &options.tunnel {
+        safe_path(Path::new("/etc/vegetableos/owner-access.json"))?;
+        safe_path(Path::new("/etc/cloudflared/config.yml"))?;
         files.push((
             PathBuf::from("/etc/cloudflared/config.yml"),
-            render_tunnel(id, host, team, aud),
+            installed_tunnel(
+                id,
+                host,
+                team,
+                aud,
+                Path::new("/etc/vegetableos/owner-access.json"),
+                Path::new("/etc/cloudflared/config.yml"),
+            )?,
             0o600,
         ));
         files.push((

@@ -11,13 +11,14 @@ RP ID and origin come from `location.hostname` and `location.origin` at runtime.
 The generic image contains no fleet hostname. Both browser and node require the
 exact HTTPS origin/hostname; the node is the authority.
 
-The P4T3 API has no registration or sign-in routes: bootstrap remains root-local.
+Bootstrap registration remains root-local; sign-in uses POST /auth/start and /auth/finish.
 The passkey panel accepts trusted node/server-issued `publicKey` options and emits
 standard credential JSON for the issuing verifier. Registration responses must go
 back to `veg-node approve register-finish` before the node's 120-second timeout.
-The panel never treats a browser ceremony as a signed-in session. P4T6 must add
-session verification/integration; its owner proxy must authenticate the owner
-before supplying P4T3's temporary session header. No session secret belongs in
+The sign-in button obtains a server-issued 48-byte challenge and submits the
+assertion for verification against the pinned owner key. The hub requires a verified
+Access JWT for every network request and issues a five-minute, host-only HttpOnly
+session cookie for API calls. Neither identity nor sign-in can approve operations. No session secret belongs in
 JavaScript or browser storage. Import the pinned credential's public base64url ID
 for operation signing. This public identifier is retained in localStorage
 (`veg-public-credential-id`), never a session token or private key; additional nodes use the same public pin.

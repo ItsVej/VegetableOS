@@ -919,6 +919,11 @@ fn noninteractive_cli_reads_token_from_stdin_without_echo_or_persistence() {
     assert_eq!(hub.ssh_hostname, o.ssh);
     assert_eq!(hub.access_team, "fake-team");
     assert_eq!(hub.access_aud, "a".repeat(64));
+    let owner = hub.owner_access.as_ref().unwrap();
+    assert_eq!(owner.hostname, o.ui);
+    assert_eq!(owner.team, "fake-team");
+    assert_eq!(owner.audience, "a".repeat(64));
+    assert_eq!(owner.email, o.email);
     let credentials: Value = serde_json::from_str(hub.credentials_json.expose()).unwrap();
     assert_eq!(credentials.as_object().unwrap().len(), 3);
     assert_eq!(credentials["AccountTag"], ACCOUNT);
@@ -1831,4 +1836,27 @@ fn chosen_output_must_match_early_existence_and_bytes_before_prepare() {
     fs::remove_file(&o.hub).unwrap();
     o.hub_checked = check_hub_output(&o.hub, true, Some(FLEET)).unwrap();
     prepare_hub_output(&o).unwrap();
+}
+
+#[test]
+fn setup_normalizes_owner_email() {
+    let dir = tempfile::tempdir().unwrap();
+    let o = options_at(dir.path());
+    let args = [
+        "--zone",
+        &o.zone,
+        "--fleet-id",
+        FLEET,
+        "--owner-email",
+        "Owner@Example.Invalid",
+        "--hub-out",
+        o.hub.to_str().unwrap(),
+        "--ssh-config",
+        o.ssh_config.to_str().unwrap(),
+    ]
+    .map(String::from);
+    assert_eq!(
+        options(&args, false).unwrap().email,
+        "owner@example.invalid"
+    );
 }

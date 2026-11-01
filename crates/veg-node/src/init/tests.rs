@@ -321,3 +321,50 @@ fn repeatable_key_files_and_multiline_validation() {
     assert!(read_owner_keys(&[path]).unwrap_err().contains("1–8"));
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn init_preserves_owner_ingress_and_matches_firstboot_renderer() {
+    // Exercise the installed-file renderer; bootstrap separately validates trusted ancestry.
+    let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let owner_path = dir.path().join("owner-access.json");
+    let config_path = dir.path().join("config.yml");
+    let owner = veg_common::install_config::OwnerAccess {
+        hostname: "vegos.example.invalid".into(),
+        team: "veg-test".into(),
+        audience: "a".repeat(64),
+        email: "owner@example.invalid".into(),
+    };
+    fs::write(&owner_path, serde_json::to_vec(&owner).unwrap()).unwrap();
+    let id = "11111111-1111-4111-8111-111111111111";
+    let firstboot =
+        veg_common::tunnel::render(id, "ssh.example.invalid", "veg-test", AUD, Some(&owner));
+    for _ in 0..2 {
+        let rendered = installed_tunnel(
+            id,
+            "ssh.example.invalid",
+            "veg-test",
+            AUD,
+            &owner_path,
+            &config_path,
+        )
+        .unwrap();
+        assert_eq!(rendered, firstboot);
+        assert!(rendered.contains("http://127.0.0.1:9080"));
+        assert!(!rendered.contains("{{"));
+        fs::write(&config_path, rendered).unwrap();
+    }
+    fs::remove_file(owner_path).unwrap();
+    assert!(
+        installed_tunnel(
+            id,
+            "ssh.example.invalid",
+            "veg-test",
+            AUD,
+            &dir.path().join("owner-access.json"),
+            &config_path
+        )
+        .unwrap_err()
+        .contains("refusing to drop")
+    );
+    assert_eq!(fs::read_to_string(config_path).unwrap(), firstboot);
+}

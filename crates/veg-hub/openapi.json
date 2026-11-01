@@ -207,15 +207,20 @@
       }
     },
     "securitySchemes": {
-      "OwnerSession": {
+      "AccessIdentity": {
         "in": "header",
-        "name": "x-veg-owner-session",
+        "name": "Cf-Access-Jwt-Assertion",
+        "type": "apiKey"
+      },
+      "OwnerSession": {
+        "in": "cookie",
+        "name": "__Host-veg-owner",
         "type": "apiKey"
       }
     }
   },
   "info": {
-    "description": "Loopback only. Root provisions owner-session with 64 hex characters encoding 32 random bytes, optional trailing newline, mode 0600. P4T6 replaces temporary session. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens.",
+    "description": "Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens.",
     "title": "VegetableOS owner API",
     "version": "0.1.0"
   },
@@ -241,6 +246,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -314,6 +320,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -340,6 +347,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -405,6 +413,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -473,6 +482,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -568,6 +578,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -636,6 +647,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -662,6 +674,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -708,6 +721,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -734,6 +748,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],
@@ -760,6 +775,7 @@
         },
         "security": [
           {
+            "AccessIdentity": [],
             "OwnerSession": []
           }
         ],

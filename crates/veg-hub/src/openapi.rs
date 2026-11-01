@@ -5,7 +5,7 @@ pub fn spec() -> Value {
     for (method, path) in crate::api::ROUTES {
         let mut operation = json!({
             "summary": format!("{} {}",method.to_uppercase(),path),
-            "security":[{"OwnerSession":[]}],
+            "security":[{"AccessIdentity":[], "OwnerSession":[]}],
             "responses":{"200":{"description":"Result or canonical pending operation (not approval)"},"400":{"description":"Invalid request"},"403":{"description":"Owner session required; sessions cannot approve"},"409":{"description":"Node rejected operation or containment incomplete"},"503":{"description":"Node transport unavailable; fleet panic may be partial"}}
         });
         let parameters: Vec<_> = path
@@ -19,7 +19,7 @@ pub fn spec() -> Value {
         }
         paths.entry(*path).or_insert_with(|| json!({}))[*method] = operation;
     }
-    let mut spec = json!({"openapi":"3.1.0","info":{"title":"VegetableOS owner API","version":"0.1.0","description":"Loopback only. Root provisions owner-session with 64 hex characters encoding 32 random bytes, optional trailing newline, mode 0600. P4T6 replaces temporary session. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens."},"servers":[{"url":"http://127.0.0.1:9080"}],"paths":paths,"components":{"securitySchemes":{"OwnerSession":{"type":"apiKey","in":"header","name":"x-veg-owner-session"}},"schemas":{"Approval":{"type":"object","additionalProperties":false,"required":["operation","assertion"],"properties":{"operation":{"type":"object","description":"Exact node-issued Operation: kind, node, target, parameters (string map), id (32 byte array), expires (Unix seconds)"},"assertion":{"type":"object","description":"WebAuthn PublicKeyCredential bound to operation digest"}}}}}});
+    let mut spec = json!({"openapi":"3.1.0","info":{"title":"VegetableOS owner API","version":"0.1.0","description":"Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens."},"servers":[{"url":"http://127.0.0.1:9080"}],"paths":paths,"components":{"securitySchemes":{"AccessIdentity":{"type":"apiKey","in":"header","name":"Cf-Access-Jwt-Assertion"},"OwnerSession":{"type":"apiKey","in":"cookie","name":"__Host-veg-owner"}},"schemas":{"Approval":{"type":"object","additionalProperties":false,"required":["operation","assertion"],"properties":{"operation":{"type":"object","description":"Exact node-issued Operation: kind, node, target, parameters (string map), id (32 byte array), expires (Unix seconds)"},"assertion":{"type":"object","description":"WebAuthn PublicKeyCredential bound to operation digest"}}}}}});
     spec["components"]["schemas"]["Approval"]["properties"]["operation"] =
         json!({"$ref":"#/components/schemas/Operation"});
     spec["components"]["schemas"]["Operation"] = json!({

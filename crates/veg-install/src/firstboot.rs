@@ -206,6 +206,16 @@ fn apply(
                 &cf.access_aud,
             ]);
         }
+        // Settings must exist before init, the single config writer, renders ingress.
+        if let Some(cf) = &c.cloudflare
+            && let Some(owner) = &cf.owner_access
+        {
+            write(
+                root,
+                "etc/vegetableos/owner-access.json",
+                &serde_json::to_string(owner).map_err(|_| "owner-access")?,
+            )?;
+        }
         run("veg-node", &args).map_err(|_| "hub-init")?;
         // A personalised config is not the owner's T15 Access acknowledgement.
         // init leaves the tunnel disabled until the owner checks remote policy.

@@ -174,9 +174,9 @@ A compromised hub or Cloudflare-served PWA can misrepresent what the owner is
 asked to sign (the beta's accepted residual risk). Protect the root state store
 and system clock; rolling back either is outside the guest/relay threat model.
 Consumed IDs are retained indefinitely; pruning needs a separately designed
-clock/retention policy. The `veg-common/authz` feature is enabled by veg-node and the explicit itest
-helper only. The CLI and hub do not pull in authz or OpenSSL (the image builds veg-hub in its own
-Cargo invocation); every daemon already links the per-node ledger's bundled SQLite. OpenSSL is
+clock/retention policy. The `veg-common/authz` feature is enabled by veg-node, veg-hub and the explicit itest
+helper. The hub uses it for passkey sign-in only; the node still verifies every
+operation approval. The CLI does not pull in authz or OpenSSL; every daemon already links the per-node ledger's bundled SQLite. OpenSSL is
 vendored (Perl and make required at build time) and links statically into veg-node. This does not
 claim that glibc itself links statically.
 
@@ -192,12 +192,15 @@ break-glass so every existing barrier assertion still reaches its target.
 
 ## Hub sessions and panic recovery
 
-The temporary owner session file `/var/lib/vegetableos/owner-session` is a
-root-owned, single-link regular file with mode 0600. Its text is exactly 64 hex
-characters encoding 32 random bytes; surrounding whitespace is trimmed. Send the
-hex text in `x-veg-owner-session`. Comparison uses constant-time byte equality.
-The session only accesses the owner plane; the node still verifies every widening
-operation with the owner's passkey.
+The owner listener is loopback-only and requires a verified Cloudflare Access
+JWT for every response, including static files and sign-in routes. Owner API
+calls additionally require a five-minute passkey session bound to the Access
+subject and email. Sign-in uses a single-use 48-byte random challenge, a
+120-second lifetime and the same pinned credential store as the local node.
+It never creates or consumes a pending operation. Sessions and challenges are
+bounded in memory and lost on restart. The session cookie is Secure, HttpOnly,
+SameSite=Strict and host-only. The temporary owner-session file has been removed;
+there is no remote recovery bypass. See the [Access runbook](runbooks/access.md).
 
 Panic writes `panic.json` and a fallback marker under `/run/vegetableos`, drops
 egress with separate bridge/inet `veg_panic` tables, and revokes broker tokens

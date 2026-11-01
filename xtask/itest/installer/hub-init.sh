@@ -55,7 +55,7 @@ jq -e '.node_role == "hub" and .esp_editor == "no"' /run/vegetableos/facts.json
 fastfetch --config /usr/share/vegetableos/fastfetch/config.jsonc --logo none > /run/s8-overview.txt
 cat /run/s8-overview.txt
 grep -q hub /run/s8-overview.txt
-sed -e "s/{{TUNNEL_ID}}/$id/g" -e 's/{{SSH_HOSTNAME}}/ssh.example.invalid/g' -e "s/{{ACCESS_TEAM}}/$team/g" -e "s/{{ACCESS_AUD}}/$aud/g" /usr/share/vegetableos/cloudflared-ssh.yml > /run/s8-expected.yml
+sed -e '/# BEGIN OWNER/,/# END OWNER/d' -e "s/{{TUNNEL_ID}}/$id/g" -e 's/{{SSH_HOSTNAME}}/ssh.example.invalid/g' -e "s/{{ACCESS_TEAM}}/$team/g" -e "s/{{ACCESS_AUD}}/$aud/g" /usr/share/vegetableos/cloudflared-fleet.yml > /run/s8-expected.yml
 cmp /run/s8-expected.yml /etc/cloudflared/config.yml
 cat /etc/cloudflared/config.yml
 # Exact template comparison above plus explicit Access checks document S8 evidence.

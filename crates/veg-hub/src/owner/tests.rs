@@ -1,0 +1,356 @@
+#![allow(clippy::unwrap_used)]
+use super::*;
+use openssl::{hash::MessageDigest, pkey::PKey, rsa::Rsa, sign::Signer};
+use tower::ServiceExt;
+fn config() -> OwnerAccess {
+    OwnerAccess {
+        hostname: "vegos.lodekennes.com".into(),
+        team: "test".into(),
+        audience: "a".repeat(64),
+        email: "owner@example.test".into(),
+    }
+}
+#[test]
+fn jwt_security_checks() {
+    let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+    let rsa = key.rsa().unwrap();
+    let keys = vec![
+        json!({"kid":"test","kty":"RSA","n":B64.encode(rsa.n().to_vec()),"e":B64.encode(rsa.e().to_vec())}),
+    ];
+    let c = config();
+    let good = json!({"aud":[c.audience],"iss":issuer(&c),"exp":200,"nbf":90,"email":c.email,"sub":"person"});
+    let sign = |claims: &Value| {
+        let message = format!(
+            "{}.{}",
+            B64.encode(br#"{"alg":"RS256","kid":"test"}"#),
+            B64.encode(serde_json::to_vec(claims).unwrap())
+        );
+        let mut signer = Signer::new(MessageDigest::sha256(), &key).unwrap();
+        let signature = signer.sign_oneshot_to_vec(message.as_bytes()).unwrap();
+        format!("{message}.{}", B64.encode(signature))
+    };
+    assert!(verify(&sign(&good), &keys, &c, 100).is_ok());
+    for (field, value) in [
+        ("aud", json!(["wrong"])),
+        ("aud", json!(c.audience)),
+        ("aud", json!([c.audience, "other"])),
+        ("sub", json!("")),
+        ("sub", Value::Null),
+        ("iss", json!("https://other.cloudflareaccess.com")),
+        ("exp", json!(70)),
+        ("nbf", json!(161)),
+        ("email", json!("other@example.test")),
+    ] {
+        let mut bad = good.clone();
+        bad[field] = value;
+        assert!(verify(&sign(&bad), &keys, &c, 100).is_err(), "{field}");
+    }
+    let mut missing = good.clone();
+    missing.as_object_mut().unwrap().remove("sub");
+    assert!(verify(&sign(&missing), &keys, &c, 100).is_err());
+    for (field, value, accepted) in [
+        ("exp", json!(71), true),
+        ("exp", json!(70), false),
+        ("nbf", json!(160), true),
+        ("nbf", json!(161), false),
+        ("email", json!("OWNER@EXAMPLE.TEST"), true),
+    ] {
+        let mut claims = good.clone();
+        claims[field] = value;
+        assert_eq!(verify(&sign(&claims), &keys, &c, 100).is_ok(), accepted);
+    }
+    let mut mixed = c.clone();
+    mixed.email = "Owner@Example.Test".into();
+    assert!(Auth::new(mixed.clone()).is_ok());
+    assert_eq!(
+        verify(&sign(&good), &keys, &mixed, 100).unwrap().email,
+        c.email
+    );
+    for header in [
+        json!({"alg":"none","kid":"test"}),
+        json!({"alg":"HS256","kid":"test"}),
+        json!({"alg":"RS256","kid":"unknown"}),
+    ] {
+        let token = format!(
+            "{}.{}.{}",
+            B64.encode(serde_json::to_vec(&header).unwrap()),
+            B64.encode(serde_json::to_vec(&good).unwrap()),
+            B64.encode([0; 256])
+        );
+        assert!(verify(&token, &keys, &c, 100).is_err());
+    }
+    assert!(verify(&"x".repeat(16385), &keys, &c, 100).is_err());
+    let token = sign(&good);
+    let (message, _) = token.rsplit_once('.').unwrap();
+    assert!(
+        verify(
+            &format!("{message}.{}", B64.encode([0; 256])),
+            &keys,
+            &c,
+            100
+        )
+        .is_err()
+    );
+}
+#[tokio::test]
+async fn access_missing_header_rejects_without_network() {
+    let auth = Auth::new(config()).unwrap();
+    let app = Router::new()
+        .route("/", axum::routing::get(|| async { "shell" }))
+        .layer(axum::middleware::from_fn_with_state(auth, access));
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+#[tokio::test]
+async fn session_is_short_lived_identity_bound_and_cannot_replay_challenge() {
+    let auth = Auth::new(config()).unwrap();
+    let identity = Identity {
+        sub: "person".into(),
+        email: config().email,
+    };
+    auth.sessions
+        .lock()
+        .await
+        .sessions
+        .insert("token".into(), (identity.clone(), now() + 300));
+    let app = Router::new()
+        .route("/", axum::routing::get(|| async { "ok" }))
+        .layer(axum::middleware::from_fn_with_state(auth.clone(), session));
+    for (sub, cookie, status) in [
+        ("person", "__Host-veg-owner=token", 200),
+        ("other", "__Host-veg-owner=token", 403),
+        ("person", "__Host-veg-owner=missing", 403),
+        ("person", "", 403),
+    ] {
+        let mut req = Request::builder()
+            .uri("/")
+            .header("cookie", cookie)
+            .body(axum::body::Body::empty())
+            .unwrap();
+        req.extensions_mut().insert(Identity {
+            sub: sub.into(),
+            email: config().email,
+        });
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status().as_u16(),
+            status
+        );
+    }
+    let challenge = random(48).unwrap();
+    assert_eq!(challenge.len(), 48);
+    assert_ne!(challenge.len(), 32);
+    auth.sessions
+        .lock()
+        .await
+        .challenges
+        .insert("id".into(), (identity.clone(), now() + 120, challenge));
+    // Invalid assertion burns the challenge; a replay fails even before opening the store.
+    let wrong_identity = Identity {
+        sub: "other".into(),
+        email: config().email,
+    };
+    assert!(
+        finish(
+            State(auth.clone()),
+            axum::Extension(wrong_identity),
+            Json(Finish {
+                id: "id".into(),
+                assertion: json!({})
+            })
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        finish(
+            State(auth.clone()),
+            axum::Extension(identity),
+            Json(Finish {
+                id: "id".into(),
+                assertion: json!({})
+            })
+        )
+        .await
+        .is_err()
+    );
+    assert!(auth.sessions.lock().await.challenges.is_empty());
+    let value = cookie("token");
+    for flag in [
+        "Secure",
+        "HttpOnly",
+        "SameSite=Strict",
+        "Path=/",
+        "Max-Age=300",
+    ] {
+        assert!(value.contains(flag));
+    }
+    assert!(!value.contains("Domain="));
+}
+
+fn signing_key() -> (PKey<openssl::pkey::Private>, Vec<Value>) {
+    let key = PKey::from_rsa(Rsa::generate(2048).unwrap()).unwrap();
+    let rsa = key.rsa().unwrap();
+    let keys = vec![
+        json!({"kid":"test","kty":"RSA","n":B64.encode(rsa.n().to_vec()),"e":B64.encode(rsa.e().to_vec())}),
+    ];
+    (key, keys)
+}
+fn signed_token(key: &PKey<openssl::pkey::Private>, time: u64) -> String {
+    let c = config();
+    let claims = json!({"aud":[c.audience],"iss":issuer(&c),"exp":time+300,"nbf":time,"email":c.email,"sub":"person"});
+    let message = format!(
+        "{}.{}",
+        B64.encode(br#"{"alg":"RS256","kid":"test"}"#),
+        B64.encode(serde_json::to_vec(&claims).unwrap())
+    );
+    let mut signer = Signer::new(MessageDigest::sha256(), key).unwrap();
+    format!(
+        "{message}.{}",
+        B64.encode(signer.sign_oneshot_to_vec(message.as_bytes()).unwrap())
+    )
+}
+
+#[tokio::test]
+async fn unknown_kid_refresh_is_rate_limited_including_failures() {
+    let (key, keys) = signing_key();
+    let auth = Auth::new(config()).unwrap();
+    let token = signed_token(&key, 100);
+    *auth.keys.lock().await = Cache {
+        keys: vec![],
+        expires: 1000,
+        last_fetch: Some(100),
+    };
+    assert!(
+        auth.identity_with_fetch(&token, 159, async { panic!("early fetch") })
+            .await
+            .is_err()
+    );
+    assert!(
+        auth.identity_with_fetch(&token, 160, async { Err(StatusCode::SERVICE_UNAVAILABLE) })
+            .await
+            .is_err()
+    );
+    assert!(
+        auth.identity_with_fetch(&token, 219, async {
+            panic!("failed fetch was not throttled")
+        })
+        .await
+        .is_err()
+    );
+    // Successful refresh still missing kid fails closed and is throttled too.
+    assert!(
+        auth.identity_with_fetch(&token, 220, async { Ok((vec![], 1000)) })
+            .await
+            .is_err()
+    );
+    assert!(
+        auth.identity_with_fetch(&token, 279, async { panic!("repeated unknown kid fetch") })
+            .await
+            .is_err()
+    );
+    assert!(
+        auth.identity_with_fetch(&token, 280, async { Ok((keys, 1000)) })
+            .await
+            .is_ok()
+    );
+    assert!(
+        auth.identity_with_fetch(&token, 281, async { panic!("cached key refetched") })
+            .await
+            .is_ok()
+    );
+    assert!(
+        auth.identity_with_fetch(&token, 1280, async { Err(StatusCode::SERVICE_UNAVAILABLE) })
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn composed_owner_router_protects_static_fallback_api_and_auth() {
+    let (key, keys) = signing_key();
+    let time = now();
+    let token = signed_token(&key, time);
+    let auth = Auth::new(config()).unwrap();
+    *auth.keys.lock().await = Cache {
+        keys,
+        expires: time + 3600,
+        last_fetch: Some(time),
+    };
+    auth.sessions.lock().await.sessions.insert(
+        "token".into(),
+        (
+            Identity {
+                sub: "person".into(),
+                email: config().email,
+            },
+            time + 300,
+        ),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("assets")).unwrap();
+    std::fs::write(dir.path().join("index.html"), "shell").unwrap();
+    std::fs::write(dir.path().join("assets/app.js"), "app").unwrap();
+    let app = crate::authenticated_owner_router(Arc::default(), dir.path().into(), auth);
+    for (path, method, authorized_status) in [
+        ("/", "GET", 200),
+        ("/assets/app.js", "GET", 200),
+        ("/unknown", "GET", 200),
+        ("/assets/missing.js", "GET", 404),
+        ("/owner/status", "GET", 200),
+        ("/owner/unknown", "GET", 403),
+        // Invalid bodies reach the auth handler/extractor only with Access.
+        ("/auth/start", "GET", 405),
+        ("/auth/finish", "POST", 422),
+        ("/auth/unknown", "GET", 200),
+    ] {
+        for header in [false, true] {
+            for session in [false, true] {
+                let mut req = Request::builder().uri(path).method(method);
+                if header {
+                    req = req.header("cf-access-jwt-assertion", &token);
+                }
+                if session {
+                    req = req.header("cookie", "__Host-veg-owner=token");
+                }
+                if method == "POST" {
+                    req = req.header("content-type", "application/json");
+                }
+                let response = app
+                    .clone()
+                    .oneshot(req.body(axum::body::Body::from("{}")).unwrap())
+                    .await
+                    .unwrap();
+                let expected = if !header || (path == "/owner/status" && !session) {
+                    403
+                } else {
+                    authorized_status
+                };
+                assert_eq!(
+                    response.status().as_u16(),
+                    expected,
+                    "{path} header={header} session={session}"
+                );
+            }
+        }
+    }
+    // /auth/start must be protected even before it can open the local passkey store.
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/auth/start")
+                .body(axum::body::Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
