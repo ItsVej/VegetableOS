@@ -74,7 +74,7 @@ pub fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<Stri
 }
 
 use serde_json::{Value, json};
-const TEMPLATE: &str = "ubuntu-26.04-3.0.0";
+const TEMPLATE: &str = "ubuntu-26.04-3.1.0";
 fn tap_name(project: &str) -> String {
     // IFNAMSIZ is 16 including NUL. Incus refuses a name already in use; a
     // truncated-digest collision fails creation rather than sharing a port.
@@ -304,7 +304,7 @@ fn create(project: &str) -> Result<(), String> {
     let image = crate::incus::api("GET", &format!("/images/{fingerprint}"), None, false)?
         .ok_or("template image missing")?;
     if image["type"] != "virtual-machine"
-        || image["properties"]["version"] != "3.0.0"
+        || image["properties"]["version"] != TEMPLATE.trim_start_matches("ubuntu-26.04-")
         || image["properties"]["os"] != "Ubuntu"
     {
         return Err("versioned template identity mismatch".into());
@@ -444,6 +444,14 @@ mod tests {
         let policy = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../deploy/smokescreen")
             .join(format!("{TEMPLATE}.json"));
+        let template: Value = serde_json::from_str(include_str!(
+            "../../../templates/ubuntu-26.04/template.json"
+        ))
+        .unwrap();
+        assert_eq!(
+            TEMPLATE,
+            format!("ubuntu-26.04-{}", template["version"].as_str().unwrap())
+        );
         assert!(policy.is_file(), "missing {}", policy.display());
         let containerfile = fs::read_to_string(
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../image/Containerfile"),

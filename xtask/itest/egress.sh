@@ -5,7 +5,35 @@ set -Eeuo pipefail
 udevadm settle
 disk=$(readlink -f /dev/disk/by-id/virtio-POOL-TEST)
 [[ -b $disk && $(lsblk -dn -o SERIAL "$disk") == POOL-TEST ]]
-trap 'echo "EGRESS-EXIT: $?"; systemctl poweroff' EXIT
+cleanup() (
+    # This VM is disposable, but the next suite shares it. Always clear the
+    # adversarial guest state, even on failure.
+    local result=$?
+    trap - EXIT ERR
+    set +e
+    for pid in ${listeners:-} ${upstream:-} ${v6listener:-}; do kill "$pid"; done
+    ip addr del 10.9.0.1/32 dev lo
+    ip addr del 169.254.169.254/32 dev lo
+    ip -6 addr del fd42:231::1/64 dev vegbr-ws
+    ip -6 neigh del fd42:231::2 dev vegbr-ws
+    sysctl -qw net.ipv4.conf.vegbr-ws.forwarding=0
+    if [[ -n ${v6_disabled:-} ]]; then
+        sysctl -qw "net.ipv6.conf.vegbr-ws.disable_ipv6=$v6_disabled" "net.ipv6.conf.vegbr-ws.addr_gen_mode=$v6_addr_gen"
+    fi
+    if [[ -n ${alpha_ip:-} ]]; then
+        ip neigh del "$alpha_ip" dev vegbr-ws
+        incus config device set ws-alpha eth0 ipv4.address="$alpha_ip" ipv6.address=none security.mac_filtering=true security.ipv4_filtering=true security.ipv6_filtering=true security.port_isolation=true
+        incus stop ws-alpha --force
+        incus start ws-alpha
+    fi
+    ip netns del egress-upstream
+    ip link del upstream-node
+    [[ ! -f /run/egress-hosts ]] || cat /run/egress-hosts > /etc/hosts
+    [[ -z ${version:-} || ! -f /run/egress-policy ]] || cp /run/egress-policy "/etc/vegetableos/egress/ubuntu-26.04-$version.json"
+    echo "EGRESS-EXIT: $result"
+    exit "$result"
+)
+trap 'cleanup; systemctl poweroff' EXIT
 trap 'echo "WORKSPACE-ERROR: line $LINENO"; incus info ws-alpha --show-log || :; incus query /1.0/instances/ws-alpha || :; incus query /1.0/storage-pools/workspaces/volumes/custom/ws-alpha || :; incus network show vegbr-ws || :; nft -j list ruleset || :; cat /run/workspace-listeners.log 2>/dev/null || :; incus config show ws-beta --expanded || :; incus exec ws-beta -- ip address || :; incus exec ws-beta -- ip route || :; incus exec ws-beta -- ip neigh || :; incus exec fence-probe -- ip address || :; incus exec fence-probe -- ip route || :; incus exec fence-probe -- ip neigh || :; bridge -details link show || :; bridge fdb show br vegbr-ws || :; ausearch -m avc -ts recent || :; journalctl -u vegetableos-egress -u vegetableos-smokescreen --no-pager -n 50 || :' ERR
 input=/dev/disk/by-id/virtio-TEMPLATE-INPUT
 [[ $(lsblk -dn -o SERIAL "$input") == TEMPLATE-INPUT && $(blockdev --getro "$input") == 1 ]]
@@ -113,6 +141,8 @@ test -f "/etc/vegetableos/egress/ubuntu-26.04-$version.json" || {
     echo "EGRESS-POLICY FAIL: image ships no policy for ubuntu-26.04-$version" >&2
     exit 1
 }
+cp /etc/hosts /run/egress-hosts
+cp "/etc/vegetableos/egress/ubuntu-26.04-$version.json" /run/egress-policy
 printf '["allowed.test","dual.test","private.test","loopback.test","metadata.test","mixed.test"]\n' > "/etc/vegetableos/egress/ubuntu-26.04-$version.json"
 printf '\n93.184.216.34 allowed.test blocked.test dual.test mixed.test\n2606:4700::1111 dual.test\n10.9.0.1 private.test mixed.test\n127.0.0.1 loopback.test\n169.254.169.254 metadata.test\n' >> /etc/hosts
 ip addr add 10.9.0.1/32 dev lo
@@ -304,8 +334,6 @@ import socket,sys
 with socket.create_connection((sys.argv[1],8444),2): pass
 PYCONTROL
 # Restore exact production config, addressing and full rules before final proof.
-ip addr del fd42:231::1/64 dev vegbr-ws
-sysctl -w "net.ipv6.conf.vegbr-ws.disable_ipv6=$v6_disabled" "net.ipv6.conf.vegbr-ws.addr_gen_mode=$v6_addr_gen"
 incus config device set ws-alpha eth0 ipv4.address="$alpha_ip" ipv6.address=none security.mac_filtering=true security.ipv4_filtering=true security.ipv6_filtering=true security.port_isolation=true
 sysctl -w net.ipv4.conf.vegbr-ws.forwarding=0 net.ipv4.conf.upstream-node.forwarding=0
 veg-node workspace start alpha
@@ -317,5 +345,9 @@ wait_listener "$v6listener" -ltn '[fd42:231::1]:9000'
 nsenter --net=/run/netns/egress-upstream -- ss -ltn | grep '93.184.216.34:443'
 probe blocked
 nft -j list ruleset
-kill "$listeners" "$upstream" "$v6listener"
+cleanup
+trap 'systemctl poweroff' EXIT
+ready alpha
+incus exec ws-alpha -- sh -ec 'test -z "$(ip route show default)"; ! ip -6 addr show | grep -q fd42:231::2'
+! ip addr show dev lo | grep -Eq '10.9.0.1|169.254.169.254'
 echo EGRESS-SUITE-COMPLETE

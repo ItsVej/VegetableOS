@@ -1,0 +1,49 @@
+**Not a clean review.** Round 2 has one high-severity finding: the reworked `containment2.py` crashes before it tests anything, so containment drill 2 can't pass on the bench or on `veg-xps-01`. Most of the other fixes are in place.
+
+`cargo test -p xtask --locked` passed locally (22 tests). I didn't run the Python or Node tests myself; those calls needed approval. No VM or hardware drill ran, so nothing below has been exercised on real hardware.
+
+## High
+
+**R2-H1. `network_matrix()` uses variables that don't exist yet, so the drill crashes immediately.**
+- `xtask/itest/containment2.py:189-191` reads `process.pid` and `pid`. At that point:
+  - `process` is still `None`; it is set at `:274` and only gets a real value at `:363`.
+  - `pid` is only defined inside `isolation()` (`:336`).
+- The call at `:280` therefore stops with `AttributeError: 'NoneType' object has no attribute 'pid'` before any probe runs.
+- There is a second error behind it: `adapter_identity` is a local variable of `network_matrix()`, but `isolation()` uses it at `:360`. That raises a `NameError` too.
+- These three lines are the L1 fix, put in the wrong function. They belong at the start of `isolation()`, after `pid` is set, and must run each time `isolation()` is called (`:363`, `:442`, `:443`).
+- `py_compile` and the Node test don't run this code, which is why the gate passed. Add a test that runs it, for example one that imports the file with `run` stubbed.
+
+## Medium
+
+**R2-M1. The temporary listeners probably keep port 8317 busy, which would break the stub.**
+- New in this round, the matrix target list includes `('127.0.0.1',8317)`. On the bench nothing listens there, so `:170-180` creates a temporary listener with a thread blocked in `accept()`.
+- On exit, cleanup only calls `listener.close()` (`:173`). On Linux, `close()` from another thread doesn't wake a blocked `accept()`, so the socket probably stays listening.
+- If so, `start_stub()` (`:327-334`) then connects to that leftover socket and reports ready, while the real stub fails to bind and exits. The later 401/200 checks would then fail.
+- I haven't seen this happen; it is from reading the code. The fix is to call `shutdown(SHUT_RDWR)` before `close()`, and join the thread. Apply the same to the UDP socket at `:182`.
+
+## Low
+
+**R2-L1. The launcher's option list is incomplete, so `codex -a never login` gets past the login refusal.**
+- `codex-launch.py:24` lists only some of the options that take a value. Others, such as `-a`/`--ask-for-approval` and `--add-dir`, are missing.
+- So in `codex -a never login`, the check reads `never` as the command and `login` as prompt text. Codex itself would read `login` as the subcommand.
+- The refusals for `-c`, `-p`, `--oss`, `--enable` and `--local-provider` don't depend on position and still hold. The network fence and the `[]` proxy policy still block any login flow, so this only weakens defence in depth.
+- Fix: take the value-taking options from the pinned binary's `--help`, or refuse any unknown option before the command.
+
+**R2-L2. The transfer hashes in the review record are stale.** The R2-H1 fix changes `containment2.py`, so the `5414ed81…` hash in `reviews/p3/VOBP3T6.md:101-102` must be regenerated at the accepted commit.
+
+## Status of the round 1 findings
+
+| Finding | Status |
+| --- | --- |
+| H1 | **Fixed.** The 3.1.0 policy and its `COPY` line are added. `TEMPLATE` moves to 3.1.0 and the image-version check is derived from it (`workspace.rs:77`, `:307`). The test ties it to `template.json` (`:447-454`). |
+| H2 | **Fixed.** `egress.sh` cleanup removes all the leftover state and restarts alpha. The script then checks there is no default route or leftover `lo` or IPv6 address before `containment-2.sh` runs (`devvm.rs:460`). The cleanup body is dry-run in `scripts/containment2.test.mjs`. |
+| H3 | **Fixed in docs and scripts.** The hub runs the two hash-checked scripts with `sudo bash`, with no checkout or build. The runbook lists every temporary change and requires a wipe and reinstall before go-live. `containment-2.sh` now validates its arguments and removes its bind mount on exit. |
+| M1, M2, M3 | **Fixed as designed, but they never run** because of R2-H1. The matrix covers everything asked: both fences, inet-only, bridge-only and neither, with drop counters. It also covers TCP, UDP, ICMP, host loopback 8317 and 8443, and a routed target. For IPv6 it turns off the Incus filter and adds a positive control in the guest. Every port that `ss -ltnH` reports is probed at `10.231.0.1`. |
+| L1 | **Designed correctly, but placed wrongly** (this is R2-H1). Reading the broker's CapEff on the host and matching the adapter by start time plus cmdline is a sound check. |
+| L2 | **Fixed.** `sendmsg` and `sendmmsg` are now inspected (64-byte `mmsghdr` stride, vlen in `rdx`), `io_uring_setup` (425) is rejected, and the README no longer overstates the DNS coverage. |
+| L3 | Tested and mostly fixed; R2-L1 covers the gap. |
+| L4 | **Fixed.** Staging now fails if `target/debug/veg-broker` is missing. |
+| L5 | **Fixed.** The upstream NOTICE is pinned by hash. The licence and notice files from the npm archive are extracted with a path-traversal guard, and the voice binaries are not shipped. |
+| Nit | **Fixed.** The decision 51 reference is removed. |
+
+Invariants 1, 2 and 4, the appliance rule and the slim-host rule (decision 32) all hold. Nothing puts a credential in the guest, adds Claude, or builds on the hub. The bench, hub and live-task evidence is still pending and is not counted above.

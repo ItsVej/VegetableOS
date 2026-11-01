@@ -1,0 +1,51 @@
+# VOBP3T6 review, round 3 (HEAD `5489cc6`, parent `01a7d7b`, diff `83bb455..HEAD`)
+
+**Not a clean review, by one Low finding.** R2-H1, R2-M1 and R2-L2 are fixed with no regressions. R2-L1 is mostly fixed: the refusal still fails when two unknown value-taking options come before `login`. I found no security vulnerability at High or Medium confidence in this round's changes.
+
+## What I checked
+
+All of this ran locally in this worktree:
+
+- `cargo test -p xtask --locked` passed: 22 tests, 0 failed.
+- `python3 -m unittest discover -s templates/ubuntu-26.04 -p 'test_codex.py'` passed: 3 tests.
+- `sha256sum` of `xtask/itest/containment2.py` gives `43dbd9b2…f29` and of `containment-2.sh` gives `d6df9e51…435`. Both match `reviews/p3/VOBP3T6.md:103-104`.
+- `ruff`/pyflakes and `codex --help` were not run because they needed approval. The undefined-name check below comes from reading the code. I could not confirm the pinned Codex 0.166.0's option list.
+- No VM or hardware run happened. Nothing below has been exercised on the bench or the hub.
+
+## Prior findings
+
+| Finding | Status |
+| --- | --- |
+| **R2-H1** | **Fixed.** `network_matrix()` (`containment2.py:69-256`) no longer reads `process` or `pid`. In `isolation()` (`:347-378`), `pid` is read at `:348`. The CapEff check (`:352`) and `adapter_start`/`adapter_identity` (`:353-354`) come after it, and the identity is passed to the probe at `:377`. All three are local to `isolation()`, so they are recomputed on every call: `:380` after the first `start_stub()`, `:459` after the stub is restarted (new `process.pid`), and `:460` after the broker restarts (new `pid`). `process` is a module global and is assigned before every call (`:380`, `:459`); `isolation()` never rebinds it, so there is no `UnboundLocalError`. |
+| **R2-M1** | **Fixed.** `stop_socket()` (`:60-66`) shuts the socket down before closing it, which on Linux wakes a blocked `accept()` with `EINVAL`. It then joins the thread and asserts it stopped. It is registered for each temporary listener (`:188`), including the ones on `127.0.0.1:8317` and `10.231.0.1:8317`. The UDP echo (`:190-203`) uses a 0.2 s timeout. `except TimeoutError` comes before `except OSError` (correct, because `TimeoutError` is a subclass), and an event plus a join stop it. The server side closes accepted connections first, so it can leave `TIME_WAIT` entries on 8317. That is harmless: `http.server.HTTPServer` sets `allow_reuse_address = 1`, so the stub at `:337` still binds. ExitStack runs cleanup in reverse order, and if one assertion fails the later callbacks still run. |
+| **R2-L1** | **Mostly fixed.** `-a`, `--ask-for-approval` and `--add-dir` are now in the value list. Tests cover `-a never login`, `--add-dir /tmp logout` and `--unknown-option value login`. Prompts after a known subcommand, such as `exec login`, are still allowed (`:47`). One gap remains: L1 below. |
+| **R2-L2** | **Fixed.** The hash matches the committed file. |
+
+## Tracing `containment2.py` for other name or ordering errors
+
+I found none.
+
+- **Late-bound name:** `restore_nic` uses `changed` before the line that assigns it (`:87-91`). This is fine, because the closure runs only at cleanup time, after `changed` exists.
+- **Probe arguments:** `python3 -c probe identity` puts the identity in `sys.argv[1]`, which is what `:373` reads.
+- **Start-time field:** `split()[19]` after the last `)` selects `/proc` stat field 22, `starttime`, consistently on the host (`:353`) and in the probe (`:371`).
+- **Unused variables:** `listeners`, `addresses` and the `glob` import are unused, but harmless.
+
+## Low
+
+### L1. The launcher refusal still fails with two unknown value-taking options before `login`
+
+The problem is the `positionals <= 2` limit at `templates/ubuntu-26.04/codex-launch.py:47`.
+
+- **How it fails:** each unknown option's value counts as a positional. So `codex --disable a --disable b login` makes `login` the third positional, and the launcher passes it. Codex itself would read `login` as the subcommand.
+  - This assumes `--disable <FEATURE>`, the counterpart of `--enable`, exists in 0.166.0. I couldn't confirm that here.
+  - Any two unlisted value-taking options cause the same failure.
+- **What it contradicts:** the remediation note says "an unknown value-taking option cannot shift the subcommand past the check" (`reviews/p3/VOBP3T6.md:119-121`). That holds for one such option, not for two.
+- **Impact:** defence in depth only. The network fence and the `[]` proxy policy still block any login flow, and no credential reaches the guest.
+- **Fix:** drop `positionals <= 2`. That refuses `login`/`logout` in any position unless a known subcommand came first, and `exec login` stays allowed. Add `['--disable', 'a', '--disable', 'b', 'login']` to `test_refusals`.
+
+## Still pending, and not counted above
+
+- The drill has still not run on the bench, hub or live.
+- A script test that runs `containment2.py` with its system calls stubbed is still a follow-up.
+
+Invariants 1, 2 and 4, the appliance rule and the slim-host rule all hold in this delta.

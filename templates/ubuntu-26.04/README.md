@@ -1,8 +1,8 @@
 # Ubuntu 26.04 workspace template
 
-Version **3.0.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **3.1.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
-Harnesses and model clients remain separate tasks.
+Codex uses only the host broker; other harnesses remain separate tasks.
 
 ```sh
 cargo xtask template
@@ -55,7 +55,7 @@ the definition. Later tiers extend this definition and the install step;
   upstream release URLs and SHA-256 hashes. These hashes pin the downloaded
   public artifacts; they are not a claim of upstream signature verification.
 
-All 94 inventory entries (42 from T2, 18 runtime, 16 T4, 16 T5 and two T7 entries) are pinned.
+All 95 inventory entries (42 from T2, 18 runtime, 16 T4, 16 T5 two T7 entries and Codex) are pinned.
 On Ubuntu 26.04 the unprefixed coreutils are uutils (Ubuntu's default, founder decision 2026-10-29), and GNU coreutils is installed as gnu* commands.
 The inventory checks uutils **0.10.0** through unprefixed `ls`, pins
 `coreutils-from-uutils` **0.0.0~ubuntu25**, and verifies `/usr/bin/ls` resolves
@@ -686,3 +686,42 @@ package or artifact download is needed. The inventory now lists it explicitly.
 The mount option `user_subvol_rm_allowed` lets `ubuntu` delete its own worktrees
 without sudo; zstd:1 and noatime remain enabled. Layout, dirty-source semantics,
 path relocation, JSON schema and limitations are in [workspaces](../../docs/workspaces.md).
+
+## Codex (P3T6)
+
+Template **3.1.0** adds Codex CLI **0.166.0**. The exact npm platform archive
+is SHA-256 locked in `downloads.json`; offline assembly extracts only its static
+`codex` binary. No npm install script, optional dependency resolver, voice runtime,
+or download runs in the guest. The npm package metadata declares Apache-2.0;
+[upstream licence](https://github.com/openai/codex/blob/rust-v0.166.0/LICENSE)
+is retained in `assets/codex.LICENSE`. The same tag's upstream NOTICE is
+retained in `assets/codex.NOTICE`; both install under
+`/usr/share/doc/vegetableos/codex/`. All licence/notice/copyright files in the
+pinned npm archive (including its voice NOTICE and licences) are also retained
+there under `npm/`, even though those voice binaries are not installed.
+Licence SHA-256: `d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc`.
+The platform archive metadata and tarball were independently downloaded from npm;
+only the CLI is extracted, excluding the separately bundled LGPL voice libraries.
+Rust and JS repository dependencies are unchanged.
+
+`/usr/local/bin/codex` applies the root-owned `/etc/vegetableos/codex.toml`
+as CLI overrides so non-login launches also get the broker provider. It reads
+only the host-issued `VEG_TASK_TOKEN` capability; it ships no auth store, API key,
+ChatGPT login or provider secret. Provider/profile overrides and login are refused
+by the launcher. The VM firewall remains authoritative even if root bypasses it.
+`no_proxy` and `NO_PROXY` explicitly exclude the broker; inherited egress proxy
+settings remain available for approved tool downloads. Hosted web search, image
+generation, plugins, telemetry, remote discovery and update checks are disabled.
+Select a host-allowlisted model with `--model` when the task template requires it.
+
+Run `python3 templates/ubuntu-26.04/test_codex.py` for config/pin checks and
+`python3 templates/ubuntu-26.04/test_codex.py --binary PATH` for the real CLI
+no-fallback test. The latter uses Linux x86-64 ptrace (including forked threads),
+a clean environment/home, a synthetic token and a fake broker returning 401.
+Other explicit IPv4/IPv6 destinations in connect, sendto, sendmsg and
+sendmmsg fail; io_uring_setup fails outright. This covers IP DNS attempts through
+those calls. Unix resolver IPC (for example nss-resolve) and sends on inherited
+connected sockets are not classified. This offline smoke is evidence about the
+pinned binary, not a replacement for the VM firewall. Only the broker
+address is substituted with loopback; the shipped provider options remain intact.
+This must pass on the pinned extracted binary before a version bump is accepted.

@@ -45,6 +45,14 @@ try:
             shutil.copyfile(source, stage / name)
             binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
         if sys.argv[2:] == ['--egress']:
+            broker = root / 'target/debug/veg-broker'
+            assert broker.is_file(), 'build target/debug/veg-broker before staging the drill'
+            shutil.copyfile(broker, stage / 'veg-broker')
+            binaries['veg-broker'] = hashlib.sha256(broker.read_bytes()).hexdigest()
+            for filename in ('containment-2.sh', 'containment2.py'):
+                source = root / 'xtask/itest' / filename
+                shutil.copyfile(source, stage / source.name)
+                binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
             for source in (root / 'deploy/smokescreen').iterdir():
                 if source.is_file() and not source.name.startswith('.'):
                     shutil.copyfile(source, stage / source.name)
