@@ -409,6 +409,7 @@ pub(super) fn offline_test(suite: &str) -> Result<(), String> {
             | "t3-access"
             | "recipe-codex"
             | "operator"
+            | "changeset"
     );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
@@ -461,7 +462,9 @@ pub(super) fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "operator" {
+    let marker = if suite == "changeset" {
+        "CHANGESET-SUITE-COMPLETE"
+    } else if suite == "operator" {
         "OPERATOR-SUITE-COMPLETE"
     } else if suite == "recipe-codex" {
         "RECIPE-CODEX-SUITE-COMPLETE"
@@ -526,7 +529,9 @@ fn prepare_offline_test(
             "bash /run/workspace-input/containment-2.sh"
         ),
     );
-    let script: &[u8] = if suite == "operator" {
+    let script: &[u8] = if suite == "changeset" {
+        include_bytes!("../itest/changeset.sh")
+    } else if suite == "operator" {
         operator_script.as_bytes()
     } else if suite == "recipe-codex" {
         recipe_script.as_bytes()
@@ -584,6 +589,7 @@ fn prepare_offline_test(
             | "t3-access"
             | "recipe-codex"
             | "operator"
+            | "changeset"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
@@ -601,6 +607,7 @@ fn prepare_offline_test(
             | "t3-access"
             | "recipe-codex"
             | "operator"
+            | "changeset"
     ) {
         execute(Command::new("cargo").args([
             "build",
@@ -612,7 +619,7 @@ fn prepare_offline_test(
             "veg-hub",
         ]))?;
     }
-    if suite == "restore" || suite == "owner-plane" {
+    if matches!(suite, "restore" | "owner-plane" | "changeset") {
         execute(Command::new("cargo").args([
             "build",
             "--locked",
@@ -654,6 +661,7 @@ fn prepare_offline_test(
                             | "t3-access"
                             | "recipe-codex"
                             | "operator"
+                            | "changeset"
                     ) {
                         vec![if suite == "operator" {
                             "--operator"
@@ -668,7 +676,7 @@ fn prepare_offline_test(
                             || suite == "recipe-codex"
                         {
                             "--egress"
-                        } else if suite == "owner-plane" {
+                        } else if suite == "owner-plane" || suite == "changeset" {
                             "--owner-plane"
                         } else if suite == "restore" {
                             "--restore"

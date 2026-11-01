@@ -28,14 +28,19 @@ MCP, public model discovery, integrations, messaging signup and analytics.
 Provider/integration credentials are absent. Runtime network enforcement still
 belongs to the host broker/proxy policy, never the patch or model.
 
-`install.py` copies payload files into the VM root; it never starts Docker or
-publishes a hostname. `prepare.py` renders private files from trusted domain
+`install.py` copies payload files into the VM root; identical retries preserve
+installed files, and mismatched or symlink payloads are refused. It never starts
+Docker or publishes a hostname. `prepare.py` renders private files from trusted domain
 configuration, the built image digest and a broker task token over stdin. The
 host must deliver it via Incus exec stdin/file push, never Incus configuration,
 cloud-init or `environment.*`. Compose mounts this private file read-only; the
 launcher reads it only when executing the application. Only the task capability
 enters the guest, never an upstream account/model credential. App database and
-login secrets are generated locally, not imported fleet credentials.
+login secrets are generated locally, not imported fleet credentials. Preparation
+retries require the same configuration/image binding and intact runtime files;
+they rotate only the task token, preserving generated database/auth secrets.
+An interrupted preparation without its completion binding requires private
+recovery; it never guesses whether the database was already initialized.
 
 Compose runs API/worker/web read-only, unprivileged, without host networking,
 with dropped capabilities and bounded CPU, memory and processes. PostgreSQL has
@@ -52,6 +57,46 @@ that decode to percent signs, backslashes, query or fragment delimiters are refu
 `MCP_ALLOW_PRIVATE_ENDPOINT=true` also affects MCP, voice and memory; it is
 not model-only. Host egress still denies those private destinations. Public
 integration/skill mutation routes are denied as defence in depth.
+
+## Node provisioning and ingress adapter contract
+
+After node passkey verification and exact signed-diff revalidation, provisioning
+uses the pinned local workspace-template fingerprint, declared CPU/memory/root
+disk, persistent VM identity, bridge and fixed NIC address/MAC. Reapply validates
+the existing expanded contract; it never silently resizes or replaces a VM.
+Workspace declarations use workspace create/start; operator declarations use
+`operator-fence` and `operator-start`, including the current-boot marker, live
+ruleset validation, `boot.autostart=false`, no `raw.*` and the T1 pinned MAC.
+The current operator manifest has no ingress; its application port 4096 stays
+loopback-only. A future approved operator declaration can grant explicit ports
+inside that fence without changing the start contract.
+
+The bot has its own `veg_bot` bridge/inet/ARP tables on `vegbr-bot`, IPv4-only
+`10.231.0.1/30`, guest `10.231.0.2` and pinned MAC `00:16:3e:23:10:02`.
+The /30 occupies only the workspace allocator's excluded host range; its more
+specific route coexists with `vegbr-ws`'s /16. Both Incus NIC filters and nftables
+pin identity. Forwarding is disabled and has no accept exception. Guest-initiated
+TCP reaches only the host broker and allowlisting proxy; manifest egress is
+represented by scoped HTTPS proxy grants, never direct network exceptions.
+
+Declared ingress requires provisioning on the hub node. The local Cloudflare
+connector (or its local constrained forward) must originate using the declared
+bridge's host address: `10.231.0.1` for bot, `10.232.0.1` for operator. These are
+local host sources, never a LAN address or a remote-node forwarding source.
+Within each fence only this source to the exact reserved VM address and signed
+port set is accepted; reverse traffic requires established conntrack state.
+Rakazo's only grant is `10.231.0.1 -> 10.231.0.2:8080`. No global host-input or
+forward rule is installed. Other addresses, ports, bridges, IPv6, LAN clients,
+VM peers, node API and tunnel destinations remain denied. The route remains
+private until the separate Rakazo publication adapter completes its probes.
+
+Every provisioning, staging, installer, grant, persistence or cleanup failure
+attempts a forced stop and appends a denied `failed` change-set ledger decision;
+stop or ledger failures are surfaced explicitly. No failure is reported applied.
+Guest Docker override, app/database build and migration, task capability delivery,
+desired-agent reconciliation and publication remain the separate Rakazo adapter's
+responsibility. Provisioning does not call Cloudflare or put host credentials in
+the VM.
 
 ## Phase 6 execution dependency — publication stays blocked
 

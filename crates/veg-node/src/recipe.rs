@@ -7,6 +7,8 @@ use veg_common::identity::digest_hex;
 #[serde(deny_unknown_fields)]
 pub struct Manifest {
     pub schema_version: u8,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub runtime: Option<Runtime>,
     pub name: String,
     pub version: String,
     pub egress: Vec<String>,
@@ -17,6 +19,65 @@ pub struct Manifest {
     pub installer: String,
     pub artifacts: Vec<Artifact>,
     pub licenses: Vec<RecipeLicense>,
+}
+
+/// Pinned VM envelope. Explicit null means the existing workspace defaults; any declaration
+/// requires owner approval, including declarations equal to those defaults.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Runtime {
+    pub vcpu: u16,
+    pub memory_gib: u16,
+    pub disk_gib: u16,
+    pub bridge: Bridge,
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub reserved_address: Option<std::net::Ipv4Addr>,
+    #[serde(deserialize_with = "unique_ports")]
+    pub ingress_ports: BTreeSet<u16>,
+    pub guest_docker_override: bool,
+}
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Bridge {
+    Workspace,
+    Operator,
+    Bot,
+}
+fn unique_ports<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeSet<u16>, D::Error> {
+    let ports = Vec::<u16>::deserialize(d)?;
+    let unique: BTreeSet<_> = ports.iter().copied().collect();
+    if unique.len() != ports.len() {
+        return Err(serde::de::Error::custom("duplicate ingress port"));
+    }
+    Ok(unique)
+}
+impl Runtime {
+    /// # Errors
+    /// Rejects unbounded profiles and addresses outside each bridge's reserved contract.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=64).contains(&self.vcpu)
+            || !(1..=256).contains(&self.memory_gib)
+            || !(12..=2048).contains(&self.disk_gib)
+            || self.ingress_ports.contains(&0)
+            || match self.bridge {
+                Bridge::Workspace => {
+                    self.reserved_address.is_some()
+                        || self.guest_docker_override
+                        || !self.ingress_ports.is_empty()
+                }
+                Bridge::Operator => {
+                    self.reserved_address != Some(std::net::Ipv4Addr::new(10, 232, 0, 2))
+                        || self.guest_docker_override
+                }
+                Bridge::Bot => {
+                    self.reserved_address != Some(std::net::Ipv4Addr::new(10, 231, 0, 2))
+                }
+            }
+        {
+            return Err("invalid recipe runtime envelope".into());
+        }
+        Ok(())
+    }
 }
 
 /// Upstream software declaration, not a repository dependency licence exception.
@@ -122,6 +183,16 @@ pub fn parse(bytes: &[u8], expected_sha256: &str) -> Result<Manifest, String> {
     {
         return Err("invalid recipe manifest".into());
     }
+    if let Some(runtime) = &m.runtime {
+        runtime.validate()?;
+        if runtime
+            .ingress_ports
+            .iter()
+            .any(|port| !m.ports.contains(port))
+        {
+            return Err("ingress must be a declared application port".into());
+        }
+    }
     let mut components = BTreeSet::new();
     if m.licenses.is_empty()
         || !m.licenses.iter().any(|l| l.component == m.name)
@@ -208,6 +279,12 @@ pub fn verify(
 }
 
 impl VerifiedRecipe {
+    /// Verified bytes; callers must authorize envelope changes before execution.
+    #[must_use]
+    pub fn approved_payload(&self) -> &BTreeMap<String, Vec<u8>> {
+        &self.payload
+    }
+
     #[must_use]
     pub fn manifest(&self) -> &Manifest {
         &self.manifest
@@ -219,8 +296,11 @@ impl VerifiedRecipe {
     /// `granted_egress` is loaded by the node from owner-approved policy, not the recipe.
     #[must_use]
     pub fn classify(&self, granted_egress: &BTreeSet<String>) -> Classification {
-        if !self.manifest.ports.is_empty()
+        if self.manifest.runtime.is_some()
+            || !self.manifest.ports.is_empty()
             || !self.manifest.credential_types.is_empty()
+            || self.manifest.mcp.iter().any(|name| name != "veg-mcp")
+            || !self.manifest.skills.is_empty()
             || self
                 .manifest
                 .egress
@@ -305,6 +385,46 @@ fn stage_payload(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn runtime_contract_is_required_bounded_and_fail_closed() {
+        let base = serde_json::json!({"vcpu":4,"memory_gib":8,"disk_gib":32,
+            "bridge":"bot","reserved_address":"10.231.0.2","ingress_ports":[8080],
+            "guest_docker_override":true});
+        let mut m = manifest();
+        m["ports"] = serde_json::json!([8080]);
+        m["runtime"] = base.clone();
+        assert_eq!(
+            fixture(&m).classify(&BTreeSet::new()),
+            Classification::RequiresChangeSet
+        );
+        for (key, value) in [
+            ("vcpu", serde_json::json!(0)),
+            ("memory_gib", serde_json::json!(257)),
+            ("disk_gib", serde_json::json!(11)),
+            ("bridge", serde_json::json!("unknown")),
+            ("reserved_address", serde_json::json!("192.168.1.1")),
+            ("ingress_ports", serde_json::json!([8080, 8080])),
+            ("ingress_ports", serde_json::json!([4096])),
+            ("guest_docker_override", serde_json::json!("true")),
+            ("extra", serde_json::json!(true)),
+        ] {
+            let mut bad = m.clone();
+            bad["runtime"][key] = value;
+            let bytes = serde_json::to_vec(&bad).unwrap();
+            assert!(parse(&bytes, &digest_hex(&bytes)).is_err(), "{key}");
+        }
+        let mut bad = m.clone();
+        bad.as_object_mut().unwrap().remove("runtime");
+        let bytes = serde_json::to_vec(&bad).unwrap();
+        assert!(parse(&bytes, &digest_hex(&bytes)).is_err());
+        for bridge in ["workspace", "operator"] {
+            m["runtime"] = base.clone();
+            m["runtime"]["bridge"] = serde_json::json!(bridge);
+            let bytes = serde_json::to_vec(&m).unwrap();
+            assert!(parse(&bytes, &digest_hex(&bytes)).is_err());
+        }
+    }
+
     #[test]
     fn operator_requires_change_set() {
         let bytes = include_bytes!("../../../recipes/opencode-operator/manifest.json");
@@ -462,6 +582,7 @@ mod tests {
         for (key, value) in [
             ("ports", serde_json::json!([443])),
             ("credential_types", serde_json::json!(["github"])),
+            ("mcp", serde_json::json!(["fleet"])),
             ("egress", serde_json::json!(["example.org:443"])),
         ] {
             let mut m = manifest();

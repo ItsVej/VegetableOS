@@ -76,5 +76,14 @@
       "component": "tinycc",
       "license": "LGPL-2.1-only"
     }
-  ]
+  ],
+  "runtime": {
+    "vcpu": 4,
+    "memory_gib": 8,
+    "disk_gib": 32,
+    "bridge": "operator",
+    "reserved_address": "10.232.0.2",
+    "ingress_ports": [],
+    "guest_docker_override": false
+  }
 }

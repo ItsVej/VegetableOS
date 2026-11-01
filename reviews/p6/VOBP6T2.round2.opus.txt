@@ -1,0 +1,39 @@
+Not clean. Round 1's findings are fixed, but the fixes for L7 and L8 each introduce a new problem: one Medium, one Low. There is also one small test gap.
+
+**What I ran** (in this worktree, nothing changed):
+- `CARGO_INCREMENTAL=0 cargo test --workspace --locked --offline`: passed, 0 failures, 3 ignored.
+- `pnpm --filter ./apps/ui test`: not run this round.
+- Live bench and Incus suites: not run.
+
+## Round 1 fixes
+
+- **H1 (free install created or started VMs): fixed.** When no runtime is declared, the change set now requires an existing, running workspace, both when it is proposed (`changes_runtime.rs:39-41`) and when it runs (`changes_vm.rs:164-166`). The create and start calls exist only on the passkey-gated runtime path.
+- **M2 (egress grants never expired): fixed.** The node sets the expiry at proposal, at most one hour ahead (`changes_runtime.rs:54-61`). On apply, the expiry must match the signed one or the request is refused as drift. Grants that are still active are left out of the additions, so nothing gets extended.
+- **M3 (bot/operator egress keyed by workspace name): fixed.** Bot and operator runtimes are refused before the approval is consumed if they declare any egress, whether in the diff or in the manifest (`changes_runtime.rs:190-202`).
+- **M4 (replay test skipped single-use): fixed.** `consume_checked` checks the consumed-ID table first, inside one transaction (`authz/mod.rs:439-463`). State drift no longer burns an unused approval. The integration test now checks for the exact `approval already consumed` error and confirms the stored state is unchanged (`changeset.sh:130-133`, `:155-158`).
+- **L5, L6, L9, L10: addressed.** The Rakazo refusal test confirms the approval store's database file is byte-for-byte unchanged. The doc no longer claims more than the suite checks. The workspace-peer test now has its positive control.
+
+## Medium
+
+1. **The fleet MCP can now wipe the owner's restore history and repeatedly freeze the workspace, with no passkey** (`changes_runtime.rs:240-249`).
+   - Every `execute` against a running workspace takes a crash checkpoint. That includes free installs and re-installs of a recipe that is already installed, where the installer is skipped.
+   - `capture` freezes the VM and then calls `prune(project, CAP - 1, …)` (`snapshot.rs:588-590`). `prunable` evicts the oldest clean and crash snapshots once there are more than 64, protecting only the newest clean one (`snapshot.rs:71-96`).
+   - **Example:** an assistant loops `install_recipe plain` on `alpha` about 64 times. Each call freezes `ws-alpha`, and together the calls replace the owner's whole clean/crash ring with fresh crash checkpoints. Only the newest clean snapshot survives.
+   - Tenant checkpoints have a separate class and a rate limit (`tenant_budget`) to prevent exactly this. This path gets around that.
+   - **Fix:** skip the capture when nothing will change (installer already done, no skills, no egress). Also either put change-set checkpoints under a tenant-style budget, or prune only change-set checkpoints rather than the owner's ring.
+
+## Low
+
+2. **Any failed workspace-runtime change set deletes the approved profile of an existing VM** (`changes_vm.rs:142`, called from `changes_runtime.rs:260`).
+   - The cleanup runs on every failure, including refusals that happen before anything is written: "provisioning binding drifted" and "existing VM envelope differs" at `changes_vm.rs:168-179`. It also runs after an installer fails on a VM created under an earlier approved profile.
+   - `validate_instance` (`workspace.rs:164-166`) and creation both rebuild the VM's expected configuration from that profile. Once it is deleted, a VM created with the declared size no longer matches the defaults.
+   - From then on, every later change set with the same runtime refuses with "explicit migration required" (`changes_vm.rs:176-179`).
+   - **Inferred, not run:** start, verify and checkpoint go through `validate_instance` or `checked_instance`, so they likely refuse that VM too, until someone repairs it by hand as root.
+   - **Fix:** delete the profile only if this execution wrote it, i.e. there was no profile before and the provision step reached its write.
+
+3. **The new egress refusal isn't tested for the case where all of a recipe's egress is already granted** (`changes_runtime.rs:1062-1074` region of the tests, i.e. `unsupported_runtime_never_falls_back…`).
+   - The test only inserts entries into `p.diff.egress`, and `p.recipe` is `None`.
+   - The manifest-egress branch (`changes_runtime.rs:195-197`) therefore has no coverage. That branch is what refuses a bot recipe whose egress is all covered by the `ws-<name>` baseline, so its diff shows no egress.
+   - **Fix:** add a case with a `Prepared` recipe whose manifest declares egress but whose `diff.egress` is empty.
+
+Still to do before merge: fix finding 1 (and ideally 2), then run the live `cargo xtask itest changeset` and the bot-bridge routing checks on the ProBook.

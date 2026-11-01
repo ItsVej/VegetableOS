@@ -17,7 +17,10 @@ fn inventory_and_arguments_are_closed() {
             "checkpoint",
             "ledger_query",
             "metrics",
-            "panic"
+            "panic",
+            "propose_change",
+            "install_recipe",
+            "add_skill"
         ]
     );
     for tool in inventory()["tools"].as_array().unwrap() {
@@ -289,6 +292,7 @@ fn request(name: &str, arguments: Value) -> Value {
     call
 }
 #[tokio::test]
+#[allow(clippy::too_many_lines)] // Exercises the complete closed tool inventory.
 async fn real_calls_relay_bound_errors_audit_and_missing_id() {
     let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
@@ -315,6 +319,10 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
     });
     for name in TOOLS {
         let arguments = match *name {
+            "propose_change" | "install_recipe" => {
+                json!({"node":"local","workspace":"demo","recipe":"codex"})
+            }
+            "add_skill" => json!({"node":"local","workspace":"demo","skill":"a".repeat(64)}),
             "start_task" => json!({"node":"local","template":"demo"}),
             "stop_task" | "checkpoint" => json!({"node":"local","task":"demo"}),
             _ => json!({"node":"local"}),
@@ -610,4 +618,33 @@ async fn metrics_reads_real_scoped_rollups_without_writes_or_relay() {
         assert_eq!(result["error"]["code"], -32602);
     }
     assert_eq!(std::fs::read(&path).unwrap(), before);
+}
+
+#[test]
+fn changeset_mcp_is_request_only() {
+    for name in ["approve_change", "approve", "apply", "consume"] {
+        assert!(
+            command(
+                name,
+                json!({"node":"local","workspace":"demo","assertion":{}})
+            )
+            .is_err()
+        );
+    }
+    for name in ["propose_change", "install_recipe", "add_skill"] {
+        assert!(
+            command(
+                name,
+                json!({"node":"local","workspace":"demo","recipe":"codex","assertion":{}})
+            )
+            .is_err()
+        );
+        assert!(
+            command(
+                name,
+                json!({"node":"local","workspace":"demo","recipe":"codex","approved":true})
+            )
+            .is_err()
+        );
+    }
 }

@@ -203,6 +203,53 @@ pub fn request(root: &Path, body: &str, rp: &str, domains: &Domains) -> Result<V
     let id = veg_common::identity::digest_hex(bytes.as_bytes());
     Ok(json!({"id":id,"request":value}))
 }
+/// Exact durable desired selection included in the node-computed signed diff.
+/// # Errors
+/// Refuses absent, corrupt or legacy queue state.
+pub fn selection(root: &Path) -> Result<Value, String> {
+    let db = database(root)?;
+    selection_from(&db)
+}
+fn selection_from(db: &rusqlite::Connection) -> Result<Value, String> {
+    let (revision, body): (i64, String) = db
+        .query_row("SELECT revision,body FROM desired WHERE slot=1", [], |r| {
+            Ok((r.get(0)?, r.get(1)?))
+        })
+        .map_err(|_| "current Rakazo desired slot required")?;
+    let value: Value = serde_json::from_str(&body).map_err(|e| e.to_string())?;
+    let config: Configuration =
+        serde_json::from_value(value["configuration"].clone()).map_err(|e| e.to_string())?;
+    config.validate()?;
+    if revision < 1 || value["revision"] != revision || value["recipe"] != "rakazo" {
+        return Err("corrupt Rakazo desired slot".into());
+    }
+    Ok(
+        json!({"revision":revision,"manifest_sha256":value["manifest_sha256"],
+        "configuration":config,"configuration_sha256":veg_common::identity::digest_hex(
+            &serde_json::to_vec(&config).map_err(|e| e.to_string())?)}),
+    )
+}
+/// Hold the SQLite writer slot across verification and every execution effect.
+/// Caller additionally holds the node operation lock.
+/// # Errors
+/// Refuses a replaced revision or digest before invoking the executor.
+pub fn with_selection<T>(
+    root: &Path,
+    signed: &Value,
+    execute: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let mut db = database(root)?;
+    let tx = db
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    if &selection_from(&tx)? != signed {
+        return Err("Rakazo desired revision/configuration drifted".into());
+    }
+    let result = execute()?;
+    tx.commit().map_err(|e| e.to_string())?;
+    Ok(result)
+}
+
 /// # Errors
 /// Returns an error on corrupt or unsafe state. Only the current revision is eligible.
 pub fn status(root: &Path) -> Result<Value, String> {
@@ -237,6 +284,71 @@ fn safe_path(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn signed_slot_is_idempotent_and_refuses_each_drift_before_effects() {
+        let temp = tempfile::tempdir().unwrap();
+        let body = r#"{"guest_hostname":"bot.example.net","agents":[{"id":"lead","role":"Lead","delegates":[]}]}"#;
+        super::request(temp.path(), body, "owner.test", &domains()).unwrap();
+        let signed = selection(temp.path()).unwrap();
+        super::request(temp.path(), body, "owner.test", &domains()).unwrap();
+        assert_eq!(selection(temp.path()).unwrap(), signed);
+        for field in [
+            "revision",
+            "manifest_sha256",
+            "configuration_sha256",
+            "configuration",
+        ] {
+            let mut changed = signed.clone();
+            changed[field] = Value::Null;
+            assert!(
+                with_selection(temp.path(), &changed, || -> Result<(), String> {
+                    panic!("drift reached executor")
+                })
+                .is_err()
+            );
+        }
+        for _ in 0..2 {
+            with_selection(temp.path(), &signed, || Ok(())).unwrap();
+        }
+        assert!(
+            with_selection(temp.path(), &signed, || -> Result<(), String> {
+                Err("step failed".into())
+            })
+            .is_err()
+        );
+        assert_eq!(selection(temp.path()).unwrap(), signed);
+        super::request(
+            temp.path(),
+            &body.replace("Lead", "Changed"),
+            "owner.test",
+            &domains(),
+        )
+        .unwrap();
+        assert!(
+            with_selection(temp.path(), &signed, || -> Result<(), String> {
+                panic!("stale revision reached executor")
+            })
+            .is_err()
+        );
+    }
+    #[test]
+    fn slot_writer_lock_spans_execution() {
+        let temp = tempfile::tempdir().unwrap();
+        let body = r#"{"guest_hostname":"bot.example.net","agents":[{"id":"lead","role":"Lead","delegates":[]}]}"#;
+        super::request(temp.path(), body, "owner.test", &domains()).unwrap();
+        let signed = selection(temp.path()).unwrap();
+        with_selection(temp.path(), &signed, || {
+            let other = database(temp.path())?;
+            other.busy_timeout(std::time::Duration::ZERO).unwrap();
+            assert!(
+                other
+                    .execute("UPDATE desired SET revision=revision+1", [])
+                    .is_err()
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
     fn domains() -> Domains {
         Domains {
             owner_access_zone: "owner.test".into(),

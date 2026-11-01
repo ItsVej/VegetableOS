@@ -143,6 +143,120 @@
           }
         }
       }
+    },
+    "runtime": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vcpu",
+            "memory_gib",
+            "disk_gib",
+            "bridge",
+            "reserved_address",
+            "ingress_ports",
+            "guest_docker_override"
+          ],
+          "properties": {
+            "vcpu": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "memory_gib": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256
+            },
+            "disk_gib": {
+              "type": "integer",
+              "minimum": 12,
+              "maximum": 2048
+            },
+            "bridge": {
+              "enum": ["workspace", "operator", "bot"]
+            },
+            "reserved_address": {
+              "enum": [null, "10.231.0.2", "10.232.0.2"]
+            },
+            "ingress_ports": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "guest_docker_override": {
+              "type": "boolean"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "bridge": {
+                    "const": "workspace"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "reserved_address": {
+                    "const": null
+                  },
+                  "guest_docker_override": {
+                    "const": false
+                  },
+                  "ingress_ports": {
+                    "const": []
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "bridge": {
+                    "const": "operator"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "reserved_address": {
+                    "const": "10.232.0.2"
+                  },
+                  "guest_docker_override": {
+                    "const": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "bridge": {
+                    "const": "bot"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "reserved_address": {
+                    "const": "10.231.0.2"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
     }
   },
   "required": [
@@ -156,6 +270,7 @@
     "mcp",
     "installer",
     "artifacts",
-    "licenses"
+    "licenses",
+    "runtime"
   ]
 }

@@ -188,3 +188,27 @@ it("shows raw expiry, local time and a refreshing remaining-minute count", async
     vi.useRealTimers();
   }
 });
+it("renders the complete node change-set diff and binds every field to the challenge", async () => {
+  const diff = JSON.stringify({
+    recipe: "rakazo",
+    recipe_digest: "a".repeat(64),
+    egress: ["exp.host:443"],
+    egress_expires_utc: 1800000000,
+    ports: [8080],
+    credential_types: ["broker-task-token"],
+    skills: [],
+  });
+  const operation = { ...op, kind: "change-set", target: "bot", parameters: { canonical_diff: diff } };
+  const value = { operation, digest: hex(await operationDigest(operation)) };
+  const { container } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
+  expect(container.querySelector("pre")?.textContent).toBe(diff);
+  expect(container.textContent).toContain(new Date(1800000000 * 1000).toLocaleString());
+  expect(container.textContent).toContain("Existing shorter expiries are retained");
+  await expect(verifiedChallenge(value)).resolves.toHaveLength(32);
+  await expect(
+    verifiedChallenge({
+      ...value,
+      operation: { ...operation, parameters: { canonical_diff: diff.replace("8080", "22") } },
+    }),
+  ).rejects.toThrow("Digest mismatch");
+});

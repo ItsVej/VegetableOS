@@ -136,8 +136,23 @@ fn replay_and_reopen() {
         let mut f = Fixture::new(ed);
         let o = f.issue();
         let a = f.good(&o, 0);
+        assert_eq!(
+            f.store
+                .consume_checked(&o, &a, || Err("state drift".into()))
+                .unwrap_err()
+                .to_string(),
+            "state drift"
+        );
         f.store.consume_at(&o, &a, 100).unwrap();
-        assert!(f.store.consume_at(&o, &a, 100).is_err());
+        assert_eq!(
+            f.store
+                .consume_checked(&o, &a, || panic!(
+                    "replay must fail before drift validation"
+                ))
+                .unwrap_err()
+                .to_string(),
+            "approval already consumed"
+        );
         drop(f.store);
         f.store = Store::open(f.dir.path(), "node-a").unwrap();
         assert!(f.store.consume_at(&o, &a, 100).is_err());
@@ -823,4 +838,25 @@ fn concurrent_bootstrap_starts_only_latest_can_finish() {
     store
         .bootstrap_finish(&registration_response(&key, true, &options[latest]))
         .unwrap();
+}
+
+#[test]
+fn changeset_exact_diff_requires_node_passkey_and_rejects_replay() {
+    let mut f = Fixture::new(false);
+    let parameters = BTreeMap::from([(
+        "canonical_diff".into(),
+        "{\"ports\":[8080],\"recipe_digest\":\"pinned\"}".into(),
+    )]);
+    let o = f
+        .store
+        .issue_at("change-set", "bot", parameters, 100, 100)
+        .unwrap();
+    let assertion = f.good(&o, 1);
+    let mut drifted = o.clone();
+    drifted
+        .parameters
+        .insert("canonical_diff".into(), "{\"ports\":[22]}".into());
+    assert!(f.store.consume_at(&drifted, &assertion, 100).is_err());
+    f.store.consume_at(&o, &assertion, 100).unwrap();
+    assert!(f.store.consume_at(&o, &assertion, 100).is_err());
 }

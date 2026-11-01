@@ -16,6 +16,14 @@ pub(crate) fn resolve_template(value: Value) -> Result<String, String> {
 }
 pub(crate) fn run(args: &[String]) -> Result<Value, String> {
     match args {
+        [action, body]
+            if matches!(
+                action.as_str(),
+                "propose_change" | "install_recipe" | "add_skill"
+            ) =>
+        {
+            crate::changes_runtime::request(action, body)
+        }
         [action] if action == "nodes" || action == "status" => {
             let node: Value = serde_json::from_slice(
                 &std::fs::read("/var/lib/vegetableos/tls/local.json").map_err(|e| e.to_string())?,
@@ -79,6 +87,18 @@ pub(crate) fn run(args: &[String]) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fleet_transport_cannot_select_approval_or_supply_an_assertion() {
+        for action in ["approve", "apply", "assertion", "approved=true"] {
+            assert!(run(&[action.into(), "{}".into()]).is_err());
+        }
+        for body in [
+            r#"{"workspace":"demo","recipe":"codex","skill":null,"assertion":{}}"#,
+            r#"{"workspace":"demo","recipe":"codex","skill":null,"approved":true}"#,
+        ] {
+            assert!(serde_json::from_str::<veg_node::changes::Request>(body).is_err());
+        }
+    }
     #[test]
     fn template_cannot_select_a_command_or_image() {
         assert_eq!(

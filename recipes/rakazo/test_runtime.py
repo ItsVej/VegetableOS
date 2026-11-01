@@ -19,6 +19,54 @@ ROOT = Path(__file__).parent
 CONFIG = dict(guest_hostname='bot.example.net',guest_zone='example.net',owner_access_zone='owner.test',owner_hostnames=['fleet.owner.test'])
 
 class RuntimeTests(unittest.TestCase):
+    def test_prepare_retry_preserves_secrets_and_refuses_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)/'runtime'
+            image='sha256:'+'a'*64
+            prepare(CONFIG,image,'x'*32,output)
+            secrets={name:(output/name).read_bytes() for name in ('db-password','runtime.json')}
+            prepare(CONFIG,image,'y'*32,output)
+            self.assertEqual((output/'task-token').read_text(),'y'*32)
+            for name,value in secrets.items():
+                self.assertEqual((output/name).read_bytes(),value)
+            for config,digest in [(dict(CONFIG,guest_hostname='other.example.net'),image),
+                                  (CONFIG,'sha256:'+'b'*64)]:
+                with self.assertRaises(ValueError): prepare(config,digest,'z'*32,output)
+            (output/'daemon.json').write_text('{}')
+            with self.assertRaises(ValueError): prepare(CONFIG,image,'z'*32,output)
+            self.assertEqual((output/'task-token').read_text(),'y'*32)
+
+    def test_prepare_partial_and_symlink_refused(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)/'runtime';output.mkdir()
+            with self.assertRaises(ValueError): prepare(CONFIG,'sha256:'+'a'*64,'x'*32,output)
+        with tempfile.TemporaryDirectory() as directory:
+            output=Path(directory)/'runtime'
+            prepare(CONFIG,'sha256:'+'a'*64,'x'*32,output)
+            (output/'task-token').unlink()
+            (output/'task-token').symlink_to(output/'db-password')
+            with self.assertRaises(ValueError): prepare(CONFIG,'sha256:'+'a'*64,'x'*32,output)
+
+    def test_prepare_each_persisted_step_refuses_damage(self):
+        for name in ('compose.json','daemon.json','deployment.json','start.cjs',
+                     'origin.json','data/public/phone.html','data/public/connect-phone.js',
+                     'db-password','runtime.json','preparation.json'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as directory:
+                output=Path(directory)/'runtime'
+                prepare(CONFIG,'sha256:'+'a'*64,'x'*32,output)
+                (output/name).write_text('{}')
+                with self.assertRaises(ValueError):
+                    prepare(CONFIG,'sha256:'+'a'*64,'y'*32,output)
+                self.assertEqual((output/'task-token').read_text(),'x'*32)
+
+    def test_install_retry_and_drift(self):
+        with tempfile.TemporaryDirectory() as directory:
+            command=[sys.executable,str(ROOT/'install.py'),directory]
+            subprocess.run(command,check=True,capture_output=True)
+            subprocess.run(command,check=True,capture_output=True)
+            (Path(directory)/'opt/vegetableos/rakazo/runtime.py').write_text('# drift')
+            self.assertNotEqual(subprocess.run(command,capture_output=True).returncode,0)
+
     def test_manifest_pins(self):
         raw = (ROOT / 'manifest.json').read_bytes()
         self.assertEqual(hashlib.sha256(raw).hexdigest(), (ROOT / 'manifest.sha256').read_text().strip())

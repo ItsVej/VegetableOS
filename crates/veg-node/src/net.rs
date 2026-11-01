@@ -473,7 +473,11 @@ pub fn ensure_operator() -> Result<(), String> {
         commands.push(json!({"add":{"table":{"family":family,"name":"veg_operator"}}}));
         commands.push(json!({"delete":{"table":{"family":family,"name":"veg_operator"}}}));
     }
-    commands.extend(operator_objects().into_iter().map(|o| json!({"add":o})));
+    commands.extend(
+        approved_operator_objects()?
+            .into_iter()
+            .map(|o| json!({"add":o})),
+    );
     crate::workspace::command(
         "/usr/sbin/nft",
         &["-j", "-f", "-"],
@@ -553,11 +557,16 @@ fn validate_operator() -> Result<(), String> {
         None,
     )?)
     .map_err(|e| e.to_string())?;
-    validate_fence(&live, operator_objects(), "veg_operator")
+    validate_fence(&live, approved_operator_objects()?, "veg_operator")
 }
 
 /// Recheck the live fence and require a successful validation in this boot.
 pub fn check_operator() -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("operator-fence-check", Value::Null) {
+        return result.map(|_| ());
+    }
+
     let boot =
         std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(|e| e.to_string())?;
     require_operator_boot(
@@ -662,9 +671,188 @@ fn operator_objects() -> Vec<Value> {
     objects
 }
 
+// A separate /30 overlaps only the allocator's excluded host range. It supplies
+// a more-specific route to .2; workspace reservations start at 10.231.1.1.
+fn bot_objects(ports: &std::collections::BTreeSet<u16>) -> Vec<Value> {
+    fn translate(value: &mut Value) {
+        match value {
+            Value::String(s) => {
+                let replacement = match s.as_str() {
+                    "veg_operator" => "veg_bot",
+                    "vegbr-op" => "vegbr-bot",
+                    "op-*" => "bot-*",
+                    "10.232.0.1" => "10.231.0.1",
+                    "10.232.0.2" => "10.231.0.2",
+                    _ => return,
+                };
+                replacement.clone_into(s);
+            }
+            Value::Array(a) => a.iter_mut().for_each(translate),
+            Value::Object(o) => o.values_mut().for_each(translate),
+            _ => (),
+        }
+    }
+    let mut objects = operator_objects();
+    for object in &mut objects {
+        translate(object);
+    }
+    scoped_ingress(objects, ports, false)
+}
+fn scoped_ingress(
+    objects: Vec<Value>,
+    ports: &std::collections::BTreeSet<u16>,
+    operator: bool,
+) -> Vec<Value> {
+    if ports.is_empty() {
+        return objects;
+    }
+    let (bridge, table, host, guest) = if operator {
+        ("vegbr-op", "veg_operator", "10.232.0.1", "10.232.0.2")
+    } else {
+        ("vegbr-bot", "veg_bot", "10.231.0.1", "10.231.0.2")
+    };
+    let mut result = Vec::new();
+    for object in objects {
+        let rule = &object["rule"];
+        // Insert once before the first drop in each chain. No forwarding exception.
+        if rule["expr"][0]["match"]["right"] == bridge
+            && rule["expr"][2].get("drop").is_some()
+            && rule["chain"] != "forward"
+            && rule["family"] != "arp"
+        {
+            let outgoing = rule["chain"] == "output";
+            let key = if rule["family"] == "bridge" {
+                if outgoing { "obrname" } else { "ibrname" }
+            } else if outgoing {
+                "oifname"
+            } else {
+                "iifname"
+            };
+            let payload = |protocol: &str, field: &str, right: Value| json!({"match":{"op":"==","left":{"payload":{"protocol":protocol,"field":field}},"right":right}});
+            let mut expr = vec![
+                json!({"match":{"op":"==","left":{"meta":{"key":key}},"right":bridge}}),
+                payload("ip", "saddr", json!(if outgoing { host } else { guest })),
+                payload("ip", "daddr", json!(if outgoing { guest } else { host })),
+                payload(
+                    "tcp",
+                    if outgoing { "dport" } else { "sport" },
+                    json!({"set":ports}),
+                ),
+            ];
+            if !outgoing {
+                expr.push(json!({"match":{"op":"==","left":{"ct":{"key":"state"}},"right":"established"}}));
+            }
+            expr.push(json!({"counter":{"packets":0,"bytes":0}}));
+            expr.push(json!({"accept":null}));
+            result.push(json!({"rule":{"family":rule["family"],"table":table,"chain":rule["chain"],"expr":expr}}));
+        }
+        result.push(object);
+    }
+    result
+}
+pub(crate) fn ensure_bot(ports: &std::collections::BTreeSet<u16>) -> Result<(), String> {
+    crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
+    crate::workspace::command("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
+    bridge_filtering()?;
+    let mut commands = Vec::new();
+    for family in ["bridge", "inet", "arp"] {
+        commands.push(json!({"add":{"table":{"family":family,"name":"veg_bot"}}}));
+        commands.push(json!({"delete":{"table":{"family":family,"name":"veg_bot"}}}));
+    }
+    commands.extend(bot_objects(ports).into_iter().map(|o| json!({"add":o})));
+    crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "-f", "-"],
+        Some(&json!({"nftables":commands}).to_string()),
+    )?;
+    let mut config = bridge_config();
+    config["ipv4.address"] = json!("10.231.0.1/30");
+    if crate::incus::api("GET", "/networks/vegbr-bot", None, true)?.is_none() {
+        crate::incus::api(
+            "POST",
+            "/networks",
+            Some(&json!({"name":"vegbr-bot","type":"bridge","config":config})),
+            false,
+        )?;
+    }
+    disable_forwarding(std::path::Path::new(
+        "/proc/sys/net/ipv4/conf/vegbr-bot/forwarding",
+    ))?;
+    check_bot(ports)
+}
+pub(crate) fn check_bot(ports: &std::collections::BTreeSet<u16>) -> Result<(), String> {
+    bridge_filtering()?;
+    let mut config = bridge_config();
+    config["ipv4.address"] = json!("10.231.0.1/30");
+    let live = crate::incus::api("GET", "/networks/vegbr-bot", None, false)?
+        .ok_or("bot bridge missing")?;
+    let actual = live["config"]
+        .as_object()
+        .ok_or("bot bridge config missing")?;
+    if live["type"] != "bridge"
+        || live["managed"] != true
+        || config
+            .as_object()
+            .ok_or("bot config")?
+            .iter()
+            .any(|(k, v)| actual.get(k) != Some(v))
+        || actual
+            .keys()
+            .any(|k| config.get(k).is_none() && !k.starts_with("volatile."))
+    {
+        return Err("conflicting bot bridge configuration".into());
+    }
+    if std::fs::read_to_string("/proc/sys/net/ipv4/conf/vegbr-bot/forwarding")
+        .map_err(|e| e.to_string())?
+        .trim()
+        != "0"
+    {
+        return Err("bot forwarding must be off".into());
+    }
+    let addresses: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/ip",
+        &["-json", "address", "show", "dev", "vegbr-bot"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    if !addresses.as_array().is_some_and(|a| {
+        a.len() == 1
+            && a[0]["addr_info"].as_array().is_some_and(|i| {
+                i.len() == 1
+                    && i[0]["family"] == "inet"
+                    && i[0]["local"] == "10.231.0.1"
+                    && i[0]["prefixlen"] == 30
+            })
+    }) {
+        return Err("bot bridge kernel addresses differ from pin".into());
+    }
+    let live: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "list", "ruleset"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    validate_fence(&live, bot_objects(ports), "veg_bot")
+}
+
 #[cfg(test)]
 mod operator_tests {
     use super::*;
+    #[test]
+    fn operator_start_never_reaches_incus_without_validated_fence() {
+        crate::panic::EFFECT.with(|effect| {
+            *effect.borrow_mut() = Some(Box::new(|name, _| {
+                assert_eq!(name, "operator-fence-check");
+                Err("operator fence has not been validated in this boot".into())
+            }));
+        });
+        assert_eq!(
+            start_operator().unwrap_err(),
+            "operator fence has not been validated in this boot"
+        );
+        crate::panic::EFFECT.with(|effect| *effect.borrow_mut() = None);
+    }
+
     #[test]
     fn operator_boot_record_refuses_missing_and_stale() {
         let temp = tempfile::tempdir().unwrap();
@@ -1053,5 +1241,61 @@ mod t3_tests {
                 serde_json::from_str(&live.to_string().replace("10.231.2.3", replacement)).unwrap();
             assert!(validate_at(&bad, &addresses).is_err());
         }
+    }
+}
+
+fn approved_operator_objects() -> Result<Vec<Value>, String> {
+    let path = std::path::Path::new("/var/lib/vegetableos/operator-ingress.json");
+    crate::init::safe_path(path)?;
+    let ports = match std::fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::collections::BTreeSet::new(),
+        Err(e) => return Err(e.to_string()),
+    };
+    Ok(scoped_ingress(operator_objects(), &ports, true))
+}
+
+#[cfg(test)]
+mod bot_tests {
+    use super::*;
+    #[test]
+    fn bot_fence_is_exact_and_independent() {
+        let ports = [8080].into_iter().collect();
+        let expected = bot_objects(&ports);
+        let live: Value = serde_json::from_str(include_str!("../tests/bot-nft.json")).unwrap();
+        assert_eq!(live["nftables"], json!(expected));
+        assert!(validate_fence(&live, expected.clone(), "veg_bot").is_ok());
+        assert!(validate_fence(&live, operator_objects(), "veg_operator").is_err());
+        for (i, object) in expected.iter().enumerate() {
+            if let Some(expr) = object["rule"]["expr"].as_array() {
+                for j in 0..expr.len() {
+                    let mut bad = live.clone();
+                    bad["nftables"][i]["rule"]["expr"]
+                        .as_array_mut()
+                        .unwrap()
+                        .remove(j);
+                    if normalize(bad["nftables"][i].clone()) != normalize(object.clone()) {
+                        assert!(validate_fence(&bad, expected.clone(), "veg_bot").is_err());
+                    }
+                }
+                if object["rule"]["chain"] == "forward" {
+                    assert!(expr.iter().all(|e| e.get("accept").is_none()));
+                }
+            }
+        }
+        for (from, to) in [
+            ("10.231.0.1", "192.168.1.200"),
+            ("10.231.0.2", "10.231.1.2"),
+            ("8080", "8081"),
+            ("vegbr-bot", "vegbr-ws"),
+            ("established", "new"),
+        ] {
+            let bad: Value = serde_json::from_str(&live.to_string().replace(from, to)).unwrap();
+            assert!(validate_fence(&bad, expected.clone(), "veg_bot").is_err());
+        }
+        let op = scoped_ingress(operator_objects(), &ports, true);
+        let text = serde_json::to_string(&op).unwrap();
+        assert!(!text.contains("10.231."));
+        assert!(text.contains("8080"));
     }
 }

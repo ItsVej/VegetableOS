@@ -47,6 +47,13 @@ export function ApprovalScreen({
     return <p role="alert">Invalid canonical operation. Refusing to sign.</p>;
   }
   const op = pending.operation;
+  let egressExpiry: number | undefined;
+  try {
+    const diff = JSON.parse(op.parameters.canonical_diff ?? "null");
+    if (typeof diff?.egress_expires_utc === "number") egressExpiry = diff.egress_expires_utc;
+  } catch {
+    /* Canonical parameters remain visible below. */
+  }
   const hidden =
     [op.kind, op.node, op.target, ...Object.keys(op.parameters)].some((v) => visibleText(v, true) !== v) ||
     Object.values(op.parameters).some((v) => visibleText(v) !== v);
@@ -91,6 +98,15 @@ export function ApprovalScreen({
               </dd>
             </div>
           ))}
+          {egressExpiry !== undefined && (
+            <div>
+              <dt>Egress grant expiry</dt>
+              <dd>
+                {new Date(egressExpiry * 1000).toLocaleString()} (local time). Existing shorter expiries are
+                retained; active grants are not extended.
+              </dd>
+            </div>
+          )}
           <dt>Single-use ID</dt>
           <dd>{op.id.map((x) => x.toString(16).padStart(2, "0")).join("")}</dd>
           <dt>Expires (Unix seconds)</dt>

@@ -162,7 +162,13 @@ fn desired_at(project: &str, address: &str) -> Value {
         "expanded_devices":devices(project, address), "expanded_config":config(project)})
 }
 pub(crate) fn validate_instance(instance: &Value, project: &str) -> Result<(), String> {
-    let expected = desired_at(project, &network_address(project)?);
+    let mut expected = desired_at(project, &network_address(project)?);
+    apply_profile(
+        project,
+        &mut expected,
+        "expanded_config",
+        "expanded_devices",
+    )?;
     for key in ["name", "type", "profiles", "expanded_devices"] {
         if instance[key] != expected[key] {
             return Err(format!(
@@ -506,14 +512,9 @@ fn create(project: &str, size: u64) -> Result<(), String> {
     )?;
     // On interruption, retain partial state rather than deleting an object we
     // cannot prove we created. A rerun reports it for explicit operator cleanup.
-    crate::incus::api(
-        "POST",
-        "/instances",
-        Some(
-            &json!({"name":format!("ws-{project}"),"type":"virtual-machine","profiles":[],"config":config(project),"devices":devices(project, &network_address(project)?),"source":{"type":"image","fingerprint":fingerprint}}),
-        ),
-        false,
-    )?;
+    let mut spec = json!({"name":format!("ws-{project}"),"type":"virtual-machine","profiles":[],"config":config(project),"devices":devices(project, &network_address(project)?),"source":{"type":"image","fingerprint":fingerprint}});
+    apply_profile(project, &mut spec, "config", "devices")?;
+    crate::incus::api("POST", "/instances", Some(&spec), false)?;
     let instance = checked_instance(project)?;
     crate::snapshot::guest_image(project, &instance)?;
     crate::t3_access::sync()?;
@@ -645,6 +646,7 @@ fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(), String> 
                 crate::snapshot::forget(project)?;
                 println!("WORKSPACE-UNCHANGED: {project} already absent");
             }
+            crate::changes_runtime::forget(project)?;
             // Reservations are permanent tombstones: holes break linear probing.
             crate::t3_access::sync()?;
             crate::net::ensure()?;
@@ -826,6 +828,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
             },
         )
     }
+}
+
+// Root-owned approved envelope, written only after exact change-set authorization.
+fn apply_profile(
+    project: &str,
+    spec: &mut Value,
+    config: &str,
+    devices: &str,
+) -> Result<(), String> {
+    if let Some(runtime) = crate::changes_vm::workspace_profile(project)? {
+        crate::changes_vm::profile_values(spec, &runtime, config, devices);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

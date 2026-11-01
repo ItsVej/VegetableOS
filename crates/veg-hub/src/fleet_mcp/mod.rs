@@ -30,6 +30,9 @@ pub const TOOLS: &[&str] = &[
     "ledger_query",
     "metrics",
     "panic",
+    "propose_change",
+    "install_recipe",
+    "add_skill",
 ];
 const ROOT: &str = "/var/lib/vegetableos/fleet-mcp";
 const CONFIG: &str = "/etc/vegetableos/fleet-mcp.json";
@@ -157,6 +160,27 @@ fn command(name: &str, value: Value) -> Result<(String, Vec<String>), &'static s
     if !TOOLS.contains(&name) {
         return Err("unknown tool");
     }
+    if matches!(name, "propose_change" | "install_recipe" | "add_skill") {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Selection {
+            node: String,
+            workspace: String,
+            recipe: Option<String>,
+            skill: Option<String>,
+        }
+        let a: Selection = serde_json::from_value(value).map_err(|_| "invalid selection")?;
+        if !identifier(&a.node)
+            || !identifier(&a.workspace)
+            || a.recipe.is_some() == a.skill.is_some()
+            || (name == "install_recipe" && a.recipe.is_none())
+            || (name == "add_skill" && a.skill.is_none())
+        {
+            return Err("select one catalog recipe or skill");
+        }
+        let body = json!({"workspace":a.workspace,"recipe":a.recipe,"skill":a.skill}).to_string();
+        return Ok((a.node, vec!["fleet".into(), name.into(), body]));
+    }
     let a: Arguments = serde_json::from_value(value).map_err(|_| "invalid arguments")?;
     if !identifier(&a.node) {
         return Err("invalid node");
@@ -190,6 +214,11 @@ fn inventory() -> Value {
     json!({"tools":TOOLS.iter().map(|name| {
         let mut properties = json!({"node":{"type":"string","maxLength":40}});
         let mut required = vec!["node"];
+        if matches!(*name,"propose_change" | "install_recipe" | "add_skill") {
+            properties["workspace"]=json!({"type":"string","maxLength":40}); required.push("workspace");
+            properties["recipe"]=json!({"type":"string","maxLength":128});
+            properties["skill"]=json!({"type":"string","pattern":"^[0-9a-f]{64}$"});
+        }
         if *name == "start_task" { properties["template"] = json!({"type":"string","maxLength":40}); required.push("template"); }
         if matches!(*name, "stop_task" | "checkpoint") { properties["task"] = json!({"type":"string","maxLength":40}); required.push("task"); }
         if *name == "ledger_query" { properties["after"] = json!({"type":"integer","minimum":0}); properties["limit"] = json!({"type":"integer","minimum":1,"maximum":50}); }
@@ -324,7 +353,16 @@ async fn rpc(
                     .map(Json)
                     .map_err(|error| (fail(error), "monitoring unavailable".into()))
                 } else {
-                    (app.relay)(node, args).await
+                    let response = (app.relay)(node.clone(), args).await;
+                    if let Ok(Json(v)) = &response
+                        && v.get("operation").is_some()
+                    {
+                        let mut inbox = app.inbox.lock().await;
+                        if inbox.requests.len() < 128 {
+                            inbox.requests.push((node, v.clone()));
+                        }
+                    }
+                    response
                 };
                 let completed = result.is_ok();
                 let mut content = match result {

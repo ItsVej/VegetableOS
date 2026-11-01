@@ -528,6 +528,34 @@ impl Store {
     pub fn consume(&mut self, expected: &Operation, assertion: &PublicKeyCredential) -> Result<()> {
         self.consume_with_clock(expected, assertion, now)
     }
+    /// Validate current node state after the replay check, before consuming approval.
+    /// # Errors
+    /// Rejects replay, state drift, invalid assertions and storage failures.
+    pub fn consume_checked(
+        &mut self,
+        expected: &Operation,
+        assertion: &PublicKeyCredential,
+        validate: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        if expected.node != self.node {
+            return Err("destination node mismatch".into());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let consumed: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM consumed WHERE id=?1)",
+            [expected.id.as_slice()],
+            |r| r.get(0),
+        )?;
+        if consumed {
+            return Err("approval already consumed".into());
+        }
+        validate()?;
+        verify(&tx, expected, assertion, now()?)?;
+        tx.commit()?;
+        Ok(())
+    }
     #[cfg(test)]
     fn consume_at(
         &mut self,

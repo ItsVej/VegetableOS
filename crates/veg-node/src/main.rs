@@ -2,6 +2,8 @@
 mod admission;
 mod approve;
 mod bootstrap;
+mod changes_runtime;
+mod changes_vm;
 mod dashboard_console;
 mod export;
 mod fleet_mcp;

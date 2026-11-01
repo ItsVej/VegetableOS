@@ -39,7 +39,7 @@ fn root() -> std::path::PathBuf {
     Path::new(ROOT).into()
 }
 #[cfg(test)]
-thread_local! { static TEST_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) }; }
+thread_local! { pub(crate) static TEST_ROOT: std::cell::RefCell<Option<std::path::PathBuf>> = const { std::cell::RefCell::new(None) }; }
 fn marker() -> std::path::PathBuf {
     root().join("panic.json")
 }
@@ -656,6 +656,7 @@ fn apply(a: Approval) -> Result<Value, String> {
     }
     match op.kind.as_str() {
         "thaw" if op.target == "node" => thaw(op, a.assertion),
+        "change-set" => crate::changes_runtime::apply(op, a.assertion),
         "egress" | "publish" => {
             allow_operations()?;
             crate::approve::relay(op, &a.assertion)?;

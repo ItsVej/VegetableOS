@@ -109,5 +109,14 @@
       "component": "cairo",
       "license": "MPL-1.1"
     }
-  ]
+  ],
+  "runtime": {
+    "vcpu": 4,
+    "memory_gib": 8,
+    "disk_gib": 32,
+    "bridge": "bot",
+    "reserved_address": "10.231.0.2",
+    "ingress_ports": [8080],
+    "guest_docker_override": true
+  }
 }

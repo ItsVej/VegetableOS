@@ -7,6 +7,7 @@ pub(crate) enum Kind {
     Clean,
     Crash,
     Tenant,
+    Change,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct Snapshot {
@@ -19,7 +20,7 @@ pub(crate) struct Snapshot {
     guest_image: Option<Value>,
 }
 impl Snapshot {
-    fn parse(name: &str) -> Result<Self, String> {
+    pub(crate) fn parse(name: &str) -> Result<Self, String> {
         let parts: Vec<_> = name.split('-').collect();
         if parts.len() != 3 {
             return Err("invalid snapshot name".into());
@@ -28,6 +29,7 @@ impl Snapshot {
             "clean" => Kind::Clean,
             "crash" => Kind::Crash,
             "tenant" => Kind::Tenant,
+            "change" => Kind::Change,
             _ => return Err("invalid snapshot kind".into()),
         };
         let number = |s: &str| -> Result<u64, String> {
@@ -62,7 +64,7 @@ impl Snapshot {
     fn expires(&self) -> u64 {
         self.created.saturating_add(match self.kind {
             Kind::Clean => 7 * 86400,
-            Kind::Crash | Kind::Tenant => 86400,
+            Kind::Crash | Kind::Tenant | Kind::Change => 86400,
         })
     }
 }
@@ -74,7 +76,10 @@ fn prunable(rows: &[Snapshot], now: u64, limit: usize, protected: &[&str]) -> Ve
         .filter(|s| s.kind == Kind::Clean)
         .max_by_key(|s| s.order())
         .map(|s| s.name.as_str());
-    let mut sorted: Vec<_> = rows.iter().filter(|s| s.kind != Kind::Tenant).collect();
+    let mut sorted: Vec<_> = rows
+        .iter()
+        .filter(|s| matches!(s.kind, Kind::Clean | Kind::Crash))
+        .collect();
     sorted.sort_by_key(|s| s.order());
     let protected =
         |s: &Snapshot| newest == Some(s.name.as_str()) || protected.contains(&s.name.as_str());
@@ -208,7 +213,15 @@ pub(crate) fn require_no_guest_image(project: &str) -> Result<(), String> {
     Ok(())
 }
 pub(crate) fn guest_image(project: &str, instance: &Value) -> Result<Value, String> {
-    let dir = directory(project)?;
+    guest_image_with_persistence(project, instance, true)
+}
+fn guest_image_with_persistence(
+    project: &str,
+    instance: &Value,
+    persist: bool,
+) -> Result<Value, String> {
+    let dir = root().join(project);
+    safe_path(&dir)?;
     let path = dir.join("guest-image.json");
     safe_path(&path)?;
     match fs::read(&path) {
@@ -232,11 +245,13 @@ pub(crate) fn guest_image(project: &str, instance: &Value) -> Result<Value, Stri
                 .filter(|f| f.len() == 64 && f.bytes().all(|b| b.is_ascii_hexdigit()))
                 .ok_or("missing or invalid guest image fingerprint")?;
             let image = json!({"version":version,"fingerprint":fingerprint});
-            durable(
-                &dir,
-                "guest-image.json",
-                &serde_json::to_vec(&image).map_err(|e| e.to_string())?,
-            )?;
+            if persist {
+                durable(
+                    &directory(project)?,
+                    "guest-image.json",
+                    &serde_json::to_vec(&image).map_err(|e| e.to_string())?,
+                )?;
+            }
             Ok(image)
         }
         Err(e) => Err(e.to_string()),
@@ -265,9 +280,15 @@ fn remove(dir: &Path, name: &str) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
-    let dir = directory(project)?;
+    let dir = root().join(project);
+    safe_path(&dir)?;
+    let entries = match fs::read_dir(&dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    };
     let mut rows = Vec::new();
-    for entry in fs::read_dir(&dir).map_err(|e| e.to_string())? {
+    for entry in entries {
         let entry = entry.map_err(|e| e.to_string())?;
         let name = entry
             .file_name()
@@ -357,10 +378,13 @@ fn verify_pair(project: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 fn prune(project: &str, limit: usize, protected: &[&str]) -> Result<(), String> {
-    prune_class(project, limit, protected, false)
+    prune_class(project, limit, protected, Kind::Crash)
 }
 fn tenant_prunable(rows: &[Snapshot], now: u64, limit: usize) -> Vec<String> {
-    let mut rows: Vec<_> = rows.iter().filter(|s| s.kind == Kind::Tenant).collect();
+    scoped_prunable(rows, now, limit, Kind::Tenant)
+}
+fn scoped_prunable(rows: &[Snapshot], now: u64, limit: usize, kind: Kind) -> Vec<String> {
+    let mut rows: Vec<_> = rows.iter().filter(|s| s.kind == kind).collect();
     rows.sort_by_key(|s| s.order());
     rows.iter()
         .enumerate()
@@ -372,24 +396,36 @@ fn tenant_prunable(rows: &[Snapshot], now: u64, limit: usize) -> Vec<String> {
         .collect()
 }
 fn tenant_budget(rows: &[Snapshot], now: u64, interval: u64) -> Result<(), String> {
+    scoped_budget(rows, now, interval, Kind::Tenant)
+}
+pub(crate) fn scoped_budget(
+    rows: &[Snapshot],
+    now: u64,
+    interval: u64,
+    kind: Kind,
+) -> Result<(), String> {
     if rows
         .iter()
-        .any(|s| s.kind == Kind::Tenant && now < s.created.saturating_add(interval))
+        .any(|s| s.kind == kind && now < s.created.saturating_add(interval))
     {
-        return Err("tenant checkpoint rate limit".into());
+        return Err(format!(
+            "{} checkpoint rate limit",
+            if kind == Kind::Change {
+                "change"
+            } else {
+                "tenant"
+            }
+        ));
     }
     Ok(())
 }
-fn prune_class(
-    project: &str,
-    limit: usize,
-    protected: &[&str],
-    tenant: bool,
-) -> Result<(), String> {
+fn prune_class(project: &str, limit: usize, protected: &[&str], kind: Kind) -> Result<(), String> {
     allow_start(project)?; // An interrupted restore pins every pair for recovery.
     let all = rows(project)?;
-    for name in if tenant {
+    for name in if kind == Kind::Tenant {
         tenant_prunable(&all, clock()?, limit)
+    } else if kind == Kind::Change {
+        scoped_prunable(&all, clock()?, limit, kind)
     } else {
         prunable(&all, clock()?, limit, protected)
     } {
@@ -407,7 +443,13 @@ fn prune_class(
     }
     if rows(project)?
         .iter()
-        .filter(|s| (s.kind == Kind::Tenant) == tenant)
+        .filter(|s| {
+            if matches!(kind, Kind::Tenant | Kind::Change) {
+                s.kind == kind
+            } else {
+                matches!(s.kind, Kind::Clean | Kind::Crash)
+            }
+        })
         .count()
         > limit
     {
@@ -460,7 +502,7 @@ fn recover_pending(
     let owner = if marker.exists() {
         let name = fs::read_to_string(&marker).map_err(|e| e.to_string())?;
         let snapshot = Snapshot::parse(&name)?;
-        if !matches!(snapshot.kind, Kind::Crash | Kind::Tenant) {
+        if !matches!(snapshot.kind, Kind::Crash | Kind::Tenant | Kind::Change) {
             return Err("invalid capture freeze marker".into());
         }
         Some(name)
@@ -478,6 +520,7 @@ fn recover_pending(
         .filter(|e| {
             e.file_name().to_string_lossy().starts_with("crash-")
                 || e.file_name().to_string_lossy().starts_with("tenant-")
+                || e.file_name().to_string_lossy().starts_with("change-")
         })
         .map(|e| {
             safe_path(&e.path())?;
@@ -485,7 +528,10 @@ fn recover_pending(
                 serde_json::from_slice(&fs::read(e.path()).map_err(|e| e.to_string())?)
                     .map_err(|e| e.to_string())?;
             if e.file_name().to_str() != Some(&format!("{}.json", record.snapshot.name))
-                || !matches!(record.snapshot.kind, Kind::Crash | Kind::Tenant)
+                || !matches!(
+                    record.snapshot.kind,
+                    Kind::Crash | Kind::Tenant | Kind::Change
+                )
             {
                 return Err("invalid crash journal record".into());
             }
@@ -555,6 +601,31 @@ fn freeze_for_capture(
     durable(dir, CAPTURE_FREEZE, name.as_bytes())?;
     freeze()
 }
+/// Read-only admission under workspace.lock, before any approval consumption or capture.
+pub(crate) fn change_admit(project: &str, free: bool) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("change-admit", serde_json::json!(free)) {
+        return result.map(|_| ());
+    }
+    crate::panic::allow_operations()?;
+    allow_start(project)?;
+    let instance = ws::checked_instance(project)?;
+    if instance["status_code"] != 103 {
+        return Err("change checkpoint requires running VM".into());
+    }
+    guest_image_with_persistence(project, &instance, false)?;
+    if free {
+        let interval = std::env::var("VEG_TENANT_CHECKPOINT_INTERVAL_SECONDS")
+            .map_or(Ok(600), |s| {
+                s.parse::<u64>().map_err(|_| "invalid checkpoint interval")
+            })?;
+        if interval == 0 {
+            return Err("checkpoint interval must be positive".into());
+        }
+        scoped_budget(&rows(project)?, clock()?, interval, Kind::Change)?;
+    }
+    crate::pool::snapshot_admit()
+}
 #[allow(clippy::too_many_lines)] // Keep panic admission, retention and paired capture in one auditable sequence.
 pub(crate) fn capture(
     project: &str,
@@ -563,7 +634,7 @@ pub(crate) fn capture(
 ) -> Result<Option<Snapshot>, String> {
     // Tenant captures must refuse before pruning or freezing, including when only the
     // broker revocation or nft fence survived panic. The caller holds the workspace lock.
-    if kind == Kind::Tenant {
+    if matches!(kind, Kind::Tenant | Kind::Change) {
         crate::panic::allow_operations()?;
     }
     // A crash capture freezes the VM, and resuming it needs the full (broker and nft) panic
@@ -582,16 +653,18 @@ pub(crate) fn capture(
     if instance["status_code"] != expected {
         return Err("clean capture requires stopped VM; crash capture requires running VM".into());
     }
-    if kind == Kind::Tenant {
-        let interval = std::env::var("VEG_TENANT_CHECKPOINT_INTERVAL_SECONDS")
-            .map_or(Ok(600), |s| {
-                s.parse::<u64>().map_err(|_| "invalid checkpoint interval")
-            })?;
-        if interval == 0 {
-            return Err("checkpoint interval must be positive".into());
+    if matches!(kind, Kind::Tenant | Kind::Change) {
+        if kind == Kind::Tenant {
+            let interval = std::env::var("VEG_TENANT_CHECKPOINT_INTERVAL_SECONDS")
+                .map_or(Ok(600), |s| {
+                    s.parse::<u64>().map_err(|_| "invalid checkpoint interval")
+                })?;
+            if interval == 0 {
+                return Err("checkpoint interval must be positive".into());
+            }
+            tenant_budget(&rows(project)?, clock()?, interval)?;
         }
-        tenant_budget(&rows(project)?, clock()?, interval)?;
-        prune_class(project, 7, &[], true)?;
+        prune_class(project, 7, &[], kind)?;
     } else {
         prune(project, CAP - 1, protected)?;
     }
@@ -612,6 +685,8 @@ pub(crate) fn capture(
         .map_err(|e| e.to_string())?;
     let label = if kind == Kind::Clean {
         "clean"
+    } else if kind == Kind::Change {
+        "change"
     } else if kind == Kind::Tenant {
         "tenant"
     } else {
@@ -955,7 +1030,8 @@ fn tick() -> Result<(), String> {
                     }
                 })?;
             }
-            prune_class(project, 8, &[], true)?;
+            prune_class(project, 8, &[], Kind::Tenant)?;
+            prune_class(project, 8, &[], Kind::Change)?;
             prune(project, CAP, &[])?;
             if instance["status_code"] == 103 {
                 capture(project, Kind::Crash, &[])?;
@@ -1537,6 +1613,57 @@ mod tests {
             latest_tenant("alpha").unwrap(),
             json!({"snapshot":"tenant-10-1","timestamp":10})
         );
+        let dir = directory("alpha").unwrap();
+        durable(&dir, CAPTURE_FREEZE, s.name.as_bytes()).unwrap();
+        recover_pending(&dir, true, || Ok(())).unwrap();
+        allow_start("alpha").unwrap();
+    }
+    #[test]
+    fn admission_reads_do_not_create_snapshot_or_image_records() {
+        let dir = tempfile::tempdir().unwrap();
+        TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let instance = json!({"expanded_config":{"image.version":"test","volatile.base_image":"a".repeat(64)}});
+        assert!(rows("demo").unwrap().is_empty());
+        allow_start("demo").unwrap();
+        guest_image_with_persistence("demo", &instance, false).unwrap();
+        assert!(!dir.path().join("demo").exists());
+        TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
+    #[test]
+    fn repeated_changes_cannot_evict_owner_or_tenant_history() {
+        let owner: Vec<_> = (0..64)
+            .map(|n| {
+                Snapshot::parse(&format!(
+                    "{}-1-{n}",
+                    if n % 2 == 0 { "clean" } else { "crash" }
+                ))
+                .unwrap()
+            })
+            .collect();
+        let mut rows = owner.clone();
+        rows.push(Snapshot::parse("tenant-1-0").unwrap());
+        let mut captured = 0;
+        for now in 1000..65000 {
+            if scoped_budget(&rows, now, 600, Kind::Change).is_ok() {
+                let pruned = scoped_prunable(&rows, now, 7, Kind::Change);
+                assert!(pruned.iter().all(|n| n.starts_with("change-")));
+                rows.retain(|s| !pruned.contains(&s.name));
+                rows.push(Snapshot::parse(&format!("change-{now}-0")).unwrap());
+                captured += 1;
+            }
+        }
+        assert!(captured > 64);
+        assert_eq!(rows.iter().filter(|s| s.kind == Kind::Change).count(), 8);
+        assert!(owner.iter().all(|s| rows.iter().any(|r| r.name == s.name)));
+        assert!(rows.iter().any(|s| s.name == "tenant-1-0"));
+        assert!(prunable(&rows, 65000, CAP, &[]).is_empty());
+        assert!(scoped_budget(&rows, 1, 600, Kind::Change).is_err());
+    }
+    #[test]
+    fn change_checkpoint_freeze_recovery_uses_its_own_class() {
+        let _journal = Journal::new();
+        let s = Snapshot::parse("change-10-1").unwrap();
+        save("alpha", &s, true, true).unwrap();
         let dir = directory("alpha").unwrap();
         durable(&dir, CAPTURE_FREEZE, s.name.as_bytes()).unwrap();
         recover_pending(&dir, true, || Ok(())).unwrap();

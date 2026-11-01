@@ -1,0 +1,1886 @@
+{
+  "nftables": [
+    {
+      "table": {
+        "family": "bridge",
+        "name": "veg_bot"
+      }
+    },
+    {
+      "chain": {
+        "family": "bridge",
+        "hook": "prerouting",
+        "name": "prerouting",
+        "policy": "accept",
+        "prio": -150,
+        "table": "veg_bot",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "prerouting",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "ibrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "type",
+                  "protocol": "ether"
+                }
+              },
+              "op": "==",
+              "right": "arp"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "operation",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": ["request", "reply"]
+              }
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "prerouting",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "ibrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "type",
+                  "protocol": "ether"
+                }
+              },
+              "op": "==",
+              "right": "ip"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "protocol",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "tcp"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "dport",
+                  "protocol": "tcp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": [4750, 8444]
+              }
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_bot",
+        "chain": "prerouting",
+        "expr": [
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "meta": {
+                  "key": "ibrname"
+                }
+              },
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "saddr"
+                }
+              },
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "daddr"
+                }
+              },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "tcp",
+                  "field": "sport"
+                }
+              },
+              "right": {
+                "set": [8080]
+              }
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "ct": {
+                  "key": "state"
+                }
+              },
+              "right": "established"
+            }
+          },
+          {
+            "counter": {
+              "packets": 0,
+              "bytes": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "chain": "prerouting",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "ibrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "chain": {
+        "family": "bridge",
+        "hook": "input",
+        "name": "input",
+        "policy": "accept",
+        "prio": -150,
+        "table": "veg_bot",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "ibrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "type",
+                  "protocol": "ether"
+                }
+              },
+              "op": "==",
+              "right": "arp"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "operation",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": ["request", "reply"]
+              }
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "ibrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "type",
+                  "protocol": "ether"
+                }
+              },
+              "op": "==",
+              "right": "ip"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "protocol",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "tcp"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "dport",
+                  "protocol": "tcp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": [4750, 8444]
+              }
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_bot",
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "meta": {
+                  "key": "ibrname"
+                }
+              },
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "saddr"
+                }
+              },
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "daddr"
+                }
+              },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "tcp",
+                  "field": "sport"
+                }
+              },
+              "right": {
+                "set": [8080]
+              }
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "ct": {
+                  "key": "state"
+                }
+              },
+              "right": "established"
+            }
+          },
+          {
+            "counter": {
+              "packets": 0,
+              "bytes": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "ibrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "chain": {
+        "family": "bridge",
+        "hook": "forward",
+        "name": "forward",
+        "policy": "accept",
+        "prio": -150,
+        "table": "veg_bot",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "forward",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "ibrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "forward",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "obrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "chain": {
+        "family": "bridge",
+        "hook": "output",
+        "name": "output",
+        "policy": "accept",
+        "prio": -150,
+        "table": "veg_bot",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "obrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "type",
+                  "protocol": "ether"
+                }
+              },
+              "op": "==",
+              "right": "arp"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "operation",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": ["request", "reply"]
+              }
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "obrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "type",
+                  "protocol": "ether"
+                }
+              },
+              "op": "==",
+              "right": "ip"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "protocol",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "tcp"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "sport",
+                  "protocol": "tcp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": [4750, 8444]
+              }
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "ct": {
+                  "key": "state"
+                }
+              },
+              "op": "==",
+              "right": "established"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_bot",
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "meta": {
+                  "key": "obrname"
+                }
+              },
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "saddr"
+                }
+              },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "daddr"
+                }
+              },
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "tcp",
+                  "field": "dport"
+                }
+              },
+              "right": {
+                "set": [8080]
+              }
+            }
+          },
+          {
+            "counter": {
+              "packets": 0,
+              "bytes": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "obrname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "bridge",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "table": {
+        "family": "inet",
+        "name": "veg_bot"
+      }
+    },
+    {
+      "set": {
+        "family": "inet",
+        "flags": ["dynamic"],
+        "name": "egress_sources",
+        "size": 65535,
+        "table": "veg_bot",
+        "type": "ipv4_addr"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "hook": "input",
+        "name": "input",
+        "policy": "accept",
+        "prio": 0,
+        "table": "veg_bot",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "nfproto"
+                }
+              },
+              "op": "==",
+              "right": "ipv4"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "l4proto"
+                }
+              },
+              "op": "==",
+              "right": "tcp"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "dport",
+                  "protocol": "tcp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": [4750, 8444]
+              }
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "ct": {
+                  "key": "state"
+                }
+              },
+              "op": "==",
+              "right": "new"
+            }
+          },
+          {
+            "set": {
+              "elem": {
+                "payload": {
+                  "field": "saddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "add",
+              "set": "@egress_sources",
+              "stmt": [
+                {
+                  "ct count": {
+                    "inv": true,
+                    "val": 64
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "nfproto"
+                }
+              },
+              "op": "==",
+              "right": "ipv4"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "l4proto"
+                }
+              },
+              "op": "==",
+              "right": "tcp"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "dport",
+                  "protocol": "tcp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": [4750, 8444]
+              }
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_bot",
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "saddr"
+                }
+              },
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "daddr"
+                }
+              },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "tcp",
+                  "field": "sport"
+                }
+              },
+              "right": {
+                "set": [8080]
+              }
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "ct": {
+                  "key": "state"
+                }
+              },
+              "right": "established"
+            }
+          },
+          {
+            "counter": {
+              "packets": 0,
+              "bytes": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "bot-*"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "hook": "forward",
+        "name": "forward",
+        "policy": "accept",
+        "prio": 0,
+        "table": "veg_bot",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "forward",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "forward",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "forward",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "bot-*"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "forward",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "bot-*"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "hook": "output",
+        "name": "output",
+        "policy": "accept",
+        "prio": 0,
+        "table": "veg_bot",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "nfproto"
+                }
+              },
+              "op": "==",
+              "right": "ipv4"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "l4proto"
+                }
+              },
+              "op": "==",
+              "right": "tcp"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr",
+                  "protocol": "ip"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "sport",
+                  "protocol": "tcp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": [4750, 8444]
+              }
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "ct": {
+                  "key": "state"
+                }
+              },
+              "op": "==",
+              "right": "established"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_bot",
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "saddr"
+                }
+              },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "ip",
+                  "field": "daddr"
+                }
+              },
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": {
+                "payload": {
+                  "protocol": "tcp",
+                  "field": "dport"
+                }
+              },
+              "right": {
+                "set": [8080]
+              }
+            }
+          },
+          {
+            "counter": {
+              "packets": 0,
+              "bytes": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "vegbr-bot"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "bot-*"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "inet",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "table": {
+        "family": "arp",
+        "name": "veg_bot"
+      }
+    },
+    {
+      "chain": {
+        "family": "arp",
+        "hook": "input",
+        "name": "input",
+        "policy": "accept",
+        "prio": -300,
+        "table": "veg_bot",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "bot-*"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "operation",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": ["request", "reply"]
+              }
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "arp",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "input",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "iifname"
+                }
+              },
+              "op": "==",
+              "right": "bot-*"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "arp",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "chain": {
+        "family": "arp",
+        "hook": "output",
+        "name": "output",
+        "policy": "accept",
+        "prio": -300,
+        "table": "veg_bot",
+        "type": "filter"
+      }
+    },
+    {
+      "rule": {
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "bot-*"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "daddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.2"
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "operation",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": {
+                "set": ["request", "reply"]
+              }
+            }
+          },
+          {
+            "match": {
+              "left": {
+                "payload": {
+                  "field": "saddr ip",
+                  "protocol": "arp"
+                }
+              },
+              "op": "==",
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "accept": null
+          }
+        ],
+        "family": "arp",
+        "table": "veg_bot"
+      }
+    },
+    {
+      "rule": {
+        "chain": "output",
+        "expr": [
+          {
+            "match": {
+              "left": {
+                "meta": {
+                  "key": "oifname"
+                }
+              },
+              "op": "==",
+              "right": "bot-*"
+            }
+          },
+          {
+            "counter": {
+              "bytes": 0,
+              "packets": 0
+            }
+          },
+          {
+            "drop": null
+          }
+        ],
+        "family": "arp",
+        "table": "veg_bot"
+      }
+    }
+  ]
+}

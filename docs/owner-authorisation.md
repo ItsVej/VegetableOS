@@ -309,9 +309,14 @@ must reject truncated requests. The broker stores at most 1 KiB of request bytes
 response when the retained body is truncated. Guest-chosen repo, branch, head or
 text never provides authority. Tenant checkpoints take the full panic check (barrier files, broker revocation
 and nft fence) before pruning or capture; active or unverifiable containment refuses
-the checkpoint. Tenant checkpoints use an isolated retention class (eight
-pairs, with expired pairs removed by the tick after 24 hours) and a node-enforced
-interval of 600 seconds per workspace. Operators may
+the checkpoint. Tenant checkpoints and change-set checkpoints each use their own
+isolated retention class (eight pairs, with expired pairs removed by the tick
+after 24 hours). Tenant checkpoints and free change sets have a node-enforced
+interval of 600 seconds per workspace; passkey-approved change sets bypass the
+interval while retaining the eight-pair cap. Free change admission occurs before
+freezing or writes, and feasible approved-change refusals precede approval
+consumption. Identical re-installs without additions skip checkpoints.
+Operators may
 set `VEG_TENANT_CHECKPOINT_INTERVAL_SECONDS` to a positive number in the node
 tenant service environment; the workspace lock serialises budget checks and capture.
 The broker sees only `/run/vegetableos/node-tenant.sock`, with fixed identity,
