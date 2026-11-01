@@ -45,6 +45,7 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                 serde_json::from_str(&line).map_err(|_| "invalid command")?;
             let mut b = control.lock().map_err(|_| "lock")?;
             match v["command"].as_str() {
+                Some("monitoring") => Ok(b.monitoring_percent().to_string()),
                 Some("panic_status") => {
                     Ok(if b.panic_status()? { "active" } else { "clear" }.into())
                 }

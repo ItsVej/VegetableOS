@@ -286,3 +286,17 @@ dialog::backdrop {
   color: #70420c;
   font-weight: 650;
 }
+
+.metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 1rem;
+}
+.metric-card {
+  padding: 1rem;
+  border: 1px solid currentColor;
+  border-radius: 0.5rem;
+}
+.metric-card meter {
+  width: 100%;
+}

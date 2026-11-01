@@ -1,0 +1,429 @@
+//! Five-minute last-observation rollups, seven-day retention and fixed cardinality.
+//! SQLite reuses freed pages; `max_page_count` is a hard 1 GiB ceiling (no WAL).
+use crate::alerts::{self, Notification};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde_json::{Value, json};
+use veg_common::monitoring::Sample;
+pub const RETENTION: i64 = 7 * 86400;
+#[derive(Debug)]
+pub struct Store {
+    db: Connection,
+}
+/// Clone the database handle under the inbox lock, then do all SQLite work on
+/// the blocking pool under its own mutex. Never hold the inbox across disk I/O.
+pub async fn run<T: Send + 'static>(
+    inbox: &std::sync::Arc<tokio::sync::Mutex<crate::nodeapi::Inbox>>,
+    work: impl FnOnce(&mut Store) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let store = inbox
+        .lock()
+        .await
+        .monitoring
+        .clone()
+        .ok_or("monitoring unavailable")?;
+    tokio::task::spawn_blocking(move || {
+        let mut guard = store.lock().map_err(|_| "monitoring mutex poisoned")?;
+        work(&mut guard)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+impl Store {
+    pub fn open(path: &std::path::Path) -> Result<Self, String> {
+        let db = Connection::open(path).map_err(|e| e.to_string())?;
+        db.busy_timeout(std::time::Duration::from_secs(1))
+            .map_err(|e| e.to_string())?;
+        db.execute_batch("PRAGMA journal_mode=DELETE; PRAGMA max_page_count=262144;
+            CREATE TABLE IF NOT EXISTS samples(node TEXT NOT NULL,bucket INTEGER NOT NULL,observed INTEGER NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(node,bucket));
+            CREATE TABLE IF NOT EXISTS nodes(node TEXT PRIMARY KEY,last_seen INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS alerts(id INTEGER PRIMARY KEY AUTOINCREMENT,node TEXT NOT NULL,workspace TEXT NOT NULL,rule TEXT NOT NULL,observed INTEGER NOT NULL,bucket INTEGER NOT NULL,UNIQUE(node,workspace,rule,bucket));
+            CREATE TABLE IF NOT EXISTS offline(node TEXT PRIMARY KEY);
+            CREATE TABLE IF NOT EXISTS missing(node TEXT NOT NULL,workspace TEXT NOT NULL,since INTEGER NOT NULL,PRIMARY KEY(node,workspace));").map_err(|e|e.to_string())?;
+        Ok(Self { db })
+    }
+    pub fn register(&self, node: &str, now: i64) -> Result<(), String> {
+        if !veg_common::validation::valid_team(node) {
+            return Err("invalid node".into());
+        }
+        self.db
+            .execute(
+                "INSERT OR IGNORE INTO nodes VALUES(?,?)",
+                params![node, now],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    pub fn ingest(&mut self, node: &str, sample: &Sample, now: i64) -> Result<(), String> {
+        let mut sample = sample.clone();
+        let dropped = sample.sanitize_workspaces();
+        if dropped > 0 {
+            eprintln!("monitoring: dropped {dropped} invalid workspace entries");
+        }
+        sample.validate()?;
+        if !veg_common::validation::valid_team(node)
+            || now < 0
+            || serde_json::to_vec(&sample)
+                .map_err(|e| e.to_string())?
+                .len()
+                > 16384
+        {
+            return Err("invalid telemetry".into());
+        }
+        let tx = self.db.transaction().map_err(|e| e.to_string())?;
+        age_nodes(&tx, now)?;
+        let recovered = tx
+            .execute("DELETE FROM offline WHERE node=?", [node])
+            .map_err(|e| e.to_string())?;
+        if recovered > 0 {
+            record(&tx, node, "", "node_recovered", now)?;
+        }
+        let count: i64 = tx
+            .query_row("SELECT count(*) FROM nodes WHERE node<>?", [node], |r| {
+                r.get(0)
+            })
+            .map_err(|e| e.to_string())?;
+        if count >= 16 {
+            return Err("node limit".into());
+        }
+        tx.execute("INSERT INTO nodes VALUES(?,?) ON CONFLICT(node) DO UPDATE SET last_seen=excluded.last_seen",params![node,now]).map_err(|e|e.to_string())?;
+        tx.execute("INSERT INTO samples VALUES(?,?,?,?) ON CONFLICT(node,bucket) DO UPDATE SET observed=excluded.observed,payload=excluded.payload",params![node,now/300,now,serde_json::to_string(&sample).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;
+        for (workspace, rule) in alerts::rules(&sample) {
+            record(&tx, node, &workspace, rule, now)?;
+        }
+        // Only absence of metrics for a host-reported running VM is a stuck signal.
+        // Idle CPU is never interpreted as stuck. Recovery/removal resets the timer.
+        let mut previous = tx
+            .prepare("SELECT workspace FROM missing WHERE node=?")
+            .map_err(|e| e.to_string())?;
+        let names = previous
+            .query_map([node], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        drop(previous);
+        for name in names {
+            if !sample
+                .workspaces
+                .get(&name)
+                .is_some_and(|m| m.get("metrics_missing") == Some(&1.0))
+            {
+                tx.execute(
+                    "DELETE FROM missing WHERE node=? AND workspace=?",
+                    params![node, name],
+                )
+                .map_err(|e| e.to_string())?;
+            }
+        }
+        for (name, m) in &sample.workspaces {
+            if m.get("metrics_missing") == Some(&1.0) {
+                tx.execute(
+                    "INSERT OR IGNORE INTO missing VALUES(?,?,?)",
+                    params![node, name, now],
+                )
+                .map_err(|e| e.to_string())?;
+                let since: i64 = tx
+                    .query_row(
+                        "SELECT since FROM missing WHERE node=? AND workspace=?",
+                        params![node, name],
+                        |r| r.get(0),
+                    )
+                    .map_err(|e| e.to_string())?;
+                if now - since >= alerts::STUCK_SECONDS {
+                    record(&tx, node, name, "stuck_vm", now)?;
+                }
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        self.maintain(now)
+    }
+    pub fn maintain(&mut self, now: i64) -> Result<(), String> {
+        let tx = self.db.transaction().map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM samples WHERE observed<=?", [now - RETENTION])
+            .map_err(|e| e.to_string())?;
+        tx.execute("DELETE FROM alerts WHERE observed<=?", [now - RETENTION])
+            .map_err(|e| e.to_string())?;
+        age_nodes(&tx, now)?;
+        let mut stmt = tx
+            .prepare("SELECT node FROM nodes WHERE last_seen<=? AND node NOT IN (SELECT node FROM offline)")
+            .map_err(|e| e.to_string())?;
+        let nodes = stmt
+            .query_map([now - alerts::OFFLINE_SECONDS], |r| r.get::<_, String>(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        drop(stmt);
+        for node in nodes {
+            tx.execute("INSERT INTO offline VALUES(?)", [&node])
+                .map_err(|e| e.to_string())?;
+            record(&tx, &node, "", "node_offline", now)?;
+        }
+        tx.commit().map_err(|e| e.to_string())
+    }
+    /// Read-only fleet MCP seam. Caller must authenticate and authorize the exact
+    /// node/workspace before invoking; this function only reads and never approves. At most 2016 points;
+    /// workspace projection never returns another workspace's measurements.
+    pub fn query(&self, node: &str, workspace: Option<&str>) -> Result<Value, String> {
+        let mut stmt = self
+            .db
+            .prepare(
+                "SELECT observed,payload FROM samples WHERE node=? ORDER BY bucket DESC LIMIT 2016",
+            )
+            .map_err(|e| e.to_string())?;
+        let points = stmt
+            .query_map([node], |r| {
+                Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut result = Vec::new();
+        for row in points {
+            let (time, text) = row.map_err(|e| e.to_string())?;
+            let s: Sample = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+            result.push(json!({"observed_at":time,"metrics":match workspace {Some(w)=>s.workspaces.get(w).cloned().unwrap_or_default(),None=>s.host}}));
+        }
+        result.reverse();
+        let workspaces: Vec<String> = if workspace.is_none() {
+            let latest: Option<String> = self
+                .db
+                .query_row(
+                    "SELECT payload FROM samples WHERE node=? ORDER BY bucket DESC LIMIT 1",
+                    [node],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            match latest {
+                Some(text) => serde_json::from_str::<Sample>(&text)
+                    .map_err(|e| e.to_string())?
+                    .workspaces
+                    .into_keys()
+                    .collect(),
+                None => Vec::new(),
+            }
+        } else {
+            Vec::new()
+        };
+        let after: i64 = self
+            .db
+            .query_row(
+                "SELECT coalesce(max(id),0)-256 FROM alerts WHERE node=?",
+                [node],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        let notifications = self.notifications(node, after)?;
+        let notifications: Vec<_> = notifications
+            .into_iter()
+            .filter(|a| workspace.is_none_or(|w| a.workspace.is_empty() || a.workspace == w))
+            .collect();
+        Ok(
+            json!({"node":node,"workspace":workspace,"trust":"untrusted","workspaces":workspaces,"points":result,"alerts":notifications}),
+        )
+    }
+    /// Push hook: bounded persisted events after a delivery cursor, with fixed rule names.
+    pub fn notifications(&self, node: &str, after: i64) -> Result<Vec<Notification>, String> {
+        let mut stmt=self.db.prepare("SELECT id,node,workspace,rule,observed FROM alerts WHERE node=? AND id>? ORDER BY id LIMIT 256").map_err(|e|e.to_string())?;
+        stmt.query_map(params![node, after], |r| {
+            Ok(Notification {
+                id: r.get(0)?,
+                node: r.get(1)?,
+                workspace: r.get(2)?,
+                rule: r.get(3)?,
+                observed_at: r.get(4)?,
+            })
+        })
+        .map_err(|e| e.to_string())?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())
+    }
+    pub fn nodes(&self) -> Result<Value, String> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT node,last_seen FROM nodes ORDER BY node LIMIT 16")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(json!({"node":r.get::<_,String>(0)?,"last_seen":r.get::<_,i64>(1)?}))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(json!(rows))
+    }
+}
+fn age_nodes(db: &Connection, now: i64) -> Result<(), String> {
+    for table in ["missing", "offline"] {
+        db.execute(
+            &format!(
+                "DELETE FROM {table} WHERE node IN (SELECT node FROM nodes WHERE last_seen<=?)"
+            ),
+            [now - RETENTION],
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    db.execute("DELETE FROM nodes WHERE last_seen<=?", [now - RETENTION])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn record(
+    db: &Connection,
+    node: &str,
+    workspace: &str,
+    rule: &str,
+    now: i64,
+) -> Result<(), String> {
+    // Thresholds deduplicate by five-minute bucket. Liveness transitions are
+    // already edge-triggered by the persistent offline table, including recovery.
+    db.execute(
+        "INSERT OR IGNORE INTO alerts(node,workspace,rule,observed,bucket) VALUES(?,?,?,?,?)",
+        params![
+            node,
+            workspace,
+            rule,
+            now,
+            if matches!(rule, "node_offline" | "node_recovered") {
+                now
+            } else {
+                now / 300
+            }
+        ],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+pub fn now() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(i64::MAX))
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rollups_pruning_and_liveness() {
+        let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let mut s = Sample::default();
+        s.host.insert("cpu_percent".into(), 10.0);
+        s.workspaces
+            .insert("vm".into(), [("metrics_missing".into(), 1.0)].into());
+        db.ingest("node", &s, 1000).unwrap();
+        s.host.insert("cpu_percent".into(), 20.0);
+        db.ingest("node", &s, 1001).unwrap();
+        assert_eq!(
+            db.query("node", None).unwrap()["points"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            db.query("node", None).unwrap()["points"][0]["metrics"]["cpu_percent"],
+            20.0
+        );
+        db.maintain(1180).unwrap();
+        assert!(db.notifications("node", 0).unwrap().is_empty());
+        db.maintain(1181).unwrap();
+        assert_eq!(db.notifications("node", 0).unwrap()[0].rule, "node_offline");
+        db.ingest("node", &s, 1299).unwrap();
+        assert!(
+            !db.notifications("node", 0)
+                .unwrap()
+                .iter()
+                .any(|a| a.rule == "stuck_vm")
+        );
+        db.ingest("node", &s, 1300).unwrap();
+        assert!(
+            db.notifications("node", 0)
+                .unwrap()
+                .iter()
+                .any(|a| a.rule == "stuck_vm")
+        );
+        db.maintain(1300 + RETENTION).unwrap();
+        assert!(
+            db.query("node", None).unwrap()["points"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            db.query("node", Some("vm")).unwrap()["points"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+}
+
+#[cfg(test)]
+mod persistence_tests {
+    use super::*;
+    #[test]
+    fn persistence_projection_cursor_and_limits() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("monitoring.sqlite");
+        let mut s = Sample::default();
+        s.host.insert("pool_data_percent".into(), 80.0);
+        s.workspaces
+            .insert("one".into(), [("memory_bytes".into(), 123.0)].into());
+        s.workspaces
+            .insert("two".into(), [("memory_bytes".into(), 456.0)].into());
+        let mut store = Store::open(&path).unwrap();
+        store.ingest("node", &s, 1000).unwrap();
+        let cursor = store.notifications("node", 0).unwrap()[0].id;
+        drop(store);
+        let mut store = Store::open(&path).unwrap();
+        let projection = store.query("node", Some("one")).unwrap();
+        assert_eq!(projection["points"][0]["metrics"]["memory_bytes"], 123.0);
+        assert!(!projection.to_string().contains("456"));
+        store.maintain(1000 + RETENTION).unwrap();
+        store.ingest("node", &s, 1001 + RETENTION).unwrap();
+        assert!(
+            store
+                .notifications("node", cursor)
+                .unwrap()
+                .iter()
+                .all(|n| n.id > cursor)
+        );
+        for i in 0..15 {
+            store
+                .ingest(&format!("node-{i}"), &Sample::default(), 1001 + RETENTION)
+                .unwrap();
+        }
+        assert!(store.ingest("extra", &s, 1001 + RETENTION).is_err());
+    }
+}
+
+#[cfg(test)]
+mod outage_tests {
+    use super::*;
+    #[test]
+    fn outages_are_persistent_edges_and_old_nodes_release_capacity() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("metrics.sqlite");
+        let mut store = Store::open(&path).unwrap();
+        for i in 0..16 {
+            store
+                .ingest(&format!("n-{i}"), &Sample::default(), 1000)
+                .unwrap();
+        }
+        for time in [1180, 1500, 1800] {
+            store.maintain(time).unwrap();
+        }
+        assert_eq!(store.notifications("n-0", 0).unwrap().len(), 1);
+        drop(store);
+        let mut store = Store::open(&path).unwrap();
+        store.maintain(2100).unwrap();
+        assert_eq!(store.notifications("n-0", 0).unwrap().len(), 1);
+        store.ingest("n-0", &Sample::default(), 2101).unwrap();
+        let events = store.notifications("n-0", 0).unwrap();
+        assert_eq!(events[1].rule, "node_recovered");
+        store.maintain(2281).unwrap();
+        assert_eq!(
+            store.notifications("n-0", 0).unwrap()[2].rule,
+            "node_offline"
+        );
+        store
+            .ingest("new", &Sample::default(), 1000 + RETENTION)
+            .unwrap();
+        assert_eq!(store.nodes().unwrap().as_array().unwrap().len(), 2);
+    }
+}

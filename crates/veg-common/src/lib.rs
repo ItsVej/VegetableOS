@@ -39,3 +39,5 @@ pub mod tls;
 pub mod authz;
 
 pub mod tunnel;
+
+pub mod monitoring;

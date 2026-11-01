@@ -1,10 +1,12 @@
 //! Host-only hub ingress and owner API/static listener. Nodes remain the approval authority.
+mod alerts;
 mod api;
 mod authz;
 mod fleet_mcp;
 mod nodeapi;
 mod openapi;
 mod owner;
+mod rollup;
 mod r#static;
 use authz::{Listener, Principal};
 use std::{
@@ -55,7 +57,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // IPv4 node ingress only; owner bind is deliberately not configurable yet.
     let nodes = TcpListener::bind("0.0.0.0:9443").await?;
     let owners = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 9080))).await?;
-    let inbox = Arc::default();
+    let monitoring_path = state.join("monitoring.sqlite");
+    let node_id = tls.node_id.clone();
+    let store = tokio::task::spawn_blocking(move || {
+        let store = rollup::Store::open(&monitoring_path)?;
+        store.register(&node_id, rollup::now())?;
+        Ok::<_, String>(store)
+    })
+    .await??;
+    let inbox = Arc::new(tokio::sync::Mutex::new(nodeapi::Inbox {
+        monitoring: Some(Arc::new(std::sync::Mutex::new(store))),
+        ..Default::default()
+    }));
+    let maintenance = inbox.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            if let Err(error) =
+                rollup::run(&maintenance, |store| store.maintain(rollup::now())).await
+            {
+                eprintln!("monitoring maintenance: {error}");
+            }
+        }
+    });
     let config_path = Path::new("/etc/vegetableos/owner-access.json");
     let owner_app = configured_owner_router(
         config_path,
@@ -150,7 +175,7 @@ fn configured_owner_router(
         return Err("unsafe owner Access configuration".into());
     }
     let auth = owner::Auth::new(serde_json::from_slice(&fs::read(path)?)?)?;
-    Ok(authenticated_owner_router(inbox, root, auth).merge(fleet_mcp::configured()?))
+    Ok(authenticated_owner_router(inbox.clone(), root, auth).merge(fleet_mcp::configured(inbox)?))
 }
 
 fn authenticated_owner_router(

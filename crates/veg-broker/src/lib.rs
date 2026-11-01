@@ -188,6 +188,37 @@ pub struct Broker {
     _lock: File,
     owner: (u32, u32),
 }
+impl Broker {
+    /// Advisory subscription quota pressure, including outstanding reservations.
+    /// Does not issue bindings, mutate budgets or affect admission.
+    #[allow(clippy::cast_precision_loss)] // Advisory ratio, never an admission decision.
+    pub fn monitoring_percent(&self) -> f64 {
+        let mut percent: f64 = 0.0;
+        let day = self
+            .day_totals
+            .get(&(now() / 86400))
+            .copied()
+            .unwrap_or(ZERO);
+        let tasks = self
+            .tokens
+            .values()
+            .filter(|b| b.expires > now())
+            .filter_map(|b| self.task_totals.get(&b.task));
+        for (used, cap) in std::iter::once((&day, self.config.day_limit))
+            .chain(tasks.map(|t| (t, self.config.task_limit)))
+        {
+            for (n, limit) in [(used.tokens, cap.tokens), (used.requests, cap.requests)] {
+                percent = percent.max(if limit == 0 {
+                    if n > 0 { 100.0 } else { 0.0 }
+                } else {
+                    n as f64 / limit as f64 * 100.0
+                });
+            }
+        }
+        percent.min(100.0)
+    }
+}
+
 #[must_use]
 pub fn now() -> u64 {
     SystemTime::now()
@@ -885,6 +916,24 @@ fn append_reservation(ledger: &mut Ledger, key: &str, r: &Reservation, trust: Tr
 #[allow(clippy::unwrap_used)]
 mod review_tests {
     use super::*;
+    #[test]
+    fn monitoring_counts_reservations_without_mutation() {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let m = dir.path().metadata().unwrap();
+        let cap = Limits {
+            tokens: 100,
+            requests: 100,
+            dollars_micros: 1000,
+        };
+        let mut b = Broker::open_owned(Config::test(dir.path(), cap), (m.uid(), m.gid())).unwrap();
+        let token = b.issue("ws", "task", 60).unwrap();
+        let reservation = b.reserve(&token, "ws", "task", 90).unwrap();
+        let before = b.ledger.records_for_actor("broker").unwrap().len();
+        assert!((b.monitoring_percent() - 90.0).abs() < f64::EPSILON);
+        assert_eq!(b.ledger.records_for_actor("broker").unwrap().len(), before);
+        b.settle(&reservation, Some(0), true).unwrap();
+        assert!(b.monitoring_percent() < f64::EPSILON);
+    }
     #[test]
     fn panic_revocation_survives_restart_and_thaw_does_not_restore_tokens() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();

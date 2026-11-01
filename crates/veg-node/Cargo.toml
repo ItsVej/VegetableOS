@@ -21,6 +21,7 @@ serde.workspace = true
 tempfile = "3"
 rustix = { version = "1", features = ["fs", "net"] }
 zeroize = "1"
+rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
 
 rusqlite = "0.38"
 

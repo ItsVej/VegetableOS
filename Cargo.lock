@@ -2747,6 +2747,7 @@ dependencies = [
  "mdns-sd",
  "rusqlite",
  "rustix",
+ "rustls",
  "serde",
  "serde_json",
  "tempfile",

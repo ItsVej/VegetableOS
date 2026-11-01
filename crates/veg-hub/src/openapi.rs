@@ -86,6 +86,21 @@ pub fn spec() -> Value {
     }
 
     bot_paths(&mut spec);
+    let metrics = json!({"type":"object","additionalProperties":{"type":"number","minimum":0}});
+    let series = json!({"type":"object","required":["node","workspace","trust","points","workspaces","alerts"],"properties":{
+        "node":{"type":"string"},"workspace":{"type":["string","null"]},"trust":{"const":"untrusted"},
+        "workspaces":{"type":"array","maxItems":32,"items":{"type":"string"}},
+        "points":{"type":"array","maxItems":2016,"items":{"type":"object","required":["observed_at","metrics"],"properties":{"observed_at":{"type":"integer"},"metrics":metrics}}},
+        "alerts":{"type":"array","maxItems":256,"items":{"type":"object","required":["id","node","workspace","rule","observed_at"],"properties":{"id":{"type":"integer"},"node":{"type":"string"},"workspace":{"type":"string"},"rule":{"type":"string","enum":["pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline"]},"observed_at":{"type":"integer"}}}}
+    }});
+    for path in [
+        "/owner/nodes/{node}/metrics",
+        "/owner/nodes/{node}/workspaces/{workspace}/metrics",
+    ] {
+        spec["paths"][path]["get"]["responses"]["200"]["content"] =
+            json!({"application/json":{"schema":series}});
+    }
+    spec["paths"]["/owner/metrics"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"array","maxItems":16,"items":{"type":"object","required":["node","last_seen"],"properties":{"node":{"type":"string"},"last_seen":{"type":"integer"}}}}}});
     spec
 }
 fn bot_paths(spec: &mut Value) {
