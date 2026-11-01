@@ -1,7 +1,7 @@
 
-  /dev/sda       disk       64.0 GiB  serial BLANK                blank
-  /dev/sdb       disk       64.0 GiB  serial DATA                 holds data
-  /dev/sdc       disk       64.0 GiB  serial MOUNTED              in use (mounted or installer medium)
-  /dev/sdd       disk        0.0 GiB  serial SMALL                too small (< 64 GiB)
-  /dev/sr0       rom        64.0 GiB  serial -                    not a disk target
-  /dev/loop0     disk       64.0 GiB  serial LOOP                 not a disk target
+  /dev/sda       disk       64.0 GiB serial=BLANK size=68719476736 bytes bus=unknown internal=unknown rotational=unknown removable=unknown hotplug=unknown blank; largest: excluded: internal sysfs ancestry not confirmed
+  /dev/sdb       disk       64.0 GiB serial=DATA size=68719476736 bytes bus=unknown internal=unknown rotational=unknown removable=unknown hotplug=unknown holds data; largest: excluded: internal sysfs ancestry not confirmed
+  /dev/sdc       disk       64.0 GiB serial=MOUNTED size=68719476736 bytes bus=unknown internal=unknown rotational=unknown removable=unknown hotplug=unknown in use (mounted or installer medium); largest: excluded: mounted or live installer medium
+  /dev/sdd       disk        0.0 GiB serial=SMALL size=1 bytes bus=unknown internal=unknown rotational=unknown removable=unknown hotplug=unknown too small (< 64 GiB); largest: excluded: too small (< 64 GiB)
+  /dev/sr0       rom        64.0 GiB serial=- size=68719476736 bytes bus=unknown internal=unknown rotational=unknown removable=unknown hotplug=unknown not a disk target; largest: excluded: not a physical whole disk
+  /dev/loop0     disk       64.0 GiB serial=LOOP size=68719476736 bytes bus=unknown internal=unknown rotational=unknown removable=unknown hotplug=unknown not a disk target; largest: excluded: not a physical whole disk

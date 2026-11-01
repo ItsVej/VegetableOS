@@ -425,3 +425,284 @@ fn fleet_overrides_preserve_target_guards_and_reject_cross_disk_selection() {
     });
     assert!(select_fleet(&snapshot, &c, "FAKE-DMI", "/dev/sdb").is_err());
 }
+
+fn largest() -> veg_common::install_config::Target {
+    serde_json::from_value(serde_json::json!({
+        "version": 1, "largest": "internal-ssd", "wipe": true
+    }))
+    .unwrap()
+}
+fn ssd(name: &str, gib: u64, bus: &str) -> Device {
+    serde_json::from_value(serde_json::json!({
+        "name": name, "type": "disk", "size": gib << 30,
+        "serial": name, "model": "FAKE SSD", "tran": bus,
+        "fstype": null, "pttype": "gpt", "mountpoints": [null],
+        "rota": false, "rm": false, "hotplug": false, "internal": true
+    }))
+    .unwrap()
+}
+#[test]
+fn largest_internal_ssd_ignores_larger_usb_and_rotational_disks() {
+    let mut usb = ssd("/dev/sdb", 512, "usb");
+    // A misleading transport must not defeat sysfs ancestry either.
+    usb.internal = Some(false);
+    let mut rotational = ssd("/dev/sdc", 1024, "sata");
+    rotational.rota = Some(true);
+    let mut usb_transport = ssd("/dev/sde", 4096, "usb");
+    usb_transport.internal = Some(true);
+    let snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![ssd("/dev/sda", 128, "sata"), usb, rotational, usb_transport],
+    };
+    assert_eq!(
+        select_target(&snapshot, &largest(), "/dev/sdd")
+            .unwrap()
+            .name,
+        "/dev/sda"
+    );
+}
+
+#[test]
+fn largest_aborts_when_a_larger_disk_cannot_be_proved_internal() {
+    // A SATA-reporting disk whose sysfs ancestry is not internal, an NVMe of
+    // unknown removability, or an eMMC: each might be the real largest internal
+    // SSD, so the smaller provable disk must not be erased in its place.
+    let mut unproved = ssd("/dev/sdd", 2048, "sata");
+    unproved.internal = Some(false);
+    let mut unknown = ssd("/dev/nvme1n1", 1024, "nvme");
+    unknown.rm = None;
+    let mut emmc = ssd("/dev/mmcblk0", 512, "mmc");
+    emmc.hotplug = Some(true);
+    for disk in [unproved, unknown, emmc] {
+        let snapshot = Snapshot {
+            thunderbolt_attached: Some(false),
+            blockdevices: vec![ssd("/dev/sda", 128, "sata"), disk.clone()],
+        };
+        let err = select_target(&snapshot, &largest(), "/dev/sdx").unwrap_err();
+        assert!(err.0.contains("could not be proved"), "{}", disk.name);
+        assert!(err.0.contains(&disk.name));
+    }
+    // A smaller unprovable disk (below 98% of the winner) does not block.
+    let mut small = ssd("/dev/nvme1n1", 120, "nvme");
+    small.rm = None;
+    let snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![ssd("/dev/sda", 128, "sata"), small],
+    };
+    assert_eq!(
+        select_target(&snapshot, &largest(), "/dev/sdx")
+            .unwrap()
+            .name,
+        "/dev/sda"
+    );
+}
+
+#[test]
+fn largest_excludes_boot_live_media_and_undersized_disks() {
+    let mut live = ssd("/dev/sdc", 512, "nvme");
+    let mut child = ssd("/dev/sdc1", 512, "nvme");
+    child.kind = "part".into();
+    child.fstype = Some("iso9660".into());
+    live.children.push(child);
+    let snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![
+            ssd("/dev/sda", 128, "sata"),
+            ssd("/dev/sdb", 256, "nvme"),
+            live,
+            ssd("/dev/sdd", 63, "sata"),
+        ],
+    };
+    assert_eq!(
+        select_target(&snapshot, &largest(), "/dev/sdb")
+            .unwrap()
+            .name,
+        "/dev/sda"
+    );
+}
+#[test]
+fn largest_aborts_on_tie_and_no_candidates_without_fallback() {
+    for disks in [
+        vec![],
+        vec![ssd("/dev/sda", 63, "sata")],
+        vec![
+            ssd("/dev/sda", 128, "sata"),
+            ssd("/dev/nvme0n1", 128, "nvme"),
+        ],
+    ] {
+        let snapshot = Snapshot {
+            thunderbolt_attached: Some(false),
+            blockdevices: disks,
+        };
+        let err = select_target(&snapshot, &largest(), "/dev/sdb").unwrap_err();
+        assert!(err.0.contains("largest internal SSD"));
+        assert!(err.0.contains("ambiguous or absent"));
+    }
+}
+#[test]
+fn largest_mixed_nvme_sata_picks_single_largest_and_reselects_fresh_snapshot() {
+    let mut snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![
+            ssd("/dev/sda", 128, "sata"),
+            ssd("/dev/nvme0n1", 256, "nvme"),
+        ],
+    };
+    let selected = select_target(&snapshot, &largest(), "/dev/sdb").unwrap();
+    assert_eq!(selected.name, "/dev/nvme0n1");
+    snapshot.blockdevices[0].size = 512 << 30;
+    assert_ne!(
+        select_target(&snapshot, &largest(), "/dev/sdb").unwrap(),
+        selected
+    );
+    snapshot.blockdevices[0].size = 256 << 30;
+    assert!(select_target(&snapshot, &largest(), "/dev/sdb").is_err());
+}
+#[test]
+fn largest_rejects_unknown_facts_removable_hotplug_and_pseudo_disks() {
+    let base = ssd("/dev/sda", 64, "sata");
+    for field in ["internal", "rota", "rm", "hotplug"] {
+        for value in [None, Some(true)] {
+            let mut disk = base.clone();
+            match field {
+                "internal" => disk.internal = value.map(|_| false),
+                "rota" => disk.rota = value,
+                "rm" => disk.rm = value,
+                _ => disk.hotplug = value,
+            }
+            assert!(
+                select_target(
+                    &Snapshot {
+                        thunderbolt_attached: Some(false),
+                        blockdevices: vec![disk]
+                    },
+                    &largest(),
+                    "/dev/sdb"
+                )
+                .is_err()
+            );
+        }
+    }
+    for name in [
+        "/dev/loop0",
+        "/dev/zram0",
+        "/dev/rom0",
+        "/dev/mmcblk0boot0",
+        "/dev/mmcblk0",
+    ] {
+        let mut disk = base.clone();
+        disk.name = name.into();
+        assert!(
+            select_target(
+                &Snapshot {
+                    thunderbolt_attached: Some(false),
+                    blockdevices: vec![disk]
+                },
+                &largest(),
+                "/dev/sdb"
+            )
+            .is_err()
+        );
+    }
+}
+#[test]
+fn largest_fleet_default_and_dmi_override_obey_claim_and_serial_guards() {
+    use veg_common::install_config::{
+        SerialTarget, Target,
+        fleet::{FleetConfig, Override},
+    };
+    let mut c = FleetConfig::parse(include_str!(
+        "../../veg-common/tests/fixtures/fleet-v2.toml"
+    ))
+    .unwrap();
+    c.fleet.install.target = largest();
+    let snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![ssd("/dev/sda", 128, "sata"), ssd("/dev/sdb", 256, "nvme")],
+    };
+    assert_eq!(
+        select_fleet(&snapshot, &c, "", "/dev/sdc").unwrap().name,
+        "/dev/sdb"
+    );
+    c.fleet.install.target = Target::Serial(SerialTarget {
+        serial: "absent".into(),
+    });
+    c.fleet.overrides.push(Override {
+        serial: None,
+        dmi: Some("FAKE-DMI".into()),
+        hostname: None,
+        target: Some(largest()),
+    });
+    c.validate().unwrap();
+    let disk = select_fleet(&snapshot, &c, "FAKE-DMI", "/dev/sdc").unwrap();
+    let (handoff, claim) =
+        fleet::Handoff::prepare(&c, disk.serial.as_deref().unwrap(), "FAKE-DMI", "test", 1)
+            .unwrap();
+    fleet::Handoff::parse(&handoff.encode().unwrap()).unwrap();
+    let claimed = FleetConfig::parse(&c.claimed_text(claim.unwrap()).unwrap()).unwrap();
+    assert!(
+        fleet::Handoff::prepare(
+            &claimed,
+            disk.serial.as_deref().unwrap(),
+            "FAKE-DMI",
+            "test",
+            2
+        )
+        .is_err()
+    );
+    c.fleet.overrides[0].dmi = None;
+    c.fleet.overrides[0].serial = Some("/dev/sda".into());
+    assert!(select_fleet(&snapshot, &c, "", "/dev/sdc").is_err());
+}
+
+#[test]
+fn largest_aborts_on_two_percent_near_ties_but_selects_clearly_larger_disk() {
+    let mut a = ssd("/dev/sda", 1000, "sata");
+    let mut b = ssd("/dev/nvme0n1", 1000, "nvme");
+    a.size = 1_000_204_886_016;
+    b.size = 1_000_207_286_272;
+    let mut snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![a, b],
+    };
+    assert!(select_target(&snapshot, &largest(), "/dev/sdb").is_err());
+    // Inclusive boundary: the runner-up is exactly 98% of the largest.
+    snapshot.blockdevices[0].size = 980_000_000_000;
+    snapshot.blockdevices[1].size = 1_000_000_000_000;
+    assert!(select_target(&snapshot, &largest(), "/dev/sdb").is_err());
+    snapshot.blockdevices[0].size -= 1;
+    assert_eq!(
+        select_target(&snapshot, &largest(), "/dev/sdb")
+            .unwrap()
+            .name,
+        "/dev/nvme0n1"
+    );
+}
+
+#[test]
+fn largest_abort_lists_every_disk_and_safety_fact() {
+    let mut disk = ssd("/dev/nvme0n1", 128, "nvme");
+    disk.internal = None;
+    let boot = ssd("/dev/sdb", 256, "usb");
+    let snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![disk, boot],
+    };
+    let err = select_target(&snapshot, &largest(), "/dev/sdb")
+        .unwrap_err()
+        .to_string();
+    for text in [
+        "/dev/nvme0n1",
+        "/dev/sdb",
+        "internal=unknown",
+        "rotational=false",
+        "removable=false",
+        "hotplug=false",
+        "size=137438953472 bytes",
+        "bus=nvme",
+        "excluded: internal sysfs ancestry not confirmed",
+        "excluded: USB transport",
+    ] {
+        assert!(err.contains(text), "missing {text}: {err}");
+    }
+}

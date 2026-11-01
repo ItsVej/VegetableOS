@@ -11,8 +11,8 @@ use std::{
 };
 use veg_common::{
     install_config::{
-        Adoption, Blank, Bus, Cloudflare, DiskRule, Install, InstallConfig, Machine, Network,
-        Owner, Role, RuleTarget, Secret, SerialTarget, Target, Wifi,
+        Adoption, Blank, Bus, Cloudflare, DiskRule, Install, InstallConfig, Largest, LargestTarget,
+        Machine, Network, Owner, Role, RuleTarget, Secret, SerialTarget, Target, Wifi,
     },
     validation::{
         owner_keys, public_key, safe_text, valid_disk_sizes, valid_github, valid_hostname,
@@ -341,6 +341,7 @@ fn target_for(current: Option<&Target>, fleet: bool) -> Result<Target> {
                 .initial_value(match current {
                     Some(Target::Serial(_)) => 1,
                     Some(Target::Rule(_)) => 2,
+                    Some(Target::Largest(_)) => 3,
                     _ => 0,
                 })
                 .item(
@@ -366,8 +367,27 @@ fn target_for(current: Option<&Target>, fleet: bool) -> Result<Target> {
                     "Internal disk by rule",
                     "Matches bus, size and model, then erases it.",
                 )
+                .item(
+                    3,
+                    "Largest internal SSD",
+                    "Erases the largest internal SSD; disks within 2% tie and abort.",
+                )
                 .interact()
         })? {
+            3 => {
+                note(
+                    "Permanent data loss",
+                    "At install time, the largest internal SSD of at least 64 GiB will be erased, including all files and OSes. Unplug all external storage first. USB, removable, hotplug and live-media disks are excluded. Any attached Thunderbolt/USB4 device beyond host routers aborts. No candidate or disks within 2% of the largest abort. No restore can undo this install.",
+                )?;
+                if !erase_gate("the largest internal SSD on each machine")? {
+                    continue;
+                }
+                Ok(Target::Largest(LargestTarget {
+                    version: 1,
+                    largest: Largest::InternalSsd,
+                    wipe: true,
+                }))
+            }
             0 => Ok(Target::Blank(Blank::Blank)),
             1 => {
                 note(
@@ -799,8 +819,9 @@ fn assemble(
 fn bus_label(bus: usize) -> &'static str {
     ["NVMe", "SATA", "USB", "SCSI", "Virtio"][bus]
 }
-fn target_summary(t: &Target) -> String {
+pub(super) fn target_summary(t: &Target) -> String {
     match t {
+        Target::Largest(_) => "Largest internal SSD (at least 64 GiB). Permanently erases that disk. No candidate or a tie aborts (within 2% of the largest). Unplug all external storage first; attached Thunderbolt/USB4 devices abort.".into(),
         Target::Blank(_) => "Blank disk. More than one match aborts the install.".into(),
         Target::Serial(t) => format!(
             "Disk with serial {}\n             Erases that disk, even if it holds data.",
@@ -1779,6 +1800,34 @@ mod tests {
         let body = review(&config, Path::new("in.iso"), Path::new("out.iso"), None);
         assert!(body.contains("             laptop-2026 with a full owner comment"));
         assert!(!github::picker_label(&config.owner.ssh_keys[0]).contains("laptop"));
+    }
+
+    #[test]
+    fn largest_target_review_and_saved_config_preserve_erase_consent() {
+        let mut c = InstallConfig::parse(include_str!(
+            "../../../veg-common/tests/fixtures/vegos.toml"
+        ))
+        .unwrap();
+        c.install.target = Target::Largest(LargestTarget {
+            version: 1,
+            largest: Largest::InternalSsd,
+            wipe: true,
+        });
+        let summary = target_summary(&c.install.target);
+        assert!(summary.contains("Largest internal SSD"));
+        assert!(summary.contains("Permanently erases"));
+        assert!(summary.contains("tie aborts"));
+        assert!(summary.contains("within 2%"));
+        assert!(summary.contains("Unplug all external storage"));
+        let text = review(
+            &c,
+            Path::new("generic.iso"),
+            Path::new("personal.iso"),
+            None,
+        );
+        assert!(text.contains("Largest internal SSD"));
+        let serialized = toml::to_string(&c).unwrap();
+        InstallConfig::parse(&serialized).unwrap();
     }
 
     #[test]

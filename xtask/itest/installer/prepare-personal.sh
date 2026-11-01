@@ -42,3 +42,17 @@ Path('s12-secrets.txt').write_text('\n'.join([fleet['join']['secret'], tunnel, b
 Path('s12-claim-public.txt').write_text('FAKE-not-yet-claimed')
 PYFLEET
 chmod 600 s12-config.toml s12-secrets.txt
+
+# Largest-target media use the same CLI validation as every other config.
+python3 - <<'PYLARGEST'
+from pathlib import Path
+import re
+largest = '{ version = 1, largest = "internal-ssd", wipe = true }'
+single = Path('s9-config.toml').read_text()
+Path('s13-config.toml').write_text(re.sub(r'^target = .*$', 'target = ' + largest, single, flags=re.M))
+fleet = Path('s12-config.toml').read_text().split('[[fleet.overrides]]')[0]
+fleet = fleet.replace('target = "blank"', 'target = ' + largest)
+fleet += '\n[[fleet.overrides]]\ndmi = "00000000-0000-4000-8000-000000000016"\nhostname = "veg-largest-node"\ntarget = ' + largest + '\n'
+Path('s15-config.toml').write_text(fleet)
+PYLARGEST
+chmod 600 s13-config.toml s15-config.toml

@@ -381,6 +381,16 @@ All of the following must hold.
    managed policy. No updater is installed (no cron job, apt source or maintainer scripts), so Brave changes only through
    a reviewed template rebuild. In the offline test it makes no outside connect attempts during launch, render and
    shutdown; the egress proxy allowlist remains the boundary (#VOBP3T7).
+46. **`veg-xps-01` installs to its internal disk; installers may target the largest internal SSD (2026-10-31, founder
+   choice).** The XPS's internal CachyOS system no longer boots, and the founder has one external SSD, so `veg-xps-01`
+   installs VegetableOS onto its internal disk, erasing it. This amends row 4 and decisions 21 and 27 for the XPS:
+   `lk-db-xps-01` no longer exists as a CachyOS fleet host, and the external SSD is free for `veg-probook-01`. Personalised
+   media gain a fourth install target, the **largest internal SSD**: only internal, non-removable, non-rotational whole
+   disks of at least the minimum size count, never USB disks or the boot medium. It aborts on no candidate, on a tie
+   within 2%, while any Thunderbolt/USB4 device beyond the host's own is attached, and when a disk that could not be
+   proved internal is at least as large; it requires `wipe = true` and the `ERASE` gate, and is re-checked just before
+   writing (#VOBP3T8). The founder intends to
+   install `lk-db-xps-02` and the ProBook the same way later, after this session and the dev bench have moved.
 
 **Prerequisites the founder provides:**
 - **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.

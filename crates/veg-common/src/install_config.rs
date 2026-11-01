@@ -78,6 +78,7 @@ pub enum Target {
     Blank(Blank),
     Serial(SerialTarget),
     Rule(RuleTarget),
+    Largest(LargestTarget),
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -94,6 +95,19 @@ pub struct SerialTarget {
 pub struct RuleTarget {
     pub rule: DiskRule,
     pub wipe: bool,
+}
+/// Target schema version, independent of the single/fleet media version.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LargestTarget {
+    pub version: u32,
+    pub largest: Largest,
+    pub wipe: bool,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub enum Largest {
+    #[serde(rename = "internal-ssd")]
+    InternalSsd,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -179,13 +193,14 @@ impl InstallConfig {
         match &self.install.target {
             Target::Blank(_) => (),
             Target::Serial(t) if safe_text(&t.serial, 256) => (),
+            Target::Largest(t) if t.version == 1 && t.wipe => (),
             Target::Rule(t)
                 if t.wipe
                     && valid_disk_sizes(t.rule.min_size, t.rule.max_size)
                     && safe_text(&t.rule.model, 256) => {}
             _ => {
                 return Err(
-                    "invalid install target; rule requires wipe = true and sane size bounds",
+                    "invalid install target; largest requires version = 1 and wipe = true; rule requires wipe = true and sane size bounds",
                 );
             }
         }

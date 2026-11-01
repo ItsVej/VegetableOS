@@ -1072,7 +1072,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
 
 Stack: `vob-p3-broker`  
 Base: `master` at the approved Phase 2 tip  
-PR order: `vob/p3/t7-brave` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t6-codex-live` -> `vob/p3/t8-gate` (#VOBP3T7 was added after the plan and has no dependencies, so it sits at the bottom)
+PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/p3/t3-cliproxy` -> `vob/p3/t4-egress` -> `vob/p3/t5-publisher` -> `vob/p3/t6-codex-live` -> `vob/p3/t9-gate` (#VOBP3T7 and #VOBP3T8 were added after the plan and have no Phase 3 dependencies, so they sit at the bottom)
 
 - [ ] #VOBP3T1 Add the ledger in `veg-common::ledger`:
   - per-node SQLite that guests cannot write to;
@@ -1217,7 +1217,14 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/
   - Opus review: OPUS(#VOBP3T7; `code-review`, `security-review`; sandbox and launcher parity, policy hardening, licences, no network).
   - Commit: `#VOBP3T7: Replace Chrome for Testing with headless Brave`
 
-- [ ] #VOBP3T8 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T7.
+- [ ] #VOBP3T8 Add a **largest internal SSD** install target to personalised media (decision 46), so `veg-xps-01` and later machines install without the owner naming a disk serial.
+  - Schema, selection, wizard option with the `ERASE` gate, `veg iso inspect`, and docs; works for single-machine and fleet media.
+  - Evidence: `RUST`; image and ISO build; `IT installer` passes every existing scenario plus the new ones (largest internal SSD chosen over a larger USB disk and a larger rotational disk, others byte-unchanged; tie aborts with no write; fleet stick).
+  - PR: parent `vob/p3/t7-brave`.
+  - Opus review: OPUS(#VOBP3T8; `code-review`, `security-review`, `tdd`; disk-selection safety, abort paths, schema compatibility, docs).
+  - Commit: `#VOBP3T8: Add a largest-internal-SSD install target`
+
+- [ ] #VOBP3T9 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP3T1–#VOBP3T8.
   - Review:
     - Inspect the full stack, with a security focus on the broker, egress and publisher.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1231,10 +1238,10 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t1-ledger` -> `vob/p3/t2-broker` -> `vob/
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P3 T1..T7] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
+        S[P3 T1..T8] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 4 base]
       ```
-  - Opus review: OPUS(#VOBP3T8; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP3T8: Record independent Phase 3 review`
+  - Opus review: OPUS(#VOBP3T9; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP3T9: Record independent Phase 3 review`
 
 ## Phase 4: Hub v0, owner authorisation and UI v0 (week 4)
 
