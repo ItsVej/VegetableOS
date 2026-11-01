@@ -110,6 +110,10 @@ pub enum Payload {
         repo: String,
         branch: String,
         expected_head_sha: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        new_head: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        request: Option<String>,
         payload_digest: String,
     },
     Snapshot {
@@ -154,12 +158,24 @@ impl Payload {
         {
             return Err("verified/consumed approvals must be trusted".into());
         }
+        if let Self::PublishBinding {
+            request: Some(request),
+            ..
+        } = self
+            && !identifier(request)
+        {
+            return Err("invalid publish request".into());
+        }
         match self {
             Self::PublishBinding {
                 expected_head_sha,
+                new_head,
                 payload_digest,
                 ..
-            } if !digest(expected_head_sha, 40) || !digest(payload_digest, 64) => {
+            } if !digest(expected_head_sha, 40)
+                || new_head.as_ref().is_some_and(|h| !digest(h, 40))
+                || !digest(payload_digest, 64) =>
+            {
                 return Err(
                     "publish binding requires SHA-1 head and SHA-256 payload digests".into(),
                 );

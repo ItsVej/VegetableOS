@@ -1,0 +1,31 @@
+**CLEAN REVIEW.** I found nothing actionable in the restack of #VOBP3T5 (`5ffc756` on `747c136`), compared with the cleanly reviewed `49bcebf`. Not all requested tests could run here, though: the publisher integration tests and one broker test fail in this checkout because of where it sits, not because of the commit (details below).
+
+## What the restack changed
+- **Publisher behaviour is intact.** `git diff 49bcebf HEAD -- crates/veg-publisher` is empty, so `lib.rs`, `main.rs`, the tests, `stub.py`, the README and `Cargo.toml` are byte-identical to the reviewed commit. The lines this commit adds to `Cargo.lock` hash the same in both commits. Its changes to the systemd unit, the update hook, `ci.yml`, `image/checks/units.sh` and the preset are identical; they just sit in the new context (console units in the preset). No conflict resolution dropped anything.
+- **Containerfile:** the publisher is added to the existing `veg-node`/`veg-broker` build, and `git-core openssl` sit next to the wifi/firmware packages. All the broker's lines are kept.
+- **Ledger code:** the replay and egress code from the parent are kept. `publisher_request_seen`, the optional `new_head` and `request` fields on `PublishBinding`, and their validation match the original. All the ledger tests from both commits are present.
+
+## Schema v4 migration
+- The first three migrations in `schema.rs` are byte-identical to `8d9bb05`: `git diff 8d9bb05 HEAD~1 -- schema.rs` is empty. v4 is a single `CREATE INDEX` (`crates/veg-common/src/ledger/schema.rs:72`), added after the full v3 prefix.
+- `migrate` and `check_version` count migrations from the list, so the upgrade-from-every-prior-version test (`tests.rs:158`) covers v0 to v3 → v4. The new optional payload fields justify the version bump. The broker and egress commits add no DDL.
+
+## Busy timeout raised from 5 to 60 seconds
+Change at `crates/veg-common/src/ledger/mod.rs:121`.
+- **It's correct.** `append`, `append_egress` and `migrate` all use `BEGIN IMMEDIATE`, which calls SQLite's busy handler. So the timeout really bounds the wait, and there's no case where SQLite returns "busy" without waiting.
+- **Broker, under its global mutex:** in production the broker is the only writer of its ledger. It holds a process lock (`crates/veg-broker/src/lib.rs:319`), its ledger is in its private state directory, and egress appends go through the same connection. Reads under WAL don't block it. The longer wait only matters if a writer outside these services, such as an operator's `sqlite3` session, holds the database. In that case every workspace stalls for up to 60 seconds instead of 5, then the broker returns an error. That is slower, but the broker still refuses rather than allows. I don't consider it a defect.
+- **Publisher, under its receive lock:** cross-process appends are already serialized by the publisher's own blocking file lock (`crates/veg-publisher/src/lib.rs:454`, taken at `:956`). SQLite contention therefore again only comes from outside writers. At worst the lock is held for up to 60 seconds longer.
+- **Bounded retry instead?** No, it wouldn't be better. `busy_timeout` already is a bounded retry with backoff, inside SQLite. Retrying the whole append at application level adds no safety, and if a commit error is ambiguous it could write the same event twice. The current choice is the right one.
+- **Regression test:** `append_waits_out_a_write_lock_longer_than_five_seconds` (`tests.rs:777`) holds a real write lock for 6 seconds and checks the append lands exactly once. It would fail under the old 5-second timeout, and it passes here.
+
+## Non-blocking nits (optional)
+1. **Orphaned test stubs** (`crates/veg-publisher/tests/publish.rs:110` and `:124`): the fixture starts `stub.py` before it opens the ledger. If anything between those lines panics, `Fixture` is never built, its `Drop` never runs, and the stub is left running. That keeps an output pipe open, so the test run hangs. Starting the stub last, or putting it in a guard first, would fix it. This code is unchanged from `49bcebf`.
+2. **Unwrapped paragraph:** the new paragraph in `docs/operations/ledger.md:24-27` is one long line.
+3. **Comment wording:** the WAL-conversion retry loop (`mod.rs:127`) keeps its own 5-second deadline. That is fine for a separate case, but the "five seconds" wording in the new comment could confuse readers.
+
+## Tests run (local, `/tmp/vob-rv-t5`)
+- `cargo test --locked -p veg-common`: **passed**, 42 tests.
+- `cargo test --locked -p veg-publisher --lib`: **passed**, 2 tests.
+- `cargo test --locked -p veg-broker` without the egress test: **passed**, 42 tests.
+- **Could not pass here:** `veg-broker`'s `egress::tests::requests_only_append_pending_approvals` and the publisher integration tests. Both fail with "insecure ledger ancestor": this worktree is under `/tmp`, which anyone can write to, and the ledger correctly refuses paths with such a parent. Given that, the identical publisher sources and the passing ledger tests, I see no restack risk, but the integration suite should be re-run in a checkout under `$HOME`.
+
+**Cleanup needed:** about 23 orphaned `python3 …/tests/stub.py` processes from my run are still running under `/tmp/vob-rv-t5/target/publish-*`. Stopping them needed an approval this session couldn't get. Run `pkill -f /tmp/vob-rv-t5/crates/veg-publisher/tests/stub.py` to stop them. I modified no files.

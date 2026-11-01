@@ -15,3 +15,6 @@ enable vegetableos-console.service
 enable vegetableos-console.timer
 
 enable vegetableos-fleet-discovery.service
+
+# Enable only after private staging and workspace routing have been provisioned.
+disable veg-publisher@.service

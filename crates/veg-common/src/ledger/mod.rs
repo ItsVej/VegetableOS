@@ -115,7 +115,10 @@ impl Ledger {
             }) | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
         )
         .map_err(|e| e.to_string())?;
-        conn.busy_timeout(Duration::from_secs(5))
+        // FULL-synchronous writers can hold/reacquire the write lock for more
+        // than five seconds on busy disks. SQLite's native bounded backoff also
+        // covers append's BEGIN IMMEDIATE, without replaying a committed event.
+        conn.busy_timeout(Duration::from_secs(60))
             .map_err(|e| e.to_string())?;
         conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA recursive_triggers=ON;")
             .map_err(|e| e.to_string())?;
@@ -253,6 +256,13 @@ impl Ledger {
         let id = tx.last_insert_rowid();
         tx.commit().map_err(|e| e.to_string())?;
         Ok(id)
+    }
+
+    /// Trusted publisher request lookup across all days for durable replay rejection.
+    /// # Errors
+    /// Returns database errors; callers serialize check-and-append with their host lock.
+    pub fn publisher_request_seen(&self, node: &str, request: &str) -> Result<bool, String> {
+        self.conn.query_row("SELECT EXISTS(SELECT 1 FROM records WHERE node=?1 AND actor='publisher' AND trust='trusted' AND kind IN ('decision','publish_binding') AND json_extract(payload,'$.request')=?2)", params![node, request], |r| r.get(0)).map_err(|e| e.to_string())
     }
 
     /// Stable id order within a UTC day (days since the Unix epoch).

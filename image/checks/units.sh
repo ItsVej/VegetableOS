@@ -4,6 +4,14 @@ set -eu
 export LC_ALL=C
 here=$(dirname "$0")
 fail=0
+s=$(systemctl is-enabled veg-publisher@.service 2>/dev/null || true)
+[ "$s" = disabled ] || { echo 'veg-publisher must remain disabled until provisioned'; fail=1; }
+publisher=/usr/lib/systemd/system/veg-publisher@.service
+for setting in 'DynamicUser=yes' 'User=veg-publisher-%i' 'ProtectProc=invisible' 'SystemCallFilter=@system-service' 'Restart=on-failure' 'ReadWritePaths=/var/lib/vegetableos-publisher-%i'; do
+  grep -qxF "$setting" "$publisher" || { echo "publisher missing $setting"; fail=1; }
+done
+[ -x /usr/libexec/veg-publisher-hooks/update ] || fail=1
+[ -x /usr/bin/veg-publisher ] || { echo 'publisher binary missing'; fail=1; }
 state() { systemctl is-enabled "$1" 2>/dev/null || true; }
 
 # Updates are passkey change sets. Network readiness and home-area management

@@ -105,6 +105,8 @@ fn trust_required_and_closed_payloads_validated() {
             repo: "r".into(),
             branch: "b".into(),
             expected_head_sha: "wrong".into(),
+            new_head: None,
+            request: None,
             payload_digest: "a".repeat(64),
         },
         Payload::Snapshot {
@@ -211,7 +213,7 @@ fn private_modes_and_unsafe_paths() {
         db.conn
             .pragma_query_value::<u32, _>(None, "busy_timeout", |r| r.get(0))
             .unwrap(),
-        5000
+        60_000
     );
     drop(db);
     let owner = owner(&dir);
@@ -280,6 +282,8 @@ fn all_kinds_round_trip_without_secret_fields() {
             repo: "owner/repo".into(),
             branch: "agent/task".into(),
             expected_head_sha: "a".repeat(40),
+            new_head: None,
+            request: None,
             payload_digest: "b".repeat(64),
         },
         Payload::Snapshot {
@@ -467,6 +471,8 @@ fn payload_grammars_reject_free_text_and_noncanonical_digests() {
         repo: repo.into(),
         branch: branch.into(),
         expected_head_sha: "a".repeat(40),
+        new_head: None,
+        request: None,
         payload_digest: "b".repeat(64),
     };
     for repo in ["owner", "a/b/c", "https://a/b", "../repo", "a/repo?key=x"] {
@@ -753,4 +759,37 @@ fn actor_replay_includes_future_timestamps_after_clock_correction() {
     let rows = db.records_for_actor("broker").unwrap();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].actor, "broker");
+}
+
+#[test]
+fn publisher_request_lookup_uses_v4_index() {
+    let (_dir, db) = database();
+    let version: u32 = db
+        .conn
+        .pragma_query_value(None, "user_version", |r| r.get(0))
+        .unwrap();
+    assert_eq!(version, 4);
+    let plan: String = db.conn.query_row("EXPLAIN QUERY PLAN SELECT 1 FROM records WHERE node='n' AND actor='publisher' AND trust='trusted' AND kind IN ('decision','publish_binding') AND json_extract(payload,'$.request')='r'", [], |r| r.get(3)).unwrap();
+    assert!(plan.contains("records_publisher_request"), "{plan}");
+}
+
+#[test]
+fn append_waits_out_a_write_lock_longer_than_five_seconds() {
+    let (dir, mut db) = database();
+    let path = dir.path().join("private/ledger.sqlite");
+    let lock = Ledger::open_owned(&path, owner(&dir)).unwrap();
+    lock.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let (ready, waiting) = std::sync::mpsc::channel();
+    let writer = std::thread::spawn(move || {
+        ready.send(()).unwrap();
+        db.append("node", "broker", Trust::Trusted, task(), None)
+    });
+    waiting.recv().unwrap();
+    // Exceed the old timeout while holding the real SQLite write lock.
+    std::thread::sleep(Duration::from_secs(6));
+    lock.conn.execute_batch("ROLLBACK").unwrap();
+    let id = writer.join().unwrap().unwrap();
+    let rows = lock.records_for_actor("broker").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].id, id);
 }

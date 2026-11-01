@@ -21,7 +21,10 @@ BEFORE INSERT trigger enforces it for raw SQL. There are no update/delete method
 and replacement. Root can still alter the database or remove triggers: there is
 no hash chain or tamper-proof claim. Migrations are transactional and forward
 only; newer schemas fail closed. SQLite uses WAL, FULL synchronous writes and a
-five-second busy timeout. Keep the database and its WAL together for live backups;
+60-second busy timeout. SQLite's native bounded busy backoff lets `BEGIN IMMEDIATE`
+wait through bursts of FULL-synchronous appends on loaded disks; persistent
+contention still returns an error. This connection-level setting also covers
+migration and egress writes. Append is not replayed, avoiding duplicate events. Keep the database and its WAL together for live backups;
 JSONL is the portable daily export.
 
 Reservations record reserved/committed/released events with task, reservation ID,

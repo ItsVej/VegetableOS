@@ -1,0 +1,1137 @@
+//! Host-only staging and deterministic publication. Ledger records are not authority.
+#![allow(clippy::missing_errors_doc)]
+use base64::{
+    Engine,
+    engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Read, Write},
+    os::unix::fs::MetadataExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use veg_common::ledger::{
+    ApprovalState, DecisionOutcome, Ledger, OperationKind, Payload, RuleCode, Trust,
+};
+
+const PUSH_TIMEOUT: Duration = Duration::from_secs(600);
+const IMPORT_TIMEOUT: Duration = Duration::from_secs(60);
+const LOCK_TIMEOUT: Duration = Duration::from_secs(60);
+const SNAPSHOT_CAP: u64 = 1024 * 1024 * 1024;
+const SNAPSHOT_FILES: u64 = 65536;
+const FILE_COST: u64 = 4096;
+const GIT_OUTPUT_CAP: u64 = 1024 * 1024;
+fn receive_deadline() -> u64 {
+    600
+}
+pub const ZERO: &str = "0000000000000000000000000000000000000000";
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Config {
+    pub node: String,
+    pub task: String,
+    pub workspace: String,
+    #[serde(default = "receive_deadline")]
+    pub receive_deadline_secs: u64,
+    pub repo: String,
+    pub default_branch: String,
+    pub staging: PathBuf,
+    pub publish_repo: PathBuf,
+    pub receive_hooks: PathBuf,
+    pub ledger: PathBuf,
+    pub remote: String,
+    pub api_base: String,
+    pub app_id: u64,
+    pub installation_id: u64,
+    pub key: PathBuf,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Binding {
+    pub id: String,
+    pub repo: String,
+    pub branch: String,
+    pub expected_head: String,
+    pub new_head: String,
+    pub payload_digest: String,
+}
+impl Binding {
+    /// Canonical operation includes the immutable commit ID (tree, parents and metadata).
+    #[must_use]
+    pub fn digest(&self, c: &Config) -> String {
+        format!(
+            "{:x}",
+            Sha256::digest(
+                serde_json::to_vec(&(
+                    &c.node,
+                    &c.task,
+                    &c.workspace,
+                    &self.repo,
+                    &self.branch,
+                    &self.expected_head,
+                    &self.new_head
+                ))
+                .unwrap_or_default()
+            )
+        )
+    }
+}
+fn now() -> Result<u64, String> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .map_err(|_| "clock error".into())
+}
+fn sha(s: &str) -> bool {
+    s.len() == 40
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+fn command() -> Command {
+    let mut c = Command::new("git");
+    c.env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_TERMINAL_PROMPT", "0")
+        .env("GIT_NO_REPLACE_OBJECTS", "1")
+        .env("HOME", "/var/empty");
+    c.args([
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.bigFileThreshold=1m",
+        "-c",
+        "transfer.fsckObjects=true",
+        "-c",
+        "fetch.fsckObjects=true",
+        "-c",
+        "gc.auto=0",
+        "-c",
+        "maintenance.auto=false",
+        "-c",
+        "credential.helper=",
+        "-c",
+        "core.askPass=",
+        "-c",
+        "http.proxy=",
+        "-c",
+        "push.followTags=false",
+        "-c",
+        "protocol.allow=never",
+        "-c",
+        "protocol.https.allow=always",
+        "-c",
+        "protocol.http.allow=always",
+        "-c",
+        "protocol.file.allow=always",
+        "-c",
+        "http.followRedirects=false",
+        "-c",
+        "http.lowSpeedLimit=1",
+        "-c",
+        "http.lowSpeedTime=30",
+    ]);
+    c
+}
+fn git(path: &Path, args: &[&str], token: Option<&str>) -> Result<Vec<u8>, String> {
+    git_timeout(path, args, token, Duration::from_secs(30))
+}
+fn git_timeout(
+    path: &Path,
+    args: &[&str],
+    token: Option<&str>,
+    timeout: Duration,
+) -> Result<Vec<u8>, String> {
+    let mut c = command();
+    c.arg("--git-dir").arg(path).args(args);
+    if let Some(token) = token {
+        // Environment belongs only to the host child, never an argv, config file or guest.
+        c.env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "http.extraHeader")
+            .env(
+                "GIT_CONFIG_VALUE_0",
+                format!(
+                    "Authorization: Basic {}",
+                    STANDARD.encode(format!("x-access-token:{token}"))
+                ),
+            );
+    }
+    let home = tempfile::tempdir().map_err(|_| "git home")?;
+    c.env("HOME", home.path());
+    bounded_git(c, timeout)
+}
+fn terminate(child: &mut std::process::Child) {
+    if let Some(pid) = rustix::process::Pid::from_raw(child.id().cast_signed()) {
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+    }
+    let _ = child.wait();
+}
+fn bounded_git(mut c: Command, timeout: Duration) -> Result<Vec<u8>, String> {
+    use std::os::unix::process::CommandExt;
+    c.process_group(0);
+    let mut child = c
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "git unavailable")?;
+    let stdout = child.stdout.take().ok_or("git stdout")?;
+    let reader = std::thread::spawn(move || {
+        let mut out = Vec::new();
+        stdout
+            .take(GIT_OUTPUT_CAP + 1)
+            .read_to_end(&mut out)
+            .map(|_| out)
+    });
+    let deadline = Instant::now() + timeout;
+    loop {
+        if reader.is_finished() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            terminate(&mut child);
+            return Err("git deadline exceeded".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let Ok(Ok(out)) = reader.join() else {
+        terminate(&mut child);
+        return Err("git read failed".into());
+    };
+    if out.len() as u64 > GIT_OUTPUT_CAP {
+        terminate(&mut child);
+        return Err("git output limit".into());
+    }
+    loop {
+        if let Some(status) = child.try_wait().map_err(|_| "git wait failed")? {
+            if !status.success() {
+                return Err("git operation failed".into());
+            }
+            break;
+        }
+        if Instant::now() >= deadline {
+            terminate(&mut child);
+            return Err("git deadline exceeded".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(out)
+}
+/// Import through a private object-only snapshot. Never ask root Git to open staging:
+/// in particular its config, refs, hooks and objects/info/alternates are excluded.
+fn import_commit(c: &Config, head: &str) -> Result<(), String> {
+    import_before(c, head, Instant::now() + IMPORT_TIMEOUT)
+}
+#[allow(clippy::too_many_lines)]
+fn import_before(c: &Config, head: &str, deadline: Instant) -> Result<(), String> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    use std::os::{fd::AsRawFd, unix::fs::DirBuilderExt};
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW;
+    let stage = open(&c.staging, flags, Mode::empty()).map_err(|_| "staging directory")?;
+    let objects = openat(&stage, "objects", flags, Mode::empty()).map_err(|_| "staging objects")?;
+    // A fixed private sibling is safe to clean while holding receive.lock.
+    let scratch = c.publish_repo.with_extension("import");
+    if scratch.exists() {
+        fs::remove_dir_all(&scratch).map_err(|_| "snapshot cleanup")?;
+    }
+    fs::DirBuilder::new()
+        .mode(0o700)
+        .create(&scratch)
+        .map_err(|_| "snapshot directory")?;
+    let temp = tempfile::tempdir_in(&scratch).map_err(|_| "snapshot directory")?;
+    let snapshot = temp.path().join("snapshot.git");
+    git_timeout(
+        &snapshot,
+        &["-c", "init.templateDir=", "init", "--bare"],
+        None,
+        time_left(deadline)?,
+    )?;
+    let mut remaining = SNAPSHOT_CAP;
+    let mut files = SNAPSHOT_FILES;
+    for entry in fs::read_dir(format!("/proc/self/fd/{}", objects.as_raw_fd()))
+        .map_err(|_| "objects listing")?
+    {
+        time_left(deadline)?;
+        let name = entry.map_err(|_| "object entry")?.file_name();
+        let Some(name) = name.to_str() else {
+            return Err("object name".into());
+        };
+        if name != "pack" && !(name.len() == 2 && name.bytes().all(|b| b.is_ascii_hexdigit())) {
+            continue;
+        }
+        let dir = openat(&objects, name, flags, Mode::empty()).map_err(|_| "object directory")?;
+        let dest = snapshot.join("objects").join(name);
+        fs::create_dir_all(&dest).map_err(|_| "snapshot objects")?;
+        for file in fs::read_dir(format!("/proc/self/fd/{}", dir.as_raw_fd()))
+            .map_err(|_| "object listing")?
+        {
+            time_left(deadline)?;
+            let file = file.map_err(|_| "object entry")?.file_name();
+            let Some(file) = file.to_str() else {
+                return Err("object name".into());
+            };
+            let valid = if name == "pack" {
+                file.strip_prefix("pack-")
+                    .and_then(|s| s.strip_suffix(".pack").or_else(|| s.strip_suffix(".idx")))
+                    .is_some_and(sha)
+            } else {
+                file.len() == 38 && file.bytes().all(|b| b.is_ascii_hexdigit())
+            };
+            if !valid {
+                continue;
+            }
+            let fd = openat(
+                &dir,
+                file,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+                Mode::empty(),
+            )
+            .map_err(|_| "object file")?;
+            let input = fs::File::from(fd);
+            if !input.metadata().map_err(|_| "object metadata")?.is_file() {
+                return Err("object type".into());
+            }
+            let mut output = fs::File::create(dest.join(file)).map_err(|_| "snapshot file")?;
+            copy_object(input, &mut output, deadline, &mut remaining, &mut files)?;
+        }
+    }
+    git_timeout(
+        &c.publish_repo,
+        &[
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            "--no-recurse-submodules",
+            snapshot.to_str().ok_or("snapshot path")?,
+            head,
+        ],
+        None,
+        time_left(deadline)?,
+    )?;
+    time_left(deadline)?;
+    if String::from_utf8(git_timeout(
+        &c.publish_repo,
+        &["rev-parse", &format!("{head}^{{commit}}")],
+        None,
+        time_left(deadline)?,
+    )?)
+    .map_err(|_| "invalid import head")?
+    .trim()
+        != head
+    {
+        return Err("import head mismatch".into());
+    }
+    time_left(deadline)?;
+    Ok(())
+}
+fn time_left(deadline: Instant) -> Result<Duration, String> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|d| !d.is_zero())
+        .ok_or_else(|| "import deadline exceeded".into())
+}
+fn copy_object(
+    mut input: impl Read,
+    output: &mut impl Write,
+    deadline: Instant,
+    remaining: &mut u64,
+    files: &mut u64,
+) -> Result<(), String> {
+    *files = files.checked_sub(1).ok_or("snapshot file limit")?;
+    *remaining = remaining
+        .checked_sub(FILE_COST)
+        .ok_or("snapshot size limit")?;
+    let mut copied = 0u64;
+    let mut buffer = [0u8; 8192];
+    loop {
+        time_left(deadline)?;
+        let n = input.read(&mut buffer).map_err(|_| "snapshot copy")?;
+        if n == 0 {
+            return Ok(());
+        }
+        let extra =
+            (copied + n as u64).saturating_sub(FILE_COST) - copied.saturating_sub(FILE_COST);
+        *remaining = remaining.checked_sub(extra).ok_or("snapshot size limit")?;
+        output
+            .write_all(&buffer[..n])
+            .map_err(|_| "snapshot copy")?;
+        copied += n as u64;
+    }
+}
+
+/// The supervisor provisions all publication state; a receiver may own none of it.
+pub fn publication_repository(path: &Path) -> Result<(), String> {
+    fn check(path: &Path) -> Result<(), String> {
+        let m = fs::symlink_metadata(path).map_err(|_| "publication metadata")?;
+        if m.uid() != 0 || m.mode() & 0o022 != 0 || (!m.is_dir() && !m.is_file()) {
+            return Err("publication state must be root-owned and non-writable".into());
+        }
+        if m.is_dir() {
+            for entry in fs::read_dir(path).map_err(|_| "publication listing")? {
+                check(&entry.map_err(|_| "publication entry")?.path())?;
+            }
+        }
+        Ok(())
+    }
+    check(path)?;
+    for ancestor in path.ancestors().skip(1) {
+        let m = fs::symlink_metadata(ancestor).map_err(|_| "publication ancestor")?;
+        if !m.is_dir() || m.uid() != 0 || m.mode() & 0o022 != 0 {
+            return Err("publication ancestor".into());
+        }
+    }
+    if fs::read_to_string(path.join("config")).map_err(|_| "publication config")?
+        != "[core]\n\tbare = true\n\trepositoryformatversion = 0\n"
+        || path.join("objects/info/alternates").exists()
+    {
+        return Err("publication requires fixed config and no alternates".into());
+    }
+    Ok(())
+}
+
+fn text_git(path: &Path, args: &[&str], token: Option<&str>) -> Result<String, String> {
+    String::from_utf8(git(path, args, token)?)
+        .map(|s| s.trim().to_owned())
+        .map_err(|_| "non UTF-8 git output".into())
+}
+/// Serializes replay checks and ledger appends across host processes.
+/// Remote CAS is serialized by the separate per-repository receive lock.
+pub fn lock(config: &Config) -> Result<fs::File, String> {
+    lock_path(&config.ledger.with_extension("publisher.lock"))
+}
+pub fn receive_lock(config: &Config) -> Result<fs::File, String> {
+    checked_receive_lock(&config.staging, Instant::now() + LOCK_TIMEOUT)
+}
+fn checked_receive_lock(staging: &Path, deadline: Instant) -> Result<fs::File, String> {
+    use rustix::fs::{Mode, OFlags, open, openat};
+    let directory = fs::File::from(
+        open(
+            staging,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )
+        .map_err(|_| "staging directory")?,
+    );
+    let owner = directory.metadata().map_err(|_| "staging owner")?.uid();
+    let fd = openat(
+        &directory,
+        "receive.lock",
+        OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK,
+        Mode::empty(),
+    )
+    .map_err(|_| "invalid receive lock")?;
+    let f = fs::File::from(fd);
+    let m = f.metadata().map_err(|_| "lock metadata")?;
+    if !m.is_file() || m.uid() != owner || m.nlink() != 1 || m.mode() & 0o077 != 0 {
+        return Err("invalid receive lock".into());
+    }
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(fs::TryLockError::WouldBlock) => {}
+            Err(_) => return Err("publisher lock failed".into()),
+        }
+        if Instant::now() >= deadline {
+            return Err("receive lock deadline exceeded".into());
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+fn lock_path(path: &Path) -> Result<fs::File, String> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let f = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    f.lock().map_err(|_| "publisher lock failed")?;
+    Ok(f)
+}
+/// Root-only configuration/key checks for the executable; tests use host-owned temporary state.
+pub fn private_file(path: &Path) -> Result<(), String> {
+    let m = fs::symlink_metadata(path).map_err(|_| "missing private file")?;
+    if !m.is_file() || m.uid() != 0 || m.gid() != 0 || m.mode() & 0o777 != 0o600 || m.nlink() != 1 {
+        return Err("file must be root:root 0600, regular and unlinked".into());
+    }
+    for p in path.ancestors().skip(1) {
+        let m = fs::symlink_metadata(p).map_err(|_| "invalid ancestor")?;
+        if !m.is_dir() || m.uid() != 0 || m.mode() & 0o022 != 0 {
+            return Err("insecure ancestor".into());
+        }
+    }
+    Ok(())
+}
+/// Mint a short-lived App JWT using the host OpenSSL tool, then exchange it.
+/// Neither key, JWT, token nor HTTP response errors are emitted in diagnostics.
+pub fn installation_token(c: &Config) -> Result<String, String> {
+    let t = now()?;
+    let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
+    let claims = URL_SAFE_NO_PAD.encode(
+        json!({"iat":t.saturating_sub(60),"exp":t+540,"iss":c.app_id.to_string()}).to_string(),
+    );
+    let signed = format!("{header}.{claims}");
+    let mut child = Command::new("openssl")
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .args(["dgst", "-sha256", "-sign"])
+        .arg(&c.key)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "JWT signing failed")?;
+    child
+        .stdin
+        .take()
+        .ok_or("JWT stdin")?
+        .write_all(signed.as_bytes())
+        .map_err(|_| "JWT signing failed")?;
+    let out = child.wait_with_output().map_err(|_| "JWT signing failed")?;
+    if !out.status.success() {
+        return Err("JWT signing failed".into());
+    }
+    let jwt = format!("{signed}.{}", URL_SAFE_NO_PAD.encode(out.stdout));
+    let agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .new_agent();
+    let response = agent.post(format!("{}/app/installations/{}/access_tokens", c.api_base.trim_end_matches('/'), c.installation_id)).header("Authorization", &format!("Bearer {jwt}")).header("Accept", "application/vnd.github+json").header("User-Agent", "VegetableOS-publisher").header("Content-Type", "application/json").send(json!({"repositories":[c.repo.split('/').nth(1).ok_or("invalid repo")?],"permissions":{"contents":"write"}}).to_string()).map_err(|_| "installation token exchange failed")?.body_mut().read_to_string().map_err(|_| "invalid token response")?;
+    let value: serde_json::Value =
+        serde_json::from_str(&response).map_err(|_| "invalid token response")?;
+    let token = value["token"]
+        .as_str()
+        .filter(|s| {
+            !s.is_empty()
+                && s.len() < 4096
+                && s.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        })
+        .ok_or("invalid installation token")?;
+    Ok(token.to_owned())
+}
+
+fn permissions(v: &serde_json::Value, review: bool) -> Result<(), String> {
+    let m = v
+        .as_object()
+        .ok_or("permissions must be an explicit mapping")?;
+    for (key, value) in m {
+        let k = key.as_str();
+        let v = value.as_str().ok_or("dynamic permission")?;
+        let known = [
+            "actions",
+            "attestations",
+            "checks",
+            "contents",
+            "deployments",
+            "discussions",
+            "id-token",
+            "issues",
+            "models",
+            "packages",
+            "pages",
+            "pull-requests",
+            "security-events",
+            "statuses",
+        ];
+        if (review && v != "none" && !matches!(k, "contents" | "issues" | "pull-requests"))
+            || !known.contains(&k)
+            || !matches!(v, "read" | "none" | "write")
+            || (v == "write" && review && !matches!(k, "issues" | "pull-requests"))
+            || (k == "id-token" && v != "none")
+        {
+            return Err("workflow grants unsafe or unknown permissions".into());
+        }
+    }
+    Ok(())
+}
+/// Deliberately conservative: every job explicitly declares row-11 permissions.
+/// Privileged workflows are allowed only for exact default-branch pushes/tags
+/// only; dispatch and PRs require review-level permissions.
+pub fn workflow_policy(source: &str, default: &str) -> Result<(), String> {
+    let mut options = serde_saphyr::Options::default();
+    options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
+    options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
+    let v: serde_json::Value = serde_saphyr::from_str_with_options(source, options)
+        .map_err(|_| "ambiguous workflow YAML")?;
+    let on = &v["on"];
+    let mut privileged = true;
+    let events: Vec<(String, serde_json::Value)> = if let Some(m) = on.as_object() {
+        m.iter()
+            .map(|(k, v)| Ok((k.to_owned(), v.clone())))
+            .collect::<Result<_, String>>()?
+    } else if let Some(a) = on.as_array() {
+        a.iter()
+            .map(|e| {
+                Ok((
+                    e.as_str().ok_or("unknown trigger")?.to_owned(),
+                    serde_json::Value::Null,
+                ))
+            })
+            .collect::<Result<_, String>>()?
+    } else {
+        vec![(
+            on.as_str().ok_or("missing workflow triggers")?.to_owned(),
+            serde_json::Value::Null,
+        )]
+    };
+    if events.is_empty() {
+        return Err("missing workflow triggers".into());
+    }
+    for (event, cfg) in events {
+        match event.as_str() {
+            "push" => {
+                let safe = cfg.as_object().is_some_and(|m| {
+                    !m.is_empty()
+                        && m.keys().all(|k| matches!(k.as_str(), "branches" | "tags"))
+                        && m.iter().all(|(k, v)| {
+                            v.as_array().is_some_and(|a| {
+                                !a.is_empty()
+                                    && a.iter().all(|x| {
+                                        x.as_str().is_some_and(|s| {
+                                            if k == "branches" {
+                                                s == default
+                                            } else {
+                                                !s.starts_with('!') && !s.is_empty()
+                                            }
+                                        })
+                                    })
+                            })
+                        })
+                });
+                privileged &= safe;
+            }
+            "pull_request" | "workflow_dispatch" => privileged = false,
+            _ => return Err("unsupported workflow trigger".into()),
+        }
+    }
+    if !v["permissions"].is_null() {
+        permissions(&v["permissions"], !privileged)?;
+    }
+    let jobs = v["jobs"]
+        .as_object()
+        .filter(|m| !m.is_empty())
+        .ok_or("workflow has no jobs")?;
+    for (_, job) in jobs {
+        // Every job declares permissions, including narrowly triggered privileged jobs.
+        permissions(&job["permissions"], !privileged)?;
+        if !job["uses"].is_null() {
+            return Err("reusable workflow cannot be audited locally".into());
+        }
+        if let Some(steps) = job["steps"].as_array() {
+            for step in steps {
+                if step["uses"].as_str().is_some_and(|s| s.starts_with("./")) {
+                    return Err("local actions cannot be audited".into());
+                }
+                if step["uses"].as_str().is_some_and(|s| {
+                    s.split_once('@').is_some_and(|(name, _)| {
+                        name.split_once('/')
+                            .is_some_and(|(_, repo)| repo.eq_ignore_ascii_case("checkout"))
+                    })
+                }) && step["with"]["persist-credentials"].as_bool() != Some(false)
+                {
+                    return Err("checkout must disable credential persistence".into());
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn decision(
+    c: &Config,
+    l: &mut Ledger,
+    b: &Binding,
+    rule: RuleCode,
+    detail: &str,
+) -> Result<(), String> {
+    l.append(
+        &c.node,
+        "publisher",
+        Trust::Trusted,
+        Payload::Decision {
+            task: c.task.clone(),
+            outcome: if rule == RuleCode::WithinPolicy {
+                DecisionOutcome::Allow
+            } else {
+                DecisionOutcome::Deny
+            },
+            rule,
+            detail: Some(detail.into()),
+            reservation: None,
+            request: b.id.clone(),
+            operation_digest: Some(b.digest(c)),
+        },
+        None,
+    )?;
+    Ok(())
+}
+/// Supplies an exclusively host-owned staging repository; locks are acquired here.
+/// A consumed binding remains consumed on crashes/network errors (fail closed).
+pub fn publish(c: &Config, l: &mut Ledger, b: &Binding) -> Result<(), String> {
+    let _repo_lock = receive_lock(c)?;
+    let binding = Payload::PublishBinding {
+        task: c.task.clone(),
+        repo: b.repo.clone(),
+        branch: b.branch.clone(),
+        expected_head_sha: b.expected_head.clone(),
+        new_head: Some(b.new_head.clone()),
+        request: Some(b.id.clone()),
+        payload_digest: b.payload_digest.clone(),
+    };
+    if binding.validate(Trust::Untrusted).is_err() {
+        let mut safe = b.clone();
+        safe.id = format!("invalid-{}", b.digest(c));
+        let _ledger_lock = lock(c)?;
+        if !l.publisher_request_seen(&c.node, &safe.id)? {
+            decision(c, l, &safe, RuleCode::InvalidRequest, "invalid_metadata")?;
+        }
+        return Err("invalid binding metadata".into());
+    }
+    let ledger_lock = lock(c)?;
+    if l.publisher_request_seen(&c.node, &b.id)? {
+        return Err("binding replayed".into());
+    }
+    l.append(&c.node, "publisher", Trust::Trusted, binding, None)?;
+    drop(ledger_lock);
+    // Consume BEFORE all external effects. No retries using the same ID.
+    let result = guarded_publish(c, b);
+    let _ledger_lock = lock(c)?;
+    match &result {
+        Ok(()) => decision(c, l, b, RuleCode::WithinPolicy, "published")?,
+        Err(e) if e == "pending passkey approval" || e == "git output limit" => {
+            pending(c, l, b)?;
+            decision(c, l, b, RuleCode::ApprovalRequired, "passkey_required")?;
+        }
+        Err(e) if e == "publish outcome unknown" => {
+            decision(c, l, b, RuleCode::PolicyDenied, "outcome_unknown")?;
+        }
+        Err(_) => decision(c, l, b, RuleCode::PolicyDenied, "publish_failed")?,
+    }
+    if result
+        .as_ref()
+        .err()
+        .is_some_and(|e| e == "git output limit")
+    {
+        return Err("pending passkey approval".into());
+    }
+    result
+}
+#[allow(
+    clippy::too_many_lines,
+    clippy::case_sensitive_file_extension_comparisons
+)] // Git paths are case sensitive; keep guard order visible.
+fn guarded_publish(c: &Config, b: &Binding) -> Result<(), String> {
+    if b.repo != c.repo || !sha(&b.new_head) || b.payload_digest != b.digest(c) {
+        return Err("binding mismatch".into());
+    }
+
+    if b.branch != format!("agent/{}", c.task) || b.new_head == ZERO {
+        return Err("pending passkey approval".into());
+    }
+    import_commit(c, &b.new_head)?;
+    let mut publication = c.clone();
+    publication.staging.clone_from(&c.publish_repo);
+    let c = &publication;
+    text_git(
+        &c.staging,
+        &["cat-file", "-e", &format!("{}^{{commit}}", b.new_head)],
+        None,
+    )?;
+    let default_ref = format!("refs/heads/{}", c.default_branch);
+    // Supervisor refreshes the host-owned default ref before submitting a binding.
+    // Inspect everything locally before minting any credential.
+    let default_sha = text_git(&c.staging, &["rev-parse", &default_ref], None)?;
+    inspect_tree(c, &default_sha).map_err(|_| "default branch policy denied")?;
+    let target_ref = format!("refs/heads/{}", b.branch);
+    let old = &b.expected_head;
+    let base = if old == ZERO { &default_sha } else { old };
+    let changed = git(
+        &c.staging,
+        &[
+            "diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            base,
+            &b.new_head,
+        ],
+        None,
+    )?;
+    let guarded = changed
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .any(|p| {
+            p == b".github"
+                || p == b".github/workflows"
+                || p == b".github/actions"
+                || p.starts_with(b".github/workflows/")
+                || p.starts_with(b".github/actions/")
+                || p.ends_with(b"action.yml")
+                || p.ends_with(b"action.yaml")
+        });
+    let action_ref = !git(
+        &c.staging,
+        &[
+            "diff",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            "-Guses[[:space:]]*:",
+            base,
+            &b.new_head,
+        ],
+        None,
+    )?
+    .is_empty();
+    let fast_forward = old == ZERO
+        || git(
+            &c.staging,
+            &["merge-base", "--is-ancestor", old, &b.new_head],
+            None,
+        )
+        .is_ok();
+    if !fast_forward || guarded || action_ref {
+        return Err("pending passkey approval".into());
+    }
+    inspect_tree(c, &b.new_head)?;
+    let token = installation_token(c)?;
+    let result = (|| {
+        if remote_head(c, &default_ref, &token)? != default_sha
+            || remote_head(c, &target_ref, &token)? != *old
+        {
+            return Err("expected head mismatch".into());
+        }
+        let pushed = git_timeout(
+            &c.staging,
+            &[
+                "push",
+                &format!(
+                    "--force-with-lease={target_ref}:{}",
+                    if old == ZERO { "" } else { &old }
+                ),
+                &c.remote,
+                &format!("{}:{target_ref}", b.new_head),
+            ],
+            Some(&token),
+            PUSH_TIMEOUT,
+        );
+        if pushed.is_err() {
+            // The server may have applied the CAS before transport failure.
+            return match remote_head(c, &target_ref, &token) {
+                Ok(head) if head == b.new_head => Ok(()),
+                _ => Err("publish outcome unknown".into()),
+            };
+        }
+        Ok(())
+    })();
+    revoke_token(c, &token);
+    result
+}
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
+fn inspect_tree(c: &Config, head: &str) -> Result<(), String> {
+    let tree = git(
+        &c.staging,
+        &["ls-tree", "-r", "-z", head, "--", ".github"],
+        None,
+    )?;
+    for entry in tree.split(|b| *b == 0).filter(|p| !p.is_empty()) {
+        let entry = std::str::from_utf8(entry).map_err(|_| "invalid workflow path")?;
+        let (meta, path) = entry.split_once('\t').ok_or("invalid tree")?;
+        if meta.starts_with("120000") || meta.starts_with("160000") {
+            return Err("pending passkey approval".into());
+        }
+        if path.starts_with(".github/workflows/") {
+            if !path.ends_with(".yml") && !path.ends_with(".yaml") {
+                return Err("unknown workflow file".into());
+            }
+            let source = text_git(
+                &c.staging,
+                &["cat-file", "blob", &format!("{head}:{path}")],
+                None,
+            )?;
+            workflow_policy(&source, &c.default_branch)?;
+        }
+    }
+    Ok(())
+}
+fn revoke_token(c: &Config, token: &str) {
+    let agent = ureq::Agent::config_builder()
+        .max_redirects(0)
+        .proxy(None)
+        .timeout_global(Some(Duration::from_secs(30)))
+        .build()
+        .new_agent();
+    if agent
+        .delete(format!(
+            "{}/installation/token",
+            c.api_base.trim_end_matches('/')
+        ))
+        .header("Authorization", &format!("Bearer {token}"))
+        .header("User-Agent", "VegetableOS-publisher")
+        .call()
+        .is_err()
+    {
+        eprintln!("publisher: token revocation failed");
+    }
+}
+fn remote_head(c: &Config, reference: &str, token: &str) -> Result<String, String> {
+    let line = text_git(
+        &c.staging,
+        &["ls-remote", "--refs", &c.remote, reference],
+        Some(token),
+    )?;
+    if line.is_empty() {
+        return Ok(ZERO.into());
+    }
+    let (sha, name) = line.split_once('\t').ok_or("invalid remote head")?;
+    if !self::sha(sha) || name != reference {
+        return Err("ambiguous remote head".into());
+    }
+    Ok(sha.into())
+}
+/// Native Git wire protocol over a host-only Unix socket; no shell or guest path.
+pub fn receive(
+    c: &Config,
+    ledger: &mut Ledger,
+    stream: std::os::unix::net::UnixStream,
+) -> Result<(), String> {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(60)))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(60)))
+        .map_err(|e| e.to_string())?;
+    let input: std::os::fd::OwnedFd = stream.try_clone().map_err(|e| e.to_string())?.into();
+    let output: std::os::fd::OwnedFd = stream.into();
+    let _repo_lock = receive_lock(c)?;
+    let home = tempfile::tempdir().map_err(|_| "receive home")?;
+    let mut child = command()
+        .env("HOME", home.path())
+        .env("VEG_PUBLISH_REF", format!("refs/heads/agent/{}", c.task))
+        .args([
+            "-c",
+            &format!("core.hooksPath={}", c.receive_hooks.display()),
+            "-c",
+            "receive.hideRefs=refs",
+            "-c",
+            &format!("receive.hideRefs=!refs/heads/agent/{}", c.task),
+        ])
+        .args([
+            "-c",
+            "receive.fsckObjects=true",
+            "-c",
+            "receive.autogc=false",
+            "-c",
+            "receive.maxInputSize=268435456",
+            "receive-pack",
+        ])
+        .arg(&c.staging)
+        .stdin(Stdio::from(input))
+        .stdout(Stdio::from(output))
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| "receive spawn failed")?;
+    let deadline = Instant::now() + Duration::from_secs(c.receive_deadline_secs);
+    let status = loop {
+        if let Some(status) = child.try_wait().map_err(|_| "receive wait failed")? {
+            break status;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            break child.wait().map_err(|_| "receive wait failed")?;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    let _ledger_lock = lock(c)?;
+    ledger.append(
+        &c.node,
+        "publisher",
+        Trust::Trusted,
+        Payload::Decision {
+            task: c.task.clone(),
+            outcome: if status.success() {
+                DecisionOutcome::Allow
+            } else {
+                DecisionOutcome::Deny
+            },
+            rule: if status.success() {
+                RuleCode::WithinPolicy
+            } else {
+                RuleCode::InvalidRequest
+            },
+            detail: Some("staging_receive".into()),
+            reservation: None,
+            request: format!(
+                "staging-{}",
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map_err(|_| "clock error")?
+                    .as_nanos()
+            ),
+            operation_digest: None,
+        },
+        None,
+    )?;
+    if !status.success() {
+        return Err("staging receive failed".into());
+    }
+    Ok(())
+}
+
+fn pending(c: &Config, l: &mut Ledger, b: &Binding) -> Result<(), String> {
+    l.append(
+        &c.node,
+        "publisher",
+        Trust::Trusted,
+        Payload::Approval {
+            task: c.task.clone(),
+            operation: OperationKind::Publish,
+            expires_utc: now()? + 600,
+            operation_digest: b.digest(c),
+            state: ApprovalState::Pending,
+        },
+        None,
+    )?;
+    Ok(())
+}
+
+/// A single workspace listener: errors never tear down the serving loop.
+pub fn serve(c: &Config, ledger: &mut Ledger, listener: &std::os::unix::net::UnixListener) -> ! {
+    let mut window = Instant::now();
+    let mut rows = 0;
+    loop {
+        if let Ok((stream, _)) = listener.accept() {
+            if window.elapsed() >= Duration::from_secs(60) {
+                window = Instant::now();
+                rows = 0;
+            }
+            if rows >= 60 {
+                drop(stream);
+                continue;
+            }
+            rows += 1;
+            if receive(c, ledger, stream).is_err() {
+                eprintln!("publisher: staging receive failed");
+            }
+        } else {
+            eprintln!("publisher: accept failed");
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+}
+/// Exact production destinations; no guest controls either URL.
+pub fn production_destination(c: &Config) -> Result<(), String> {
+    if c.remote != format!("https://github.com/{}.git", c.repo)
+        || c.api_base != "https://api.github.com"
+    {
+        return Err("production requires pinned GitHub HTTPS destination".into());
+    }
+    Ok(())
+}
+
+/// systemd's portable user-name limit is 31 bytes; the prefix uses 14.
+pub fn receiver_workspace(workspace: &str) -> Result<(), String> {
+    if workspace.len() > 17 || !veg_common::validation::valid_team(workspace) {
+        return Err(
+            "receiver workspace must be 1-17 lowercase letters, digits or interior hyphens".into(),
+        );
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn lock_and_copy_are_bounded() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("receive.lock");
+        fs::write(&path, "").unwrap();
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        let held = checked_receive_lock(temp.path(), Instant::now() + LOCK_TIMEOUT).unwrap();
+        let start = Instant::now();
+        assert_eq!(
+            checked_receive_lock(temp.path(), start + Duration::from_millis(50)).unwrap_err(),
+            "receive lock deadline exceeded"
+        );
+        assert!(start.elapsed() < Duration::from_secs(1));
+        drop(held);
+        assert!(checked_receive_lock(temp.path(), Instant::now() + LOCK_TIMEOUT).is_ok());
+        let mut out = Vec::new();
+        let mut budget = FILE_COST;
+        let mut count = 2;
+        let deadline = Instant::now() + IMPORT_TIMEOUT;
+        copy_object(&[][..], &mut out, deadline, &mut budget, &mut count).unwrap();
+        assert_eq!(budget, 0);
+        assert_eq!(
+            copy_object(&[][..], &mut out, deadline, &mut budget, &mut count).unwrap_err(),
+            "snapshot size limit"
+        );
+        count = 0;
+        assert_eq!(
+            copy_object(&[][..], &mut out, deadline, &mut budget, &mut count).unwrap_err(),
+            "snapshot file limit"
+        );
+        count = 1;
+        budget = SNAPSHOT_CAP;
+        assert_eq!(
+            copy_object(&[1][..], &mut out, Instant::now(), &mut budget, &mut count).unwrap_err(),
+            "import deadline exceeded"
+        );
+        count = 1;
+        budget = FILE_COST;
+        assert!(
+            copy_object(
+                &vec![0; usize::try_from(FILE_COST).unwrap() + 1][..],
+                &mut out,
+                deadline,
+                &mut budget,
+                &mut count
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn children_have_deadlines_output_caps_and_inspection_limits() {
+        let mut sleeper = Command::new("sh");
+        sleeper.args(["-c", "sleep 10"]);
+        let start = Instant::now();
+        assert_eq!(
+            bounded_git(sleeper, Duration::from_millis(100)).unwrap_err(),
+            "git deadline exceeded"
+        );
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let flood = Command::new("yes");
+        assert_eq!(
+            bounded_git(flood, Duration::from_secs(2)).unwrap_err(),
+            "git output limit"
+        );
+        let args: Vec<_> = command()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        for setting in [
+            "core.bigFileThreshold=1m",
+            "transfer.fsckObjects=true",
+            "fetch.fsckObjects=true",
+            "gc.auto=0",
+            "maintenance.auto=false",
+        ] {
+            assert!(args.iter().any(|a| a == setting));
+        }
+        assert!(PUSH_TIMEOUT > Duration::from_secs(30));
+        assert!(command().get_envs().any(|(k,v)| k == "GIT_NO_REPLACE_OBJECTS" && v == Some(std::ffi::OsStr::new("1"))));
+    }
+}
