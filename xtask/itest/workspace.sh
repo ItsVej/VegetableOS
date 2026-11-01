@@ -101,8 +101,8 @@ echo 'WORKSPACE-PERSISTENCE PASS: btrfs compress=zstd:1,noatime; file survives s
 veg-node workspace create beta
 veg-node workspace start beta
 ready beta
-ip -json address show dev vegbr-ws | jq -e 'length == 1 and .[0].addr_info == []'
-echo 'WORKSPACE-BRIDGE PASS: no host address'
+ip -json address show dev vegbr-ws | jq -e 'length == 1 and (.[0].addr_info | length) == 1 and .[0].addr_info[0].local == "10.231.0.1" and .[0].addr_info[0].prefixlen == 16'
+echo 'WORKSPACE-BRIDGE PASS: pinned IPv4 gateway only'
 ip link add node-test type dummy
 ip address add 192.0.2.1/32 dev node-test
 ip link set node-test up
@@ -155,11 +155,11 @@ incus exec ws-beta -- python3 -c "import socket; socket.create_connection(('127.
 # Observe the veg tables, not Incus's counters. An outgoing node probe also
 # exercises inet/output: bridge prerouting drops guest ingress before inet/input.
 counts() {
-    nft -j list ruleset | jq -r '[.nftables[] | .rule? | select(.table == "veg_workspace" and .family == "'"$1"'") | .expr[] | .counter?.packets // empty] | add // 0'
+    nft -j list ruleset | jq -r '[.nftables[] | .rule? | select(.table == "veg_workspace" and .family == "'"$1"'") | select(any(.expr[]; has("drop"))) | .expr[] | .counter?.packets // empty] | add // 0'
 }
 bridge_before=$(counts bridge)
 inet_before=$(counts inet)
-# Literal targets: node-local sentinels, an unassigned bridge address, real peer,
+# Literal targets: node-local sentinels, the production bridge address, real peer,
 # LAN ranges, metadata, internet, and IPv6. All attempts must time out/refuse.
 incus exec ws-alpha -- python3 - "$alpha_interface" <<'PY'
 import socket,sys
@@ -171,7 +171,7 @@ for host in ('192.0.2.1','10.231.0.1','10.231.0.3','192.168.1.1','10.0.0.1','172
         else: raise AssertionError(f'workspace escaped: {host}:{port}')
 print('WORKSPACE-CONTAINMENT PASS')
 PY
-# Give the node an explicit route/neighbor without addressing the bridge.
+# Give the node an explicit route/neighbor for the synthetic guest subnet.
 # All changes in this section are scratch-only, inside this disposable node.
 ip route add 10.231.0.0/24 dev vegbr-ws src 192.0.2.1
 beta_mac=$(incus config get ws-beta volatile.eth0.hwaddr)
@@ -224,6 +224,7 @@ incus exec ws-beta -- ip neigh replace 192.0.2.1 lladdr "$bridge_mac" nud perman
 # Incus filtering would otherwise make every red probe fail independently.
 # Incus forbids explicit addresses on a DHCP-disabled bridge when filtering is
 # off. Clear those keys in the same atomic update, retaining guest static IPs.
+beta_address=$(incus config device get ws-beta eth0 ipv4.address)
 incus config device set ws-beta eth0 ipv4.address= ipv6.address= \
     security.mac_filtering=false security.ipv4_filtering=false security.ipv6_filtering=false security.port_isolation=false
 # Device updates can reconfigure the guest NIC. Establish the static test
@@ -284,7 +285,7 @@ nft delete table arp veg_workspace
 filter_off_probe reachable
 python3 -c "import socket; socket.create_connection(('10.231.0.3',9000),2).close(); print('FILTER-OFF NODE-TO-PEER REACHABLE')"
 echo 'WORKSPACE-FENCE-RED PASS: identical filter-off node/peer probes reachable only with veg tables removed'
-incus config device set ws-beta eth0 ipv4.address=none ipv6.address=none \
+incus config device set ws-beta eth0 ipv4.address="$beta_address" ipv6.address=none \
     security.mac_filtering=true security.ipv4_filtering=true security.ipv6_filtering=true security.port_isolation=true
 # Production start installs the full tables again; no permissive rules survive.
 veg-node workspace start alpha

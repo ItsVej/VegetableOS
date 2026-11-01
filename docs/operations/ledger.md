@@ -84,3 +84,11 @@ preserves IDs and original records; subsequent kind additions insert into
 
 `Ledger::open_owned(path, (uid, gid))` supports explicit host ownership for
 integrations/tests; node production and export always require `(0, 0)`.
+
+Guest-authored egress requests and their `egress-host-*` Decision records are
+`Untrusted`, even though the broker authenticates the workspace and writes them.
+The chunks use `Deny` / `ApprovalRequired` to store pending request metadata in
+schema v3, not a host policy denial. Decision consumers (including rollups and
+Vej scoring) must filter on trust before treating records as host policy decisions.
+The request label identifies the host chunks for preimage recovery; see the
+[egress encoding](../../deploy/smokescreen/README.md).

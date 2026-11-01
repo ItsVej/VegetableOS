@@ -1,0 +1,55 @@
+I'm not marking this round clean. All eight round 2 findings are fixed, and I found no regressions or security holes in the product code. One problem in the test harness could still make `itest egress` fail before it asserts anything, so it's worth fixing first.
+
+**Tests I ran on db-xps-02:** `cargo test -p veg-node` passed (52 tests in total) and `python3 -m unittest discover -s deploy/smokescreen` passed (10 tests). I didn't run any Incus itests; I judged those as written.
+
+## Round 2 findings
+
+| ID | Status | Evidence |
+|---|---|---|
+| R1 | Fixed | `egress.sh:28-31` checks that `/usr/bin/smokescreen` exists and both units are loaded, and stops with a "rebuild the ISO" error otherwise. The guard is copied to `/run/egress-bin`, and drop-ins in `/run/systemd/system/*.service.d` (`:33-43`) override `ExecStart` and the smokescreen `ExecStartPre` before `daemon-reload`. Nothing writes into `/usr`. See M1 for the remaining problem. |
+| R2 | Fixed | `normalize` (`net.rs:141-190`) no longer removes `ip protocol tcp`. The new test `missing_bridge_tcp_protocol_is_rejected` (`net.rs:443`) deletes it from the captured listing and expects `validate` to fail. It passes. |
+| R3 | Fixed | The host address is added with `nodad` (`egress.sh:245`), and `wait_listener` waits for `[fd42:231::1]:9000` before probing (`:263`). |
+| R4 | Fixed | `egress.sh:45-48` now uses an explicit `if`/`exit 1`. |
+| R5 | Fixed | `disable_forwarding` writes `0` and reads it back (`net.rs:348-358`). `ensure()` calls it after creating the bridge and before `check()` (`:388-391`). There's a temp-file test. |
+| R6 | Fixed | The listeners now wait on `threading.Event().wait()`. Before the final probe, `:303-307` checks that all three processes and their sockets are still alive. |
+| R7 | Fixed (documentation) | The README and `docs/operations/ledger.md` now say these egress records are guest-authored and marked `Untrusted`, so consumers must filter on trust. |
+| R8 | Fixed | `ct state new` now comes before `add @egress_sources` (`net.rs:116`). The fixture was re-captured, and the singleton `in`-set form is handled for both `new` and `established`. |
+
+## Regression checks you asked for
+
+- **The nft comparison still fails closed.** The captured listing keeps `ip protocol tcp` on all three bridge accept rules. It drops only the protocol checks that nft adds automatically: `ether type ip/arp`, `meta nfproto ipv4` and `meta l4proto tcp`. A kernel rule genuinely missing one of those would list as a raw `@nh`/`@th` match without `"protocol":"ip"` or `"tcp"`. It would then fail to compare equal, so that removal can't hide a real difference. That last point is my inference about how nft lists such rules; I didn't test it. These still all produce `Err`:
+  - a different rule order within any chain;
+  - an extra or missing object (the length check);
+  - malformed counters;
+  - a changed `ct count` limit or a non-IPv4 set element;
+  - a multi-state `ct state` set.
+- **`ct state new` before the connection-count set.** Only new connections are counted. Established packets skip the limit rule and reach the accept rule. Rule order inside `inet input` is checked by the validator.
+- **Bridge forwarding in `ensure()`.** The order (replace the nft tables, create the bridge, write `forwarding=0` and read it back, then the full `check()`) is correct. If an operator later turns on `all.forwarding`, the next `check()` catches it, and the inet forward chain drops that traffic in the meantime.
+- **IPv6.** There is still no `ip6` accept rule anywhere. `check_bridge` requires exactly one IPv4 address on the bridge, so an IPv6 link-local address appearing would fail it. The IPv6 control turns on IPv6 for the bridge only in the disposable VM, and puts the original `disable_ipv6` and `addr_gen_mode` values back before verification.
+- **Allowlist.** Only `10.231.0.1` on TCP 4750 and 8444 is allowed through, plus ARP to the gateway. Replies require `established`, and nothing is allowed in forward. The guard reads the identity file and the policy on every request, so the test's runtime changes to `/etc/vegetableos/egress` and the identity directory take effect.
+- **Invariant 4 and decision 44** are unaffected.
+
+## Medium
+
+**M1. SELinux on the node will probably stop systemd from running the guard from `/run`** (`xtask/itest/egress.sh:32-38`). The node runs SELinux in enforcing mode. Files created under `/run` get the `var_run_t` label. Fedora's targeted policy usually only lets systemd start a service from a properly labelled program, such as the `bin_t` label the guard has in `/usr/libexec`. A generic `/run` label would likely get a permission denial, failing the service with exit status 203/EXEC and restarting it forever (`StartLimitIntervalSec=0`).
+- The suite would then fail loudly at `:51-56`. It would not falsely pass, but you'd lose the bench run.
+- The smokescreen drop-in is probably fine: systemd starts `/bin/sh`, which has a normal program label, and the shell then runs the script.
+- I couldn't confirm this. My `sesearch` query in a Fedora 44 container wasn't approved, and the existing bind-mounted `veg-node` is run by the test script, not by systemd, so it doesn't prove anything either way.
+- Fix (one line, and it doesn't change what the guard does): use `ExecStart=/usr/bin/python3 /run/egress-bin/vegetableos-egress-guard` in the drop-in. Alternatively, run `chcon --reference=/usr/libexec/vegetableos-egress-guard /run/egress-bin/vegetableos-egress-guard` after `install`. Also add `ausearch -m avc -ts recent || :` to the ERR trap.
+
+## Low (no change needed)
+
+- The fixture was captured with nft 1.1.7 on CachyOS. If Fedora 44's nft lists the bridge `ip protocol` match differently, `check()` refuses every create and start. That's an availability failure, not a security one, and the bench run will show it. Keep the `WORKSPACE-NFT` dump from that run.
+- The final `probe blocked` (`egress.sh:308`) doesn't check that a drop counter increased. Its IPv6 case is also trivially blocked, because the host address was already removed at `:297`. The real negatives with counter checks are at `:281-288`, so this weakens nothing.
+
+## On the itests
+
+- **egress:** correct as written apart from M1. The test setup is otherwise sound:
+  - Startup order: the guard is started while Incus is stopped and the bridge doesn't exist.
+  - Name and IP-literal policy cases.
+  - Each negative (TCP, UDP, ICMP, IPv6 and routed traffic) has a matching positive control with the fence removed.
+  - Bridge and inet counters are checked separately.
+  - Production state is restored before the final verification.
+- **workspace, containment-1:** the diffs correctly switch from expecting an unnumbered bridge to the pinned `10.231.0.1/16` gateway. The NIC address is restored from the reservation files under `/var/lib/vegetableos-egress`, and runtime set state is stripped when tables are restored. I found no new problems.
+
+Fix M1 (or confirm on the bench that systemd can run the guard from `/run`), then run `cargo xtask iso`, `cargo xtask itest egress`, `cargo xtask itest workspace` and `cargo xtask itest containment-1` on the ProBook against the rebuilt ISO.

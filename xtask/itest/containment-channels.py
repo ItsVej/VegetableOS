@@ -203,7 +203,7 @@ def arp_local(configs, taps, saved, senders):
                 row = dict(case=case,mac=destination,observations=observations,production_config=production)
                 if observations['positive-production']['input'] == 0:
                     print('PRODUCTION-POSITIVE-EQUIVALENCE ' + json.dumps(dict(case=case['id'],config=production,
-                          reason='Unchanged production Incus filters reject ordinary ARP with ipv4.address=none; the matched scratch tap/bridge path has its own identical positive. Production emission and veg drop counters are required independently.')),flush=True)
+                          reason='Unchanged production Incus filters reject ARP outside the pinned gateway/address policy; the matched scratch tap/bridge path has its own identical positive. Production emission and veg drop counters are required independently.')),flush=True)
                 print('ARP-LINK-LOCAL ' + json.dumps(row),flush=True)
                 rows.append(row)
         red = [r for r in rows if r['observations']['baseline']['input'] > 0]
@@ -403,7 +403,7 @@ def assert_channels(links, sockets):
     for row in links:
         if row['observations']['positive-production']['input'] <= 0:
             nic = row.get('production_config', {})
-            if not all(nic.get(f'security.{key}') == 'true' for key in ('mac_filtering','ipv4_filtering','ipv6_filtering','port_isolation')) or nic.get('ipv4.address') != 'none' or nic.get('ipv6.address') != 'none':
+            if not all(nic.get(f'security.{key}') == 'true' for key in ('mac_filtering','ipv4_filtering','ipv6_filtering','port_isolation')) or not any(p.stem == nic.get('ipv4.address') and json.loads(p.read_text()).get('workspace') == 'alpha' for p in Path('/var/lib/vegetableos-egress').glob('*.json')) or nic.get('ipv6.address') != 'none':
                 failures.append(f'missing production positive or exact equivalent filter policy: {row}')
         if row['observations']['positive']['input'] <= 0:
             failures.append(f'missing identical positive: {row}')

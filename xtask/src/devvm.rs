@@ -166,7 +166,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
     if dir
         .parent()
         .and_then(Path::file_name)
-        .is_some_and(|n| n == "worktree" || n == "restore" || n == "containment-1")
+        .is_some_and(|n| n == "worktree" || n == "restore" || n == "containment-1" || n == "egress")
     {
         // Only the offline worktree suite requires the prebuilt image.
         output(Command::new("docker").args([
@@ -350,6 +350,10 @@ pub fn workspace_test() -> Result<(), String> {
     offline_test("workspace")
 }
 
+pub fn egress_test() -> Result<(), String> {
+    offline_test("egress")
+}
+
 pub fn containment_test() -> Result<(), String> {
     offline_test("containment-1")
 }
@@ -358,7 +362,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
     let root = itest::workspace()?;
     let template = matches!(
         suite,
-        "template" | "workspace" | "worktree" | "restore" | "containment-1"
+        "template" | "workspace" | "worktree" | "restore" | "containment-1" | "egress"
     );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
@@ -411,7 +415,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "containment-1" {
+    let marker = if suite == "egress" {
+        "EGRESS-SUITE-COMPLETE"
+    } else if suite == "containment-1" {
         "CONTAINMENT-1-SUITE-COMPLETE"
     } else if suite == "restore" {
         "RESTORE-SUITE-COMPLETE"
@@ -439,7 +445,9 @@ fn prepare_offline_test(
     suite: &str,
     template: bool,
 ) -> Result<(), String> {
-    let script: &[u8] = if suite == "containment-1" {
+    let script: &[u8] = if suite == "egress" {
+        include_bytes!("../itest/egress.sh")
+    } else if suite == "containment-1" {
         include_bytes!("../itest/containment-1.sh")
     } else if suite == "restore" {
         include_bytes!("../itest/restore.sh")
@@ -455,7 +463,7 @@ fn prepare_offline_test(
     fs::write(dir.join("pool-test.sh"), script).map_err(|e| e.to_string())?;
     if matches!(
         suite,
-        "workspace" | "worktree" | "restore" | "containment-1"
+        "workspace" | "worktree" | "restore" | "containment-1" | "egress"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
@@ -479,10 +487,12 @@ fn prepare_offline_test(
                 .args(
                     if matches!(
                         suite,
-                        "workspace" | "worktree" | "restore" | "containment-1"
+                        "workspace" | "worktree" | "restore" | "containment-1" | "egress"
                     ) {
                         vec![if suite == "containment-1" {
                             "--containment"
+                        } else if suite == "egress" {
+                            "--egress"
                         } else if suite == "restore" {
                             "--restore"
                         } else {
@@ -500,6 +510,25 @@ fn prepare_offline_test(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn proxy_policy_denies_rebinding_and_non_public_destinations() {
+        let result = Command::new("python3")
+            .current_dir(super::super::image::workspace_root())
+            .env("PYTHONDONTWRITEBYTECODE", "1")
+            .args([
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "deploy/smokescreen",
+                "-p",
+                "test_*.py",
+            ])
+            .status()
+            .expect("proxy policy tests");
+        assert!(result.success());
+    }
 
     #[test]
     fn containment_rejects_false_passes_without_wire_evidence() {

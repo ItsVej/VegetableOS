@@ -1,0 +1,653 @@
+{
+  "nftables": [
+    {
+      "metainfo": { "version": "1.1.7", "release_name": "Commodore Bullmoose #8", "json_schema_version": 1 }
+    },
+    { "table": { "family": "bridge", "name": "veg_workspace", "handle": 1 } },
+    {
+      "chain": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "name": "prerouting",
+        "handle": 1,
+        "type": "filter",
+        "hook": "prerouting",
+        "prio": -300,
+        "policy": "accept"
+      }
+    },
+    {
+      "chain": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "name": "input",
+        "handle": 7,
+        "type": "filter",
+        "hook": "input",
+        "prio": -300,
+        "policy": "accept"
+      }
+    },
+    {
+      "chain": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "name": "forward",
+        "handle": 13,
+        "type": "filter",
+        "hook": "forward",
+        "prio": -300,
+        "policy": "accept"
+      }
+    },
+    {
+      "chain": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "name": "output",
+        "handle": 16,
+        "type": "filter",
+        "hook": "output",
+        "prio": -300,
+        "policy": "accept"
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "prerouting",
+        "handle": 3,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "ibrname" } }, "right": "vegbr-ws" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "operation" } },
+              "right": { "set": ["request", "reply"] }
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "daddr ip" } },
+              "right": "10.231.0.1"
+            }
+          },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "prerouting",
+        "handle": 5,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "ibrname" } }, "right": "vegbr-ws" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "ip", "field": "protocol" } },
+              "right": "tcp"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "ip", "field": "daddr" } },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "tcp", "field": "dport" } },
+              "right": { "set": [4750, 8444] }
+            }
+          },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "prerouting",
+        "handle": 6,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "ibrname" } }, "right": "vegbr-ws" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "input",
+        "handle": 9,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "ibrname" } }, "right": "vegbr-ws" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "operation" } },
+              "right": { "set": ["request", "reply"] }
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "daddr ip" } },
+              "right": "10.231.0.1"
+            }
+          },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "input",
+        "handle": 11,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "ibrname" } }, "right": "vegbr-ws" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "ip", "field": "protocol" } },
+              "right": "tcp"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "ip", "field": "daddr" } },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "tcp", "field": "dport" } },
+              "right": { "set": [4750, 8444] }
+            }
+          },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "input",
+        "handle": 12,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "ibrname" } }, "right": "vegbr-ws" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "forward",
+        "handle": 14,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "ibrname" } }, "right": "vegbr-ws" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "forward",
+        "handle": 15,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "obrname" } }, "right": "vegbr-ws" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "output",
+        "handle": 18,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "obrname" } }, "right": "vegbr-ws" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "operation" } },
+              "right": { "set": ["request", "reply"] }
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "saddr ip" } },
+              "right": "10.231.0.1"
+            }
+          },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "output",
+        "handle": 20,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "obrname" } }, "right": "vegbr-ws" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "ip", "field": "protocol" } },
+              "right": "tcp"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "ip", "field": "saddr" } },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "tcp", "field": "sport" } },
+              "right": { "set": [4750, 8444] }
+            }
+          },
+          { "match": { "op": "==", "left": { "ct": { "key": "state" } }, "right": "established" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "bridge",
+        "table": "veg_workspace",
+        "chain": "output",
+        "handle": 21,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "obrname" } }, "right": "vegbr-ws" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    { "table": { "family": "inet", "name": "veg_workspace", "handle": 2 } },
+    {
+      "chain": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "name": "input",
+        "handle": 2,
+        "type": "filter",
+        "hook": "input",
+        "prio": 0,
+        "policy": "accept"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "name": "forward",
+        "handle": 9,
+        "type": "filter",
+        "hook": "forward",
+        "prio": 0,
+        "policy": "accept"
+      }
+    },
+    {
+      "chain": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "name": "output",
+        "handle": 14,
+        "type": "filter",
+        "hook": "output",
+        "prio": 0,
+        "policy": "accept"
+      }
+    },
+    {
+      "set": {
+        "family": "inet",
+        "name": "egress_sources",
+        "table": "veg_workspace",
+        "type": "ipv4_addr",
+        "handle": 1,
+        "size": 65535,
+        "flags": ["dynamic"]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "input",
+        "handle": 4,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "iifname" } }, "right": "vegbr-ws" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "ip", "field": "daddr" } },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "tcp", "field": "dport" } },
+              "right": { "set": [4750, 8444] }
+            }
+          },
+          { "match": { "op": "==", "left": { "ct": { "key": "state" } }, "right": "new" } },
+          {
+            "set": {
+              "op": "add",
+              "elem": { "payload": { "protocol": "ip", "field": "saddr" } },
+              "set": "@egress_sources",
+              "stmt": [{ "ct count": { "val": 64, "inv": true } }]
+            }
+          },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "input",
+        "handle": 6,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "iifname" } }, "right": "vegbr-ws" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "ip", "field": "daddr" } },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "tcp", "field": "dport" } },
+              "right": { "set": [4750, 8444] }
+            }
+          },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "input",
+        "handle": 7,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "iifname" } }, "right": "vegbr-ws" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "input",
+        "handle": 8,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "iifname" } }, "right": "ws-*" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "forward",
+        "handle": 10,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "iifname" } }, "right": "vegbr-ws" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "forward",
+        "handle": 11,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "oifname" } }, "right": "vegbr-ws" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "forward",
+        "handle": 12,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "iifname" } }, "right": "ws-*" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "forward",
+        "handle": 13,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "oifname" } }, "right": "ws-*" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "output",
+        "handle": 16,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "oifname" } }, "right": "vegbr-ws" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "ip", "field": "saddr" } },
+              "right": "10.231.0.1"
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "tcp", "field": "sport" } },
+              "right": { "set": [4750, 8444] }
+            }
+          },
+          { "match": { "op": "==", "left": { "ct": { "key": "state" } }, "right": "established" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "output",
+        "handle": 17,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "oifname" } }, "right": "vegbr-ws" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "inet",
+        "table": "veg_workspace",
+        "chain": "output",
+        "handle": 18,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "oifname" } }, "right": "ws-*" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    { "table": { "family": "arp", "name": "veg_workspace", "handle": 3 } },
+    {
+      "chain": {
+        "family": "arp",
+        "table": "veg_workspace",
+        "name": "input",
+        "handle": 1,
+        "type": "filter",
+        "hook": "input",
+        "prio": -300,
+        "policy": "accept"
+      }
+    },
+    {
+      "chain": {
+        "family": "arp",
+        "table": "veg_workspace",
+        "name": "output",
+        "handle": 5,
+        "type": "filter",
+        "hook": "output",
+        "prio": -300,
+        "policy": "accept"
+      }
+    },
+    {
+      "rule": {
+        "family": "arp",
+        "table": "veg_workspace",
+        "chain": "input",
+        "handle": 3,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "iifname" } }, "right": "ws-*" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "operation" } },
+              "right": { "set": ["request", "reply"] }
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "daddr ip" } },
+              "right": "10.231.0.1"
+            }
+          },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "arp",
+        "table": "veg_workspace",
+        "chain": "input",
+        "handle": 4,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "iifname" } }, "right": "ws-*" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "arp",
+        "table": "veg_workspace",
+        "chain": "output",
+        "handle": 7,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "oifname" } }, "right": "ws-*" } },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "operation" } },
+              "right": { "set": ["request", "reply"] }
+            }
+          },
+          {
+            "match": {
+              "op": "==",
+              "left": { "payload": { "protocol": "arp", "field": "saddr ip" } },
+              "right": "10.231.0.1"
+            }
+          },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "accept": null }
+        ]
+      }
+    },
+    {
+      "rule": {
+        "family": "arp",
+        "table": "veg_workspace",
+        "chain": "output",
+        "handle": 8,
+        "expr": [
+          { "match": { "op": "==", "left": { "meta": { "key": "oifname" } }, "right": "ws-*" } },
+          { "counter": { "packets": 0, "bytes": 0 } },
+          { "drop": null }
+        ]
+      }
+    }
+  ]
+}

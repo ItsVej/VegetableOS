@@ -37,13 +37,18 @@ try:
             with source.open('rb') as stream:
                 assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
             shutil.copyfile(source, stage / artifact['name'])
-    if sys.argv[2:] in (['--workspace'], ['--restore'], ['--containment']):
+    if sys.argv[2:] in (['--workspace'], ['--restore'], ['--containment'], ['--egress']):
         shutil.copyfile(root / 'xtask/itest/worktree-guest.sh', stage / 'worktree-guest.sh')
         binaries = {}
         for name in ('veg-node',):
             source = root / 'target/debug' / name
             shutil.copyfile(source, stage / name)
             binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if sys.argv[2:] == ['--egress']:
+            for source in (root / 'deploy/smokescreen').iterdir():
+                if source.is_file() and not source.name.startswith('.'):
+                    shutil.copyfile(source, stage / source.name)
+                    binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
         if sys.argv[2:] == ['--containment']:
             for filename in ('containment.py', 'containment-channels.py'):
                 source = root / 'xtask/itest' / filename

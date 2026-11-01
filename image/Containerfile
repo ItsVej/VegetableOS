@@ -110,6 +110,10 @@ COPY --from=installer /src/target/release/veg-install /usr/libexec/vegetableos-f
 COPY --from=node /src/target/release/veg-node /usr/bin/veg-node
 COPY --from=node /src/target/release/veg-broker /usr/bin/veg-broker
 COPY deploy/cloudflared/ssh.yml /usr/share/vegetableos/cloudflared-ssh.yml
+COPY deploy/smokescreen/guard.py /usr/libexec/vegetableos-egress-guard
+COPY deploy/smokescreen/vegetableos-smokescreen.service deploy/smokescreen/vegetableos-egress.service /usr/lib/systemd/system/
+COPY deploy/smokescreen/ubuntu-26.04-2.6.0.json /etc/vegetableos/egress/
+RUN chmod 0755 /usr/libexec/vegetableos-egress-guard
 COPY image/rootfs/ /
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt
 COPY image/checks/ /tmp/checks/
@@ -122,7 +126,7 @@ RUN set -eu; \
     kver=${1##*/}; \
     DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible -f "$1/initramfs.img" "$kver"; \
     systemctl enable vegetableos-facts.service vegetableos-facts.timer vegetableos-snapshots.timer \
-        vegetableos-console.service vegetableos-console.timer; \
+        vegetableos-console.service vegetableos-console.timer vegetableos-egress.service; \
     sh /tmp/checks/boot.sh; \
     sh /tmp/checks/units.sh; \
     sh /tmp/checks/cliproxyapi.sh; \

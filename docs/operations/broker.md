@@ -9,9 +9,11 @@ redirects, management endpoints or fallback routes exposed to guests.
 
 The generic image ships the static, hardened `veg-broker.service`; it is not enabled.
 Start it explicitly only after configuring a host upstream and the containment
-rules in P3T4/P3T6. The default network sandbox permits loopback, including the
-CLIProxyAPI upstream added in P3T3. P3T4 configures the guest bridge listener
-`10.231.0.1:8444` and the matching `IPAddressAllow=` for the guest subnet.
+rules in P3T4/P3T6. The network sandbox permits exactly loopback (including CLIProxyAPI) and the
+workspace subnet `10.231.0.0/16`. Configure the guest listener at
+`10.231.0.1:8444`. The unit orders after Incus and retries failed binds every two
+seconds without a start limit, so starting before on-demand bridge creation is safe.
+Until the bridge exists, the broker is unavailable; it never falls back to another address.
 Listen addresses must be loopback or exactly `guest_bridge_address` (default `10.231.0.1`).
 The bridge address cannot be unspecified, multicast, broadcast or loopback.
 The host must configure that address to the guest bridge, never the LAN.
@@ -36,7 +38,7 @@ Example configuration (contains no secret):
   "state_dir": "/var/lib/vegetableos/broker",
   "workspace_dir": "/var/lib/vegetableos/snapshots",
   "epoch_day": 20757,
-  "listen": "127.0.0.1:8090",
+  "listen": "10.231.0.1:8444",
   "guest_bridge_address": "10.231.0.1",
   "header_readers_per_peer": 4,
   "max_workspaces": 16,
