@@ -115,31 +115,47 @@ async fn node(node: String, args: Vec<String>) -> Result<Value> {
                 "no enrolled transport for node".into(),
             ));
         }
+        // Passing the hub's pipe FDs through D-Bus/PID 1 crosses SELinux
+        // domains. Let PID 1 open private result files instead; the hub keeps
+        // its capability-free sandbox and never supplies a program to run.
+        let results = tempfile::tempdir_in("/var/lib/vegetableos").map_err(error)?;
+        let stdout = results.path().join("stdout");
+        let stderr = results.path().join("stderr");
         let output = std::process::Command::new("/usr/bin/systemd-run")
             // The hub unit has no capabilities and a read-only host filesystem.
             // PID 1 runs the fixed node executable with node privileges, never
             // request-supplied programs or shell text.
             .args([
                 "--quiet",
-                "--pipe",
                 "--wait",
                 "--collect",
                 "--property=UMask=0077",
                 "--property=RuntimeMaxSec=900",
-                "/usr/bin/veg-node",
-                "control",
             ])
+            .arg(format!(
+                "--property=StandardOutput=file:{}",
+                stdout.display()
+            ))
+            .arg(format!(
+                "--property=StandardError=file:{}",
+                stderr.display()
+            ))
+            .args(["/usr/bin/veg-node", "control"])
             .args(args)
             .output()
             .map_err(error)?;
         if !output.status.success() {
             return Err((
                 StatusCode::CONFLICT,
-                String::from_utf8_lossy(&output.stderr).into_owned(),
+                format!(
+                    "{}{}",
+                    String::from_utf8_lossy(&output.stderr),
+                    std::fs::read_to_string(stderr).unwrap_or_default()
+                ),
             ));
         }
         // Restore may emit progress before control prints its final JSON result.
-        let stdout = String::from_utf8(output.stdout).map_err(error)?;
+        let stdout = std::fs::read_to_string(stdout).map_err(error)?;
         Ok(Json(
             serde_json::from_str(
                 stdout

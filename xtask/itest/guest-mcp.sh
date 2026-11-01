@@ -6,6 +6,7 @@ udevadm settle
 disk=$(readlink -f /dev/disk/by-id/virtio-POOL-TEST)
 [[ -b $disk && $(lsblk -dn -o SERIAL "$disk") == POOL-TEST ]]
 trap 'echo "WORKTREE-EXIT: $?"; systemctl poweroff' EXIT
+trap 'echo "GUEST-MCP-ERROR: line $LINENO"; systemctl status veg-broker.service vegetableos-node-tenant.socket --no-pager || :; journalctl -b -u veg-broker.service -u vegetableos-node-tenant.socket --no-pager || :; ausearch -m avc -ts boot -i || :' ERR
 input=/dev/disk/by-id/virtio-TEMPLATE-INPUT
 [[ $(lsblk -dn -o SERIAL "$input") == TEMPLATE-INPUT && $(blockdev --getro "$input") == 1 ]]
 mkdir /run/workspace-input

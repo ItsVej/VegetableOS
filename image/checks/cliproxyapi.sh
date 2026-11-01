@@ -41,7 +41,7 @@ awk '
     }
     state = settings["StateDirectory"]
     gsub(/^[ \t]+|[ \t]+$/, "", state)
-    if (private_pids != "yes" || unsupported || state != "vegetableos/broker" || !hidden || !keybound || settings["BindPaths"] != " /run/vegetableos/node-tenant.sock" ||
+    if (private_pids != "yes" || unsupported || state != "vegetableos/broker" || !hidden || !keybound || settings["BindPaths"] != "" ||
         settings["ReadWritePaths"] != "" || settings["RootDirectory"] != "" ||
         settings["RootImage"] != "") exit 1
   }
