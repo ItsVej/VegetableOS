@@ -1,0 +1,52 @@
+**CLEAN REVIEW: #VOBP3T10 (b2d32c8 on fe15292).** I found no Critical, High or Medium issues. There is one Low hardening item and two nits, and none of them blocks the merge.
+
+I read only the PR diff, `reviews/p3/VOBP3T10.md` and `/tmp/VOBP3T10-bench-evidence.txt`, and checked them against decisions 36, 46 and 48 and the #VOBP3T10 plan entry. I applied the code-review, security-review and tdd checks myself rather than running the skills as sub-agents.
+
+`cargo test -p veg-install -p veg-common -p veg-node -p veg-cli` ran on `db-xps-02` and passed: 262 passed, 0 failed, 2 ignored. The cherry-picked conflict in `xtask/src/itest.rs` only changes the usage text from S1–S17 to S1–S19.
+
+## Review focus, verified
+
+- **GPT append safety after bootc** (`crates/veg-install/src/storage.rs`):
+  - `append_start` accepts only bootc's layout: an optional 1 MiB BIOS partition, then the ESP (type checked), then the root. Extents must be in order, the root must be exactly `root_gib`, the last usable sector must fall inside the disk, and the tail must hold at least 64 GiB.
+  - It writes with `--append --wipe=never --wipe-partitions=never`, at an explicit start rounded up to the next MiB and an explicit size that fills the tail.
+  - `verify_tail` then confirms that the disk ID, device, sector size and last sector are unchanged and that every earlier partition entry is byte-identical. It also checks the new partition's start, that it ends at the last sector, and its type, label and PARTUUID.
+  - `sfdisk --verify`, the ext4 root check and an empty `wipefs` result complete the read-back.
+- **Disk identity before writing** (`main.rs:474-485`):
+  - After bootc, the disk is re-probed and must still match on name, serial, size and major:minor, and be writable.
+  - `reserve` writes to the canonical physical path, not the by-id alias.
+  - If bootc ever went to another disk through a retargeted alias, `append_start` on the selected disk would fail its exact-layout checks and nothing would be written.
+- **No data loss on other disks:** the only new write is the one `sfdisk --append` on the re-verified disk. Discovery in `veg-node` never looks outside the disk holding the running root.
+- **Size thresholds** (`install_config.rs`):
+  - The threshold is `root_gib + 67` GiB with `root_gib` limited to 32–1024, so the arithmetic cannot overflow.
+  - The bench layout matches: 1 MiB BIOS + 2 GiB ESP + 100 GiB root, leaving a 105,224,584,704-byte pool (about 98 GiB) on a 200 GiB disk.
+  - The 3 GiB allowance is conservative, and boundary tests cover 167 GiB minus one byte and 115 GiB for a 48 GiB root.
+- **Strict validation:**
+  - `Storage` rejects unknown fields and accepts only version 1 with an in-range size.
+  - The single-machine (v1) path validates it through `InstallConfig::validate`. The fleet base (v2) is validated through `base().validate()`, and each override's storage is validated in `fleet.rs:179`.
+  - Old configs fall back to the default.
+  - Two different functions look up overrides: `fleet_override` on the installer side and `machine_override` in `Handoff`. They cannot disagree, because `select_fleet` requires a serial override's selector to equal the chosen disk's serial.
+- **Pool discovery** (`pool.rs:74-136`):
+  - It requires exactly one physical root partition (mounted at `/sysroot` or `/`), which must be a direct ext4 partition of a writable disk.
+  - It requires exactly one partition with the exact label, which must have the Linux LVM type, be at least 64 GiB, be writable and have a non-empty PARTUUID, on that same disk.
+  - It resolves the partition through `by-partuuid` and compares the result with the path lsblk reported, so a duplicate PARTUUID on another disk makes it refuse.
+  - It re-discovers immediately before `incus::create`.
+  - The existing checks for blankness (`fstype` is now included), O_EXCL, holders, signatures, PVs and VGs still apply.
+  - The exception for a mounted parent disk covers only the exact reservation. Every other partition on the root disk is still refused.
+- **Updates never repartition:** neither firstboot, hub init nor the update path touches partitions. `cloud-utils-growpart` is already removed in `image/Containerfile:77`, and S18 measured the root at exactly 100 GiB after boot.
+- **Tests:** there are red-to-green regressions for sizing, discovery and the real BIOS+ESP layout. S18 and S19 exercise the shell-out code from start to finish, and the suite's PASS counts were updated (8→10, 16→18, 21→23).
+
+## Findings
+
+**Low (plausible, unverified): thin-pool zeroing is assumed, not asserted.**
+- **Where:** `crates/veg-node/src/pool.rs:351` (`config`) and `:363` (`matching`).
+- **Why it matters now:** the pool now sits on a disk the installer erased with `bootc --wipe`, which removes only signatures. The tail can still hold the previous OS's data, including owner credentials. Guests cannot read those stale blocks only if LVM zeroes new thin-pool chunks. That is Fedora's `thin_pool_zero=1` default, but neither Incus nor this code pins it.
+- **What can't be checked here:** the logs don't show whether Incus overrides it.
+- **Fix:** have `matching()` require the thin pool's `zero` attribute (`lvs -o zero`) to be set, or record that value from S18 as evidence. This touches invariant 2 indirectly.
+
+**Nit: the installer's storage commands have no timeout.**
+- **Where:** `crates/veg-install/src/storage.rs:34`.
+- **Detail:** `output()` and the spawned `sfdisk` run without the `timeout --signal=KILL` wrapper that `pool.rs:23` uses. If `sfdisk` or `blkid` hung after bootc, the installer would hang instead of failing closed with a visible message. `udevadm` already has its own `--timeout`.
+
+**Nit: undocumented assumption that bootc's ESP stays 2 GiB.**
+- **Where:** `install_config.rs:39`.
+- **Detail:** if a later bootc version grows the ESP past the 3 GiB allowance, a disk near the threshold would fail after bootc has already run (fail-closed, but the install fails late). A comment pinning this to bootc 1.17.1 would help, or a note to re-check S18 when bootc is bumped.

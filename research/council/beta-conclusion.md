@@ -399,6 +399,12 @@ All of the following must hold.
    explicit "models paused" error and nothing reaches any other upstream. This amends rows 9, 10, 12, 16, 17 and 20 and
    decision 25 wherever they mention a metered fallback; the spend cap on the subscription route stays a token and
    request quota (#VOBP3T3).
+48. **Installers reserve a workspace pool partition (2026-10-31, founder choice).** The first `veg-xps-01` install gave
+   the whole disk to the OS root, leaving nothing for the LVM-thin workspace pool. Installers now give the OS a 100 GiB
+   root and leave the rest of the target disk as one blank `vegetableos-pool` Linux LVM partition when the disk is at
+   least 167 GiB; smaller disks install whole-disk and report that there is no pool. `veg-node pool ensure` finds the
+   partition on the running root disk only, by exact label and type. Pool creation stays an explicit owner step, and an
+   update never repartitions an existing install (#VOBP3T10).
 
 **Prerequisites the founder provides:**
 - **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.

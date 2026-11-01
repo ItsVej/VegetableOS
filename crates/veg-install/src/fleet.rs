@@ -102,6 +102,12 @@ impl Handoff {
             )
         };
         let mut config = c.base(c.hostname(serial, dmi, model, hub)?, c.hub.clone());
+        if let Some(storage) = c
+            .machine_override(serial, dmi)?
+            .and_then(|o| o.storage.as_ref())
+        {
+            config.install.storage = storage.clone();
+        }
         config.machine.role = if hub { Role::Hub } else { Role::Node };
         let state = State {
             fleet_id: c.fleet.id.clone(),

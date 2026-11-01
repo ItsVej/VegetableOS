@@ -1,24 +1,47 @@
 # Node storage pool
 
-As root on an installed node, explicitly start the local Incus daemon and name a
-blank, dedicated partition by its stable identity:
+New installs on disks of at least **167 GiB** reserve a **100 GiB ext4 OS root**
+and the remaining space as a blank GPT Linux LVM partition named
+`vegetableos-pool`. Three GiB of sizing headroom cover bootc's BIOS partition,
+2 GiB ESP, GPT and alignment; the reserved partition is at least **64 GiB**. Smaller supported disks
+(minimum install size **64 GiB**) get a whole-disk OS root and **no workspace
+pool**. The live screen and serial log explicitly report this limitation. A
+small-disk install can run the host but cannot run workspaces without separate
+storage. See [storage overrides](personalised-install.md#root-and-workspace-pool-sizing).
+Existing whole-disk installations are not repartitioned by an OS update.
+
+As root on an installed node, start the local daemon and run:
 
 ```sh
 systemctl start incus.service
-veg-node pool ensure --device /dev/disk/by-partuuid/00000000-0000-4000-8000-000000000001
+veg-node pool ensure
 veg-node pool admit
 ```
 
-A `/dev/disk/by-id/…-partN` partition path is also accepted. There is no default
-device, disk guessing, wipe, force-reuse or repair option. Creation refuses whole
-disks, read-only or mounted partitions, signatures, existing PVs and conflicting VGs.
-For safety, any mounted sibling (including swap, bootc root and ESP) excludes the
-entire disk. A kernel-enforced writable/exclusive open also rejects busy targets
-(including mounts in other namespaces) before handing creation to Incus. This
-requires a separate storage disk from the boot disk. The partition must be at
-least 16 GiB. The operator prepares it separately; this command does not partition
-disks. Keep other root storage administration stopped
-while provisioning; a node-local file lock serializes these pool commands.
+`pool ensure` finds the exact `vegetableos-pool` PARTLABEL and Linux LVM type
+only among direct partitions of the disk containing the running ext4 root
+(`/sysroot` for bootc). It resolves and rechecks that partition through its
+PARTUUID; it never searches another disk or uses a global by-partlabel link.
+Missing/ambiguous labels, indirect roots and unknown identities refuse. Pool
+creation remains an explicit owner command: first boot and hub init never run
+it. This keeps interrupted or conflicting Incus/LVM state for inspection.
+
+For separately prepared storage, the existing explicit command remains available:
+
+```sh
+veg-node pool ensure --device /dev/disk/by-partuuid/00000000-0000-4000-8000-000000000001
+```
+
+A `/dev/disk/by-id/…-partN` partition path is also accepted. There is no disk
+guessing, wipe, force-reuse or repair option. Creation refuses whole disks,
+read-only or mounted partitions, signatures, existing PVs and conflicting VGs.
+Only the exact installer reservation may share a mounted boot disk; every other
+partition still requires a disk with no mounted siblings (including swap, root
+and ESP). A kernel-enforced writable/exclusive open also rejects busy targets,
+including mounts in other namespaces. Separately prepared partitions must be at
+least 16 GiB; the installer reserves a more useful minimum of 64 GiB. These
+commands never partition disks. Keep other root storage administration stopped
+while provisioning; a node-local file lock serializes pool commands.
 
 Incus creates and owns pool `workspaces`, VG `veg-workspaces` and thin pool
 `IncusThinPool`. A matching existing pool is checked against its original device,
@@ -104,3 +127,9 @@ deleted in the guest. The script powers off on success or failure, with an outer
 retaining serial logs. If the VM cannot stop it retains storage for inspection
 rather than deleting active VM disks. No privileged storage or QEMU command runs
 on the bench host.
+
+The installer suite (`cargo xtask itest installer`) also boots a 200 GiB install,
+checks the 100 GiB root and remaining blank Linux LVM partition, creates the
+pool without a device argument, verifies a second ensure and admission, and
+boots a 64 GiB install with no pool and a clear refusal. All disks are sparse
+image files inside Docker/QEMU.

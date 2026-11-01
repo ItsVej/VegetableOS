@@ -170,3 +170,37 @@ fn largest_target_is_versioned_explicit_and_works_on_both_media_versions() {
         }
     }
 }
+
+#[test]
+fn storage_sizing_reserves_pool_only_with_full_minimum_and_boot_headroom() {
+    let storage = Storage::default();
+    assert_eq!(storage.root_gib, 100);
+    assert_eq!(storage.root_size(200 << 30), Some(100));
+    assert_eq!(storage.root_size(167 << 30), Some(100));
+    assert_eq!(storage.root_size((167 << 30) - 1), None);
+    assert_eq!(storage.root_size(64 << 30), None);
+    assert!(storage.summary().contains("167 GiB"));
+}
+
+#[test]
+fn optional_storage_is_versioned_strict_and_preserves_old_single_configs() {
+    assert_eq!(
+        InstallConfig::parse(BASE).unwrap().install.storage.root_gib,
+        100
+    );
+    let text = format!("{BASE}\n[install.storage]\nversion = 1\nroot_gib = 48\n");
+    let c = InstallConfig::parse(&text).unwrap();
+    assert_eq!(c.install.storage.root_size(115 << 30), Some(48));
+    assert_eq!(c.install.storage.root_size((115 << 30) - 1), None);
+    for bad in [
+        text.replace("root_gib = 48", "root_gib = 0"),
+        text.replace("root_gib = 48", "root_gib = 1025"),
+        text.replace(
+            "[install.storage]\nversion = 1",
+            "[install.storage]\nversion = 2",
+        ),
+        format!("{text}unknown = true\n"),
+    ] {
+        assert!(InstallConfig::parse(&bad).is_err());
+    }
+}
