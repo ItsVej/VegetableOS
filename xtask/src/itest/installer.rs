@@ -1,4 +1,4 @@
-//! Containerized S1–S19 installer regression suite.
+//! Containerized S1–S20c installer regression suite.
 use super::{SUITE_IMAGE, execute};
 use std::{fs, path::Path, process::Command};
 
@@ -116,7 +116,13 @@ fn personal_media(root: &Path, out: &Path, iso: &Path) -> Result<(), String> {
 pub fn run(args: &[String]) -> Result<(), String> {
     if args == ["--help"] || args == ["-h"] {
         println!(
-            "usage: cargo xtask itest installer [--iso <path>]\nOutputs: target/itest/installer/ (scratch removed on success; retained on failure)"
+            "usage: cargo xtask itest installer [--iso <path>|--dry-run]\nOutputs: target/itest/installer/ (scratch removed on success; retained on failure)"
+        );
+        return Ok(());
+    }
+    if args == ["--dry-run"] {
+        println!(
+            "Installer suite S1–S20c: S20-reinstall-existing-pool, S20b-reinstall-largest-wipe and S20c-reinstall-rule-wipe reinstall S18 with serial, largest+wipe and rule+wipe targets; assert live boot and zram swap with fstab-generator masked; prove old pool signatures are gone and installed lvm.conf has no live override; then reboot again to prove thin pool auto-activation. Bench Docker/KVM required; no VM started."
         );
         return Ok(());
     }
@@ -206,7 +212,7 @@ mod tests {
             let args = args.into_iter().map(String::from).collect::<Vec<_>>();
             assert_eq!(
                 run(&args).unwrap_err(),
-                "usage: cargo xtask itest installer [--iso <path>]"
+                "usage: cargo xtask itest installer [--iso <path>|--dry-run]"
             );
         }
     }

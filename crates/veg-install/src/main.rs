@@ -15,6 +15,7 @@ use veg_install::{
     Device, Snapshot, boot_device, firstboot, parse_cmdline, select, select_fleet, select_target,
 };
 mod media;
+mod release;
 mod storage;
 
 /// OCI image *directory* layout on the read-only ISO. bootc reads blobs in place; an
@@ -418,6 +419,50 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     if disk.ro {
         return Err("install target is read-only; refusing to install".into());
     }
+    // Serial targets explicitly authorise erasure in the existing config schema;
+    // generic veg.disk hints do not authorise releasing active storage.
+    let wipe = release::wipe_authorised(config_target);
+    if wipe {
+        log(&format!(
+            "config authorises wiping serial={} model={}",
+            veg_install::terminal_text(disk.serial.as_deref().unwrap_or("unknown")),
+            veg_install::terminal_text(disk.model.as_deref().unwrap_or("unknown"))
+        ));
+    }
+    release::release(
+        Path::new("/sys"),
+        Path::new("/proc"),
+        &disk.name,
+        wipe,
+        |message| log(&veg_install::terminal_text(message)),
+        |program, args| {
+            if program != "pvs" {
+                let action = match program {
+                    "swapoff" => "Turning off swap on the target disk",
+                    "vgchange" => {
+                        "Deactivating the target volume group, thin pools and logical volumes"
+                    }
+                    "wipefs" | "lvs" => "Inspecting target storage (read-only)",
+                    _ => "Waiting for target storage release",
+                };
+                log(&format!("{action}: {program} {}", args.join(" ")));
+            }
+            let output = Command::new("timeout")
+                .args(["--signal=KILL", "120", program])
+                .args(args)
+                .env("LC_ALL", "C")
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                return Err(format!(
+                    "{program} failed while releasing target storage: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        },
+    )
+    .map_err(|e| format!("{e}; target selection: {reason}"))?;
     // Brief kernel-enforced writable/exclusive probe, closed before bootc.
     drop(
         rustix::fs::open(

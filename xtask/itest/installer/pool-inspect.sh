@@ -1,5 +1,11 @@
 set -euxo pipefail
 export SYSTEMD_COLORS=0 SYSTEMD_PAGER=cat
+# Live ISO suppression must never leak into the installed image.
+# set -e ignores '!' pipelines, so fail explicitly.
+if grep -Eq '^[^#]*auto_activation_volume_list[[:space:]]*=' /etc/lvm/lvm.conf; then
+  echo 'installed lvm.conf carries the live auto-activation override' >&2
+  exit 1
+fi
 bootc status --json | jq -e '.status.booted.composefs.bootloader == "systemd"'
 lsblk --json --bytes --paths --tree --output PATH,TYPE,PKNAME,SIZE,PARTLABEL,PARTTYPE,FSTYPE,MOUNTPOINTS > /run/pool-disks.json
 cat /run/pool-disks.json
@@ -20,6 +26,7 @@ if [[ $root_size == 107374182400 ]]; then
   veg-node pool ensure | tee /run/pool-unchanged.log
   grep -qx 'POOL-UNCHANGED: workspaces; no changes' /run/pool-unchanged.log
   veg-node pool admit | grep '^POOL-ADMIT:'
+  lvcreate -V 1G -T veg-workspaces/IncusThinPool -n reinstall-sentinel
   echo S18-POOL-BOOT-ENSURE-PASS
 else
   [[ $root_size -ge 64424509440 && $root_size -lt 68719476736 ]]

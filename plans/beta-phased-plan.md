@@ -1542,7 +1542,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
 
 Stack: `vob-p5-fleet`  
 Base: `master` at the approved Phase 4 tip  
-PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-bench-fixes` -> `vob/p5/t7-workspace-size` -> `vob/p5/t8-token-reissue` -> `vob/p5/t9-ledger-export` -> `vob/p5/t10-cloudflare-resume` -> `vob/p5/t11-go-live` -> `vob/p5/t12-dogfood` -> `vob/p5/t14-bench4-fixes` -> `vob/p5/t16-auto-setup` -> `vob/p5/t17-gate`
+PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-bench-fixes` -> `vob/p5/t7-workspace-size` -> `vob/p5/t8-token-reissue` -> `vob/p5/t9-ledger-export` -> `vob/p5/t10-cloudflare-resume` -> `vob/p5/t11-go-live` -> `vob/p5/t12-dogfood` -> `vob/p5/t14-bench4-fixes` -> `vob/p5/t16-auto-setup` -> `vob/p5/t18-release-storage` -> `vob/p5/t19-gate`
 
 - [ ] #VOBP5T1 Add the fleet MCP on the hub. Every tool takes a `node` argument. The tools are `nodes`, `status`, `list_tasks`, `start_task` (template only), `stop_task`, `checkpoint`, `ledger_query`, `metrics` (stub) and `panic`. It has no approve, budget, policy, restore or thaw capability. Clients authenticate with an Access service token plus a per-client bearer token.
   - Evidence:
@@ -1830,7 +1830,25 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
   - Opus review: OPUS(#VOBP5T16; `code-review`, `security-review`, `ui-ux-pro-max`; additive settings, exact-byte activation, first-owner bootstrap).
   - Commit: `#VOBP5T16: Make first-run setup automatic`
 
-- [ ] #VOBP5T17 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T12, #VOBP5T14 and #VOBP5T16.
+- #VOBP5T17 retired, never used: the gate moved to #VOBP5T19 after #VOBP5T18.
+
+- [ ] #VOBP5T18 Release old storage on reinstall. Disable automatic storage assembly in live media and release only storage wholly contained on an explicitly authorised wipe target. The gate moves after this task; the parent will renumber it when restacking.
+  - Evidence: installer scenario S20-reinstall-existing-pool passes on the bench (pending bench execution); `mise run check` and `mise run deny` pass locally.
+  - PR: parent `vob/p5/t14-bench4-fixes` (self-contained; restack pending).
+    - **What:** reinstall over an existing VegetableOS LVM thin pool without touching other disks.
+    - **Changed:** live ISO builder, installer storage preflight and unit tests, installer suite S20 and dry run.
+    - **Not changed:** installed system activation policy or disk selection consent.
+    - **Risks:** cross-disk storage must refuse before any release; mounted targets and unknown holders remain forbidden.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        D[Selected wipe target] --> P[Prove all PVs and holders local] --> R[Release swap and LVM] --> E[Exclusive probe] --> I[Reinstall and boot]
+        P --> F[Refuse shared or mounted storage]
+      ```
+  - Opus review: OPUS(#VOBP5T18; `code-review`, `security-review`; pending parent review).
+  - Commit: `#VOBP5T18: Release old storage on reinstall`
+
+- [ ] #VOBP5T19 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T12, #VOBP5T14 #VOBP5T16 and #VOBP5T18.
   - Review:
     - Inspect the full stack. The security focus is the fleet MCP capability set, the Rakazo bypass and domain separation, and the catalog.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1844,10 +1862,10 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P5 T1..T12 + T14 + T16] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 6 base]
+        S[P5 T1..T12 + T14 + T16 + T18] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 6 base]
       ```
-  - Opus review: OPUS(#VOBP5T17; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP5T17: Record independent Phase 5 review`
+  - Opus review: OPUS(#VOBP5T19; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP5T19: Record independent Phase 5 review`
 
 ## Phase 6: Operator assistant, change sets, Vej shadow scoring (week 6)
 

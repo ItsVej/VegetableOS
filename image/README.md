@@ -771,3 +771,5 @@ update-time repartition.
 Installer S18 boots a 200 GiB target (100 GiB root, roughly 98 GiB blank pool),
 provisions twice without a device path and checks admission. S19 boots a 64 GiB
 target and checks the no-pool report and refusal. S1–S17 remain in the suite.
+
+Reinstall live boots disable automatic storage activation with `rd.lvm=0 rd.md=0 rd.dm=0 rd.luks=0 rd.auto=0 noresume systemd.gpt_auto=0`. Storage release refuses unproved RAID/encryption dependencies before mutation. A command failure after release begins can leave target swap disabled; it cannot erase another disk.

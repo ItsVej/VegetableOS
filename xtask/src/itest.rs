@@ -9,7 +9,7 @@ use std::{
 };
 
 pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
-const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|monitoring|recipe-codex|recipe-rakazo [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S19 in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
+const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>|--dry-run]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|monitoring|recipe-codex|recipe-rakazo [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S20c in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -162,7 +162,7 @@ fn iso_path_in(root: &Path, args: &[String], agent: &Path) -> Result<PathBuf, St
             root.join("target/iso/vegetableos-live.iso")
         }
         [flag, value] if flag == "--iso" && !value.is_empty() => root.join(value),
-        _ => return Err("usage: cargo xtask itest installer [--iso <path>]".into()),
+        _ => return Err("usage: cargo xtask itest installer [--iso <path>|--dry-run]".into()),
     };
     let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
     if !path.starts_with(agent) || !path.is_file() || path.to_string_lossy().contains(',') {
@@ -175,7 +175,7 @@ pub fn validate_iso_args(args: &[String]) -> Result<(), String> {
     if args.is_empty() || matches!(args, [flag, value] if flag == "--iso" && !value.is_empty()) {
         Ok(())
     } else {
-        Err("usage: cargo xtask itest installer [--iso <path>]".into())
+        Err("usage: cargo xtask itest installer [--iso <path>|--dry-run]".into())
     }
 }
 
