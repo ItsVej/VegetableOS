@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="400" viewBox="0 0 1280 400" role="img" aria-labelledby="title description">
+  <title id="title">VegetableOS</title>
+  <desc id="description">The Vej Open Pod mark beside the VegetableOS wordmark. Give your agents a fleet of computers you own.</desc>
+  <rect width="1280" height="400" rx="24" fill="#173f32"/>
+  <g transform="translate(88 106) scale(1.8)" fill="#7CBE8E">
+    <path d="M29 5C32 24 8 30 8 52C8 77 31 88 50 97C26 70 31 33 29 5Z"/>
+    <path d="M29 5C32 24 8 30 8 52C8 77 31 88 50 97C26 70 31 33 29 5Z" transform="translate(100 0) scale(-1 1)"/>
+    <circle cx="50" cy="24" r="10"/>
+    <circle cx="50" cy="48" r="11"/>
+    <circle cx="50" cy="72" r="10"/>
+  </g>
+  <g font-family="Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif">
+    <text x="324" y="142" fill="#7CBE8E" font-size="16" font-weight="600" letter-spacing="3">OWN YOUR COMPUTE</text>
+    <text x="320" y="223" fill="#f5f4e9" font-size="76" font-weight="650" letter-spacing="-3">VegetableOS</text>
+    <text x="324" y="275" fill="#d4e4d8" font-size="26">Give your agents a fleet of computers you own.</text>
+  </g>
+</svg>
