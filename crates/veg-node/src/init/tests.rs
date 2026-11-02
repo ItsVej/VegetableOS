@@ -395,3 +395,24 @@ fn captured_effective_policy_compares_every_list_element() {
         assert!(check_effective(&wrong).is_err());
     }
 }
+
+#[test]
+fn installed_renderer_matches_common_hub_block_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub: veg_common::install_config::Cloudflare = serde_json::from_value(serde_json::json!({"tunnel_id":"00000000-0000-0000-0000-000000000000", "credentials_json":"{}", "ssh_hostname":"ssh.example.invalid", "access_team":"fake-team", "access_aud":"a".repeat(64), "owner_access":{"hostname":"ui.example.invalid", "team":"fake-team", "audience":"b".repeat(64), "email":"owner@example.invalid"}})).unwrap();
+    let owner = dir.path().join("owner.json");
+    fs::write(&owner, serde_json::to_vec(&hub.owner_access).unwrap()).unwrap();
+    assert_eq!(
+        installed_tunnel(
+            &hub.tunnel_id,
+            &hub.ssh_hostname,
+            &hub.access_team,
+            &hub.access_aud,
+            &owner,
+            &dir.path().join("config.yml")
+        )
+        .unwrap()
+        .as_bytes(),
+        veg_common::tunnel::from_hub(&hub).as_bytes()
+    );
+}

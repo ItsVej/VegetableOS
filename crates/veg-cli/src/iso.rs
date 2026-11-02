@@ -84,6 +84,114 @@ fn load_config(path: &Path, hub: Option<&Path>) -> Result<Zeroizing<String>, Str
     MediaConfig::parse(&encoded)?;
     Ok(encoded)
 }
+/// Validate the complete local profile before the setup callback can prompt or call an API.
+pub(crate) fn preflight_config(text: &str, fleet: bool) -> Result<(), String> {
+    let version: Version = toml::from_str(text).map_err(|_| "invalid config schema")?;
+    if fleet && version.version != 2 {
+        return Err("--fleet needs a version 2 config. Drop --fleet for a single-machine stick, or create a fleet profile with veg iso personalize --fleet without --config.".into());
+    }
+    if version.version == 2 {
+        let config: veg_common::install_config::fleet::FleetConfig =
+            toml::from_str(text).map_err(|_| "invalid fleet config schema")?;
+        config.validate_setup_profile()?;
+    } else {
+        MediaConfig::parse(text)?;
+    }
+    // Check local media encoding/size before any remote setup.
+    let mut measured = Zeroizing::new(text.to_owned());
+    let config: toml::Value = toml::from_str(text).map_err(|_| "invalid config schema")?;
+    let key = if version.version == 2 {
+        "hub"
+    } else {
+        "cloudflare"
+    };
+    let needs_hub = config.get(key).is_none()
+        && (version.version == 2 && config.get("claim").is_none()
+            || version.version == 1 && config["machine"]["role"].as_str() == Some("hub"));
+    if needs_hub {
+        measured.push_str(&maximum_hub_block(key)?);
+    } else if config
+        .get(key)
+        .and_then(|c| c.get("owner_access"))
+        .is_some()
+    {
+        // Media generation adds a bootstrap hash and expiry after setup.
+        measured.push_str("\n#");
+        measured.push_str(&"x".repeat(512));
+        measured.push('\n');
+    }
+    fat::image(&measured)?;
+    Ok(())
+}
+// Upper bounds for setup-produced fields, including TOML escaping and the
+// bootstrap/verification metadata added after setup. No real credentials here.
+fn maximum_hub_block(key: &str) -> Result<String, String> {
+    use veg_common::install_config::{AccessVerification, Cloudflare, OwnerAccess};
+    let cloudflare = Cloudflare {
+        tunnel_id: "0".repeat(36),
+        credentials_json: format!(
+            r#"{{"AccountTag":"{}","TunnelID":"{}","TunnelSecret":"{}"}}"#,
+            "0".repeat(32),
+            "0".repeat(36),
+            "0".repeat(44)
+        )
+        .into(),
+        ssh_hostname: "x".repeat(253),
+        access_team: "x".repeat(63),
+        access_aud: "0".repeat(64),
+        owner_access: Some(OwnerAccess {
+            hostname: "x".repeat(253),
+            team: "x".repeat(63),
+            audience: "0".repeat(64),
+            email: "\u{7f}".repeat(254),
+        }),
+        owner_bootstrap: Some(veg_common::bootstrap::Bootstrap {
+            hash: [255; 32],
+            expires: i64::MAX as u64,
+        }),
+        access_verification: Some(AccessVerification {
+            config_sha256: "0".repeat(64),
+            verified_at: i64::MAX as u64,
+            owner_policy: false,
+            ui_redirect: false,
+            ssh_redirect: false,
+        }),
+    };
+    let value = toml::Value::try_from(cloudflare).map_err(|_| "cannot measure hub block")?;
+    let wrapper = toml::Value::Table([(key.to_owned(), value)].into_iter().collect());
+    toml::to_string(&wrapper)
+        .map(|text| format!("\n{text}"))
+        .map_err(|_| "cannot measure hub block".into())
+}
+/// Shared decision for flagged media creation; callback permits hermetic API tests.
+pub(crate) fn setup_missing_hub(
+    text: &str,
+    fleet: bool,
+    setup: impl FnOnce(Option<&str>) -> Result<crate::cloudflare::files::HubBlock, String>,
+) -> Result<Option<crate::cloudflare::files::HubBlock>, String> {
+    preflight_config(text, fleet)?;
+    let version: Version = toml::from_str(text).map_err(|_| "invalid config schema")?;
+    if version.version == 2 {
+        let config: veg_common::install_config::fleet::FleetConfig =
+            toml::from_str(text).map_err(|_| "invalid fleet config schema")?;
+        config.validate_setup_profile()?;
+        if config.hub.is_none() && config.claim.is_none() {
+            return setup(Some(&config.fleet.id)).map(Some);
+        }
+    }
+    match MediaConfig::parse(text)? {
+        MediaConfig::Single(c)
+            if c.machine.role == veg_common::install_config::Role::Hub
+                && c.cloudflare.is_none() =>
+        {
+            setup(None).map(Some)
+        }
+        MediaConfig::Fleet(c) if c.hub.is_none() && c.claim.is_none() => {
+            setup(Some(&c.fleet.id)).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
 fn personalize(
     input: &Path,
     config: &Path,
@@ -96,7 +204,7 @@ fn personalize(
     if fleet && !is_fleet {
         return Err("--fleet needs a version 2 config".into());
     }
-    let p = personalize_text(input, &text, output)?;
+    let (p, next) = personalize_text_deferred(input, &text, output, |_, _| {})?;
     println!(
         "Personalised ISO verified; VEGCONFIG bytes {}..{}. Treat media like a password.{}",
         p.offset,
@@ -107,24 +215,73 @@ fn personalize(
             ""
         }
     );
+    if let Some(next) = next {
+        println!("{}", next.as_str());
+    }
     Ok(())
 }
+#[cfg(test)]
 fn personalize_text(input: &Path, text: &str, output: &Path) -> Result<Partition, String> {
     personalize_text_with_progress(input, text, output, |_, _| {})
 }
-fn personalize_text_with_progress(
+#[allow(clippy::too_many_lines)] // Keep media generation, verification and one-time code display together.
+fn personalize_text_deferred(
     input: &Path,
     text: &str,
     output: &Path,
     mut progress: impl FnMut(u64, u64),
-) -> Result<Partition, String> {
+) -> Result<(Partition, Option<Zeroizing<String>>), String> {
     check_interrupted()?;
     let mut source = File::open(input).map_err(|e| e.to_string())?;
     let p = locate(&mut source)?;
     if std::fs::symlink_metadata(output).is_ok() {
         return Err("Output already exists; choose a new path.".into());
     }
-    let _config = MediaConfig::parse(text)?;
+    let mut config = MediaConfig::parse(text)?;
+    let cf = match &mut config {
+        MediaConfig::Single(c) => c.cloudflare.as_mut(),
+        MediaConfig::Fleet(c) => c.hub.as_mut(),
+    };
+    let mut bootstrap_code = None;
+    let mut login = None;
+    if let Some(cf) = cf.filter(|c| c.owner_access.is_some()) {
+        let random =
+            veg_common::identity::random_hex(16).map_err(|_| "bootstrap entropy unavailable")?;
+        let code = Zeroizing::new(
+            random
+                .as_str()
+                .as_bytes()
+                .chunks(4)
+                .map(|c| String::from_utf8_lossy(c))
+                .collect::<Vec<_>>()
+                .join("-"),
+        );
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "clock unavailable")?
+            .as_secs();
+        cf.owner_bootstrap = Some(veg_common::bootstrap::Bootstrap {
+            hash: veg_common::bootstrap::hash(&code)?,
+            expires: now + 14 * 86400,
+        });
+        login = cf
+            .owner_access
+            .as_ref()
+            .map(|owner| (owner.team.clone(), owner.hostname.clone()));
+        bootstrap_code = Some(code);
+    }
+    let encoded = Zeroizing::new(
+        if bootstrap_code.is_none() {
+            Ok(text.to_owned())
+        } else {
+            match &config {
+                MediaConfig::Single(c) => toml::to_string(c),
+                MediaConfig::Fleet(c) => toml::to_string(c),
+            }
+        }
+        .map_err(|_| "cannot encode media")?,
+    );
+    let text = encoded.as_str();
     let bytes = fat::image(text)?;
     if fat::config(&bytes)?.as_ref().map(|s| s.as_str()) != Some(text) {
         return Err("FAT verification failed".into());
@@ -171,7 +328,29 @@ fn personalize_text_with_progress(
     File::open(parent(output))
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())?;
+    let next = bootstrap_code
+        .zip(login)
+        .map(|(code, (_team, hostname))| Zeroizing::new(next_steps(&hostname, code.as_str())));
+    Ok((p, next))
+}
+#[cfg(test)]
+fn personalize_text_with_progress(
+    input: &Path,
+    text: &str,
+    output: &Path,
+    progress: impl FnMut(u64, u64),
+) -> Result<Partition, String> {
+    let (p, next) = personalize_text_deferred(input, text, output, progress)?;
+    if let Some(next) = next {
+        println!("{}", next.as_str());
+    }
     Ok(p)
+}
+
+fn next_steps(hostname: &str, code: &str) -> String {
+    format!(
+        "Next: boot this stick on your machine. When it's done, open https://{hostname} and enter your setup code: {code}\nThis code is shown once. Keep it until you have signed in (expires in 14 days)."
+    )
 }
 fn verify_copy(
     source: &mut File,
@@ -289,7 +468,39 @@ fn summary(c: &InstallConfig) -> String {
         c.install.storage.summary()
     )
 }
+fn split_setup_args(args: &[String]) -> Result<(Vec<String>, Vec<String>), String> {
+    let mut setup_args = Vec::new();
+    let mut media_args = Vec::new();
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if matches!(
+            arg.as_str(),
+            "--zone"
+                | "--owner-email"
+                | "--ui-hostname"
+                | "--ssh-hostname"
+                | "--fleet-id"
+                | "--hub-out"
+                | "--ssh-config"
+        ) {
+            setup_args.extend([arg.clone(), iter.next().ok_or(USAGE)?.clone()]);
+        } else if matches!(arg.as_str(), "--non-interactive" | "--force" | "--restart") {
+            setup_args.push(arg.clone());
+        } else {
+            media_args.push(arg.clone());
+        }
+    }
+    Ok((media_args, setup_args))
+}
 pub fn run(args: &[String]) -> Result<(), String> {
+    let result = run_inner(args);
+    if result.is_err() {
+        crate::cloudflare::inline_recovery();
+    }
+    result
+}
+#[allow(clippy::too_many_lines)] // Sequential preflight and read-back transaction.
+fn run_inner(args: &[String]) -> Result<(), String> {
     if let [op, path] = args
         && op == "inspect"
     {
@@ -319,7 +530,16 @@ pub fn run(args: &[String]) -> Result<(), String> {
     {
         return Err(USAGE.into());
     }
-    let options: Vec<_> = args[1..]
+    if args[1..]
+        .iter()
+        .filter(|arg| arg.as_str() == "--fleet")
+        .count()
+        > 1
+    {
+        return Err(USAGE.into());
+    }
+    let (media_args, setup_args) = split_setup_args(&args[1..])?;
+    let options: Vec<_> = media_args
         .iter()
         .filter(|arg| !matches!(arg.as_str(), "--plain" | "--fleet"))
         .collect();
@@ -354,7 +574,42 @@ pub fn run(args: &[String]) -> Result<(), String> {
     {
         return Err(USAGE.into());
     }
+    if config.is_some() && (iso.is_none() || (out.is_none() && device.is_none())) {
+        return Err(USAGE.into());
+    }
+    if device.is_some() && !rustix::process::geteuid().is_root() {
+        return Err("Writing a stick needs root: rerun with sudo, or use --out <file> and write it with dd.".into());
+    }
+    if let Some(path) = config {
+        preflight_config(&load_config(path, hub)?, fleet)?;
+    }
+    if let Some(input) = iso {
+        validate_input(input)?;
+    }
+    if let Some(path) = out {
+        if std::fs::symlink_metadata(path).is_ok() {
+            return Err("Output already exists; choose a new path.".into());
+        }
+        tempfile::NamedTempFile::new_in(parent(path))
+            .map_err(|_| "output directory is not writable")?;
+    }
+    if let Some(path) = device {
+        device::preflight(path, iso)?;
+    }
+    crate::cloudflare::INLINE_ARGS.with(|a| a.borrow_mut().clone_from(&setup_args));
     install_interrupt_handler()?;
+    let generated;
+    if let Some(config_path) = config
+        && hub.is_none()
+    {
+        let text = load_config(config_path, None)?;
+        if let Some(block) = setup_missing_hub(&text, fleet, |fleet_id| {
+            crate::cloudflare::inline(fleet_id, &setup_args)
+        })? {
+            generated = block.source;
+            hub = Some(generated.as_path());
+        }
+    }
     if let Some(config) = config {
         if let Some(device) = device {
             let text = load_config(config, hub)?;
@@ -367,7 +622,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             personalize(iso.ok_or(USAGE)?, config, out.ok_or(USAGE)?, fleet, hub)
         }
     } else {
-        wizard::run(iso, out, plain, fleet, device, erase.is_some()).map_err(|e| e.to_string())
+        wizard::run(iso, out, plain, fleet, device, erase.is_some(), &setup_args)
+            .map_err(|e| e.to_string())
     }
 }
 #[cfg(test)]

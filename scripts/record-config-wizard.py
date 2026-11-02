@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+
+raise SystemExit("Retired for decision 53: inline setup and single-use passkey bootstrap changed the prompts; record the current CLI manually.")
 """Record the real cliclack flow through a PTY, using only a loopback fixture.
 Usage: python3 scripts/record-config-wizard.py TEST_BINARY GENERIC_ISO OUTPUT_DIR [hub|node|plain|env-plain|cancel|interrupt|quit-default|quit-save|derived]
 Set NO_COLOR=1 for a recording that also asserts no SGR colour escapes.

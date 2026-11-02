@@ -77,13 +77,20 @@ it("exposes assertions only through the approval screen with a browser-computed 
   const get = vi.fn().mockResolvedValue(new Credential());
   const create = vi.fn().mockResolvedValue(null);
   Object.defineProperty(navigator, "credentials", { configurable: true, value: { get, create } });
-  render(<Authentication credentialId="AQ" setCredentialId={vi.fn()} />);
-  expect(screen.getByRole("button", { name: /sign in/i })).toBeVisible();
-  fireEvent.change(screen.getByLabelText(/registration options/), {
-    target: { value: JSON.stringify({ publicKey: { challenge: btoa("\0".repeat(32)), rpId: config.rpId } }) },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Register passkey" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("RP mismatch");
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        publicKey: { challenge: btoa("\0".repeat(32)), rp: { id: "wrong.example.test" } },
+      }),
+    }),
+  );
+  render(<Authentication welcome credentialId="AQ" setCredentialId={vi.fn()} />);
+  expect(screen.queryByText("Use root-console options")).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Setup code"), { target: { value: "one-time-code" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Enter all 32 hexadecimal characters");
   expect(get).not.toHaveBeenCalled();
   expect(create).not.toHaveBeenCalled();
   cleanup();

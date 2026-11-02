@@ -1,5 +1,6 @@
 //! Node-local owner authorization. Callers supply the expected operation, never
-//! an operation selected by the relay. Bootstrap registration is local-only.
+//! an operation selected by the relay. First registration requires either the
+//! trusted console or the node-verified single-use media bootstrap authority.
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -199,6 +200,8 @@ impl Store {
         }
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA journal_mode=DELETE;
+            CREATE TABLE IF NOT EXISTS bootstrap_attempts(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS bootstrap_registration(id INTEGER PRIMARY KEY CHECK(id=1));
             CREATE TABLE IF NOT EXISTS owner(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pending(id BLOB PRIMARY KEY NOT NULL, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS consumed(id BLOB PRIMARY KEY NOT NULL);
@@ -348,23 +351,29 @@ impl Store {
         rp: &str,
         origin: &str,
     ) -> Result<CreationChallengeResponse> {
+        Self::registration_start_on(&self.db, rp, origin)
+    }
+    fn registration_start_on(
+        db: &Connection,
+        rp: &str,
+        origin: &str,
+    ) -> Result<CreationChallengeResponse> {
         let engine = core(rp, origin)?;
         let builder = engine
             .new_challenge_register_builder(OWNER_HANDLE, "owner", "Owner")?
             .exclude_credentials(
-                self.db
-                    .query_row("SELECT value FROM owner WHERE id=1", [], |r| {
-                        r.get::<_, String>(0)
-                    })
-                    .optional()?
-                    .map(|s| serde_json::from_str::<Owner>(&s))
-                    .transpose()?
-                    .map(|o| vec![o.credential.cred_id]),
+                db.query_row("SELECT value FROM owner WHERE id=1", [], |r| {
+                    r.get::<_, String>(0)
+                })
+                .optional()?
+                .map(|s| serde_json::from_str::<Owner>(&s))
+                .transpose()?
+                .map(|o| vec![o.credential.cred_id]),
             )
             .user_verification_policy(UserVerificationPolicy::Required)
             .credential_algorithms(vec![COSEAlgorithm::ES256, COSEAlgorithm::EDDSA]);
         let (challenge, state) = engine.generate_challenge_register(builder)?;
-        self.db.execute(
+        db.execute(
             "INSERT OR REPLACE INTO registration VALUES (1,?1,?2)",
             params![
                 serde_json::to_string(&(rp, origin, state))?,
@@ -372,6 +381,92 @@ impl Store {
             ],
         )?;
         Ok(challenge)
+    }
+    /// Media-authorized first registration; attempts persist until console recovery.
+    /// # Errors
+    /// Refuses existing owners, expired codes, replay and more than five attempts.
+    pub fn bootstrap_start(
+        &mut self,
+        config: &crate::bootstrap::Bootstrap,
+        code: &str,
+        rp: &str,
+        origin: &str,
+    ) -> Result<CreationChallengeResponse> {
+        // Malformed input never consumes an attempt.
+        let hash = crate::bootstrap::hash(code)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let owner: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
+        if owner || now()? >= config.expires {
+            return Err("bootstrap unavailable; use the root-console fallback".into());
+        }
+        tx.execute("INSERT OR IGNORE INTO bootstrap_attempts VALUES(1,0)", [])?;
+        let attempts: u32 = tx.query_row(
+            "SELECT attempts FROM bootstrap_attempts WHERE id=1",
+            [],
+            |r| r.get(0),
+        )?;
+        if attempts >= 5 {
+            return Err("bootstrap locked; use root-console recovery".into());
+        }
+        let key =
+            ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"VegetableOS/bootstrap-compare/v1");
+        let expected = ring::hmac::sign(&key, &config.hash);
+        if ring::hmac::verify(&key, &hash, expected.as_ref()).is_err() {
+            tx.execute(
+                "UPDATE bootstrap_attempts SET attempts=attempts+1 WHERE id=1",
+                [],
+            )?;
+            tx.commit()?;
+            return Err("bootstrap refused".into());
+        }
+        // The code authorizes replacement: only the latest ceremony can finish.
+        let options = Self::registration_start_on(&tx, rp, origin)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO bootstrap_registration VALUES(1)",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(options)
+    }
+    /// Remaining lifetime attempts, including those made before a restart.
+    /// # Errors
+    /// Reports storage failures.
+    pub fn bootstrap_attempts_left(&self) -> Result<u32> {
+        let attempts: u32 = self
+            .db
+            .query_row(
+                "SELECT attempts FROM bootstrap_attempts WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        Ok(5_u32.saturating_sub(attempts))
+    }
+    /// Complete only the media-authorized ceremony; pin insertion is atomic.
+    /// # Errors
+    /// Refuses missing ceremonies, existing owners and invalid WebAuthn responses.
+    pub fn bootstrap_finish(&mut self, response: &RegisterPublicKeyCredential) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
+        let authorized: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bootstrap_registration)",
+            [],
+            |r| r.get(0),
+        )?;
+        if exists || !authorized {
+            return Err("bootstrap unavailable".into());
+        }
+        let pin = candidate(&tx, response)?;
+        tx.execute("INSERT INTO owner VALUES(1,?1)", [pin])?;
+        tx.execute("DELETE FROM registration", [])?;
+        tx.execute("DELETE FROM bootstrap_registration", [])?;
+        tx.commit()?;
+        Ok(())
     }
     /// Compute the candidate rotation operation locally for owner display/signing.
     /// # Errors

@@ -129,7 +129,7 @@ fn verify_tail(before: &Table, after: &Table, start: u64) -> Result<(), String> 
 /// Called after bootc unmounts the target, before personal config handoff.
 /// # Errors
 /// Any unexpected root layout, changed GPT, signature or failed read-back aborts.
-pub fn reserve(target: &str, root_gib: u64, disk_bytes: u64) -> Result<(), String> {
+pub fn reserve(target: &str, root_gib: u64, disk_bytes: u64) -> Result<String, String> {
     // sfdisk invents partition node names from its input spelling. Use the
     // physical disk path, not a by-id alias (which may not have partN aliases).
     let physical = std::fs::canonicalize(target).map_err(|e| e.to_string())?;
@@ -190,7 +190,7 @@ pub fn reserve(target: &str, root_gib: u64, disk_bytes: u64) -> Result<(), Strin
     {
         return Err("reserved pool contains signatures; refusing to erase or use it".into());
     }
-    Ok(())
+    Ok(pool.uuid.to_ascii_lowercase())
 }
 
 #[cfg(test)]

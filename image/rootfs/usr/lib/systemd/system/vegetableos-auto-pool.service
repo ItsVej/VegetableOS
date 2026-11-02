@@ -1,0 +1,13 @@
+[Unit]
+Description=Configure installer-created workspace partition
+ConditionKernelCommandLine=!veg.install
+ConditionPathExists=/var/lib/vegetableos/installer-pool
+After=vegetableos-firstboot.service
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/sh -c '! /usr/bin/grep -qx "pool: ready" /var/lib/vegetableos/pool-result 2>/dev/null'
+ExecStart=/usr/libexec/vegetableos-firstboot --auto-pool
+TimeoutStartSec=600
+StandardOutput=journal+console
+StandardError=journal+console

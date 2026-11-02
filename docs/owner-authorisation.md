@@ -320,3 +320,11 @@ broker mutex exists; tenant rate rejection precedes all action I/O. Enrolled
 identity is required; the explicit
 `VEG_TENANT_DEV_NODE` override applies only when the identity file is absent,
 never unreadable or invalid. Set it only in disposable development VMs.
+
+Media-installed hubs offer **Set up your passkey** in Canopy: after Access login,
+enter the single-use code shown at personalise and register the key. The root node
+verifies the stick-carried domain-separated hash (14-day expiry), rate-limits and
+atomically pins the first credential. No owner session is issued. Lost or expired
+codes use the trusted root-console flow above; additional nodes still import the
+same public pin. The code is burned at ceremony start; an interrupted ceremony
+also requires console recovery. Five failed/issued attempts persist across reboots.

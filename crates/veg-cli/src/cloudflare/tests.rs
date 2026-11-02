@@ -29,6 +29,11 @@ struct State {
     fail: usize,
     mfa_reject: bool,
     org_mfa: Option<Value>,
+    fail_tunnel_create: bool,
+    reset_omitted_org_fields: bool,
+    org_updated: bool,
+    shared: BTreeMap<String, Value>,
+    empty_org: bool,
     org_team: Option<String>,
     zone_name: Option<String>,
     app_put_alias: bool,
@@ -36,6 +41,7 @@ struct State {
     attached_extra: bool,
     attached_empty: bool,
     missing_app_count: bool,
+    sharing_metadata: bool,
     reject_retirement: bool,
     redirect_failures: usize,
     redirect_disconnects: usize,
@@ -141,13 +147,37 @@ fn expiry(seconds: u64) -> String {
 }
 fn shaped(mut value: Value, path: &str, s: &State) -> Value {
     if s.shape == 0 {
+        if path.contains("/apps/")
+            && !path.contains("/policies/")
+            && let Some(policies) = value.get_mut("policies").and_then(Value::as_array_mut)
+        {
+            for policy in policies {
+                if let Some(full) = s
+                    .objects
+                    .values()
+                    .find(|v| v["id"] == policy["id"] && v.get("include").is_some())
+                {
+                    let precedence = policy.get("precedence").cloned();
+                    *policy = full.clone();
+                    if s.sharing_metadata {
+                        policy["reusable"] = false.into();
+                        policy["app_count"] = 1.into();
+                    }
+                    if let Some(precedence) = precedence {
+                        policy["precedence"] = precedence;
+                    }
+                }
+            }
+        }
         return value;
     }
     if let Some(map) = value.as_object_mut() {
         map.insert("created_on".into(), json!("2026-10-01T00:00:00Z"));
         map.insert("modified_on".into(), json!("2026-10-01T00:00:00Z"));
         if let Some(mfa) = map.get_mut("mfa_config") {
-            mfa["mfa_disabled"] = false.into();
+            if mfa.get("mfa_disabled").is_none() {
+                mfa["mfa_disabled"] = false.into();
+            }
             mfa["session_duration"] = "15m".into();
         }
         for key in ["exclude", "require"] {
@@ -180,30 +210,28 @@ fn shaped(mut value: Value, path: &str, s: &State) -> Value {
             map.remove("app_count");
         }
         if path.contains("/apps/") && !path.contains("/policies/") {
-            let mut policies: Vec<_> = if s.shape >= 2 {
-                map.get("policies")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default()
-            } else {
-                s.objects
-                    .iter()
-                    .filter(|(key, _)| key.starts_with(&format!("{path}/policies/")))
-                    .map(|(key, v)| shaped(v.clone(), key, s))
-                    .collect()
-            };
-            if s.shape == 3 {
-                for reference in &mut policies {
-                    if let Some((key, full)) = s
-                        .objects
+            let mut policies: Vec<_> = map
+                .get("policies")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|reference| {
+                    s.objects
                         .iter()
-                        .find(|(k, v)| k.contains("/policies/") && v["id"] == reference["id"])
-                    {
-                        *reference = shaped(full.clone(), key, s);
-                        reference.as_object_mut().unwrap().remove("app_count");
-                    }
-                }
-            }
+                        .find(|(key, v)| key.contains("/policies/") && v["id"] == reference["id"])
+                        .map_or_else(
+                            || reference.clone(),
+                            |(_, v)| {
+                                shaped(
+                                    v.clone(),
+                                    &format!("/access/policies/{}", v["id"].as_str().unwrap()),
+                                    s,
+                                )
+                            },
+                        )
+                })
+                .collect();
             if s.attached_extra {
                 policies.push(json!({"id":"unrelated", "name":"Allow everyone"}));
             }
@@ -214,6 +242,29 @@ fn shaped(mut value: Value, path: &str, s: &State) -> Value {
         }
     }
     value
+}
+fn store_inline(s: &mut State, path: &str, app: &mut Value) {
+    if let Some(policies) = app.get_mut("policies").and_then(Value::as_array_mut) {
+        for policy in policies {
+            let id = policy["id"].as_str().map_or_else(
+                || {
+                    s.serial += 1;
+                    format!("object{}", s.serial)
+                },
+                str::to_owned,
+            );
+            if policy.get("include").is_some() {
+                policy["id"] = id.clone().into();
+                let key = s
+                    .objects
+                    .iter()
+                    .find(|(k, v)| k.contains("/policies/") && v["id"] == id)
+                    .map_or_else(|| format!("{path}/policies/{id}"), |(k, _)| k.clone());
+                s.objects.insert(key, policy.clone());
+                *policy = json!({"id":id, "precedence":policy["precedence"].as_u64().unwrap_or(1)});
+            }
+        }
+    }
 }
 #[allow(clippy::too_many_lines)]
 fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
@@ -288,15 +339,88 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
     } else if s.fail == s.trace.len() || s.fail_cleanup && method == "DELETE" {
         status = 500;
         Value::Null
-    } else if !s.forbidden.is_empty() && path.ends_with(&s.forbidden) {
+    } else if s.fail_tunnel_create && method == "POST" && path.ends_with("/cfd_tunnel") {
+        status = 503;
+        Value::Null
+    } else if (!s.forbidden.is_empty() && path.ends_with(&s.forbidden))
+        || (matches!(method, "POST" | "PUT") && path.contains("/policies"))
+    {
         status = 403;
         Value::Null
     } else if path == "/user/tokens/verify" {
         s.verify.clone().unwrap_or_else(|| json!({"status":"active", "expires_on":expiry(SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs()+3600)}))
     } else if path == "/zones" {
         json!([{"id":"zone1","name":s.zone_name.as_deref().unwrap_or("example.invalid"),"account":{"id":ACCOUNT}}])
+    } else if path.ends_with("/access/identity_providers") {
+        if method == "POST" {
+            s.shared.insert("otp".into(), body.clone());
+        }
+        if s.empty_org && !s.shared.contains_key("otp") {
+            json!([])
+        } else {
+            json!([{"id":"otp", "type":"onetimepin"}])
+        }
+    } else if path.ends_with("/launcher/policies") {
+        if method == "POST" {
+            s.shared.insert("owner".into(), body.clone());
+        }
+        if s.empty_org && !s.shared.contains_key("owner") {
+            json!([])
+        } else if let Some(policy) = s.shared.get("owner") {
+            json!([policy])
+        } else {
+            json!([{"id":"launcher-owner", "decision":"allow", "include":[{"email":{"email":"owner@example.invalid"}}]}])
+        }
+    } else if path.ends_with("/apps/launcher") {
+        if method == "PUT" {
+            s.shared.insert(
+                "owner".into(),
+                body["policies"].as_array().unwrap().last().unwrap().clone(),
+            );
+        }
+        json!({"id":"launcher", "type":"app_launcher"})
+    } else if method == "POST" && body["type"] == "app_launcher" {
+        s.shared.insert("launcher".into(), body.clone());
+        json!({"id":"launcher", "type":"app_launcher"})
     } else if path.ends_with("/access/organizations") {
-        json!({"auth_domain":s.org_team.as_deref().unwrap_or("fake-team.cloudflareaccess.com"), "mfa_config":s.org_mfa.clone().unwrap_or_else(|| json!({"session_duration":"15m","allowed_authenticators":["security_key","totp"]}))})
+        if method == "PUT" {
+            if body["auth_domain"].is_null() {
+                status = 400;
+            }
+            if body.get("service_token_inactivity").is_some_and(|v| {
+                ["enabled", "inactivity_threshold_days", "action"]
+                    .iter()
+                    .any(|k| v[*k].is_null())
+            }) {
+                status = 400;
+            }
+            assert!(body.get("created_at").is_none());
+            assert!(body.get("updated_at").is_none());
+            assert!(body.get("has_migrated_private_apps").is_none());
+            if status < 400 {
+                s.org_mfa = Some(body["mfa_config"].clone());
+                s.org_updated = true;
+            }
+        }
+        {
+            let mut org = json!({"auth_domain":s.org_team.as_deref().unwrap_or("fake-team.cloudflareaccess.com"), "mfa_config":s.org_mfa.clone().unwrap_or_else(|| json!({"session_duration":"15m","allowed_authenticators":["security_key","totp"]}))});
+            org["id"] = if s.reset_omitted_org_fields && s.org_updated {
+                Value::Null
+            } else {
+                json!("org-id")
+            };
+            org["mfa_required_for_all_apps"] = json!(true);
+            org["created_at"] = json!("2026-11-01");
+            org["updated_at"] = json!(if s.org_updated {
+                "2026-11-02"
+            } else {
+                "2026-11-01"
+            });
+            org["has_migrated_private_apps"] = json!(true);
+            org["service_token_inactivity"] =
+                json!({"enabled":false,"inactivity_threshold_days":null,"action":null});
+            org
+        }
     } else if path.starts_with("/redirect/") {
         status = if s.redirect_bad { 200 } else { 302 };
         location = Some(s.redirect_location.clone().unwrap_or_else(|| {
@@ -306,7 +430,7 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
             fs::write(path, "concurrent work").unwrap();
         }
         Value::Null
-    } else if s.mfa_reject && method == "POST" && path.ends_with("/policies") {
+    } else if s.mfa_reject && matches!(method, "POST" | "PUT") && body.get("mfa_config").is_some() {
         status = 400;
         Value::Null
     } else {
@@ -332,17 +456,22 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
                     let name = full
                         .split_once("name=")
                         .map(|(_, v)| v.split('&').next().unwrap());
-                    Value::Array(
-                        s.objects
-                            .iter()
-                            .filter(|(key, v)| {
-                                key.rsplit_once('/')
-                                    .is_some_and(|(parent, _)| parent == path)
-                                    && name.is_none_or(|name| v["name"] == name)
-                            })
-                            .map(|(key, v)| shaped(v.clone(), key, &s))
-                            .collect(),
-                    )
+                    let mut values: Vec<Value> = s
+                        .objects
+                        .iter()
+                        .filter(|(key, v)| {
+                            key.rsplit_once('/')
+                                .is_some_and(|(parent, _)| parent == path)
+                                && name.is_none_or(|name| v["name"] == name)
+                        })
+                        .map(|(key, v)| shaped(v.clone(), key, &s))
+                        .collect();
+                    if path.ends_with("/access/apps")
+                        && (!s.empty_org || s.shared.contains_key("launcher"))
+                    {
+                        values.push(json!({"id":"launcher", "type":"app_launcher", "domain":"fake-team.cloudflareaccess.com"}));
+                    }
+                    Value::Array(values)
                 }
             }
             "POST" => {
@@ -363,6 +492,9 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
                 }
                 if s.drop_mfa {
                     value.as_object_mut().unwrap().remove("mfa_config");
+                }
+                if path.ends_with("/apps") {
+                    store_inline(&mut s, &format!("{path}/{id}"), &mut value);
                 }
                 s.objects.insert(format!("{path}/{id}"), value.clone());
                 if s.shape >= 2 && path.ends_with("/policies") {
@@ -400,6 +532,9 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
                 if path.contains("/apps/") && !path.contains("/policies/") {
                     value["aud"] = "a".repeat(64).into();
                 }
+                if path.contains("/apps/") && !path.contains("/policies/") {
+                    store_inline(&mut s, path, &mut value);
+                }
                 s.objects.insert(storage, value.clone());
                 if s.app_put_alias && body["name"] == format!("vegetableos-{FLEET}-ui") {
                     value["id"] = "checkpoint-alias".into();
@@ -411,6 +546,8 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
                     status = 400;
                 } else {
                     s.objects.remove(path);
+                    s.objects
+                        .retain(|key, _| !key.starts_with(&format!("{path}/policies/")));
                 }
                 Value::Null
             }
@@ -491,7 +628,7 @@ fn permissions_template_and_input_boundaries() {
         json!([
             {"key":"argotunnel","type":"edit"},
             {"key":"dns","type":"edit"}, {"key":"zone","type":"read"},
-            {"key":"access","type":"edit"}, {"key":"access_acct","type":"read"}
+            {"key":"access","type":"edit"}, {"key":"access_acct","type":"edit"}
         ])
     );
     let dir = test_directory();
@@ -552,6 +689,7 @@ fn missing_permissions_are_precise_and_read_only() {
         ("/cfd_tunnel", TUNNEL, "reading existing tunnels"),
         ("/access/apps", ACCESS, "reading Access applications"),
         ("/dns_records", DNS, "reading existing DNS records"),
+        ("/access/identity_providers", ORG, "reading login methods"),
     ] {
         let mock = Mock::new();
         mock.state.lock().unwrap().forbidden = path.into();
@@ -715,12 +853,12 @@ fn mfa_rejection_or_dropped_config_and_redirect_fail_closed() {
         } else if mode == 1 {
             "read-back"
         } else {
-            "Cloudflare refused the Access policy that requires a security key"
+            "Cloudflare refused the Access application that requires email-code login"
         }));
         if mode == 0 {
             assert_eq!(
                 error,
-                "Cloudflare refused the Access policy that requires a security key\n(HTTP 400). Setup never relaxes this policy. Check that Zero Trust is\nenabled for this account, then run setup again.\nNothing from this run was kept. Changes were undone."
+                "Cloudflare refused the Access application that requires email-code login (HTTP 400). Run setup again; if it\nrepeats, inspect the account's resources for this step in the dashboard.\nNothing from this run was kept. Changes were undone."
             );
         }
         assert!(mock.objects().is_empty());
@@ -1041,6 +1179,11 @@ fn session_entry() {
     .unwrap();
     let result = if args.first().is_some_and(|s| s == "iso") {
         crate::iso::run(&args[1..])
+    } else if args.first().is_some_and(|s| s == "inline") {
+        let result = inline(None, &args[1..]);
+        assert!(!INLINE_ACTIVE.with(std::cell::Cell::get));
+        assert!(result.err().unwrap().contains("live hub tunnel"));
+        Ok(())
     } else {
         run(&args)
     };
@@ -1084,32 +1227,31 @@ fn preflight_refuses(change: impl FnOnce(&mut State), message: &str) {
     assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
 }
 #[test]
-fn organisation_mfa_off_refuses_before_changes() {
-    preflight_refuses(
-        |s| {
-            s.org_mfa = Some(
-                json!({"mfa_disabled":true,"allowed_authenticators":["security_key"],"session_duration":"15m"}),
-            );
-        },
-        "Your Zero Trust organisation is not ready for security-key MFA",
+fn organization_setup_is_additive_and_idempotent() {
+    let mock = Mock::new();
+    {
+        let mut s = mock.state.lock().unwrap();
+        s.empty_org = true;
+        s.org_mfa = Some(json!({"allowed_authenticators":["totp"],"mfa_disabled":true}));
+    }
+    let root = format!("/accounts/{ACCOUNT}");
+    organization::ensure(&mock.api(), &root, &mut false).unwrap();
+    let writes = mock
+        .trace()
+        .iter()
+        .filter(|s| !s.starts_with("GET"))
+        .count();
+    assert_eq!(writes, 1);
+    organization::ensure(&mock.api(), &root, &mut false).unwrap();
+    let s = mock.state.lock().unwrap();
+    assert_eq!(
+        s.trace.iter().filter(|s| !s.starts_with("GET")).count(),
+        writes
     );
-}
-#[test]
-fn organisation_mfa_without_session_duration_refuses_before_changes() {
-    preflight_refuses(
-        |s| s.org_mfa = Some(json!({"allowed_authenticators":["security_key"]})),
-        "Your Zero Trust organisation is not ready for security-key MFA",
-    );
-}
-#[test]
-fn organisation_mfa_without_security_keys_refuses_before_changes() {
-    preflight_refuses(
-        |s| {
-            s.org_mfa = Some(
-                json!({"mfa_disabled":false,"allowed_authenticators":["totp"],"session_duration":"15m"}),
-            );
-        },
-        "Your Zero Trust organisation is not ready for security-key MFA",
+    assert!(s.trace.iter().all(|s| !s.starts_with("DELETE")));
+    assert_eq!(
+        s.org_mfa.as_ref().unwrap()["allowed_authenticators"],
+        json!(["totp"])
     );
 }
 #[test]
@@ -1189,6 +1331,12 @@ fn additional_legacy_policy_refuses_before_changes() {
                 .unwrap();
             let mut other = policy.clone();
             other["id"] = "unrelated".into();
+            let path = path.clone();
+            let app_path = path.split("/policies/").next().unwrap().to_owned();
+            s.objects.get_mut(&app_path).unwrap()["policies"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"id":other["id"],"precedence":2}));
             s.objects.insert(format!("{path}other"), other);
         },
         "has policies that setup did not create",
@@ -1290,13 +1438,12 @@ fn cloudflare_response_shapes_allow_first_setup_and_rotation() {
             before.tunnel_id,
             files::import(&o.hub, Some(FLEET)).unwrap().tunnel_id
         );
-        if shape == 2 {
-            assert!(
-                mock.trace()
-                    .iter()
-                    .any(|s| s.contains("PUT") && s.contains("/access/policies/"))
-            );
-        }
+        assert!(
+            !mock
+                .trace()
+                .iter()
+                .any(|s| s.starts_with("PUT") && s.contains("/access/"))
+        );
     }
 }
 #[test]
@@ -1454,7 +1601,7 @@ fn realistic_response_metadata_is_not_sent_in_rollback_bodies() {
 
 #[test]
 fn organisation_mfa_accepts_both_documented_shapes_and_rejects_disabled_state() {
-    for disabled in [None, Some(false)] {
+    for disabled in [None, Some(false), Some(true)] {
         let mock = Mock::new();
         let mut mfa =
             json!({"session_duration":"15m", "allowed_authenticators":["security_key","totp"]});
@@ -2030,7 +2177,7 @@ fn resume_refuses_tampered_or_missing_remote_resources() {
                     s.objects.get_mut(&policy).unwrap()["decision"] = "bypass".into();
                 }
                 5 => {
-                    s.org_mfa = Some(json!({"mfa_disabled":true}));
+                    s.objects.get_mut(&app).unwrap()["mfa_config"] = json!({"mfa_disabled":false});
                 }
                 6 => {
                     s.objects.get_mut(&policy).unwrap()["mfa_config"] =
@@ -2438,6 +2585,11 @@ fn resume_refuses_tampered_undo_targets_and_widened_rotation_restore_bodies() {
             let dir = test_directory();
             let mut o = options_at(dir.path());
             perform(&mock, &o).unwrap();
+            for (path, app) in &mut mock.state.lock().unwrap().objects {
+                if path.contains("/apps/") && !path.contains("/policies/") {
+                    app["session_duration"] = "24h".into();
+                }
+            }
             o.force = true;
             mock.state.lock().unwrap().redirect_failures = 3;
             perform(&mock, &o).unwrap_err();
@@ -2454,7 +2606,7 @@ fn resume_refuses_tampered_undo_targets_and_widened_rotation_restore_bodies() {
                 let mut body: Value =
                     serde_json::from_str(state["undo"][index]["body"].as_str().unwrap()).unwrap();
                 match tamper {
-                    2 => body["include"] = json!([{"everyone":{}}]),
+                    2 => body["policies"][0]["include"] = json!([{"everyone":{}}]),
                     3 => body["domain"] = "invalid/host".into(),
                     4 => {
                         body["policies"] =
@@ -2492,19 +2644,24 @@ fn resume_refuses_tampered_undo_targets_and_widened_rotation_restore_bodies() {
 #[test]
 fn changed_rotation_restore_shapes_allow_resume_and_restart() {
     for restart in [false, true] {
-        for shape in [0, 1, 2] {
+        for shape in [0, 2] {
             let mock = Mock::new();
             let dir = test_directory();
             let mut o = options_at(dir.path());
             perform(&mock, &o).unwrap();
             {
                 let mut s = mock.state.lock().unwrap();
+                // This test repairs changed policies only with authoritative sharing metadata.
+                s.sharing_metadata = true;
                 let policies = s.objects.clone();
                 if shape == 1 {
                     s.objects.retain(|path, _| !path.contains("/policies/"));
                 }
                 for (path, body) in &mut s.objects {
                     if path.contains("/access/") {
+                        if shape == 2 && path.contains("/policies/") {
+                            body["precedence"] = 7.into();
+                        }
                         body["session_duration"] = "24h".into();
                         body["mfa_config"] = json!({"allowed_authenticators":["totp"]});
                         if !path.contains("/policies/") {
@@ -2732,7 +2889,11 @@ fn invalid_fresh_checkpoint_is_never_published_and_rolls_back() {
     perform(&mock, &o).unwrap();
     {
         let mut s = mock.state.lock().unwrap();
-        s.objects.retain(|path, _| !path.contains("/policies/"));
+        for (path, app) in &mut s.objects {
+            if path.contains("/apps/") && !path.contains("/policies/") {
+                app["session_duration"] = "24h".into();
+            }
+        }
         // Simulate a PUT response naming a different app from the one updated.
         // Read-back still succeeds, but the undo target cannot bind to that app.
         s.app_put_alias = true;
@@ -2748,10 +2909,7 @@ fn invalid_fresh_checkpoint_is_never_published_and_rolls_back() {
         published |= files::resume_path(&o.hub).exists();
     })
     .unwrap_err();
-    assert!(
-        error.contains("Internal checkpoint check failed"),
-        "{error}"
-    );
+    assert!(error.contains("complete inline policies"), "{error}");
     assert!(error.contains("Changes were undone"), "{error}");
     assert!(!published);
     assert!(!files::resume_path(&o.hub).exists());
@@ -2759,4 +2917,359 @@ fn invalid_fresh_checkpoint_is_never_published_and_rolls_back() {
     assert_eq!(fs::read(&o.hub).unwrap(), hub);
     assert_eq!(fs::read(&o.ssh_config).unwrap(), ssh);
     assert!(!mock.trace().iter().any(|r| r.contains("/redirect/")));
+}
+
+#[test]
+fn personalize_runs_setup_for_missing_hub_and_preserves_verification() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    let block = crate::iso::setup_missing_hub(
+        include_str!("../../../veg-common/tests/fixtures/vegos.toml"),
+        false,
+        |fleet| {
+            assert!(fleet.is_none());
+            perform(&mock, &o)?;
+            files::read_block(&o.hub)
+        },
+    )
+    .unwrap()
+    .unwrap();
+    let config = veg_common::tunnel::from_hub(&block.cloudflare);
+    veg_common::tunnel::verified(&block.cloudflare, config.as_bytes()).unwrap();
+    let node = include_str!("../../../veg-common/tests/fixtures/vegos.toml")
+        .replace("role = \"hub\"", "role = \"node\"")
+        + "\n[adoption]\nhub='192.0.2.1:443'\npairing_secret='FAKE-pairing-secret'\n";
+    assert!(
+        crate::iso::setup_missing_hub(&node, false, |_| panic!("nodes never run setup"))
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[test]
+fn existing_launcher_gets_only_missing_owner_policy() {
+    let mock = Mock::new();
+    organization::ensure(&mock.api(), &format!("/accounts/{ACCOUNT}"), &mut false).unwrap();
+    let writes: Vec<_> = mock
+        .trace()
+        .into_iter()
+        .filter(|s| !s.starts_with("GET"))
+        .collect();
+    assert!(writes.is_empty());
+}
+
+#[test]
+fn flagged_fleet_profile_without_hub_runs_setup_but_never_relaxes_media_validation() {
+    let mut profile: veg_common::install_config::fleet::FleetConfig = toml::from_str(include_str!(
+        "../../../veg-common/tests/fixtures/fleet-v2.toml"
+    ))
+    .unwrap();
+    profile.hub = None;
+    let text = toml::to_string(&profile).unwrap();
+    assert!(veg_common::install_config::fleet::MediaConfig::parse(&text).is_err());
+    let mock = Mock::new();
+    let dir = test_directory();
+    let mut o = options_at(dir.path());
+    o.fleet.clone_from(&profile.fleet.id);
+    let block = crate::iso::setup_missing_hub(&text, true, |fleet| {
+        assert_eq!(fleet, Some(o.fleet.as_str()));
+        perform(&mock, &o)?;
+        files::read_block(&o.hub)
+    })
+    .unwrap()
+    .unwrap();
+    profile.hub = Some(block.cloudflare);
+    assert!(profile.validate().is_ok());
+}
+
+#[test]
+fn organization_replacement_is_refused_and_shared_objects_never_rollback() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    {
+        let mut state = mock.state.lock().unwrap();
+        state.org_mfa = Some(json!({"allowed_authenticators":["totp"]}));
+        state.reset_omitted_org_fields = true;
+    }
+    perform(&mock, &o).unwrap();
+    assert!(
+        mock.trace()
+            .iter()
+            .all(|r| !r.starts_with("PUT ") || !r.ends_with("/organizations"))
+    );
+}
+#[test]
+fn failure_after_organization_ensure_keeps_additive_resources() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    {
+        let mut state = mock.state.lock().unwrap();
+        state.org_mfa = Some(json!({"allowed_authenticators":["totp"]}));
+        state.fail_tunnel_create = true;
+        state.empty_org = true;
+    }
+    let error = perform(&mock, &o).unwrap_err();
+    assert!(error.contains("Additive owner login"), "{error}");
+    assert!(mock.trace().iter().all(|r| !r.starts_with("DELETE ")
+        || (!r.contains("identity_providers")
+            && !r.contains("organizations")
+            && !r.contains("launcher"))));
+}
+
+#[test]
+fn fresh_setup_is_otp_owner_only_without_org_or_launcher_writes() {
+    let mock = Mock::new();
+    mock.state.lock().unwrap().empty_org = true;
+    let dir = test_directory();
+    perform(&mock, &options_at(dir.path())).unwrap();
+    let state = mock.state.lock().unwrap();
+    assert!(state.shared.contains_key("otp"));
+    for app in state
+        .objects
+        .values()
+        .filter(|v| v["type"] == "self_hosted")
+    {
+        assert_eq!(app["mfa_config"]["mfa_disabled"], true);
+        assert_eq!(app["session_duration"], "15m");
+        assert_eq!(app["allowed_idps"], json!(["otp"]));
+    }
+    for policy in state.objects.values().filter(|v| v["decision"] == "allow") {
+        assert_eq!(
+            policy["include"],
+            json!([{"email":{"email":"owner@example.invalid"}}])
+        );
+        assert!(policy["mfa_config"].is_null());
+    }
+    assert!(state.trace.iter().all(|r| r.starts_with("GET ")
+        || (!r.contains("organizations") && !r.contains("launcher") && !r.contains("/policies"))));
+}
+
+#[test]
+fn live_mfa_state_converges_only_owned_apps_then_is_a_noop() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    perform(&mock, &o).unwrap();
+    {
+        let mut s = mock.state.lock().unwrap();
+        s.org_mfa = Some(json!({"allowed_authenticators":["security_key","biometrics","totp"]}));
+        for app in s
+            .objects
+            .values_mut()
+            .filter(|v| v["type"] == "self_hosted")
+        {
+            app["mfa_config"] =
+                json!({"allowed_authenticators":["security_key","biometrics","totp"]});
+        }
+        s.trace.clear();
+    }
+    let api = mock.api();
+    let mut tx = provision::Transaction::new(&api);
+    let collection = format!("/accounts/{ACCOUNT}/access/apps");
+    for pass in 0..2 {
+        let objects = mock.objects();
+        for (kind, host) in [("ui", &o.ui), ("ssh", &o.ssh)] {
+            let (path, app) = objects.iter().find(|(_, v)| v["domain"] == *host).unwrap();
+            let policy = objects
+                .iter()
+                .find(|(k, _)| k.starts_with(&format!("{path}/policies/")))
+                .unwrap()
+                .1;
+            tx.owner_app(&o, kind, host, Some(app), Some(policy), &collection)
+                .unwrap();
+        }
+        let writes = mock
+            .trace()
+            .into_iter()
+            .filter(|r| !r.starts_with("GET "))
+            .collect::<Vec<_>>();
+        assert_eq!(writes.len(), 2, "pass {pass}: {writes:?}");
+        assert!(writes.iter().all(|r| r.starts_with("PUT ")
+            && r.contains("/access/apps/")
+            && !r.contains("/policies")));
+    }
+    assert_eq!(
+        mock.state.lock().unwrap().org_mfa.as_ref().unwrap()["allowed_authenticators"],
+        json!(["security_key", "biometrics", "totp"])
+    );
+}
+
+#[test]
+fn missing_inline_sharing_metadata_requires_exact_owner_policy() {
+    for field in ["reusable", "app_count"] {
+        preflight_refuses(
+            |s| {
+                s.shape = 0;
+                for (path, policy) in &mut s.objects {
+                    if path.contains("/policies/") {
+                        policy.as_object_mut().unwrap().remove(field);
+                        policy["session_duration"] = "24h".into();
+                    }
+                }
+            },
+            "does not exactly match",
+        );
+    }
+}
+
+#[test]
+fn fleet_v1_and_invalid_profiles_never_call_cloudflare() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    let v1 = include_str!("../../../veg-common/tests/fixtures/vegos.toml");
+    for (text, fleet, expected) in [
+        (v1.to_owned(), true, "--fleet needs a version 2 config"),
+        (v1.replace("veg-test", "INVALID HOST"), false, "hostname"),
+    ] {
+        let result = crate::iso::setup_missing_hub(&text, fleet, |_| {
+            perform(&mock, &o)?;
+            files::read_block(&o.hub)
+        });
+        assert!(result.err().unwrap().contains(expected));
+        assert!(mock.trace().is_empty());
+        assert!(!o.hub.exists());
+    }
+}
+
+#[test]
+fn inline_rejects_fleet_id_mismatch_before_prompt_or_api() {
+    let mock = Mock::new();
+    let error = inline(
+        Some("00000000-0000-0000-0000-000000000001"),
+        &[
+            "--fleet-id".into(),
+            "00000000-0000-0000-0000-000000000002".into(),
+        ],
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("differs"));
+    assert!(mock.trace().is_empty());
+}
+
+#[test]
+fn sudo_prints_ssh_alias_without_reading_or_creating_ssh_config() {
+    let dir = test_directory();
+    let mut o = options_at(dir.path());
+    o.ssh_config = dir.path().join(".ssh/config");
+    let mut printed = String::new();
+    assert!(
+        prepare_ssh(&o, false, Some((12345, 12345)), |message| {
+            printed.push_str(message);
+            Ok(())
+        })
+        .unwrap()
+        .0
+        .is_none()
+    );
+    assert!(printed.contains("~/.ssh/config"));
+    assert!(printed.contains(&format!("Host veg-hub-{}", o.fleet)));
+    assert!(!dir.path().join(".ssh").exists());
+}
+
+#[test]
+fn inline_existing_output_refuses_before_prompt_or_api_even_with_force() {
+    let d = tempfile::tempdir().unwrap();
+    let path = d.path().join("hub.toml");
+    fs::write(&path, "existing hub block").unwrap();
+    for force in [false, true] {
+        let mut args = vec![
+            "--hub-out".into(),
+            path.to_str().unwrap().into(),
+            "--non-interactive".into(),
+        ];
+        if force {
+            args.push("--force".into());
+        }
+        assert!(inline(None, &args).err().unwrap().contains("--hub-block"));
+        assert_eq!(fs::read_to_string(&path).unwrap(), "existing hub block");
+    }
+}
+
+#[test]
+fn inline_missing_local_hub_refuses_existing_tunnel_without_mutation() {
+    let mock = Mock::new();
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    perform(&mock, &o).unwrap();
+    fs::remove_file(&o.hub).unwrap();
+    let before = mock.objects();
+    mock.state.lock().unwrap().trace.clear();
+    INLINE_ACTIVE.with(|active| active.set(true));
+    let result = perform(&mock, &o);
+    INLINE_ACTIVE.with(|active| active.set(false));
+    assert!(result.unwrap_err().contains("live hub tunnel"));
+    assert_eq!(before, mock.objects());
+    assert!(
+        mock.trace()
+            .iter()
+            .all(|request| request.starts_with("GET"))
+    );
+    assert!(!o.hub.exists());
+}
+
+#[test]
+fn inline_entry_marks_run_and_clears_flag_after_live_tunnel_refusal() {
+    use std::process::{Command, Stdio};
+    let mock = Mock::new();
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    perform(&mock, &o).unwrap();
+    fs::remove_file(&o.hub).unwrap();
+    let before = mock.objects();
+    mock.state.lock().unwrap().trace.clear();
+    let args = vec![
+        "inline",
+        "--non-interactive",
+        "--zone",
+        &o.zone,
+        "--fleet-id",
+        &o.fleet,
+        "--owner-email",
+        &o.email,
+        "--hub-out",
+        o.hub.to_str().unwrap(),
+        "--ssh-config",
+        o.ssh_config.to_str().unwrap(),
+    ];
+    let args_file = dir.path().join("args.json");
+    fs::write(&args_file, serde_json::to_string(&args).unwrap()).unwrap();
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "cloudflare::tests::session_entry",
+            "--ignored",
+            "--nocapture",
+        ])
+        .env("HOME", dir.path())
+        .env("VEG_TEST_CLOUDFLARE", &mock.base)
+        .env("VEG_TEST_ARGS_FILE", &args_file)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(format!("{TOKEN}\n").as_bytes())
+        .unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(before, mock.objects());
+    assert!(
+        mock.trace()
+            .iter()
+            .all(|request| request.starts_with("GET"))
+    );
+    assert!(!o.hub.exists());
 }

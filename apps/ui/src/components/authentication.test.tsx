@@ -1,52 +1,262 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Authentication } from "./authentication";
 
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
-it("allowlists registration fields and drops pasted extensions at every level", async () => {
+it.each(["cancelled", "failed"])("keeps the code when WebAuthn is %s", async (failure) => {
   vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
-  const create = vi.fn().mockResolvedValue(null);
-  const get = vi.fn();
-  Object.defineProperty(navigator, "credentials", { configurable: true, value: { create, get } });
-  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
-  const extra = { extensions: { largeBlob: { support: "required" }, credBlob: "AQ" }, unknown: true };
-  fireEvent.change(screen.getByLabelText(/registration options/), {
-    target: {
-      value: JSON.stringify({
+  const fetch = vi.fn().mockResolvedValue({
+    ok: true,
+    json: async () => ({
+      publicKey: {
+        challenge: "AQ",
+        rp: { id: "owner.example.test", name: "Owner" },
+        user: { id: "Ag", name: "owner", displayName: "Owner" },
+        pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+      },
+    }),
+  });
+  vi.stubGlobal("fetch", fetch);
+  const create = vi.fn().mockRejectedValue(new Error(failure));
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { create } });
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText("Setup code"), {
+    target: { value: "DEAD-BEEF-0123-4567-89AB-CDEF-0123-4567" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
+  await waitFor(() => expect(create).toHaveBeenCalledOnce());
+  expect(fetch).toHaveBeenCalledWith(
+    "/auth/bootstrap",
+    expect.objectContaining({
+      method: "POST",
+      credentials: "same-origin",
+      body: JSON.stringify({ action: "start", code: "deadbeef0123456789abcdef01234567" }),
+    }),
+  );
+  expect(screen.getByLabelText("Setup code")).toHaveValue("DEAD-BEEF-0123-4567-89AB-CDEF-0123-4567");
+  expect(await screen.findByRole("alert")).toHaveTextContent("Passkey wasn't created — try again");
+  fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
+  await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
+});
+
+it("signs in automatically after node-verified registration", async () => {
+  const passkey = await import("@/lib/passkey");
+  const response = {
+    id: "AQ",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AQ", attestationObject: "AQ", transports: [] },
+  };
+  vi.spyOn(passkey, "credentialJSON").mockReturnValue(response);
+  const signIn = vi.spyOn(passkey, "signIn").mockResolvedValue();
+  vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
         publicKey: {
-          ...extra,
           challenge: "AQ",
-          rp: { ...extra, id: "owner.example.test", name: "Owner" },
-          user: { ...extra, id: "Ag", name: "owner", displayName: "Owner" },
-          pubKeyCredParams: [{ ...extra, type: "public-key", alg: -7 }],
-          authenticatorSelection: { ...extra, userVerification: "discouraged", residentKey: "required" },
-          excludeCredentials: [{ ...extra, type: "public-key", id: "Aw" }],
-          timeout: 1,
-          attestation: "direct",
+          rp: { id: "owner.example.test", name: "Owner" },
+          user: { id: "AQ", name: "owner", displayName: "Owner" },
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+          extensions: { credBlob: "untrusted" },
         },
       }),
-    },
+    }),
+  );
+  const create = vi.fn().mockResolvedValue(null);
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { create } });
+  const onSignedIn = vi.fn();
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} onSignedIn={onSignedIn} />);
+  fireEvent.change(screen.getByLabelText("Setup code"), {
+    target: { value: "0123456789abcdef0123456789abcdef" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Register passkey" }));
-  await waitFor(() => expect(create).toHaveBeenCalledOnce());
-  expect(create).toHaveBeenCalledWith({
-    publicKey: {
-      challenge: new Uint8Array([1]),
-      rp: { id: "owner.example.test", name: "Owner" },
-      user: { id: new Uint8Array([2]), name: "owner", displayName: "Owner" },
-      pubKeyCredParams: [{ type: "public-key", alg: -7 }],
-      timeout: 60000,
-      attestation: "none",
-      authenticatorSelection: {
-        authenticatorAttachment: undefined,
-        residentKey: "required",
-        requireResidentKey: undefined,
-        userVerification: "required",
-      },
-      excludeCredentials: [{ type: "public-key", id: new Uint8Array([3]) }],
-    },
+  fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
+  await waitFor(() => expect(onSignedIn).toHaveBeenCalledOnce());
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(create.mock.calls[0]?.[0].publicKey.extensions).toBeUndefined();
+  expect(create.mock.calls[0]?.[0].publicKey.authenticatorSelection.userVerification).toBe("required");
+  vi.restoreAllMocks();
+});
+
+it("offers sign in after finish succeeds but sign in fails", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "credentialJSON").mockReturnValue({
+    id: "AQ",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AQ", attestationObject: "AQ", transports: [] },
   });
-  expect(get).not.toHaveBeenCalled();
+  const signIn = vi
+    .spyOn(passkey, "signIn")
+    .mockRejectedValueOnce(new Error("cancelled"))
+    .mockResolvedValue();
+  vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        publicKey: {
+          challenge: "AQ",
+          rp: { id: "owner.example.test", name: "Owner" },
+          user: { id: "AQ", name: "owner", displayName: "Owner" },
+          pubKeyCredParams: [],
+        },
+      }),
+    }),
+  );
+  Object.defineProperty(navigator, "credentials", {
+    configurable: true,
+    value: { create: vi.fn().mockResolvedValue(null) },
+  });
+  const done = vi.fn();
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} onSignedIn={done} />);
+  fireEvent.change(screen.getByLabelText("Setup code"), {
+    target: { value: "0123456789abcdef0123456789abcdef" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Your passkey is set up — sign in");
+  fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+  await waitFor(() => expect(done).toHaveBeenCalledOnce());
+  expect(signIn).toHaveBeenCalledTimes(2);
+  vi.restoreAllMocks();
+});
+
+it("explains a failed start with the remaining attempts", async () => {
+  vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
+  let attempts = 5;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_path, init) => {
+      if (JSON.parse(init.body).action === "start") {
+        attempts--;
+        return { ok: false, status: 403 };
+      }
+      return { ok: true, json: async () => ({ attempts_left: attempts }) };
+    }),
+  );
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  await screen.findByText("5 attempts left");
+  fireEvent.change(screen.getByLabelText("Setup code"), {
+    target: { value: "00000000000000000000000000000000" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("That code didn't work — 4 attempts left");
+});
+
+it.each(["locked", "expired", "refused"])("offers root-console recovery when %s", async (state) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue(
+      state === "refused"
+        ? { ok: false, status: 403 }
+        : {
+            ok: true,
+            json: async () => (state === "expired" ? { expired: true } : { attempts_left: 0 }),
+          },
+    ),
+  );
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Automatic setup is unavailable");
+  expect(screen.getByRole("link", { name: "root-console recovery guide" })).toHaveAttribute(
+    "href",
+    "https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/access.md#root-console-recovery-fallback",
+  );
+  expect(screen.getByRole("button", { name: "Create your passkey" })).toBeDisabled();
+});
+
+it.each(["network", "503"])("a transient %s status failure is retried without recovery", async (failure) => {
+  vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
+  vi.useFakeTimers();
+  let calls = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => {
+      calls++;
+      if (calls === 1) {
+        if (failure === "503") return { ok: false, status: 503 };
+        throw new TypeError("network blip");
+      }
+      return { ok: true, json: async () => ({ attempts_left: 1 }) };
+    }),
+  );
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  await act(() => vi.advanceTimersByTimeAsync(1_000));
+  expect(screen.getByText("1 attempt left")).toBeInTheDocument();
+  expect(screen.queryByText(/Automatic setup is unavailable/)).toBeNull();
+  expect(screen.getByRole("button", { name: "Create your passkey" })).toBeDisabled(); // no code entered yet
+});
+
+it("a failed request during start is not reported as a wrong code", async () => {
+  vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_path, init) => {
+      if (JSON.parse(init.body).action === "start") return { ok: false, status: 502 };
+      return { ok: true, json: async () => ({ attempts_left: 5 }) };
+    }),
+  );
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  await screen.findByText("5 attempts left");
+  fireEvent.change(screen.getByLabelText("Setup code"), {
+    target: { value: "0123456789abcdef0123456789abcdef" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't reach your garden — try again");
+  expect(screen.queryByText(/didn't work/)).toBeNull();
+});
+
+it("a 502 from the tunnel during a hub restart does not switch to recovery", async () => {
+  vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
+  const fetch = vi.fn().mockResolvedValue({ ok: false, status: 502 });
+  vi.stubGlobal("fetch", fetch);
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  expect(await screen.findByText("Couldn't reach your garden — try again")).toBeInTheDocument();
+  expect(screen.queryByText(/Automatic setup is unavailable/)).toBeNull();
+  // Cloudflare 5xx gets exactly one retry, not the 503 startup window.
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("a single 502 is retried once and then shows the attempts left", async () => {
+  vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce({ ok: false, status: 502 })
+    .mockResolvedValue({ ok: true, json: async () => ({ attempts_left: 4 }) });
+  vi.stubGlobal("fetch", fetch);
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  expect(await screen.findByText("4 attempts left")).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("503 bootstrap status retries for 60 seconds before offering recovery", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+  vi.stubGlobal("fetch", fetch);
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  await act(() => vi.advanceTimersByTimeAsync(59_999));
+  expect(screen.getByText(/still starting/)).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "root-console recovery guide" })).toBeNull();
+  expect(fetch.mock.calls.length).toBeGreaterThan(2);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(screen.getByRole("link", { name: "root-console recovery guide" })).toBeInTheDocument();
+});
+
+it("bootstrap recovers after a prolonged startup within the retry window", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn().mockResolvedValue({ ok: false, status: 503 });
+  vi.stubGlobal("fetch", fetch);
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ attempts_left: 5 }) });
+  await act(() => vi.advanceTimersByTimeAsync(8_000));
+  expect(screen.getByText("5 attempts left")).toBeInTheDocument();
+  expect(screen.queryByText(/still starting|Automatic setup is unavailable/)).toBeNull();
 });

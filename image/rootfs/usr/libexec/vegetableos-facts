@@ -35,10 +35,28 @@ if [ "$role" = hub ] && [ -f /etc/cloudflared/config.yml ]; then
     tunnel_access=awaiting-owner-access-check
     [ ! -f /etc/cloudflared/ACCESS-POLICY-VERIFIED ] || tunnel_access=acknowledged
 fi
+# Project only known, non-secret setup statuses from private root-owned state.
+pool_setup=
+if [ -r /var/lib/vegetableos/pool-result ]; then
+    IFS= read -r pool_setup < /var/lib/vegetableos/pool-result || :
+    case "$pool_setup" in
+        'pool: no installer-created partition marker; use manual commands'|'pool: invalid installer partition marker; use manual commands'|'pool: ready'|'pool: Incus failed to start'|'pool: ensure refused or failed; inspect storage before manual recovery'|'pool: admission failed; inspect storage before manual recovery') ;;
+        *) pool_setup='pool: status unavailable' ;;
+    esac
+fi
+tunnel_setup=
+if [ -r /var/lib/vegetableos/tunnel-result ]; then
+    IFS= read -r tunnel_setup < /var/lib/vegetableos/tunnel-result || :
+    case "$tunnel_setup" in
+        'Access verified; tunnel enabled'|'tunnel off: no owner-side Access verification'|'tunnel off: incomplete Access verification'|'tunnel off: generated config differs from verified SHA-256') ;;
+        *) tunnel_setup='tunnel off: status unavailable' ;;
+    esac
+fi
 tmp=$(mktemp /run/vegetableos/.facts.XXXXXX)
 trap 'rm -f "$tmp"' EXIT HUP INT TERM
 jq -n --argjson status "$status" --argjson pools "$pools" \
     --argjson bootc_ok "$bootc_ok" --argjson lvm_ok "$lvm_ok" \
+    --arg pool_setup "$pool_setup" --arg tunnel_setup "$tunnel_setup" \
     --arg tunnel_access "$tunnel_access" --arg firstboot "$firstboot" --argjson installed "$installed" --arg role "$role" --arg editor "$editor" '
     def text: if type == "string" then gsub("[[:cntrl:]]"; "") else null end;
     def number: tonumber? // null;
@@ -58,6 +76,6 @@ jq -n --argjson status "$status" --argjson pools "$pools" \
           size_bytes: (.lv_size | number),
           data_percent: (.data_percent | number),
           metadata_percent: (.metadata_percent | number)} ],
-     tunnel_access: $tunnel_access, firstboot: $firstboot, node_role: $role, esp_editor: $editor}' > "$tmp"
+     pool_setup: $pool_setup, tunnel_setup: $tunnel_setup, tunnel_access: $tunnel_access, firstboot: $firstboot, node_role: $role, esp_editor: $editor}' > "$tmp"
 chmod 0644 "$tmp"
 mv -f "$tmp" /run/vegetableos/facts.json

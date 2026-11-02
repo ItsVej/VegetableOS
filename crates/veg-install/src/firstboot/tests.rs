@@ -436,3 +436,117 @@ fn interrupted_fleet_handoff_removes_every_staging_destination_without_reapply()
         }
     }
 }
+
+#[test]
+fn verified_setup_config_enables_only_matching_bytes() {
+    for matches in [true, false] {
+        let text = format!(
+            "{CONFIG}\n[cloudflare]\ntunnel_id='00000000-0000-0000-0000-000000000000'\ncredentials_json='{{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"}}'\nssh_hostname='ssh.example.invalid'\naccess_team='fake-team'\naccess_aud='{}'\n",
+            "a".repeat(64)
+        );
+        let mut config = InstallConfig::parse(&text).unwrap();
+        let hub = config.cloudflare.as_mut().unwrap();
+        let rendered = veg_common::tunnel::from_hub(hub);
+        hub.access_verification = Some(veg_common::install_config::AccessVerification {
+            config_sha256: veg_common::tunnel::digest(rendered.as_bytes()),
+            verified_at: 1,
+            owner_policy: true,
+            ui_redirect: true,
+            ssh_redirect: true,
+        });
+        let record = hub.access_verification.as_ref().unwrap();
+        let dir = prepare(&format!(
+            "{text}\n[cloudflare.access_verification]\nconfig_sha256='{}'\nverified_at=1\nowner_policy=true\nui_redirect=true\nssh_redirect=true\n",
+            record.config_sha256
+        ));
+        let mut enabled = false;
+        consume(dir.path(), |cmd, args| {
+            if cmd == "veg-node" {
+                private_write(
+                    &dir.path().join("etc/cloudflared/config.yml"),
+                    if matches { &rendered } else { "changed" },
+                )
+                .unwrap();
+            }
+            enabled |= cmd == "systemctl" && args == ["enable", "vegetableos-cloudflared.service"];
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(enabled, matches);
+        assert_eq!(
+            dir.path()
+                .join("etc/cloudflared/ACCESS-POLICY-VERIFIED")
+                .exists(),
+            matches
+        );
+        if matches {
+            assert_eq!(
+                fs::read(dir.path().join("etc/cloudflared/ACCESS-POLICY-VERIFIED")).unwrap(),
+                rendered.as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn automatic_pool_requires_installer_identity_and_propagates_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(automatic_pool(dir.path(), |_, _| panic!("no marker")).is_err());
+    private_write(&dir.path().join(POOL_CREATED), "vegetableos-pool").unwrap();
+    assert!(automatic_pool(dir.path(), |_, _| panic!("invalid marker")).is_err());
+    private_write(
+        &dir.path().join(POOL_CREATED),
+        "00000000-0000-4000-8000-000000000001\n",
+    )
+    .unwrap();
+    let mut calls = Vec::new();
+    automatic_pool(dir.path(), |cmd, args| {
+        calls.push(format!("{cmd} {}", args.join(" ")));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(calls.len(), 3);
+    assert!(
+        calls[1].ends_with("--device /dev/disk/by-partuuid/00000000-0000-4000-8000-000000000001")
+    );
+    let mut admitted = false;
+    assert!(
+        automatic_pool(dir.path(), |_, args| {
+            admitted |= args == ["pool", "admit"];
+            if args.contains(&"ensure") {
+                Err("signatures")
+            } else {
+                Ok(())
+            }
+        })
+        .is_err()
+    );
+    assert!(!admitted);
+}
+
+#[test]
+fn bootstrap_config_is_written_privately() {
+    let fixture = include_str!("../../../../xtask/itest/installer/fixture-s9.toml");
+    let mut config = InstallConfig::parse(fixture).unwrap();
+    let bootstrap = veg_common::bootstrap::Bootstrap {
+        hash: [42; 32],
+        expires: u64::MAX,
+    };
+    config.cloudflare.as_mut().unwrap().owner_bootstrap = Some(bootstrap.clone());
+    let dir = tempfile::tempdir().unwrap();
+    apply(&config, dir.path(), &mut |_, _| Ok(())).unwrap();
+    assert!(
+        !dir.path()
+            .join("etc/vegetableos/owner-bootstrap.json")
+            .exists()
+    );
+    let path = dir.path().join("var/lib/vegetableos/owner-bootstrap.json");
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let written: veg_common::bootstrap::Bootstrap =
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(written.hash, bootstrap.hash);
+    assert_eq!(written.expires, bootstrap.expires);
+}

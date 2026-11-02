@@ -53,7 +53,7 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   the config names it by serial, or matches it by an explicit `rule` or selects the single largest internal SSD
   (decision 46) with `wipe = true`. Joining the fleet always
   ends in a node-verified passkey approval (batch approval is allowed, decision 40). Cloudflare setup runs only in
-  `veg cloudflare setup` on the owner's computer.
+  `veg iso personalize` (inline) or `veg cloudflare setup` on the owner's computer.
 - **T3 Code** (decisions 37, 42 and 51) connects to workspace VMs through the hub jump host, never to node hosts;
   install media never carry T3 Code credentials and T3 Connect never runs in a guest. Only SSH-mode pairing
   state authenticating the owner to the same guest's loopback T3 server is allowed there (decision 51);

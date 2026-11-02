@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde::Deserialize;
@@ -318,10 +318,28 @@ pub async fn session(State(auth): State<Shared>, request: Request, next: Next) -
 }
 pub fn router(auth: Shared) -> Router {
     Router::new()
+        .route("/auth/bootstrap", post(bootstrap))
+        .route("/auth/status", get(auth_status))
         .route("/auth/start", post(start))
         .route("/auth/finish", post(finish))
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
         .with_state(auth)
+}
+// Access-protected discovery only; never grants a session or an approval.
+async fn auth_status(
+    State(auth): State<Shared>,
+    axum::Extension(identity): axum::Extension<Identity>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Failure> {
+    let owner = tokio::task::spawn_blocking(|| store()?.has_owner())
+        .await
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let sessions = auth.sessions.lock().await;
+    let signed_in = session_token(&headers)
+        .and_then(|token| sessions.sessions.get(token))
+        .is_some_and(|(saved, expiry)| saved == &identity && *expiry > now());
+    Ok(Json(json!({"owner":owner, "signed_in":signed_in})))
 }
 fn store() -> veg_common::authz::Result<veg_common::authz::Store> {
     veg_common::authz::Store::open(
@@ -455,4 +473,38 @@ pub async fn test_service(keys: Vec<Value>, service: bool) -> Shared {
         last_fetch: Some(now()),
     };
     auth
+}
+
+// The Access identity middleware covers this route; no session or bearer bypass.
+async fn bootstrap(
+    axum::Extension(_identity): axum::Extension<Identity>,
+    Json(request): Json<Value>,
+) -> Result<Json<Value>, Failure> {
+    tokio::task::spawn_blocking(move || {
+        use std::io::{Read, Write};
+        let mut stream =
+            std::os::unix::net::UnixStream::connect("/var/lib/vegetableos/bootstrap.sock")
+                .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        stream
+            .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        writeln!(stream, "{request}").map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        let mut response = String::new();
+        stream
+            .take(16384)
+            .read_to_string(&mut response)
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        bootstrap_response(&response)
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+}
+
+fn bootstrap_response(response: &str) -> Result<Json<Value>, Failure> {
+    let value: Value =
+        serde_json::from_str(response).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if value.get("error").is_some() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(Json(value))
 }

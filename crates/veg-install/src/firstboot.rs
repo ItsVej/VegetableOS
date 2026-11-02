@@ -91,7 +91,8 @@ fn path(root: &Path, relative: &str) -> PathBuf {
     root.join(relative)
 }
 fn write(root: &Path, relative: &str, text: &str) -> Result<()> {
-    private_write(&path(root, relative), text).map_err(|_| "write")
+    private_write(&path(root, relative), text).map_err(|_| "write")?;
+    Ok(())
 }
 
 // NetworkManager's keyfile string escaping, including leading/trailing spaces.
@@ -216,9 +217,48 @@ fn apply(
                 &serde_json::to_string(owner).map_err(|_| "owner-access")?,
             )?;
         }
+        if let Some(cf) = &c.cloudflare
+            && let Some(bootstrap) = &cf.owner_bootstrap
+        {
+            write(
+                root,
+                "var/lib/vegetableos/owner-bootstrap.json",
+                &serde_json::to_string(bootstrap).map_err(|_| "bootstrap encoding")?,
+            )?;
+        }
         run("veg-node", &args).map_err(|_| "hub-init")?;
-        // A personalised config is not the owner's T15 Access acknowledgement.
-        // init leaves the tunnel disabled until the owner checks remote policy.
+        if let Some(cf) = &c.cloudflare {
+            let bytes = fs::read(root.join("etc/cloudflared/config.yml")).unwrap_or_default();
+            match veg_common::tunnel::verified(cf, &bytes) {
+                Ok(()) => {
+                    let text = std::str::from_utf8(&bytes).map_err(|_| "tunnel-config")?;
+                    write(root, "etc/cloudflared/ACCESS-POLICY-VERIFIED", text)?;
+                    run("restorecon", &["-RF", "/etc/cloudflared"])?;
+                    run("systemctl", &["enable", "vegetableos-cloudflared.service"])
+                        .map_err(|_| "tunnel-enable")?;
+                    run(
+                        "systemctl",
+                        &["--no-block", "start", "vegetableos-cloudflared.service"],
+                    )
+                    .map_err(|_| "tunnel-enable")?;
+                    write(
+                        root,
+                        "var/lib/vegetableos/tunnel-result",
+                        "Access verified; tunnel enabled\n",
+                    )?;
+                }
+                Err(reason) => {
+                    eprintln!(
+                        "Rerun owner-side setup to obtain a verified hub block, or complete the manual Access checks and run: {ACCESS_CHECK_COMMAND}"
+                    );
+                    write(
+                        root,
+                        "var/lib/vegetableos/tunnel-result",
+                        &format!("{reason}\n"),
+                    )?;
+                }
+            }
+        }
         // init stops SSH while changing policy. Requeue it without waiting on
         // this service's Before=sshd ordering; the result gate opens after commit.
         run("systemctl", &["--no-block", "start", "sshd.service"]).map_err(|_| "hub-init")?;
@@ -330,3 +370,35 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
 
 #[cfg(test)]
 mod tests;
+
+/// Installer-created partition identity, never a label-only authorization.
+pub const POOL_CREATED: &str = "var/lib/vegetableos/installer-pool";
+/// Run separately after network and firstboot; failure never blocks boot.
+/// The pool command independently refuses signatures or mismatched existing pools.
+/// # Errors
+/// Reports only static step names.
+pub fn automatic_pool(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) -> Result<()> {
+    let result = (|| {
+        let marker = root.join(POOL_CREATED);
+        let id = fs::read_to_string(&marker)
+            .map_err(|_| "pool: no installer-created partition marker; use manual commands")?;
+        let id = id.trim();
+        if !veg_common::validation::valid_uuid(id) {
+            return Err("pool: invalid installer partition marker; use manual commands");
+        }
+        let device = format!("/dev/disk/by-partuuid/{id}");
+        run("systemctl", &["start", "incus.service"]).map_err(|_| "pool: Incus failed to start")?;
+        run("veg-node", &["pool", "ensure", "--device", &device]).map_err(
+            |_| "pool: ensure refused or failed; inspect storage before manual recovery",
+        )?;
+        run("veg-node", &["pool", "admit"])
+            .map_err(|_| "pool: admission failed; inspect storage before manual recovery")
+    })();
+    let status = result.as_ref().map_or_else(|e| *e, |()| "pool: ready");
+    write(
+        root,
+        "var/lib/vegetableos/pool-result",
+        &format!("{status}\n"),
+    )?;
+    result
+}

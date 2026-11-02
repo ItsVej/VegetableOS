@@ -12,10 +12,8 @@ if [[ $root_size == 107374182400 ]]; then
   # 200 GiB less 100 GiB root and ESP/GPT/alignment, with no filesystem.
   bytes=$(lsblk -bdno SIZE "$pool")
   [[ $bytes -ge 104152956928 && $bytes -lt 107374182400 ]]
-  wipefs --no-act --json "$pool" | jq -e '.signatures == []'
-  systemctl start incus.service
-  veg-node pool ensure | tee /run/pool-created.log
-  grep -qx 'POOL-CREATED: workspaces' /run/pool-created.log
+  systemctl start vegetableos-auto-pool.service
+  grep -qx "pool: ready" /var/lib/vegetableos/pool-result
   incus storage show workspaces
   pvs --reportformat json
   lvs -a --reportformat json

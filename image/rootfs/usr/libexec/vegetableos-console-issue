@@ -9,6 +9,9 @@ tmp=$(mktemp /run/vegetableos/.console.XXXXXX) || exit 0
 cols=$(stty -F /dev/tty1 size 2>/dev/null | cut -d' ' -f2)
 case "$cols" in ''|*[!0-9]*|0) cols=100 ;; esac
 if COLUMNS=$cols /usr/bin/fastfetch --config /usr/share/vegetableos/fastfetch/console.jsonc --pipe false >"$tmp" 2>/dev/null; then
+    if [ "$(jq -r '.node_role // ""' /run/vegetableos/facts.json 2>/dev/null)" = hub ]; then
+        /usr/bin/veg-node dashboard-console >>"$tmp" 2>/dev/null || :
+    fi
     # agetty expands backslash escapes; keep the logo and values literal.
     sed -i 's/\\/\\\\/g' "$tmp"
     printf '\n' >>"$tmp"

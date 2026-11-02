@@ -36,6 +36,7 @@ url = { version = "2", optional = true }
 openssl = { version = "0.10", features = ["vendored"], optional = true }
 
 [dev-dependencies]
+tracing = "0.1"
 openssl = "0.10"
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
 serde_cbor_2 = "0.13"

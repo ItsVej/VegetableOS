@@ -568,6 +568,7 @@ probes under these restrictions; see the task evidence for before/after exposure
 | `rollback_available` | Whether bootc reports a rollback deployment; null on probe failure |
 | `install_time` | Unix seconds from the installed root filesystem’s birth time; null if unsupported |
 | `pools` | Thin pools only: `name` (VG/LV), `size_bytes`, `data_percent`, `metadata_percent`; empty array means not configured only when `lvm_ok` is true |
+| `pool_setup`, `tunnel_setup` | Allowlisted, secret-free automatic setup results, including refusal reasons |
 | `firstboot` | `not-configured`, `ok`, or `failed:<step>`; steps are `interrupted`, `config`, `config-permissions`, `write`, `owner-keys`, `hostname`, `hub-init`, `adoption`, `cleanup`, `command`, `result`. An unrecognised result becomes `failed:result`; a pending config without a result is `failed:interrupted` |
 | `tunnel_access` | Local state: `not-configured`, `awaiting-owner-access-check`, or `acknowledged`; never proof of remote policy or connectivity |
 | `node_role` | First line of `/etc/vegetableos/role`, a maximum 48-character ASCII identifier (`A-Z a-z 0-9 _ -`), otherwise `unassigned` |
@@ -734,22 +735,12 @@ marker prevents retries after interruption; remote entry points require successf
 completion. The firstboot executable has its ordinary service label, separately
 from the live installer's `install_exec_t` path. No new enabled-unit entry is needed.
 
-The personal config is not the owner's T15 Access acknowledgement. Firstboot
-stores tunnel credentials (0600) and runs hub init with the Access settings, but
-never writes `/etc/cloudflared/ACCESS-POLICY-VERIFIED` or enables the tunnel.
-Local setup still reports `firstboot: ok`. The facts/overview and console show
-that the disabled tunnel awaits the owner's Access check. After checking the
-policy as specified in [T15 step 6](../docs/runbooks/hub-bootstrap.md), the owner
-can run this exact command as root at the console or over key-only LAN SSH:
-
-```sh
-install -o root -g root -m 0600 /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED
-```
-
-Then explicitly run `systemctl enable --now vegetableos-cloudflared.service`.
-Without a Cloudflare block, firstboot never enables the tunnel either.
-#VOBP1T20 (`veg cloudflare setup`) is expected to verify policy by API read-back
-and may carry a verified acknowledgement later. See
+Owner-side setup records a verification timestamp, results and SHA-256 of the
+shared tunnel renderer's exact bytes. Firstboot stores credentials (0600), runs
+hub init and compares the generated config. A match writes the byte-identical
+`ACCESS-POLICY-VERIFIED` and enables the tunnel; absent or mismatched verification
+leaves it off with a secret-free console reason. Later byte changes invalidate
+the acknowledgement. No setup API token enters the hub. See
 [personalised installation](../docs/personalised-install.md) for lifecycle,
 recovery and read-only media limitations. Node adoption remains Phase 8 work.
 
@@ -770,9 +761,10 @@ Supported disks from 64 GiB to below the threshold install with a whole-disk OS
 root and **no workspace pool**, reported on screen and serial. Personal configs
 can set a strict versioned root size; the threshold follows that size. Details:
 [personalised installation](../docs/personalised-install.md#root-and-workspace-pool-sizing).
-First boot and hub init leave storage provisioning explicit: start Incus, then
-run `veg-node pool ensure` as root. It discovers only the exact reservation on
-the root disk, preserving blank/identity and conflicting-state checks. Existing
+The installer records the PARTUUID only after creating and verifying a blank
+reservation. A static conditional oneshot after firstboot starts Incus, ensures
+that exact pool and admits workspaces. Signature and conflicting-state checks
+remain in the pool command. Failure is visible in the overview without blocking boot. Existing
 whole-disk installs require a deliberate reinstall or separate storage, not an
 update-time repartition.
 

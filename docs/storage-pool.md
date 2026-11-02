@@ -10,7 +10,10 @@ small-disk install can run the host but cannot run workspaces without separate
 storage. See [storage overrides](personalised-install.md#root-and-workspace-pool-sizing).
 Existing whole-disk installations are not repartitioned by an OS update.
 
-As root on an installed node, start the local daemon and run:
+Fresh installs automatically start Incus, ensure the pool and admit workspaces
+only for the installer-created, signature-free partition recorded by PARTUUID.
+Failures appear on the console overview and do not block boot. Existing or
+ambiguous storage still requires inspection and these manual commands:
 
 ```sh
 systemctl start incus.service
@@ -22,9 +25,7 @@ veg-node pool admit
 only among direct partitions of the disk containing the running ext4 root
 (`/sysroot` for bootc). It resolves and rechecks that partition through its
 PARTUUID; it never searches another disk or uses a global by-partlabel link.
-Missing/ambiguous labels, indirect roots and unknown identities refuse. Pool
-creation remains an explicit owner command: first boot and hub init never run
-it. This keeps interrupted or conflicting Incus/LVM state for inspection.
+Missing/ambiguous labels, indirect roots and unknown identities refuse. Automatic creation requires the private installer marker. This keeps interrupted or conflicting Incus/LVM state for inspection.
 
 For separately prepared storage, the existing explicit command remains available:
 

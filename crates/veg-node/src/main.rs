@@ -1,6 +1,8 @@
 //! Node bootstrap and (in later tasks) workspace management.
 mod admission;
 mod approve;
+mod bootstrap;
+mod dashboard_console;
 mod export;
 mod fleet_mcp;
 mod incus;
@@ -19,7 +21,11 @@ mod workspace;
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let result = if args.first().is_some_and(|s| s == "recipe-stage") {
+    let result = if args == ["dashboard-console"] {
+        dashboard_console::read().map(|text| println!("{text}"))
+    } else if args == ["owner-bootstrap"] {
+        bootstrap::run()
+    } else if args.first().is_some_and(|s| s == "recipe-stage") {
         veg_node::recipe::stage(&args[1..])
     } else if args == ["monitoring"] {
         monitoring::run()

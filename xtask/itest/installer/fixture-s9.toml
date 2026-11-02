@@ -22,3 +22,10 @@ credentials_json = '{"AccountTag":"00000000000000000000000000000000","TunnelID":
 ssh_hostname = "fake-t18.example.invalid"
 access_team = "fake-t18-team"
 access_aud = "0000000000000000000000000000000000000000000000000000000000000000"
+
+[cloudflare.access_verification]
+config_sha256="920dd3403ac6cbf243c447d408aa582b81bcdc504d6cc9bcd20e4c65ab2f452a"
+verified_at=1
+owner_policy=true
+ui_redirect=true
+ssh_redirect=true

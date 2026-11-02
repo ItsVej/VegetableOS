@@ -38,6 +38,7 @@ pub mod tls;
 #[cfg(feature = "authz")]
 pub mod authz;
 
+pub mod bootstrap;
 pub mod tunnel;
 
 pub mod monitoring;

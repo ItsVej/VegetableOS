@@ -1,6 +1,7 @@
 //! Owner-machine Cloudflare provisioning. No OAuth, account certificate or guest changes.
 mod api;
 pub(crate) mod files;
+mod organization;
 mod provision;
 use std::{
     collections::BTreeMap,
@@ -13,13 +14,15 @@ use zeroize::Zeroizing;
 
 const TUNNEL: &str = "Account  Cloudflare Tunnel — Edit";
 const ACCESS: &str = "Account  Access: Apps and Policies — Edit";
-const ORG: &str = "Account  Access: Organizations, Identity Providers, and Groups — Read";
+const ORG: &str = "Account  Access: Organizations, Identity Providers, and Groups — Edit";
 const DNS: &str = "Zone     DNS — Edit";
 const ZONE: &str = "Zone     Zone — Read";
-// Keys from the recorded Cloudflare token-template reference, plus argotunnel (below).
+// Verified 2026-11-02: https://developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template/
+// access/edit and access_acct/edit; argotunnel remains a manual fallback (below).
 // argotunnel (Account Cloudflare Tunnel Edit) is not in the documented key list; the dashboard
 // silently drops unknown keys, so the steps still list that row for the owner to check.
-pub const TEMPLATE: &str = "https://dash.cloudflare.com/profile/api-tokens?name=VegetableOS%20setup&permissionGroupKeys=%5B%7B%22key%22%3A%22argotunnel%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22read%22%7D%5D";
+// Minimum: tunnel, DNS, zone lookup, apps/policies, and IdP creation/team lookup.
+pub const TEMPLATE: &str = "https://dash.cloudflare.com/profile/api-tokens?name=VegetableOS%20setup&permissionGroupKeys=%5B%7B%22key%22%3A%22argotunnel%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%5D";
 pub const REVOKE: &str = "https://dash.cloudflare.com/profile/api-tokens";
 pub(crate) const SUCCESS: &str = "Cloudflare set up; hub.toml written";
 const USAGE: &str = "usage: veg cloudflare setup [--plain] [--non-interactive] [--force] [--restart] [--zone DOMAIN] [--fleet-id UUID] [--ui-hostname FQDN] [--ssh-hostname FQDN] [--owner-email EMAIL] [--hub-user root] [--hub-out FILE] [--ssh-config FILE] (token: hidden prompt or one line on stdin; never argv/env)";
@@ -43,7 +46,7 @@ fn parent(path: &Path) -> &Path {
 }
 fn permissions(o: &Options) -> String {
     format!(
-        "1. Open the link printed below this box. It pre-fills the token name\n   and the five permission rows.\n2. Under Permissions, check the rows match this list exactly. Add\n   any missing row with \"+ Add more\" and remove any other row.\n   Account  Cloudflare Tunnel — Edit\n   Account  Access: Apps and Policies — Edit\n   Account  Access: Organizations, Identity Providers, and Groups — Read\n   Zone     DNS — Edit\n   Zone     Zone — Read\n3. Under Account Resources, choose the account for {}.\n4. Under Zone Resources, choose \"Specific zone\" and {}.\n5. Under TTL, set the end date to tomorrow. Setup accepts a token\n   with 15 minutes to 48 hours left.\n6. Continue to summary, then Create Token, then copy it.\n\nPaste it below. It is held in memory only and never written to disk.\nSetup then creates in your account: one tunnel, two DNS records and\ntwo Access applications that admit only {} with a\nhardware security key.",
+        "1. Open the link printed below this box. It pre-fills the token name\n   and the five permission rows.\n2. Under Permissions, check the rows match this list exactly. Add\n   any missing row with \"+ Add more\" and remove any other row.\n   Account  Cloudflare Tunnel — Edit\n   Account  Access: Apps and Policies — Edit\n   Account  Access: Organizations, Identity Providers, and Groups — Edit\n   Zone     DNS — Edit\n   Zone     Zone — Read\n3. Under Account Resources, choose the account for {}.\n4. Under Zone Resources, choose \"Specific zone\" and {}.\n5. Under TTL, set the end date to tomorrow. Setup accepts a token\n   with 15 minutes to 48 hours left.\n6. Continue to summary, then Create Token, then copy it.\n\nPaste it below. It is held in memory only and never written to disk.\nSetup then creates in your account: one tunnel, two DNS records and\ntwo Access applications that admit only {} with an\nemailed one-time code. WARNING: enabling this login method also permits\nemail-code sign-in on existing Access apps without restricted login methods.\nRestrict those apps before continuing.",
         o.zone, o.zone, o.email
     )
 }
@@ -195,7 +198,7 @@ fn prepare_hub_output(o: &Options) -> Result<files::Output, String> {
     if current != o.hub_checked || (current.exists && current.bytes.is_none()) {
         return Err(changed.clone());
     }
-    let output = files::Output::prepare(&o.hub, o.force, true)?;
+    let output = files::Output::prepare_private(&o.hub, o.force)?;
     if !output.matches_original(o.hub_checked.bytes.as_ref().map(|bytes| bytes.as_slice())) {
         return Err(changed);
     }
@@ -580,7 +583,20 @@ fn execute_progress(
             }
         }
         transaction.check_old(&state)?;
-        let block = state.hub;
+        let mut block = state.hub;
+        block.access_verification = Some(veg_common::install_config::AccessVerification {
+            config_sha256: veg_common::tunnel::digest(
+                veg_common::tunnel::from_hub(&block).as_bytes(),
+            ),
+            verified_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| "invalid clock")?
+                .as_secs(),
+            owner_policy: true,
+            ui_redirect: true,
+            ssh_redirect: true,
+        });
+        progress("Both hostnames redirect to your exact Access team; owner policies verified");
         let old = state.old;
         let text = Zeroizing::new(
             toml::to_string(&files::HubBlock {
@@ -602,7 +618,7 @@ fn execute_progress(
         Ok(transaction.retire(&old))
     })();
     if matches!(result, Ok(false)) {
-        return Err("New tunnel, DNS and private hub block are in place, but old tunnel retirement could not be confirmed. They were kept to avoid restoring a revoked credential. Stop the old hub's vegetableos-cloudflared.service, then delete the old tunnel in the Cloudflare dashboard once its connections close. Keep the new hub's tunnel off until you have checked the Access policy yourself.".into());
+        return Err("New tunnel, DNS and private hub block are in place, but old tunnel retirement could not be confirmed. They were kept to avoid restoring a revoked credential. Stop the old hub's vegetableos-cloudflared.service, then delete the old tunnel in the Cloudflare dashboard once its connections close. The new hub can activate only the verified config.".into());
     }
     if let Err(e) = result {
         if checkpointed {
@@ -630,16 +646,31 @@ fn execute_progress(
         };
         let local_hub = hub.rollback().is_ok();
         let local_ssh = ssh.as_mut().is_none_or(|ssh| ssh.rollback().is_ok());
-        if !changed && remote && local_hub && local_ssh && local_resume {
+        if !changed
+            && !transaction.organization_changed
+            && remote
+            && local_hub
+            && local_ssh
+            && local_resume
+        {
             return Err(e);
         }
         return Err(format!(
-            "{e}\n{}",
+            "{e}\n{}{}",
+            if transaction.organization_changed {
+                "Additive owner login settings remain.\n"
+            } else {
+                ""
+            },
             if remote && local_hub && local_ssh && local_resume {
-                "Nothing from this run was kept. Changes were undone.".to_owned()
+                if transaction.organization_changed {
+                    "Managed fleet changes were undone.".to_owned()
+                } else {
+                    "Nothing from this run was kept. Changes were undone.".to_owned()
+                }
             } else {
                 format!(
-                    "Rollback incomplete. In the Cloudflare dashboard check tunnels named vegetableos-{}-hub-*, Access applications vegetableos-{}-ui and -ssh, and DNS records for {} and {}. Also check {} and {}. Keep the tunnel disabled until this is clean.{}",
+                    "Rollback incomplete. In the Cloudflare dashboard check tunnels named vegetableos-{}-hub-*, Access applications vegetableos-{}-ui and -ssh, and DNS records for {} and {}. Also check {} and, if setup wrote it, {}. Keep the tunnel disabled until this is clean.{}",
                     o.fleet,
                     o.fleet,
                     o.ui,
@@ -699,16 +730,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     result
 }
-// Keep the ordered owner prompts and publication flow together.
-#[allow(clippy::too_many_lines)]
-fn run_setup(args: &[String], interactive: bool, token_prompted: &mut bool) -> Result<(), String> {
-    note(
-        interactive,
-        "Welcome",
-        "This creates the hub's remote access in your Cloudflare account: one\ntunnel, two DNS names and two Access applications that admit only you\nwith a hardware security key. Run it once per fleet on your own computer.\nYou will need: a domain on Cloudflare, Zero Trust enabled for that\naccount, and about ten minutes. hub.toml and your SSH config are written\nonly after every Cloudflare check passes.",
-    )?;
-    let o = options(args, interactive)?;
-    let hub = prepare_hub_output(&o)?;
+fn prepare_ssh(
+    o: &Options,
+    interactive: bool,
+    sudo: Option<(u32, u32)>,
+    mut display: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(Option<files::Output>, bool), String> {
+    if sudo.is_some() {
+        let (block, _) = files::ssh("", &o.fleet, &o.ssh, &o.user, &o.ssh_config)?;
+        display(&format!(
+            "Add this block to your SSH config (~/.ssh/config) as your normal user:\n{block}"
+        ))?;
+        return Ok((None, false));
+    }
     // Inspect without writing. No skips the alias and continues setup.
     let original = std::fs::read_to_string(&o.ssh_config)
         .or_else(|e| {
@@ -757,6 +791,21 @@ fn run_setup(args: &[String], interactive: bool, token_prompted: &mut bool) -> R
     } else {
         None
     };
+    Ok((ssh, write_ssh))
+}
+// Keep the ordered owner prompts and publication flow together.
+#[allow(clippy::too_many_lines)]
+fn run_setup(args: &[String], interactive: bool, token_prompted: &mut bool) -> Result<(), String> {
+    note(
+        interactive,
+        "Welcome",
+        "This creates the hub's remote access in your Cloudflare account: one\ntunnel, two DNS names and two Access applications that admit only you\nwith an emailed one-time code. Run it once per fleet on your own computer.\nYou will need: a domain on Cloudflare, Zero Trust enabled for that\naccount, and about ten minutes. hub.toml (and, unless run with sudo, your\nSSH config) are written only after every Cloudflare check passes.",
+    )?;
+    let o = options(args, interactive)?;
+    let hub = prepare_hub_output(&o)?;
+    let (ssh, write_ssh) = prepare_ssh(&o, interactive, files::sudo_owner(), |message| {
+        note(interactive, "Workstation SSH config", message)
+    })?;
     // Print links without opening a browser or making unattended requests.
     note(interactive, "Create the setup token", &permissions(&o))?;
     // Deliberately unframed: keep the encoded URL one copyable logical line.
@@ -818,21 +867,16 @@ fn run_setup(args: &[String], interactive: bool, token_prompted: &mut bool) -> R
         result
     })();
     result?;
-    let absolute_hub =
-        std::fs::canonicalize(&o.hub).map_err(|_| "cannot resolve saved hub path")?;
+    files::read_block(&o.hub)?;
     note(
         interactive,
-        "Next steps",
-        &format!(
-            "1. Revoke the setup token now:\n   {REVOKE}\n   The tunnel keeps working without it.\n2. Keep this file private. It holds the tunnel credential; treat it like a password and never commit it.\n   {}\n3. Run veg iso personalize --fleet. Leave the fleet ID empty at Step 1 and choose the file above at Step 5. Check this fleet ID in Review:\n   {}\n4. After install the hub's tunnel stays off until you have checked the Access policy yourself. See docs/runbooks/hub-bootstrap.md.",
-            absolute_hub.display(),
-            o.fleet
-        ),
+        "Verified",
+        "Email-code login is ready. Both VegetableOS apps admit only the owner, with MFA disabled and 15-minute sessions. Shared organization MFA and App Launcher settings were left untouched; remove them manually if unused. Both hostnames redirect to your exact Access team. The hub will activate only the verified config.",
     )?;
     let ending = if write_ssh {
         format!("Cloudflare setup complete.\nSSH alias: veg-hub-{}", o.fleet)
     } else {
-        "Cloudflare setup complete. SSH alias skipped.".into()
+        "Cloudflare setup complete. Add the SSH alias shown above to ~/.ssh/config.".into()
     };
     if interactive {
         cliclack::outro(ending).map_err(|_| "terminal failed")?;
@@ -844,3 +888,60 @@ fn run_setup(args: &[String], interactive: bool, token_prompted: &mut bool) -> R
 
 #[cfg(test)]
 mod tests;
+
+// Called only by the owner-side media builder, never by installed services.
+thread_local! {
+    pub(crate) static INLINE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    pub(crate) static INLINE_ARGS: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub(crate) static INLINE_BLOCK: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+pub(crate) fn inline_recovery() {
+    INLINE_BLOCK.with(|p| { if let Some(path) = p.borrow().as_ref() {
+        eprintln!("Cloudflare resources remain. Saved hub block: {}. Rerun: veg iso personalize --hub-block '{}' --config <config> --iso <generic> --out <new-output>", path.display(), path.display());
+    }});
+}
+pub(crate) fn inline(fleet: Option<&str>, extra: &[String]) -> Result<files::HubBlock, String> {
+    let inherited = INLINE_ARGS.with(|a| a.borrow().clone());
+    let extra = if extra.is_empty() { &inherited } else { extra };
+    if let Some(expected) = fleet
+        && extra
+            .windows(2)
+            .any(|pair| pair[0] == "--fleet-id" && pair[1] != expected)
+    {
+        return Err("--fleet-id differs from the config fleet ID; use the same fleet ID before running setup".into());
+    }
+    let output = extra
+        .windows(2)
+        .find(|p| p[0] == "--hub-out")
+        .map_or(Path::new("hub.toml"), |p| Path::new(&p[1]));
+    if output.symlink_metadata().is_ok() {
+        return Err(format!(
+            "{} already exists; reuse it with --hub-block {}. To rotate a live tunnel, run veg cloudflare setup explicitly.",
+            output.display(),
+            output.display()
+        ));
+    }
+    let mut args = vec!["setup".to_owned()];
+    args.extend_from_slice(extra);
+    if !extra.iter().any(|s| s == "--hub-out") {
+        args.extend(["--hub-out".into(), "hub.toml".into()]);
+    }
+    if let Some(id) = fleet.filter(|s| !s.is_empty())
+        && !extra.iter().any(|s| s == "--fleet-id")
+    {
+        args.extend(["--fleet-id".into(), id.into()]);
+    }
+    INLINE_ACTIVE.with(|active| {
+        active.set(true);
+        let result = run(&args);
+        active.set(false);
+        result
+    })?;
+    let output = extra
+        .windows(2)
+        .find(|p| p[0] == "--hub-out")
+        .map_or(Path::new("hub.toml"), |p| Path::new(&p[1]));
+    let block = files::read_block(output)?;
+    INLINE_BLOCK.with(|p| *p.borrow_mut() = Some(block.source.clone()));
+    Ok(block)
+}

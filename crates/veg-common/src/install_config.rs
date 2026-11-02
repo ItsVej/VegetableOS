@@ -189,6 +189,8 @@ pub struct Wifi {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cloudflare {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_bootstrap: Option<crate::bootstrap::Bootstrap>,
     pub tunnel_id: String,
     pub credentials_json: Secret,
     pub ssh_hostname: String,
@@ -196,6 +198,18 @@ pub struct Cloudflare {
     pub access_aud: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_access: Option<OwnerAccess>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_verification: Option<AccessVerification>,
+}
+/// Owner-side read-back and unauthenticated redirect checks for these exact bytes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccessVerification {
+    pub config_sha256: String,
+    pub verified_at: u64,
+    pub owner_policy: bool,
+    pub ui_redirect: bool,
+    pub ssh_redirect: bool,
 }
 /// Public owner-plane settings, produced only by Cloudflare setup.
 #[derive(Clone, Debug, Serialize, Deserialize)]

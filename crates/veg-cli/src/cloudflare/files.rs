@@ -155,12 +155,25 @@ pub(super) struct Output {
     path: PathBuf,
     original: Option<Zeroizing<Vec<u8>>>,
     mode: u32,
+    owner: Option<(u32, u32)>,
     replace: bool,
     temp: Option<tempfile::NamedTempFile>,
     published: bool,
 }
 impl Output {
     pub fn prepare(path: &Path, replace: bool, private: bool) -> Result<Self, String> {
+        Self::prepare_for_owner(path, replace, private, sudo_owner(), false)
+    }
+    pub(super) fn prepare_private(path: &Path, replace: bool) -> Result<Self, String> {
+        Self::prepare_for_owner(path, replace, true, sudo_owner(), true)
+    }
+    fn prepare_for_owner(
+        path: &Path,
+        replace: bool,
+        private: bool,
+        owner: Option<(u32, u32)>,
+        invoking_user: bool,
+    ) -> Result<Self, String> {
         let original = match fs::symlink_metadata(path) {
             Ok(m) if m.file_type().is_file() => {
                 if !replace {
@@ -192,22 +205,30 @@ impl Output {
                 if bytes.len() > 1024 * 1024 {
                     return Err("output exceeds 1 MiB".into());
                 }
-                Some((bytes, mode))
+                Some((bytes, mode, (m.uid(), m.gid())))
             }
             Ok(_) => return Err("output must be a regular file, never a symlink".into()),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
             Err(_) => return Err("cannot inspect output".into()),
         };
-        let (original, mode) = original.map_or((None, 0o600), |(b, m)| (Some(b), m));
+        let owner = output_owner(
+            rustix::process::geteuid().as_raw(),
+            invoking_user,
+            owner,
+            original.as_ref().map(|(_, _, owner)| *owner),
+        );
+        let (original, mode) = original.map_or((None, 0o600), |(b, m, _)| (Some(b), m));
         let temp = tempfile::NamedTempFile::new_in(super::parent(path))
             .map_err(|_| "cannot stage output in its directory")?;
         temp.as_file()
             .set_permissions(fs::Permissions::from_mode(mode))
             .map_err(|_| "cannot set output permissions")?;
+        set_owner(temp.as_file(), owner)?;
         Ok(Self {
             path: path.into(),
             original,
             mode,
+            owner,
             replace,
             temp: Some(temp),
             published: false,
@@ -262,6 +283,7 @@ impl Output {
             temp.as_file()
                 .set_permissions(fs::Permissions::from_mode(self.mode))
                 .map_err(|_| "cannot restore output mode")?;
+            set_owner(temp.as_file(), self.owner)?;
             temp.write_all(old)
                 .and_then(|()| temp.as_file().sync_all())
                 .map_err(|_| "cannot restore output")?;
@@ -275,16 +297,66 @@ impl Output {
     }
 }
 
+// Only root may use sudo's invoking identity. Missing or invalid IDs grant no trust.
+pub(super) fn sudo_owner() -> Option<(u32, u32)> {
+    invoking_owner(
+        rustix::process::geteuid().as_raw(),
+        std::env::var("SUDO_UID").ok().as_deref(),
+        std::env::var("SUDO_GID").ok().as_deref(),
+    )
+}
+fn invoking_owner(euid: u32, uid: Option<&str>, gid: Option<&str>) -> Option<(u32, u32)> {
+    if euid != 0 {
+        return None;
+    }
+    Some((uid?.parse().ok()?, gid?.parse().ok()?))
+}
+// Existing files retain their owner; plain prepare never opts in to sudo ownership.
+// Only root can (and needs to) set ownership; a normal user's files keep the default owner.
+fn output_owner(
+    euid: u32,
+    invoking_user: bool,
+    requested: Option<(u32, u32)>,
+    original: Option<(u32, u32)>,
+) -> Option<(u32, u32)> {
+    if euid != 0 {
+        return None;
+    }
+    original
+        .or(requested.filter(|_| invoking_user))
+        .filter(|&(uid, gid)| {
+            uid != rustix::process::geteuid().as_raw() || gid != rustix::process::getegid().as_raw()
+        })
+}
+fn set_owner(file: &fs::File, owner: Option<(u32, u32)>) -> Result<(), String> {
+    if let Some((uid, gid)) = owner {
+        rustix::fs::fchown(
+            file,
+            Some(rustix::process::Uid::from_raw(uid)),
+            Some(rustix::process::Gid::from_raw(gid)),
+        )
+        .map_err(|_| "cannot set output ownership")?;
+    }
+    Ok(())
+}
+
 pub(super) fn resume_path(hub: &Path) -> PathBuf {
     let mut path = hub.as_os_str().to_owned();
     path.push(".resume");
     path.into()
 }
 pub(super) fn resume_output(hub: &Path) -> Result<Output, String> {
+    resume_output_for_owner(hub, sudo_owner())
+}
+fn resume_output_for_owner(hub: &Path, sudo: Option<(u32, u32)>) -> Result<Output, String> {
     let directory =
         fs::canonicalize(super::parent(hub)).map_err(|_| "cannot inspect resume directory")?;
-    let uid = rustix::process::geteuid().as_raw();
-    let private_group = private_primary_group(uid);
+    let uid = sudo.map_or(rustix::process::geteuid().as_raw(), |(uid, _)| uid);
+    let private_group = if sudo.is_none() {
+        private_primary_group(uid)
+    } else {
+        None
+    };
     for (index, parent) in directory.ancestors().enumerate() {
         let meta = fs::metadata(parent).map_err(|_| "cannot inspect resume directory")?;
         if !trusted_directory(
@@ -302,11 +374,11 @@ pub(super) fn resume_output(hub: &Path) -> Result<Output, String> {
     }
     let path = resume_path(hub);
     if let Ok(meta) = fs::symlink_metadata(&path)
-        && !private_resume(&meta, rustix::process::geteuid().as_raw())
+        && !private_resume(&meta, uid)
     {
         return Err("Resume file must be owned by the current user and have mode 0600; check its ownership and permissions.".into());
     }
-    Output::prepare(&path, true, true)
+    Output::prepare_for_owner(&path, true, true, sudo, true)
 }
 pub(super) fn resume_state(output: &Output) -> Result<Option<super::provision::Resume>, String> {
     if output.original.is_none() {
@@ -371,6 +443,46 @@ fn private_resume(meta: &fs::Metadata, uid: u32) -> bool {
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
+    #[test]
+    fn owner_selection_limits_sudo_to_private_outputs_and_preserves_existing_owners() {
+        let sudo = Some((12345, 12345));
+        assert_eq!(output_owner(0, false, sudo, None), None); // plain SSH config
+        assert_eq!(output_owner(0, true, sudo, None), sudo); // hub and resume
+        let original = Some((23456, 23456));
+        assert_eq!(output_owner(0, true, sudo, original), original); // replacement and rollback
+        assert_eq!(output_owner(0, false, sudo, original), original);
+        // A normal user never changes ownership, even when the original has another group.
+        assert_eq!(output_owner(1000, false, None, Some((1000, 4242))), None);
+        assert_eq!(output_owner(1000, true, sudo, original), None);
+    }
+    #[test]
+    fn sudo_invoking_user_owns_private_outputs_and_can_resume() {
+        let uid = rustix::process::geteuid().as_raw();
+        let gid = rustix::process::getegid().as_raw();
+        let owner = invoking_owner(0, Some(&uid.to_string()), Some(&gid.to_string()));
+        assert_eq!(owner, Some((uid, gid)));
+        assert_eq!(invoking_owner(1000, Some("1001"), Some("1001")), None);
+        assert_eq!(invoking_owner(0, Some("invalid"), Some("1001")), None);
+        assert_eq!(invoking_owner(0, Some("1000"), None), None);
+        let dir = tempfile::tempdir_in(".").unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let hub = dir.path().join("hub.toml");
+        let mut output = Output::prepare_for_owner(&hub, false, true, owner, true).unwrap();
+        output.stage(b"private hub").unwrap();
+        output.publish().unwrap();
+        let mut resume = resume_output_for_owner(&hub, owner).unwrap();
+        resume.stage(b"private checkpoint").unwrap();
+        resume.publish().unwrap();
+        for path in [&hub, &resume_path(&hub)] {
+            let meta = fs::metadata(path).unwrap();
+            assert_eq!((meta.uid(), meta.gid()), (uid, gid));
+            assert_eq!(meta.mode() & 0o777, 0o600);
+        }
+        assert!(resume_output_for_owner(&hub, None).is_ok());
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o770)).unwrap();
+        assert!(resume_output_for_owner(&hub, owner).is_err());
+        assert!(!trusted_directory(uid + 1, 0o700, uid, true, false));
+    }
     #[test]
     fn resume_ancestors_require_trusted_owners_and_handle_sticky_parents() {
         for owner in [0, 1000] {

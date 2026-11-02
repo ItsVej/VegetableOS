@@ -1,6 +1,7 @@
 [Unit]
 Description=VegetableOS hub node and owner ingress
-After=network.target vegetableos-firstboot.service
+Wants=vegetableos-owner-bootstrap.service
+After=vegetableos-owner-bootstrap.service network.target vegetableos-firstboot.service
 ConditionPathExists=/etc/vegetableos/role
 ConditionKernelCommandLine=!veg.install
 

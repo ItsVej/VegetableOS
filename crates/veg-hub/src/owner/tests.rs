@@ -96,7 +96,7 @@ fn jwt_security_checks() {
 async fn access_missing_header_rejects_without_network() {
     let auth = Auth::new(config()).unwrap();
     let app = Router::new()
-        .route("/", axum::routing::get(|| async { "shell" }))
+        .route("/", get(|| async { "shell" }))
         .layer(axum::middleware::from_fn_with_state(auth, access));
     let response = app
         .oneshot(
@@ -122,7 +122,7 @@ async fn session_is_short_lived_identity_bound_and_cannot_replay_challenge() {
         .sessions
         .insert("token".into(), (identity.clone(), now() + 300));
     let app = Router::new()
-        .route("/", axum::routing::get(|| async { "ok" }))
+        .route("/", get(|| async { "ok" }))
         .layer(axum::middleware::from_fn_with_state(auth.clone(), session));
     for (sub, cookie, status) in [
         ("person", "__Host-veg-owner=token", 200),
@@ -353,4 +353,60 @@ async fn composed_owner_router_protects_static_fallback_api_and_auth() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn bootstrap_access_boundary_and_node_errors() {
+    let (key, keys) = signing_key();
+    let time = now();
+    let token = signed_token(&key, time);
+    let auth = Auth::new(config()).unwrap();
+    *auth.keys.lock().await = Cache {
+        keys,
+        expires: time + 3600,
+        last_fetch: Some(time),
+    };
+    let app = Router::new()
+        .route("/auth/bootstrap", post(bootstrap))
+        .layer(axum::middleware::from_fn_with_state(auth, access));
+    // A valid signed service token still cannot act as the owner.
+    let message = format!("{}.{}", B64.encode(br#"{"alg":"RS256","kid":"test"}"#),
+        B64.encode(serde_json::to_vec(&json!({"aud":[config().audience],"iss":issuer(&config()),"exp":time+300,"nbf":time-1,"sub":"service","common_name":"client.access"})).unwrap()));
+    let mut signer = Signer::new(MessageDigest::sha256(), &key).unwrap();
+    let service = format!(
+        "{message}.{}",
+        B64.encode(signer.sign_oneshot_to_vec(message.as_bytes()).unwrap())
+    );
+    for (jwt, authorization) in [
+        (None, false),
+        (Some(token.as_str()), true),
+        (Some(service.as_str()), false),
+    ] {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/auth/bootstrap")
+            .header("content-type", "application/json");
+        if let Some(jwt) = jwt {
+            req = req.header("cf-access-jwt-assertion", jwt);
+        }
+        if authorization {
+            req = req.header("authorization", "Bearer forbidden");
+        }
+        assert_eq!(
+            app.clone()
+                .oneshot(
+                    req.body(axum::body::Body::from(r#"{"action":"start"}"#))
+                        .unwrap()
+                )
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        bootstrap_response(r#"{"error":"refused"}"#).unwrap_err(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(bootstrap_response(r#"{"registered":true}"#).is_ok());
 }

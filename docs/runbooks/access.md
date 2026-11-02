@@ -24,43 +24,23 @@ managed tunnel. Treat it as a secret, like `hub.toml`. It never contains the
 setup API token. Owned secret buffers are zeroized as in normal setup (parser
 and transport temporaries cannot be guaranteed erased). The resume file is
 removed after both local outputs are published. Revoke each setup token even
-after a failed run; do not enable the tunnel until setup and owner checks pass.
+after a failed run; the tunnel activates only after setup verification passes.
 
 ## Configure
 
-- [ ] Run `veg cloudflare setup --zone lodekennes.com --ui-hostname vegos.lodekennes.com --ssh-hostname vegos-ssh.lodekennes.com --owner-email OWNER_EMAIL --hub-out hub.toml`.
-      Paste the short-lived token at the hidden prompt, never into argv or environment.
-- [ ] Confirm setup reads back exactly one owner allow policy per app, a
-      15-minute session and security-key-only Access MFA; no bypass or service tokens.
-      Revoke the setup token using the printed link.
-- [ ] Import this new hub block during personalisation. Existing SSH-only hub
-      blocks remain readable; the node API stays available and all owner requests
-      return 503 until owner Access is configured. Rerunning setup
-      with `--force` rotates tunnel credentials; update installed credentials as well.
-- [ ] First boot writes root-owned `/etc/vegetableos/owner-access.json` from the
-      block's `cloudflare.owner_access` settings and renders
-      `/etc/cloudflared/config.yml` from the fleet template. It leaves the tunnel
-      disabled until the owner acknowledges the exact rendered configuration.
-      For an existing installation, use a trusted local root console to install
-      the same public JSON settings (hostname, team, audience, email), render the
-      fleet template by rerunning veg-node init --hub with the new tunnel and SSH audience, and update its
-      tunnel-scoped credentials. No account API token belongs on the hub.
-- [ ] Inspect ingress: PWA only to `http://127.0.0.1:9080`, SSH to the existing
-      jump host, final 404. The UI RP ID is the configured exact hostname;
-      origin is `https://` plus that hostname. Neither is baked into the image.
-- [ ] Bootstrap the passkey on the first node using
-      [owner authorisation](../owner-authorisation.md). Return the browser's
-      registration response through the trusted root console. The hub uses that
-      same local pin and counter store, outside snapshots. Additional nodes import
-      the public pin; they do not register a different key.
-- [ ] Check both Access applications remotely, then at the hub's root console run:
+Run `veg iso personalize --fleet` on the owner's computer. It runs Cloudflare
+setup inline when no hub block is supplied, reads policies back and verifies both
+unauthenticated redirects to the exact team. The hub automatically activates its
+tunnel only when the generated config matches the verified SHA-256. Any later
+byte change invalidates its acknowledgement. See [hub bootstrap](hub-bootstrap.md).
 
-```sh
-install -o root -g root -m 0600 /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED
-systemctl restart vegetableos-hub.service
-systemctl enable --now vegetableos-cloudflared.service
-ss -ltn # Owner listener must be 127.0.0.1:9080, never a LAN address.
-```
+## First login
+
+Open the dashboard URL, enter the emailed Cloudflare code, then enter your
+setup code and choose **Create your passkey**. Touch ID and passkey managers
+such as 1Password work. Canopy signs in automatically after registration.
+When a pin already exists, Canopy shows only **Sign in with your passkey**.
+
 
 The hub fetches only the team's HTTPS signing certificates, with redirects off,
 a ten-second timeout and a 1 MiB limit. It caches them for their max-age (at most
@@ -77,7 +57,7 @@ Never save Access JWTs, cookies, tunnel secrets or setup tokens in evidence.
 
 - [ ] On a phone outside the LAN, open `https://vegos.lodekennes.com` in a fresh
       browser. Record the Access prompt before any PWA response; wrong identity
-      must fail, and the owner must complete security-key MFA.
+      must fail, and the owner must complete email-code login.
 - [ ] Use **Sign in with passkey**. Inspect server options: challenge decodes to
       48 bytes, exact RP hostname, UV required. Record successful sign-in and a
       cookie named `__Host-veg-owner`, Secure, HttpOnly, SameSite=Strict,
@@ -105,3 +85,82 @@ There is no HTTP root fallback or owner-session file. Recover at a trusted local
 root console; local node recovery remains governed by decision 49. Access proves
 the person, never an approval. Cloudflare and the hub can misrepresent the UI,
 an accepted beta risk. Rakazo's separate guest domain is outside this ingress.
+
+## Existing installations and legacy blocks
+
+For an existing SSH-only installation, rerun owner-side setup with `--force`,
+install the same public owner JSON (hostname, team, audience, email) as
+`/etc/vegetableos/owner-access.json` at a trusted root console, update the
+installed tunnel credentials, and rerun `veg-node init --hub` with the new tunnel
+and SSH audience to render ingress. No account API token belongs on the hub.
+Pre-T16 blocks lack setup verification: rerun setup and personalise with the new
+verified block, or inspect both Access applications and test both remote redirects
+and wrong-identity denial, then acknowledge the exact rendered bytes manually:
+
+```sh
+install -o root -g root -m 0600 /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED
+systemctl restart vegetableos-hub.service
+systemctl enable --now vegetableos-cloudflared.service
+ss -ltn # Owner listener must be 127.0.0.1:9080, never a LAN address.
+```
+
+Adding the account-wide email-code provider also makes that login method available
+to other self-hosted Access apps without `allowed_idps`; review their policies.
+Setup never PUTs the organization or touches the App Launcher. Existing shared
+org MFA and launcher policies stay unchanged; remove them manually if unused.
+Rerunning converges only the two VegetableOS apps to owner email only, OTP IdP,
+15-minute sessions and `mfa_config.mfa_disabled=true`, with no policy MFA override.
+
+### Cloudflare endpoint evidence (2026-11-02)
+
+The founder’s live calls with Apps and Policies Edit plus Organizations, Identity
+Providers, and Groups Edit returned `auth.forbidden` on app-scoped and reusable
+policy writes. Full `PUT /accounts/{account}/access/apps/{app}` succeeded with
+inline policies, including clearing policy MFA. Setup uses app POST/PUT, not
+separate policy endpoints. It preserves the full app body except server-owned
+`id`, `aud`, `created_at`, `updated_at`, `uid` (and timestamp aliases), and includes
+policy `id`, `name`, `decision`, `include`, `exclude`, `require`,
+`session_duration`, `precedence`; desired owner policies omit `mfa_config`.
+Incomplete inline responses fail closed.
+
+The [application update API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/update/)
+documents inline policies and `mfa_disabled`; the
+[MFA guide](https://developers.cloudflare.com/cloudflare-one/access-controls/policies/mfa-requirements/)
+documents application overrides of global MFA. Docs describe policy endpoints,
+but the live permission failure is why setup avoids them.
+
+An org PUT previously required the full object minus `created_at`, `updated_at`,
+`has_migrated_private_apps` and null-valued `service_token_inactivity`. This design
+needs no org PUT, so that writer was removed.
+
+The token template has only five required rows: Tunnel Edit, Apps and Policies
+Edit, Organizations/Identity Providers/Groups Edit (OTP creation and team read),
+DNS Edit and Zone Read. No account settings or launcher-only permissions are
+needed. Scope it to the selected account and zone and revoke it after setup.
+
+## Root-console recovery fallback
+
+If the setup code is lost, expired or locked, register the first passkey from the
+hub's root console instead: follow [console registration](../owner-authorisation.md)
+(`veg-node approve register-start … --first-node`, then `register-finish`).
+
+The bootstrap hash and expiry live in root-only
+`/var/lib/vegetableos/owner-bootstrap.json` (0600). The bootstrap service
+removes this file and exits successfully after an owner is pinned. It can
+restart after failures without write access to `/etc/vegetableos`.
+
+The bootstrap code is shown once at personalise, never saved as plaintext.
+The root node approval process checks its hash and expiry; the Access-protected
+hub route only relays requests and grants no session. It consumes the code when
+the owner pin commits. A correct code can replace an interrupted ceremony; only
+the latest ceremony is live and must finish within 120 seconds. Five total attempts
+lock the path until console recovery (deliberately stricter than a timed window);
+reboot alone cannot reset attempts. If lost, expired or locked, use
+[console registration](../owner-authorisation.md). A pinned owner permanently
+closes this path. Bearer and fleet MCP credentials cannot use it.
+
+An attacker who compromises only the owner's email inbox can pass Access OTP
+and exhaust the five first-registration code attempts. This denies automatic
+setup but grants no owner authority: the attacker still lacks the setup code
+and passkey. Decision 53 accepts this lockout denial of service; use the root
+console registration fallback to recover. Rebooting does not reset attempts.

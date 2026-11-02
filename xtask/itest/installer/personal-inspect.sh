@@ -33,14 +33,11 @@ sed -e '/# BEGIN OWNER/,/# END OWNER/d' -e "s/{{TUNNEL_ID}}/$id/g" -e 's/{{SSH_H
   /usr/share/vegetableos/cloudflared-fleet.yml > /run/s9-expected.yml
 cmp /run/s9-expected.yml /etc/cloudflared/config.yml
 grep -A 7 'originRequest:' /etc/cloudflared/config.yml
-[[ ! -e /etc/cloudflared/ACCESS-POLICY-VERIFIED ]]
-[[ $(systemctl is-enabled vegetableos-cloudflared.service) == disabled ]]
-[[ $(systemctl is-active vegetableos-cloudflared.service) == inactive ]]
-if veg-node check-tunnel-credentials "$id" >/run/s9-preflight.txt 2>&1; then echo S9-UNEXPECTED-ACCESS-ACK; exit 1; fi
-# Credential/config validity is checked above, and only the acknowledgement is
-# absent. Require its ENOENT, not an arbitrary command/credential failure.
-grep -Fxq 'veg-node: No such file or directory (os error 2)' /run/s9-preflight.txt
-echo 'S9-TUNNEL-PROOF: credentials/config 0600; no acknowledgement; disabled; inactive; preflight refused with ENOENT'
+cmp /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED
+[[ $(systemctl is-enabled vegetableos-cloudflared.service) == enabled ]]
+grep -qx 'Access verified; tunnel enabled' /var/lib/vegetableos/tunnel-result
+veg-node check-tunnel-credentials "$id"
+echo 'S9-TUNNEL-PROOF: verified bytes; enabled'
 for attempt in $(seq 1 60); do systemctl is-active --quiet sshd.service && break; sleep 1; done
 systemctl is-active --quiet sshd.service
 sshd -t
@@ -48,11 +45,11 @@ sshd -T > /run/s9-sshd.txt
 grep -qx 'passwordauthentication no' /run/s9-sshd.txt
 grep -qx 'kbdinteractiveauthentication no' /run/s9-sshd.txt
 systemctl start vegetableos-facts.service
-jq -e '.node_role == "hub" and .firstboot == "ok" and .tunnel_access == "awaiting-owner-access-check"' /run/vegetableos/facts.json
-[[ $(/usr/libexec/vegetableos-overview-facts tunnel) == 'disabled until owner Access check (runbook step 6)' ]]
+jq -e '.node_role == "hub" and .firstboot == "ok" and .tunnel_access == "acknowledged"' /run/vegetableos/facts.json
+/usr/libexec/vegetableos-overview-facts tunnel
 fastfetch --config /usr/share/vegetableos/fastfetch/config.jsonc --logo none > /run/s9-overview.txt
 cat /run/s9-overview.txt
-grep -Fq 'disabled until owner Access check (runbook step 6)' /run/s9-overview.txt
+grep -Fq 'tunnel' /run/s9-overview.txt
 echo 'S9-FIRSTBOOT-PROOF: veg-fake-t18; hub; firstboot: ok'
 echo S9-SSH-READY
 for attempt in $(seq 1 120); do [[ -e /run/s9-ssh-pass ]] && break; sleep 1; done

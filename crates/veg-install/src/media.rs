@@ -48,7 +48,12 @@ fn command(program: &str, args: &[&str]) -> Result<(), String> {
 
 // bootc to-disk finalizes and unmounts its target. Reopen the one ext4 root
 // partition it created; never guess another disk or search by a global label.
-pub fn carry(disk: &Device, snapshot: &Snapshot, text: &str) -> Result<(), String> {
+pub fn carry_state(
+    disk: &Device,
+    snapshot: &Snapshot,
+    text: Option<&str>,
+    pool: Option<&str>,
+) -> Result<(), String> {
     let disks: Vec<_> = snapshot
         .blockdevices
         .iter()
@@ -80,6 +85,32 @@ pub fn carry(disk: &Device, snapshot: &Snapshot, text: &str) -> Result<(), Strin
         {
             return Err("installed stateroot var/lib must exist as a directory".into());
         }
+        if let Some(id) = pool {
+            if !veg_common::validation::valid_uuid(id) {
+                return Err("invalid installer pool UUID".into());
+            }
+            firstboot::private_write(
+                &var.join("lib/vegetableos/installer-pool"),
+                &format!("{id}\n"),
+            )
+            .map_err(|_| "cannot persist installer pool marker")?;
+        }
+        if pool.is_some() {
+            command(
+                "chcon",
+                &[
+                    "-t",
+                    "var_lib_t",
+                    var.join("lib/vegetableos").to_str().ok_or("marker path")?,
+                    var.join("lib/vegetableos/installer-pool")
+                        .to_str()
+                        .ok_or("marker path")?,
+                ],
+            )?;
+        }
+        let Some(text) = text else {
+            return Ok(());
+        };
         let dest = var.join(PENDING.strip_prefix("var/").ok_or("handoff path")?);
         firstboot::private_write(&dest, text)
             .map_err(|_| "cannot persist private firstboot config")?;

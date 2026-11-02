@@ -130,7 +130,8 @@ fn valid_app_restore(body: &Value, name: &str, policy: Option<&str>) -> bool {
             links.as_array().is_some_and(|links| {
                 links.len() <= 1
                     && links.iter().all(|link| {
-                        link.as_object().is_some_and(|fields| fields.len() == 2)
+                        (link.as_object().is_some_and(|fields| fields.len() == 2)
+                            || valid_policy_restore(link))
                             && link["id"].as_str().is_some_and(|id| Some(id) == policy)
                             && (link["precedence"].is_i64() || link["precedence"].is_u64())
                     })
@@ -159,12 +160,45 @@ fn valid_dns_restore(body: &Value, host: &str, tunnel: &str) -> bool {
         && body["proxied"] == true
         && body["content"] == format!("{tunnel}.cfargotunnel.com")
 }
-// Cloudflare may return full policy objects; setup restores only their links.
+/// Preserve writable app fields and inline policy bodies for PUT/rollback.
+/// Cloudflare documents inline policies and explicit app-level MFA disabling:
+/// <https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/applications/methods/update/>
+pub(super) fn app_update(app: &Value) -> Result<Value, String> {
+    let mut body = app.clone();
+    let map = body.as_object_mut().ok_or("invalid Access application")?;
+    for key in [
+        "id",
+        "aud",
+        "created_at",
+        "updated_at",
+        "uid",
+        "created_on",
+        "modified_on",
+    ] {
+        map.remove(key);
+    }
+    normalize_policy_links(&mut body)?;
+    Ok(body)
+}
 fn normalize_policy_links(body: &mut Value) -> Result<(), String> {
-    if let Some(policies) = body.get("policies").and_then(Value::as_array) {
-        body["policies"] = policies.iter().map(|p| {
-            Ok(json!({"id":id(p)?, "precedence":p.get("precedence").cloned().unwrap_or(json!(1))}))
-        }).collect::<Result<Vec<_>, String>>()?.into();
+    if let Some(policies) = body.get_mut("policies").and_then(Value::as_array_mut) {
+        for policy in policies {
+            let map = policy.as_object_mut().ok_or("invalid policy")?;
+            map.retain(|key, _| {
+                [
+                    "id",
+                    "name",
+                    "decision",
+                    "include",
+                    "exclude",
+                    "require",
+                    "session_duration",
+                    "precedence",
+                    "mfa_config",
+                ]
+                .contains(&key.as_str())
+            });
+        }
     }
     Ok(())
 }
@@ -188,6 +222,7 @@ pub(super) struct Transaction<'a, 'b> {
     api: &'a Api<'b>,
     undo: Vec<Undo>,
     uncertain: bool,
+    pub(super) organization_changed: bool,
     apps: Vec<(String, String)>,
     dns: Vec<String>,
 }
@@ -197,6 +232,7 @@ impl<'a, 'b> Transaction<'a, 'b> {
             api,
             undo: Vec::new(),
             uncertain: false,
+            organization_changed: false,
             apps: Vec::new(),
             dns: Vec::new(),
         }
@@ -262,6 +298,69 @@ impl<'a, 'b> Transaction<'a, 'b> {
                 step,
             )
         }
+    }
+    pub(super) fn owner_app(
+        &mut self,
+        options: &Options,
+        kind: &str,
+        host: &str,
+        old: Option<&Value>,
+        policy: Option<&Value>,
+        collection: &str,
+    ) -> Result<Value, String> {
+        let mut body = old.map(app_update).transpose()?.unwrap_or(json!({}));
+        body["name"] = format!("vegetableos-{}-{kind}", options.fleet).into();
+        body["type"] = "self_hosted".into();
+        body["domain"] = host.into();
+        body["session_duration"] = "15m".into();
+        let root = collection
+            .strip_suffix("/access/apps")
+            .ok_or("invalid apps collection")?;
+        let otp = super::organization::otp_id(self.api, root)?;
+        body["allowed_idps"] = json!([otp]);
+        body["auto_redirect_to_identity"] = true.into();
+        body["mfa_config"] = json!({"mfa_disabled":true});
+        let mut owner = json!({"name":"VegetableOS owner", "decision":"allow", "precedence":1, "session_duration":"15m", "include":[{"email":{"email":options.email}}], "exclude":[], "require":[]});
+        if let Some(policy) = policy {
+            owner["id"] = id(policy)?.into();
+            if !policy["mfa_config"].is_null() {
+                eprintln!("Clearing VegetableOS owner policy MFA override for email-code login.");
+            }
+        }
+        // Founder API evidence, 2026-11-02: policy POST/PUT (app-scoped and
+        // reusable) returned auth.forbidden with both documented Access Edit
+        // permissions. Full app PUT with inline policies succeeds, including
+        // clearing policy MFA. Hidden policy MFA overrides app MFA; a security_key
+        // override blocked an enrolled 1Password passkey (Biometrics).
+        body["policies"] = json!([owner]);
+        if let (Some(old), Some(policy)) = (old, policy)
+            && old["allowed_idps"] == body["allowed_idps"]
+            && check_app(
+                old,
+                std::slice::from_ref(policy),
+                host,
+                id(policy)?,
+                &options.email,
+                &otp,
+            )
+            .is_ok()
+        {
+            return Ok(old.clone());
+        }
+        let previous = old.map(|app| {
+            let mut app = app.clone();
+            if let Some(policy) = policy {
+                app["policies"] = json!([policy]);
+            }
+            app
+        });
+        self.change(
+            collection,
+            previous.as_ref(),
+            &body,
+            ACCESS,
+            "the Access application that requires email-code login",
+        )
     }
     fn create(
         &mut self,
@@ -364,7 +463,6 @@ impl<'a, 'b> Transaction<'a, 'b> {
             .and_then(|s| s.strip_suffix(".cloudflareaccess.com"))
             .filter(|s| valid_team(s))
             .ok_or("Access organization must have a valid team auth_domain")?;
-        require_org_mfa(&org)?;
         let tunnels_path = format!("{root}/cfd_tunnel");
         let prefix = format!("vegetableos-{}-hub-", options.fleet);
         let old_tunnels: Vec<_> = self
@@ -377,6 +475,9 @@ impl<'a, 'b> Transaction<'a, 'b> {
             .into_iter()
             .filter(|v| v["name"].as_str().is_some_and(|s| s.starts_with(&prefix)))
             .collect();
+        if !old_tunnels.is_empty() && super::INLINE_ACTIVE.with(std::cell::Cell::get) {
+            return Err("fleet already has a live hub tunnel; reuse its hub block, or run veg cloudflare setup explicitly with confirmed --force rotation".into());
+        }
         for tunnel in &old_tunnels {
             if tunnel["config_src"] != "local" || !valid_uuid(id(tunnel)?) {
                 return Err(
@@ -415,7 +516,7 @@ impl<'a, 'b> Transaction<'a, 'b> {
                 })
                 .transpose()?;
             let (policies, is_reusable) = if let Some(app) = &app {
-                self.policies(app, &format!("{apps_path}/{}", id(app)?), &root)?
+                self.policies(app)?
             } else {
                 (Vec::new(), false)
             };
@@ -424,6 +525,12 @@ impl<'a, 'b> Transaction<'a, 'b> {
             }
             if policies.iter().any(|p| !valid_policy_restore(p)) {
                 return Err("The existing owner policy cannot be safely restored. Restore its single owner email include and remove require/exclude rules before retrying. Nothing was changed.".into());
+            }
+            if policies.iter().any(|p| {
+                (p.get("reusable").is_none() || p.get("app_count").is_none())
+                    && !owner_policy_matches(p, &options.email)
+            }) {
+                return Err("Inline owner policy lacks sharing metadata and does not exactly match the VegetableOS owner policy. Nothing was changed.".into());
             }
             if let Some(app) = &app {
                 let mut restore = app.clone();
@@ -487,6 +594,8 @@ impl<'a, 'b> Transaction<'a, 'b> {
                 return Err("The owner policy on this fleet's Access applications is also attached to other applications, or Cloudflare did not report how many use it. Setup only manages a policy used by its own two applications. In Zero Trust open Access > Policies, detach the VegetableOS owner policy from any other application, then run setup again. Nothing was changed.".into());
             }
         }
+        super::organization::ensure(self.api, &root, &mut self.organization_changed)?;
+        progress("Owner email-code login verified");
         progress("Creating the tunnel");
         let secret = tunnel_secret()?;
         let name = format!("{prefix}{}", veg_common::identity::random_hex(8)?.as_str());
@@ -507,50 +616,37 @@ impl<'a, 'b> Transaction<'a, 'b> {
         if !valid_uuid(tunnel_id) || tunnel["config_src"] != "local" {
             return Err("invalid locally managed tunnel response".into());
         }
-        let mfa = json!({"allowed_authenticators":["security_key"]});
-        let policy = json!({"name":"VegetableOS owner", "decision":"allow", "precedence":1, "session_duration":"15m", "include":[{"email":{"email": options.email}}], "exclude":[], "require":[], "mfa_config":mfa});
-        progress("Creating two Access applications");
+        progress("Reconciling two Access applications");
         let mut auds = Vec::new();
         for (i, (kind, host)) in [("ui", &options.ui), ("ssh", &options.ssh)]
             .iter()
             .enumerate()
         {
-            let mut body = json!({"name":format!("vegetableos-{}-{kind}", options.fleet), "type":"self_hosted", "domain":host, "session_duration":"15m", "mfa_config":mfa});
-            if let Some(policy) = &prior_policies[i] {
-                body["policies"] = json!([{"id":id(policy)?, "precedence":1}]);
-            }
-            let app = self.change(
-                &apps_path,
+            let app = self.owner_app(
+                options,
+                kind,
+                host,
                 prior_apps[i].as_ref(),
-                &body,
-                ACCESS,
-                "the Access application that requires a security key",
+                prior_policies[i].as_ref(),
+                &apps_path,
             )?;
             let app_id = id(&app)?;
             let app_path = format!("{apps_path}/{app_id}");
-            let owner_policy = self.change(
-                &if reusable[i] {
-                    format!("{root}/access/policies")
-                } else {
-                    format!("{app_path}/policies")
-                },
-                prior_policies[i].as_ref(),
-                &policy,
-                ACCESS,
-                "the Access policy that requires a security key",
-            )?;
             let checked = self
                 .api
                 .get(&app_path, ACCESS, "checking the Access application")?;
-            let (policies, _) = self.policies(&checked, &app_path, &root)?;
+            let (policies, _) = self.policies(&checked)?;
+            let owner_id = policies.first().ok_or("missing owner policy")?;
+            let owner_id = id(owner_id)?;
             let aud = check_app(
                 &checked,
                 &policies,
                 host,
-                id(&owner_policy)?,
+                owner_id,
                 &options.email,
+                &super::organization::otp_id(self.api, &root)?,
             )?;
-            self.apps.push((app_path, id(&owner_policy)?.to_owned()));
+            self.apps.push((app_path, owner_id.to_owned()));
             auds.push(aud.to_owned());
         }
         progress("Saving two DNS records");
@@ -583,7 +679,6 @@ impl<'a, 'b> Transaction<'a, 'b> {
         if checked_org["auth_domain"] != org["auth_domain"] {
             return Err("Access team changed during setup".into());
         }
-        require_org_mfa(&checked_org)?;
         let checked_tunnel = self.api.get(
             &format!("{tunnels_path}/{tunnel_id}"),
             TUNNEL,
@@ -602,11 +697,13 @@ impl<'a, 'b> Transaction<'a, 'b> {
         // The current media schema consumes SSH only. The UI AUD is verified above;
         // UI origin provisioning belongs to its later task, not to node changes here.
         let hub = Cloudflare {
+            owner_bootstrap: None,
             tunnel_id: tunnel_id.into(),
             credentials_json: credentials.as_str().to_owned().into(),
             ssh_hostname: options.ssh.clone(),
             access_team: team.into(),
             access_aud: auds[1].clone(),
+            access_verification: None,
             owner_access: Some(veg_common::install_config::OwnerAccess {
                 hostname: options.ui.clone(),
                 team: team.into(),
@@ -710,6 +807,8 @@ impl<'a, 'b> Transaction<'a, 'b> {
                                 "domain",
                                 "session_duration",
                                 "mfa_config",
+                                "allowed_idps",
+                                "auto_redirect_to_identity",
                                 "policies",
                             ]
                             .contains(&key.as_str())
@@ -772,7 +871,6 @@ impl<'a, 'b> Transaction<'a, 'b> {
             ORG,
             "checking the Access organisation",
         )?;
-        require_org_mfa(&org)?;
         if org["auth_domain"] != format!("{}.cloudflareaccess.com", state.hub.access_team) {
             return Err("Access team changed during setup".into());
         }
@@ -812,7 +910,7 @@ impl<'a, 'b> Transaction<'a, 'b> {
             if id(&app)? != path.rsplit('/').next().ok_or("invalid saved app path")? {
                 return Err("saved Access application ID changed".into());
             }
-            let (policies, reusable) = self.policies(&app, path, &root)?;
+            let (policies, reusable) = self.policies(&app)?;
             if reusable
                 && policies.iter().any(|p| {
                     let managed = state.apps.iter().filter(|(_, id)| p["id"] == *id).count();
@@ -823,7 +921,14 @@ impl<'a, 'b> Transaction<'a, 'b> {
             {
                 return Err("saved owner policy usage changed or is unknown".into());
             }
-            let aud = check_app(&app, &policies, host, policy_id, &o.email)?;
+            let aud = check_app(
+                &app,
+                &policies,
+                host,
+                policy_id,
+                &o.email,
+                &super::organization::otp_id(self.api, &root)?,
+            )?;
             let saved_aud = if i == 0 {
                 &state
                     .hub
@@ -857,87 +962,28 @@ impl<'a, 'b> Transaction<'a, 'b> {
                 return Err("DNS read-back did not match the proxied tunnel CNAME".into());
             }
         }
+        super::organization::verify(self.api, &root)?;
         Ok(())
     }
-    // Check both policy models. A reusable attachment need not appear in the
-    // legacy per-app endpoint. Every nonempty representation must identify the
-    // same sole owner policy; an explicitly empty app attachment list is binding.
-    fn policies(
-        &self,
-        app: &Value,
-        app_path: &str,
-        root: &str,
-    ) -> Result<(Vec<Value>, bool), String> {
-        let extra = || {
-            extra_policies(
+    // The full app endpoint is the authoritative policy read. Policy endpoints
+    // returned auth.forbidden in founder live calls (2026-11-02).
+    fn policies(&self, app: &Value) -> Result<(Vec<Value>, bool), String> {
+        let policies = app["policies"]
+            .as_array()
+            .ok_or("Access app must return inline policies")?
+            .clone();
+        if policies.len() != 1 {
+            return Err(extra_policies(
                 app["domain"].as_str().unwrap_or("this fleet"),
                 !self.changed(),
-            )
-        };
-        let legacy = self.api.list(
-            &format!("{app_path}/policies"),
-            ACCESS,
-            "reading attached Access policies",
-        )?;
-        let attached = app
-            .get("policies")
-            .map(|v| v.as_array().ok_or_else(extra))
-            .transpose()?;
-        if legacy.len() > 1
-            || attached.is_some_and(|p| p.len() > 1 || p.is_empty() && !legacy.is_empty())
-        {
-            return Err(extra());
+            ));
         }
-        let reusable = legacy.first().is_some_and(|p| p["reusable"] == true)
-            || legacy.is_empty() && attached.is_some_and(|p| !p.is_empty());
-        let mut policies = legacy;
-        if let Some(reference) = attached.and_then(|p| p.first()) {
-            let attached_id = id(reference)?;
-            if policies
-                .first()
-                .is_some_and(|p| id(p).ok() != Some(attached_id))
-            {
-                return Err(extra());
-            }
-            let full = if reusable
-                || reference["reusable"] == true
-                || policies.first().is_some_and(|p| p["reusable"] == true)
-            {
-                self.api.get(
-                    &format!("{root}/access/policies/{attached_id}"),
-                    ACCESS,
-                    "reading the reusable Access policy",
-                )?
-            } else if reference.get("include").is_some() {
-                reference.clone()
-            } else if let Some(policy) = policies.first() {
-                policy.clone()
-            } else {
-                self.api.get(
-                    &format!("{root}/access/policies/{attached_id}"),
-                    ACCESS,
-                    "reading the reusable Access policy",
-                )?
-            };
-            if id(&full)? != attached_id {
-                return Err(extra());
-            }
-            policies = vec![full];
-        } else if let Some(policy) = policies.first()
-            && policy["reusable"] == true
-        {
-            let policy_id = id(policy)?;
-            let full = self.api.get(
-                &format!("{root}/access/policies/{policy_id}"),
-                ACCESS,
-                "reading the reusable Access policy",
-            )?;
-            if id(&full)? != policy_id {
-                return Err(extra());
-            }
-            policies = vec![full];
-            return Ok((policies, true));
+        if policies.iter().any(|p| p.get("include").is_none()) {
+            return Err(
+                "Access app did not return complete inline policies; refusing update".into(),
+            );
         }
+        let reusable = policies.iter().any(|p| p["reusable"] == true);
         Ok((policies, reusable))
     }
     /// False means retirement was deferred/uncertain: keep the validated rotation.
@@ -1000,24 +1046,6 @@ fn extra_policies(host: &str, unchanged: bool) -> String {
         }
     )
 }
-fn require_org_mfa(org: &Value) -> Result<(), String> {
-    let mfa = &org["mfa_config"];
-    if mfa["mfa_disabled"] == true
-        || mfa["session_duration"]
-            .as_str()
-            .is_none_or(|s| s.trim().is_empty())
-        || !mfa["allowed_authenticators"]
-            .as_array()
-            .is_some_and(|a| a.iter().any(|v| v == "security_key"))
-    {
-        return Err("Your Zero Trust organisation is not ready for security-key MFA. In the Zero Trust dashboard open Settings > Authentication, enable Access MFA, allow Security key, and set an MFA session duration. You do not need to require MFA for all apps: setup's own apps require it themselves. Then run setup again. Setup never changes these settings itself.".into());
-    }
-    Ok(())
-}
-fn mfa_matches(mfa: &Value) -> bool {
-    mfa["allowed_authenticators"] == json!(["security_key"])
-        && (mfa.get("mfa_disabled").is_none() || mfa["mfa_disabled"] == false)
-}
 fn owner_policy_matches(p: &Value, email: &str) -> bool {
     p["decision"] == "allow"
         && p["session_duration"] == "15m"
@@ -1026,7 +1054,7 @@ fn owner_policy_matches(p: &Value, email: &str) -> bool {
             p.get(key)
                 .is_none_or(|v| v.as_array().is_some_and(Vec::is_empty))
         })
-        && mfa_matches(&p["mfa_config"])
+        && p["mfa_config"].is_null()
 }
 
 fn check_app<'a>(
@@ -1035,11 +1063,13 @@ fn check_app<'a>(
     host: &str,
     policy_id: &str,
     email: &str,
+    otp: &str,
 ) -> Result<&'a str, String> {
     if checked["domain"] != host
         || checked["type"] != "self_hosted"
         || checked["session_duration"] != "15m"
-        || !mfa_matches(&checked["mfa_config"])
+        || checked["allowed_idps"] != json!([otp])
+        || checked["mfa_config"]["mfa_disabled"] != true
         || policies.len() != 1
         || policies.iter().any(|p| {
             p["id"] != policy_id
@@ -1048,7 +1078,7 @@ fn check_app<'a>(
         })
     {
         return Err(
-            "Access read-back did not enforce owner-only security_key MFA and 15-minute sessions"
+            "Access read-back did not enforce owner-only email-code login and 15-minute sessions"
                 .into(),
         );
     }
@@ -1102,20 +1132,9 @@ fn tunnel_secret() -> Result<Zeroizing<String>, String> {
 mod tests {
     use super::*;
     #[test]
-    fn organisation_mfa_ignores_the_global_requirement() {
-        let mut org = json!({"mfa_config":{"allowed_authenticators":["security_key"],"session_duration":"15m"}});
-        assert!(require_org_mfa(&org).is_ok());
-        org["mfa_required_for_all_apps"] = false.into();
-        assert!(require_org_mfa(&org).is_ok());
-        org["mfa_required_for_all_apps"] = true.into();
-        assert!(require_org_mfa(&org).is_ok());
-        org["mfa_config"]["mfa_disabled"] = true.into();
-        assert!(require_org_mfa(&org).is_err());
-    }
-    #[test]
     fn readback_compares_security_invariants_not_response_metadata() {
         let email = "owner@example.invalid";
-        let p = json!({"decision":"allow", "session_duration":"15m", "include":[{"email":{"email":email}}], "mfa_config":{"allowed_authenticators":["security_key"],"mfa_disabled":false,"session_duration":"15m"},"created_at":"2026-10-29T00:00:00Z"});
+        let p = json!({"decision":"allow", "session_duration":"15m", "include":[{"email":{"email":email}}], "mfa_config":null,"created_at":"2026-10-29T00:00:00Z"});
         assert!(owner_policy_matches(&p, email));
         for (field, value) in [
             ("include", json!([{"everyone":{}}])),

@@ -214,11 +214,7 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
         let source = prompt(|| {
             select("Where are your keys?")
                 .initial_value(i32::from(current.is_some_and(|o| o.github.is_none())))
-                .item(
-                    0,
-                    "GitHub username",
-                    "Fetches github.com/<user>.keys; the only network call",
-                )
+                .item(0, "GitHub username", "Fetches github.com/<user>.keys")
                 .item(1, "Local public key files", "Pick from ~/.ssh/*.pub")
                 .item(
                     2,
@@ -605,17 +601,6 @@ fn network(current: Option<&Network>) -> Result<Network> {
     })
 }
 fn cloudflare(current: Option<&Cloudflare>) -> Result<Option<Cloudflare>> {
-    note(
-        "Step 5 of 7 · Hub remote access",
-        "Cloudflare Tunnel carries SSH; Access restricts who can connect.\nRun veg cloudflare setup on your own machine first, then choose its\nprivate hub.toml file; no JSON or AUD copying is needed.\nThis wizard never contacts Cloudflare. You can set this up later.",
-    )?;
-    if !prompt(|| {
-        confirm("Configure Cloudflare now?")
-            .initial_value(current.is_some())
-            .interact()
-    })? {
-        return Ok(None);
-    }
     cloudflare_fields(current, None).map(Some)
 }
 fn cloudflare_fields(current: Option<&Cloudflare>, fleet: Option<&str>) -> Result<Cloudflare> {
@@ -628,22 +613,9 @@ fn cloudflare_fields(current: Option<&Cloudflare>, fleet: Option<&str>) -> Resul
     {
         return Ok(current.clone());
     }
-    loop {
-        let path = ask(
-            "Hub block file",
-            "hub.toml",
-            |s| expand_path(s).is_file(),
-            "Choose the hub block written by veg cloudflare setup.",
-        )?;
-        match crate::cloudflare::files::import(&expand_path(&path), fleet) {
-            Ok(hub) => return Ok(hub),
-            Err(error) if error.starts_with("This hub block was made for fleet") => {
-                return Err(error.into());
-            }
-            Err(error) => note("Choose a hub block", error)?,
-        }
-    }
+    Ok(crate::cloudflare::inline(fleet, &[])?.cloudflare)
 }
+
 fn use_hub_fleet(block: &crate::cloudflare::files::HubBlock, fleet: &mut String) -> Result<bool> {
     if fleet.is_empty() {
         fleet.clone_from(&block.fleet_id);
@@ -687,7 +659,7 @@ fn required_hub_block(
 ) -> Result<crate::cloudflare::files::HubBlock> {
     note(
         "Step 5 of 7 · Hub remote access",
-        "The first machine becomes the hub. Import the hub block\nfrom veg cloudflare setup. Choose its private hub.toml file; no JSON\nor AUD copying is needed. This wizard never contacts Cloudflare.",
+        "The first machine becomes the hub. Configure its remote access here on your own computer.",
     )?;
     if let Some(current) = current
         && prompt(|| {
@@ -705,20 +677,13 @@ fn required_hub_block(
     choose_hub_block(fleet)
 }
 fn choose_hub_block(fleet: &mut String) -> Result<crate::cloudflare::files::HubBlock> {
-    loop {
-        let path = ask(
-            "Hub block file",
-            "hub.toml",
-            |s| expand_path(s).is_file(),
-            "Choose the hub block written by veg cloudflare setup.",
-        )?;
-        match crate::cloudflare::files::read_block(&expand_path(&path)) {
-            Ok(block) if use_hub_fleet(&block, fleet)? => return Ok(block),
-            Ok(_) => (), // No returns to this file prompt, retaining the Step 1 ID.
-            Err(error) => note("Choose a hub block", error)?,
-        }
+    let block = crate::cloudflare::inline(Some(fleet), &[])?;
+    if !use_hub_fleet(&block, fleet)? {
+        return Err("fleet mismatch".into());
     }
+    Ok(block)
 }
+
 fn check_hub_fleet(block: Option<&crate::cloudflare::files::HubBlock>, fleet: &str) -> Result<()> {
     if block.is_some_and(|block| block.fleet_id == fleet) {
         Ok(())
@@ -1128,6 +1093,7 @@ fn quit(config: &InstallConfig, out: &Path, save: Option<&Path>) -> Result<()> {
             display_path(&path)
         );
     }
+    crate::cloudflare::inline_recovery();
     prompt(|| cliclack::outro_cancel(message))
 }
 fn change_answer(
@@ -1229,6 +1195,7 @@ pub(super) fn run(
     fleet_mode: bool,
     device: Option<&Path>,
     erased: bool,
+    setup_args: &[String],
 ) -> Result<()> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err("Guided setup needs a terminal. Pass --iso, --config and --out for non-interactive use.".into());
@@ -1245,9 +1212,9 @@ pub(super) fn run(
     note(
         "Welcome",
         if fleet_mode {
-            "Create the installer for a whole fleet: one stick installs every machine.\nIt will hold secrets: treat the ISO and the stick like a password until you scrub it.\nYou will need: owner public keys, Wi-Fi details if not Ethernet, disk rules if the machines are not blank, and the Cloudflare settings from veg cloudflare setup.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
+            "Create the installer for a whole fleet: one stick installs every machine.\nIt will hold secrets: treat the ISO and the stick like a password until you scrub it.\nYou will need: owner public keys, Wi-Fi details if not Ethernet, disk rules if the machines are not blank, and a Cloudflare domain. Cloudflare setup runs here on your computer.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
         } else {
-            "Create a personal copy of the generic ISO for ONE machine.\nIt may hold secrets: treat the resulting stick like a password until installed.\nYou will need: an owner public key, the target disk's serial or model if not using a blank disk, Wi-Fi details, and for a hub the private hub block from veg cloudflare setup.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
+            "Create a personal copy of the generic ISO for ONE machine.\nIt may hold secrets: treat the resulting stick like a password until installed.\nYou will need: an owner public key, the target disk's serial or model if not using a blank disk, Wi-Fi details, and for a hub a Cloudflare domain. Cloudflare setup runs here.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
         },
     )?;
     let mut fleet = if fleet_mode {
@@ -1278,28 +1245,11 @@ pub(super) fn run(
         target: target_for(None, fleet_mode)?,
     };
     let initial_network = network(None)?;
-    let mut imported_hub = if let Some(f) = &mut fleet {
-        Some(required_hub_block(None, &mut f.id)?)
+    let initial_cloudflare = None;
+    let initial_adoption = if initial_machine.role == Role::Node {
+        Some(adoption(None)?)
     } else {
         None
-    };
-    let (initial_cloudflare, initial_adoption) = if initial_machine.role == Role::Hub {
-        (
-            if fleet_mode {
-                Some(
-                    imported_hub
-                        .as_ref()
-                        .ok_or("missing hub block")?
-                        .cloudflare
-                        .clone(),
-                )
-            } else {
-                cloudflare(None)?
-            },
-            None,
-        )
-    } else {
-        (None, Some(adoption(None)?))
     };
     let mut config = assemble(
         initial_machine,
@@ -1310,6 +1260,38 @@ pub(super) fn run(
         initial_adoption,
     )?;
     let (mut iso, mut out, mut save) = files_for(&config, iso, out, None, device, fleet_mode)?;
+    if let Some(path) = device {
+        super::device::preflight(path, Some(&iso))?;
+    }
+    if device.is_none() {
+        if fs::symlink_metadata(&out).is_ok() {
+            return Err("Output already exists; choose a new path.".into());
+        }
+        tempfile::NamedTempFile::new_in(super::parent(&out))
+            .map_err(|_| "output directory is not writable")?;
+    }
+    let preflight_text = Zeroizing::new(
+        if let Some(f) = &fleet {
+            toml::to_string(&fleet_profile(&config, f))
+        } else {
+            toml::to_string(&config)
+        }
+        .map_err(|_| "Could not encode config.")?,
+    );
+    super::preflight_config(&preflight_text, fleet_mode)?;
+    let mut imported_hub = if config.machine.role == Role::Hub {
+        let block = crate::cloudflare::inline(fleet.as_ref().map(|f| f.id.as_str()), setup_args)?;
+        if let Some(f) = &mut fleet
+            && !use_hub_fleet(&block, &mut f.id)?
+        {
+            return Err("fleet mismatch".into());
+        }
+        config.cloudflare = Some(block.cloudflare.clone());
+        Some(block)
+    } else {
+        None
+    };
+
     loop {
         config.validate()?;
         let mut body = review(&config, &iso, &out, save.as_deref());
@@ -1465,6 +1447,7 @@ pub(super) fn run(
     }
     // Once saved, all later errors (including Ctrl-C) identify the reusable config.
     let result = (|| {
+        let next;
         if let Some(f) = &fleet {
             check_hub_fleet(imported_hub.as_ref(), &f.id).map_err(|e| e.to_string())?;
         }
@@ -1492,7 +1475,8 @@ pub(super) fn run(
                 },
                 prepared.is_err(),
             );
-            let (_dir, image) = prepared?;
+            let (_dir, image, prepared_next) = prepared?;
+            next = prepared_next;
             let mut spinner: Option<cliclack::ProgressBar> = None;
             let mut last_percent = 0;
             let written = super::device::write_image(
@@ -1551,16 +1535,15 @@ pub(super) fn run(
                 true,
             );
             let mut last_percent = 0;
-            let written =
-                super::personalize_text_with_progress(&iso, &text, &out, |done, total| {
-                    let percent = done * 100 / total.max(1);
-                    if let Some(bar) = &spinner {
-                        bar.set_position(percent);
-                    } else if percent >= last_percent + 25 {
-                        eprintln!("Writing and verifying: {percent}%");
-                        last_percent = percent;
-                    }
-                });
+            let written = super::personalize_text_deferred(&iso, &text, &out, |done, total| {
+                let percent = done * 100 / total.max(1);
+                if let Some(bar) = &spinner {
+                    bar.set_position(percent);
+                } else if percent >= last_percent + 25 {
+                    eprintln!("Writing and verifying: {percent}%");
+                    last_percent = percent;
+                }
+            });
             let message = if super::check_interrupted().is_err() {
                 "Writing cancelled"
             } else if written.is_err() {
@@ -1571,35 +1554,39 @@ pub(super) fn run(
                 "Personal ISO written and verified"
             };
             finish_progress(spinner, message, written.is_err());
-            written?;
+            let (_, prepared_next) = written?;
+            next = prepared_next;
         }
-        if fleet_mode {
-            let first = if device.is_some() {
-                "Unplug the stick and boot the hub machine from it first, in UEFI mode.".into()
-            } else {
-                let file = terminal_text(&out.file_name().unwrap_or_default().to_string_lossy());
-                let write = if save.is_some() {
-                    format!(
-                        "Write {file} to ONE USB stick with a disk imager or dd, or run the command printed at the end. Check the device name twice: the stick is overwritten."
-                    )
+        if next.is_none() {
+            if fleet_mode {
+                let first = if device.is_some() {
+                    "Unplug the stick and boot the hub machine from it first, in UEFI mode.".into()
                 } else {
-                    format!(
-                        "Write {file} to ONE USB stick with a disk imager or dd. Check the device name twice: the stick is overwritten."
-                    )
+                    let file =
+                        terminal_text(&out.file_name().unwrap_or_default().to_string_lossy());
+                    let write = if save.is_some() {
+                        format!(
+                            "Write {file} to ONE USB stick with a disk imager or dd, or run the command printed at the end. Check the device name twice: the stick is overwritten."
+                        )
+                    } else {
+                        format!(
+                            "Write {file} to ONE USB stick with a disk imager or dd. Check the device name twice: the stick is overwritten."
+                        )
+                    };
+                    format!("{write}\nBoot the machine you want as the hub first, in UEFI mode.")
                 };
-                format!("{write}\nBoot the machine you want as the hub first, in UEFI mode.")
-            };
-            let f = fleet.as_ref().ok_or("Missing fleet answers")?;
-            note("Next steps", format!("{first}\nThen boot every other machine from the same stick.\nNodes wait in the hub until you approve them with your passkey.\nNever write this image to a second stick: it would try to become another hub.\nJoin credential expires {}.\nAfter the last install, run veg iso scrub on the stick. Until then it holds the join credential and any Wi-Fi passphrase, even after they expire.", super::utc_date(f.created_at + u64::from(f.days) * 86400))).map_err(|e| e.to_string())?;
-        } else if device.is_some() {
-            note("Next steps", format!("Boot {} from this stick in UEFI mode.\nKeep the stick private until the install has finished.", config.machine.hostname)).map_err(|e| e.to_string())?;
-        } else {
-            let command = if save.is_some() {
-                ", or run the command printed at the end"
+                let f = fleet.as_ref().ok_or("Missing fleet answers")?;
+                note("Next steps", format!("{first}\nThen boot every other machine from the same stick.\nNodes wait in the hub until you approve them with your passkey.\nNever write this image to a second stick: it would try to become another hub.\nJoin credential expires {}.\nAfter the last install, run veg iso scrub on the stick. Until then it holds the join credential and any Wi-Fi passphrase, even after they expire.", super::utc_date(f.created_at + u64::from(f.days) * 86400))).map_err(|e| e.to_string())?;
+            } else if device.is_some() {
+                note("Next steps", format!("Boot {} from this stick in UEFI mode.\nKeep the stick private until the install has finished.", config.machine.hostname)).map_err(|e| e.to_string())?;
             } else {
-                ""
-            };
-            note("Next steps", format!("Write {} to a USB stick with a disk imager or dd{command}.\nCheck the device name twice: the stick is overwritten.\nBoot {} from it in UEFI mode.\nKeep the stick private until the install has finished.", terminal_text(&out.file_name().unwrap_or_default().to_string_lossy()), config.machine.hostname)).map_err(|e| e.to_string())?;
+                let command = if save.is_some() {
+                    ", or run the command printed at the end"
+                } else {
+                    ""
+                };
+                note("Next steps", format!("Write {} to a USB stick with a disk imager or dd{command}.\nCheck the device name twice: the stick is overwritten.\nBoot {} from it in UEFI mode.\nKeep the stick private until the install has finished.", terminal_text(&out.file_name().unwrap_or_default().to_string_lossy()), config.machine.hostname)).map_err(|e| e.to_string())?;
+            }
         }
         prompt(|| {
             cliclack::outro(if fleet_mode {
@@ -1615,6 +1602,9 @@ pub(super) fn run(
                 "\nTo write the stick from this computer, replace /dev/sdX with its device name:"
             );
             println!("{}", saved_device_command(&iso, path));
+        }
+        if let Some(next) = next {
+            println!("{}", next.as_str());
         }
         Ok(())
     })();
@@ -1692,9 +1682,12 @@ fn fleet_settings(current: Option<&FleetAnswers>) -> Result<FleetAnswers> {
         ),
     })
 }
-fn fleet_text(c: &InstallConfig, f: &FleetAnswers) -> Result<Zeroizing<String>> {
+fn fleet_profile(
+    c: &InstallConfig,
+    f: &FleetAnswers,
+) -> veg_common::install_config::fleet::FleetConfig {
     use veg_common::install_config::fleet::{FleetConfig, JoinCredential, Naming, Profile};
-    let fleet = FleetConfig {
+    FleetConfig {
         version: 2,
         fleet: Profile {
             id: f.id.clone(),
@@ -1705,18 +1698,17 @@ fn fleet_text(c: &InstallConfig, f: &FleetAnswers) -> Result<Zeroizing<String>> 
             owner_passkey: None,
             overrides: vec![],
         },
-        hub: Some(
-            c.cloudflare
-                .clone()
-                .ok_or("A fleet stick requires Cloudflare settings.")?,
-        ),
+        hub: c.cloudflare.clone(),
         claim: None,
         join: JoinCredential {
             secret: f.secret.clone(),
             expires_at: f.created_at + u64::from(f.days) * 86400,
             use_cap: f.cap,
         },
-    };
+    }
+}
+fn fleet_text(c: &InstallConfig, f: &FleetAnswers) -> Result<Zeroizing<String>> {
+    let fleet = fleet_profile(c, f);
     fleet.validate()?;
     toml::to_string_pretty(&fleet)
         .map(Zeroizing::new)
@@ -1739,6 +1731,7 @@ fn quit_fleet(c: &InstallConfig, f: &FleetAnswers, out: &Path, save: Option<&Pat
     } else {
         "Setup cancelled. Nothing was written.".into()
     };
+    crate::cloudflare::inline_recovery();
     prompt(|| cliclack::outro_cancel(message))
 }
 #[cfg(test)]
