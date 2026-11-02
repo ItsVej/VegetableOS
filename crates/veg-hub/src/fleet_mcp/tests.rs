@@ -311,7 +311,10 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
                 match args[1].as_str() {
                     "nodes" => Ok(Json(json!("x".repeat(65536)))),
                     "ledger_query" if args[2] == "1" => Ok(Json(json!("\"".repeat(20000)))),
-                    "status" => Err((StatusCode::CONFLICT, "rejected".into())),
+                    "status" => Err((
+                        StatusCode::CONFLICT,
+                        "stderr-injection-secret\n".repeat(10000),
+                    )),
                     _ => Ok(Json(json!({"args":args}))),
                 }
             })
@@ -333,6 +336,13 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
             result["result"]["isError"],
             matches!(*name, "status" | "metrics" | "nodes")
         );
+        if *name == "status" {
+            assert_eq!(
+                result["result"]["content"][0]["text"],
+                "Node operation failed"
+            );
+            assert!(!result.to_string().contains("stderr-injection-secret"));
+        }
         if *name == "nodes" {
             // A completed but oversized node response must say it was dispatched, never "rejected".
             let text = result["result"]["content"][0]["text"].as_str().unwrap();
@@ -507,6 +517,9 @@ async fn metrics_reads_real_scoped_rollups_without_writes_or_relay() {
     std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
     let path = dir.path().join("monitoring.sqlite");
     let store = crate::rollup::Store::open(&path).unwrap();
+    for node in ["node-a", "node-b"] {
+        store.register(node, crate::rollup::now()).unwrap();
+    }
     let mut db = rusqlite::Connection::open(&path).unwrap();
     let tx = db.transaction().unwrap();
     let mut sample = veg_common::monitoring::Sample::default();
@@ -542,8 +555,9 @@ async fn metrics_reads_real_scoped_rollups_without_writes_or_relay() {
         ],
     )
     .unwrap();
-    tx.execute_batch("INSERT INTO nodes VALUES('node-a',604500),('node-b',604500);
-        INSERT INTO alerts(node,workspace,rule,observed,bucket) VALUES('node-a','vm-a','stuck_vm',300,1);").unwrap();
+    tx.execute("UPDATE nodes SET last_seen=?1", [crate::rollup::now()])
+        .unwrap();
+    tx.execute_batch("INSERT INTO alerts(node,workspace,rule,observed,bucket) VALUES('node-a','vm-a','stuck_vm',300,1);").unwrap();
     tx.commit().unwrap();
     // Any monitoring write, including housekeeping, now fails. Reads must still work.
     for table in ["samples", "nodes", "alerts", "missing", "offline", "active"] {
@@ -599,10 +613,8 @@ async fn metrics_reads_real_scoped_rollups_without_writes_or_relay() {
         }
     }
     let (_, empty) = call(app.clone(), request("metrics", json!({"node":"unknown"}))).await;
-    let metrics: Value =
-        serde_json::from_str(empty["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(metrics["node"], "unknown");
-    assert_eq!(metrics["points"], json!([]));
+    assert_eq!(empty["result"]["isError"], true);
+    assert_eq!(empty["result"]["content"][0]["text"], "unknown node");
     for arguments in [
         json!({"node":"node-a","command":"panic"}),
         json!({"node":"node-a","task":"vm-a"}),

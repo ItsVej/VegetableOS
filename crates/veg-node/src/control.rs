@@ -164,12 +164,17 @@ fn publisher_write_paths(paths: &[std::path::PathBuf]) -> Result<String, String>
     Ok(body)
 }
 
-fn validate(args: &[String]) -> Result<(), String> {
+pub(crate) fn validate(args: &[String]) -> Result<(), String> {
     let object = |s: &str| serde_json::from_str::<Value>(s).is_ok_and(|v| v.is_object());
     let valid = match args {
         [verb] => matches!(
             verb.as_str(),
-            "panic" | "templates" | "prepare-thaw" | "paused-tasks" | "bot-status"
+            "adoption-fence"
+                | "panic"
+                | "templates"
+                | "prepare-thaw"
+                | "paused-tasks"
+                | "bot-status"
         ),
         [verb, body] if verb == "adoption-mint" => {
             serde_json::from_str::<veg_common::adoption_control::Mint>(body)
@@ -260,6 +265,7 @@ fn request(socket: &mut UnixStream) -> Result<Value, String> {
     validate(&args)?;
     match args[0].as_str() {
         "bootstrap" => bootstrap_relay(&args[1]),
+        "adoption-fence" => adoption_fence(),
         "adoption-mint" => {
             adoption_mint(serde_json::from_str(&args[1]).map_err(|e| e.to_string())?)
         }
@@ -329,6 +335,18 @@ fn encode(response: &Value) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
+
+fn adoption_fence() -> Result<Value, String> {
+    let output = std::process::Command::new("/usr/sbin/nft")
+        .args(["list", "table", "inet", "veg_adoption"])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("adoption firewall unavailable".into());
+    }
+    Ok(json!({"available":true}))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -468,6 +486,15 @@ mod tests {
         }
     }
     #[test]
+    fn mint_budget_is_rolling_and_refuses_corrupt_journal() {
+        let line = json!({"time":4000}).to_string() + "\n";
+        assert!(mint_budget(line.repeat(63).as_bytes(), 5000).is_ok());
+        assert!(mint_budget(line.repeat(64).as_bytes(), 5000).is_err());
+        assert!(mint_budget(line.repeat(64).as_bytes(), 7600).is_ok());
+        assert!(mint_budget(b"{}\n".as_slice(), 5000).is_err());
+        assert!(mint_budget(b"bad\n".as_slice(), 5000).is_err());
+    }
+    #[test]
     fn adoption_grammar_is_typed_and_domain_restricted() {
         let node_id = format!("node-{}", "a".repeat(58));
         validate(&[
@@ -511,6 +538,7 @@ mod tests {
     #[test]
     fn closed_grammar() {
         for args in [
+            vec!["adoption-fence"],
             vec!["panic"],
             vec!["templates"],
             vec!["prepare-thaw"],
@@ -541,6 +569,8 @@ mod tests {
         }
         for args in [
             vec!["/bin/sh"],
+            vec!["activate", "extra"],
+            vec!["adoption-fence", "inet", "arbitrary"],
             vec!["panic", "extra"],
             vec!["fleet", "restore"],
             vec!["prepare-template", "../x", "{}"],
@@ -630,9 +660,10 @@ fn adoption_mint(request: veg_common::adoption_control::Mint) -> Result<Value, S
     fs::File::open(path.parent().ok_or("missing journal parent")?)
         .and_then(|d| d.sync_all())
         .map_err(|e| e.to_string())?;
-    Ok(
-        json!({"node_id":tls.node_id,"ca":tls.ca,"server":tls.server,"server_key":tls.server_key,"client":tls.client,"client_key":tls.client_key}),
-    )
+    Ok(mint_response(&tls))
+}
+fn mint_response(tls: &veg_common::tls::FleetTls) -> Value {
+    json!({"node_id":tls.node_id,"ca":tls.ca,"server":tls.server,"server_key":tls.server_key,"client":tls.client,"client_key":tls.client_key})
 }
 
 fn generate_adoption_socket(output: &std::path::Path) -> Result<(), String> {
@@ -656,7 +687,7 @@ fn write_adoption_socket(
     address: std::net::SocketAddr,
 ) -> Result<(), String> {
     std::fs::create_dir_all(output).map_err(|e| e.to_string())?;
-    std::fs::write(output.join("vegetableos-adoption.socket"),format!("[Unit]\nDescription=Root-bound adoption listener\nDefaultDependencies=no\nRequires=sysinit.target\nAfter=sysinit.target\nBefore=shutdown.target\nConflicts=shutdown.target\nBefore=vegetableos-hub.service\n[Socket]\nFreeBind=yes\nListenStream={address}\nService=vegetableos-hub.service\n")).map_err(|e| e.to_string())?;
+    std::fs::write(output.join("vegetableos-adoption.socket"),format!("[Unit]\nDescription=Root-bound adoption listener\nWants=vegetableos-adoption-fence.service\nAfter=vegetableos-adoption-fence.service\nDefaultDependencies=no\nRequires=sysinit.target\nAfter=sysinit.target\nBefore=shutdown.target\nConflicts=shutdown.target\nBefore=vegetableos-hub.service\n[Socket]\nFreeBind=yes\nListenStream={address}\nService=vegetableos-hub.service\n")).map_err(|e| e.to_string())?;
     let dropin = output.join("vegetableos-hub.service.d");
     std::fs::create_dir_all(&dropin).map_err(|e| e.to_string())?;
     std::fs::write(dropin.join("adoption.conf"),"[Unit]\nWants=vegetableos-adoption.socket\nAfter=vegetableos-adoption.socket\n[Service]\nStandardInput=socket\nStandardOutput=journal\nStandardError=journal\nSockets=vegetableos-adoption.socket\n").map_err(|e| e.to_string())
@@ -700,7 +731,7 @@ fn generated_adoption_units_are_exact() {
     write_adoption_socket(output.path(), "192.0.2.1:443".parse().unwrap()).unwrap();
     assert_eq!(
         std::fs::read_to_string(output.path().join("vegetableos-adoption.socket")).unwrap(),
-        "[Unit]\nDescription=Root-bound adoption listener\nDefaultDependencies=no\nRequires=sysinit.target\nAfter=sysinit.target\nBefore=shutdown.target\nConflicts=shutdown.target\nBefore=vegetableos-hub.service\n[Socket]\nFreeBind=yes\nListenStream=192.0.2.1:443\nService=vegetableos-hub.service\n"
+        "[Unit]\nDescription=Root-bound adoption listener\nWants=vegetableos-adoption-fence.service\nAfter=vegetableos-adoption-fence.service\nDefaultDependencies=no\nRequires=sysinit.target\nAfter=sysinit.target\nBefore=shutdown.target\nConflicts=shutdown.target\nBefore=vegetableos-hub.service\n[Socket]\nFreeBind=yes\nListenStream=192.0.2.1:443\nService=vegetableos-hub.service\n"
     );
     assert_eq!(
         std::fs::read_to_string(
@@ -712,4 +743,22 @@ fn generated_adoption_units_are_exact() {
         "[Unit]\nWants=vegetableos-adoption.socket\nAfter=vegetableos-adoption.socket\n[Service]\nStandardInput=socket\nStandardOutput=journal\nStandardError=journal\nSockets=vegetableos-adoption.socket\n"
     );
     assert!(!output.path().join("sockets.target.wants").exists());
+}
+
+#[test]
+fn root_mint_response_passes_activation() {
+    let public = vec![7; 32];
+    let fingerprint = veg_common::identity::digest_hex(&public);
+    let mut tls = veg_common::tls::FleetTls::generate("hub").unwrap();
+    tls.node_id = format!("node-{}", &fingerprint[..58]);
+    tls.renew_node_leaves().unwrap();
+    let mut credential = mint_response(&tls);
+    assert!(credential.get("ca_key").is_none());
+    credential["adoption_public_key"] = json!(public);
+    let payload = json!({"node_credential":credential,"owner_ssh_keys":[],"hostname":null});
+    veg_node::activation::validate(&serde_json::to_vec(&payload).unwrap()).unwrap();
+}
+#[test]
+fn activation_is_not_in_hub_grammar() {
+    assert!(validate(&["activate".into()]).is_err());
 }

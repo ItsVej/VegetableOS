@@ -10,7 +10,7 @@
 
 Live `cargo xtask itest runner-escape` and `cargo xtask itest garm`, including metadata/callback paths and reconciliation of creating instances.
 
-Integration changes and their independent review: `reviews/p8/restack-p6-p8.md` (added by P8T3).
+Integration changes and their independent review: [restack review](../p8/restack-p6-p8.md) (added by P8T3).
 
 ## Review rounds
 

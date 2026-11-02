@@ -91,6 +91,14 @@ proof > /run/s8-after.txt
 cmp /run/s8-before.txt /run/s8-after.txt
 cat /run/s8-after.txt
 echo S8-IDEMPOTENCY-PASS
+# Observe enabled fleet units and catch hub activation.path retrigger failures.
+systemctl --failed --no-pager
+systemctl status vegetableos-activation.path --no-pager
+for unit in vegetableos-adoption.service vegetableos-adoption-config.service vegetableos-adoption-config.timer vegetableos-activation.service vegetableos-activation.path vegetableos-fleet-agent.service; do
+  [[ $(systemctl is-enabled "$unit") == enabled ]]
+  [[ $(systemctl show -p ActiveState --value "$unit") != failed ]]
+done
+echo INSTALLER-FLEET-UNITS-PASS
 echo S8-HUB-ASSERTIONS-PASS
 if [[ ! -e /var/lib/veg-hub-drill ]]; then
   # An old acknowledgement must not cover another owner hostname, even after

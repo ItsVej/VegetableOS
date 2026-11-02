@@ -625,5 +625,7 @@ Validation (all local, CARGO_INCREMENTAL=0):
 M1: non-contract repositories keep any hosted runner (as on master). Fleet labels (self-hosted, vegetableos*) and unresolved labels (expressions, objects) may carry only reads plus issues/pull-requests writes (row 17); otherwise "fleet or unresolved runner with write permissions". Tests cover macos-latest, ubuntu-24.04, [windows-latest], matrix expressions, vegetableos-ci read/comment, and refusals for contents: write on fleet, [self-hosted, vegetableos-ci] and expression labels. mise run check passed locally.
 ````
 
+Integration changes and their independent review: [restack review](../p8/restack-p6-p8.md) (added by P8T3).
+
 Later gate correction: the review model was aligned to `veg_common::DEFAULT_MODEL`
 (`gpt-6.1-sol`), with a regression test tying the workflow to that constant.

@@ -364,8 +364,8 @@ hour, root-owned journal with certificate fingerprints and no keys), and
 `adoption-sign {domain,message}` (only `VegetableOS/hub-adoption/v1\0` and
 `VegetableOS/hub-provision/v1\0`, exact framed transcript, existing size caps).
 Unknown fields and arbitrary signature domains are refused. Only leaf
-certificates and keys leave root. Node leaf keys still pass through hub pending
-provisioning state until delivery: a compromised hub can steal them. Moving to
+certificates and keys leave root. Node leaf keys still pass through the hub during provisioning, including its
+retained provisioning database: a compromised hub can steal them. Moving to
 node-generated keys is a follow-up, not implemented here.
 
 Root preparation checks the fleet/identity binding. Systemd LoadCredential
@@ -374,3 +374,56 @@ private keys. The adoption database is hub-owned in veg-hub state and holds no
 CA or hub identity private material. The bootstrap listener requires root-owned
 systemd socket activation on the chosen LAN address:443. The hub receives the
 fd through standard input and has no CAP_NET_BIND_SERVICE.
+## Multi-node activation and operation (T3)
+
+The installed node's adoption service waits for the node-verified commit. The
+activation supervisor validates both certificate/key pairs, fleet certificate
+chains, validity and exact issued node SAN. It atomically installs host-only TLS
+material as root mode 0600, without a CA signing key, and retries the hostname
+from the durable receipt. It runs again at boot. The authenticated fleet agent
+reports liveness/tasks every 30 seconds independently of command execution.
+Telemetry reconciles a committed node whose final adoption ack was lost.
+
+The hub's installer role and fleet media enable local adoption configuration
+reconciliation. It uses the locally registered public owner record and installed
+public SSH keys; it never fabricates an owner when none is registered. A timer
+retries after local registration and LAN address changes. No fleet media leaves
+the bootstrap endpoint disabled. The configuration service checks a physical
+uplink, installs an nftables non-uplink ingress drop for bootstrap/node ports and
+binds bootstrap TLS to that uplink's LAN address. The hub receives a root-bound socket and no capabilities; nftables runs in the
+separate root configuration service.
+Existing workspace/runner fences remain in force.
+
+Remote nodes poll a certificate-bound command queue over TLS 1.3 to port 9443.
+The hub routes by immutable internal ID, never a display name or supplied
+address. A node can receive and return only its own commands. Only the existing
+node control parser executes, and envelope widening still requires that node's
+passkey verification. Unknown/offline nodes refuse with explicit errors. A
+command is delivered at most once; network loss after dispatch reports an
+unknown outcome and must not trigger automatic replay. Pending operations stay
+node-authoritative; the hub's bounded queue is not durable across restart.
+
+Remote server certificates use the node's own DNS identity, never
+`veg-hub.local`, so a stolen node bundle cannot impersonate the hub. Existing
+remote receipts issued before T3 with a hub-name server leaf must be reissued
+before using multi-node transport. Remote leaf renewal/CA rotation needs an
+owner-managed reissuance workflow; T3 does not distribute a CA private key.
+
+Canopy's overview includes all adoption records plus the local hub, with display
+names and icons. `/owner/tasks` and `/owner/completions` project per-node reports;
+`/owner/ledgers` returns seven days of node-attributed nightly exports. Exports
+remain untrusted data regardless of embedded trust labels. See
+[multi-node validation](testing/multinode.md) for hermetic and live evidence.
+
+The root control grammar additionally permits argument-free `activate` and
+`adoption-fence` (fixed `inet veg_adoption` table query); panic uses the existing
+closed verb. The hub never invokes systemd-run or nft. Root bootstrap reloads
+its generated socket and credential preparation on LAN configuration changes.
+A missing nft table disables the listener. Local panic keeps its 900-second
+root-service budget while concurrent fleet panic responses return within nine
+seconds. Ready still comes only from authenticated telemetry.
+
+Residual risks (accepted for the beta):
+
+- The hub unit uses `StandardInput=socket` for the adoption socket. If that socket unit itself fails to start (for example, port 443 already taken on the chosen address), systemd will not start the hub. Bootstrap and fence failures degrade to "adoption disabled" as intended; `FreeBind=yes` and `Wants=` make the remaining case unlikely.
+- Unauthenticated LAN hellos and provisioning deliveries share one root signing budget (4 concurrent, 32 per second). A LAN peer can delay adoption deliveries but cannot stall the owner API, the node API or panic.

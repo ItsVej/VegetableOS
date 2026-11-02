@@ -220,7 +220,7 @@
     }
   },
   "info": {
-    "description": "Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens.",
+    "description": "Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. Adopted nodes use a certificate-bound polling relay; unknown and offline nodes fail closed. Thaw retains revoked tokens.",
     "title": "VegetableOS owner API",
     "version": "0.1.0"
   },
@@ -354,6 +354,37 @@
         "summary": "GET /owner/completions"
       }
     },
+    "/owner/ledgers": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/ledgers"
+      }
+    },
     "/owner/metrics": {
       "get": {
         "parameters": [],
@@ -392,6 +423,37 @@
           }
         ],
         "summary": "GET /owner/metrics"
+      }
+    },
+    "/owner/nodes": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes"
       }
     },
     "/owner/nodes/{node}/bot": {

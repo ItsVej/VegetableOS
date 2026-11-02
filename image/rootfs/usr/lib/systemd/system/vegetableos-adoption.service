@@ -1,0 +1,19 @@
+[Unit]
+Description=Wait for node-verified fleet adoption
+After=network-online.target vegetableos-firstboot.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/vegetableos/fleet.json
+ConditionKernelCommandLine=!veg.install
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/grep -qx node /etc/vegetableos/role
+ExecStart=/usr/bin/veg-node adopt-fleet
+ExecStartPost=/usr/bin/systemctl --no-block restart vegetableos-activation.service vegetableos-fleet-agent.service
+TimeoutStartSec=infinity
+Restart=on-failure
+RestartSec=30
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

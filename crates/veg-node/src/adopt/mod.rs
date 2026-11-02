@@ -11,6 +11,8 @@ use zeroize::Zeroizing;
 pub mod fleet;
 mod service;
 pub use service::serve;
+#[cfg(feature = "test-support")]
+pub use service::test_listener;
 const ERROR: &str = "adoption rejected";
 pub type Result<T> = std::result::Result<T, &'static str>;
 
@@ -54,6 +56,12 @@ impl Pending {
             secret,
             public,
         })
+    }
+    /// Pairing code access for cross-crate listener tests only.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn test_pairing_code(&self) -> String {
+        identity::hex(&self.secret).clone()
     }
     /// Explicitly write only to a locally opened console, never stdout/journal.
     /// # Errors
@@ -121,6 +129,10 @@ impl Pending {
         }
         let plaintext = self.decrypt(e)?;
         validate_payload(&plaintext)?;
+        let payload: Provisioning = serde_json::from_slice(&plaintext).map_err(|_| ERROR)?;
+        if let Some(node_id) = payload.node_credential["node_id"].as_str() {
+            crate::activation::validate_identity(node_id, &self.public).map_err(|_| ERROR)?;
+        }
         verify_membership(&self.public, &plaintext, &e.operation, now)?;
         store
             .adopt(&e.owner, &e.operation, e.assertion.clone(), &plaintext, now)

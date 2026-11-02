@@ -1,5 +1,6 @@
 [Unit]
 Description=Prepare hub leaf credentials from root-owned node enrollment
+After=vegetableos-adoption-config.service
 Before=vegetableos-hub.service
 [Service]
 Type=oneshot

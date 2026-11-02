@@ -18,3 +18,10 @@ enable vegetableos-fleet-discovery.service
 
 # Enable only after private staging and workspace routing have been provisioned.
 disable veg-publisher@.service
+
+enable vegetableos-adoption.service
+enable vegetableos-activation.service
+enable vegetableos-fleet-agent.service
+enable vegetableos-adoption-config.service
+enable vegetableos-adoption-config.timer
+enable vegetableos-activation.path

@@ -18,6 +18,8 @@ use tokio::sync::Mutex;
 
 pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/status"),
+    ("get", "/owner/nodes"),
+    ("get", "/owner/ledgers"),
     ("get", "/owner/nodes/{node}/bot"),
     ("post", "/owner/nodes/{node}/bot"),
     ("get", "/owner/metrics"),
@@ -38,6 +40,10 @@ pub const ROUTES: &[(&str, &str)] = &[
 ];
 type Shared = Arc<Mutex<Inbox>>;
 type Result<T> = std::result::Result<Json<T>, (StatusCode, String)>;
+/// Local node commands, panic included, keep their full budget. The fleet panic response is
+/// bounded by its own short wait; the unit keeps running so `panic_node` can wait out the
+/// 60 s workspace lock and then freeze or force-stop every VM.
+const NODE_COMMAND_RUNTIME_SECS: u64 = 900;
 #[allow(clippy::needless_pass_by_value)] // map_err consumes errors.
 fn error(e: impl ToString) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, e.to_string())
@@ -53,6 +59,8 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/nodes/{node}/bot") => get(bot_status),
             ("post", "/owner/nodes/{node}/bot") => post(bot_request),
             ("get", "/owner/status") => get(|| async { Json(json!({"status":"ok"})) }),
+            ("get", "/owner/nodes") => get(nodes),
+            ("get", "/owner/ledgers") => get(ledgers),
             ("get", "/owner/metrics") => get(metric_nodes),
             ("get", "/owner/nodes/{node}/metrics") => get(node_metrics),
             ("get", "/owner/nodes/{node}/workspaces/{workspace}/metrics") => get(workspace_metrics),
@@ -91,6 +99,47 @@ fn routes(inbox: Shared) -> Router {
         ))
         .with_state(inbox)
 }
+async fn nodes(State(s): State<Shared>) -> Result<Value> {
+    fleet_nodes(&s).await
+}
+pub(crate) async fn fleet_nodes(s: &Shared) -> Result<Value> {
+    let inbox = s.lock().await;
+    let mut rows = std::collections::BTreeMap::new();
+    if let Some(hub) = &inbox.adoption {
+        let hub = hub.lock().map_err(error)?;
+        let enrolled = hub.enrolled().map_err(error)?;
+        for machine in hub.list().map_err(error)? {
+            let id = format!("node-{}", &machine.fingerprint[..58]);
+            rows.insert(
+                id.clone(),
+                json!({"node":id,"name":machine.name,"state":if enrolled.contains(&id) && !matches!(machine.state.as_str(), "Ready" | "Offline") { "Offline" } else { machine.state.as_str() }}),
+            );
+        }
+    }
+    if let Ok(bytes) = std::fs::read("/var/lib/vegetableos-hub-public/identity.json")
+        && let Ok(identity) = serde_json::from_slice::<Value>(&bytes)
+        && let Some(id) = identity["node_id"].as_str()
+    {
+        rows.insert(id.into(), json!({"node":id,"name":rows.get(id).and_then(|r| r["name"].as_str()).unwrap_or("This machine (hub)"),"state":"Ready"}));
+    }
+    for (id, seen) in &inbox.relay.seen {
+        let row = rows
+            .entry(id.clone())
+            .or_insert_with(|| json!({"node":id,"name":id}));
+        row["state"] = json!(if crate::rollup::now().saturating_sub(*seen) >= 120 {
+            "Offline"
+        } else {
+            "Ready"
+        });
+    }
+    Ok(Json(json!(rows.into_values().collect::<Vec<_>>())))
+}
+async fn ledgers(State(s): State<Shared>) -> Result<Value> {
+    crate::rollup::run(&s, |store| store.ledgers())
+        .await
+        .map(Json)
+        .map_err(error)
+}
 async fn metric_nodes(State(s): State<Shared>) -> Result<Value> {
     crate::rollup::run(&s, |store| store.nodes())
         .await
@@ -126,6 +175,8 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         (
             "GET",
             "/owner/approvals"
+            | "/owner/nodes"
+            | "/owner/ledgers"
             | "/owner/nodes/{node}/bot"
             | "/owner/metrics"
             | "/owner/nodes/{node}/metrics"
@@ -149,7 +200,17 @@ fn classify(method: &str, path: &str) -> Route<'static> {
     }
 }
 /// P4T1 enrolls only the local node. Never derive SSH destinations from request data.
-pub(crate) async fn node(node: String, args: Vec<String>) -> Result<Value> {
+pub(crate) async fn node(inbox: Shared, node: String, args: Vec<String>) -> Result<Value> {
+    let local = std::fs::read("/var/lib/vegetableos-hub-public/identity.json")
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    if local.as_ref().and_then(|v| v["node_id"].as_str()) != Some(node.as_str()) {
+        return crate::aggregate::dispatch(inbox, node, args).await;
+    }
+    local_node(node, args).await
+}
+// Local-only control transport, also used before the first owner is registered.
+pub(crate) async fn local_node(node: String, args: Vec<String>) -> Result<Value> {
     tokio::task::spawn_blocking(move || {
         let identity: Value = serde_json::from_slice(
             &std::fs::read("/var/lib/vegetableos-hub-public/identity.json").map_err(error)?,
@@ -165,7 +226,9 @@ pub(crate) async fn node(node: String, args: Vec<String>) -> Result<Value> {
             std::os::unix::net::UnixStream::connect("/run/vegetableos/node-control.sock")
                 .map_err(error)?;
         socket
-            .set_read_timeout(Some(std::time::Duration::from_mins(15)))
+            .set_read_timeout(Some(std::time::Duration::from_secs(
+                NODE_COMMAND_RUNTIME_SECS,
+            )))
             .map_err(error)?;
         socket
             .set_write_timeout(Some(std::time::Duration::from_secs(5)))
@@ -176,11 +239,7 @@ pub(crate) async fn node(node: String, args: Vec<String>) -> Result<Value> {
         }
         socket.write_all(&bytes).map_err(error)?;
         socket.shutdown(std::net::Shutdown::Write).map_err(error)?;
-        let mut bytes = Vec::new();
-        socket
-            .take(1024 * 1024 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(error)?;
+        let bytes = control_response(&mut socket)?;
         if bytes.len() > 1024 * 1024 {
             return Err(error("control response too large"));
         }
@@ -197,6 +256,42 @@ pub(crate) async fn node(node: String, args: Vec<String>) -> Result<Value> {
     })
     .await
     .map_err(error)?
+}
+fn control_response(
+    socket: &mut std::os::unix::net::UnixStream,
+) -> std::result::Result<Vec<u8>, (StatusCode, String)> {
+    let mut bytes = Vec::new();
+    socket
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| outcome_unknown())?;
+    if bytes.is_empty() {
+        return Err(outcome_unknown());
+    }
+    Ok(bytes)
+}
+#[test]
+fn local_timeout_and_killed_command_have_unknown_outcome() {
+    use std::os::unix::net::UnixStream;
+    let (mut client, server) = UnixStream::pair().unwrap();
+    client
+        .set_read_timeout(Some(std::time::Duration::from_millis(10)))
+        .unwrap();
+    assert_eq!(
+        control_response(&mut client).unwrap_err(),
+        outcome_unknown()
+    );
+    drop(server);
+    assert_eq!(
+        control_response(&mut client).unwrap_err(),
+        outcome_unknown()
+    );
+}
+fn outcome_unknown() -> (StatusCode, String) {
+    (
+        StatusCode::GATEWAY_TIMEOUT,
+        "outcome unknown; do not automatically retry".into(),
+    )
 }
 async fn approvals(State(s): State<Shared>) -> Json<Value> {
     Json(json!(
@@ -226,7 +321,12 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
     {
         return Err(error("operation is not pending"));
     }
-    let result = node(op.node.clone(), vec!["apply".into(), canonical.to_string()]).await?;
+    let result = node(
+        s.clone(),
+        op.node.clone(),
+        vec!["apply".into(), canonical.to_string()],
+    )
+    .await?;
     s.lock()
         .await
         .requests
@@ -234,7 +334,7 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
     Ok(result)
 }
 async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value> {
-    let pending = node(node_id.clone(), args).await?;
+    let pending = node(s.clone(), node_id.clone(), args).await?;
     let mut inbox = s.lock().await;
     if inbox.requests.len() >= 128 {
         return Err((StatusCode::TOO_MANY_REQUESTS, "queue full".into()));
@@ -251,11 +351,11 @@ async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value>
     }
     Ok(pending)
 }
-async fn paused_tasks(Path(n): Path<String>) -> Result<Value> {
-    node(n, vec!["paused-tasks".into()]).await
+async fn paused_tasks(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    node(s, n, vec!["paused-tasks".into()]).await
 }
-async fn templates(Path(n): Path<String>) -> Result<Value> {
-    node(n, vec!["templates".into()]).await
+async fn templates(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    node(s, n, vec!["templates".into()]).await
 }
 async fn template(
     State(s): State<Shared>,
@@ -276,8 +376,8 @@ async fn clear_pause(
 async fn thaw(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
     prepare(s, n, vec!["prepare-thaw".into()]).await
 }
-async fn panic_node(Path(n): Path<String>) -> Result<Value> {
-    node(n, vec!["panic".into()]).await
+async fn panic_node(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    node(s, n, vec!["panic".into()]).await
 }
 async fn panic_fleet(State(s): State<Shared>) -> Result<Value> {
     let identity: Value = serde_json::from_slice(
@@ -286,16 +386,41 @@ async fn panic_fleet(State(s): State<Shared>) -> Result<Value> {
     .map_err(error)?;
     let mut nodes: std::collections::BTreeSet<String> =
         s.lock().await.telemetry.keys().cloned().collect();
+    if let Some(hub) = &s.lock().await.adoption {
+        nodes.extend(hub.lock().map_err(error)?.enrolled().map_err(error)?);
+    }
     nodes.insert(
         identity["node_id"]
             .as_str()
             .ok_or_else(|| error("identity"))?
             .into(),
     );
+    panic_nodes(s, nodes).await
+}
+async fn panic_nodes(s: Shared, nodes: std::collections::BTreeSet<String>) -> Result<Value> {
     let mut results = Vec::new();
     let mut failed = false;
+    let mut pending = tokio::task::JoinSet::new();
     for n in nodes {
-        match node(n.clone(), vec!["panic".into()]).await {
+        let s = s.clone();
+        pending.spawn(async move {
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(9),
+                node(s, n.clone(), vec!["panic".into()]),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                Err((
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "outcome unknown; do not automatically retry".into(),
+                ))
+            });
+            (n, result)
+        });
+    }
+    while let Some(result) = pending.join_next().await {
+        let (n, result) = result.map_err(error)?;
+        match result {
             Ok(v) => results.push(json!({"node":n,"result":v.0})),
             Err((_, e)) => {
                 failed = true;
@@ -326,13 +451,17 @@ async fn completions(State(s): State<Shared>) -> Json<Value> {
     projection(s, "completions").await
 }
 
-async fn bot_status(Path(n): Path<String>) -> Result<Value> {
-    node(n, vec!["bot-status".into()]).await
+async fn bot_status(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    node(s, n, vec!["bot-status".into()]).await
 }
-async fn bot_request(Path(n): Path<String>, Json(v): Json<Value>) -> Result<Value> {
+async fn bot_request(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    Json(v): Json<Value>,
+) -> Result<Value> {
     // The node validates, pins and persists the exact desired team configuration.
     // There is deliberately no install/apply/approval endpoint here.
-    node(n, vec!["request-bot".into(), v.to_string()]).await
+    node(s, n, vec!["request-bot".into(), v.to_string()]).await
 }
 
 #[cfg(test)]
@@ -482,7 +611,9 @@ mod tests {
         for (method, pattern) in ROUTES {
             assert_ne!(classify(&method.to_uppercase(), pattern), Route::Unknown);
             let uri = pattern.replace("{node}", "a").replace("{name}", "template");
-            let response = router_session(Arc::default(), path.clone(), uid)
+            let inbox: Shared = Arc::default();
+            inbox.lock().await.relay.seen.insert("a".into(), 0);
+            let response = router_session(inbox, path.clone(), uid)
                 .oneshot(
                     axum::http::Request::builder()
                         .method(method.to_uppercase().as_str())
@@ -594,5 +725,138 @@ mod tests {
                 .unwrap();
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
         }
+    }
+}
+
+#[cfg(test)]
+mod multinode_remediation {
+    use super::*;
+    async fn next(s: &Shared, node: &str) -> Value {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let command = crate::aggregate::exchange(&mut *s.lock().await, node, &Value::Null);
+                if !command.is_null() {
+                    return command;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+    #[tokio::test]
+    async fn multinode_panic_does_not_wait_for_stale_online_peer() {
+        let s: Shared = Arc::default();
+        for n in ["a-stale", "z-live"] {
+            s.lock()
+                .await
+                .relay
+                .seen
+                .insert(n.into(), crate::rollup::now() - 60);
+        }
+        let state = s.clone();
+        let started = std::time::Instant::now();
+        let task = tokio::spawn(async move {
+            panic_nodes(state, ["a-stale".into(), "z-live".into()].into()).await
+        });
+        let cmd = next(&s, "z-live").await;
+        assert_eq!(cmd["args"], json!(["panic"]));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        crate::aggregate::exchange(
+            &mut *s.lock().await,
+            "z-live",
+            &json!({"id":cmd["id"],"result":{"contained":true}}),
+        );
+        let result = tokio::time::timeout(std::time::Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        let rows: Value = serde_json::from_str(&result.1).unwrap();
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["node"] == "z-live" && v["result"]["contained"] == true)
+        );
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["node"] == "a-stale"
+                    && v["error"] == "outcome unknown; do not automatically retry")
+        );
+    }
+    #[tokio::test]
+    async fn multinode_prepare_approve_forwards_and_verifier_refuses() {
+        let s: Shared = Arc::default();
+        let n = "remote";
+        s.lock()
+            .await
+            .relay
+            .seen
+            .insert(n.into(), crate::rollup::now());
+        let operation = veg_common::authz::Operation {
+            kind: "thaw".into(),
+            node: n.into(),
+            target: "node".into(),
+            parameters: std::collections::BTreeMap::default(),
+            id: [9; 32],
+            expires: u64::MAX,
+        };
+        let state = s.clone();
+        let task =
+            tokio::spawn(
+                async move { prepare(state, n.into(), vec!["prepare-thaw".into()]).await },
+            );
+        let cmd = next(&s, n).await;
+        assert_eq!(cmd["args"], json!(["prepare-thaw"]));
+        assert!(crate::aggregate::exchange(&mut *s.lock().await, n, &Value::Null).is_null());
+        crate::aggregate::exchange(
+            &mut *s.lock().await,
+            n,
+            &json!({"id":cmd["id"],"result":{"operation":operation}}),
+        );
+        let _ = task.await.unwrap().unwrap();
+        let state = s.clone();
+        let expected = operation.clone();
+        let task = tokio::spawn(async move {
+            approve(
+                State(state),
+                Json(Approval {
+                    operation: expected,
+                    assertion: json!({}),
+                }),
+            )
+            .await
+        });
+        let cmd = next(&s, n).await;
+        assert_eq!(cmd["args"][0], "apply");
+        let forwarded: Value = serde_json::from_str(cmd["args"][1].as_str().unwrap()).unwrap();
+        assert_eq!(forwarded, json!({"operation":operation,"assertion":{}}));
+        // Exercise the same deterministic verifier used by node control.
+        let dir = tempfile::tempdir().unwrap();
+        let mut verifier =
+            veg_common::authz::Store::open(&dir.path().join("authorization"), n).unwrap();
+        let assertion = serde_json::from_value(json!({
+            "id":"AQID", "rawId":[1,2,3], "type":"public-key",
+            "response":{"clientDataJSON":[1], "authenticatorData":[1], "signature":[1]}, "extensions":{}
+        })).unwrap();
+        assert!(verifier.consume(&operation, &assertion).is_err());
+        crate::aggregate::exchange(
+            &mut *s.lock().await,
+            n,
+            &json!({"id":cmd["id"],"result":{"error":"verifier refused"}}),
+        );
+        assert_eq!(task.await.unwrap().unwrap_err().1, "node refused operation");
+    }
+}
+
+#[cfg(test)]
+mod runtime_budget {
+    #[test]
+    fn local_panic_unit_outlives_the_workspace_lock_wait() {
+        // panic_node waits up to 60 s for the workspace lock before freezing or force-stopping.
+        const _: () = assert!(super::NODE_COMMAND_RUNTIME_SECS >= 60 + 120);
     }
 }

@@ -10,7 +10,7 @@
 
 Live GARM fixture, SELinux/Quadlet, sustained queue wait, JIT expiry/cancellation, restart recovery and manual fallback. T2 adapter contract is integrated in this stack but live interoperability remains unverified.
 
-Integration changes and their independent review: `reviews/p8/restack-p6-p8.md` (added by P8T3).
+Integration changes and their independent review: [restack review](../p8/restack-p6-p8.md) (added by P8T3).
 
 ## Review rounds
 

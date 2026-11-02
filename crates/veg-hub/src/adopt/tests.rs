@@ -29,7 +29,7 @@ fn assertion(op: &Operation) -> Value {
 }
 fn hub(path: &Path) -> Shared {
     let (identity_key, _) = identity::generate().unwrap();
-    Hub::open(path,Config { fleet_id:"11111111-1111-4111-8111-111111111111".into(),identity_key:identity_key.to_string(),owner:owner(),owner_ssh_keys:vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key".into()],interface:"test".into(),listen:"127.0.0.1:0".parse().unwrap() },veg_common::tls::FleetTls::generate("hub").unwrap().serving()).unwrap()
+    Hub::open(path,Config {  fleet_id:"11111111-1111-4111-8111-111111111111".into(),identity_key:identity_key.to_string(),owner:owner(),owner_ssh_keys:vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key".into()],interface:"test".into(),listen:"127.0.0.1:0".parse().unwrap() },veg_common::tls::FleetTls::generate("hub").unwrap().serving()).unwrap()
 }
 fn machine(n: u8) -> Machine {
     Machine {
@@ -1151,6 +1151,239 @@ async fn slow_root_signer_leaves_owner_route_available() {
     pause.wait();
     signer.await.unwrap().unwrap();
     assert_eq!(response.unwrap().unwrap().status(), StatusCode::OK);
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // Keep the complete cross-node security scenario together.
+async fn multinode_real_tls_stolen_credential_is_bound_to_one_node() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio_rustls::rustls::{
+        self,
+        pki_types::{PrivatePkcs8KeyDer, ServerName},
+    };
+    let h = hub(Path::new(":memory:"));
+    let mut clients = Vec::new();
+    {
+        let hub = h.lock().unwrap();
+        for n in [21, 22] {
+            let mut m = machine(n);
+            m.state = "Delivered".into();
+            let mut credential: veg_common::tls::FleetTls =
+                serde_json::from_slice(&serde_json::to_vec(&hub.tls).unwrap()).unwrap();
+            credential.node_id = format!("node-{}", &m.fingerprint[..58]);
+            credential.renew_node_leaves().unwrap();
+            hub.db
+                .execute(
+                    "INSERT INTO machines(fingerprint,record,client) VALUES(?,?,?)",
+                    params![
+                        m.fingerprint,
+                        serde_json::to_string(&m).unwrap(),
+                        credential.client
+                    ],
+                )
+                .unwrap();
+            clients.push(credential);
+        }
+    }
+    let tls = Arc::new(h.lock().unwrap().tls.serving());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config().unwrap()));
+    let inbox = Arc::new(tokio::sync::Mutex::new(crate::nodeapi::Inbox {
+        adoption: Some(h.clone()),
+        ..Default::default()
+    }));
+    let serve = tokio::spawn(async move {
+        crate::serve_nodes(listener, acceptor, tls, inbox, Duration::from_secs(3600))
+            .await
+            .unwrap();
+    });
+    let stolen = &clients[1];
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(stolen.ca.clone().into()).unwrap();
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_protocol_versions(&[&rustls::version::TLS13])
+    .unwrap()
+    .with_root_certificates(roots)
+    .with_client_auth_cert(
+        vec![stolen.client.clone().into()],
+        PrivatePkcs8KeyDer::from(stolen.client_key.clone()).into(),
+    )
+    .unwrap();
+    for (method, path, status) in [
+        (
+            "POST",
+            format!("/nodes/{}/telemetry", stolen.node_id),
+            "204",
+        ),
+        (
+            "POST",
+            format!("/nodes/{}/telemetry", clients[0].node_id),
+            "403",
+        ),
+        (
+            "POST",
+            format!("/nodes/{}/control", clients[0].node_id),
+            "403",
+        ),
+        (
+            "POST",
+            format!("/nodes/{}/ledger", clients[0].node_id),
+            "403",
+        ),
+        (
+            "GET",
+            format!("/owner/nodes/{}/metrics", clients[0].node_id),
+            "404",
+        ),
+        ("GET", "/owner/status".into(), "404"),
+        ("POST", "/owner/approvals".into(), "404"),
+    ] {
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(config.clone()));
+        let socket = tokio::net::TcpStream::connect(address).await.unwrap();
+        let mut stream = connector
+            .connect(ServerName::try_from("veg-hub.local").unwrap(), socket)
+            .await
+            .unwrap();
+        stream.write_all(format!("{method} {path} HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}").as_bytes()).await.unwrap();
+        let mut response = Vec::new();
+        let _ = stream.read_to_end(&mut response).await;
+        assert!(
+            String::from_utf8_lossy(&response).starts_with(&format!("HTTP/1.1 {status}")),
+            "{path}: {}",
+            String::from_utf8_lossy(&response)
+        );
+    }
+    assert_eq!(
+        h.lock()
+            .unwrap()
+            .list()
+            .unwrap()
+            .iter()
+            .filter(|m| m.state == "Ready")
+            .count(),
+        1
+    );
+    serve.abort();
+    assert!(serve.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
+async fn multinode_hub_delivers_to_real_console_listener() {
+    let dir = tempfile::tempdir().unwrap();
+    let h = hub(&dir.path().join("hub.sqlite"));
+    let pending = veg_node::adopt::Pending::new().unwrap();
+    let code = pending.test_pairing_code();
+    let fp = identity::digest_hex(&pending.public);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let machine = Machine {
+        fingerprint: fp.clone(),
+        public_key: pending.public.clone(),
+        address: Some(listener.local_addr().unwrap()),
+        state: "Awaiting approval".into(),
+        model: "test".into(),
+        disk_serial: "test".into(),
+        name: String::new(),
+    };
+    h.lock()
+        .unwrap()
+        .db
+        .execute(
+            "INSERT INTO machines(fingerprint,record) VALUES(?,?)",
+            params![fp, serde_json::to_string(&machine).unwrap()],
+        )
+        .unwrap();
+    let node_dir = dir.path().join("node");
+    let check_dir = node_dir.clone();
+    let listener_task = tokio::task::spawn_blocking(move || {
+        let mut store = veg_common::authz::Store::open(&node_dir, "local").unwrap();
+        veg_node::adopt::test_listener(listener, pending, &mut store).unwrap();
+    });
+    let prepared = prepare(
+        State(h.clone()),
+        Json(Selection {
+            machines: BTreeMap::from([(fp.clone(), "Carrot".into())]),
+        }),
+    )
+    .await
+    .unwrap()
+    .0;
+    let operation: Operation = serde_json::from_value(prepared["operation"].clone()).unwrap();
+    let _ = deliver(
+        State(h.clone()),
+        Json(Delivery {
+            id: identity::hex(&operation.id),
+            assertion: assertion(&operation),
+            codes: BTreeMap::from([(fp, code)]),
+        }),
+    )
+    .await
+    .unwrap();
+    listener_task.await.unwrap();
+    assert!(
+        veg_common::authz::Store::open(&check_dir, "local")
+            .unwrap()
+            .adoption_receipt()
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(h.lock().unwrap().list().unwrap()[0].state, "Delivered");
+}
+
+#[test]
+fn multinode_refuses_legacy_hub_leaf_as_node_client() {
+    let dir = tempfile::tempdir().unwrap();
+    let shared = hub(&dir.path().join("state.sqlite"));
+    let h = shared.lock().unwrap();
+    let fp = identity::digest_hex(&[1; 32]);
+    h.db.execute(
+        "INSERT INTO machines(fingerprint,record,client) VALUES (?1,?2,?3)",
+        params![fp, "{}", h.tls.server],
+    )
+    .unwrap();
+    assert!(h.principal(&h.tls.server).is_none());
+}
+
+#[tokio::test]
+async fn fleet_nodes_preserves_database_heartbeat_and_pending_state() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = hub(&dir.path().join("adoption.sqlite"));
+    for (n, enrolled, seen, expected) in [
+        (1, true, None, "Offline"),
+        (2, true, Some(now()), "Ready"),
+        (3, false, None, "Awaiting approval"),
+        (4, true, Some(now() - 120), "Offline"),
+    ] {
+        let machine = machine(n);
+        hub.lock()
+            .unwrap()
+            .db
+            .execute(
+                "INSERT INTO machines(fingerprint,record,client,last_seen) VALUES(?1,?2,?3,?4)",
+                params![
+                    machine.fingerprint,
+                    serde_json::to_string(&machine).unwrap(),
+                    enrolled.then_some(vec![1u8]),
+                    seen.map(|v| i64::try_from(v).unwrap())
+                ],
+            )
+            .unwrap();
+        let inbox = Arc::new(tokio::sync::Mutex::new(crate::nodeapi::Inbox {
+            adoption: Some(hub.clone()),
+            ..Default::default()
+        }));
+        let rows = crate::api::fleet_nodes(&inbox).await.unwrap().0;
+        let id = format!("node-{}", &machine.fingerprint[..58]);
+        let row = rows
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["node"] == id)
+            .unwrap();
+        assert_eq!(row["state"], expected);
+    }
 }
 
 #[test]

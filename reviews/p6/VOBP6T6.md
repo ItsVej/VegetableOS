@@ -10,7 +10,7 @@
 
 ProBook image built with these fixes: real bootc/composefs boot-time generator and publisher mounts after reboot; idle-hub export with fleet-MCP ledger coverage and no root-owned WAL/SHM; owner-plane VM suite; image units.sh; root-only generator test.
 
-Integration changes and their independent review: `reviews/p8/restack-p6-p8.md` (added by P8T3).
+Integration changes and their independent review: [Phase 6–8 restack](../p8/restack-p6-p8.md).
 
 ## Review rounds
 

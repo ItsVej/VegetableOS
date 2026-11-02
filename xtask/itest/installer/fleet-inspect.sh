@@ -88,5 +88,13 @@ find -H /etc /var /root "$(bootctl --print-esp-path)" -xdev -type f \
     [[ $rc = 1 ]]
   ' _ "$CREDENTIALS_DIRECTORY/fixture-secrets" {} +
 echo "S12-$role-SECRET-SCAN-PASS"
+# Observe enabled fleet units and catch hub activation.path retrigger failures.
+systemctl --failed --no-pager
+systemctl status vegetableos-activation.path --no-pager
+for unit in vegetableos-adoption.service vegetableos-adoption-config.service vegetableos-adoption-config.timer vegetableos-activation.service vegetableos-activation.path vegetableos-fleet-agent.service; do
+  [[ $(systemctl is-enabled "$unit") == enabled ]]
+  [[ $(systemctl show -p ActiveState --value "$unit") != failed ]]
+done
+echo INSTALLER-FLEET-UNITS-PASS
 echo "S12-$role-INSPECT-PASS"
 systemctl poweroff

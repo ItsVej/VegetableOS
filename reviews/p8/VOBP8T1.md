@@ -10,7 +10,7 @@
 
 Real LAN and installed hardware adoption, hardware passkey, physical power-loss/restart drills and live T2 interoperability. Hermetic exchanges do not replace these runs.
 
-Integration changes and their independent review: `reviews/p8/restack-p6-p8.md` (added by P8T3).
+Integration changes and their independent review: [Phase 6–8 restack](../p8/restack-p6-p8.md).
 
 ## Review rounds
 

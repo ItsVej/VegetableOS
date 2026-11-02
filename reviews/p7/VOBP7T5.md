@@ -10,7 +10,7 @@
 
 Production release key provisioning/backup and trusted pin swap; owner tag protection/public GHCR checks; real tag build, actual ISO size measurement, signed release publication and CLI/browser downloaded ISO/manifest/signature verification.
 
-Integration changes and their independent review: `reviews/p8/restack-p6-p8.md` (added by P8T3).
+Integration changes and their independent review: [Phase 6–8 restack](../p8/restack-p6-p8.md).
 
 ## Review rounds
 

@@ -112,6 +112,10 @@ impl Session {
         // pinned identity signature authenticates the whole ciphertext instead.
         let plaintext = pending.decrypt_with_secret(&envelope, &[])?;
         super::validate_payload(&plaintext)?;
+        let payload: super::Provisioning = serde_json::from_slice(&plaintext).map_err(|_| ERROR)?;
+        if let Some(node_id) = payload.node_credential["node_id"].as_str() {
+            crate::activation::validate_identity(node_id, &pending.public).map_err(|_| ERROR)?;
+        }
         if store.has_owner().map_err(|_| ERROR)? {
             // Only acknowledge a resend of the committed provisioning, never
             // apply it again or re-consume its (possibly now expired) operation.
@@ -161,13 +165,30 @@ pub fn discover(
     if !veg_common::validation::valid_uuid(fleet_id) {
         return Err(ERROR);
     }
+    discover_hubs(daemon, Some(fleet_id), timeout)
+}
+
+/// Discover candidates without media; installed fleet TLS still authenticates them.
+/// # Errors
+/// Ambiguous or missing discovery fails closed.
+pub fn discover_telemetry(
+    daemon: &ServiceDaemon,
+    timeout: Duration,
+) -> Result<Vec<std::net::SocketAddr>> {
+    discover_hubs(daemon, None, timeout)
+}
+fn discover_hubs(
+    daemon: &ServiceDaemon,
+    fleet_id: Option<&str>,
+    timeout: Duration,
+) -> Result<Vec<std::net::SocketAddr>> {
     let receiver = daemon.browse(crate::fleet::SERVICE).map_err(|_| ERROR)?;
     let deadline = Instant::now() + timeout;
     let mut hubs = std::collections::BTreeMap::new();
     while Instant::now() < deadline {
         if let Ok(ServiceEvent::ServiceResolved(info)) =
             receiver.recv_timeout(Duration::from_millis(100))
-            && info.get_property_val_str("fleet") == Some(fleet_id)
+            && fleet_id.is_none_or(|id| info.get_property_val_str("fleet") == Some(id))
             && info.get_property_val_str("role") == Some("hub")
         {
             hubs.insert(
@@ -182,13 +203,15 @@ pub fn discover(
     daemon
         .stop_browse(crate::fleet::SERVICE)
         .map_err(|_| ERROR)?;
-    if hubs.len() != 1 {
+    if hubs.is_empty() {
         return Err(ERROR);
     }
-    hubs.into_values()
-        .next()
-        .filter(|a| !a.is_empty())
-        .ok_or(ERROR)
+    let addresses: Vec<_> = hubs.into_values().flatten().collect();
+    if addresses.is_empty() {
+        Err(ERROR)
+    } else {
+        Ok(addresses)
+    }
 }
 
 #[cfg(test)]

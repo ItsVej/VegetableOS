@@ -1,0 +1,19 @@
+CLEAN REVIEW apart from the live runs.
+
+I applied code review and security review to `git diff 243d7bd 5fbaec0` and ran the `veg-hub` tests on `db-xps-02`, in this worktree.
+
+**Commit list:** `git log 83db426..HEAD` has exactly 11 commits, each with its original subject: `#VOBP6T1`, `T2`, `T3`, `T6`, `#VOBP7T1`, `T2`, `T3`, `T5`, and `#VOBP8T1`, `T2`, `T3`.
+
+**Round 2 High (missing chat password stops the hub from starting): fixed.**
+- `vegetableos-hub.service:20` adds `SetCredential=operator-chat-password:`. When systemd gets the same credential ID from both `LoadCredential=` and `SetCredential=`, it uses the `SetCredential=` value only if loading fails, and the order of the lines doesn't matter. So a missing `/etc/vegetableos/operator-chat-password` now gives an empty credential instead of a failed start.
+- The relay can't be tricked by that empty value. In `opencode_proxy.rs:186-194`, `upstream()` checks ownership and mode, then requires the trimmed password to be at least 32 bytes, and only after that builds the request. An empty file is refused with "invalid chat password" before anything goes upstream. If ownership doesn't match instead, it fails with "unsafe chat password", which is also a refusal. The new test (`opencode_proxy.rs:497`) proves the empty-file case.
+- `credential_path` still never falls back to the root-owned source file (`opencode_proxy.rs:121-125`). Invariant 2 is untouched: the password stays on the host.
+- `image/checks/units.sh:218` checks for the new line as an exact, whole-line match.
+
+**Round 2 Lows: documented as accepted beta risks.** The text is the same in `docs/adoption.md:426-429` and `docs/owner-authorisation.md:394-397`. I checked it against the code:
+- The `StandardInput=socket` drop-in and the `FreeBind=yes` socket are written by `crates/veg-node/src/control.rs:652-655`, and the drop-in has `Wants=`/`After=` on the socket, as the docs say.
+- The shared-signing-budget wording is accurate.
+
+**Tests:** `CARGO_INCREMENTAL=0 cargo test -p veg-hub --locked --offline` passed: 97 passed, 0 failed, 2 ignored, including `empty_credential_fallback_refuses_without_contacting_upstream`.
+
+**Not done:** the live runs (an image boot and a real systemd start with the password missing). I also didn't read the Round 2 archive file, because the sandbox blocked access outside this worktree. I relied on the summary of those findings in your message.

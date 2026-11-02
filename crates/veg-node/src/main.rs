@@ -29,6 +29,10 @@ fn main() -> std::process::ExitCode {
         dashboard_console::read().map(|text| println!("{text}"))
     } else if args == ["owner-bootstrap"] {
         bootstrap::run()
+    } else if args == ["activate"] {
+        veg_node::activation::run()
+    } else if args == ["fleet-agent"] {
+        telemetry::serve()
     } else if args == ["adopt-fleet"] {
         veg_node::adopt::fleet::run().map_err(str::to_owned)
     } else if args.first().is_some_and(|s| s == "adopt") {

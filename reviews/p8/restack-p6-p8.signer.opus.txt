@@ -1,0 +1,55 @@
+**Verdict: not clean.** The key-custody boundary itself is sound, but the restack's systemd and IPC wiring has two high-severity defects and several medium ones. Most of them only show up on a real boot, which no test exercises.
+
+**Validation:** I ran `CARGO_INCREMENTAL=0 cargo test --workspace --all-features --locked --offline` locally on db-xps-02 in this worktree, at HEAD 95f79b4. It passed (exit 0). I did not run the two `cargo xtask itest … --hermetic` commands separately. They only run `cargo test` filters (`multinode`, `activation`, `adopt::tests`, `adopt`, `concurrent_adopters`), which the workspace run already covers. No live or systemd runs.
+
+## What holds
+- **Keys stay with root.** veg-hub never loads or receives the CA key or the identity private key:
+  - `Serving` rejects unknown fields.
+  - The mint response omits `ca_key`.
+  - `InaccessiblePaths` covers `tls/` and `hub-identity.pkcs8`, and `root_file` requires root ownership and mode 0600.
+  - The `prepare` step's identity check runs as root.
+- **The grammar is closed.** Requests are typed, unknown fields are refused, and only the veg-hub UID gets in (the existing SO_PEERCRED check).
+  - Mint accepts exactly `node-` plus 58 hex characters and enforces a rolling cap of 64 per hour, under a lock, with an fsynced journal.
+- **Sign is not a generic oracle.** It accepts only the two exact domain prefixes, with u64 big-endian framing that matches `fields()`.
+  - The hub identity key is also verified for `HubChallenge`, but that uses the prefix `VegetableOS hub identity v1\0`, which sign cannot produce.
+  - Signed provisioning still needs the owner's passkey-bound seal, so the signature never authorises on its own.
+- **P8T2/P8T3 behaviour is preserved:** public-view prepare, credential IDs, delivery states, Ready from telemetry, the concurrent fleet panic (9 s per node, local 900 s budget), safe MCP errors, the cached hub address, and the identity projection for local routing.
+
+## Findings
+
+**High**
+1. **The hub's stdout and stderr become the listening TCP socket.**
+   - The generated drop-in (`crates/veg-node/src/control.rs:384`) sets `StandardInput=socket` but not `StandardOutput` or `StandardError`. With `StandardInput=socket`, systemd defaults both to `inherit`, so they point at the socket. `vegetableos-node-control@.service:10-11` sets `journal` explicitly for this reason.
+   - Any `eprintln!` then fails, Rust panics, and the release profile's `panic = "abort"` kills the whole hub.
+   - Affected paths include `fleet_mcp/mod.rs:340`, the panic path's "relaying containment anyway" message, so a panic request would crash the hub instead of relaying containment. Also `push.rs:227` (push failures are routine) and `main.rs:182`.
+   - Fix: add `StandardOutput=journal` and `StandardError=journal` to the drop-in, and test the generated text.
+   - I took this systemd default from the documented `systemd.exec` behaviour (the man page wasn't readable here without approval). Confirm on a live hub with `systemctl show -p StandardOutput vegetableos-hub`.
+2. **Boot-time ordering cycle.** The generated `vegetableos-adoption.socket` (`control.rs:374-381`) keeps default dependencies (`Before=sockets.target`) and is linked into `sockets.target.wants`, but it also has `After=` on the fence service. The chain is:
+   - socket → fence → adoption-config (both services with default dependencies, so `After=basic.target`) → `basic.target` → `sockets.target` → socket.
+   - systemd breaks the cycle by deleting a job, so whether the hub or the socket starts on boot is unpredictable. It only works at runtime because those targets are already active then.
+   - Fix: give the socket `DefaultDependencies=no` with explicit `sysinit.target` and `shutdown.target` dependencies, drop the `sockets.target.wants` link, and let the hub drop-in pull the socket in. Consider `FreeBind=yes`.
+
+**Medium**
+3. **Root I/O while holding a lock, triggerable by anyone on the LAN.**
+   - `Hub::sign` and `Hub::mint` (`adopt.rs:76-108`) now make a blocking Unix-socket round-trip, which spawns a root process. They are called while holding the `std::sync::Mutex` hub lock on tokio worker threads: `authenticate` at `adopt.rs:~981` and `serve_waiting`, before any join proof; `prepare` loops up to 64 mints under the lock.
+   - Anyone on the LAN who knows the fleet ID (it is advertised over mDNS) can open 32 concurrent hellos and keep the workers blocked.
+   - Telemetry `submit` takes `hub.lock()` while holding the inbox lock (`nodeapi.rs:~190`), so `panic_fleet` and dispatch stall too.
+   - Before the restack, signing was in-process and took microseconds. Fix: call root through `spawn_blocking` outside the lock, and bound concurrent or per-second sign calls.
+4. **An adoption failure takes down the whole hub.**
+   - The drop-in's `Requires=vegetableos-adoption.socket` plus the socket's `Requires=` on the fence mean that if bootstrap fails (DHCP late, two default routes), the socket fails and `vegetableos-hub.service` doesn't start: no owner API, node API or panic.
+   - Likewise, `start_adoption(state).await?` (`main.rs:99`) aborts the hub on any adoption setup error.
+   - This contradicts the intended behaviour of "adoption listener disabled, hub keeps running" in `start_adoption_with_fence`. Use `Wants=` and degrade instead of failing.
+5. **The tests don't cover the boundary under review.** Under `cfg(test)`, `Hub` signs in-process and mints from a FleetTls that holds the CA key (`adopt.rs:43-55, 77-106`). So none of the following is ever exercised:
+   - the real messages the hub sends against `adoption_control::Sign::valid` and the control `validate` check;
+   - the real mint response shape through `activation::validate`;
+   - `adoption_sign` and `adoption_mint` themselves;
+   - the generator's output.
+
+   Add tests that (a) pass the transcript and provisioning messages the test-mode hub produces through `Sign::valid`; (b) build the root mint JSON and feed it to `activation::validate`; (c) cover the adoption domain with wrong field sizes, a provisioning envelope over 192,000 bytes, a declared domain that doesn't match the message prefix, and the `HubChallenge` prefix; (d) assert the exact generated socket and drop-in text.
+
+**Low**
+6. **Unused `activate` verb reachable by veg-hub** (`control.rs:141, 231`). Nothing in veg-hub calls it. On the hub it would overwrite the CA-bearing `tls/local.json` if an adoption receipt ever existed, and `activation::run` has no role check. Remove it or refuse on the hub role.
+7. **Lost "outcome unknown" for local commands** (`api/mod.rs:205-250`). The original P8T3 mapped a local timeout or kill to `GATEWAY_TIMEOUT "outcome unknown; do not automatically retry"`. Now a read timeout or empty response becomes a 400 with the parse error, which MCP shows as "Node operation failed".
+8. **Generator fault isolation** (`control.rs:17`). An adoption-config error aborts generation of the publisher units, and a torn line in the mint journal blocks all future mints until it's repaired by hand (`mint_budget`).
+
+To fix #1, #2 and #4, the generated socket and hub drop-in need to change (journal stdio, `DefaultDependencies=no` socket not wanted by `sockets.target`, `Wants=` instead of `Requires=`), along with the hub's `?` on adoption startup.

@@ -380,11 +380,26 @@ Root verifies installer identity binding during preparation. Systemd
 LoadCredential passes only adoption configuration and the join verifier from
 fleet.json (verification only), never either private signing key. The adoption
 database remains hub-owned under `/var/lib/vegetableos-hub`, without CA or
-identity private material. Node leaf keys pass through the hub and its pending
-provisioning state until delivery; compromise during that interval exposes them.
+identity private material. Node leaf keys pass through the hub during provisioning and remain in its
+existing provisioning database; compromise while retained exposes them.
 Moving issuance to node-generated keys remains a follow-up.
 
 Port 443 requires a root-owned systemd activated socket bound to bootstrap's
 chosen LAN address. The hub receives the listening descriptor through standard
 input, checks its exact address, and has no CAP_NET_BIND_SERVICE. The root
 systemd generator derives that socket from root-owned adoption configuration.
+
+Multi-node activation keeps root enrollment in the fixed root startup helper.
+The socket grammar additionally admits argument-free `activate` and
+`adoption-fence`; neither accepts paths, executables, units or nft arguments.
+`panic` retains its full 900-second service budget even when the fleet HTTP
+response reaches its independent nine-second deadline. Local routing reads only
+the public node identity; remote routing remains certificate-bound. The hub
+checks `veg_adoption` through `adoption-fence` before accepting bootstrap traffic,
+and never receives nft rights. Root bootstrap reloads the generated LAN socket
+and restarts leaf/config preparation when its LAN configuration changes.
+
+Residual risks (accepted for the beta):
+
+- The hub unit uses `StandardInput=socket` for the adoption socket. If that socket unit itself fails to start (for example, port 443 already taken on the chosen address), systemd will not start the hub. Bootstrap and fence failures degrade to "adoption disabled" as intended; `FreeBind=yes` and `Wants=` make the remaining case unlikely.
+- Unauthenticated LAN hellos and provisioning deliveries share one root signing budget (4 concurrent, 32 per second). A LAN peer can delay adoption deliveries but cannot stall the owner API, the node API or panic.

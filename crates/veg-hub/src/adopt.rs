@@ -361,7 +361,7 @@ impl Hub {
         .map_err(|_| ERROR)?;
         tx.commit().map_err(|_| ERROR)
     }
-    fn list(&self) -> Result<Vec<Machine>> {
+    pub(crate) fn list(&self) -> Result<Vec<Machine>> {
         let mut query = self
             .db
             .prepare("SELECT record,last_seen FROM machines ORDER BY fingerprint")
@@ -386,7 +386,20 @@ impl Hub {
             })
             .collect()
     }
+    pub(crate) fn enrolled(&self) -> Result<Vec<String>> {
+        let mut stmt = self
+            .db
+            .prepare(
+                "SELECT 'node-' || substr(fingerprint,1,58) FROM machines WHERE client IS NOT NULL",
+            )
+            .map_err(|_| ERROR)?;
+        stmt.query_map([], |r| r.get(0))
+            .map_err(|_| ERROR)?
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(|_| ERROR)
+    }
     pub fn principal(&self, certificate: &[u8]) -> Option<String> {
+        // Only the hub may hold a leaf usable as veg-hub.local.
         if certificate
             .windows(b"veg-hub.local".len())
             .any(|w| w == b"veg-hub.local")
@@ -402,6 +415,9 @@ impl Hub {
             .ok()
     }
     pub fn seen(&self, fingerprint: &str, _report: &Value) {
+        if let Ok(fp) = self.db.query_row("SELECT fingerprint FROM machines WHERE 'node-' || substr(fingerprint,1,58)=?1 AND client IS NOT NULL", [fingerprint], |r| r.get::<_, String>(0)) {
+            let _ = self.state(&fp, "Ready");
+        }
         let _ = self.db.execute(
             "UPDATE machines SET last_seen=?2 WHERE client IS NOT NULL AND 'node-' || substr(fingerprint,1,58)=?1",
             params![fingerprint, crate::rollup::now()],
@@ -484,6 +500,14 @@ impl Hub {
                 params![fp, serde_json::to_string(&machine).map_err(|_| ERROR)?],
             )
             .map_err(|_| ERROR)?;
+        if state == "Ready" {
+            self.db
+                .execute(
+                    "UPDATE machines SET last_seen=?2 WHERE fingerprint=?1",
+                    params![fp, crate::rollup::now()],
+                )
+                .map_err(|_| ERROR)?;
+        }
         Ok(())
     }
 }
@@ -692,7 +716,8 @@ async fn prepare(
             payload.hostname = Some(label.clone());
             Zeroizing::new(serde_json::to_vec(&payload).map_err(fail)?)
         } else {
-            let issued = issued_credentials.remove(fp).ok_or(StatusCode::CONFLICT)?;
+            let mut issued = issued_credentials.remove(fp).ok_or(StatusCode::CONFLICT)?;
+            issued["adoption_public_key"] = json!(machine.public_key);
             let payload = Provisioning {
                 node_credential: issued,
                 owner_ssh_keys: h.config.owner_ssh_keys.clone(),

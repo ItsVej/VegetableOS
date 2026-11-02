@@ -79,9 +79,9 @@ pub fn configured(
     tokens::open(Path::new(ROOT))?;
     Ok(router(Arc::new(App {
         auth,
-        inbox,
+        inbox: inbox.clone(),
         service_identity: c.service_identity,
-        relay: Box::new(|node, args| Box::pin(crate::api::node(node, args))),
+        relay: Box::new(move |node, args| Box::pin(crate::api::node(inbox.clone(), node, args))),
         root: ROOT.into(),
         minute: Box::new(tokens::minute),
         gate: Mutex::new(()),
@@ -157,7 +157,7 @@ pub(crate) struct Arguments {
 }
 fn identifier(s: &str) -> bool {
     !s.is_empty()
-        && s.len() <= 40
+        && s.len() <= 63
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         && !s.starts_with('-')
 }
@@ -217,7 +217,7 @@ fn command(name: &str, value: Value) -> Result<(String, Vec<String>), &'static s
 }
 fn inventory() -> Value {
     json!({"tools":TOOLS.iter().map(|name| {
-        let mut properties = json!({"node":{"type":"string","maxLength":40}});
+        let mut properties = json!({"node":{"type":"string","maxLength":63}});
         let mut required = vec!["node"];
         if matches!(*name,"propose_change" | "install_recipe" | "add_skill") {
             properties["workspace"]=json!({"type":"string","maxLength":40}); required.push("workspace");
@@ -307,7 +307,7 @@ async fn rpc(
     tokens::budget(&app.root, &client, panic, (app.minute)()?)?;
     // Containment must not queue behind a checkpoint or workspace start.
     let gate = if panic { &app.panic_gate } else { &app.gate };
-    let _permit = gate.try_lock().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
+    let permit = gate.try_lock().map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
 
     let label = tool
         .as_ref()
@@ -339,6 +339,9 @@ async fn rpc(
         }
         eprintln!("fleet MCP PANIC: pre-dispatch audit failed; relaying containment anyway");
     }
+    if panic {
+        drop(permit);
+    }
     let result = match r.method.as_str() {
         "initialize" => Ok(
             json!({"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"vegetableos-fleet","version":"0.1.0"}}),
@@ -352,11 +355,12 @@ async fn rpc(
             Some(Ok((node, args))) => {
                 let result = if label == "metrics" {
                     crate::rollup::run(&app.inbox, move |store| {
+                        store.available(&node)?;
                         store.query(&node, None).map(bounded_metrics)
                     })
                     .await
                     .map(Json)
-                    .map_err(|error| (fail(error), "monitoring unavailable".into()))
+                    .map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error))
                 } else {
                     let response = (app.relay)(node.clone(), args).await;
                     if let Ok(Json(v)) = &response
@@ -377,8 +381,9 @@ async fn rpc(
                     Ok(_) => {
                         json!({"isError":true,"content":[{"type":"text","text":"Node response exceeded 64 KiB; operation was dispatched. Do not automatically retry."}]})
                     }
-                    Err(_) => {
-                        json!({"isError":true,"content":[{"type":"text","text":"Node rejected operation or transport unavailable"}]})
+                    Err((_, message)) => {
+                        let message = safe_error(&message);
+                        json!({"isError":true,"content":[{"type":"text","text":message}]})
                     }
                 };
                 if audit(&app.root, &client, &format!("post.{detail}"), completed).is_err() {
@@ -420,4 +425,23 @@ pub fn cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         _ => return Err("usage: veg-hub mcp configure <Access AUD> <service common_name> | issue <client> | revoke <client>".into()),
     }
     Ok(())
+}
+
+fn safe_error(message: &str) -> &str {
+    match message {
+        "unknown node"
+        | "node is offline"
+        | "outcome unknown; do not automatically retry"
+        | "node refused operation" => message,
+        _ => "Node operation failed",
+    }
+}
+#[cfg(test)]
+#[test]
+fn stderr_is_not_mcp_content() {
+    assert_eq!(
+        safe_error("stderr: secret\n".repeat(10000).as_str()),
+        "Node operation failed"
+    );
+    assert_eq!(safe_error("unknown node"), "unknown node");
 }

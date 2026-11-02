@@ -91,5 +91,13 @@ find -H /etc /var /root "$esp" -xdev -type f \
   ' _ "$CREDENTIALS_DIRECTORY/fixture-secrets" {} + > /run/s11-mutable-scan.txt
 echo "S11-MUTABLE-SECRET-SCAN-PASS: /etc /var /root $esp"
 cat /run/s11-journal.txt
+# Observe enabled fleet units and catch hub activation.path retrigger failures.
+systemctl --failed --no-pager
+systemctl status vegetableos-activation.path --no-pager
+for unit in vegetableos-adoption.service vegetableos-adoption-config.service vegetableos-adoption-config.timer vegetableos-activation.service vegetableos-activation.path vegetableos-fleet-agent.service; do
+  [[ $(systemctl is-enabled "$unit") == enabled ]]
+  [[ $(systemctl show -p ActiveState --value "$unit") != failed ]]
+done
+echo INSTALLER-FLEET-UNITS-PASS
 echo S9-HUB-ASSERTIONS-PASS
 systemctl poweroff

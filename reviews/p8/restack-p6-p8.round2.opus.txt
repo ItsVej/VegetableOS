@@ -1,0 +1,42 @@
+**Not clean.** One high-severity finding remains. Of the round-1 fixes, M4 (an adoption failure taking the hub down) is only partly closed, and one new low-severity tradeoff came with the fixes. Everything else holds.
+
+## Findings
+
+**High: the hub won't start on any hub where the chat password hasn't been set up yet** (`image/rootfs/usr/lib/systemd/system/vegetableos-hub.service:18`, added in #VOBP6T6 0d340db)
+- The fix adds `LoadCredential=operator-chat-password:/etc/vegetableos/operator-chat-password`. Nothing in the image or firstboot creates that file. Per `crates/veg-hub/operator-chat/README.md:8-12`, the owner creates it by hand, only after the operator install and acceptance.
+- systemd treats a missing absolute `LoadCredential=` source as fatal, unless a `SetCredential=` with the same ID provides a fallback. So on a fresh hub, the root prepare step passes, `ExecStart` fails with 243/CREDENTIALS, and after `StartLimitBurst=3` the hub stays down: no owner API, node API, panic or adoption.
+- It fails closed, so security isn't weakened. But round 1 traded a broken chat feature for a hub that doesn't come up at all.
+- `image/checks/units.sh:218` asserts the bad line, so the image check now locks the bug in.
+- The other three credentials (`adoption`, `join-verifier`, `serving`) are always written by the root prepare step (`privilege.rs:98-115`), so they aren't affected.
+- I took the missing-source behaviour from systemd's documented semantics (the `SetCredential=` fallback rule). A harmless `systemd-run --user` probe wasn't approved, so this still needs one live check.
+- Fix: add `SetCredential=operator-chat-password:` as an empty fallback. The relay's length check (`opencode_proxy.rs:192`, at least 32 characters) then refuses it, so chat stays unavailable without breaking the hub. Assert the fallback in `units.sh`. Alternatively, have root prepare publish the password the same way it publishes `adoption`.
+
+**Low: M4 is only partly fixed** (`crates/veg-node/src/control.rs:654`)
+- The hub now pulls the socket in with `Wants=`, but the drop-in still sets `StandardInput=socket`.
+- If the socket unit fails to start, systemd refuses to exec a service with `StandardInput=socket` and no socket fd ("Got no socket"), so the hub still goes down.
+- `FreeBind=yes`, plus `Wants=` on the fence unit, make this unlikely: it now takes something like port 443 already being in use.
+- Bootstrap or fence failures now degrade as intended. The binary degrades correctly (`main.rs:93,155`; `start_adoption_with_fence`). Accept this as a residual risk or document it.
+
+**Low: one shared signing budget** (`crates/veg-hub/src/adopt.rs:98-111`)
+- There are 4 slots and 32 signatures per second for the whole hub, and unauthenticated LAN hellos (the fleet ID is advertised over mDNS) draw from the same budget that provisioning deliveries use in `serve_waiting`.
+- A LAN peer can therefore starve adoption deliveries. It can no longer stall the owner API, the node API or panic, which was the M3 problem.
+- That's an acceptable tradeoff. A separate permit for provisioning deliveries would close it.
+
+## Round-1 fixes confirmed
+- **H1:** the drop-in now sets `StandardOutput=journal` and `StandardError=journal`, and a test asserts the exact generated text.
+- **H2:** the socket has `DefaultDependencies=no` with explicit `sysinit`/`shutdown` ordering, and there's no `sockets.target.wants` link. No ordering cycle is left; the fence and config units order after `basic.target` with nothing looping back.
+- **M3:** sign and mint now run in `spawn_blocking` outside the hub mutex. `authenticate`, `serve_waiting` and `prepare` all drop the guard before awaiting, and prepare mints from a snapshot, then revalidates and commits under the lock. The paused-signer test proves the owner route stays responsive.
+- **M4:** `adoption_or_disabled` degrades instead of failing, the fence and config units use `Wants=`, and publisher generation is isolated from adoption errors (with a test). The systemd caveat above still applies.
+- **M5:** the hub runs `Sign::valid` before signing, in test mode too. There are tests for framed messages through the control grammar, wrong field sizes, envelopes over 192,000 bytes, mismatched domains and the `HubChallenge` prefix, plus one that feeds the real mint JSON through `activation::validate`.
+- **L6:** `activate` is out of the hub grammar and a test asserts it.
+- **L7:** a local read timeout, a killed command or an empty response now returns `GATEWAY_TIMEOUT` "outcome unknown", with a test.
+- **L8:** a torn journal tail is charged once and rewritten durably. Because the journal is opened in append mode, the rewrite after truncation can't leave a gap of zero bytes.
+
+## Key custody still holds
+- veg-hub never gets the CA key or the identity private key. The mint response has no `ca_key` (a test asserts it), and the `InaccessiblePaths` and `root_file` checks are unchanged.
+- The grammar is still closed. The only new verb, `adoption-fence`, takes no arguments and runs a fixed `nft list table inet veg_adoption` (a test rejects it with extra arguments).
+- Sign is still not a generic oracle: it accepts only the two exact domains with framed lengths, and checks them on both sides.
+- Mint is still capped at 64 per rolling hour, under the lock, with an fsynced journal.
+
+## Validation
+I ran `CARGO_INCREMENTAL=0 cargo test --workspace --all-features --locked --offline` locally on this machine, at HEAD 243d7bd. It passed: exit 0, all 26 test-result lines `ok`, no failures. No live hardware or systemd runs. This review was read-only: I made no edits or commits.

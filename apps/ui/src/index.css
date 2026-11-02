@@ -300,3 +300,20 @@ dialog::backdrop {
 .metric-card meter {
   width: 100%;
 }
+
+.node-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: 1rem;
+  list-style: none;
+  padding: 0;
+}
+.node-grid li {
+  padding: 1.25rem;
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+  overflow-wrap: anywhere;
+}
+.node-grid li > span {
+  font-size: 2rem;
+}

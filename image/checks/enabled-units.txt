@@ -42,11 +42,17 @@ systemd-resolved.service
 systemd-sysext.service
 systemd-tpm2-clear.service
 systemd-userdbd.socket
+vegetableos-activation.path
+vegetableos-activation.service
+vegetableos-adoption-config.service
+vegetableos-adoption-config.timer
+vegetableos-adoption.service
 vegetableos-console.service
 vegetableos-console.timer
 vegetableos-egress.service
 vegetableos-facts.service
 vegetableos-facts.timer
+vegetableos-fleet-agent.service
 vegetableos-hub.service
 vegetableos-ledger-export.timer
 vegetableos-monitoring.timer

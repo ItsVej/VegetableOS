@@ -1,0 +1,273 @@
+//! Bounded, node-bound command transport. Replies are data, never authorization.
+use crate::nodeapi::Inbox;
+use axum::{Json, http::StatusCode};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use tokio::sync::{Mutex, oneshot};
+
+#[derive(Debug, Default)]
+pub struct Relay {
+    pub seen: BTreeMap<String, i64>,
+    pub sequence: u64,
+    pub pending: BTreeMap<u64, (String, Vec<String>, oneshot::Sender<Value>)>,
+}
+pub async fn dispatch(
+    inbox: Arc<Mutex<Inbox>>,
+    node: String,
+    args: Vec<String>,
+) -> Result<Json<Value>, (StatusCode, String)> {
+    let (send, receive) = oneshot::channel();
+    let id;
+    let panic = args.first().is_some_and(|a| a == "panic");
+    {
+        let mut i = inbox.lock().await;
+        let known = i
+            .adoption
+            .as_ref()
+            .and_then(|h| h.lock().ok().and_then(|h| h.enrolled().ok()))
+            .is_some_and(|nodes| nodes.contains(&node));
+        let seen = match i.relay.seen.get(&node) {
+            Some(seen) => *seen,
+            None if known => {
+                return Err((StatusCode::SERVICE_UNAVAILABLE, "node is offline".into()));
+            }
+            None => return Err((StatusCode::NOT_FOUND, "unknown node".into())),
+        };
+        if crate::rollup::now().saturating_sub(seen) >= 120 {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "node is offline".into()));
+        }
+        i.relay.pending.retain(|_, (_, _, s)| !s.is_closed());
+        if i.relay.pending.len() >= 128 {
+            return Err((
+                StatusCode::TOO_MANY_REQUESTS,
+                "node command queue full".into(),
+            ));
+        }
+        i.relay.sequence += 1;
+        id = i.relay.sequence;
+        i.relay.pending.insert(id, (node, args, send));
+    }
+    let result = tokio::time::timeout(
+        if panic {
+            Duration::from_secs(8)
+        } else {
+            Duration::from_mins(15)
+        },
+        receive,
+    )
+    .await;
+    inbox.lock().await.relay.pending.remove(&id);
+    match result {
+        Ok(Ok(v)) if v.get("error").is_none() => Ok(Json(v)),
+        Ok(Ok(v)) if v["error"] == "outcome unknown; do not automatically retry" => Err((
+            StatusCode::GATEWAY_TIMEOUT,
+            "outcome unknown; do not automatically retry".into(),
+        )),
+        Ok(Ok(_)) => Err((StatusCode::CONFLICT, "node refused operation".into())),
+        _ => Err((
+            StatusCode::GATEWAY_TIMEOUT,
+            "outcome unknown; do not automatically retry".into(),
+        )),
+    }
+}
+pub fn exchange(i: &mut Inbox, node: &str, reply: &Value) -> Value {
+    if let Some(id) = reply["id"].as_u64()
+        && i.relay.pending.get(&id).is_some_and(|(n, _, _)| n == node)
+        && let Some((_, _, send)) = i.relay.pending.remove(&id)
+    {
+        let _ = send.send(reply["result"].clone());
+    }
+    // Remove before delivery: a lost response is never automatically replayed.
+    // The sender remains until reply/timeout so a duplicate poll cannot re-execute.
+    let command = i
+        .relay
+        .pending
+        .iter_mut()
+        .filter(|(_, (n, a, s))| n == node && !a.is_empty() && !s.is_closed())
+        .min_by_key(|(id, (_, a, _))| (a.first().is_none_or(|a| a != "panic"), **id));
+    command.map_or(
+        Value::Null,
+        |(id, (_, args, _))| json!({"id":id,"args":std::mem::take(args)}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        authz::{Listener, Principal},
+        nodeapi,
+    };
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    async fn post(app: axum::Router, path: &str, body: Value) -> axum::response::Response {
+        app.oneshot(
+            Request::builder()
+                .method("POST")
+                .uri(path)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+    }
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // Keep the complete cross-node security scenario together.
+    async fn multinode_routes_commands_and_refuses_stolen_cross_node_access() {
+        let inbox = Arc::new(Mutex::new(Inbox {
+            monitoring: Some(Arc::new(std::sync::Mutex::new(
+                crate::rollup::Store::open(std::path::Path::new(":memory:")).unwrap(),
+            ))),
+            ..Default::default()
+        }));
+        let nodes = ["veg-xps-01", "veg-probook-01"];
+        let mut tasks = Vec::new();
+        for n in nodes {
+            let app = nodeapi::router(Listener::Node, Principal::Node(n.into()), inbox.clone());
+            assert_eq!(
+                post(
+                    app.clone(),
+                    &format!("/nodes/{n}/telemetry"),
+                    json!({"tasks":[{"id":n}],"completions":[]})
+                )
+                .await
+                .status(),
+                StatusCode::NO_CONTENT
+            );
+            assert_eq!(
+                post(
+                    app.clone(),
+                    &format!("/nodes/{n}/metrics"),
+                    json!({"host":{"cpu_percent":10},"workspaces":{}})
+                )
+                .await
+                .status(),
+                StatusCode::NO_CONTENT
+            );
+            let day = crate::rollup::now() / 86400 - 1;
+            assert_eq!(
+                post(
+                    app.clone(),
+                    &format!("/nodes/{n}/ledger"),
+                    json!({"day":day,"jsonl":"{\"event\":\"test\"}\n"})
+                )
+                .await
+                .status(),
+                StatusCode::NO_CONTENT
+            );
+            let i = inbox.clone();
+            tasks.push(tokio::spawn(async move {
+                dispatch(i, n.into(), vec!["templates".into()])
+                    .await
+                    .unwrap()
+                    .0
+            }));
+        }
+        tokio::task::yield_now().await;
+        let stolen = nodeapi::router(
+            Listener::Node,
+            Principal::Node(nodes[1].into()),
+            inbox.clone(),
+        );
+        for path in [
+            "/owner/status",
+            "/owner/nodes",
+            "/owner/approvals",
+            "/owner/nodes/veg-xps-01/templates",
+            "/nodes/veg-xps-01/control",
+            "/nodes/veg-xps-01/telemetry",
+            "/nodes/veg-xps-01/ledger",
+        ] {
+            let response = post(stolen.clone(), path, json!({})).await;
+            assert!(!response.status().is_success(), "{path}");
+        }
+        let mut stolen_poll = None;
+        for n in nodes {
+            let app = nodeapi::router(Listener::Node, Principal::Node(n.into()), inbox.clone());
+            let response = if let Some(response) = stolen_poll.take() {
+                response
+            } else {
+                post(app.clone(), &format!("/nodes/{n}/control"), Value::Null).await
+            };
+            let cmd: Value =
+                serde_json::from_slice(&to_bytes(response.into_body(), 16384).await.unwrap())
+                    .unwrap();
+            assert_eq!(cmd["args"], json!(["templates"]));
+            // A stolen peer cannot acknowledge the other node's outstanding command.
+            if n == nodes[0] {
+                stolen_poll = Some(
+                    post(
+                        stolen.clone(),
+                        "/nodes/veg-probook-01/control",
+                        json!({"id":cmd["id"],"result":{"stolen":true}}),
+                    )
+                    .await,
+                );
+            }
+            assert_eq!(
+                post(
+                    app,
+                    &format!("/nodes/{n}/control"),
+                    json!({"id":cmd["id"],"result":{"node":n}})
+                )
+                .await
+                .status(),
+                StatusCode::OK
+            );
+        }
+        for (task, n) in tasks.into_iter().zip(nodes) {
+            assert_eq!(task.await.unwrap()["node"], n);
+        }
+        assert_eq!(inbox.lock().await.telemetry.len(), 2);
+        let exports = crate::rollup::run(&inbox, |s| s.ledgers()).await.unwrap();
+        assert_eq!(exports.as_array().unwrap().len(), 2);
+        assert_eq!(exports[0]["trust"], "untrusted");
+        assert_eq!(
+            dispatch(inbox.clone(), "unknown".into(), vec![])
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::NOT_FOUND
+        );
+        inbox
+            .lock()
+            .await
+            .relay
+            .seen
+            .insert(nodes[1].into(), crate::rollup::now() - 120);
+        assert_eq!(
+            dispatch(inbox, nodes[1].into(), vec![])
+                .await
+                .unwrap_err()
+                .0,
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn multinode_commands_are_fifo_with_panic_priority_and_no_replay() {
+    let mut inbox = Inbox::default();
+    let mut receivers = Vec::new();
+    for (id, arg) in [(1, "first"), (2, "second"), (3, "panic")] {
+        let (tx, rx) = oneshot::channel();
+        receivers.push(rx);
+        inbox
+            .relay
+            .pending
+            .insert(id, ("node".into(), vec![arg.into()], tx));
+    }
+    for expected in ["panic", "first", "second"] {
+        assert_eq!(
+            exchange(&mut inbox, "node", &Value::Null)["args"],
+            json!([expected])
+        );
+    }
+    assert!(exchange(&mut inbox, "node", &Value::Null).is_null());
+    assert_eq!(receivers.len(), 3);
+}

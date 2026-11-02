@@ -1,0 +1,10 @@
+[Unit]
+Description=Activate a newly committed adoption receipt
+ConditionKernelCommandLine=!veg.install
+
+[Path]
+PathExists=/var/lib/vegetableos/authorization/owner.sqlite3
+Unit=vegetableos-activation.service
+
+[Install]
+WantedBy=multi-user.target

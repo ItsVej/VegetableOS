@@ -167,6 +167,14 @@ fn read_before(
     Ok(())
 }
 
+/// Run the production framing and verification listener on an isolated test socket.
+/// # Errors
+/// Returns the production listener's failure.
+#[cfg(feature = "test-support")]
+pub fn test_listener(listener: TcpListener, pending: Pending, store: &mut Store) -> Result<()> {
+    serve_listener(listener, pending, store, || Ok(()), |_| Ok(()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

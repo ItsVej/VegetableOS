@@ -1,0 +1,17 @@
+[Unit]
+Description=Authenticated node reports and control relay
+After=network-online.target vegetableos-activation.service
+Wants=network-online.target
+Requires=vegetableos-activation.service
+ConditionPathExists=/var/lib/vegetableos/tls/local.json
+ConditionKernelCommandLine=!veg.install
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/veg-node fleet-agent
+Restart=on-failure
+RestartSec=5
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

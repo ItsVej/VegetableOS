@@ -2,7 +2,8 @@
 Description=VegetableOS hub node and owner ingress
 Wants=vegetableos-owner-bootstrap.service
 Requires=vegetableos-hub-prepare.service vegetableos-node-control.socket
-After=vegetableos-owner-bootstrap.service network.target vegetableos-firstboot.service vegetableos-hub-prepare.service vegetableos-node-control.socket
+Wants=vegetableos-adoption-config.service
+After=vegetableos-owner-bootstrap.service vegetableos-adoption-config.service network.target vegetableos-firstboot.service vegetableos-hub-prepare.service vegetableos-node-control.socket
 ConditionPathExists=/etc/vegetableos/role
 ConditionKernelCommandLine=!veg.install
 

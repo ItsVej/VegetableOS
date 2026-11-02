@@ -8,17 +8,25 @@ use std::{
     io::{Read, Write},
     net::TcpStream,
     path::Path,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::Duration,
 };
+static HUB: Mutex<Option<std::net::SocketAddr>> = Mutex::new(None);
 pub(crate) fn push(sample: &veg_common::monitoring::Sample) -> Result<(), String> {
+    send(
+        "metrics",
+        &serde_json::to_value(sample).map_err(|e| e.to_string())?,
+    )
+    .map(|_| ())
+}
+fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, String> {
     let path = Path::new("/var/lib/vegetableos/tls/local.json");
     crate::init::safe_path(path)?;
     let tls: veg_common::tls::FleetTls =
         serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
-    let body = serde_json::to_vec(sample).map_err(|e| e.to_string())?;
-    if body.len() > 16 * 1024 {
+    let body = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    if body.len() > 8 * 1024 * 1024 {
         return Err("telemetry exceeds ingress bound".into());
     }
     let mut roots = RootCertStore::empty();
@@ -35,30 +43,384 @@ pub(crate) fn push(sample: &veg_common::monitoring::Sample) -> Result<(), String
                 PrivatePkcs8KeyDer::from(tls.client_key.clone()).into(),
             )
             .map_err(|e| e.to_string())?;
-    // P4 enrolls only the hub's local node. Remote enrollment supplies transport in P8.
-    let socket = TcpStream::connect_timeout(
-        &"127.0.0.1:9443".parse().map_err(|_| "address")?,
-        Duration::from_secs(3),
-    )
-    .map_err(|e| e.to_string())?;
-    socket
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .map_err(|e| e.to_string())?;
-    socket
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .map_err(|e| e.to_string())?;
-    let connection = ClientConnection::new(
-        Arc::new(config),
-        ServerName::try_from("veg-hub.local").map_err(|_| "server name")?,
-    )
-    .map_err(|e| e.to_string())?;
-    let mut stream = StreamOwned::new(connection, socket);
-    write!(stream,"POST /nodes/{}/metrics HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",tls.node_id,body.len()).map_err(|e|e.to_string())?;
+    let config = Arc::new(config);
+    let mut stream = cached_connection(
+        &HUB,
+        || {
+            let addresses = if fs::read_to_string("/etc/vegetableos/role")
+                .is_ok_and(|r| r.trim() == "hub")
+            {
+                vec!["127.0.0.1:9443".parse().map_err(|_| "address")?]
+            } else {
+                let media: serde_json::Value = match fs::read("/var/lib/vegetableos/fleet.json") {
+                    Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
+                    Err(e) => return Err(e.to_string()),
+                };
+                veg_node::fleet::hub_addresses(media["fleet_id"].as_str().unwrap_or_default())?
+            };
+            Ok(addresses)
+        },
+        |address| {
+            let socket = TcpStream::connect_timeout(&address, Duration::from_secs(3))
+                .map_err(|_| "hub unavailable")?;
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .map_err(|e| e.to_string())?;
+            socket
+                .set_write_timeout(Some(Duration::from_secs(3)))
+                .map_err(|e| e.to_string())?;
+            let connection = ClientConnection::new(
+                config.clone(),
+                ServerName::try_from("veg-hub.local").map_err(|_| "server name")?,
+            )
+            .map_err(|e| e.to_string())?;
+            let mut stream = StreamOwned::new(connection, socket);
+            while stream.conn.is_handshaking() {
+                stream
+                    .conn
+                    .complete_io(&mut stream.sock)
+                    .map_err(|_| "hub TLS authentication failed")?;
+            }
+            Ok(stream)
+        },
+    )?;
+    write!(stream,"POST /nodes/{}/{route} HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",tls.node_id,body.len()).map_err(|e|e.to_string())?;
     stream.write_all(&body).map_err(|e| e.to_string())?;
-    let mut response = [0u8; 128];
-    let n = stream.read(&mut response).map_err(|e| e.to_string())?;
-    if !response[..n].starts_with(b"HTTP/1.1 204 ") {
-        return Err("hub refused telemetry".into());
+    let mut header = Vec::new();
+    while !header.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream
+            .read_exact(&mut byte)
+            .map_err(|_| "incomplete hub response")?;
+        header.push(byte[0]);
+        if header.len() > 8192 {
+            return Err("hub response header too large".into());
+        }
+    }
+    if header.starts_with(b"HTTP/1.1 204 ") {
+        return Ok(serde_json::Value::Null);
+    }
+    if !header.starts_with(b"HTTP/1.1 200 ") {
+        return Err("hub refused node request".into());
+    }
+    let header = String::from_utf8(header).map_err(|_| "invalid HTTP header")?;
+    let size = header
+        .lines()
+        .find_map(|l| {
+            l.split_once(':')
+                .filter(|(k, _)| k.eq_ignore_ascii_case("content-length"))
+                .and_then(|(_, v)| v.trim().parse::<usize>().ok())
+        })
+        .filter(|n| *n <= 16384)
+        .ok_or("unbounded hub response")?;
+    let mut bytes = vec![0; size];
+    stream
+        .read_exact(&mut bytes)
+        .map_err(|_| "incomplete hub response")?;
+    serde_json::from_slice(&bytes).map_err(|_| "invalid hub response".into())
+}
+
+pub(crate) fn serve() -> Result<(), String> {
+    if crate::init::effective_uid()? != "0" {
+        return Err("fleet agent requires root".into());
+    }
+    let mut agent = Agent::new();
+    std::thread::spawn(|| {
+        loop {
+            let tasks =
+                crate::fleet_mcp::run(&["list_tasks".into()]).unwrap_or(serde_json::json!({}));
+            let _ = send(
+                "telemetry",
+                &serde_json::json!({"tasks":tasks["tasks"], "completions":completions()}),
+            );
+            std::thread::sleep(Duration::from_secs(30));
+        }
+    });
+    std::thread::spawn(|| {
+        let mut acknowledged = std::collections::BTreeSet::new();
+        loop {
+            let day = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs() / 86400);
+            let _ = upload_exports(
+                Path::new("/var/lib/vegetableos/exports"),
+                day,
+                &mut acknowledged,
+                |v| send("ledger", v).map(|_| ()),
+            );
+            std::thread::sleep(Duration::from_secs(60));
+        }
+    });
+    loop {
+        agent.poll(|reply| send("control", reply));
+        std::thread::sleep(Duration::from_secs(2));
+    }
+}
+
+fn cached_connection<T>(
+    cache: &Mutex<Option<std::net::SocketAddr>>,
+    discover: impl FnOnce() -> Result<Vec<std::net::SocketAddr>, String>,
+    mut connect: impl FnMut(std::net::SocketAddr) -> Result<T, String>,
+) -> Result<T, String> {
+    let cached = *cache.lock().map_err(|_| "hub cache")?;
+    if let Some(address) = cached {
+        if let Ok(connection) = connect(address) {
+            return Ok(connection);
+        }
+        *cache.lock().map_err(|_| "hub cache")? = None;
+    }
+    for address in discover()? {
+        if let Ok(connection) = connect(address) {
+            *cache.lock().map_err(|_| "hub cache")? = Some(address);
+            return Ok(connection);
+        }
+    }
+    Err("hub unavailable".into())
+}
+
+type Command = (serde_json::Value, Vec<String>);
+struct Agent {
+    normal: std::sync::mpsc::Sender<Command>,
+    completed: std::sync::mpsc::Receiver<serde_json::Value>,
+    results: std::sync::mpsc::Sender<serde_json::Value>,
+    reply: serde_json::Value,
+    run: fn(Vec<String>) -> serde_json::Value,
+}
+impl Agent {
+    fn new() -> Self {
+        Self::with_runner(execute)
+    }
+    fn with_runner(run: fn(Vec<String>) -> serde_json::Value) -> Self {
+        let (normal, commands) = std::sync::mpsc::channel::<Command>();
+        let (results, completed) = std::sync::mpsc::channel();
+        let output = results.clone();
+        std::thread::spawn(move || {
+            for (id, args) in commands {
+                let _ = output.send(serde_json::json!({"id":id,"result":run(args)}));
+            }
+        });
+        Self {
+            run,
+            normal,
+            completed,
+            results,
+            reply: serde_json::Value::Null,
+        }
+    }
+    fn poll(&mut self, send: impl FnOnce(&serde_json::Value) -> Result<serde_json::Value, String>) {
+        if self.reply.is_null() {
+            self.reply = self.completed.try_recv().unwrap_or(serde_json::Value::Null);
+        }
+        if let Ok(command) = send(&self.reply) {
+            self.reply = serde_json::Value::Null;
+            if let (Some(id), Ok(args)) = (
+                command.get("id"),
+                serde_json::from_value::<Vec<String>>(command["args"].clone()),
+            ) {
+                if args.first().is_some_and(|a| a == "panic") {
+                    let results = self.results.clone();
+                    let id = id.clone();
+                    let run = self.run;
+                    std::thread::spawn(move || {
+                        let _ = results.send(serde_json::json!({"id":id,"result":run(args)}));
+                    });
+                } else {
+                    let _ = self.normal.send((id.clone(), args));
+                }
+            }
+        }
+    }
+}
+fn execute(args: Vec<String>) -> serde_json::Value {
+    // `control socket` and `control generate` are host setup entry points, never relay verbs.
+    if relay_refused(&args) {
+        return serde_json::json!({"error":"control verb is local only"});
+    }
+    // Fixed executable and argv; stderr never enters the transport.
+    command_result(
+        std::process::Command::new("/usr/bin/timeout")
+            .args(["--signal=KILL", "880s", "/usr/bin/veg-node", "control"])
+            .args(args)
+            .output(),
+    )
+}
+fn relay_refused(args: &[String]) -> bool {
+    crate::control::validate(args).is_err()
+        || matches!(
+            args.first().map(String::as_str),
+            Some("socket" | "generate") | None
+        )
+}
+fn command_result(output: std::io::Result<std::process::Output>) -> serde_json::Value {
+    let Ok(output) = output else {
+        return serde_json::json!({"error":"outcome unknown; do not automatically retry"});
+    };
+    if matches!(output.status.code(), Some(124 | 137)) || output.status.code().is_none() {
+        return serde_json::json!({"error":"outcome unknown; do not automatically retry"});
+    }
+    if output.status.success()
+        && let Some(value) = String::from_utf8(output.stdout)
+            .ok()
+            .and_then(|s| s.lines().last().and_then(|l| serde_json::from_str(l).ok()))
+    {
+        return value;
+    }
+    serde_json::json!({"error":"node operation failed"})
+}
+fn upload_exports(
+    directory: &Path,
+    day: u64,
+    acknowledged: &mut std::collections::BTreeSet<u64>,
+    mut send: impl FnMut(&serde_json::Value) -> Result<(), String>,
+) -> Result<(), String> {
+    acknowledged.retain(|d| *d >= day.saturating_sub(7));
+    for export_day in day.saturating_sub(7)..day {
+        if acknowledged.contains(&export_day) {
+            continue;
+        }
+        let text = match fs::read_to_string(directory.join(format!("{export_day}.jsonl"))) {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return Err("nightly export unavailable".into()),
+        };
+        send(&serde_json::json!({"day":export_day,"jsonl":text}))?;
+        acknowledged.insert(export_day);
     }
     Ok(())
+}
+
+fn completions() -> Vec<serde_json::Value> {
+    use veg_common::ledger::{DEFAULT_PATH, Ledger, Payload, TaskState};
+    let day = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() / 86400);
+    Ledger::open_read_only(Path::new(DEFAULT_PATH)).and_then(|l| l.records_for_day(day)).unwrap_or_default().into_iter().rev().filter_map(|r| match r.data {
+        Payload::Task { task, workspace, state: TaskState::Completed, .. } => Some(serde_json::json!({"task":task,"workspace":workspace,"completed_at":r.timestamp_utc})),
+        _ => None,
+    }).take(25).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn cache_reuses_authenticated_hub_and_falls_back() {
+        let cache = Mutex::new(None);
+        let bad = "127.0.0.1:1".parse().unwrap();
+        let good = "127.0.0.1:2".parse().unwrap();
+        assert_eq!(
+            cached_connection(
+                &cache,
+                || Ok(vec![bad, good]),
+                |a| if a == good { Ok(a) } else { Err("TLS".into()) }
+            )
+            .unwrap(),
+            good
+        );
+        assert_eq!(
+            cached_connection(&cache, || panic!("cached"), Ok).unwrap(),
+            good
+        );
+        let next = "127.0.0.1:3".parse().unwrap();
+        assert_eq!(
+            cached_connection(
+                &cache,
+                || Ok(vec![bad, next]),
+                |a| if a == next {
+                    Ok(a)
+                } else {
+                    Err("disconnected".into())
+                }
+            )
+            .unwrap(),
+            next
+        );
+    }
+    #[test]
+    fn exports_skip_missing_and_acknowledged_days() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("9.jsonl"), "{}\n").unwrap();
+        let mut ack = std::collections::BTreeSet::default();
+        let mut sent = Vec::new();
+        upload_exports(dir.path(), 10, &mut ack, |v| {
+            sent.push(v["day"].clone());
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(sent, vec![json!(9)]);
+        upload_exports(dir.path(), 10, &mut ack, |_| panic!("replayed")).unwrap();
+        fs::write(dir.path().join("8.jsonl"), "{}\n").unwrap();
+        upload_exports(dir.path(), 10, &mut ack, |v| {
+            assert_eq!(v["day"], 8);
+            Ok(())
+        })
+        .unwrap();
+    }
+    #[test]
+    fn serve_polls_and_panics_while_worker_is_busy() {
+        static BUSY: Mutex<bool> = Mutex::new(false);
+        static WAKE: std::sync::Condvar = std::sync::Condvar::new();
+        static PANIC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        #[allow(clippy::needless_pass_by_value)] // Matches the worker runner signature.
+        fn run(args: Vec<String>) -> serde_json::Value {
+            if args[0] == "panic" {
+                PANIC.store(true, std::sync::atomic::Ordering::SeqCst);
+            } else {
+                let mut busy = BUSY.lock().unwrap();
+                *busy = true;
+                WAKE.notify_all();
+                while *busy {
+                    busy = WAKE.wait(busy).unwrap();
+                }
+            }
+            json!({})
+        }
+        let mut agent = Agent::with_runner(run);
+        agent.poll(|_| Ok(json!({"id":1,"args":["start"]})));
+        let busy = BUSY.lock().unwrap();
+        let (busy, timeout) = WAKE
+            .wait_timeout_while(busy, Duration::from_secs(2), |b| !*b)
+            .unwrap();
+        assert!(!timeout.timed_out());
+        drop(busy);
+        agent.poll(|_| Ok(json!({"id":2,"args":["panic"]})));
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !PANIC.load(std::sync::atomic::Ordering::SeqCst)
+            && std::time::Instant::now() < deadline
+        {
+            std::thread::yield_now();
+        }
+        let panicked = PANIC.load(std::sync::atomic::Ordering::SeqCst);
+        *BUSY.lock().unwrap() = false;
+        WAKE.notify_all();
+        assert!(panicked);
+    }
+    #[test]
+    fn relay_refuses_host_setup_entry_points() {
+        for args in [
+            vec![],
+            vec!["socket".into()],
+            vec!["generate".into(), "/tmp/x".into()],
+        ] {
+            assert!(relay_refused(&args));
+            assert_eq!(execute(args)["error"], "control verb is local only");
+        }
+        assert!(!relay_refused(&["templates".into()]));
+        assert!(relay_refused(&["unknown-command".into()]));
+        assert!(relay_refused(&["templates".into(), "extra".into()]));
+    }
+    #[test]
+    fn timeout_is_unknown() {
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(
+            command_result(Ok(std::process::Output {
+                status: std::process::ExitStatus::from_raw(124 << 8),
+                stdout: vec![],
+                stderr: b"secret".to_vec()
+            }))["error"],
+            "outcome unknown; do not automatically retry"
+        );
+    }
 }

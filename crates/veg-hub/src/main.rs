@@ -1,8 +1,10 @@
 //! Host-only hub ingress and owner API/static listener. Nodes remain the approval authority.
 mod adopt;
+mod aggregate;
 mod alerts;
 mod api;
 mod authz;
+mod bootstrap;
 mod fleet_mcp;
 mod nodeapi;
 mod openapi;
@@ -46,6 +48,9 @@ fn file_lock(path: &Path) -> std::io::Result<FileLock> {
 #[allow(clippy::too_many_lines)] // Startup wiring stays in one place.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("bootstrap") {
+        return bootstrap::run();
+    }
     if std::env::args().nth(1).as_deref() == Some("openapi") {
         println!("{}", serde_json::to_string_pretty(&openapi::spec())?);
         return Ok(());
@@ -335,7 +340,10 @@ fn configured_owner_router(
         }
         Err(e) => return Err(e.into()),
     };
-    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+    if !meta.is_file()
+        || (meta.uid() != 0 && meta.uid() != rustix::process::geteuid().as_raw())
+        || meta.mode() & 0o022 != 0
+    {
         return Err("unsafe owner Access configuration".into());
     }
     let config = serde_json::from_slice(&fs::read(path)?)?;

@@ -1,0 +1,22 @@
+[Unit]
+Description=Activate committed node adoption and retry hostname
+After=network.target vegetableos-firstboot.service
+Before=vegetableos-fleet-agent.service
+ConditionPathExists=/var/lib/vegetableos/authorization/owner.sqlite3
+ConditionKernelCommandLine=!veg.install
+
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+# Succeed as a no-op off joined nodes: a skipped unit would let the path unit retrigger it
+# until systemd's trigger limit fails the path on the hub.
+ExecStart=/bin/sh -c 'grep -qx node /etc/vegetableos/role || exit 0; exec /usr/bin/veg-node activate'
+Restart=on-failure
+RestartSec=30
+ExecStartPost=/usr/bin/systemctl --no-block start vegetableos-fleet-agent.service
+UMask=0077
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -267,6 +267,29 @@ pub fn serve() -> Result<(), String> {
     }
 }
 
+/// Resolve candidate hub addresses on the physical uplink; TLS authenticates them.
+/// # Errors
+/// Missing or ambiguous discovery fails closed.
+pub fn hub_addresses(fleet: &str) -> Result<Vec<std::net::SocketAddr>, String> {
+    let iface = lan_interface()?.ok_or("no LAN uplink")?;
+    let daemon = lan_daemon(&iface)?;
+    let result = if fleet.is_empty() {
+        crate::adopt::fleet::discover_telemetry(&daemon, Duration::from_secs(4))
+    } else {
+        crate::adopt::fleet::discover(&daemon, fleet, Duration::from_secs(4))
+    }
+    .map_err(str::to_owned);
+    let _ = daemon.shutdown();
+    result.map(|v| {
+        v.into_iter()
+            .map(|mut a| {
+                a.set_port(9443);
+                a
+            })
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

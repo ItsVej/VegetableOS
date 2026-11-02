@@ -307,6 +307,61 @@ impl Store {
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())
     }
+    pub fn ledger(&mut self, node: &str, day: u64, text: &str) -> Result<(), String> {
+        let day = i64::try_from(day).map_err(|_| "invalid export day")?;
+        if day < now() / 86400 - 7 || day >= now() / 86400 {
+            return Err("export outside retention window".into());
+        }
+        if !veg_common::validation::valid_team(node) || text.len() > 8 * 1024 * 1024 {
+            return Err("invalid export".into());
+        }
+        // Export rows remain opaque untrusted node data, including any claimed trust field.
+        for line in text.lines() {
+            serde_json::from_str::<Value>(line).map_err(|_| "invalid JSONL")?;
+        }
+        self.db.execute_batch("CREATE TABLE IF NOT EXISTS ledger_exports(node TEXT, day INTEGER, payload TEXT, PRIMARY KEY(node,day))").map_err(|e| e.to_string())?;
+        self.db.execute("INSERT INTO ledger_exports VALUES(?,?,?) ON CONFLICT(node,day) DO UPDATE SET payload=excluded.payload", rusqlite::params![node,day,text]).map_err(|e| e.to_string())?;
+        self.db
+            .execute(
+                "DELETE FROM ledger_exports WHERE day < ?",
+                [now() / 86400 - 7],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+    pub fn ledgers(&self) -> Result<Value, String> {
+        let exists: i64 = self
+            .db
+            .query_row(
+                "SELECT count(*) FROM sqlite_master WHERE name='ledger_exports'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if exists == 0 {
+            return Ok(json!([]));
+        }
+        let mut stmt = self
+            .db
+            .prepare("SELECT node,day,payload FROM ledger_exports ORDER BY node,day")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt.query_map([], |r| Ok(json!({"node":r.get::<_,String>(0)?,"day":r.get::<_,i64>(1)?,"jsonl":r.get::<_,String>(2)?,"trust":"untrusted"}))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
+        Ok(json!(rows))
+    }
+    pub fn available(&self, node: &str) -> Result<(), String> {
+        let seen: Option<i64> = self
+            .db
+            .query_row("SELECT last_seen FROM nodes WHERE node=?", [node], |r| {
+                r.get(0)
+            })
+            .optional()
+            .map_err(|e| e.to_string())?;
+        match seen {
+            None => Err("unknown node".into()),
+            Some(t) if now().saturating_sub(t) >= 120 => Err("node is offline".into()),
+            Some(_) => Ok(()),
+        }
+    }
     pub fn nodes(&self) -> Result<Value, String> {
         let mut stmt = self
             .db

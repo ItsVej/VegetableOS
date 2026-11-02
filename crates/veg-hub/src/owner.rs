@@ -501,9 +501,10 @@ async fn bootstrap(
     let node = identity["node_id"]
         .as_str()
         .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
-    let response = crate::api::node(node.into(), vec!["bootstrap".into(), request.to_string()])
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let response =
+        crate::api::local_node(node.into(), vec!["bootstrap".into(), request.to_string()])
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     bootstrap_response(&response.0.to_string())
 }
 

@@ -118,7 +118,10 @@ pub(crate) fn prepare() -> Result<(), Box<dyn std::error::Error>> {
 }
 pub(crate) fn serving() -> Result<veg_common::tls::ServingTls, Box<dyn std::error::Error>> {
     let dir = std::env::var_os("CREDENTIALS_DIRECTORY").ok_or("missing systemd credentials")?;
-    let v: Serving = serde_json::from_slice(&fs::read(Path::new(&dir).join("serving"))?)?;
+    serving_from(Path::new(&dir))
+}
+fn serving_from(dir: &Path) -> Result<veg_common::tls::ServingTls, Box<dyn std::error::Error>> {
+    let v: Serving = serde_json::from_slice(&fs::read(dir.join("serving"))?)?;
     Ok(veg_common::tls::ServingTls {
         node_id: v.node_id,
         ca: v.ca,
@@ -140,7 +143,12 @@ pub(crate) fn control(verb: &str, body: &serde_json::Value) -> Result<serde_json
     socket
         .set_write_timeout(Some(std::time::Duration::from_secs(5)))
         .map_err(|e| e.to_string())?;
-    let bytes = serde_json::to_vec(&[verb, &body.to_string()]).map_err(|e| e.to_string())?;
+    let args = if body.is_null() {
+        vec![verb.to_owned()]
+    } else {
+        vec![verb.to_owned(), body.to_string()]
+    };
+    let bytes = serde_json::to_vec(&args).map_err(|e| e.to_string())?;
     if bytes.len() > 1024 * 1024 {
         return Err("control request too large".into());
     }
@@ -191,6 +199,24 @@ mod tests {
         assert!(!unit.contains("LoadCredential=ca"));
         assert!(!unit.contains("LoadCredential=identity"));
         assert!(unit.contains("CapabilityBoundingSet=\n"));
+    }
+    #[test]
+    fn serving_loader_never_falls_back_to_root_private_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        for name in ["ca_key", "hub-identity.pkcs8", "tls/local.json"] {
+            let path = dir.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, "private material must not be loaded").unwrap();
+        }
+        assert!(serving_from(dir.path()).is_err());
+        fs::write(
+            dir.path().join("serving"),
+            r#"{"node_id":"hub","ca":[],"server":[],"server_key":[],"client":[],"ca_key":[1]}"#,
+        )
+        .unwrap();
+        assert!(serving_from(dir.path()).is_err());
+        fs::write(dir.path().join("serving"), r#"{"node_id":"hub","ca":[],"server":[],"server_key":[],"client":[],"identity_key":"private"}"#).unwrap();
+        assert!(serving_from(dir.path()).is_err());
     }
     #[test]
     fn bootstrap_requires_activated_socket() {

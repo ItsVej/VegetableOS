@@ -10,7 +10,7 @@
 
 Physical multicast discovery and console/passkey adoption, installed receipt activation, guest fences and power-loss/restart drills. Combined console integration is covered later by T3 hermetic tests; physical acceptance remains pending.
 
-Integration changes and their independent review: `reviews/p8/restack-p6-p8.md` (added by P8T3).
+Integration changes and their independent review: [Phase 6–8 restack](../p8/restack-p6-p8.md).
 
 ## Review rounds
 

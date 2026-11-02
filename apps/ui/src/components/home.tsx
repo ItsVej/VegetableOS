@@ -7,6 +7,7 @@ import { Monitoring } from "@/routes/monitoring/-metrics";
 import { ApprovalScreen } from "./approval";
 import { Authentication } from "./authentication";
 import { Bot } from "./bot";
+import { Nodes } from "./nodes";
 import { Panic } from "./panic";
 import { Button } from "./ui/button";
 
@@ -109,6 +110,7 @@ export function Home() {
         <a href="#templates">Templates & beds</a>
         <a href="#owner">Passkey</a>
       </nav>
+      <Nodes />
       <section id="approvals" aria-labelledby="approvals-title">
         <div className="section-heading">
           <h2 id="approvals-title" tabIndex={-1}>

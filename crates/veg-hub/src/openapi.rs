@@ -19,7 +19,7 @@ pub fn spec() -> Value {
         }
         paths.entry(*path).or_insert_with(|| json!({}))[*method] = operation;
     }
-    let mut spec = json!({"openapi":"3.1.0","info":{"title":"VegetableOS owner API","version":"0.1.0","description":"Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens."},"servers":[{"url":"http://127.0.0.1:9080"}],"paths":paths,"components":{"securitySchemes":{"AccessIdentity":{"type":"apiKey","in":"header","name":"Cf-Access-Jwt-Assertion"},"OwnerSession":{"type":"apiKey","in":"cookie","name":"__Host-veg-owner"}},"schemas":{"Approval":{"type":"object","additionalProperties":false,"required":["operation","assertion"],"properties":{"operation":{"type":"object","description":"Exact node-issued Operation: kind, node, target, parameters (string map), id (32 byte array), expires (Unix seconds)"},"assertion":{"type":"object","description":"WebAuthn PublicKeyCredential bound to operation digest"}}}}}});
+    let mut spec = json!({"openapi":"3.1.0","info":{"title":"VegetableOS owner API","version":"0.1.0","description":"Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. Adopted nodes use a certificate-bound polling relay; unknown and offline nodes fail closed. Thaw retains revoked tokens."},"servers":[{"url":"http://127.0.0.1:9080"}],"paths":paths,"components":{"securitySchemes":{"AccessIdentity":{"type":"apiKey","in":"header","name":"Cf-Access-Jwt-Assertion"},"OwnerSession":{"type":"apiKey","in":"cookie","name":"__Host-veg-owner"}},"schemas":{"Approval":{"type":"object","additionalProperties":false,"required":["operation","assertion"],"properties":{"operation":{"type":"object","description":"Exact node-issued Operation: kind, node, target, parameters (string map), id (32 byte array), expires (Unix seconds)"},"assertion":{"type":"object","description":"WebAuthn PublicKeyCredential bound to operation digest"}}}}}});
     spec["components"]["schemas"]["Approval"]["properties"]["operation"] =
         json!({"$ref":"#/components/schemas/Operation"});
     spec["components"]["schemas"]["Operation"] = json!({
@@ -94,6 +94,9 @@ fn extend_paths(spec: &mut Value) {
 }
 fn response_schema(method: &str, path: &str) -> Value {
     match (method, path) {
+        ("get", "/owner/nodes" | "/owner/ledgers") => {
+            json!({"type":"array","items":{"type":"object","additionalProperties":true}})
+        }
         ("get", "/owner/nodes/{node}/paused-tasks") => {
             json!({"type":"array","items":{"type":"string"}})
         }

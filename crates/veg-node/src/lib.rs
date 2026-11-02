@@ -7,3 +7,5 @@ pub mod bot;
 
 pub mod adopt;
 pub mod changes;
+
+pub mod activation;

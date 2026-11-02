@@ -21,6 +21,7 @@ use veg_common::{identity, tls::FleetTls};
 // Fixed-size inboxes: only the latest telemetry and 128 pending requests.
 #[derive(Default, Debug)]
 pub struct Inbox {
+    pub(crate) relay: crate::aggregate::Relay,
     pub(crate) adoption: Option<crate::adopt::Shared>,
     pub(crate) monitoring: Option<Arc<std::sync::Mutex<crate::rollup::Store>>>,
     pub(crate) push: Option<Arc<crate::push::Push>>,
@@ -38,6 +39,11 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
     let routes = match listener {
         Listener::Node => Router::new()
             .route("/nodes/{id}/telemetry", post(telemetry))
+            .route("/nodes/{id}/control", post(control))
+            .route(
+                "/nodes/{id}/ledger",
+                post(ledger).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+            )
             .route("/nodes/{id}/metrics", post(metrics))
             .route("/nodes/{id}/requests", post(request)),
         Listener::Owner => Router::new().route("/owner/status", get(owner_status)),
@@ -64,6 +70,42 @@ async fn owner_status(State(c): State<Connection>) -> StatusCode {
     } else {
         StatusCode::FORBIDDEN
     }
+}
+async fn ledger(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+    axum::Json(value): axum::Json<serde_json::Value>,
+) -> StatusCode {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return StatusCode::FORBIDDEN;
+    }
+    let Some(day) = value["day"].as_u64() else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let Some(text) = value["jsonl"].as_str() else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let text = text.to_owned();
+    match crate::rollup::run(&c.inbox, move |s| s.ledger(&id, day, &text)).await {
+        Ok(()) => StatusCode::NO_CONTENT,
+        Err(_) => StatusCode::BAD_REQUEST,
+    }
+}
+async fn control(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+    axum::Json(reply): axum::Json<serde_json::Value>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    axum::Json(crate::aggregate::exchange(
+        &mut *c.inbox.lock().await,
+        &id,
+        &reply,
+    ))
+    .into_response()
 }
 async fn telemetry(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
     submit(c, id, body, false).await
@@ -150,6 +192,7 @@ async fn submit(c: Connection, id: String, body: Bytes, request: bool) -> Status
         {
             h.seen(&id, &value);
         }
+        inbox.relay.seen.insert(id.clone(), crate::rollup::now());
         inbox.telemetry.insert(id, value);
     }
     StatusCode::NO_CONTENT
