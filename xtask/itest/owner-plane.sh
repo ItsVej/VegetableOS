@@ -82,18 +82,43 @@ install -m 755 veg-hub /run/restore-bin/
 chcon --reference=/usr/bin/veg-hub /run/restore-bin/veg-hub
 printf 'hub\n' > /etc/vegetableos/role
 printf 'restore-test-node\n' > /etc/hostname
-python3 - <<'SESSION'
-import secrets
-open('/var/lib/vegetableos/owner-session','w').write(secrets.token_hex(32)+'\n')
-SESSION
-chmod 600 /var/lib/vegetableos/owner-session
+# Real Access verification against an ephemeral offline RSA issuer. Only the
+# transported debug hub can use this fixed loopback source in a QEMU fixture.
+printf '{"hostname":"vegos.lodekennes.com","team":"bench","audience":"%064d","email":"owner@example.org"}\n' 0 > /etc/vegetableos/owner-access.json
+chmod 600 /etc/vegetableos/owner-access.json
+restore-authenticator access-issuer /etc/vegetableos/owner-access.json > /run/owner-issuer.json
+# Shared node lock directory has an exact production mode; only the marker
+# is private. Do not change permissions on the node's existing runtime path.
+install -d -m 755 /run/vegetableos
+touch /run/vegetableos/owner-test-jwks
+chmod 600 /run/vegetableos/owner-test-jwks
+python3 - <<'JWKS' > /run/owner-jwks.log 2>&1 &
+from http.server import BaseHTTPRequestHandler,HTTPServer
+import json,pathlib
+keys=json.load(open('/run/owner-issuer.json'))['jwks']
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        assert self.path=='/cdn-cgi/access/certs'
+        data=json.dumps(keys).encode()
+        self.send_response(200); self.send_header('Content-Type','application/json')
+        self.send_header('Cache-Control','max-age=300'); self.end_headers(); self.wfile.write(data)
+        pathlib.Path('/run/owner-jwks-fetched').touch()
+    def log_message(self,*args): pass
+server=HTTPServer(('127.0.0.1',19090),Handler)
+pathlib.Path('/run/owner-jwks-ready').touch()
+server.serve_forever()
+JWKS
+jwks_pid=$!
+for _ in {1..50}; do [[ -f /run/owner-jwks-ready ]] && break; sleep .1; done
+[[ -f /run/owner-jwks-ready ]]
+: > /run/owner-cookie
 systemctl stop vegetableos-hub.service
 mount --bind /run/restore-bin/veg-hub /usr/bin/veg-hub
 systemctl reset-failed vegetableos-hub.service
 systemctl start vegetableos-hub.service
 api() {
     local response result
-    response=$(curl --fail-with-body --silent --show-error -H "x-veg-owner-session: $(cat /var/lib/vegetableos/owner-session)" -H 'content-type: application/json' "$@") || {
+    response=$(curl --fail-with-body --silent --show-error -H "cf-access-jwt-assertion: $(jq -r .token /run/owner-issuer.json)" -H "cookie: $(cat /run/owner-cookie)" -H 'content-type: application/json' "$@") || {
         result=$?
         printf '%s\n' "$response" >&2
         return "$result"
@@ -101,8 +126,32 @@ api() {
     printf '%s\n' "$response"
 }
 url=http://127.0.0.1:9080/owner
-for _ in {1..100}; do api "$url/status" > /run/owner-status.json 2>/dev/null && break; sleep .1; done
+for _ in {1..100}; do [[ $(curl -s -o /dev/null -w '%{http_code}' "$url/status") == 403 ]] && break; sleep .1; done
+[[ $(curl -s -o /dev/null -w '%{http_code}' "$url/status") == 403 ]]
+if api "$url/status" > /dev/null 2>&1; then exit 1; fi # JWT alone cannot sign in.
+api -X POST "${url%/owner}/auth/start" > /run/owner-signin-options.json
+[[ -f /run/owner-jwks-fetched ]]
+restore-authenticator sign-in /run/test-owner.pem /run/owner-signin-options.json > /run/owner-signin.json
+jq '{id:.id,assertion:{}}' /run/owner-signin.json > /run/owner-bad-signin.json
+if api -X POST --data-binary @/run/owner-bad-signin.json "${url%/owner}/auth/finish"; then exit 1; fi
+# A failed ceremony is single-use too; obtain and sign a fresh challenge.
+if api -X POST --data-binary @/run/owner-signin.json "${url%/owner}/auth/finish"; then exit 1; fi
+api -X POST "${url%/owner}/auth/start" > /run/owner-signin-options.json
+restore-authenticator sign-in /run/test-owner.pem /run/owner-signin-options.json > /run/owner-signin.json
+api -D /run/owner-signin.headers -X POST --data-binary @/run/owner-signin.json "${url%/owner}/auth/finish" > /dev/null
+awk 'tolower($1)=="set-cookie:" {split($2,v,";"); print v[1]}' /run/owner-signin.headers > /run/owner-cookie
+[[ -s /run/owner-cookie ]]
+if api -X POST --data-binary @/run/owner-signin.json "${url%/owner}/auth/finish"; then exit 1; fi
+api "$url/status" > /run/owner-status.json
 jq -e '.status == "ok"' /run/owner-status.json
+python3 - <<'FORGE'
+import json,pathlib
+parts=json.load(open('/run/owner-issuer.json'))['token'].split('.')
+parts[2]=('A' if parts[2][0]!='A' else 'B')+parts[2][1:]
+pathlib.Path('/run/owner-forged-jwt').write_text('.'.join(parts))
+FORGE
+[[ $(curl -s -o /dev/null -w '%{http_code}' -H "cf-access-jwt-assertion: $(cat /run/owner-forged-jwt)" -H "cookie: $(cat /run/owner-cookie)" "$url/status") == 403 ]]
+echo 'OWNER-AUTH PASS: offline JWKS fetched; Access alone refused; passkey verified; invalid signatures and replayed ceremonies refused'
 api -X POST --data '{"command":"test"}' "$url/nodes/restore-test-node/templates/build" > /run/template-pending.json
 restore-authenticator sign /run/test-owner.pem /run/template-pending.json > /run/template-assertion.json
 jq -s '{operation:.[0].operation,assertion:.[1].assertion}' /run/template-pending.json /run/template-assertion.json > /run/template-approval.json
@@ -125,8 +174,25 @@ nft list table inet veg_panic | grep -q drop
 nft list table bridge veg_panic | grep -q drop
 # Panic also fences host-initiated workspace SSH, before its output accept.
 for family in bridge inet; do
-    nft list chain "$family" veg_panic output > /run/panic-output.txt
-    grep -Fq 'oifname "vegbr-*" drop' /run/panic-output.txt
+    # Keep nft's SELinux transition from inheriting a shell-created regular
+    # output file (iptables_t cannot write initrc_var_run_t). The shell's cat
+    # owns the redirect; the exact JSON proof rejects empty output.
+    nft -j list chain "$family" veg_panic output | cat > /run/panic-output.json
+    python3 - "$family" <<'PANIC_OUTPUT'
+import json,sys
+family=sys.argv[1]
+objects=json.load(open('/run/panic-output.json'))['nftables']
+chains=[o['chain'] for o in objects if 'chain' in o]
+assert len(chains)==1
+chain=chains[0]
+assert all(chain.get(k)==v for k,v in dict(family=family,table='veg_panic',name='output',type='filter',hook='output',prio=-400,policy='accept').items())
+rules=[o['rule'] for o in objects if 'rule' in o]
+assert len(rules)==2
+assert all(all(rule.get(k)==v for k,v in dict(family=family,table='veg_panic',chain='output').items()) for rule in rules)
+expected=[[{'match':{'op':'==','left':{'meta':{'key':'oifname'}},'right':pattern}},{'drop':None}] for pattern in ('ws-*','vegbr-*')]
+assert {json.dumps(r['expr'],sort_keys=True) for r in rules}=={json.dumps(expr,sort_keys=True) for expr in expected}, 'panic output must unconditionally drop both interface patterns'
+print(f'PANIC-OUTPUT PASS: {family} output hook priority -400; exact ws-* and vegbr-* unconditional drops')
+PANIC_OUTPUT
 done
 if veg-node workspace start alpha; then exit 1; fi
 if veg-node tenant checkpoint alpha 2>/run/owner-plane-tenant.err; then exit 1; fi
@@ -144,4 +210,6 @@ for family in bridge inet; do
     if nft list table "$family" veg_panic; then exit 1; fi
 done
 if api -X POST --data-binary @/run/thaw.json "$url/approvals"; then exit 1; fi
+kill "$jwks_pid"
+wait "$jwks_pid" || :
 echo OWNER-PLANE-SUITE-COMPLETE

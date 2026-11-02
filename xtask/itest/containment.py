@@ -3,6 +3,8 @@
 
 Every negative needs a successful identical positive, an exact ingress observer,
 a real veg drop delta covering every matching ingress frame, and zero matching frames past that fence.
+Reserved-MAC channel probes additionally attribute earlier production Incus drops;
+the matched scratch path must still prove the veg fence independently.
 Errors in setup, emission, routing, parsing or positive controls are fatal.
 """
 import errno
@@ -826,6 +828,47 @@ if __name__ == '__main__':
                                  'rows': [{'cid': 2, 'port': 5000, 'result': 'reachable'}]})
         good_sockets.append(dict(json.loads(json.dumps(good_sockets[1])), vm='ws-alpha'))
         channel_check([good_link], good_sockets)
+        # Upstream attribution is accepted only for production; it cannot
+        # replace the independent scratch veg drop or any no-delivery check.
+        attributed = json.loads(json.dumps(good_link))
+        attributed['production_config'] = {'host_name': 'ws-test'}
+        attributed.update(mac='01:80:c2:00:00:02', case={'target': '192.168.1.222', 'protocol': 'tcp'})
+        proof = {'packets': 1, 'immediate_drop': True,
+                 'selector': [{'match': {'op': '==', 'left': left, 'right': value}} for left, value in (
+                     ({'payload': {'protocol': 'ether', 'field': 'daddr'}}, '01:80:c2:00:00:02'),
+                     ({'payload': {'protocol': 'ip', 'field': 'daddr'}}, '192.168.1.222'),
+                     ({'meta': {'key': 'l4proto'}}, 'tcp'))],
+                 'rule': {'family': 'bridge', 'table': 'incus', 'chain': 'in.ws-alpha.eth0',
+                          'expr': [{'match': {'op': '==', 'left': {'meta': {'key': 'iifname'}}, 'right': 'ws-test'}}, {'drop': None}]}}
+        for phase in ('positive-production', 'production'):
+            attributed['observations'][phase] = {'emitted': 1, 'input': 0, 'drops': {}, 'upstream': [proof]}
+        channel_check([attributed], good_sockets)
+        negatives = []
+        for field, value in [('packets', 0), ('immediate_drop', False), ('selector', [])]:
+            bad = json.loads(json.dumps(attributed))
+            bad['observations']['production']['upstream'][0][field] = value
+            negatives.append(bad)
+        for field, value in [('table', 'veg_workspace'), ('chain', 'other'), ('expr', [{'accept': None}])]:
+            bad = json.loads(json.dumps(attributed))
+            bad['observations']['production']['upstream'][0]['rule'][field] = value
+            negatives.append(bad)
+        for phase, field, value in [('production', 'input', 1), ('positive-production', 'upstream', []),
+                                    ('fenced', 'drops', {})]:
+            bad = json.loads(json.dumps(attributed))
+            bad['observations'][phase][field] = value
+            bad['observations']['fenced']['upstream'] = [proof]
+            negatives.append(bad)
+        for index, value in ((0, '01:80:c2:00:00:03'), (1, '192.168.1.200'), (2, 'udp')):
+            bad = json.loads(json.dumps(attributed))
+            bad['observations']['production']['upstream'][0]['selector'][index]['match']['right'] = value
+            negatives.append(bad)
+        for bad in negatives:
+            try:
+                channel_check([bad], good_sockets)
+            except AssertionError:
+                pass
+            else:
+                raise AssertionError('upstream attribution hid missing evidence/delivery/scratch veg drop')
         for field, value in [('emitted', 0), ('input', 1), ('drops', {'inet/input': 0})]:
             bad = json.loads(json.dumps(good_link))
             bad['observations']['fenced'][field] = value
@@ -903,7 +946,7 @@ if __name__ == '__main__':
         else:
             raise AssertionError('missing production positive/equivalence falsely passed')
         print('containment observer-priority self-test PASS: observers bracket the pinned bridge and inet fences')
-        print('containment channel self-test PASS: 19 false-pass rejection cases')
+        print(f'containment channel self-test PASS: 19 existing + {len(negatives)} attribution rejection cases')
         print('containment self-test PASS: false-pass guards (6 rejection cases), frame-count threshold, drop/observer/receiver parsers, literal-only targets, v4/v6 packet construction')
     else:
         raise SystemExit('unknown containment role')

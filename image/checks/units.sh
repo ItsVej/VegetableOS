@@ -169,4 +169,13 @@ if ! diff -u "$here/enabled-units.txt" /tmp/enabled-actual.txt; then
 fi
 grep -qx sshd.service /tmp/enabled-actual.txt || { echo "sshd.service must be enabled"; fail=1; }
 rm -f /tmp/enabled-actual.txt
+# The owner-plane test seam (offline Access JWKS) exists only in debug builds.
+# The release hub must contain neither its marker path nor its loopback JWKS URL.
+for needle in owner-test-jwks 127.0.0.1:19090; do
+  if grep -aqF "$needle" /usr/bin/veg-hub; then
+    echo "veg-hub release binary contains test seam string: $needle"
+    fail=1
+  fi
+done
+
 exit "$fail"

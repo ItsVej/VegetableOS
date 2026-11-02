@@ -24,6 +24,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends perl make \
 # Separate invocations keep veg-node's authz feature out of veg-hub.
 RUN cargo build --locked --release -p veg-hub
 COPY templates/ubuntu-26.04/t3-provision.sh templates/ubuntu-26.04/t3-provision.sh
+COPY recipes/rakazo/manifest.json recipes/rakazo/manifest.json
 RUN cargo build --locked --release -p veg-node -p veg-broker -p veg-publisher
 
 # Go 1.27.3; the builder never enters the OS image.

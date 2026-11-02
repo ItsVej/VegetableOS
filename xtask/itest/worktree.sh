@@ -20,6 +20,7 @@ chcon --reference=/usr/bin/veg-node /run/workspace-bin/veg-node
 mount --bind /run/workspace-bin/veg-node /usr/bin/veg-node
 # Use the current node-local entry point; no owner CLI is installed.
 export PATH=/run/workspace-bin:/usr/sbin:/usr/bin
+source ./broker-fixture.sh
 systemctl start incus.service
 incus admin waitready --timeout=60
 printf 'label: gpt\n,19G,L\n' | sfdisk "$disk"

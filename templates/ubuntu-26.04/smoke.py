@@ -98,7 +98,23 @@ for tool in manifest['tools']:
                                              tool['package']], text=True)
         if installed != tool['package_version']:
             errors.append((tool['name'], 'package revision', installed))
-    result = login(tool['command'])
+    if tool['name'] == 'codex':
+        # The recipe launcher requires task runtime even for --version. Prove
+        # refusal first, then supply only a disposable synthetic task token.
+        missing = login(tool['command'])
+        assert (missing.returncode, missing.stdout, missing.stderr) == (1, '', 'Task token unavailable; start the task through the node\n')
+        token_path = pathlib.Path('/run/veg-task-token')
+        fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(fd, 'w') as token:
+                os.fchown(token.fileno(), 1000, 1000)
+                token.write('synthetic-template-task-token')
+            result = login(tool['command'])
+        finally:
+            token_path.unlink()
+        print('TEMPLATE-CODEX-TASK PASS: missing runtime refused; synthetic task runtime supplied only for version probe', flush=True)
+    else:
+        result = login(tool['command'])
     output = result.stdout + result.stderr
     matches = re.search(tool['pattern'], output, re.MULTILINE)
     if tool['name'] in ('npm', 'pnpm'):
@@ -465,26 +481,23 @@ release_bins = {(pathlib.Path('/usr/local/bin') / t['name']).resolve()
 release_bins.add(pathlib.Path(real_browser))
 release_bins.add(pathlib.Path('/opt/brave.com/brave/chrome_crashpad_handler'))
 release_bins.update(pathlib.Path('/usr/local/libexec') / name for name in ('terraform', 'tofu', 'sops', 'trivy'))
-# These four public npm reference files contain the same XXXX key placeholder.
-# Exempt only the exact bytes extracted from the checksum-locked Node archive;
-# a modified file must still pass the normal scan. No directory is exempted.
-public_references = {
-    "/home/ubuntu/.volta/tools/image/node/24.19.0/lib/node_modules/npm/node_modules/@npmcli/config/lib/definitions/definitions.js": "175bdd91097f3c04273b0492455d62b1bd8bce705ddd3cc46e41c2c929a537e3",
-    "/home/ubuntu/.volta/tools/image/node/24.19.0/lib/node_modules/npm/man/man7/config.7": "c2af7a6be7360d7b2a889dcf85409b6f3531d775baf607ed1fd7cce91f639c89",
-    "/home/ubuntu/.volta/tools/image/node/24.19.0/lib/node_modules/npm/docs/content/using-npm/config.md": "8098f0448d103e7a959665689661023509fc1367d4425913b4a43aad91aa597e",
-    "/home/ubuntu/.volta/tools/image/node/24.19.0/lib/node_modules/npm/docs/output/using-npm/config.html": "31c4eb228602871ede0126a9f573db0e343887c671ccc6f7681593798379df78"
-}
+# Exact public upstream bytes only; provenance and extracted-member digests
+# are committed alongside the bench scanner. Modified files use the normal scan.
+public_references = {row['path']: row['sha256'] for row in json.loads(
+    pathlib.Path('/run/public-credential-artifacts.json').read_text())}
 # Public Brave resources: exemptions require exact verified package bytes.
 public_references.update({'/opt/brave.com/brave/libvk_swiftshader.so': 'fe223029200bdafad59b4313903797c39d62d3239f4736e2047a24358949f9b3', '/opt/brave.com/brave/libvulkan.so.1': '51f3b10270214f9a51ce99f9842a398fbcd8adf569e0f064d728f40657d0b861', '/opt/brave.com/brave/locales/de.pak': '9e379167adf77d4c59a942f815196c11c6cf453104b84de8b030f5539865330f', '/opt/brave.com/brave/locales/nb.pak': '4047b85ad3c6f11d3cd70bb3bf165620f37345b9fb3cf6ef95a343d87f1babc3', '/opt/brave.com/brave/locales/nl.pak': '5e932a0a6c7289f2b6803d6fa3eb157c408a1718efef43ef57f74355edf4b4e7'})
 secret = re.compile(rb'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})')
+credential_findings = []
 for directory in ('/etc', '/root', '/home', '/var/lib', '/opt', '/usr/local'):
     for current, dirs, files in os.walk(directory):
         for name in files:
             path = pathlib.Path(current) / name
             if path.is_symlink() or not path.is_file():
                 continue
-            assert not (name in ('authorized_keys', 'auth.json', 'credentials', 'id_rsa', 'id_ed25519')
-                        and path.stat().st_size), str(path)
+            if name in ('authorized_keys', 'auth.json', 'credentials', 'id_rsa', 'id_ed25519') and path.stat().st_size:
+                print(f'TEMPLATE-CREDENTIAL-CANDIDATE {path}: forbidden credential file', flush=True)
+                credential_findings.append(str(path))
             with path.open('rb') as stream:
                 if (path in release_bins or path.is_relative_to('/home/ubuntu/.rustup/toolchains')
                         or path.is_relative_to('/home/ubuntu/.volta')) and stream.read(4) == b'\x7fELF':
@@ -493,13 +506,18 @@ for directory in ('/etc', '/root', '/home', '/var/lib', '/opt', '/usr/local'):
                 if str(path) in public_references:
                     actual = hashlib.file_digest(stream, 'sha256').hexdigest()
                     if actual == public_references[str(path)]:
+                        print(f'TEMPLATE-CREDENTIAL-PUBLIC SHA256 verified: {path}', flush=True)
                         continue
                     stream.seek(0)
                 # Carry overlap so a key marker across chunks cannot escape.
                 tail = b''
                 while data := stream.read(1024 * 1024):
-                    assert not secret.search(tail + data), str(path)
+                    if secret.search(tail + data):
+                        print(f'TEMPLATE-CREDENTIAL-CANDIDATE {path}: forbidden credential content', flush=True)
+                        credential_findings.append(str(path))
+                        break
                     tail = data[-512:]
+assert not credential_findings, f'credential candidates: {len(credential_findings)} (paths above)'
 for directory in ('/home/ubuntu', '/root'):
     for relative in ('.config/gh/hosts.yml', '.aws/credentials', '.codex/auth.json', '.ssh/authorized_keys'):
         path = pathlib.Path(directory) / relative

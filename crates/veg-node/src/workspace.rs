@@ -424,6 +424,13 @@ fn reservation_matches(text: &str, project: &str, allow_old: bool) -> Result<boo
         && identity == json!({"workspace":project,"template":template}))
 }
 
+fn network_script(address: &str) -> String {
+    // netplan apply can return before networkd assigns the static address.
+    format!(
+        "set -eu; mkdir -p /etc/netplan /etc/cloud/cloud.cfg.d; printf '%s\n' 'network:' '  config: disabled' > /etc/cloud/cloud.cfg.d/99-vegetableos-network.cfg; rm -f /etc/netplan/50-cloud-init.yaml; printf '%s\n' 'network:' '  version: 2' '  ethernets:' '    veg:' '      match:' '        name: \"e*\"' '      optional: true' '      dhcp4: false' '      dhcp6: false' '      accept-ra: false' '      link-local: []' '      addresses: [{address}/16]' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply > /run/vegetableos-network.log 2>&1; ip -4 -o addr show | grep -Fq 'inet {address}/16 '"
+    )
+}
+
 fn configure_network(project: &str) -> Result<(), String> {
     #[cfg(test)]
     if let Some(result) = crate::panic::effect("configure_network", json!(project)) {
@@ -433,9 +440,7 @@ fn configure_network(project: &str) -> Result<(), String> {
     // guest listener. The root-owned netplan survives guest reboot.
     // Remove cloud-init's earlier matching definition and prevent its regeneration.
     let address = network_address(project)?;
-    let script = format!(
-        "set -eu; mkdir -p /etc/netplan /etc/cloud/cloud.cfg.d; printf '%s\n' 'network:' '  config: disabled' > /etc/cloud/cloud.cfg.d/99-vegetableos-network.cfg; rm -f /etc/netplan/50-cloud-init.yaml; printf '%s\n' 'network:' '  version: 2' '  ethernets:' '    veg:' '      match:' '        name: \"e*\"' '      dhcp4: false' '      dhcp6: false' '      accept-ra: false' '      link-local: []' '      addresses: [{address}/16]' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply > /run/vegetableos-network.log 2>&1"
-    );
+    let script = network_script(&address);
     let name = format!("ws-{project}");
     for _ in 0..120 {
         if command(
@@ -938,6 +943,32 @@ mod tests {
         old["expanded_devices"]["eth0"]["network"] = json!("other");
         assert!(upgraded_instance(&old, "alpha").is_err());
     }
+    #[test]
+    fn network_provisioning_waits_for_the_assigned_ipv4_address() {
+        for (addresses, ready) in [
+            ("", false),
+            ("2: eth0 inet 10.231.0.20/16 scope global eth0", false),
+            ("2: eth0 inet 10.231.0.2/16 scope global eth0", true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let script = network_script("10.231.0.2")
+                .replace("/etc/", &format!("{}/etc/", dir.path().display()))
+                .replace("/run/", &format!("{}/run/", dir.path().display()));
+            fs::create_dir(dir.path().join("run")).unwrap();
+            let status = std::process::Command::new("/bin/sh")
+                .args([
+                    "-ec",
+                    &format!(
+                        "netplan() {{ :; }}; ip() {{ printf '%s\\n' \"$TEST_ADDRESSES\"; }}; {script}"
+                    ),
+                ])
+                .env("TEST_ADDRESSES", addresses)
+                .status()
+                .unwrap();
+            assert_eq!(status.success(), ready, "addresses: {addresses}");
+        }
+    }
+
     #[test]
     fn repeat_start_refreshes_network_and_t3_and_keeps_or_replaces_binding() {
         use std::{cell::RefCell, rc::Rc};

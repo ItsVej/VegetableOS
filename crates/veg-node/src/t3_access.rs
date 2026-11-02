@@ -245,6 +245,16 @@ fn sync_policy(
     result
 }
 
+fn cloud_network_finished(state: &str) -> bool {
+    let value = |key| state.lines().find_map(|line| line.strip_prefix(key));
+    matches!(
+        (value("ActiveState="), value("SubState=")),
+        (Some("active"), Some("exited")) | (Some("failed"), Some("failed"))
+    ) && value("ExecMainExitTimestampMonotonic=")
+        .and_then(|timestamp| timestamp.parse::<u64>().ok())
+        .is_some_and(|timestamp| timestamp > 0)
+}
+
 pub(crate) fn provision(project: &str) -> Result<(), String> {
     #[cfg(test)]
     if let Some(result) = crate::panic::effect("t3-provision", serde_json::json!(project)) {
@@ -253,23 +263,70 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
     if !is_hub() {
         return Ok(());
     }
-    crate::workspace::command(
-        "/usr/bin/incus",
-        &[
-            "exec",
-            &format!("ws-{project}"),
-            "--",
-            "/bin/bash",
-            "-ec",
-            include_str!("../../../templates/ubuntu-26.04/t3-provision.sh"),
-        ],
-        Some(&owner_keys()?),
-    )?;
-    Ok(())
+    let name = format!("ws-{project}");
+    // The network-stage SSH module deletes host keys. Wait for its oneshot to
+    // exit, including degraded cloud-init runs, before generating fresh keys.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut last_state = String::new();
+    while std::time::Instant::now() < deadline {
+        last_state = crate::workspace::command_status(
+            "/usr/bin/incus",
+            &[
+                "exec",
+                &name,
+                "--",
+                "systemctl",
+                "show",
+                "cloud-init-network.service",
+                "--property=ActiveState,SubState,ExecMainExitTimestampMonotonic",
+            ],
+            None,
+        )
+        .unwrap_or_else(|error| error);
+        if cloud_network_finished(&last_state) {
+            crate::workspace::command_status(
+                "/usr/bin/incus",
+                &[
+                    "exec",
+                    &name,
+                    "--",
+                    "/bin/bash",
+                    "-ec",
+                    include_str!("../../../templates/ubuntu-26.04/t3-provision.sh"),
+                ],
+                Some(&owner_keys()?),
+            )?;
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Err(format!(
+        "guest cloud-init network stage did not finish; refusing SSH provisioning: {last_state}"
+    ))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cloud_network_readiness_requires_a_completed_oneshot() {
+        for (active, sub, exit, ready) in [
+            ("active", "exited", "123", true),
+            ("failed", "failed", "123", true),
+            ("activating", "start", "123", false),
+            ("inactive", "dead", "0", false),
+            ("failed", "failed", "0", false),
+            ("active", "exited", "invalid", false),
+        ] {
+            assert_eq!(
+                cloud_network_finished(&format!(
+                    "ActiveState={active}\nSubState={sub}\nExecMainExitTimestampMonotonic={exit}\n"
+                )),
+                ready
+            );
+        }
+        assert!(!cloud_network_finished(""));
+    }
+
     #[test]
     fn exact_jump_policy_and_effective_validation() {
         let addresses = vec!["10.231.2.3".into(), "10.231.4.5".into()];

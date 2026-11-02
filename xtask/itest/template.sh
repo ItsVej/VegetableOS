@@ -80,6 +80,7 @@ incus file push downloads.json template-smoke/run/
 while IFS= read -r archive; do
     incus file push "$archive" template-smoke/run/
 done < <(jq -r '.artifacts[] | select(.browser == "playwright" or .browser == "playwright-core") | .name' downloads.json)
+incus file push public-credential-artifacts.json template-smoke/run/
 incus exec template-smoke -- python3 - < smoke.py
 # No persistent task data: deterministic teardown does not depend on guest ACPI.
 incus stop template-smoke --force

@@ -28,6 +28,11 @@ templates/*
 !templates/ubuntu-26.04/
 templates/ubuntu-26.04/*
 !templates/ubuntu-26.04/t3-provision.sh
+!recipes/
+recipes/*
+!recipes/rakazo/
+recipes/rakazo/*
+!recipes/rakazo/manifest.json
 
 # Personal answers, ISOs and private staging files must never enter a generic
 # image context, even from an otherwise allowed source/rootfs directory.

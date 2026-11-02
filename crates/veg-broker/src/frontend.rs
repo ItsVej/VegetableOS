@@ -1,7 +1,7 @@
 //! Deadline-bound HTTP/1.1 ingress. One request per connection; no upgrades.
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
-    net::TcpStream,
+    net::{Shutdown, TcpStream},
     time::{Duration, Instant},
 };
 use tiny_http::{Header, Method, Response};
@@ -159,7 +159,10 @@ impl Request {
                     false,
                     None,
                 )?;
-                stream.flush()
+                stream.flush()?;
+                // Complete the one-response connection before dropping the
+                // request's reader, which may still own an unread POST body.
+                stream.shutdown(Shutdown::Write)
             }
         }
     }

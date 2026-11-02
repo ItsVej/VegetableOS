@@ -327,11 +327,18 @@ done
 echo 'RESTORE-CAPTURE-BLOCK PASS: uncertain frozen capture alerted and blocked start'
 veg-node workspace stop alpha
 # Exercise the real 64-pair production cap, not a reduced test cap.
+snapshot_count() {
+    awk '
+        $1 == "NAME" && $2 == "KIND" && $3 == "CREATED_UNIX" { headers++; next }
+        headers && NF { if (NF < 4 || $2 !~ /^(Clean|Crash)$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) bad=1; count++ }
+        END { if (headers != 1 || bad) exit 1; print count+0 }
+    '
+}
 now=$(date +%s)
 for i in {1..65}; do
     echo $((now+i)) > /run/vegetableos/snapshot-test-clock
     veg-node workspace snapshot alpha > /run/cap-output
-    count=$(veg-node workspace snapshots alpha | tail -n +2 | wc -l)
+    count=$(veg-node workspace snapshots alpha | snapshot_count)
     (( count <= 64 ))
  done
 [[ $count == 64 ]]
@@ -347,7 +354,7 @@ veg-node workspace start alpha
 ready
 fire_timer
 veg-node workspace snapshots alpha | tee /run/expired
-[[ $(tail -n +2 /run/expired | wc -l) == 2 ]]
+[[ $(snapshot_count < /run/expired) == 2 ]]
 grep -q "^$newest Clean " /run/expired
 echo 'RESTORE-EXPIRY PASS: scheduled tick pruned aged pairs; newest expired clean protected; one fresh crash'
 rm /run/vegetableos/snapshot-test-clock

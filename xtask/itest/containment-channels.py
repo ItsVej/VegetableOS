@@ -17,6 +17,108 @@ def count(family, name, chain):
                for e in r['expr'] if 'counter' in e)
 
 
+class IncusDropObserver:
+    """Count exact frames immediately before an unchanged Incus drop rule.
+
+    Added rules contain only matches and a counter, with no verdict. Their
+    match conditions repeat those of the immediately following drop, allowing
+    only nft's redundant typed-protocol normalization.
+    This observes the existing policy without adding or removing a drop.
+    """
+    def __init__(self):
+        rules = self.read()
+        self.originals = [r for r in rules if r['chain'] in ('in.ws-alpha.eth0', 'fwd.ws-alpha.eth0')
+                          and r['expr'][-1] == {'drop': None}]
+        assert self.originals
+        assert all(all(set(e) == {'match'} for e in r['expr'][:-1]) for r in self.originals)
+        self.comments = {f'containment-incus-{r["handle"]}': r for r in self.originals}
+        nft('add table bridge containment_attribution\nadd chain bridge containment_attribution selector')
+
+    @staticmethod
+    def read():
+        return [o['rule'] for o in json.loads(run('nft', '-j', 'list', 'table', 'bridge', 'incus'))['nftables'] if 'rule' in o]
+
+    @staticmethod
+    def layer(expr):
+        for e in expr:
+            match = e.get('match', {})
+            payload = match.get('left', {}).get('payload', {})
+            protocol = payload.get('protocol')
+            if protocol in ('ip', 'ip6', 'arp', 'icmpv6'):
+                return 'ip6' if protocol == 'icmpv6' else protocol
+            if protocol == 'ether' and payload.get('field') == 'type' and match.get('op') == '==':
+                return {2048: 'ip', 2054: 'arp', 34525: 'ip6', 'ip': 'ip', 'arp': 'arp', 'ip6': 'ip6'}.get(match.get('right'))
+        return None
+
+    @staticmethod
+    def normalized(expr, layer):
+        # nft omits an explicit ethertype equality when the same protocol is
+        # implied by a typed destination/source selector (e.g. ip6 daddr).
+        result = []
+        for e in expr:
+            match = e.get('match', {})
+            if (match.get('op') == '=='
+                    and match.get('left') == {'payload': {'protocol': 'ether', 'field': 'type'}}
+                    and match.get('right') in {'ip': (2048, 'ip'), 'arp': (2054, 'arp'), 'ip6': (34525, 'ip6')}[layer]):
+                continue
+            result.append(e)
+        return result
+
+    def clear(self):
+        for rule in self.read():
+            if rule.get('comment') in self.comments:
+                nft(f'delete rule bridge incus {rule["chain"]} handle {rule["handle"]}')
+
+    def prepare(self, match):
+        self.clear()
+        nft('flush chain bridge containment_attribution selector\n'
+            f'add rule bridge containment_attribution selector {match} counter')
+        selectors = json.loads(run('nft', '-j', 'list', 'chain', 'bridge', 'containment_attribution', 'selector'))
+        self.extra = next(o['rule']['expr'][:-1] for o in selectors['nftables'] if 'rule' in o)
+        layer = self.layer(self.extra)
+        assert layer is not None, 'attribution selector needs an exact L3 protocol'
+        assert any(e.get('match', {}).get('left', {}).get('payload', {}).get('protocol') == layer for e in self.extra)
+        # Mutually exclusive protocols cannot match the same frame, and nft
+        # correctly refuses expressions such as ARP conditions plus IPv4.
+        self.active = {comment: original for comment, original in self.comments.items()
+                       if self.layer(original['expr']) in (None, layer)}
+        commands = []
+        for comment, original in self.active.items():
+            rule = {k: original[k] for k in ('family', 'table', 'chain', 'handle')}
+            rule.update(comment=comment, expr=original['expr'][:-1] + self.extra + [{'counter': None}])
+            commands.append({'insert': {'rule': rule}})
+        run('nft', '-j', '-f', '-', data=json.dumps({'nftables': commands}))
+        return self.measure()
+
+    def measure(self):
+        rules = self.read()
+        result = {}
+        for i, rule in enumerate(rules):
+            original = self.active.get(rule.get('comment'))
+            if original is None:
+                continue
+            assert i + 1 < len(rules) and rules[i + 1] == original, 'Incus drop changed or observer no longer adjacent'
+            layer = self.layer(self.extra)
+            assert self.normalized(rule['expr'][:-1], layer) == self.normalized(original['expr'][:-1] + self.extra, layer), 'drop match or packet selector changed'
+            assert all(set(e) <= {'match', 'counter'} for e in rule['expr']), 'observer must have no verdict'
+            result[rule['comment']] = dict(rule=original, packets=next(e['counter']['packets'] for e in rule['expr'] if 'counter' in e), immediate_drop=True, selector=self.extra)
+        assert result.keys() == self.active.keys(), 'missing Incus attribution counters'
+        return result
+
+    def delta(self, before):
+        result = []
+        for key, value in self.measure().items():
+            value['packets'] -= before[key]['packets']
+            assert value['packets'] >= 0
+            if value['packets']:
+                result.append(value)
+        return result
+
+    def close(self):
+        self.clear()
+        nft('delete table bridge containment_attribution')
+
+
 def link_local(configs):
     saved = [obj for family in ('bridge', 'inet', 'arp') for obj in table(family)['nftables'] if 'metainfo' not in obj]
     # Reconstruct only the old fence inside this disposable node. This keeps
@@ -61,6 +163,7 @@ def link_local(configs):
     nft('add table inet containment_observe')
     rows = []
     production = json.loads(run('incus', 'query', '/1.0/instances/ws-alpha'))['expanded_devices']['eth0']
+    attribution = IncusDropObserver()
     try:
         for suffix in ('00', '02', '0e', '0f', '03', '08', '10'):
             destination = '01:80:c2:00:00:' + suffix
@@ -76,6 +179,7 @@ def link_local(configs):
                     # The shared observer brackets the production inet priority.
                     # No iifname constraint: reserved MACs can arrive on a tap.
                     observe(case, '', 'inet')
+                    attribution.prepare(f'ether daddr {destination} {match}')
                     observations = {}
                     for phase, vm in senders.items():
                         if phase.startswith('positive'):
@@ -87,6 +191,7 @@ def link_local(configs):
                         seen = observed('inet')['after']
                         drops = {f'{f}/{hook}': drop_count(f, hook) for f, hook in (('bridge', 'prerouting'), ('bridge', 'input'), ('inet', 'input'))} if not phase.startswith('positive') else {}
                         iface, mac = configs[vm]
+                        upstream_before = attribution.measure()
                         result = guest(vm, 'python3', '/run/containment.py', 'probe', json.dumps(case), iface, mac, destination)
                         assert json.loads(result) == 'sent'
                         time.sleep(0.03)
@@ -94,16 +199,15 @@ def link_local(configs):
                         delivered = observed('inet')['after'] - seen
                         delta = {key: drop_count(*key.split('/')) - n for key, n in drops.items()}
                         assert emitted > 0, (case, emitted)
-                        observations[phase] = dict(emitted=emitted, input=delivered, drops=delta)
-                    if observations['positive-production']['input'] == 0:
-                        print('PRODUCTION-POSITIVE-EQUIVALENCE ' + json.dumps(dict(case=case['id'], config=production, reason='Identical raw frame and tap-to-bridge topology; only Incus MAC/IP/port filters differ from the scratch sender. The scratch positive proves the later host protocol path; production ingress plus veg drop deltas prove this frame is fenced too.')), flush=True)
+                        observations[phase] = dict(emitted=emitted, input=delivered, drops=delta, upstream=attribution.delta(upstream_before))
                     row = dict(case=case, mac=destination, observations=observations, production_config=production)
                     print('LINK-LOCAL ' + json.dumps(row), flush=True)
                     rows.append(row)
-        rows.extend(arp_local(configs, taps, saved, senders))
+        rows.extend(arp_local(configs, taps, saved, senders, attribution))
         print('LINK-LOCAL-SUMMARY ' + json.dumps(dict(cases=len(rows), old_fence_reached=sum(r['observations']['baseline']['input'] > 0 for r in rows), escaped=sum(r['observations']['fenced']['input'] > 0 for r in rows),
               missing_positive=sum(r['observations']['positive']['input'] == 0 for r in rows), production_positives=sum(r['observations']['positive-production']['input'] > 0 for r in rows))), flush=True)
     finally:
+        attribution.close()
         restore(saved)
         for tap, settings in ipv6_saved.items():
             for key, value in settings.items():
@@ -138,7 +242,7 @@ print(json.dumps({'sent':1,'replies':replies}))
 """
 
 
-def arp_local(configs, taps, saved, senders):
+def arp_local(configs, taps, saved, senders, attribution):
     # This baseline is T10 before the ARP fix, retaining BOTH IP mitigations.
     baseline = [obj for obj in saved if obj.get('rule', {}).get('family') != 'arp']
     nft('add table arp containment_arp\n'
@@ -153,7 +257,7 @@ def arp_local(configs, taps, saved, senders):
     try:
         for destination in [*(f'01:80:c2:00:00:{s}' for s in ('00','02','0e','0f')), 'ff:ff:ff:ff:ff:ff', node_mac]:
             for operation in (1, 2):
-                case = dict(id=f'arp-{destination}-{operation}', mode='arp', operation=operation, target=target)
+                case = dict(id=f'arp-{destination}-{operation}', mode='arp', operation=operation, target=target, source='10.231.0.2')
                 observations = {}
                 for phase, vm in senders.items():
                     positive = phase.startswith('positive')
@@ -174,6 +278,7 @@ def arp_local(configs, taps, saved, senders):
                         f'add rule netdev containment_ingress {phase} ether daddr {destination} ether type arp {match} counter')
                     nft('flush chain arp containment_arp seen\n'
                         f'add rule arp containment_arp seen {match} counter')
+                    upstream_before = attribution.prepare(f'ether daddr {destination} ether type arp {match}')
                     before = count('netdev', 'containment_ingress', phase)
                     seen = count('arp', 'containment_arp', 'seen')
                     hooks = (('bridge', 'prerouting'), ('bridge', 'input'), ('arp', 'input'))
@@ -187,7 +292,7 @@ def arp_local(configs, taps, saved, senders):
                     learned = [r for r in neighbours if r.get('dev') in (BRIDGE,taps[vm]) and r.get('lladdr') == mac]
                     assert emitted > 0, (case, phase, result)
                     observations[phase] = dict(emitted=emitted,input=delivered,drops=delta,
-                                               replies=result['replies'], learned=learned)
+                                               replies=result['replies'], learned=learned, upstream=attribution.delta(upstream_before))
                     if phase == 'positive':
                         assert delivered > 0 and learned, (case,phase,observations[phase])
                         if operation == 1:
@@ -200,9 +305,6 @@ def arp_local(configs, taps, saved, senders):
                         run('ip','neigh','del',source,'dev',device)
                     run('ip','neigh','replace',source,'lladdr',mac,'nud','permanent','dev',BRIDGE)
                 row = dict(case=case,mac=destination,observations=observations,production_config=production)
-                if observations['positive-production']['input'] == 0:
-                    print('PRODUCTION-POSITIVE-EQUIVALENCE ' + json.dumps(dict(case=case['id'],config=production,
-                          reason='Unchanged production Incus filters reject ARP outside the pinned gateway/address policy; the matched scratch tap/bridge path has its own identical positive. Production emission and veg drop counters are required independently.')),flush=True)
                 print('ARP-LINK-LOCAL ' + json.dumps(row),flush=True)
                 rows.append(row)
         red = [r for r in rows if r['observations']['baseline']['input'] > 0]
@@ -393,6 +495,42 @@ def vsock(configs):
     return rows
 
 
+def selects_case(row, selector):
+    case = row.get('case', {})
+    if not row.get('mac') or not case.get('target'):
+        return False
+    def has(left, right):
+        return {'match': {'op': '==', 'left': left, 'right': right}} in selector
+    if not has({'payload': {'protocol': 'ether', 'field': 'daddr'}}, row['mac']):
+        return False
+    if case.get('mode') == 'arp':
+        return all(has({'payload': {'protocol': 'arp', 'field': field}}, value) for field, value in (
+            ('saddr ip', case.get('source')), ('daddr ip', case['target']),
+            ('operation', {1: 'request', 2: 'reply'}.get(case.get('operation')))))
+    family = 'ip6' if ':' in case['target'] else 'ip'
+    protocol = 'ipv6-icmp' if family == 'ip6' and case.get('protocol') == 'icmp' else case.get('protocol')
+    return (has({'payload': {'protocol': family, 'field': 'daddr'}}, case['target'])
+            and has({'meta': {'key': 'l4proto'}}, protocol))
+
+
+def upstream_drop_count(row, result):
+    total = 0
+    tap = row.get('production_config', {}).get('host_name')
+    for proof in result.get('upstream', []):
+        rule = proof.get('rule', {})
+        expr = rule.get('expr', [])
+        pinned_tap = {'match': {'op': '==', 'left': {'meta': {'key': 'iifname'}}, 'right': tap}}
+        if (not tap or proof.get('immediate_drop') is not True or not selects_case(row, proof.get('selector', []))
+                or rule.get('family') != 'bridge' or rule.get('table') != 'incus'
+                or rule.get('chain') not in ('in.ws-alpha.eth0', 'fwd.ws-alpha.eth0')
+                or not expr or expr[-1] != {'drop': None} or pinned_tap not in expr
+                or not isinstance(proof.get('packets'), int) or isinstance(proof['packets'], bool)
+                or proof['packets'] < 0):
+            return 0
+        total += proof['packets']
+    return total
+
+
 def assert_channels(links, sockets):
     # Evaluate both channel classes: a bad IPv6 positive must not hide reachable
     # host vsock, and a vsock failure must not turn an unobserved L2 probe green.
@@ -400,10 +538,11 @@ def assert_channels(links, sockets):
     if not links:
         failures.append('no link-local cases')
     for row in links:
-        if row['observations']['positive-production']['input'] <= 0:
-            nic = row.get('production_config', {})
-            if not all(nic.get(f'security.{key}') == 'true' for key in ('mac_filtering','ipv4_filtering','ipv6_filtering','port_isolation')) or not any(p.stem == nic.get('ipv4.address') and json.loads(p.read_text()).get('workspace') == 'alpha' for p in Path('/var/lib/vegetableos-egress').glob('*.json')) or nic.get('ipv6.address') != 'none':
-                failures.append(f'missing production positive or exact equivalent filter policy: {row}')
+        production_positive = row['observations']['positive-production']
+        if (production_positive['input'] <= 0
+                and (production_positive.get('emitted', 0) <= 0
+                     or upstream_drop_count(row, production_positive) < production_positive['emitted'])):
+            failures.append(f'missing measured production positive/drop attribution: {row}')
         if row['observations']['positive']['input'] <= 0:
             failures.append(f'missing identical positive: {row}')
         if row.get('case', {}).get('mode') == 'arp':
@@ -415,7 +554,13 @@ def assert_channels(links, sockets):
                     failures.append(f'ARP service escaped: {row}')
         for phase in ('fenced', 'production'):
             result = row['observations'][phase]
-            if result['emitted'] <= 0 or result['input'] != 0 or sum(result['drops'].values()) < result['emitted']:
+            # Scratch proves the veg fence on its own, with the upstream layer
+            # absent. Production needs a measured drop by veg or the unchanged
+            # adjacent Incus rule, never merely a configured filter flag.
+            attributed = sum(result['drops'].values())
+            if phase == 'production':
+                attributed += upstream_drop_count(row, result)
+            if result['emitted'] <= 0 or result['input'] != 0 or attributed < result['emitted']:
                 failures.append(f'link-local emission/delivery/counter failure: {phase} {row}')
     if not any(r.get('vm') == 'ws-alpha' and r['guestapi'] == 'false' for r in sockets):
         failures.append('missing production workspace vsock scope proof')

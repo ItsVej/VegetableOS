@@ -1,0 +1,139 @@
+#VOBP5T14: Fix the ProBook bench run 4 findings
+
+RUN5 local bench evidence. Fixed suites and the ordered rerun have passed.
+Local gate results are recorded below.
+
+Host: db-probook-01 (ProBook dev bench, lk-db-probook-01).
+Path: /home/lode/Projects/_agent-work/vegetableos/RUN4
+Starting SHA: 915c637abf9a891d14e04614f200a188a026baba (bench/run4).
+Task parent: 83db4266d5d9306ea6db4d177f4b90be0e5cbba4.
+
+Scope: fold all 19 run-4 bench commits and RUN5 repairs into one task commit.
+No remote hosts, external service APIs, pushes, real credentials, physical disk writes
+or host configuration changes. Test identities are generated offline and exist
+only in disposable QEMU fixtures. All cargo/mise invocations export
+CARGO_INCREMENTAL=0; Cargo and cargo-deny use their cached offline sources.
+
+Fixes and assertion justifications
+
+* Credential scans: new public-artifact exceptions require exact path/SHA256, with
+  committed source archive digest, member and upstream reference. The first
+  live T3 candidate was Rust wasm-component-ld; its bytes matched the independently
+  digest-verified pinned public Rust archive before exemption. Codex ELF and
+  npm definitions/docs have equivalent digest-bound provenance. Filename/cloud
+  guards remain active, and unlisted/altered bytes use the existing scan rules.
+  Existing limits are unchanged: template release/Rustup/Volta ELF exclusions and
+  the T3 heuristic content scan's16MiB file limit. Candidate diagnostics
+  print paths/reasons/hashes, never content. Mutation regressions execute the
+  actual scanners. The template version smoke proves the launcher's original
+  missing-token refusal, then uses an exclusive synthetic task token, removed
+  in finally, for the version probe.
+* PID visibility: exclude only the probe's numeric PID ancestry/descendants,
+  using procfs's PID view; retain adapter identity/starttime and namespace,
+  capability and filesystem assertions. Remove unsupported nsenter --fork
+  (nsenter already forks by default) and assert the exact entered PID namespace.
+* Broker harness: read bounded newline-framed control replies instead of one
+  recv; supply exact input/output/total token usage and streaming terminal SSE
+  in the adapter fixture. Preserve exact trusted-five-token accounting.
+* Broker transport: flush and half-close the response write side before dropping
+  an unread request body, preventing TCP reset from hiding early401. A real
+  socket regression fails before the fix and passes after; a stalled body proves
+  the denial does not wait for or drain attacker input. Full broker tests pass.
+* Spend stimulus: a refused connection has sent zero bytes, so production
+  correctly releases its reservation. The old stopped-adapter full-cap assertion
+  tested the wrong uncertainty case. Its exact full139264-token commitment
+  predicate is retained for a new authenticated post-send disconnect, with a
+  full-body receipt marker and no response. Refused connections separately must
+  reserve then release to exact zero tokens/dollars/requests. Both are tested.
+* Owner plane: real RSA-signed Access JWTs and local JWKS, followed by an actual
+  registered WebAuthn sign-in. Access alone, forged JWT signatures, invalid
+  passkeys and replay are refused. No configurable JWKS source existed, so only
+  debug_assertions builds can use a fixed loopback endpoint, additionally gated
+  by a root0600 regular-file marker and QEMU identity. Installed release hub
+  contains neither branch nor endpoint; release binary inspection confirms it.
+  Shared node lock-directory permissions remain exact0755, marker0600. Panic
+  output requires exact structured nft family/table/hook/priority/policy and both
+  unconditional interface drops, with no extra match or verdict. Empty/malformed
+  output still fails. Live AVC proves iptables_t cannot write the shell-created
+  initrc_var_run_t file: direct capture0 bytes, piped JSON664/658 bytes with the
+  exact bridge/inet rules. Piped capture fixes this without a policy change.
+* Restore: find the exact NAME/KIND/CREATED_UNIX header after the guest banner;
+  validate each row, reject missing/duplicate headers and malformed data. CAP64,
+  the65-capture loop, exact64 retained snapshots and exact expiry counts remain.
+* Containment: production must prove no delivery plus measured upstream or veg
+  drops. Counter-only observers are immediately adjacent to unchanged original
+  Incus drops and repeat their full match plus exact frame selector. They contain
+  no verdict and verify adjacency/original rule identity on every measurement.
+  Scratch controls still require independent veg drops and cannot borrow upstream
+  evidence. Negative controls reject missing counters, wrong MAC/target/protocol,
+  changed verdict/rule/adjacency and any delivery. All195 matrix cases and cleanup
+  remain mandatory. Final measured layer and live results follow below.
+* Phase5 scope: canonical bench list excludes Phase6 changeset; no stub. Plan adds
+  task14, retires13 without reuse and moves the highest gate to15 with dependencies
+  and PR order updated.
+
+Review and limits
+
+Native read-only independent Sol reviews covered the scanner, PID probe,
+transport/accounting repairs, offline authentication and counter attribution.
+No blocking findings remain in those reviews. Actual probe/parser/scanner
+regressions are part of mise's script gate. This is a bench evidence record,
+not a fabricated Opus PR review; no Opus or external service was invoked under
+this run's local-only rules. The plan's per-PR/gate review requirements remain.
+Live suites boot the cached RUN4 generic ISO/template and SHA-verify transported
+current binaries. They do not claim a newly rebuilt final ISO was validated.
+Detailed attempt history and assertion evidence: /tmp/RUN5-notes.txt.
+
+Measured containment layer
+
+The upstream layer is Incus bridge security filtering, proved with live counters
+immediately before its unchanged terminal drops, not inferred from configuration.
+The42 reserved-MAC IPv4/IPv6 TCP/UDP/ICMP cases have production delivery0.
+With veg tables absent,6 deliver and all36 blocked cases have selected Incus drop
+witnesses. Rules in bridge/incus in.ws-alpha.eth0 and fwd.ws-alpha.eth0 match the
+production tap and ether saddr != its configured10:66:6a:e8:83:d4; raw probes emit
+02:00:00:29:19:99. Counter observers contain no verdict and revalidate exact
+adjacency, original rule and selector. Scratch fenced controls independently
+show veg drops and delivery0 for all42, without Incus witnesses. Reverse-path
+filtering is0 and tap IPv6 enabled during the isolating controls; original values
+are saved/restored. The12 additional ARP cases have zero production replies or
+neighbor learning. All10 blocked veg-absent controls hit the unchanged Incus ARP
+source-IP guard (arp saddr ip != configured10.231.144.242, probe10.231.0.2);
+the other2 are valid positives. All12 scratch fenced cases have independent veg
+drops and no replies/learning. Thus IP controls identify source-MAC filtering,
+ARP controls identify ARP source-IP filtering, both in Incus bridge rules.
+Evidence: /tmp/RUN5-containment-1-{ip,arp}-layer-proof.json and
+/tmp/RUN5-containment-1.log. All54 cases have zero escapes/missing positives.
+
+Accepted suite results
+
+Suite | Fixed result/log | Ordered rerun result/log
+--- | --- | ---
+template | PASS /tmp/RUN5-template.log | PASS /tmp/RUN5-template-rerun.log
+containment-2 | PASS /tmp/RUN5-containment-2.log | PASS /tmp/RUN5-containment-2-rerun.log
+t3-access | PASS /tmp/RUN5-t3-access.log | PASS /tmp/RUN5-t3-access-rerun.log
+owner-plane | PASS /tmp/RUN5-owner-plane.log | PASS /tmp/RUN5-owner-plane-rerun.log
+restore | PASS /tmp/RUN5-restore.log | PASS /tmp/RUN5-restore-rerun.log
+containment-1 | PASS /tmp/RUN5-containment-1.log | PASS /tmp/RUN5-containment-1-rerun.log
+
+Both containment runs:195 distinct cases,690 matrix rows each; all54 auxiliary
+IP/ARP channel controls, periodic/final workspace verification and final cleanup
+pass. Counter-layer findings reproduce exactly in the -layer-proof-rerun.json
+files:36 blocked IP controls,10 blocked ARP controls,54 independent scratch veg
+proofs. Both restore runs retain the full65-capture/final64 cap and exact2 expiry.
+Both owner runs exercise every case, including JWT/passkey/operation replay
+negatives and verified panic/thaw. All outer disposable VMs/scratch disks removed.
+
+Local pre-squash gates
+
+Command | Result | Log
+--- | --- | ---
+mise run check | PASS | /tmp/RUN5-check.log
+mise run deny | PASS | /tmp/RUN5-deny.log
+
+The full check includes formatting, Rust/JS lint, type checking, tests, build,
+dependency advisories/licences/sources, JS licences, Markdown links and scripts.
+Existing non-fatal warnings remain: the image's runtime-only issue symlink is
+unresolved on the build host, and Cargo.lock has duplicate dependency versions.
+No warning policy or licence gate was relaxed. The final-commit check is recorded
+after commit creation in /tmp/RUN5.done; no future result is claimed here.

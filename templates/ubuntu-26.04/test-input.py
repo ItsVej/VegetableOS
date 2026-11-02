@@ -26,6 +26,7 @@ try:
     shutil.copyfile(artifacts / 'artifacts.json', stage / 'artifacts.json')
     for name in ('smoke.py', 'tools.json', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(root / 'templates/ubuntu-26.04' / name, stage / name)
+    shutil.copyfile(root / 'xtask/itest/public-credential-artifacts.json', stage / 'public-credential-artifacts.json')
     assert hashlib.sha256((stage / 'tools.json').read_bytes()).hexdigest() == record['tools_sha256']
     # Project-local fixture comes from the same committed npm locks, never from
     # the installed global modules. Transport only; not shipped in the image.
@@ -54,7 +55,7 @@ try:
                 source = root / 'image/rootfs/usr/lib/systemd/system' / source_name
                 shutil.copyfile(source, stage / dest)
                 binaries[dest] = hashlib.sha256(source.read_bytes()).hexdigest()
-        if sys.argv[2:] in (['--egress'], ['--restore'], ['--workspace'], ['--containment']):
+        if sys.argv[2:] in (['--egress'], ['--restore'], ['--workspace'], ['--containment'], ['--t3-access']):
             for source in (root / 'target/debug/veg-broker', root / 'xtask/itest/broker-fixture.sh'):
                 shutil.copyfile(source, stage / source.name)
                 binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
@@ -105,7 +106,7 @@ try:
         assert not sys.argv[2:]
     # The runtime image exceeds mke2fs -d's large-file population limit in the
     # pinned suite image. Use a normal filesystem copy inside offline Docker.
-    size = sum(f.stat().st_size for f in stage.iterdir()) + 256 * 1024 * 1024
+    size = sum(f.stat().st_size for f in stage.rglob('*') if f.is_file()) + 256 * 1024 * 1024
     size = (size + 4095) // 4096 * 4096
     with (out / 'template-input.raw').open('xb') as stream:
         stream.truncate(size)
@@ -116,7 +117,7 @@ try:
                     'mkfs.ext4 -q -F -b 4096 /work/template-input.raw; '
                     'mkdir /transport; loop=$(losetup --find --show /work/template-input.raw); '
                     "trap 'umount /transport 2>/dev/null || :; losetup -d \"$loop\"' EXIT; "
-                    'mount "$loop" /transport; cp /work/input-stage/* /transport/; '
+                    'mount "$loop" /transport; cp -a /work/input-stage/. /transport/; '
                     'umount /transport; losetup -d "$loop"; trap - EXIT; '
                     'chown "$OWNER" /work/template-input.raw'], check=True)
 finally:

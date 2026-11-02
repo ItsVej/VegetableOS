@@ -25,6 +25,7 @@ cleanup() (
         incus config device set ws-alpha eth0 ipv4.address="$alpha_ip" ipv6.address=none security.mac_filtering=true security.ipv4_filtering=true security.ipv6_filtering=true security.port_isolation=true
         incus stop ws-alpha --force
         incus start ws-alpha
+        veg-node workspace start alpha || result=1
     fi
     ip netns del egress-upstream
     ip link del upstream-node
@@ -33,8 +34,8 @@ cleanup() (
     echo "EGRESS-EXIT: $result"
     exit "$result"
 )
-trap 'cleanup; systemctl poweroff' EXIT
-trap 'echo "WORKSPACE-ERROR: line $LINENO"; incus info ws-alpha --show-log || :; incus query /1.0/instances/ws-alpha || :; incus query /1.0/storage-pools/workspaces/volumes/custom/ws-alpha || :; incus network show vegbr-ws || :; nft -j list ruleset || :; cat /run/workspace-listeners.log 2>/dev/null || :; incus config show ws-beta --expanded || :; incus exec ws-beta -- ip address || :; incus exec ws-beta -- ip route || :; incus exec ws-beta -- ip neigh || :; incus exec fence-probe -- ip address || :; incus exec fence-probe -- ip route || :; incus exec fence-probe -- ip neigh || :; bridge -details link show || :; bridge fdb show br vegbr-ws || :; ausearch -m avc -ts recent || :; journalctl -u vegetableos-egress -u vegetableos-smokescreen --no-pager -n 50 || :' ERR
+trap 'cleanup || :; systemctl poweroff' EXIT
+trap 'echo "WORKSPACE-ERROR: line $LINENO"; incus exec ws-alpha -- journalctl -b -u ssh.service --no-pager -n 30 || :; incus info ws-alpha --show-log || :; incus query /1.0/instances/ws-alpha || :; incus query /1.0/storage-pools/workspaces/volumes/custom/ws-alpha || :; incus network show vegbr-ws || :; nft -j list ruleset || :; cat /run/workspace-listeners.log 2>/dev/null || :; incus config show ws-beta --expanded || :; incus exec ws-beta -- ip address || :; incus exec ws-beta -- ip route || :; incus exec ws-beta -- ip neigh || :; incus exec fence-probe -- ip address || :; incus exec fence-probe -- ip route || :; incus exec fence-probe -- ip neigh || :; bridge -details link show || :; bridge fdb show br vegbr-ws || :; ausearch -m avc -ts recent || :; journalctl -u vegetableos-egress -u vegetableos-smokescreen --no-pager -n 50 || :' ERR
 input=/dev/disk/by-id/virtio-TEMPLATE-INPUT
 [[ $(lsblk -dn -o SERIAL "$input") == TEMPLATE-INPUT && $(blockdev --getro "$input") == 1 ]]
 mkdir /run/workspace-input
@@ -338,8 +339,12 @@ PYCONTROL
 # Restore exact production config, addressing and full rules before final proof.
 incus config device set ws-alpha eth0 ipv4.address="$alpha_ip" ipv6.address=none security.mac_filtering=true security.ipv4_filtering=true security.ipv6_filtering=true security.port_isolation=true
 sysctl -w net.ipv4.conf.vegbr-ws.forwarding=0 net.ipv4.conf.upstream-node.forwarding=0
+# Admission requires the pinned IPv4-only bridge, even in this fixture.
+ip -6 addr del fd42:231::1/64 dev vegbr-ws
 veg-node workspace start alpha
 veg-node workspace verify alpha
+# Keep the IPv6 endpoint present for the unchanged final deny assertion.
+ip -6 addr add fd42:231::1/64 dev vegbr-ws nodad
 kill -0 "$listeners" "$upstream" "$v6listener"
 wait_listener "$listeners" -ltn '10.231.0.1:9000'
 wait_listener "$listeners" -lun '10.231.0.1:53'

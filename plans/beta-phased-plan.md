@@ -1542,7 +1542,7 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
 
 Stack: `vob-p5-fleet`  
 Base: `master` at the approved Phase 4 tip  
-PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-bench-fixes` -> `vob/p5/t7-workspace-size` -> `vob/p5/t8-token-reissue` -> `vob/p5/t9-ledger-export` -> `vob/p5/t10-cloudflare-resume` -> `vob/p5/t11-go-live` -> `vob/p5/t12-dogfood` -> `vob/p5/t13-gate`
+PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-bench-fixes` -> `vob/p5/t7-workspace-size` -> `vob/p5/t8-token-reissue` -> `vob/p5/t9-ledger-export` -> `vob/p5/t10-cloudflare-resume` -> `vob/p5/t11-go-live` -> `vob/p5/t12-dogfood` -> `vob/p5/t14-bench4-fixes` -> `vob/p5/t15-gate`
 
 - [ ] #VOBP5T1 Add the fleet MCP on the hub. Every tool takes a `node` argument. The tools are `nodes`, `status`, `list_tasks`, `start_task` (template only), `stop_task`, `checkpoint`, `ledger_query`, `metrics` (stub) and `panic`. It has no approve, budget, policy, restore or thaw capability. Clients authenticate with an Access service token plus a per-client bearer token.
   - Evidence:
@@ -1794,7 +1794,24 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
   - Opus review: OPUS(#VOBP5T12; `code-review`; whether the metrics support §6 and §7).
   - Commit: `#VOBP5T12: Start dogfood log and kill test 10 tracker`
 
-- [ ] #VOBP5T13 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T12.
+- #VOBP5T13 retired, never used: the gate moved to #VOBP5T15 so the gate stays the highest task.
+
+- [ ] #VOBP5T14 Fix the ProBook bench run 4 findings. Fold the 19 bench commits on `83db426` and the RUN5 fixes into one task commit. Keep all security properties strict and record each corrected assertion's justification.
+  - Evidence: RUN5 results in `reviews/p5/VOBP5T14.bench.txt`; `IT template`, `IT containment-2`, `IT t3-access`, `IT owner-plane`, `IT restore` and `IT containment-1` pass twice, including the ordered final rerun; `mise run check` and `mise run deny` pass, with `check` repeated on the final commit. `changeset` belongs to Phase 6 and is excluded from the Phase 5 bench list.
+  - PR: parent `vob/p5/t12-dogfood`.
+    - **What:** digest-bound public-artifact scanner exceptions, PID probe isolation, framed control replies, correct adapter streaming and spend stimuli, reliable early HTTP denials, offline signed Access and passkey sessions, exact snapshot counts, and measured link-local drop attribution with independent veg-fence controls.
+    - **Changed:** the inherited run-4 changes in `.dockerignore`, `image/Containerfile`, `crates/veg-node/src/**`, `xtask/**` and `templates/ubuntu-26.04/**`; the HTTP response close fix and regressions in `crates/veg-broker/{src/frontend.rs,tests/frontend.rs}`; the debug-only JWKS seam in `crates/veg-hub/src/owner.rs`; offline local gates in `mise.toml`; bench regression checks, `docs/testing/phase5-bench.md`, this plan, and the RUN5 evidence.
+    - **Not changed:** release authentication, CAP64, credential policy, or Phase 6 scope.
+    - **Risks:** a harness correction hiding a real security failure; digest mutation negatives and fence controls must stay red-capable.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        B[Run 4 findings] --> F[Measured fixes] --> R[RUN5 suites twice] --> C[Local gates] --> T[One task commit]
+      ```
+  - Opus review: OPUS(#VOBP5T14; `code-review`, `security-review`; no weakened assertions).
+  - Commit: `#VOBP5T14: Fix the ProBook bench run 4 findings`
+
+- [ ] #VOBP5T15 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T12 and #VOBP5T14.
   - Review:
     - Inspect the full stack. The security focus is the fleet MCP capability set, the Rakazo bypass and domain separation, and the catalog.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1808,10 +1825,10 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P5 T1..T12] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 6 base]
+        S[P5 T1..T12 + T14] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 6 base]
       ```
-  - Opus review: OPUS(#VOBP5T13; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP5T13: Record independent Phase 5 review`
+  - Opus review: OPUS(#VOBP5T15; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP5T15: Record independent Phase 5 review`
 
 ## Phase 6: Operator assistant, change sets, Vej shadow scoring (week 6)
 

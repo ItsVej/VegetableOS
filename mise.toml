@@ -37,7 +37,13 @@ run = ["cargo build --workspace --locked", "pnpm -r build"]
 
 [tasks.deny]
 description = "Check Rust dependency licences, bans, sources and advisories"
-run = "cargo-deny check"
+run = """
+if [ "${CARGO_NET_OFFLINE:-false}" = true ]; then
+  cargo-deny --offline check
+else
+  cargo-deny check
+fi
+"""
 
 [tasks."licenses:js"]
 description = "Check JS dependency licences against the Apache-compatible allow-list"

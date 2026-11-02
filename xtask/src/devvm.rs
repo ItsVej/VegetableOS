@@ -500,7 +500,15 @@ fn prepare_offline_test(
     );
     let combined = String::from_utf8_lossy(include_bytes!("../itest/egress.sh")).replace(
         "echo EGRESS-SUITE-COMPLETE",
-        "bash /run/workspace-input/containment-2.sh",
+        concat!(
+            // The next fixture refuses pre-existing broker state. Stop only the
+            // broker launched by broker-fixture.sh in this disposable VM.
+            "kill \"$fixture_broker\"\n",
+            "wait \"$fixture_broker\" || [[ $? == 143 ]]\n",
+            "rm -f /etc/vegetableos/broker.json\n",
+            "rm -rf /var/lib/vegetableos/broker\n",
+            "bash /run/workspace-input/containment-2.sh"
+        ),
     );
     let script: &[u8] = if suite == "recipe-codex" {
         recipe_script.as_bytes()
@@ -566,6 +574,7 @@ fn prepare_offline_test(
         "egress"
             | "restore"
             | "workspace"
+            | "worktree"
             | "containment-1"
             | "containment-2"
             | "owner-plane"

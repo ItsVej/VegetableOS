@@ -213,6 +213,30 @@ impl Auth {
 }
 async fn fetch_keys(config: &OwnerAccess) -> Result<(Vec<Value>, u64), Failure> {
     let url = format!("{}/cdn-cgi/access/certs", issuer(config));
+    // NIC-less bench only, like the node's debug snapshot clock. Installed
+    // release binaries contain neither this switch nor the loopback source.
+    #[cfg(debug_assertions)]
+    let url = {
+        use std::os::unix::fs::MetadataExt;
+        let marker = std::path::Path::new("/run/vegetableos/owner-test-jwks");
+        if marker.exists() {
+            let meta =
+                std::fs::symlink_metadata(marker).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            if !meta.is_file()
+                || meta.uid() != 0
+                || meta.mode() & 0o077 != 0
+                || std::fs::read_to_string("/sys/class/dmi/id/sys_vendor")
+                    .unwrap_or_default()
+                    .trim()
+                    != "QEMU"
+            {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            "http://127.0.0.1:19090/cdn-cgi/access/certs".to_owned()
+        } else {
+            url
+        }
+    };
     let result = tokio::task::spawn_blocking(move || -> Result<_, ()> {
         use std::io::Read;
         let agent = ureq::Agent::config_builder()
