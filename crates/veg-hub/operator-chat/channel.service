@@ -1,0 +1,20 @@
+[Unit]
+Description=Owner assistant host loopback channel
+After=incus.service
+Requires=incus.service
+
+[Service]
+Type=simple
+User=root
+ExecStartPre=/usr/bin/veg-node operator-check
+ExecStart=/usr/bin/python3 /usr/local/libexec/veg-operator-chat-channel
+LoadCredential=password:/etc/vegetableos/operator-chat-password
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost

@@ -1,0 +1,32 @@
+**Not a clean review.** M1, M2, L1, L2 and L3 are fixed, and the round-1 security properties still hold. The M3 fix still has one ordering bug, which I'd rank Medium, and there are two Low items.
+
+**What I ran** (on this worktree, at c748716):
+- `CARGO_INCREMENTAL=0 cargo test -p veg-hub --locked --offline`: 54 passed.
+- `pnpm --filter ./apps/ui test`: 52 passed across 11 files.
+
+Everything else comes from reading `git diff 53dd021 c748716`, which only touches `-chat.tsx`, `-stream.ts` and `-chat.test.tsx`.
+
+## Round 2 fixes
+- **M1, fixed.** `opened` is set only after a good response (`-chat.tsx:186`), and the error clears on connect (`:185`). An error is suppressed only when the stream was open for more than 10 s (`:212`). `attempt` now resets after any long-lived stream, whether it closed cleanly or errored (`:216`), and short failures still back off. A test drives six errors up to the 30 s cap, then two 240 s erroring rotations, and checks each retries after 1 s with no alert.
+- **M2, fixed.** `working` comes from the last assistant message's `time.completed` (`:162-163`), and Stop is enabled whenever a session is selected (`:323`). The mid-run test covers both.
+- **M3, mostly fixed.** `mergeHistory` keeps the snapshot's order, keeps whichever text is longer or completed, and trims from the oldest end. There is one gap, M1 below.
+- **L1, fixed.** The label is now "User message" in both the visible transcript and the announcement.
+- **L2, fixed.** History parts are never announced. Only text parts that complete while live are announced, tool JSON is left out, and `role="status"` is gone.
+- **L3, fixed.** There are tests for erroring streams, resetting the backoff, reconnect order with the gap filled, opening mid-run, and silent announcements.
+
+## Round 1 security properties (still hold)
+The relay, `allowed`/`valid_body` and `channel.py` are unchanged. Every fetch still goes to a fixed `/owner/assistant/*` path, and the test that no fetch touches approval or WebAuthn still passes. Rendering is still React text through `visibleText`, with `dir="auto"` and bidi isolation. The only new request a click can trigger is `abort` on an idle session, which is already on the allowlist and harmless.
+
+## Medium
+**M1. On reconnect, older live parts jump to the bottom once a session passes 50 messages** (`apps/ui/src/routes/assistant/-chat.tsx:50`, with `crates/veg-hub/operator-chat/channel.py:19`)
+- The guest helper fetches history with `?limit=50`, but `current` can hold parts from messages older than that window.
+- `mergeHistory` treats every part of `current` that isn't in the snapshot as a "live-only tail" and appends it after the snapshot. Those older parts then sit below newer ones.
+- Every later merge keeps them there, because they are never in the snapshot again.
+- **When it happens:** the owner watches a long fleet run on one screen, and the session grows past 50 messages (OpenCode records roughly one assistant message per step). The next stream rotation, about every 4 minutes, scrambles the transcript.
+- **Fix:** find the first part in `current` whose id is in the snapshot. Unmatched parts before it go ahead of the snapshot (or are dropped), and only unmatched parts after it are appended. Add a test where `rows = [b, c]` and `current = [a, b]`, expecting `[a, b, c]`.
+
+## Low
+- **L1. A slow history load can put the "working" indicator back** (`-chat.tsx:163`). If a reconnect's history fetch takes its snapshot before a run finishes but resolves after the live `session.status: idle` event, `setWorking(true)` sticks until the next transition. Only the indicator is affected now that Stop is always enabled. Fix: ignore the history value for `working` once a status event has arrived on the current stream.
+- **L2. Reconnecting clears action errors** (`-chat.tsx:185`). `setError("")` on every reconnect also wipes an error from Send or Stop, such as 413 or 429, within one rotation. That can happen before the owner reads it. Fix: clear only errors that came from the connection, for example with a separate connection-error state.
+
+M1 should be fixed before merge. After that, all that remains is the manual fleet session.

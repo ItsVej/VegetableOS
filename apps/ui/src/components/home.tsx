@@ -97,6 +97,7 @@ export function Home() {
       <header>
         <p className="eyebrow">VEGETABLEOS / OWNER CONSOLE</p>
         <h1>Canopy</h1>
+        <a href="/assistant/">Talk to the assistant</a>
         <p>Your garden. Every change in your hands.</p>
       </header>
       <nav aria-label="Main">

@@ -5,6 +5,7 @@ mod authz;
 mod fleet_mcp;
 mod nodeapi;
 mod openapi;
+mod opencode_proxy;
 mod owner;
 mod push;
 mod rollup;
@@ -220,7 +221,7 @@ fn authenticated_owner_router(
     auth: Arc<owner::Auth>,
 ) -> axum::Router {
     let push = inbox.try_lock().ok().and_then(|i| i.push.clone());
-    let mut api = api::router(inbox);
+    let mut api = api::router(inbox).merge(opencode_proxy::router());
     if let Some(push) = push {
         api = api.merge(push::router(push));
     }
