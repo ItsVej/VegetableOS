@@ -69,10 +69,50 @@ fn cleanup_staging(root: &Path) -> std::io::Result<()> {
         "var/roothome/.ssh/authorized_keys",
         "etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection",
         "var/lib/vegetableos/adoption.json",
+        "etc/ssh/vegetableos-owner.keys",
+        "etc/sudoers.d/vegetableos-owner",
+        "etc/sudoers.d/vegetableos-owner.pending",
+        "etc/vegetableos/owner-user",
+        "etc/ssh/sshd_config.d/05-vegetableos-root.conf",
+        "run/vegetableos/owner-password",
     ] {
         let dest = root.join(relative);
         no_symlink_ancestors(&dest)?;
         remove_stale(&dest.with_extension("pending"))?;
+        let pending = dest.with_file_name(format!(
+            "{}.pending",
+            dest.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        no_symlink_ancestors(&pending)?;
+        remove_stale(&pending)?;
+    }
+    let password = root.join("run/vegetableos/owner-password");
+    no_symlink_ancestors(&password)?;
+    remove_stale(&password)?;
+    let homes = root.join("var/home");
+    no_symlink_ancestors(&homes)?;
+    if homes.exists() {
+        for entry in fs::read_dir(homes)? {
+            let entry = entry?;
+            if veg_common::install_config::valid_owner_username(
+                &entry.file_name().to_string_lossy(),
+            ) {
+                let staging = entry.path().join(".ssh/authorized_keys.pending");
+                no_symlink_ancestors(&staging)?;
+                remove_stale(&staging)?;
+            }
+        }
+    }
+    if let Some(name) = veg_common::owner_user::configured(root) {
+        let dest = root.join(format!("var/home/{name}/.ssh/authorized_keys"));
+        no_symlink_ancestors(&dest)?;
+        remove_stale(&dest.with_extension("pending"))?;
+        let pending = dest.with_file_name(format!(
+            "{}.pending",
+            dest.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        no_symlink_ancestors(&pending)?;
+        remove_stale(&pending)?;
     }
     let cloudflared = root.join("etc/cloudflared");
     no_symlink_ancestors(&cloudflared)?;
@@ -137,12 +177,9 @@ fn apply(
         .iter()
         .map(|key| veg_common::validation::public_key(key).map_err(|_| "owner-keys"))
         .collect::<Result<String>>()?;
-    write(root, "var/roothome/.ssh/authorized_keys", &keys)?;
-    fs::set_permissions(
-        path(root, "var/roothome/.ssh"),
-        fs::Permissions::from_mode(0o700),
-    )
-    .map_err(|_| "owner-keys")?;
+    veg_common::owner_user::provision(root, &c.owner, &keys, run)?;
+    let owner_keys_path = "/etc/ssh/vegetableos-owner.keys";
+    veg_common::owner_user::configure_ssh(root, run)?;
     if let Some(wifi) = &c.network.wifi {
         let text = Zeroizing::new(format!(
             "[connection]\nid=vegetableos-wifi\nuuid=bf665b11-5b77-4ff0-9705-b1c50fa2d017\ntype=wifi\nautoconnect=true\n[wifi]\nmode=infrastructure\nssid={}\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={}\n[ipv4]\nmethod=auto\n[ipv6]\nmethod=auto\n",
@@ -161,12 +198,7 @@ fn apply(
     }
     run(
         "restorecon",
-        &[
-            "-RF",
-            "/etc/hostname",
-            "/etc/vegetableos",
-            "/var/roothome/.ssh",
-        ],
+        &["-RF", "/etc/hostname", "/etc/vegetableos", "/var/home"],
     )?;
     if c.network.wifi.is_some() {
         run(
@@ -185,7 +217,7 @@ fn apply(
             "--hub",
             "--defer-services",
             "--owner-ssh-key",
-            "/var/roothome/.ssh/authorized_keys",
+            owner_keys_path,
             "--hostname",
             &c.machine.hostname,
         ];

@@ -21,7 +21,7 @@ fn hub_runs_once_and_preserves_only_private_destinations() {
     assert_eq!(fs::read_to_string(dir.path().join(RESULT)).unwrap(), "ok\n");
     assert!(!dir.path().join(PENDING).exists());
     for p in [
-        "var/roothome/.ssh/authorized_keys",
+        "var/home/owner/.ssh/authorized_keys",
         "etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection",
     ] {
         assert_eq!(
@@ -47,6 +47,26 @@ fn hub_runs_once_and_preserves_only_private_destinations() {
             .any(|c| c.contains("veg-node") && c.contains("--defer-services"))
     );
     assert!(!commands.join("\n").contains("FAKE-Secret-WIFI"));
+    assert!(
+        !dir.path()
+            .join("var/roothome/.ssh/authorized_keys")
+            .exists()
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c == "usermod [\"--lock\", \"root\"]")
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.contains("useradd") && c.contains("/usr/bin/fish") && c.contains("wheel"))
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c == "chown [\"-R\", \"owner:owner\", \"/var/home/owner/.ssh\"]")
+    );
     assert!(
         commands
             .iter()

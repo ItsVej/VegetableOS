@@ -25,7 +25,7 @@ const ZONE: &str = "Zone     Zone — Read";
 pub const TEMPLATE: &str = "https://dash.cloudflare.com/profile/api-tokens?name=VegetableOS%20setup&permissionGroupKeys=%5B%7B%22key%22%3A%22argotunnel%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%5D";
 pub const REVOKE: &str = "https://dash.cloudflare.com/profile/api-tokens";
 pub(crate) const SUCCESS: &str = "Cloudflare set up; hub.toml written";
-const USAGE: &str = "usage: veg cloudflare setup [--plain] [--non-interactive] [--force] [--restart] [--zone DOMAIN] [--fleet-id UUID] [--ui-hostname FQDN] [--ssh-hostname FQDN] [--owner-email EMAIL] [--hub-user root] [--hub-out FILE] [--ssh-config FILE] (token: hidden prompt or one line on stdin; never argv/env)";
+const USAGE: &str = "usage: veg cloudflare setup [--plain] [--non-interactive] [--force] [--restart] [--zone DOMAIN] [--fleet-id UUID] [--ui-hostname FQDN] [--ssh-hostname FQDN] [--owner-email EMAIL] [--hub-user NAME] [--hub-out FILE] [--ssh-config FILE] (token: hidden prompt or one line on stdin; never argv/env)";
 struct Options {
     zone: String,
     fleet: String,
@@ -352,7 +352,8 @@ fn options(args: &[String], interactive: bool) -> Result<Options, String> {
     let user = field(
         "--hub-user",
         "Hub SSH user",
-        "root",
+        &veg_common::owner_user::configured(Path::new("/"))
+            .unwrap_or_else(veg_common::install_config::default_owner_username),
         Box::new(valid_user),
         "Enter letters, digits, - or _; at most 32 characters.",
     )?;

@@ -76,10 +76,11 @@ PerSourcePenaltyExemptList none
 AgentSocketPath user:.ssh/agent
 LogLevel INFO
 SyslogFacility AUTH
-AuthorizedKeysFile /root/.ssh/authorized_keys
+AuthorizedKeysFile .ssh/authorized_keys
 HostKey /fixture/hostkey
 AllowUsers root
 AllowUsers veg-jump
+AllowUsers owner
 AuthenticationMethods publickey
 ChannelTimeout none
 MaxStartups 10:30:100

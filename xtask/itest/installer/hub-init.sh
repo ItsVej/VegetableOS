@@ -31,20 +31,25 @@ if [[ ! -e /var/lib/veg-hub-drill ]]; then
   if test -e /etc/vegetableos/role; then echo "FAIL: unexpected path /etc/vegetableos/role"; exit 1; fi
   if test -e /etc/cloudflared/config.yml; then echo "FAIL: unexpected path /etc/cloudflared/config.yml"; exit 1; fi
   # Fedora's service environment must not change the daemon's validated config.
-  printf 'OPTIONS="-o AuthorizedKeysFile=/root/.ssh/other_keys"\n' > /etc/sysconfig/sshd
+  printf 'OPTIONS="-o AuthorizedKeysFile=/var/home/owner/.ssh/other_keys"\n' > /etc/sysconfig/sshd
   "${init[@]}" | tee /run/s8-first-init.txt
   if grep -q 'would write' /run/s8-first-init.txt; then echo 'FAIL: real init printed dry-run plans'; exit 1; fi
   test "$(grep -c '^write /etc/hostname mode' /run/s8-first-init.txt)" = 1
   echo S8-SINGLE-HOSTNAME-WRITE-PASS
+  # Generic installs exercise the explicit legacy-hub migration path.
+  veg-node owner-user owner
+  veg-node owner-user owner
+  echo S8-OWNER-MIGRATION-PASS
 fi
 test "$(hostname)" = veg-xps-01
 test "$(hostnamectl --static)" = veg-xps-01
 test "$(cat /etc/vegetableos/role)" = hub
-test "$(stat -Lc %a /root/.ssh/authorized_keys)" = 600
-test "$(wc -l < /root/.ssh/authorized_keys)" = 2
+test ! -e /var/roothome/.ssh/authorized_keys
+test "$(stat -Lc %a /var/home/owner/.ssh/authorized_keys)" = 600
+test "$(wc -l < /var/home/owner/.ssh/authorized_keys)" = 2
 echo S8-MULTI-KEY-DEDUP-PASS
-test "$(stat -Lc %a /root/.ssh)" = 700
-matchpathcon -V /root/.ssh /root/.ssh/authorized_keys
+test "$(stat -Lc %a /var/home/owner/.ssh)" = 700
+matchpathcon -V /var/home/owner/.ssh /var/home/owner/.ssh/authorized_keys
 sshd -t
 systemctl show --property=ExecStart sshd.service
 sshd -T | grep -E '^(passwordauthentication|kbdinteractiveauthentication|permitrootlogin|authenticationmethods|authorizedkeysfile|authorizedkeyscommand|trustedusercakeys|allowusers|disableforwarding|allowtcpforwarding|allowagentforwarding|x11forwarding|permittunnel) ' > /run/s8-sshd.txt
@@ -77,7 +82,7 @@ test "$(systemctl show -p ConditionResult --value vegetableos-cloudflared.servic
 # Assert the editor BEFORE rerunning init, so repair cannot conceal a rewrite.
 s8_editor "$(cat /var/lib/veg-hub-drill 2>/dev/null || echo start)"
 # Contents AND metadata remain unchanged on a second run.
-files=(/etc/hostname /etc/vegetableos/role /root/.ssh/authorized_keys /etc/ssh/sshd_config.d/00-vegetableos-hub.conf /etc/systemd/system/sshd.service.d/00-vegetableos-hub.conf /etc/cloudflared/config.yml /etc/systemd/system/vegetableos-cloudflared.service "$(bootctl --print-esp-path)/loader/loader.conf")
+files=(/etc/hostname /etc/vegetableos/role /var/home/owner/.ssh/authorized_keys /etc/ssh/sshd_config.d/00-vegetableos-hub.conf /etc/systemd/system/sshd.service.d/00-vegetableos-hub.conf /etc/cloudflared/config.yml /etc/systemd/system/vegetableos-cloudflared.service "$(bootctl --print-esp-path)/loader/loader.conf")
 for path in "${files[@]}"; do
   [[ $path = "$(bootctl --print-esp-path)/loader/loader.conf" ]] && continue
   matchpathcon -V "$path" "$(dirname "$path")"

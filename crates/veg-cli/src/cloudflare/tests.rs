@@ -3213,6 +3213,13 @@ fn inline_missing_local_hub_refuses_existing_tunnel_without_mutation() {
 }
 
 #[test]
+fn owner_default_is_nonroot_and_valid() {
+    let name = veg_common::install_config::default_owner_username();
+    assert_ne!(name, "root");
+    assert!(veg_common::install_config::valid_owner_username(&name));
+}
+
+#[test]
 fn inline_entry_marks_run_and_clears_flag_after_live_tunnel_refusal() {
     use std::process::{Command, Stdio};
     let mock = Mock::new();

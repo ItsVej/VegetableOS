@@ -1,0 +1,15 @@
+[Unit]
+Description=Configure owner and root SSH access
+After=vegetableos-firstboot.service
+Before=sshd.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/bin/veg-node owner-ssh-policy
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

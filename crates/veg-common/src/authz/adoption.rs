@@ -20,6 +20,8 @@ pub struct Envelope {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provisioning {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_username: Option<String>,
     pub node_credential: serde_json::Value,
     pub owner_ssh_keys: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

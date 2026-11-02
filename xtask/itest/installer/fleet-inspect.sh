@@ -20,6 +20,28 @@ private=/var/lib/vegetableos/hub-identity.pkcs8
 [[ $(jq -r .fleet_id "$state") == 00000000-0000-4000-8000-000000000019 ]]
 [[ $(jq -r .hub_public_key "$state") == "$(cat "$public")" ]]
 role=$(cat /etc/vegetableos/role)
+if [[ $role == node ]]; then
+  # Real non-hub sshd negotiation over loopback: first prove owner-key login,
+  # then require that neither password method is offered (no password needed).
+  systemctl start sshd.service
+  # ssh-keygen transitions to ssh_keygen_t; /run is not a permitted key destination.
+  install -d -m 700 /var/roothome/.ssh
+  restorecon -RF /var/roothome/.ssh
+  ssh-keygen -q -t ed25519 -N '' -f /var/roothome/.ssh/s12-policy-key
+  owner=$(cat /etc/vegetableos/owner-user)
+  cp "/var/home/$owner/.ssh/authorized_keys" /run/s12-owner-keys-before
+  cat /var/roothome/.ssh/s12-policy-key.pub >> "/var/home/$owner/.ssh/authorized_keys"
+  args=(-o BatchMode=yes -o ConnectTimeout=3 -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+  ssh "${args[@]}" -i /var/roothome/.ssh/s12-policy-key "$owner@127.0.0.1" true
+  for method in password keyboard-interactive; do
+    if ssh "${args[@]}" -vv -o PubkeyAuthentication=no -o PreferredAuthentications="$method" "$owner@127.0.0.1" true >/run/s12-auth.log 2>&1; then exit 1; fi
+    grep -q 'Authentications that can continue: publickey' /run/s12-auth.log
+    grep -q 'Permission denied (publickey)' /run/s12-auth.log
+  done
+  cat /run/s12-owner-keys-before > "/var/home/$owner/.ssh/authorized_keys"
+  rm -f /var/roothome/.ssh/s12-policy-key /var/roothome/.ssh/s12-policy-key.pub /run/s12-owner-keys-before /run/s12-auth.log
+  echo S12-NODE-PASSWORD-SSH-REFUSED
+fi
 if [[ $role == hub ]]; then
   [[ $(hostname) == veg-fake-t19-hub ]]
   [[ $(stat -Lc '%a %u:%g' "$private") == '600 0:0' ]]

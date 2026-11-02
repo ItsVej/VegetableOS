@@ -170,3 +170,8 @@ checks the node before Incus starts, attributes post-start listeners to Incus's 
 requires working vsock diagnostics, probes host-vsock SSH refusal/reset from the guest,
 and requires masked, inactive guest updaters with no apt sources. It makes no
 test-only SSH changes. No-NIC probes do not replace containment drill 1 (#VOBP2T9).
+
+Installed nodes use the configured non-root owner user and `sudo`, as described
+in [owner access and migration](owner-user.md). The disposable `xtask devvm`
+root login above remains a development-only transport and does not describe
+installed-node access.

@@ -38,22 +38,23 @@ for boot in 1 2 3; do
     sleep 2
   done
   [[ $ready = 1 ]] || { tail -80 s8.drill.log; exit 1; }
-  ssh "${sshargs[@]}" -i "$keydir/owner" root@127.0.0.1 'test "$(hostname)" = veg-xps-01 && echo S8-OWNER-KEY-PASS' | tee -a s8.ssh.log
-  ssh "${sshargs[@]}" -i "$keydir/owner-second" root@127.0.0.1 'echo S8-SECOND-OWNER-KEY-PASS' | tee -a s8.ssh.log
+  if ssh "${sshargs[@]}" -i "$keydir/owner" root@127.0.0.1 true; then echo "FAIL: root SSH accepted"; exit 1; fi
+  ssh "${sshargs[@]}" -i "$keydir/owner" owner@127.0.0.1 'test "$(hostname)" = veg-xps-01 && echo S8-OWNER-KEY-PASS' | tee -a s8.ssh.log
+  ssh "${sshargs[@]}" -i "$keydir/owner-second" owner@127.0.0.1 'echo S8-SECOND-OWNER-KEY-PASS' | tee -a s8.ssh.log
   # Offer no key, explicitly request each disabled method, and check the server
   # advertises only publickey; no password, token, or real secret is supplied.
   for method in password keyboard-interactive; do
-    if ssh "${sshargs[@]}" -vv -o PubkeyAuthentication=no -o PreferredAuthentications="$method" root@127.0.0.1 true >"$keydir/$method.log" 2>&1; then echo "FAIL: disabled SSH authentication unexpectedly succeeded"; exit 1; fi
+    if ssh "${sshargs[@]}" -vv -o PubkeyAuthentication=no -o PreferredAuthentications="$method" owner@127.0.0.1 true >"$keydir/$method.log" 2>&1; then echo "FAIL: disabled SSH authentication unexpectedly succeeded"; exit 1; fi
     grep -q 'Authentications that can continue: publickey' "$keydir/$method.log"
     grep -q 'Permission denied (publickey)' "$keydir/$method.log"
     echo "S8-$method-REFUSED boot=$boot" | tee -a s8.ssh.log
   done
   # A different key must not authenticate, nor may any non-root user.
   ssh-keygen -q -t ed25519 -N '' -f "$keydir/other-$boot"
-  if ssh "${sshargs[@]}" -i "$keydir/other-$boot" root@127.0.0.1 true; then echo "FAIL: disabled SSH authentication unexpectedly succeeded"; exit 1; fi
+  if ssh "${sshargs[@]}" -i "$keydir/other-$boot" owner@127.0.0.1 true; then echo "FAIL: disabled SSH authentication unexpectedly succeeded"; exit 1; fi
   if ssh "${sshargs[@]}" -i "$keydir/owner" nobody@127.0.0.1 true; then echo "FAIL: disabled SSH authentication unexpectedly succeeded"; exit 1; fi
   echo "S8-OTHER-KEY-AND-USER-REFUSED boot=$boot" | tee -a s8.ssh.log
-  ssh "${sshargs[@]}" -i "$keydir/owner" root@127.0.0.1 'touch /run/s8-ssh-pass'
+  ssh "${sshargs[@]}" -i "$keydir/owner" owner@127.0.0.1 'test "$SHELL" = /usr/bin/fish; and test (id -u) -ne 0; and sudo -n touch /run/s8-ssh-pass; and echo S8-FISH-SUDO-PASS' | tee -a s8.ssh.log
 done
 wait "$qp"; qp=
 python3 /suite/validate-s7.py s8

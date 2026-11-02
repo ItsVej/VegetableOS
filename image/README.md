@@ -131,7 +131,7 @@ pending the owner.
 
 Bootstrap validates exactly one public key, stops SSH while changing its policy,
 checks `sshd -t`, effective settings and the actual fixed systemd command (so
-`$OPTIONS` cannot bypass validation), installs root-only authorized keys
+`$OPTIONS` cannot bypass validation), installs a root-owned owner-key copy for the restricted jump account
 with SELinux relabeling, and sets hostname and overview role. Dry-run writes
 nothing and requires root too. Forwarding is disabled: a direct cloudflared SSH
 ProxyCommand needs none; future node jumps need a separately scoped policy.
@@ -475,18 +475,11 @@ containment remains #VOBP2T9; the runtime listener gate is a #VOBP2T6 preconditi
 
 ## SSH overview and operator kit (#VOBP1T13)
 
-The host includes Fedora 44’s `tmux btop jq ripgrep fd-find bat eza fish fastfetch`
-(`fd-find` provides `fd`), plus the pinned Starship binary. Packages use the same
-no-weak-dependencies/no-docs DNF options as the rest of the host. Root’s login
-shell is unchanged. No global Starship initialization is installed. Operators can
-opt in in their own shell configuration:
-
-```sh
-# ~/.bashrc, inside its interactive section:
-eval "$(starship init bash)"
-# ~/.config/fish/config.fish:
-starship init fish | source
-```
+The host includes Fedora 44’s `tmux btop jq ripgrep fd-find bat eza fish fastfetch
+fzf zoxide atuin` (`fd-find` provides `fd`), plus the pinned Starship binary.
+Packages use the same no-weak-dependencies/no-docs DNF options as the rest of the
+host. The owner uses fish with system-wide interactive initialisation; root’s
+login shell is unchanged. See the decision 55 operator-shell notes below.
 
 Starship **v1.27.0**, `starship-x86_64-unknown-linux-musl.tar.gz`, SHA-256
 `10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b286969df89`, is fetched
@@ -771,5 +764,33 @@ update-time repartition.
 Installer S18 boots a 200 GiB target (100 GiB root, roughly 98 GiB blank pool),
 provisions twice without a device path and checks admission. S19 boots a 64 GiB
 target and checks the no-pool report and refusal. S1–S17 remain in the suite.
+
+### Owner account and operator shell (decision 55)
+
+Personalisation selects the owner username (invoking `USER` when valid, otherwise
+`owner`). Installed nodes accept SSH as that user with passwordless `sudo`; root
+password login is locked and root SSH is disabled. Optional console passwords are
+hashed locally before writing media. See [the owner migration runbook](../docs/owner-user.md).
+
+Fedora 44 repository query on the ProBook dev bench, 2026-11-03, using the pinned
+`fedora:44` digest from this Containerfile: fish 4.6.0-1.fc44, fzf 0.74.5-1.fc44,
+zoxide 0.9.8-2.fc44, eza 0.23.5-1.fc44, bat 0.26.1-4.fc44 and
+atuin 18.12.1-6.fc44 are packaged. Starship was absent from `dnf info`; retain
+our existing v1.27.0 musl archive, SHA-256
+`10c8eb4cb3b761d9bf59ea828444c2dab36c900b7d69a69e08814b286969df89`,
+ISC licence at `/usr/share/licenses/starship/LICENSE`. No new upstream binary is
+introduced. These RPMs follow the existing distro-package licence policy; the
+source/dependency allow-list is unchanged.
+
+Interactive fish enables Starship, zoxide, fzf, eza shortcuts, bat paging and local
+Atuin history. `/etc/atuin/config.toml` disables sync and update checking; its
+sync endpoint is loopback. No account or login is configured. Noninteractive
+shells do not initialise these tools. Fish supplies git/systemctl completions;
+The same pinned-base `dnf repoquery --files incus-client fish` confirms Incus at
+`/usr/share/fish/vendor_completions.d/incus.fish` and fish’s git/systemctl
+completions at `/usr/share/fish/completions`. VegetableOS completions are static because
+these CLIs use manual argument parsing rather than clap.
+
+Atuin settings were checked against [the v18.12.1 example config](https://github.com/atuinsh/atuin/blob/v18.12.1/crates/atuin-client/config.toml) and its settings loader (`ATUIN_CONFIG_DIR`).
 
 Reinstall live boots disable automatic storage activation with `rd.lvm=0 rd.md=0 rd.dm=0 rd.luks=0 rd.auto=0 noresume systemd.gpt_auto=0`. Storage release refuses unproved RAID/encryption dependencies before mutation. A command failure after release begins can leave target swap disabled; it cannot erase another disk.

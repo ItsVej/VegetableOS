@@ -12,12 +12,14 @@ function Field({
   help,
   type = "text",
   required = false,
+  defaultValue,
 }: {
   name: string;
   label: string;
   help: string;
   type?: string;
   required?: boolean;
+  defaultValue?: string;
 }) {
   const errors = useContext(Errors);
   return (
@@ -27,6 +29,7 @@ function Field({
         <input
           id={name}
           name={name}
+          defaultValue={defaultValue}
           type={type}
           step={type === "number" ? 1 : undefined}
           required={required}
@@ -357,6 +360,20 @@ export function App({ releaseKeys = pinnedKeys }: { releaseKeys?: ReleaseKey[] }
               </>
             )}
 
+            <Field
+              name="username"
+              label="Owner username"
+              defaultValue="owner"
+              help="Lowercase non-system user, up to 32 characters. Root login is disabled."
+            />
+            <label>
+              Optional console password
+              <input name="console_password" type="password" autoComplete="new-password" />
+            </label>
+            <label>
+              Confirm console password
+              <input name="console_password_confirm" type="password" autoComplete="new-password" />
+            </label>
             <label htmlFor="ssh_keys">
               Owner SSH public keys
               <textarea

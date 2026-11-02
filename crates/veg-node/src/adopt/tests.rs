@@ -200,3 +200,34 @@ fn hostname_is_one_lowercase_rfc1123_label() {
         assert!(!valid_hostname(name));
     }
 }
+
+#[test]
+fn provisioning_username_is_validated_and_bound_to_operation() {
+    let mut payload = json!({"node_credential":{}, "owner_ssh_keys":["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]});
+    let legacy = serde_json::to_vec(&payload).unwrap();
+    assert!(validate_payload(&legacy).is_ok());
+    payload["owner_username"] = json!("lode");
+    let custom = serde_json::to_vec(&payload).unwrap();
+    assert!(validate_payload(&custom).is_ok());
+    let pending = Pending::new().unwrap();
+    let mut e = envelope(&pending);
+    e.operation.parameters.insert(
+        identity::digest_hex(&pending.public),
+        identity::digest_hex(&custom),
+    );
+    assert!(verify_membership(&pending.public, &custom, &e.operation, 100).is_ok());
+    payload["owner_username"] = json!("someone-else");
+    assert!(
+        verify_membership(
+            &pending.public,
+            &serde_json::to_vec(&payload).unwrap(),
+            &e.operation,
+            100
+        )
+        .is_err()
+    );
+    for name in ["root", "wheel", "../lode", "Lode", ""] {
+        payload["owner_username"] = json!(name);
+        assert!(validate_payload(&serde_json::to_vec(&payload).unwrap()).is_err());
+    }
+}

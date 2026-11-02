@@ -163,16 +163,29 @@ fn refuses_nonroot_conditional_or_overridden_ssh_policy() {
     let effective = include_str!("../../tests/sshd-root.txt")
         .to_ascii_lowercase()
         .replace("prohibit-password", "without-password");
-    assert!(check_effective(&effective).is_ok());
-    assert!(check_effective(&effective.replace("without-password", "prohibit-password")).is_ok());
-    assert!(check_effective(&effective.replace("without-password", "yes")).is_err());
+    assert!(check_effective_at(&effective, tempfile::tempdir().unwrap().path()).is_ok());
     assert!(
-        check_effective(
-            &effective.replace("passwordauthentication no", "passwordauthentication yes")
+        check_effective_at(
+            &effective.replace("without-password", "prohibit-password"),
+            tempfile::tempdir().unwrap().path()
+        )
+        .is_ok()
+    );
+    assert!(
+        check_effective_at(
+            &effective.replace("without-password", "yes"),
+            tempfile::tempdir().unwrap().path()
         )
         .is_err()
     );
-    assert!(check_effective("").is_err());
+    assert!(
+        check_effective_at(
+            &effective.replace("passwordauthentication no", "passwordauthentication yes"),
+            tempfile::tempdir().unwrap().path()
+        )
+        .is_err()
+    );
+    assert!(check_effective_at("", tempfile::tempdir().unwrap().path()).is_err());
 }
 
 #[test]
@@ -381,7 +394,7 @@ fn init_preserves_owner_ingress_and_matches_firstboot_renderer() {
 #[test]
 fn captured_effective_policy_compares_every_list_element() {
     let text = &include_str!("../../tests/sshd-root.txt").to_ascii_lowercase();
-    assert!(check_effective(text).is_ok());
+    assert!(check_effective_at(text, tempfile::tempdir().unwrap().path()).is_ok());
     for wrong in [
         text.replace("allowusers veg-jump\n", ""),
         text.replace("allowusers root\n", ""),
@@ -392,7 +405,7 @@ fn captured_effective_policy_compares_every_list_element() {
         ),
         text.clone() + "passwordauthentication yes\n",
     ] {
-        assert!(check_effective(&wrong).is_err());
+        assert!(check_effective_at(&wrong, tempfile::tempdir().unwrap().path()).is_err());
     }
 }
 
@@ -415,4 +428,79 @@ fn installed_renderer_matches_common_hub_block_bytes() {
         .as_bytes(),
         veg_common::tunnel::from_hub(&hub).as_bytes()
     );
+}
+
+#[test]
+fn boot_policy_normalizes_old_hub_before_workspace_validation() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let hub = root.join("etc/ssh/sshd_config.d/00-vegetableos-hub.conf");
+    fs::create_dir_all(hub.parent().unwrap()).unwrap();
+    let legacy = include_str!("../../tests/sshd-root-legacy.txt");
+    for owner in [None, Some("lode")] {
+        fs::write(
+            &hub,
+            SSH.replace(
+                "AuthorizedKeysFile .ssh/authorized_keys",
+                "AuthorizedKeysFile /root/.ssh/authorized_keys",
+            )
+            .replace("AllowUsers root veg-jump owner", "AllowUsers root veg-jump")
+                + "PermitRootLogin prohibit-password\n",
+        )
+        .unwrap();
+        if let Some(name) = owner {
+            fs::create_dir_all(root.join("etc/vegetableos")).unwrap();
+            fs::write(root.join(veg_common::owner_user::MARKER), name).unwrap();
+            fs::write(
+                root.join("etc/passwd"),
+                "lode:x:1000:1000::/var/home/lode:/usr/bin/fish\n",
+            )
+            .unwrap();
+            fs::create_dir_all(root.join("var/home/lode/.ssh")).unwrap();
+            fs::write(
+                root.join("var/home/lode/.ssh/authorized_keys"),
+                "ssh-ed25519 test\n",
+            )
+            .unwrap();
+        }
+        veg_common::owner_user::configure_ssh(root, &mut |_, _| Ok(())).unwrap();
+        let policy = fs::read_to_string(&hub).unwrap();
+        assert!(!policy.contains("PermitRootLogin"));
+        assert!(policy.contains("AuthorizedKeysFile .ssh/authorized_keys"));
+        let allow = policy
+            .lines()
+            .find_map(|l| l.strip_prefix("AllowUsers "))
+            .unwrap();
+        assert_eq!(
+            allow,
+            if owner.is_some() {
+                "lode veg-jump"
+            } else {
+                "root veg-jump owner"
+            }
+        );
+        // Apply the emitted directives to the captured pre-PR sshd -T fixture.
+        let mut effective = legacy
+            .lines()
+            .filter(|l| {
+                !l.to_ascii_lowercase().starts_with("allowusers ")
+                    && !l.to_ascii_lowercase().starts_with("permitrootlogin ")
+                    && !l.to_ascii_lowercase().starts_with("authorizedkeysfile ")
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        effective.push_str("\nAuthorizedKeysFile .ssh/authorized_keys\n");
+        for name in allow.split_whitespace() {
+            effective.push_str("AllowUsers ");
+            effective.push_str(name);
+            effective.push('\n');
+        }
+        effective.push_str(if owner.is_some() {
+            "PermitRootLogin no\n"
+        } else {
+            "PermitRootLogin prohibit-password\n"
+        });
+        check_effective_at(&effective, root).unwrap();
+        assert!(check_effective_at(&(effective.clone() + "AllowUsers intruder\n"), root).is_err());
+    }
 }

@@ -61,8 +61,17 @@ export function validateTarget(v: unknown): void {
   if (!text(r.model)) fail("target.rule.model");
 }
 function owner(v: unknown) {
-  const t = table(v, ["ssh_keys", "github"], "owner");
+  const t = table(v, ["ssh_keys", "github", "username", "password_hash"], "owner");
   if (!Array.isArray(t.ssh_keys) || t.ssh_keys.length < 1 || t.ssh_keys.length > 1024) fail("owner.ssh_keys");
+  if (t.username !== undefined && !validOwnerUsername(t.username)) fail("owner.username");
+  if (
+    t.password_hash !== undefined &&
+    (typeof t.password_hash !== "string" ||
+      !/^\$(?:6\$[./a-zA-Z0-9]{1,16}\$[./a-zA-Z0-9]{86}|y\$[./a-zA-Z0-9]+\$[./a-zA-Z0-9]+\$[./a-zA-Z0-9]{43})$/.test(
+        t.password_hash,
+      ))
+  )
+    fail("owner.password_hash");
   const unique = new Set<string>();
   for (const key of t.ssh_keys as unknown[]) {
     validateKey(key);
@@ -428,4 +437,73 @@ export async function configPartition(input: string): Promise<Uint8Array<ArrayBu
   view.setUint32(entry + 28, data.length, true);
   b.set(data, 97 * 512);
   return b;
+}
+
+export function validOwnerUsername(s: unknown): boolean {
+  return (
+    typeof s === "string" &&
+    /^[a-z_][a-z0-9_-]{0,31}$/.test(s) &&
+    !s.startsWith("veg-") &&
+    !s.startsWith("vegetableos") &&
+    ![
+      "wheel",
+      "users",
+      "kvm",
+      "video",
+      "input",
+      "audio",
+      "disk",
+      "tty",
+      "kmem",
+      "mem",
+      "cdrom",
+      "tape",
+      "dialout",
+      "lock",
+      "utmp",
+      "utempter",
+      "render",
+      "sgx",
+      "tss",
+      "printadmin",
+      "systemd-journal",
+      "systemd-coredump",
+      "systemd-oom",
+      "systemd-timesync",
+      "ssh_keys",
+      "unbound",
+      "nfsnobody",
+      "rpc",
+      "rpcuser",
+      "dnsmasq",
+      "qemu",
+      "libvirt",
+      "libvirt-qemu",
+      "tcpdump",
+      "nm-openconnect",
+      "nm-openvpn",
+      "root",
+      "bin",
+      "daemon",
+      "adm",
+      "lp",
+      "sync",
+      "shutdown",
+      "halt",
+      "mail",
+      "operator",
+      "games",
+      "ftp",
+      "nobody",
+      "dbus",
+      "sshd",
+      "systemd-network",
+      "systemd-resolve",
+      "chrony",
+      "polkitd",
+      "incus",
+      "cloudflared",
+      "garm",
+    ].includes(s)
+  );
 }

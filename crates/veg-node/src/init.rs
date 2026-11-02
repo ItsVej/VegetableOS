@@ -17,7 +17,7 @@ const SSH_PATH: &str = "/etc/ssh/sshd_config.d/00-vegetableos-hub.conf";
 const SSH_SERVICE_PATH: &str = "/etc/systemd/system/sshd.service.d/00-vegetableos-hub.conf";
 const SSH_SERVICE: &str =
     "[Service]\nExecStart=\nExecStart=/usr/sbin/sshd -D -f /etc/ssh/sshd_config\n";
-const SSH: &str = "# Managed by veg-node init --hub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nAuthorizedKeysFile /root/.ssh/authorized_keys\nAuthorizedKeysCommand none\nTrustedUserCAKeys none\nAllowUsers root veg-jump\nHostbasedAuthentication no\nGSSAPIAuthentication no\nDisableForwarding yes\nAllowAgentForwarding no\nAllowTcpForwarding no\nAllowStreamLocalForwarding no\nX11Forwarding no\nPermitTunnel no\nPermitUserEnvironment no\n";
+const SSH: &str = "# Managed by veg-node init --hub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nAuthorizedKeysFile .ssh/authorized_keys\nAuthorizedKeysCommand none\nTrustedUserCAKeys none\nAllowUsers root veg-jump owner\nHostbasedAuthentication no\nGSSAPIAuthentication no\nDisableForwarding yes\nAllowAgentForwarding no\nAllowTcpForwarding no\nAllowStreamLocalForwarding no\nX11Forwarding no\nPermitTunnel no\nPermitUserEnvironment no\n";
 const SERVICE: &str = include_str!("../../../deploy/cloudflared/vegetableos-cloudflared.service");
 
 #[derive(Debug, PartialEq, Eq)]
@@ -368,6 +368,24 @@ fn check_ssh_text(text: &str) -> Result<()> {
 }
 
 pub(crate) fn check_effective(text: &str) -> Result<()> {
+    check_effective_at(text, Path::new("/"))
+}
+pub(crate) fn check_effective_at(text: &str, root: &Path) -> Result<()> {
+    let root_policy = if veg_common::owner_user::configured(root).is_some() {
+        "no"
+    } else {
+        "prohibit-password"
+    };
+    if !text.lines().any(|line| {
+        line.split_once(' ').is_some_and(|(key, value)| {
+            key.eq_ignore_ascii_case("PermitRootLogin")
+                && (value == root_policy
+                    || root_policy == "prohibit-password" && value == "without-password")
+        })
+    }) {
+        return Err("effective sshd policy differs: PermitRootLogin".into());
+    }
+
     for line in SSH.lines().filter(|s| !s.starts_with('#')) {
         let (name, value) = line.split_once(' ').ok_or("invalid built-in SSH policy")?;
         let mut actual = text
@@ -379,8 +397,12 @@ pub(crate) fn check_effective(text: &str) -> Result<()> {
             })
             .collect::<Vec<_>>();
         // OpenSSH dump_cfg_strarray prints one AllowUsers entry per line.
+        let allow = veg_common::owner_user::configured(root).map_or_else(
+            || "root veg-jump owner".into(),
+            |name| format!("{name} veg-jump"),
+        );
         let expected = if name == "AllowUsers" {
-            value.split_whitespace().collect::<Vec<_>>()
+            allow.split_whitespace().collect::<Vec<_>>()
         } else {
             if name == "PermitRootLogin" && actual == ["without-password"] {
                 actual = vec!["prohibit-password"];
@@ -497,9 +519,13 @@ fn bootstrap(options: &Options) -> Result<()> {
     }
     let loader = esp.join("loader/loader.conf");
     let editor = editor_config(&read_optional(&loader)?);
-    let home = fs::canonicalize("/root").map_err(|e| e.to_string())?;
-    safe_path(&home)?;
-    let keys = home.join(".ssh/authorized_keys");
+    let keys = PathBuf::from(
+        if veg_common::owner_user::configured(Path::new("/")).is_some() {
+            "/etc/ssh/vegetableos-owner.keys"
+        } else {
+            "/var/roothome/.ssh/authorized_keys"
+        },
+    );
     let main = fs::read_to_string("/etc/ssh/sshd_config").map_err(|e| e.to_string())?;
     let main = main
         .trim_end()
@@ -523,7 +549,17 @@ fn bootstrap(options: &Options) -> Result<()> {
             0o644,
         ),
         (keys.clone(), key, 0o600),
-        (PathBuf::from(SSH_PATH), SSH.into(), 0o600),
+        (
+            PathBuf::from(SSH_PATH),
+            SSH.replace(
+                "AllowUsers root veg-jump owner",
+                &veg_common::owner_user::configured(Path::new("/")).map_or_else(
+                    || "AllowUsers root veg-jump owner".into(),
+                    |name| format!("AllowUsers {name} veg-jump"),
+                ),
+            ),
+            0o600,
+        ),
         (PathBuf::from(SSH_SERVICE_PATH), SSH_SERVICE.into(), 0o644),
         (
             loader.clone(),
@@ -588,11 +624,15 @@ fn bootstrap(options: &Options) -> Result<()> {
             write_changed(path, text, *mode, false)?;
         }
     }
-    let ssh_dir = home.join(".ssh");
-    if fs::metadata(&ssh_dir).map_err(|e| e.to_string())?.mode() & 0o777 != 0o700 {
-        fs::set_permissions(&ssh_dir, fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
+    if veg_common::owner_user::configured(Path::new("/")).is_none() {
+        eprintln!("Legacy root key access retained; migrate with veg-node owner-user <name>");
     }
+    veg_common::owner_user::configure_ssh(Path::new("/"), &mut |cmd, args| {
+        output(cmd, args)
+            .map(|_| ())
+            .map_err(|_| "owner ssh policy failed")
+    })
+    .map_err(str::to_owned)?;
     // /etc/hostname is written exactly once by the atomic transaction above.
     // Relabel even unchanged files and their created parents, excluding the ESP.
     for (path, _, _) in &files {

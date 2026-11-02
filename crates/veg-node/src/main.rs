@@ -26,7 +26,12 @@ mod workspace;
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
-    let result = if args == ["dashboard-console"] {
+    let result = if args
+        .first()
+        .is_some_and(|v| v == "owner-user" || v == "owner-ssh-policy")
+    {
+        owner_command(&args)
+    } else if args == ["dashboard-console"] {
         dashboard_console::read().map(|text| println!("{text}"))
     } else if args == ["owner-bootstrap"] {
         bootstrap::run()
@@ -104,5 +109,29 @@ fn main() -> std::process::ExitCode {
             eprintln!("veg-node: {error}");
             std::process::ExitCode::FAILURE
         }
+    }
+}
+
+fn owner_command(args: &[String]) -> Result<(), String> {
+    let run = &mut |cmd: &str, argv: &[&str]| {
+        workspace::command(cmd, argv, None)
+            .map(|_| ())
+            .map_err(|_| "owner command failed")
+    };
+    if init::effective_uid().is_ok_and(|s| s.trim() == "0") {
+        match args {
+            [verb, name] if verb == "owner-user" => {
+                veg_common::owner_user::migrate(std::path::Path::new("/"), name, run)
+                    .map_err(str::to_owned)
+                    .and_then(|()| t3_access::refresh_owner_keys())
+            }
+            [verb] if verb == "owner-ssh-policy" => {
+                veg_common::owner_user::configure_ssh(std::path::Path::new("/"), run)
+                    .map_err(str::to_owned)
+            }
+            _ => Err("usage: veg-node owner-user <name>".into()),
+        }
+    } else {
+        Err("owner-user requires root".into())
     }
 }

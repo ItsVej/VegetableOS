@@ -63,12 +63,43 @@ pub(crate) fn check_jump(text: &str, addresses: &[String]) -> Result<(), String>
     }
     Ok(())
 }
-fn owner_keys() -> Result<String, String> {
-    let home = fs::canonicalize("/root").map_err(|e| e.to_string())?;
-    let path = home.join(".ssh/authorized_keys");
-    crate::init::safe_path(&path)?;
-    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+fn owner_keys(allow_legacy: bool) -> Result<String, String> {
+    owner_keys_at(Path::new("/"), allow_legacy, crate::init::safe_path)
+}
+fn owner_keys_at(
+    root: &Path,
+    allow_legacy: bool,
+    validate: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<String, String> {
+    let path = if !root.join("etc/ssh/vegetableos-owner.keys").exists()
+        && veg_common::owner_user::configured(root).is_none()
+    {
+        if allow_legacy {
+            root.join("var/roothome/.ssh/authorized_keys")
+        } else {
+            return Err("Legacy root keys are unsupported under ProtectHome; migrate owner access to /etc/ssh/vegetableos-owner.keys before starting workspaces".into());
+        }
+    } else {
+        root.join("etc/ssh/vegetableos-owner.keys")
+    };
+    validate(&path)?;
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     parse_owner_keys(&text)
+}
+/// Refresh the jump account's public keys immediately after explicit owner rotation.
+/// sshd reads `AuthorizedKeysFile` on each login; no policy reload is needed.
+pub(crate) fn refresh_owner_keys() -> Result<(), String> {
+    if !is_hub() {
+        return Ok(());
+    }
+    let path = Path::new("/etc/ssh/vegetableos-jump.keys");
+    crate::init::write_changed(path, &owner_keys(true)?, 0o644, false)?;
+    crate::workspace::command(
+        "/usr/sbin/restorecon",
+        &["-F", "/etc/ssh/vegetableos-jump.keys"],
+        None,
+    )?;
+    Ok(())
 }
 fn parse_owner_keys(text: &str) -> Result<String, String> {
     if text.len() > 8 * 16384 {
@@ -113,7 +144,7 @@ pub(crate) fn configure() -> Result<(), String> {
         None,
     )?;
     for (path, text) in [
-        ("/etc/ssh/vegetableos-jump.keys", owner_keys()?),
+        ("/etc/ssh/vegetableos-jump.keys", owner_keys(true)?),
         (JUMP_PATH, jump_policy(&addresses()?)),
     ] {
         crate::init::write_changed(Path::new(path), &text, 0o644, false)?;
@@ -159,6 +190,7 @@ pub(crate) fn sync() -> Result<(), String> {
         Path::new(JUMP_PATH),
         Path::new("/etc/ssh/sshd_config"),
         &addresses,
+        Path::new("/"),
         |program, args| crate::workspace::command(program, args, None),
         |path, text, mode| crate::init::write_changed(path, text, mode, false).map(|_| ()),
     )
@@ -169,6 +201,7 @@ fn sync_policy(
     jump: &Path,
     main: &Path,
     addresses: &[String],
+    owner_root: &Path,
     mut run: impl FnMut(&str, &[&str]) -> Result<String, String>,
     mut write: impl FnMut(&Path, &str, u32) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -193,16 +226,19 @@ fn sync_policy(
         )?;
         run("/usr/sbin/restorecon", &["-F", staged_name, main_name])?;
         run("/usr/sbin/sshd", &["-t", "-f", main_name])?;
-        crate::init::check_effective(&run(
-            "/usr/sbin/sshd",
-            &[
-                "-T",
-                "-f",
-                main_name,
-                "-C",
-                "user=root,host=localhost,addr=127.0.0.1",
-            ],
-        )?)?;
+        crate::init::check_effective_at(
+            &run(
+                "/usr/sbin/sshd",
+                &[
+                    "-T",
+                    "-f",
+                    main_name,
+                    "-C",
+                    "user=root,host=localhost,addr=127.0.0.1",
+                ],
+            )?,
+            owner_root,
+        )?;
         check_jump(
             &run(
                 "/usr/sbin/sshd",
@@ -294,7 +330,7 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
                     "-ec",
                     include_str!("../../../templates/ubuntu-26.04/t3-provision.sh"),
                 ],
-                Some(&owner_keys()?),
+                Some(&owner_keys(false)?),
             )?;
             return Ok(());
         }
@@ -396,6 +432,7 @@ mod tests {
                 &jump,
                 &main,
                 &addresses,
+                dir.path(),
                 |program, args| {
                     calls.push(format!("{program} {}", args.join(" ")));
                     assert!(!args.contains(&"stop") && !args.contains(&"start"));
@@ -460,5 +497,52 @@ mod tests {
             assert!(!jump.with_extension("staged").exists());
             assert!(!main.with_extension("staged").exists());
         }
+    }
+}
+
+#[cfg(test)]
+mod owner_key_fallback_tests {
+    use super::*;
+    #[test]
+    fn generic_media_bootstrap_reads_root_keys_but_workspace_access_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("var/roothome/.ssh")).unwrap();
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+        fs::write(root.join("var/roothome/.ssh/authorized_keys"), key).unwrap();
+        assert!(veg_common::owner_user::configured(root).is_none());
+        assert!(!root.join("etc/ssh/vegetableos-owner.keys").exists());
+        assert_eq!(owner_keys_at(root, true, |_| Ok(())).unwrap(), key);
+        assert!(owner_keys_at(root, false, |_| panic!("must not read hidden home")).is_err());
+    }
+
+    #[test]
+    fn legacy_root_keys_require_migration_even_when_readable() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("var/roothome/.ssh")).unwrap();
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+        fs::write(root.join("var/roothome/.ssh/authorized_keys"), key).unwrap();
+        assert!(
+            owner_keys_at(root, false, |_| panic!("must not read hidden home"))
+                .unwrap_err()
+                .contains("Legacy root keys are unsupported")
+        );
+        fs::create_dir_all(root.join("etc/ssh")).unwrap();
+        fs::write(
+            root.join("etc/ssh/vegetableos-owner.keys"),
+            format!("{key}{key}"),
+        )
+        .unwrap();
+        assert_eq!(
+            owner_keys_at(root, false, |_| Ok(())).unwrap(),
+            format!("{key}{key}")
+        );
+        fs::remove_file(root.join("etc/ssh/vegetableos-owner.keys")).unwrap();
+        fs::create_dir_all(root.join("etc/vegetableos")).unwrap();
+        fs::write(root.join(veg_common::owner_user::MARKER), "owner").unwrap();
+        assert!(owner_keys_at(root, false, |_| Ok(())).is_err());
     }
 }

@@ -2358,7 +2358,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T3; `code-review`; whether the data supports the §6 "Use" criteria).
   - Commit: `#VOBP9T3: Record soak summary`
 
-- #VOBP9T4 Retired (never used). The Phase 9 gate is #VOBP9T8.
+- #VOBP9T4 Retired (never used). The Phase 9 gate is #VOBP9T10.
 
 - [ ] #VOBP9T5 Redesign Canopy. Implement the approved owner-dashboard mockup in `apps/ui`, with Today, Approvals, Garden, Assistant and Settings routes. Preserve all API and passkey security paths.
   - Exit: every existing feature remains reachable; responsive light/dark UI and sign-in-only state match the mockup.
@@ -2377,7 +2377,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T5; `code-review`; feature reachability, accessibility and unchanged signing paths).
   - Commit: `#VOBP9T5: Redesign Canopy`
 
-- #VOBP9T6 Retired (never used). The Phase 9 gate is #VOBP9T8.
+- #VOBP9T6 Retired (never used). The Phase 9 gate is #VOBP9T10.
 
 - [ ] #VOBP9T7 Add fleet updates. Implement decision 54: signed digest-only OS updates,
   node-verified batch approval, rolling apply with hub last, checkpointed workspace packages,
@@ -2405,7 +2405,23 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
     self-update and per-node package failure reporting. Hardware-only checks remain
     explicitly listed in `docs/updates.md`.
 
-- [ ] #VOBP9T8 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7.
+- #VOBP9T8 Retired (never used). The Phase 9 gate is #VOBP9T10.
+
+- [ ] #VOBP9T9 Owner user and operator shell. Depends on #VOBP9T7.
+  - Evidence: config, firstboot, SSH policy and migration hermetic tests; local `mise run check`. Installed boot and migration remain bench checks.
+  - PR: owner account, SSH migration, local shell and completions.
+    - **Changed:** config, installer, node, CLI, configurator, image, installer drills and runbook.
+    - **Risks:** account provisioning, remote access and SSH policy ordering.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        C[Owner config] --> U[User and keys] --> P[Validated SSH policy]
+        R[Existing root keys] --> M[Local migration] --> U
+      ```
+  - Opus review: pending parent review; no review was run by this implementation child.
+  - Commit: `#VOBP9T9: Add the owner user and operator shell`
+
+- [ ] #VOBP9T10 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -2419,10 +2435,10 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P9 T1..T3 and T5] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
+        S[P9 T1..T3, T5, T7 and T9] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
       ```
-  - Opus review: OPUS(#VOBP9T8; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP9T8: Record independent Phase 9 review`
+  - Opus review: OPUS(#VOBP9T10; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP9T10: Record independent Phase 9 review`
 
 ## Phase 10: Vej report, exit evidence, next step (week 10)
 

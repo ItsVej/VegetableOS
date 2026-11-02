@@ -1,0 +1,11 @@
+add_newline = false
+format = "$username$hostname$directory$git_branch$git_status$cmd_duration$line_break$character"
+[directory]
+style = "bold #7cbe8e"
+truncation_length = 4
+[character]
+success_symbol = "[❯](bold #7cbe8e)"
+error_symbol = "[❯](bold red)"
+[hostname]
+ssh_only = true
+style = "bold cyan"

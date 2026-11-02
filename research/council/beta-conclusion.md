@@ -449,6 +449,8 @@ All of the following must hold.
 - **Fleet registry:** its location, or the founder runs the apply.
 - **Credentials:** hosted Pea access. No OpenAI API key (decision 47).
 
+55. **Owner user and operator shell (2026-11-03, founder decision).** Installed machines have an owner-selected non-root wheel user, home `/var/home/<user>` and fish shell. Owner keys and passwordless sudo replace root SSH; root's password is locked. Optional console passwords are hashed locally (yescrypt or SHA-512 crypt); plaintext never reaches VEGCONFIG. Old media remain readable. Existing installs retain root key login until `sudo veg-node owner-user <name>` migrates their keys. A boot unit validates SSH policy before sshd starts. The operator kit gains fzf, zoxide and strictly local Atuin history; Starship, eza and bat configure only interactive shells. This extends decision 32; decision 33's agent toolkit stays in guests, and decision 51's restricted jump account remains separate.
+
 ## Post-beta queue
 
 1. Kubernetes `agent-sandbox` SandboxTemplates

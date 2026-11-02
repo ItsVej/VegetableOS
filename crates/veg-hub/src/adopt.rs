@@ -45,6 +45,8 @@ pub struct Config {
     pub identity_key: String,
     pub owner: Owner,
     pub owner_ssh_keys: Vec<String>,
+    #[serde(default)]
+    pub owner_username: Option<String>,
     pub listen: std::net::SocketAddr,
     pub interface: String,
 }
@@ -201,6 +203,13 @@ impl Hub {
         #[cfg(test)]
         identity::public_key(&config.identity_key)?;
         veg_common::validation::owner_keys(&config.owner_ssh_keys)?;
+        if config
+            .owner_username
+            .as_deref()
+            .is_some_and(|name| !veg_common::install_config::valid_owner_username(name))
+        {
+            return Err("invalid owner username");
+        }
         config.owner.media_pin().map_err(|_| ERROR)?;
         if path != Path::new(":memory:") {
             use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -719,6 +728,7 @@ async fn prepare(
             let mut issued = issued_credentials.remove(fp).ok_or(StatusCode::CONFLICT)?;
             issued["adoption_public_key"] = json!(machine.public_key);
             let payload = Provisioning {
+                owner_username: h.config.owner_username.clone(),
                 node_credential: issued,
                 owner_ssh_keys: h.config.owner_ssh_keys.clone(),
                 hostname: Some(label),

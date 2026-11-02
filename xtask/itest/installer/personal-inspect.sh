@@ -15,9 +15,10 @@ done
 [[ $(cat /etc/vegetableos/role) == hub ]]
 # firstboot canonicalises keys by stripping comments; compare key material.
 awk '{print $1, $2}' "$CREDENTIALS_DIRECTORY/owner-key" > /run/s9-owner.pub
-cmp /run/s9-owner.pub /root/.ssh/authorized_keys
-[[ $(stat -Lc '%a %u:%g' /root/.ssh/authorized_keys) == '600 0:0' ]]
-[[ $(stat -Lc %a /root/.ssh) == 700 ]]
+[[ ! -e /var/roothome/.ssh/authorized_keys ]]
+cmp /run/s9-owner.pub /var/home/owner/.ssh/authorized_keys
+[[ $(stat -Lc '%a %u:%g' /var/home/owner/.ssh/authorized_keys) == "600 $(id -u owner):$(id -g owner)" ]]
+[[ $(stat -Lc %a /var/home/owner/.ssh) == 700 ]]
 id=00000000-0000-0000-0000-000000000000
 for f in /etc/cloudflared/$id.json /etc/cloudflared/config.yml /etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection; do
   [[ $(stat -Lc '%a %u:%g' "$f") == '600 0:0' ]]

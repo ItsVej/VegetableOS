@@ -45,6 +45,7 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   decision; kill test 11 is the only pre-registered GRUB fallback.
 - **The host stays slim** (decision 32): only the operator kit. The agent toolkit
   (`plans/agent-toolkit.md`) belongs in the **workspace template**, never in the host image (decision 33).
+- **Owner access** (decision 55): installed nodes use the non-root owner account, fish and passwordless sudo; root SSH is disabled after provisioning or explicit migration.
 - **Install media** (decisions 34–36, 39–41): the default ISO stays generic and secret-free. Per-fleet settings,
   including any secrets, go only into the `VEGCONFIG` partition of a personalised copy, built by
   `veg iso personalize` or the in-browser configurator; never build per-machine images or add a hosted build

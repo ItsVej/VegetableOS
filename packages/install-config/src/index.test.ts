@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { configPartition, encodeConfig, importHub, parseConfig, validatePublicKeys } from "./index";
+import {
+  configPartition,
+  encodeConfig,
+  importHub,
+  parseConfig,
+  validOwnerUsername,
+  validatePublicKeys,
+} from "./index";
 import { crc32, locate, personalize } from "./media";
 
 const root = new URL("../../../crates/veg-common/tests/fixtures/", import.meta.url);
@@ -253,4 +260,10 @@ it("reopens output and rejects a corrupted saved partition", async () => {
   expect(reopened).toBe(true);
   expect(progress.at(-1)).toBe(1);
   expect(progress.every((n, i) => i === 0 || n >= (progress[i - 1] ?? 0))).toBe(true);
+});
+
+it("refuses Fedora system group names as owner usernames", () => {
+  for (const name of ["wheel", "users", "kvm", "video", "input", "render", "audio", "disk"]) {
+    expect(validOwnerUsername(name)).toBe(false);
+  }
 });

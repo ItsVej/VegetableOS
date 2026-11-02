@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 pub(crate) mod theme;
 use std::{
     fs,
-    io::{self, IsTerminal, Read},
+    io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
 };
 use veg_common::{
@@ -246,6 +246,8 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
                 keys.map_err(SetupError::from)
                     .and_then(|k| choose_keys(&k, &[], current))
                     .map(|ssh_keys| Owner {
+                        username: None,
+                        password_hash: None,
                         ssh_keys,
                         github: Some(user),
                     })
@@ -286,6 +288,8 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
                     );
                     keys.and_then(|(keys, labels)| choose_keys(&keys, &labels, current))
                         .map(|ssh_keys| Owner {
+                            username: None,
+                            password_hash: None,
                             ssh_keys,
                             github: None,
                         })
@@ -313,13 +317,68 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
                 owner_keys(&keys)
                     .map_err(SetupError::from)
                     .map(|ssh_keys| Owner {
+                        username: None,
+                        password_hash: None,
                         ssh_keys,
                         github: None,
                     })
             }
         };
         match result {
-            Ok(owner) => return Ok(owner),
+            Ok(mut owner) => {
+                owner.password_hash = current.and_then(|o| o.password_hash.clone());
+                owner.username = Some(ask(
+                    "Owner username",
+                    &current.map_or_else(veg_common::install_config::default_owner_username, |o| {
+                        o.username().to_owned()
+                    }),
+                    veg_common::install_config::valid_owner_username,
+                    "Use a non-system lowercase username (maximum 32 characters).",
+                )?);
+                note(
+                    "Optional console password",
+                    "Enter a password (hidden), or press Enter to keep the current password setting.",
+                )?;
+                let password =
+                    Zeroizing::new(prompt(|| console::Term::stderr().read_secure_line())?);
+                if !password.is_empty() {
+                    note(
+                        "Console password",
+                        "Confirm the password (hidden); Enter at the first prompt skips it.",
+                    )?;
+                    let confirmation =
+                        Zeroizing::new(prompt(|| console::Term::stderr().read_secure_line())?);
+                    if *password != *confirmation {
+                        return Err("Console passwords differ".into());
+                    }
+                    let mut child = std::process::Command::new("openssl")
+                        .args(["passwd", "-6", "-stdin"])
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .map_err(SetupError::Terminal)?;
+                    child
+                        .stdin
+                        .take()
+                        .ok_or("password pipe")?
+                        .write_all(password.as_bytes())
+                        .map_err(SetupError::Terminal)?;
+                    let output = child.wait_with_output().map_err(SetupError::Terminal)?;
+                    if !output.status.success() {
+                        return Err("Password hashing failed".into());
+                    }
+                    owner.password_hash = Some(
+                        String::from_utf8(output.stdout)
+                            .map_err(|_| "Password hashing failed")?
+                            .trim()
+                            .to_owned()
+                            .into(),
+                    );
+                }
+                owner.validate()?;
+                return Ok(owner);
+            }
             Err(e @ SetupError::Terminal(_)) => {
                 return Err(e);
             }
@@ -1280,7 +1339,12 @@ pub(super) fn run(
     );
     super::preflight_config(&preflight_text, fleet_mode)?;
     let mut imported_hub = if config.machine.role == Role::Hub {
-        let block = crate::cloudflare::inline(fleet.as_ref().map(|f| f.id.as_str()), setup_args)?;
+        let mut owner_setup_args = setup_args.to_vec();
+        if !owner_setup_args.iter().any(|v| v == "--hub-user") {
+            owner_setup_args.extend(["--hub-user".into(), config.owner.username().into()]);
+        }
+        let block =
+            crate::cloudflare::inline(fleet.as_ref().map(|f| f.id.as_str()), &owner_setup_args)?;
         if let Some(f) = &mut fleet
             && !use_hub_fleet(&block, &mut f.id)?
         {

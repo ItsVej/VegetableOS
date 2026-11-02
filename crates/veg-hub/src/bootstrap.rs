@@ -87,12 +87,19 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|v| v["local"].as_str())
         .ok_or("LAN address unavailable")?;
     let ip: std::net::Ipv4Addr = address.parse()?;
-    let keys = fs::read_to_string("/var/roothome/.ssh/authorized_keys")?
+    let keys = fs::read_to_string("/etc/ssh/vegetableos-owner.keys")
+        .or_else(|error| {
+            if veg_common::owner_user::configured(Path::new("/")).is_none() {
+                fs::read_to_string("/var/roothome/.ssh/authorized_keys")
+            } else {
+                Err(error)
+            }
+        })?
         .lines()
         .map(str::to_owned)
         .collect::<Vec<_>>();
     veg_common::validation::owner_keys(&keys)?;
-    let config = json!({"fleet_id":media["fleet_id"],"owner":owner,"owner_ssh_keys":keys,"listen":format!("{ip}:443"),"interface":interface});
+    let config = json!({"fleet_id":media["fleet_id"],"owner":owner,"owner_ssh_keys":keys,"owner_username":veg_common::owner_user::configured(Path::new("/")),"listen":format!("{ip}:443"),"interface":interface});
     // nft batches apply atomically; all non-uplink ingress is dropped, including guest bridges.
     let rules = firewall_rules(interface);
     let mut child = Command::new("/usr/sbin/nft")

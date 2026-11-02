@@ -10,6 +10,9 @@ Answer the questions, open the single token link and paste the short-lived token
 Insert the stick when prompted. Setup writes and verifies it. Cloudflare management
 runs only on the owner's computer, never on nodes, guests or a hosted service.
 Defaults are `vegos.<zone>` and `vegos-ssh.<zone>`.
+Choose the non-root owner username during personalisation. Host SSH uses that
+account and privileged commands use `sudo`; `--hub-user` can override the
+standalone setup default. Existing nodes use the [owner migration runbook](../owner-user.md).
 
 The token needs these five rows, scoped to the selected account and zone:
 

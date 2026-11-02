@@ -7,6 +7,12 @@ Wi-Fi password, a revocable tunnel credential and a single-use pairing secret.
 sensitive until scrubbed, including after credential expiry.** Keep
 copies on a trusted, encrypted disk; do not upload them or commit them to Git.
 Only SSH public keys belong here. Never supply a private SSH key or API token.
+The owner account defaults to the invoking valid non-system `USER`, otherwise
+`owner`. Personalisation asks for the username and an optional hidden, confirmed
+console password. Only a local crypt hash is carried in `owner.password_hash`;
+`owner.username` and the hash work in v2 fleet profiles and v1 media. Omitted
+usernames remain readable and provision `owner`. Installed hosts disable root SSH;
+see [owner migration](owner-user.md) for existing machines.
 
 Write the stick raw with `dd` or the `veg iso` workflow, not Ventoy or an
 "ISO mode" file-copy tool. The installer needs the original hybrid GPT even

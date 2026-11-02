@@ -31,6 +31,8 @@ pub struct Envelope {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Provisioning {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_username: Option<String>,
     #[serde(default)]
     pub hostname: Option<String>,
     pub node_credential: serde_json::Value,
@@ -142,6 +144,13 @@ impl Pending {
 }
 fn validate_payload(bytes: &[u8]) -> Result<()> {
     let payload: Provisioning = serde_json::from_slice(bytes).map_err(|_| ERROR)?;
+    if payload
+        .owner_username
+        .as_deref()
+        .is_some_and(|name| !veg_common::install_config::valid_owner_username(name))
+    {
+        return Err(ERROR);
+    }
     veg_common::validation::owner_keys(&payload.owner_ssh_keys).map_err(|_| ERROR)?;
     if payload
         .hostname
@@ -167,6 +176,33 @@ fn valid_hostname(h: &str) -> bool {
 pub fn apply_hostname(receipt: &[u8]) -> Result<()> {
     validate_payload(receipt)?;
     let payload: Provisioning = serde_json::from_slice(receipt).map_err(|_| ERROR)?;
+    // Generic-media nodes have no firstboot owner. Only committed, node-verified
+    // provisioning reaches here; transport authentication cannot install keys.
+    let root = std::path::Path::new("/");
+    if veg_common::owner_user::configured(root).is_none() {
+        let owner = veg_common::install_config::Owner {
+            username: payload.owner_username,
+            password_hash: None,
+            ssh_keys: payload.owner_ssh_keys.clone(),
+            github: None,
+        };
+        let keys = veg_common::validation::owner_keys(&owner.ssh_keys)
+            .map_err(|_| ERROR)?
+            .join("\n");
+        let mut run = |cmd: &str, args: &[&str]| {
+            std::process::Command::new(cmd)
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .map_err(|_| ERROR)
+                .and_then(|s| if s.success() { Ok(()) } else { Err(ERROR) })
+        };
+        veg_common::owner_user::provision(root, &owner, &keys, &mut run).map_err(|_| ERROR)?;
+        veg_common::owner_user::configure_ssh(root, &mut run).map_err(|_| ERROR)?;
+        run("systemctl", &["reload", "sshd.service"])?;
+    }
+
     if let Some(hostname) = payload.hostname {
         std::fs::write("/etc/hostname", format!("{hostname}\n")).map_err(|_| ERROR)?;
         if !std::process::Command::new("/usr/bin/timeout")
