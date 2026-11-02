@@ -8,6 +8,7 @@ mod control;
 mod dashboard_console;
 mod export;
 mod fleet_mcp;
+mod garm;
 mod incus;
 mod init;
 mod metrics;
@@ -28,6 +29,10 @@ fn main() -> std::process::ExitCode {
         dashboard_console::read().map(|text| println!("{text}"))
     } else if args == ["owner-bootstrap"] {
         bootstrap::run()
+    } else if args == ["garm-admit"] {
+        garm::serve()
+    } else if args == ["garm-priority"] {
+        garm::priority()
     } else if args.first().is_some_and(|s| s == "recipe-stage") {
         veg_node::recipe::stage(&args[1..])
     } else if args == ["operator-fence"] {

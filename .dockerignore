@@ -23,6 +23,7 @@ deploy/*
 !deploy/cloudflared/vegetableos-cloudflared.service
 !deploy/cliproxyapi/
 !deploy/smokescreen/
+!deploy/garm/
 !templates/
 templates/*
 !templates/ubuntu-26.04/

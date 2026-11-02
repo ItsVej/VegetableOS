@@ -188,6 +188,20 @@ fi
 rm /var/lib/vegetableos/authorization/privilege-probe
 [ "$auth_dir_existed" = 1 ] || rmdir /var/lib/vegetableos/authorization
 [ "$node_dir_existed" = 1 ] || rmdir /var/lib/vegetableos
+# GARM is owner opt-in. Incus access stays host-side; runner guests never see these mounts.
+for unit in vegetableos-garm-admission.socket vegetableos-garm-admission@.service; do
+  [ "$(state "$unit")" = static ] || fail=1
+done
+for setting in 'User=root' 'NoNewPrivileges=yes' 'ProtectSystem=strict' 'ProtectHome=yes' 'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' 'ProtectKernelLogs=yes' 'ProtectClock=yes' 'ProtectHostname=yes' 'ProtectProc=invisible' 'SystemCallFilter=@system-service' 'MemoryDenyWriteExecute=yes' 'SystemCallArchitectures=native' 'LockPersonality=yes' 'RestrictRealtime=yes' 'UMask=0077' 'LoadCredential=github-token:/etc/vegetableos/garm/github-token'; do
+  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-garm-admission@.service || fail=1
+done
+for setting in 'Pull=never' 'ReadOnly=true' 'SecurityLabelDisable=true' 'NoNewPrivileges=true' 'DropCapability=all' 'LoadCredential=config.toml:/etc/vegetableos/garm/config.toml' 'ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role'; do
+  grep -qxF "$setting" /usr/share/containers/systemd/garm.container || fail=1
+done
+[ "$(unprivileged_node garm-admit)" = 'veg-node: GARM admission requires root' ] || fail=1
+[ -x /usr/share/vegetableos/garm/install.sh ] || fail=1
+[ -x /usr/share/vegetableos/garm/provider.sh ] || fail=1
+! grep -q '^\[Install\]' /usr/share/containers/systemd/garm.container || fail=1
 
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
