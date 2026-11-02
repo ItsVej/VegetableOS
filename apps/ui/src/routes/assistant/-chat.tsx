@@ -1,3 +1,4 @@
+import { Icon } from "@/components/shell";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { type Part, readEvents, updateParts, visibleText } from "./-stream";
@@ -66,13 +67,21 @@ export function mergeHistory(rows: Part[], current: Part[], live?: ReadonlySet<s
 }
 export function Transcript({ parts }: { parts: Part[] }) {
   return (
-    <section aria-label="Assistant messages" className="space-y-3">
+    <section aria-label="Assistant messages" className="chat-transcript">
+      {!parts.length && <p className="chat-empty">Try: “What is Corn working on?”</p>}
       {parts.map((part) => {
         const label =
           part.role === "owner"
             ? "User message"
             : part.role === "tool"
-              ? `Tool: ${visibleText(part.tool ?? "Tool")}`
+              ? ((
+                  {
+                    read_metrics: "Looked at machine metrics",
+                    list_nodes: "Looked at your machines",
+                    list_tasks: "Looked at tasks",
+                    start_task: "Requested a task",
+                  } as Record<string, string>
+                )[part.tool ?? ""] ?? "Looked up information")
               : "Assistant";
         const content = (
           <pre
@@ -84,20 +93,17 @@ export function Transcript({ parts }: { parts: Part[] }) {
           </pre>
         );
         return (
-          <article
-            key={part.id}
-            className={`rounded-lg border p-4 ${part.role === "owner" ? "bg-primary/10" : part.role === "tool" ? "bg-muted" : "bg-card"}`}
-          >
+          <article key={part.id} data-speaker={part.role} className="chat-bubble">
             {part.type === "tool" ? (
               <details>
-                <summary className="cursor-pointer font-medium" dir="auto" style={{ unicodeBidi: "isolate" }}>
+                <summary className="tool-row" dir="auto" style={{ unicodeBidi: "isolate" }}>
                   {label}
                 </summary>
                 {content}
               </details>
             ) : (
               <>
-                <p className="mb-2 font-medium">{label}</p>
+                <p className="sr-only">{label}</p>
                 {content}
               </>
             )}
@@ -154,7 +160,6 @@ export function Chat() {
     const roles = new Map<string, Part["role"]>();
     setParts([]);
     setConnected(false);
-    setWorking(false);
     setError("");
     setConnectionError("");
     let live = new Set<string>();
@@ -179,7 +184,7 @@ export function Chat() {
             );
           }
           const lastAssistant = messages.findLast((message) => message.info?.role === "assistant");
-          if (!receivedStatus) setWorking(!!lastAssistant && !lastAssistant.info?.time?.completed);
+          if (!receivedStatus && lastAssistant) setWorking(!lastAssistant.info?.time?.completed);
           setParts((current) => mergeHistory(rows, current, streamIds));
         }
       } catch {
@@ -265,53 +270,58 @@ export function Chat() {
     }
   }
   return (
-    <main className="mx-auto max-w-3xl space-y-6 px-4 py-8">
+    <main className="chat-page">
       <header className="space-y-2">
-        <h1 className="text-2xl font-semibold">Operator assistant</h1>
-        <p className="text-muted-foreground">OpenCode on ChatGPT · A helping hand in your garden</p>
-        <a href="/">Back to Canopy</a>
+        <h1 className="text-2xl font-semibold">Assistant</h1>
+        <p className="text-muted-foreground">Ask about your garden or start work from a template.</p>
+        <section aria-label="Chat session" className="flex flex-wrap items-center gap-3">
+          <label className="sr-only" htmlFor="chat-session">
+            Conversation
+          </label>
+          <select
+            className="rounded-md border bg-background p-2"
+            id="chat-session"
+            value={session}
+            onChange={(e) => {
+              setWorking(false);
+              setSession(e.target.value);
+            }}
+            disabled={busy}
+          >
+            <option value="">Conversations</option>
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.title || s.id}
+              </option>
+            ))}
+          </select>
+          <Button
+            variant="outline"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const created = await (await chatRequest("/session", {})).json();
+                if (!/^ses_[A-Za-z0-9_]+$/.test(created.id)) throw new Error("Invalid session");
+                setSessions((rows) => [
+                  ...rows,
+                  { id: created.id, title: typeof created.title === "string" ? created.title : created.id },
+                ]);
+                setWorking(false);
+                setSession(created.id);
+              })
+            }
+          >
+            <Icon name="plus" /> New conversation
+          </Button>
+        </section>
       </header>
-      <p>
-        Assistant messages and tool results are untrusted text. Review proposed changes on the approval
-        screen.
+      <p className="assistant-note">
+        Messages and tool results are untrusted. The assistant can never approve — changes need your passkey
+        in <a href="/approvals/">Approvals</a>.
       </p>
-      <a href="/#approvals-title">Open approval screen</a>
-      <section aria-label="Chat session" className="flex flex-wrap items-center gap-3">
-        <label htmlFor="chat-session">Session</label>
-        <select
-          className="rounded-md border bg-background p-2"
-          id="chat-session"
-          value={session}
-          onChange={(e) => setSession(e.target.value)}
-          disabled={busy}
-        >
-          <option value="">Choose a session</option>
-          {sessions.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.title || s.id}
-            </option>
-          ))}
-        </select>
-        <Button
-          disabled={busy}
-          onClick={() =>
-            void run(async () => {
-              const created = await (await chatRequest("/session", {})).json();
-              if (!/^ses_[A-Za-z0-9_]+$/.test(created.id)) throw new Error("Invalid session");
-              setSessions((rows) => [
-                ...rows,
-                { id: created.id, title: typeof created.title === "string" ? created.title : created.id },
-              ]);
-              setSession(created.id);
-            })
-          }
-        >
-          New session
-        </Button>
-      </section>
-      {session && (
-        <p className="text-sm text-muted-foreground">
-          {connected ? "Connected" : "Reconnecting automatically…"} {working ? "· Assistant is working…" : ""}
+      {session && (!connected || working) && (
+        <p className="chat-status">
+          {[!connected && "Reconnecting…", working && "Assistant is working…"].filter(Boolean).join(" · ")}
         </p>
       )}
       <Transcript parts={parts} />
@@ -319,7 +329,15 @@ export function Chat() {
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
-            await chatRequest(`/session/${session}/prompt_async`, {
+            let current = session;
+            if (!current) {
+              const created = await (await chatRequest("/session", {})).json();
+              if (!/^ses_[A-Za-z0-9_]+$/.test(created.id)) throw new Error("Invalid session");
+              current = created.id;
+              setSessions((rows) => [...rows, { id: current, title: created.title || "Conversation" }]);
+              setSession(current);
+            }
+            await chatRequest(`/session/${current}/prompt_async`, {
               parts: [{ type: "text", text: prompt }],
             });
             setWorking(true);
@@ -327,33 +345,54 @@ export function Chat() {
           });
         }}
       >
-        <label htmlFor="chat-prompt">Message</label>
+        <label className="sr-only" htmlFor="chat-prompt">
+          Message
+        </label>
         <textarea
-          className="mt-2 min-h-28 w-full rounded-md border bg-background p-3"
-          aria-describedby="chat-remaining"
+          rows={2}
+          placeholder="Message the assistant"
+          aria-describedby={8000 - prompt.length < 500 ? "chat-remaining" : undefined}
           id="chat-prompt"
           maxLength={8000}
           value={prompt}
-          onChange={(e) => setPrompt(e.target.value)}
+          onChange={(e) => {
+            setPrompt(e.target.value);
+            e.target.style.height = "auto";
+            e.target.style.height = `${Math.min(e.target.scrollHeight, 240)}px`;
+          }}
         />
-        <p id="chat-remaining" className="text-sm text-muted-foreground">
-          {8000 - prompt.length} characters remaining
-        </p>
-        <Button type="submit" disabled={busy || !session || !prompt.trim()}>
-          Send
+        {8000 - prompt.length < 500 && (
+          <p id="chat-remaining" className="text-sm text-muted-foreground">
+            {8000 - prompt.length} characters remaining
+          </p>
+        )}
+        <Button type="submit" className="chat-send" aria-label="Send" disabled={busy || !prompt.trim()}>
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.8"
+            aria-hidden="true"
+          >
+            <path d="m5 12 7-7 7 7M12 5v15" />
+          </svg>
         </Button>
-        <Button
-          type="button"
-          disabled={!session}
-          onClick={() =>
-            void run(async () => {
-              await chatRequest(`/session/${session}/abort`, {});
-              setWorking(false);
-            })
-          }
-        >
-          Stop
-        </Button>
+        {working && (
+          <Button
+            type="button"
+            disabled={!session}
+            onClick={() =>
+              void run(async () => {
+                await chatRequest(`/session/${session}/abort`, {});
+                setWorking(false);
+              })
+            }
+          >
+            Stop
+          </Button>
+        )}
       </form>
       {error && <p role="alert">{error}</p>}
       {connectionError && <p role="alert">{connectionError}</p>}

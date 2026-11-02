@@ -2287,7 +2287,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
 
 Stack: `vob-p9-soak`  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vob/p9/t4-gate`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t6-gate`
 
 - [ ] #VOBP9T1 Add the itest suite `drills-all`, which automates:
   - disk-full;
@@ -2358,7 +2358,26 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T3; `code-review`; whether the data supports the §6 "Use" criteria).
   - Commit: `#VOBP9T3: Record soak summary`
 
-- [ ] #VOBP9T4 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3.
+- #VOBP9T4 Retired (never used). The Phase 9 gate is #VOBP9T6.
+
+- [ ] #VOBP9T5 Redesign Canopy. Implement the approved owner-dashboard mockup in `apps/ui`, with Today, Approvals, Garden, Assistant and Settings routes. Preserve all API and passkey security paths.
+  - Exit: every existing feature remains reachable; responsive light/dark UI and sign-in-only state match the mockup.
+  - Evidence: UI tests plus visual review against `/home/lode/.t3/vob-design/canopy-mockup.html`; screenshots in `/home/lode/.t3/vob-design/build/`.
+  - PR: after T3, before the gate.
+    - **What:** owner dashboard redesign.
+    - **Changed:** UI presentation, routes and tests; machine discovery adds role and improves display-name fallback.
+    - **Not changed:** signing bytes or security policy.
+    - **Risks:** presentation regressions; covered by UI tests and visual review.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Owner session] --> S[App shell] --> R[Five routed areas]
+        R --> P[Existing passkey verification]
+      ```
+  - Opus review: OPUS(#VOBP9T5; `code-review`; feature reachability, accessibility and unchanged signing paths).
+  - Commit: `#VOBP9T5: Redesign Canopy`
+
+- [ ] #VOBP9T6 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -2372,10 +2391,10 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P9 T1..T3] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
+        S[P9 T1..T3 and T5] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
       ```
-  - Opus review: OPUS(#VOBP9T4; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP9T4: Record independent Phase 9 review`
+  - Opus review: OPUS(#VOBP9T6; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP9T6: Record independent Phase 9 review`
 
 ## Phase 10: Vej report, exit evidence, next step (week 10)
 

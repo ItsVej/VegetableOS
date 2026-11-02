@@ -81,7 +81,7 @@ it("renders the push destination for each persisted alert", async () => {
       <Monitoring />
     </QueryClientProvider>,
   );
-  expect((await screen.findByText(/^pool —/)).id).toBe("alert-42");
+  expect((await screen.findByText(/^Disk .* full/)).id).toBe("alert-42");
 });
 
 it("scrolls to a notification alert after delayed measurements load", async () => {
@@ -116,7 +116,7 @@ it("scrolls to a notification alert after delayed measurements load", async () =
         alerts: [{ id: 42, rule: "pool", workspace: "", observed_at: 1 }],
       }),
     );
-    const alert = await screen.findByText(/^pool —/);
+    const alert = await screen.findByText(/^Disk .* full/);
     await waitFor(() => expect(scroll).toHaveBeenCalled());
     expect(scroll.mock.instances[0]).toBe(alert);
   } finally {

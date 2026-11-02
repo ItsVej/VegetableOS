@@ -1,15 +1,21 @@
+import { saveCredentialId } from "@/lib/passkey";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Component, type ReactNode, useEffect, useState } from "react";
+import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Assertion, api, type Queue } from "@/lib/api";
 import { scrollToHashOnce } from "@/lib/scroll-once";
 import { Adoption } from "@/routes/adopt/-adopt";
-import { Monitoring } from "@/routes/monitoring/-metrics";
+
 import { ApprovalScreen } from "./approval";
 import { Authentication } from "./authentication";
 import { Bot } from "./bot";
 import { Nodes } from "./nodes";
+import { Notifications } from "./notifications";
 import { Panic } from "./panic";
+import { LedgerExport } from "./records";
+import { Icon } from "./shell";
+import { Today } from "./today";
 import { Button } from "./ui/button";
+import { approvalTitle, useMachineNames } from "./vegetables";
 
 class QueueCardBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
@@ -24,8 +30,13 @@ class QueueCardBoundary extends Component<{ children: ReactNode }, { failed: boo
     );
   }
 }
-export function Home() {
+const operationId = (row: Queue[number]) =>
+  row?.canonical?.operation?.id.map((b) => b.toString(16).padStart(2, "0")).join("");
+// Malformed rows have no operation id; they still open so the owner sees why signing is refused.
+const rowKey = (row: Queue[number]) => operationId(row) ?? `malformed:${JSON.stringify(row)}`;
+export function Home({ area = "today" }: { area?: "today" | "approvals" | "machines" | "settings" }) {
   const client = useQueryClient();
+  const machineName = useMachineNames();
   const [credentialId, updateCredentialId] = useState(() => {
     try {
       return localStorage.getItem("veg-public-credential-id") ?? "";
@@ -35,13 +46,10 @@ export function Home() {
   });
   const setCredentialId = (id: string) => {
     updateCredentialId(id);
-    try {
-      localStorage.setItem("veg-public-credential-id", id);
-    } catch {
-      /* Signing still works when storage is unavailable. */
-    }
+    saveCredentialId(id);
   };
   const [approvalStatus, setApprovalStatus] = useState("");
+  const [selectedApproval, setSelectedApproval] = useState<string | null>(null);
   const [node, setNode] = useState("");
   const [name, setName] = useState("");
   const [template, setTemplate] = useState("{}");
@@ -51,10 +59,31 @@ export function Home() {
     queryFn: api.queue,
     refetchInterval: 30000,
     retry: false,
+    enabled: area === "approvals",
   });
+  const navigatedHash = useRef<string | null>(location.hash);
   useEffect(() => {
-    if (queue.data) scrollToHashOnce(/^#approvals-[a-f0-9]{64}$/);
-  }, [queue.data]);
+    const selectHash = () => {
+      navigatedHash.current = location.hash;
+      applyHash();
+    };
+    const applyHash = () => {
+      if (!Array.isArray(queue.data) || navigatedHash.current === null) return;
+      const hash = navigatedHash.current;
+      navigatedHash.current = null;
+      if (/^#approvals-[a-f0-9]{64}$/.test(hash)) {
+        setSelectedApproval(
+          queue.data.find((row) => operationId(row) === hash.slice(11)) ? hash.slice(11) : null,
+        );
+        scrollToHashOnce(/^#approvals-[a-f0-9]{64}$/);
+      }
+    };
+    applyHash();
+    if (queue.data && selectedApproval && !queue.data.some((row) => rowKey(row) === selectedApproval))
+      setSelectedApproval(null);
+    window.addEventListener("hashchange", selectHash);
+    return () => window.removeEventListener("hashchange", selectHash);
+  }, [queue.data, selectedApproval]);
   const templates = useQuery({
     queryKey: ["templates", node],
     queryFn: () => api.get("/owner/nodes/{node}/templates", node),
@@ -75,7 +104,7 @@ export function Home() {
     try {
       await api.post("/owner/nodes/{node}/tasks/{task}/clear-pause", node, task);
       await client.invalidateQueries({ queryKey: ["approvals"] });
-      document.getElementById("approvals-title")?.focus();
+      setApprovalStatus("Ready to review in Approvals.");
     } catch (e) {
       setError(String(e));
     } finally {
@@ -89,123 +118,204 @@ export function Home() {
       if (thaw) await api.post("/owner/nodes/{node}/thaw", node);
       else await api.post("/owner/nodes/{node}/templates/{name}", node, name, JSON.parse(template));
       await client.invalidateQueries({ queryKey: ["approvals"] });
-      document.getElementById("approvals-title")?.focus();
+      setApprovalStatus("Ready to review in Approvals.");
     } catch (e) {
       setError(String(e));
     }
   }
+  const TemplateContainer = area === "settings" ? "details" : "section";
   return (
-    <main>
-      <header>
-        <p className="eyebrow">VEGETABLEOS / OWNER CONSOLE</p>
-        <h1>Canopy</h1>
-        <a href="/assistant/">Talk to the assistant</a>
-        <p>Your garden. Every change in your hands.</p>
-      </header>
-      <nav aria-label="Main">
-        <a href="#adopt">Machines</a>
-        <a href="#approvals">Approvals</a>
-        <a href="#bot">Rakazo team</a>
-        <a href="#monitoring">Monitoring</a>
-        <a href="#templates">Templates & beds</a>
-        <a href="#owner">Passkey</a>
-      </nav>
-      <Nodes />
-      <section id="approvals" aria-labelledby="approvals-title">
-        <div className="section-heading">
-          <h2 id="approvals-title" tabIndex={-1}>
-            Approvals & change sets
-          </h2>
-          <Button variant="outline" onClick={() => queue.refetch()}>
-            Refresh queue
-          </Button>
-        </div>
-        <p>Only the canonical action is signed. Each bed makes the final decision.</p>
-        {queue.isPending && <p role="status">Loading approvals…</p>}
-        {queue.error && (
-          <p role="alert">
-            Queue unavailable: {String(queue.error)}. Pending actions remain blocked. This API requires a
-            provisioned owner session at the proxy.
+    <main className={area === "settings" ? "settings-page" : undefined}>
+      {area === "today" && <Today />}
+      {area === "machines" && (
+        <>
+          <header className="fleet-header">
+            <h1>Garden</h1>
+            <Button
+              variant="outline"
+              onClick={() =>
+                document.getElementById("welcome-machine")?.scrollIntoView({ behavior: "smooth" })
+              }
+            >
+              <Icon name="plus" />
+              Welcome a machine
+            </Button>
+          </header>
+          <Nodes
+            fleetView
+            welcome={
+              <section id="welcome-machine" className="card welcome-machine">
+                <Adoption credentialId={credentialId} />
+              </section>
+            }
+          />
+        </>
+      )}
+      {area === "approvals" && (
+        <section id="approvals" aria-labelledby="approvals-title">
+          <div className="section-heading">
+            <h1 id="approvals-title" tabIndex={-1}>
+              Approvals
+            </h1>
+          </div>
+          <p>Review what will change. Each machine checks your passkey before acting.</p>
+          {queue.isPending && <p role="status">Loading approvals…</p>}
+          {queue.error && (
+            <p role="alert">
+              Queue unavailable: {String(queue.error)}. Pending actions remain blocked. Sign in again or
+              reconnect to the hub.
+            </p>
+          )}
+          {queue.isSuccess && !rows.length && <p>No pending changes. Your garden can keep working.</p>}
+          <p role="status">{approvalStatus}</p>
+          {selectedApproval !== null && rows.length > 0 && (
+            <Button
+              className="mobile-approval-back"
+              variant="outline"
+              onClick={() => setSelectedApproval(null)}
+            >
+              ← All approvals
+            </Button>
+          )}
+          <div className={`approval-layout ${rows.length && selectedApproval !== null ? "has-detail" : ""}`}>
+            {rows.length > 0 && (
+              <nav className="approval-list" aria-label="Pending changes">
+                <p className="list-label">Pending {rows.length}</p>
+                {rows.map((row) => (
+                  <Button
+                    key={JSON.stringify(row)}
+                    variant="outline"
+                    aria-pressed={rowKey(row) === selectedApproval}
+                    onClick={() => setSelectedApproval(rowKey(row))}
+                  >
+                    <span>
+                      <strong>
+                        {row?.canonical?.operation
+                          ? approvalTitle(row.canonical.operation, machineName(row.canonical.operation.node))
+                          : "Change from hub"}
+                      </strong>
+                      <small>
+                        {machineName(row?.canonical?.operation?.node ?? "")} ·{" "}
+                        <span className="state-pill">Pending</span>
+                      </small>
+                    </span>
+                  </Button>
+                ))}
+              </nav>
+            )}
+            {rows
+              .filter((row) => selectedApproval !== null && rowKey(row) === selectedApproval)
+              .map((row) => (
+                <QueueCardBoundary key={JSON.stringify(row)}>
+                  <QueueCard
+                    row={row}
+                    machineDisplayName={machineName(row?.canonical?.operation?.node ?? "")}
+                    credentialId={credentialId}
+                    onDelivered={(message) => {
+                      setSelectedApproval(null);
+                      setApprovalStatus(message);
+                    }}
+                    refresh={() => client.invalidateQueries({ queryKey: ["approvals"] })}
+                  />
+                </QueueCardBoundary>
+              ))}
+          </div>
+        </section>
+      )}
+      {area === "settings" && (
+        <>
+          <header>
+            <h1>Settings</h1>
+            <p className="subtitle">Your garden, your way.</p>
+          </header>
+          <section>
+            <h2>Passkey</h2>
+            <p>Every approval needs your passkey. Your machines verify it themselves.</p>
+          </section>
+          <Notifications />
+          <Bot />
+        </>
+      )}
+      {area === "settings" && (
+        <TemplateContainer id="templates" aria-labelledby="templates-title">
+          {area === "settings" && <summary>Advanced · Templates, recovery and passkeys</summary>}
+          <h2 id="templates-title">Task templates and recovery</h2>
+          <p>
+            Prepare a change here, then <a href="/approvals">review and sign it in Approvals</a>.
           </p>
-        )}
-        {queue.isSuccess && !rows.length && <p>No pending changes. Your garden can keep working.</p>}
-        <p role="status">{approvalStatus}</p>
-        {rows.map((row) => (
-          <QueueCardBoundary key={JSON.stringify(row)}>
-            <QueueCard
-              row={row}
-              credentialId={credentialId}
-              onDelivered={setApprovalStatus}
-              refresh={() => client.invalidateQueries({ queryKey: ["approvals"] })}
-            />
-          </QueueCardBoundary>
-        ))}
-      </section>
-      <Adoption credentialId={credentialId} />
-      <Bot />
-      <Monitoring />
-      <section id="templates" aria-labelledby="templates-title">
-        <h2 id="templates-title">Templates & beds</h2>
-        <p>Prepare a change here, then review and sign it in the queue.</p>
-        <label htmlFor="node">Bed identity</label>
-        <input id="node" value={node} onChange={(e) => setNode(e.target.value)} autoComplete="off" />
-        {templates.error && <p role="alert">Templates unavailable: {String(templates.error)}</p>}
-        {templates.data !== undefined && (
-          <pre>
-            Untrusted hub template listing — review the canonical change before signing.{"\n"}
-            {JSON.stringify(templates.data, null, 2)}
-          </pre>
-        )}
-        <h3>Paused tasks</h3>
-        <p>Clearing a pause requires a fresh passkey approval. Existing quotas still apply.</p>
-        {paused.isFetching && <p role="status">Loading paused tasks…</p>}
-        {paused.error && <p role="alert">Paused tasks unavailable: {String(paused.error)}</p>}
-        {Array.isArray(paused.data) &&
-          paused.data
-            .filter((task): task is string => typeof task === "string")
-            .map((task) => (
-              <div key={task} className="actions">
-                <span>{task} — paused</span>
-                <Button disabled={!!preparingTask} onClick={() => prepareUnpause(task)}>
-                  {preparingTask === task ? "Preparing…" : `Prepare clear pause for ${task}`}
+          <p role="status">{approvalStatus}</p>
+          <label htmlFor="node">Machine identity</label>
+          <input id="node" value={node} onChange={(e) => setNode(e.target.value)} autoComplete="off" />
+          {templates.error && <p role="alert">Templates unavailable: {String(templates.error)}</p>}
+          {templates.data !== undefined && (
+            <pre>
+              Template listing from the hub — review every field before signing.{"\n"}
+              {JSON.stringify(templates.data, null, 2)}
+            </pre>
+          )}
+          <h3>Paused tasks</h3>
+          <p>Clearing a pause requires a fresh passkey approval. Existing quotas still apply.</p>
+          {paused.isFetching && <p role="status">Loading paused tasks…</p>}
+          {paused.error && <p role="alert">Paused tasks unavailable: {String(paused.error)}</p>}
+          {Array.isArray(paused.data) &&
+            paused.data
+              .filter((task): task is string => typeof task === "string")
+              .map((task) => (
+                <div key={task} className="actions">
+                  <span>{task} — paused</span>
+                  <Button disabled={!!preparingTask} onClick={() => prepareUnpause(task)}>
+                    {preparingTask === task ? "Preparing…" : `Prepare clear pause for ${task}`}
+                  </Button>
+                </div>
+              ))}
+          {area === "settings" && (
+            <>
+              <label htmlFor="template-name">Template name</label>
+              <input id="template-name" value={name} onChange={(e) => setName(e.target.value)} />
+              <label htmlFor="template-body">Complete template (JSON)</label>
+              <textarea id="template-body" value={template} onChange={(e) => setTemplate(e.target.value)} />
+              <div className="actions">
+                <Button disabled={!node || !name} onClick={() => prepare(false)}>
+                  Prepare template change
                 </Button>
               </div>
-            ))}
-        <label htmlFor="template-name">Template name</label>
-        <input id="template-name" value={name} onChange={(e) => setName(e.target.value)} />
-        <label htmlFor="template-body">Complete template (JSON)</label>
-        <textarea id="template-body" value={template} onChange={(e) => setTemplate(e.target.value)} />
-        <div className="actions">
-          <Button disabled={!node || !name} onClick={() => prepare(false)}>
-            Prepare template change
-          </Button>
-          <Button variant="outline" disabled={!node} onClick={() => prepare(true)}>
-            Prepare thaw (passkey required)
-          </Button>
-        </div>
-        {error && <p role="alert">{error}</p>}
-        <h3>Containment</h3>
-        <p>Frost stops work immediately. Thaw is a separate passkey-approved action.</p>
-        <div className="actions">
-          {node && <Panic node={node} run={() => api.post("/owner/nodes/{node}/panic", node)} />}
-          <Panic run={() => api.post("/owner/panic")} />
-        </div>
-      </section>
-      <div id="owner">
-        <Authentication credentialId={credentialId} setCredentialId={setCredentialId} />
-      </div>
-      <footer>Canopy v0 · Offline shell only. Live data and approvals require the hub.</footer>
+            </>
+          )}
+          <div className="actions">
+            <Button variant="outline" disabled={!node} onClick={() => prepare(true)}>
+              Prepare thaw (passkey required)
+            </Button>
+          </div>
+          {error && <p role="alert">{error}</p>}
+          <h3>Containment</h3>
+          <p>Frost stops work immediately. Thaw is a separate passkey-approved action.</p>
+          <div className="actions">
+            {node && <Panic node={node} run={() => api.post("/owner/nodes/{node}/panic", node)} />}
+            <Panic run={() => api.post("/owner/panic")} />
+          </div>
+          <p>
+            Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any
+            prepared restore in Approvals.
+          </p>
+          <LedgerExport />
+          <div id="owner">
+            <Authentication credentialId={credentialId} setCredentialId={setCredentialId} />
+          </div>
+        </TemplateContainer>
+      )}
     </main>
   );
 }
 
 function QueueCard({
   row,
+  machineDisplayName,
   credentialId,
   onDelivered,
   refresh,
 }: {
   row: Queue[number];
+  machineDisplayName: string;
   credentialId: string;
   onDelivered: (message: string) => void;
   refresh: () => Promise<void>;
@@ -214,6 +324,7 @@ function QueueCard({
     <div id={`approvals-${row.canonical.operation.id.map((b) => b.toString(16).padStart(2, "0")).join("")}`}>
       <ApprovalScreen
         pending={row.canonical}
+        machineDisplayName={machineDisplayName}
         credentialId={credentialId}
         submit={async (assertion) => {
           const result = await api.approve({
@@ -227,4 +338,9 @@ function QueueCard({
       />
     </div>
   );
+}
+
+export function approvalTimeLeft(expires: number, now: number): string {
+  const seconds = Math.max(0, Math.ceil(expires - now / 1000));
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} left`;
 }

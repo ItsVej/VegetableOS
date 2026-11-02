@@ -33,7 +33,7 @@ it("registers only after the authenticated key response and permits revocation",
     }),
   );
   await screen.findByText("Notification settings updated.");
-  expect(screen.getByText("Push delivery failures since hub startup: 7")).toBeVisible();
+  expect(screen.getByText("7 notifications could not be delivered")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
     "/owner/push",
     expect.objectContaining({
@@ -70,5 +70,13 @@ it("shows busy retry on 503", async () => {
   render(<Notifications />);
   fireEvent.click(screen.getByRole("button", { name: /List subscribed devices/ }));
   await screen.findByText("Notification settings busy, retry shortly.");
+  expect(screen.queryByText(/Sign in with your passkey first/)).not.toBeInTheDocument();
+});
+
+it("says plainly when notifications are not set up on this hub", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
+  render(<Notifications />);
+  fireEvent.click(screen.getByRole("button", { name: /List subscribed devices/ }));
+  await screen.findByText("Notifications aren’t set up on this hub.");
   expect(screen.queryByText(/Sign in with your passkey first/)).not.toBeInTheDocument();
 });

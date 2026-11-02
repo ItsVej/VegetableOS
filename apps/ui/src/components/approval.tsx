@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import type { Pending } from "@/lib/api";
 import {
   hex,
@@ -10,16 +10,21 @@ import {
   verifiedChallenge,
   visibleText,
 } from "@/lib/approval";
-import { signOperation } from "@/lib/passkey";
+import { saveCredentialId, signOperation } from "@/lib/passkey";
+import { Icon } from "./shell";
+import { approvalTitle, VegIcon } from "./vegetables";
 export function ApprovalScreen({
   pending,
   credentialId,
   submit,
+  machineDisplayName = "This machine",
 }: {
+  machineDisplayName?: string;
   pending: Pending;
   credentialId: string;
   submit: (assertion: unknown) => Promise<unknown>;
 }) {
+  const machineName = (_node: string) => machineDisplayName;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -44,16 +49,17 @@ export function ApprovalScreen({
   try {
     validateOperation(pending.operation);
   } catch {
-    return <p role="alert">Invalid canonical operation. Refusing to sign.</p>;
+    return <p role="alert">Invalid operation. Refusing to sign.</p>;
   }
   const op = pending.operation;
-  let egressExpiry: number | undefined;
+  let diff: Record<string, unknown> = {};
   try {
-    const diff = JSON.parse(op.parameters.canonical_diff ?? "null");
-    if (typeof diff?.egress_expires_utc === "number") egressExpiry = diff.egress_expires_utc;
+    diff = JSON.parse(op.parameters.canonical_diff ?? "{}");
   } catch {
-    /* Canonical parameters remain visible below. */
+    /* Raw value stays visible. */
   }
+  const workspace = op.parameters.workspace || (typeof diff?.workspace === "string" ? diff.workspace : "");
+  const task = op.parameters.task || (typeof diff?.task === "string" ? diff.task : "");
   const hidden =
     [op.kind, op.node, op.target, ...Object.keys(op.parameters)].some((v) => visibleText(v, true) !== v) ||
     Object.values(op.parameters).some((v) => visibleText(v) !== v);
@@ -66,6 +72,8 @@ export function ApprovalScreen({
       await verifiedChallenge(pending);
       const assertion = await signOperation(pending, credentialId);
       await submit(assertion);
+      // The node verified this exact passkey; remember it for later approvals.
+      saveCredentialId(assertion.id);
       setDone(true);
     } catch (e) {
       setError(String(e));
@@ -76,8 +84,9 @@ export function ApprovalScreen({
   return (
     <Card>
       <CardHeader>
-        <h3>Review canonical action</h3>
-        <p>The destination bed verifies your passkey before acting. Review every field.</p>
+        <span className="state-pill">Needs your passkey</span>
+        <p className="muted">Expires in {Math.max(0, Math.ceil((op.expires - now / 1000) / 60))} min</p>
+        <h2>{approvalTitle(op, machineName(op.node))}</h2>
       </CardHeader>
       <CardContent>
         {hidden && (
@@ -85,45 +94,118 @@ export function ApprovalScreen({
             Warning: non-ASCII identifiers or invisible/control characters shown as Unicode escapes.
           </p>
         )}
-        <dl className="operation">
-          <dt>Action</dt>
-          <dd>{visibleText(op.kind, true)}</dd>
-          <dt>Destination bed</dt>
-          <dd>{visibleText(op.node, true)}</dd>
-          <dt>Target</dt>
-          <dd>{visibleText(op.target, true)}</dd>
-          {sortedParameters(op).map(([k, v]) => (
-            <div key={k}>
-              <dt>Parameter: {visibleText(k, true)}</dt>
-              <dd>
-                <pre>{visibleText(v)}</pre>
-              </dd>
-            </div>
-          ))}
-          {egressExpiry !== undefined && (
+        <section className="change-summary">
+          <h3>What will change</h3>
+          {/* The node always signs thaw/node and rotate-owner/owner; anything else is unusual and shown. */}
+          {((op.kind === "thaw" && op.target !== "node") ||
+            (op.kind === "rotate-owner" && op.target !== "owner")) && (
+            <p className="deletion-warning">Unusual target: {visibleText(op.target, true)}</p>
+          )}
+          {op.kind !== "change-set" && (
+            <p>
+              {op.kind === "thaw"
+                ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
+                : op.kind === "clear-pause"
+                  ? `Clears the pause for ${visibleText(op.target, true)}. Existing quotas still apply.`
+                  : op.kind === "restore"
+                    ? `Restores workspace ${visibleText(op.target, true)}’s local disk. It cannot undo pushes, messages or spend.`
+                    : op.kind === "rotate-owner"
+                      ? "Replaces the pinned owner passkey. Review the new key below."
+                      : op.kind === "egress"
+                        ? `Allows outgoing traffic to ${visibleText(op.parameters.host ?? "")}:${visibleText(op.parameters.port ?? "")} until ${new Date(Number(op.parameters.expiry) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}.`
+                        : op.kind === "publish"
+                          ? `${/^0+$/.test(op.parameters.new_head ?? "") ? "Deletes" : /^0+$/.test(op.parameters.expected_head ?? "") ? `Creates ${visibleText(op.parameters.branch ?? "")} at ${visibleText(op.parameters.new_head ?? "")} on ${visibleText(op.parameters.repo ?? "")}, only if it does not exist yet` : `Pushes ${visibleText(op.parameters.new_head ?? "")} to`}${/^0+$/.test(op.parameters.expected_head ?? "") && !/^0+$/.test(op.parameters.new_head ?? "") ? "" : ` ${visibleText(op.parameters.branch ?? "")} on ${visibleText(op.parameters.repo ?? "")}`}`
+                          : op.kind === "template-edit"
+                            ? `Updates template ${visibleText(op.target, true)}`
+                            : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
+            </p>
+          )}
+          {op.kind === "publish" && (
+            <p className={/^0+$/.test(op.parameters.new_head ?? "") ? "deletion-warning" : undefined}>
+              {/^0+$/.test(op.parameters.new_head ?? "") &&
+                "Warning: this deletes the remote branch or tag. "}
+              {!/^0+$/.test(op.parameters.expected_head ?? "") &&
+                `Only if the branch is still at ${visibleText(op.parameters.expected_head ?? "")}. `}
+              Restore cannot undo this push.
+            </p>
+          )}
+          <ChangeParameters kind={op.kind} parameters={op.parameters} now={now} />
+        </section>
+        <dl className="approval-facts">
+          <div>
+            <dt>Machine</dt>
+            <dd>
+              <VegIcon name={machineName(op.node)} /> {machineName(op.node)}
+              <small>
+                <code>{visibleText(op.node, true)}</code>
+              </small>
+            </dd>
+          </div>
+          {workspace && (
             <div>
-              <dt>Egress grant expiry</dt>
-              <dd>
-                {new Date(egressExpiry * 1000).toLocaleString()} (local time). Existing shorter expiries are
-                retained; active grants are not extended.
-              </dd>
+              <dt>Workspace</dt>
+              <dd>{visibleText(workspace, true)}</dd>
             </div>
           )}
-          <dt>Single-use ID</dt>
-          <dd>{op.id.map((x) => x.toString(16).padStart(2, "0")).join("")}</dd>
-          <dt>Expires (Unix seconds)</dt>
-          <dd>
-            {op.expires} · {new Date(op.expires * 1000).toLocaleString()} (local time) ·{" "}
-            {Math.max(0, (op.expires - now / 1000) / 60).toFixed(1)} minutes remaining
-          </dd>
-          <dt>
-            {computed ? "Browser-computed digest (SHA-256)" : "Digest claimed by hub (not yet verified)"}
-          </dt>
-          <dd>{computed || pending.digest}</dd>
-          {computed && computed !== pending.digest && (
-            <dd role="alert">Digest mismatch. Refusing to sign.</dd>
+          {task && (
+            <div>
+              <dt>Task</dt>
+              <dd>{visibleText(task, true)}</dd>
+            </div>
           )}
         </dl>
+        <details>
+          <summary>Technical details</summary>
+          <section aria-label="Signed operation">
+            <dl className="operation">
+              <dt>Action</dt>
+              <dd>
+                <CopyRow value={visibleText(op.kind, true)} label="Copy action" />
+              </dd>
+              <dt>Machine</dt>
+              <dd>
+                <CopyRow value={visibleText(op.node, true)} label="Copy machine" />
+              </dd>
+              <dt>Target</dt>
+              <dd>
+                <CopyRow value={visibleText(op.target, true)} label="Copy target" />
+              </dd>
+              {sortedParameters(op).map(([k, v]) => (
+                <div key={k}>
+                  <dt>Parameter: {visibleText(k, true)}</dt>
+                  <dd>
+                    <CopyRow value={visibleText(v)} label={`Copy parameter ${visibleText(k, true)}`} />
+                  </dd>
+                </div>
+              ))}
+            </dl>
+
+            <dl>
+              <dt>Single-use ID</dt>
+              <dd>
+                <CopyRow value={op.id.map((x) => x.toString(16).padStart(2, "0")).join("")} label="Copy ID" />
+              </dd>
+              <dt>Expires (Unix seconds)</dt>
+              <dd>
+                {op.expires} · {new Date(op.expires * 1000).toLocaleString()} (local time) ·{" "}
+                {Math.max(0, (op.expires - now / 1000) / 60).toFixed(1)} minutes remaining
+                <CopyRow value={String(op.expires)} label="Copy expiry" showValue={false} />
+              </dd>
+              <dt>
+                {computed ? "Browser-computed digest (SHA-256)" : "Digest claimed by hub (not yet verified)"}
+              </dt>
+              <dd>
+                <CopyRow value={computed || pending.digest} />
+              </dd>
+            </dl>
+          </section>
+          <CopyRow
+            value={JSON.stringify({ operation: op, digest: computed || pending.digest }, null, 2)}
+            label="Copy canonical JSON"
+            pretty
+          />
+        </details>
+        {computed && computed !== pending.digest && <p role="alert">Digest mismatch. Refusing to sign.</p>}
         {op.kind === "rotate-owner" && (
           <section aria-label="New owner key">
             <h4>New owner key</h4>
@@ -135,17 +217,223 @@ export function ApprovalScreen({
             </dl>
           </section>
         )}
+        <div className="approval-actions">
+          <Button onClick={approve} disabled={busy || done}>
+            <Icon name="key" /> {busy ? "Checking and signing…" : "Approve with passkey"}
+          </Button>
+        </div>
+        <p className="verify-note">
+          {machineName(op.node)} checks your passkey itself. Only you can approve — the assistant cannot.
+        </p>
         {op.kind === "restore" && (
-          <p>Replanting restores local disk only. It cannot undo pushes, messages or spend.</p>
+          <p>Restoring brings back the local disk only. It cannot undo pushes, messages or spend.</p>
         )}
         {error && <p role="alert">{error}</p>}
-        {done && <p role="status">Approval delivered. The bed is the authority.</p>}
+        {done && <p role="status">Approval delivered. The machine is the authority.</p>}
       </CardContent>
-      <CardFooter>
-        <Button onClick={approve} disabled={busy || done}>
-          {busy ? "Checking and signing…" : "Approve with passkey"}
-        </Button>
-      </CardFooter>
     </Card>
+  );
+}
+
+function CopyRow({
+  value,
+  label = "Copy digest",
+  showValue = true,
+  pretty = false,
+}: {
+  value: string;
+  label?: string;
+  showValue?: boolean;
+  pretty?: boolean;
+}) {
+  const [status, setStatus] = useState("");
+  return (
+    <div className="copy-row">
+      {showValue &&
+        (pretty ? (
+          <pre>
+            {value
+              .split("\n")
+              .map((line) => visibleText(line))
+              .join("\n")}
+          </pre>
+        ) : (
+          <code>{value}</code>
+        ))}
+      <Button
+        variant="ghost"
+        className="copy-button"
+        aria-label={label}
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(value);
+            setStatus("Copied");
+          } catch {
+            setStatus(`Select the ${label.replace(/^Copy /, "")} to copy it.`);
+          }
+        }}
+      >
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          aria-hidden="true"
+        >
+          <rect x="8" y="8" width="12" height="12" rx="2" />
+          <path d="M16 8V4H4v12h4" />
+        </svg>
+      </Button>
+      <span className="sr-only" aria-live="polite">
+        {status}
+      </span>
+    </div>
+  );
+}
+
+function ChangeParameters({
+  kind,
+  parameters,
+  now,
+}: {
+  kind: string;
+  parameters: Record<string, string>;
+  now: number;
+}) {
+  const rows: string[] = [];
+  const text = (value: unknown): string =>
+    visibleText(typeof value === "string" ? value : JSON.stringify(value));
+  const add = (key: string, value: unknown, fields: Record<string, unknown>) => {
+    if (
+      value == null ||
+      value === "" ||
+      (Array.isArray(value) && !value.length) ||
+      (typeof value === "object" && !Object.keys(value).length)
+    )
+      return;
+
+    const values = Array.isArray(value) ? value : [value];
+    const verbs: Record<string, string> = {
+      ports: "Opens port",
+      credential_types: "Grants the credential type",
+      mcp: "Enables MCP server",
+      skills: "Installs skill",
+      runtime: "Runs in the runtime",
+      recipe: "Installs recipe",
+      workspace: "In workspace",
+      task: "For task",
+    };
+    if (key === "runtime" && typeof value === "object" && !Array.isArray(value)) {
+      const labels: Record<string, string> = {
+        vcpu: "vCPU",
+        memory_gib: "Memory (GiB)",
+        disk_gib: "Disk (GiB)",
+        bridge: "Network bridge",
+        ingress_ports: "Ingress ports",
+        guest_docker_override: "Guest Docker override",
+        reserved_address: "Reserved address",
+      };
+      for (const [field, item] of Object.entries(value)) {
+        const bridge: Record<string, string> = {
+          operator: "Operator network",
+          bot: "Bot network",
+          workspace: "Workspace network",
+        };
+        rows.push(
+          `${labels[field] ?? visibleText(field, true)}: ${field === "bridge" ? (bridge[String(item)] ?? text(item)) : item === null ? "None" : typeof item === "boolean" ? (item ? "Enabled" : "Disabled") : Array.isArray(item) ? item.map(text).join(", ") || "None" : text(item)}`,
+        );
+      }
+    } else if (["bot", "provisioning"].includes(key)) {
+      const describe = (v: unknown): string =>
+        v && typeof v === "object"
+          ? Object.entries(v)
+              .map(([k, item]) => `${visibleText(k, true)}: ${describe(item)}`)
+              .join(", ")
+          : text(v);
+      rows.push(`${key === "bot" ? "Configures bot" : "Provisions workspace"} (${describe(value)})`);
+    } else if (key === "egress") {
+      const expiry = fields.egress_expires_utc;
+      const minutes = typeof expiry === "number" ? Math.max(0, Math.ceil((expiry * 1000 - now) / 60000)) : 0;
+      const until =
+        typeof expiry === "number"
+          ? ` until ${new Date(expiry * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })} (in ${minutes >= 60 ? `${Math.ceil(minutes / 60)} hour${minutes > 60 ? "s" : ""}` : `${minutes} minutes`}). Existing shorter grants are kept.`
+          : "";
+      for (const v of values) rows.push(`Allows outgoing traffic to ${text(v)}${until}`);
+    } else if (
+      key === "egress_expires_utc" &&
+      fields.egress &&
+      Array.isArray(fields.egress) &&
+      fields.egress.length
+    ) {
+      return;
+    } else if (verbs[key]) {
+      for (const v of values) {
+        rows.push(
+          key === "runtime"
+            ? `Runs in the ${text(v)} runtime`
+            : key === "credential_types"
+              ? `Grants the ${text(v)} credential`
+              : `${verbs[key]} ${text(v)}${key === "recipe" && fields.recipe_digest ? " (pinned version)" : ""}`,
+        );
+      }
+    } else {
+      rows.push(
+        `${visibleText(key, true)}: ${key === "egress_expires_utc" && typeof value === "number" ? new Date(value * 1000).toLocaleString() : text(value)}`,
+      );
+    }
+  };
+  // Fields already spelled out by the kind's summary sentence above; full values stay in Technical details.
+  const summarised: Record<string, string[]> = {
+    publish: ["repo", "branch", "expected_head", "new_head"],
+    egress: ["host", "port", "expiry"],
+  };
+  Object.entries(parameters).forEach(([key, raw]) => {
+    if (kind === "thaw" && key === "epoch") return;
+    if (summarised[kind]?.includes(key)) return;
+    if (kind === "template-edit" && key === "template") {
+      try {
+        const fields: unknown = JSON.parse(raw);
+        if (!fields || typeof fields !== "object" || Array.isArray(fields) || !Object.keys(fields).length)
+          throw new Error();
+        for (const [field, value] of Object.entries(fields))
+          rows.push(`Sets ${visibleText(field, true)} to ${text(value)}`);
+      } catch {
+        rows.push(`Template JSON: ${text(raw)}`);
+      }
+    } else if (kind === "change-set" && key === "canonical_diff") {
+      try {
+        const fields: unknown = JSON.parse(raw);
+        if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error();
+        for (const [field, value] of Object.entries(fields)) {
+          if (["recipe_digest", "previous", "digest", "id"].includes(field)) continue;
+          add(field, value, fields as Record<string, unknown>);
+        }
+      } catch {
+        add(key, raw, parameters);
+      }
+    } else {
+      add(key, raw, parameters);
+    }
+  });
+  return (
+    <ul className="parameter-summary">
+      {rows.map((row) => (
+        <li key={row}>
+          <Icon
+            name={
+              row.startsWith("Allows outgoing")
+                ? "arrow-right"
+                : /^(Opens port|Grants|Ingress ports)/.test(row) ||
+                    /^Guest Docker override: Enabled/.test(row)
+                  ? "plus"
+                  : "check"
+            }
+          />
+          <span>{row}</span>
+        </li>
+      ))}
+    </ul>
   );
 }

@@ -94,8 +94,7 @@ test("chat aborts work and links to approvals without calling approval or WebAut
   });
   vi.stubGlobal("fetch", fetcher);
   render(<Chat />);
-  fireEvent.click(screen.getByRole("button", { name: "New session" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled());
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "<script>bad</script>" } });
   fireEvent.click(screen.getByRole("button", { name: "Send" }));
   await waitFor(() =>
@@ -103,12 +102,9 @@ test("chat aborts work and links to approvals without calling approval or WebAut
   );
   await waitFor(() => expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
-  await waitFor(() => expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled());
+  await waitFor(() => expect(screen.queryByRole("button", { name: "Stop" })).toBeNull());
   expect(cancel).not.toHaveBeenCalled();
-  expect(screen.getByRole("link", { name: "Open approval screen" })).toHaveAttribute(
-    "href",
-    "/#approvals-title",
-  );
+  expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute("href", "/approvals/");
   expect(fetcher.mock.calls.every(([url]) => url.startsWith("/owner/assistant/"))).toBe(true);
 });
 
@@ -135,7 +131,7 @@ test("stable ordering, rendered types, labels, completion and visible controls",
   expect(parts).toHaveLength(2);
   const { container } = render(<Transcript parts={parts} />);
   expect(screen.getByText("User message")).toBeVisible();
-  expect(screen.getByText("Tool: shell")).toBeVisible();
+  expect(screen.getByText("Looked up information")).toBeVisible();
   expect(container.querySelector("details")).not.toHaveAttribute("open");
   expect(container.querySelector("pre")).toHaveAttribute("dir", "auto");
   expect(visibleText("x\u202ey\u2066z\u0000")).toBe("x[U+202E]y[U+2066]z[U+0000]");
@@ -190,7 +186,7 @@ test("reconnect reloads history and failed history never disables Send", async (
   });
   vi.stubGlobal("fetch", fetcher);
   render(<Chat />);
-  fireEvent.click(screen.getByRole("button", { name: "New session" }));
+  fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
   await screen.findByText(/History could not be loaded/);
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
   expect(screen.getByRole("button", { name: "Send" })).toBeEnabled();
@@ -214,14 +210,14 @@ test("opening mid-run derives working from history and Stop can abort even witho
   vi.stubGlobal("fetch", fetcher);
   render(<Chat />);
   await screen.findByRole("option", { name: "Existing" });
-  fireEvent.change(screen.getByLabelText("Session"), { target: { value: "ses_1" } });
+  fireEvent.change(screen.getByLabelText("Conversation"), { target: { value: "ses_1" } });
   await screen.findByText(/Assistant is working/);
   fireEvent.click(screen.getByRole("button", { name: "Stop" }));
   await waitFor(() =>
     expect(fetcher).toHaveBeenCalledWith("/owner/assistant/session/ses_1/abort", expect.anything()),
   );
   await waitFor(() => expect(screen.queryByText(/Assistant is working/)).toBeNull());
-  expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
 });
 
 test("erroring streams clear errors on connect and long rotations reset the backoff", async () => {
@@ -249,7 +245,7 @@ test("erroring streams clear errors on connect and long rotations reset the back
   await screen.findByRole("option", { name: "Existing" });
   vi.useFakeTimers();
   await act(async () => {
-    fireEvent.change(screen.getByLabelText("Session"), { target: { value: "ses_1" } });
+    fireEvent.change(screen.getByLabelText("Conversation"), { target: { value: "ses_1" } });
   });
   for (let attempt = 0; attempt < 6; attempt++) {
     await act(async () => {
@@ -313,7 +309,7 @@ test("reconnect rebuilds history in snapshot order, fills the gap, and announces
   );
   const { container } = render(<Chat />);
   await screen.findByRole("option", { name: "Existing" });
-  fireEvent.change(screen.getByLabelText("Session"), { target: { value: "ses_1" } });
+  fireEvent.change(screen.getByLabelText("Conversation"), { target: { value: "ses_1" } });
   await screen.findByText("Partial");
   const announcements = container.querySelector("[aria-live]");
   expect(announcements?.textContent).toBe("");
@@ -426,7 +422,7 @@ test.each(["idle", "busy"])("live %s status takes precedence over late history",
   render(<Chat />);
   await screen.findByRole("option", { name: "Existing" });
   await act(async () => {
-    fireEvent.change(screen.getByLabelText("Session"), { target: { value: "ses_1" } });
+    fireEvent.change(screen.getByLabelText("Conversation"), { target: { value: "ses_1" } });
   });
   await act(async () => {
     stream.enqueue(
@@ -471,7 +467,7 @@ test("Send rate-limit errors survive a successful reconnect", async () => {
   await screen.findByRole("option", { name: "Existing" });
   vi.useFakeTimers();
   await act(async () => {
-    fireEvent.change(screen.getByLabelText("Session"), { target: { value: "ses_1" } });
+    fireEvent.change(screen.getByLabelText("Conversation"), { target: { value: "ses_1" } });
   });
   fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
   await act(async () => {

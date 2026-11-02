@@ -120,7 +120,23 @@ pub(crate) async fn fleet_nodes(s: &Shared) -> Result<Value> {
         && let Ok(identity) = serde_json::from_slice::<Value>(&bytes)
         && let Some(id) = identity["node_id"].as_str()
     {
-        rows.insert(id.into(), json!({"node":id,"name":rows.get(id).and_then(|r| r["name"].as_str()).unwrap_or("This machine (hub)"),"state":"Ready"}));
+        let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+        let name = rows
+            .get(id)
+            .and_then(|r| r["name"].as_str())
+            .or_else(|| identity["name"].as_str())
+            .filter(|name| !name.trim().is_empty())
+            .unwrap_or_else(|| {
+                if hostname.trim().is_empty() {
+                    id
+                } else {
+                    hostname.trim()
+                }
+            });
+        rows.insert(
+            id.into(),
+            json!({"node":id,"name":name,"role":"hub","state":"Ready"}),
+        );
     }
     for (id, seen) in &inbox.relay.seen {
         let row = rows

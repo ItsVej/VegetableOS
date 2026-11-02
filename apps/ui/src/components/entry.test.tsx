@@ -1,6 +1,21 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { request } from "@/lib/api";
 import { Entry } from "./entry";
+
+const content = (
+  <main>
+    <h1>Canopy</h1>
+    <nav aria-label="Main">
+      <a href="#approvals">Approvals</a>
+    </nav>
+  </main>
+);
+
+function Feature({ path }: { path: string }) {
+  useQuery({ queryKey: ["feature", path], queryFn: () => request("GET", path) });
+  return content;
+}
 
 afterEach(() => {
   cleanup();
@@ -8,7 +23,7 @@ afterEach(() => {
 });
 for (const [owner, signed_in, heading] of [
   [false, false, "Welcome to your garden"],
-  [true, false, "Welcome back"],
+  [true, false, "Sign in with your passkey"],
   [true, true, "Canopy"],
 ] as const) {
   it(`shows ${heading} without leaking dashboard requests before sign-in`, async () => {
@@ -19,7 +34,7 @@ for (const [owner, signed_in, heading] of [
     vi.stubGlobal("fetch", fetch);
     render(
       <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <Entry />
+        <Entry>{content}</Entry>
       </QueryClientProvider>,
     );
     expect(await screen.findByRole("heading", { name: heading })).toBeVisible();
@@ -45,7 +60,7 @@ it("keeps Home and its state mounted while the expired session is renewed", asyn
   client.setQueryData(["auth-status"], { owner: true, signed_in: true });
   render(
     <QueryClientProvider client={client}>
-      <Entry />
+      <Entry>{content}</Entry>
     </QueryClientProvider>,
   );
   const heading = await screen.findByRole("heading", { name: "Canopy" });
@@ -67,4 +82,80 @@ it("keeps Home and its state mounted while the expired session is renewed", asyn
   expect(home).not.toHaveAttribute("inert");
   await waitFor(() => expect(previous).toHaveFocus());
   expect(document.querySelectorAll("main")).toHaveLength(1);
+});
+
+it("stays on the dashboard when one feature is refused but the session is live", async () => {
+  const fetch = vi.fn(async (path: string) =>
+    path === "/auth/status"
+      ? { ok: true, json: async () => ({ owner: true, signed_in: true }) }
+      : { ok: false, status: 403, json: async () => ({}) },
+  );
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Entry>
+        <Feature path="/owner/adoption" />
+      </Entry>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("heading", { name: "Canopy" })).toBeVisible();
+  const statusCalls = () => fetch.mock.calls.filter(([path]) => path === "/auth/status").length;
+  await waitFor(() => expect(statusCalls()).toBe(2));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  expect(statusCalls()).toBe(2);
+  expect(screen.queryByRole("dialog", { name: "Sign in again" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Canopy" })).toBeVisible();
+});
+
+it("asks for the passkey again when a refusal comes from an expired session", async () => {
+  let live = true;
+  const fetch = vi.fn(async (path: string) => {
+    if (path === "/auth/status") return { ok: true, json: async () => ({ owner: true, signed_in: live }) };
+    live = false;
+    return { ok: false, status: 403, json: async () => ({}) };
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Entry>
+        <Feature path="/owner/approvals" />
+      </Entry>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("dialog", { name: "Sign in again" })).toBeVisible();
+});
+
+it("shares one status check across simultaneous refusals and adds none once signed out", async () => {
+  let release: (() => void) | undefined;
+  let live = true;
+  let held = 0;
+  const fetch = vi.fn(async (path: string) => {
+    if (path !== "/auth/status") return { ok: false, status: 403, json: async () => ({}) };
+    held += 1;
+    // Hold the first re-check until both refusals have landed.
+    if (held === 2) await new Promise<void>((resolve) => (release = resolve));
+    return { ok: true, json: async () => ({ owner: true, signed_in: live }) };
+  });
+  vi.stubGlobal("fetch", fetch);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <Entry>
+        <Feature path="/owner/adoption" />
+        <Feature path="/owner/push" />
+      </Entry>
+    </QueryClientProvider>,
+  );
+  const statusCalls = () => fetch.mock.calls.filter(([path]) => path === "/auth/status").length;
+  await waitFor(() => expect(fetch.mock.calls.filter(([path]) => path !== "/auth/status").length).toBe(2));
+  await waitFor(() => expect(release).toBeDefined());
+  live = false;
+  release?.();
+  expect(await screen.findByRole("dialog", { name: "Sign in again" })).toBeVisible();
+  expect(statusCalls()).toBe(2);
+  // Signed out: a further refusal must not trigger another status request.
+  await act(() => client.refetchQueries({ queryKey: ["feature", "/owner/adoption"] }));
+  expect(statusCalls()).toBe(2);
 });

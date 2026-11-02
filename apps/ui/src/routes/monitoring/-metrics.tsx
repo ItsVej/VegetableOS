@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { request } from "@/lib/api";
 import { scrollToHashOnce } from "@/lib/scroll-once";
 
@@ -49,11 +49,32 @@ export function Gauge({ name, points }: { name: string; points: Point[] }) {
     .map((v, i) => `${(i / Math.max(1, values.length - 1)) * 200},${40 - (v / scale) * 38}`)
     .join(" ");
   return (
-    <div className="metric-card">
+    <div
+      data-metric={name}
+      className={`metric-card${threshold !== undefined && last >= threshold ? " attention" : ""}`}
+    >
       <p>
-        {labels[name] ?? name}:{" "}
-        <strong>{last.toLocaleString(undefined, { maximumFractionDigits: 2 })}</strong>
+        {(
+          {
+            cpu_percent: "CPU",
+            memory_percent: "Memory",
+            pool_data_percent: "Disk",
+            disk_percent: "Disk",
+          } as Record<string, string>
+        )[name] ??
+          labels[name] ??
+          name}{" "}
+        <strong>
+          {last.toLocaleString(undefined, { maximumFractionDigits: 2 })}
+          {percentage ? "%" : ""}
+        </strong>
       </p>
+      {percentage && (
+        <svg className="usage-meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+          <rect className="meter-track" width="100" height="6" rx="3" />
+          <rect className="meter-fill" width={Math.min(100, Math.max(0, last))} height="6" rx="3" />
+        </svg>
+      )}
       {percentage && (
         <meter
           aria-label={labels[name]}
@@ -68,18 +89,30 @@ export function Gauge({ name, points }: { name: string; points: Point[] }) {
         </meter>
       )}
       <svg
+        className="spark"
         role="img"
         aria-label={`${labels[name] ?? name} history: ${values.length} samples; minimum ${rounded(Math.min(...values))}, maximum ${rounded(max)}`}
         viewBox="0 0 200 42"
         width="200"
         height="42"
       >
+        <polygon fill="var(--primary-soft)" points={`0,42 ${plotted} 200,42`} />
         <polyline fill="none" stroke="currentColor" strokeWidth="2" points={plotted} />
       </svg>
     </div>
   );
 }
-function NodeMetrics({ node, lastSeen }: { node: string; lastSeen: number }) {
+export function NodeMetrics({
+  node,
+  lastSeen,
+  name = "Machine",
+  children,
+}: {
+  node: string;
+  lastSeen: number;
+  name?: string;
+  children?: ReactNode;
+}) {
   const [workspace, setWorkspace] = useState("");
   const host = useQuery({
     queryKey: ["metrics", node],
@@ -105,52 +138,75 @@ function NodeMetrics({ node, lastSeen }: { node: string; lastSeen: number }) {
   const stale = Date.now() / 1000 - lastSeen >= 180;
   return (
     <article>
-      <h3>
-        {node} — {stale ? "Offline or stale" : "Reporting"}
-      </h3>
-      <p>Last received: {new Date(lastSeen * 1000).toLocaleString()}</p>
-      <label>
-        Resource{" "}
-        <select value={workspace} onChange={(e) => setWorkspace(e.target.value)}>
-          <option value="">Host</option>
-          {(host.data?.workspaces ?? []).map((name) => (
-            <option key={name} value={name}>
-              {name} (untrusted guest metrics)
-            </option>
-          ))}
-        </select>
-      </label>
+      <h3>Last hour</h3>
       {query.isPending && <p role="status">Loading measurements…</p>}
       {query.error && <p role="alert">Measurements unavailable. Sign in or reconnect to the hub.</p>}
       {!query.isPending && !query.error && !latest && <p>No measurements in the last seven days.</p>}
       {latest && (
         <>
-          <p>
-            Selected sample: {new Date(latest.observed_at * 1000).toLocaleString()}.{" "}
-            {stale && "Stale values; current usage is unknown."}
-          </p>
+          {stale && <p>Stale values; current usage is unknown.</p>}
           <div className="metrics-grid">
-            {Object.keys(latest.metrics).map((name) => (
-              <Gauge key={name} name={name} points={points} />
-            ))}
+            {Object.keys(latest.metrics)
+              .filter((key) =>
+                ["cpu_percent", "memory_percent", "pool_data_percent", "disk_percent"].includes(key),
+              )
+              .map((name) => (
+                <Gauge
+                  key={name}
+                  name={name}
+                  points={points.filter((p) => p.observed_at >= Date.now() / 1000 - 3600)}
+                />
+              ))}
           </div>
         </>
       )}
-      <h4>Recorded alerts</h4>
-      {!host.error && !host.isPending && (host.data?.alerts?.length ?? 0) === 0 && <p>No recorded alerts.</p>}
-      <ul>
+      {!host.error && !host.isPending && (host.data?.alerts?.length ?? 0) === 0 && (
+        <p className="muted">No recorded alerts.</p>
+      )}
+      <ul className="metric-alerts">
         {host.data?.alerts?.map((a) => (
           <li key={a.id} id={`alert-${a.id}`}>
-            {a.rule.replaceAll("_", " ")}
-            {a.workspace && `: ${a.workspace}`} — {new Date(a.observed_at * 1000).toLocaleString()}
+            {a.rule.startsWith("pool")
+              ? `Disk ${host.data?.points.at(-1)?.metrics.pool_data_percent ?? "Unknown"}% full`
+              : a.rule.replaceAll("_", " ")}
+            {a.workspace && `: ${a.workspace}`} —{" "}
+            {new Date(a.observed_at * 1000).toLocaleTimeString([], {
+              hour: "2-digit",
+              minute: "2-digit",
+              hour12: false,
+            })}
           </li>
         ))}
       </ul>
+      <h3>Workspaces</h3>
+      <ul className="workspace-list">
+        {(host.data?.workspaces ?? []).map((workspaceName) => (
+          <li key={workspaceName}>{workspaceName}</li>
+        ))}
+      </ul>
+      {children}
       <details>
-        <summary>Measurement history (accessible table)</summary>
+        <summary>Technical details</summary>
+        <p>
+          Task listing does not report running state. Resume tasks in Settings → Advanced. Your passkey is
+          required.
+        </p>
+        <p>Machine: {node}. Measurement history (accessible table). Guest measurements are untrusted.</p>
+        <label>
+          Resource{" "}
+          <select value={workspace} onChange={(e) => setWorkspace(e.target.value)}>
+            <option value="">Host</option>
+            {(host.data?.workspaces ?? []).map((name) => (
+              <option key={name} value={name}>
+                {name} (untrusted guest metrics)
+              </option>
+            ))}
+          </select>
+        </label>
+
         <table>
           <caption>
-            {node} {workspace || "host"} measurements
+            {name} {workspace || "host"} measurements
           </caption>
           <thead>
             <tr>

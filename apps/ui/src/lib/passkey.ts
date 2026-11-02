@@ -56,19 +56,23 @@ export function credentialJSON(credential: Credential | null) {
 }
 export async function signOperation(pending: Pending, credentialId: string) {
   checkOrigin();
-  if (!credentialId) throw new Error("Import the pinned public credential ID first");
+  credentialId ||= storedCredentialId();
   const challenge = await verifiedChallenge(pending);
-  return credentialJSON(
+  // Without a remembered credential ID (a session from another browser, or
+  // cleared storage) let the browser offer this site's passkeys. The node still
+  // verifies the assertion against its pinned owner key, so this widens nothing.
+  const assertion = credentialJSON(
     await navigator.credentials.get({
       publicKey: {
         challenge,
         rpId: config.rpId,
         userVerification: "required",
         timeout: 60000,
-        allowCredentials: [{ type: "public-key", id: decode(credentialId) }],
+        allowCredentials: credentialId ? [{ type: "public-key", id: decode(credentialId) }] : [],
       },
     }),
   );
+  return assertion;
 }
 
 export async function signIn() {
@@ -93,4 +97,67 @@ export async function signIn() {
     }),
   );
   await request("POST", "/auth/finish", { id: options.id, assertion });
+  // Approvals sign with this exact passkey; remember its public ID here too.
+  saveCredentialId(assertion.id);
+}
+
+export async function createOwnerCredential(pk: {
+  challenge: string;
+  rp: { id: string; name: string };
+  user: { id: string; name: string; displayName: string };
+  pubKeyCredParams: PublicKeyCredentialParameters[];
+  authenticatorSelection?: AuthenticatorSelectionCriteria;
+  excludeCredentials?: { id: string }[];
+}) {
+  checkOrigin();
+  if (!pk || !pk.challenge) throw new Error("Import node/server-issued publicKey options");
+  if (pk.rp?.id !== config.rpId) throw new Error("Registration RP mismatch");
+  // Rebuild every nested object: pasted extensions and unknown fields never reach WebAuthn.
+  const publicKey: PublicKeyCredentialCreationOptions = {
+    challenge: decode(pk.challenge),
+    rp: { id: config.rpId, name: pk.rp.name },
+    user: { id: decode(pk.user.id), name: pk.user.name, displayName: pk.user.displayName },
+    pubKeyCredParams: pk.pubKeyCredParams.map((p: PublicKeyCredentialParameters) => ({
+      type: p.type,
+      alg: p.alg,
+    })),
+    timeout: 60000,
+    attestation: "none",
+    authenticatorSelection: {
+      ...(pk.authenticatorSelection?.authenticatorAttachment
+        ? { authenticatorAttachment: pk.authenticatorSelection.authenticatorAttachment }
+        : {}),
+      ...(pk.authenticatorSelection?.residentKey
+        ? { residentKey: pk.authenticatorSelection.residentKey }
+        : {}),
+      ...(pk.authenticatorSelection?.requireResidentKey !== undefined
+        ? { requireResidentKey: pk.authenticatorSelection.requireResidentKey }
+        : {}),
+      userVerification: "required",
+    },
+    excludeCredentials: (pk.excludeCredentials ?? []).map((c: { id: string }) => ({
+      type: "public-key",
+      id: decode(c.id),
+    })),
+  };
+  const credential = await navigator.credentials.create({ publicKey });
+
+  return credential;
+}
+
+export function storedCredentialId() {
+  try {
+    return localStorage.getItem("veg-public-credential-id") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/** Remember the owner's public credential ID only after the node accepted it. */
+export function saveCredentialId(id: string) {
+  try {
+    localStorage.setItem("veg-public-credential-id", id);
+  } catch {
+    /* Storage is optional. */
+  }
 }

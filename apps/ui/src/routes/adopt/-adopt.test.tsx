@@ -1,6 +1,6 @@
 import { webcrypto } from "node:crypto";
 import { hex, operationDigest } from "@/lib/approval";
-import { suggestions, verifyBatch, validSelection } from "./-adopt";
+import { suggestions, validSelection, verifyBatch } from "./-adopt";
 
 vi.stubGlobal("crypto", webcrypto);
 it("uses unused names first and keeps scoring model names last", () => {
@@ -74,12 +74,12 @@ it("shows all machine states and requires fingerprint comparison before review",
       <Adoption credentialId="AQ" />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText(/Unnamed machine · Discovered/)).toBeVisible();
-  expect(screen.getByText(/Unnamed machine · Awaiting approval/)).toBeVisible();
-  expect(screen.getByText(/Unnamed machine · Ready/)).toBeVisible();
-  expect(screen.getByText(/Unnamed machine · Offline/)).toBeVisible();
+  expect(await screen.findAllByText("Waiting for you")).toHaveLength(2);
+  expect(screen.getByText("Ready")).toBeVisible();
+  expect(screen.getByText("Offline")).toBeVisible();
   expect(screen.getByRole("button", { name: "Review selected machines" })).toBeDisabled();
-  expect(screen.getByText("disk-2")).toBeVisible();
+  expect(screen.getByText(/Compare the full fingerprint/)).toBeVisible();
+  expect(screen.getByText("disk-2")).not.toBeVisible();
   expect(screen.getAllByText("Waiting for the machine to check in")).toHaveLength(2);
   expect(screen.getAllByLabelText("Select this machine")).toHaveLength(2);
   cleanup();
@@ -108,6 +108,7 @@ it("shows pairing code length and allows revealing and hiding it", async () => {
       <Adoption credentialId="AQ" />
     </QueryClientProvider>,
   );
+  fireEvent.click(screen.getByText("Don’t see your machine? Enter a pairing code"));
   fireEvent.click(screen.getByText("Find a machine manually (typed-code fallback)"));
   const input = screen.getByLabelText("Pairing code from the console");
   fireEvent.change(input, { target: { value: "abcd ef01" } });
@@ -139,6 +140,7 @@ it("lists remaining uses, confirms revocation and announces an unknown credentia
       <Adoption credentialId="AQ" />
     </QueryClientProvider>,
   );
+  fireEvent.click(screen.getByText("Don’t see your machine? Enter a pairing code"));
   fireEvent.click(screen.getByText("Retire an installation stick"));
   expect(await screen.findByText(/2 uses left out of 3/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Revoke stick" }));
@@ -218,7 +220,7 @@ it("shows each machine's console delivery result", async () => {
   );
   const selections = await screen.findAllByLabelText("Select this machine");
   for (const selection of selections) fireEvent.click(selection);
-  const inputs = screen.getAllByLabelText("Machine name");
+  const inputs = screen.getAllByLabelText("Name it");
   fireEvent.change(inputs[0] as HTMLElement, { target: { value: "Carrot" } });
   fireEvent.change(inputs[1] as HTMLElement, { target: { value: "Corn" } });
   fireEvent.change(inputs[2] as HTMLElement, { target: { value: "Garlic" } });
@@ -227,7 +229,7 @@ it("shows each machine's console delivery result", async () => {
   for (const input of screen.getAllByLabelText("Pairing code from the console"))
     fireEvent.change(input, { target: { value: "ab".repeat(32) } });
   fireEvent.click(screen.getByRole("button", { name: "Review selected machines" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Approve selected machines with passkey" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Approve with passkey" }));
   expect(await screen.findByText("Delivery failed: Machine rejected the delivery")).toBeVisible();
   expect(screen.getByText("Approval delivered. Waiting for the machine to check in")).toBeVisible();
   expect(await screen.findByText(/Sent, but no reply came back/)).toBeVisible();
@@ -235,5 +237,21 @@ it("shows each machine's console delivery result", async () => {
   expect(screen.queryByText("Waiting for the machine to check in")).toBeNull();
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("explains a hub installed without a fleet profile instead of an alert", async () => {
+  const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+  const { render, screen, cleanup } = await import("@testing-library/react");
+  const { Adoption } = await import("./-adopt");
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404, json: async () => ({}) }));
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Adoption credentialId="AQ" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/Adding machines isn’t set up on this hub/)).toBeVisible();
+  expect(screen.queryByText("Machine list unavailable. Adoption remains blocked.")).toBeNull();
+  cleanup();
   vi.unstubAllGlobals();
 });

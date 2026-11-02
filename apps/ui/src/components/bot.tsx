@@ -67,10 +67,10 @@ export function Bot() {
           ? data.requests
               .map(
                 (r) =>
-                  `Revision ${r.revision}: ${r.configuration.guest_hostname}, ${r.configuration.agents.length} agents — pending Phase 6 approval`,
+                  `Revision ${r.revision}: ${r.configuration.guest_hostname}, ${r.configuration.agents.length} agents — needs your passkey`,
               )
               .join("; ") || "No pending team configuration"
-          : `${data.status ?? "pending_change_set"} — revision ${data.request?.revision ?? "pending"}, waiting for Phase 6 approval`,
+          : `${data.status ?? "pending_change_set"} — revision ${data.request?.revision ?? "pending"}, waiting for your passkey`,
       );
       if (!read) setUrl(phoneUrl(host));
     } catch (e) {
@@ -83,91 +83,98 @@ export function Bot() {
     <section id="bot" aria-labelledby="bot-title">
       <h2 id="bot-title">Rakazo team</h2>
       <p>
-        One persistent bed, 4 cores and 8 GiB. Install and team changes wait for Phase 6 passkey approval.
-        Nothing is published by this request.
+        One persistent workspace, 4 cores and 8 GiB. Install and team changes need your passkey. Nothing is
+        published by this request.
       </p>
-      <label>
-        Bot node
-        <input value={node} onChange={(e) => setNode(e.target.value)} />
-      </label>
-      <label>
-        Guest hostname
-        <input
-          value={host}
-          onChange={(e) => {
-            setHost(e.target.value);
-            setUrl("");
-          }}
-          placeholder="bot.example.net"
-        />
-      </label>
-      {agents.map((agent, i) => (
-        <fieldset key={i === 0 ? "first" : `agent-${i}`}>
-          <legend>Agent {i + 1}</legend>
-          <label>
-            Agent name
-            <input
-              value={agent.id}
-              onChange={(e) => setAgents(agents.map((a, j) => (j === i ? { ...a, id: e.target.value } : a)))}
-            />
-          </label>
-          <label>
-            Role
-            <textarea
-              value={agent.role}
-              onChange={(e) =>
-                setAgents(agents.map((a, j) => (j === i ? { ...a, role: e.target.value } : a)))
-              }
-            />
-          </label>
-          <label>
-            Delegate to (comma separated names)
-            <input
-              value={agent.delegates.join(",")}
-              onChange={(e) =>
+      <details>
+        <summary>Edit team</summary>
+        <label>
+          Bot node
+          <input value={node} onChange={(e) => setNode(e.target.value)} />
+        </label>
+        <label>
+          Guest hostname
+          <input
+            value={host}
+            onChange={(e) => {
+              setHost(e.target.value);
+              setUrl("");
+            }}
+            placeholder="bot.example.net"
+          />
+        </label>
+        {agents.map((agent, i) => (
+          <fieldset key={i === 0 ? "first" : `agent-${i}`}>
+            <legend>Agent {i + 1}</legend>
+            <label>
+              Agent name
+              <input
+                value={agent.id}
+                onChange={(e) =>
+                  setAgents(agents.map((a, j) => (j === i ? { ...a, id: e.target.value } : a)))
+                }
+              />
+            </label>
+            <label>
+              Role
+              <textarea
+                value={agent.role}
+                onChange={(e) =>
+                  setAgents(agents.map((a, j) => (j === i ? { ...a, role: e.target.value } : a)))
+                }
+              />
+            </label>
+            <label>
+              Delegate to (comma separated names)
+              <input
+                value={agent.delegates.join(",")}
+                onChange={(e) =>
+                  setAgents(
+                    agents.map((a, j) =>
+                      j === i
+                        ? {
+                            ...a,
+                            delegates: e.target.value
+                              .split(",")
+                              .map((id) => id.trim())
+                              .filter(Boolean),
+                          }
+                        : a,
+                    ),
+                  )
+                }
+              />
+            </label>
+            <Button
+              variant="outline"
+              disabled={agents.length === 1}
+              onClick={() =>
                 setAgents(
-                  agents.map((a, j) =>
-                    j === i
-                      ? {
-                          ...a,
-                          delegates: e.target.value
-                            .split(",")
-                            .map((id) => id.trim())
-                            .filter(Boolean),
-                        }
-                      : a,
-                  ),
+                  agents
+                    .filter((_, j) => j !== i)
+                    .map((a) => ({ ...a, delegates: a.delegates.filter((id) => id !== agent.id) })),
                 )
               }
-            />
-          </label>
-          <Button
-            variant="outline"
-            disabled={agents.length === 1}
-            onClick={() =>
-              setAgents(
-                agents
-                  .filter((_, j) => j !== i)
-                  .map((a) => ({ ...a, delegates: a.delegates.filter((id) => id !== agent.id) })),
-              )
-            }
-          >
-            Remove agent {i + 1}
-          </Button>
-        </fieldset>
-      ))}
-      <Button
-        disabled={agents.length >= 16}
-        onClick={() => setAgents([...agents, { id: `agent-${agents.length + 1}`, role: "", delegates: [] }])}
-      >
-        Add agent
-      </Button>
-      <Button disabled={busy} onClick={() => submit(false)}>
-        Request install or team change
-      </Button>
-      <Button variant="outline" disabled={busy} onClick={() => submit(true)}>
-        Team status
-      </Button>
+            >
+              Remove agent {i + 1}
+            </Button>
+          </fieldset>
+        ))}
+        <Button
+          disabled={agents.length >= 16}
+          onClick={() =>
+            setAgents([...agents, { id: `agent-${agents.length + 1}`, role: "", delegates: [] }])
+          }
+        >
+          Add agent
+        </Button>
+        <Button disabled={busy} onClick={() => submit(false)}>
+          Request install or team change
+        </Button>
+        <Button variant="outline" disabled={busy} onClick={() => submit(true)}>
+          Team status
+        </Button>
+      </details>
       <p role="status">{message}</p>
       {url && (
         <div>

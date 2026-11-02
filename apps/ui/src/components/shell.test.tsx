@@ -1,0 +1,150 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { routeTree } from "@/routeTree.gen";
+
+function mount(path = "/", authenticated = true) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  if (authenticated) queryClient.setQueryData(["auth-status"], { owner: true, signed_in: true });
+  const router = createRouter({
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [path] }),
+    context: { queryClient },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+it("shows only sign in on every protected deep link without exposing 403 alerts", async () => {
+  const fetcher = vi.fn().mockResolvedValue({ ok: false, status: 403 });
+  vi.stubGlobal("fetch", fetcher);
+  for (const path of ["/", "/approvals", "/machines", "/assistant", "/settings"]) {
+    mount(path, false);
+    expect(await screen.findByRole("heading", { name: "Sign in with your passkey" })).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    cleanup();
+  }
+  expect(fetcher.mock.calls.every(([url]) => url === "/auth/status")).toBe(true);
+});
+it("deep links, marks navigation current, and supports Back without chat fetching approvals", async () => {
+  const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
+  vi.stubGlobal("fetch", fetcher);
+  const router = mount("/assistant");
+  expect(await screen.findByRole("heading", { name: "Assistant" })).toBeVisible();
+  expect(fetcher.mock.calls.some(([url]) => url.includes("approvals"))).toBe(false);
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByText("Settings"));
+  expect(await screen.findByRole("heading", { name: "Settings" })).toBeVisible();
+  expect(within(screen.getByRole("navigation", { name: "Main" })).getByText("Settings")).toHaveAttribute(
+    "aria-current",
+    "page",
+  );
+  router.history.back();
+  expect(await screen.findByRole("heading", { name: "Assistant" })).toBeVisible();
+});
+it("orders Needs you as approvals, monitoring alerts, then paused tasks", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => {
+        if (url === "/owner/metrics") return [{ node: "one", last_seen: Date.now() / 1000 }];
+        if (url === "/owner/approvals") return [{}];
+        if (url.endsWith("/metrics"))
+          return {
+            points: [],
+            workspaces: [],
+            active_alerts: [{ id: 1, rule: "pool", workspace: "work", metrics: {} }],
+          };
+        if (url.endsWith("/paused-tasks")) return ["task-one"];
+        return [];
+      },
+    })),
+  );
+  mount();
+  await screen.findByText("task-one is paused");
+  const needs = screen.getByRole("region", { name: "Needs you" });
+  await waitFor(() => expect(within(needs).getAllByRole("link")).toHaveLength(3));
+  expect(
+    within(needs)
+      .getAllByRole("link")
+      .map((a) => a.textContent),
+  ).toEqual([
+    expect.stringContaining("your passkey"),
+    expect.stringContaining("disk"),
+    expect.stringContaining("task-one is paused"),
+  ]);
+});
+it("retains the public credential identifier on Settings remount", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  localStorage.setItem("veg-public-credential-id", "AQ");
+  for (let i = 0; i < 2; i++) {
+    mount("/settings");
+    await screen.findByRole("heading", { name: "Settings" });
+    fireEvent.click(screen.getByText("Advanced · Templates, recovery and passkeys"));
+    expect(screen.getByLabelText(/Pinned public credential ID/)).toHaveValue("AQ");
+    cleanup();
+  }
+  localStorage.clear();
+});
+
+it("keeps emergency controls reachable during a hub outage", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+  mount("/settings");
+  expect(await screen.findByText(/Can’t reach your garden/)).toBeVisible();
+  expect(screen.getByRole("navigation", { name: "Main" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Frost everything" }).length).toBeGreaterThan(0);
+});
+it("offers root-console registration without a session", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403 }));
+  mount("/", false);
+  const fallback = await screen.findByText("Set up without a code");
+  expect(fallback.closest("details")).not.toHaveAttribute("open");
+  fireEvent.click(fallback);
+  expect(screen.getByRole("button", { name: "Register passkey" })).toBeVisible();
+  fireEvent.change(screen.getByLabelText("Pinned public credential ID (base64url)"), {
+    target: { value: "AQID" },
+  });
+  expect(localStorage.getItem("veg-public-credential-id")).toBe("AQID");
+  localStorage.removeItem("veg-public-credential-id");
+});
+
+it("uses the real setup-code flow on protected deep links before any dashboard request", async () => {
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () => (url === "/auth/status" ? { owner: false, signed_in: false } : { attempts_left: 3 }),
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  for (const path of ["/", "/approvals", "/machines", "/assistant", "/settings"]) {
+    mount(path, false);
+    expect(await screen.findByRole("heading", { name: "Welcome to your garden" })).toBeVisible();
+    expect(await screen.findByText("3 attempts left")).toBeVisible();
+    expect(screen.getByLabelText("Setup code").closest(".auth-card")).not.toBeNull();
+    expect(screen.queryByRole("navigation")).toBeNull();
+    cleanup();
+  }
+  expect(fetcher.mock.calls.every(([url]) => ["/auth/status", "/auth/bootstrap"].includes(url))).toBe(true);
+});
+it("keeps the redesigned shell mounted and inert while renewing a session", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  const router = mount("/settings");
+  await screen.findByRole("heading", { name: "Settings" });
+  const home = screen.getByTestId("home");
+  const navigation = screen.getByRole("navigation", { name: "Main" });
+  const client = router.options.context!.queryClient;
+  act(() => client.setQueryData(["auth-status"], { owner: true, signed_in: false }));
+  expect(await screen.findByRole("dialog", { name: "Sign in again" })).toBeVisible();
+  expect(home).toHaveAttribute("inert");
+  expect(navigation).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sign in with your passkey" })).toHaveFocus();
+  act(() => client.setQueryData(["auth-status"], { owner: true, signed_in: true }));
+  expect(screen.getByRole("navigation", { name: "Main" })).toBe(navigation);
+  await waitFor(() => expect(home).not.toHaveAttribute("inert"));
+});

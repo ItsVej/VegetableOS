@@ -1,6 +1,6 @@
 import { ApiError, request } from "@/lib/api";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { checkOrigin, config, credentialJSON, decode, signIn } from "@/lib/passkey";
+import { checkOrigin, createOwnerCredential, credentialJSON, signIn } from "@/lib/passkey";
 import { Notifications } from "./notifications";
 import { Button } from "./ui/button";
 // Registration is node-verified; sign-in runs a separate passkey assertion.
@@ -102,38 +102,7 @@ export function Authentication({
         };
       };
       starting = false;
-      const pk = options.publicKey;
-      if (!pk || !pk.challenge) throw new Error("Import node/server-issued publicKey options");
-      if (pk.rp?.id !== config.rpId) throw new Error("Registration RP mismatch");
-      // Rebuild every nested object: pasted extensions and unknown fields never reach WebAuthn.
-      const publicKey: PublicKeyCredentialCreationOptions = {
-        challenge: decode(pk.challenge),
-        rp: { id: config.rpId, name: pk.rp.name },
-        user: { id: decode(pk.user.id), name: pk.user.name, displayName: pk.user.displayName },
-        pubKeyCredParams: pk.pubKeyCredParams.map((p: PublicKeyCredentialParameters) => ({
-          type: p.type,
-          alg: p.alg,
-        })),
-        timeout: 60000,
-        attestation: "none",
-        authenticatorSelection: {
-          ...(pk.authenticatorSelection?.authenticatorAttachment
-            ? { authenticatorAttachment: pk.authenticatorSelection.authenticatorAttachment }
-            : {}),
-          ...(pk.authenticatorSelection?.residentKey
-            ? { residentKey: pk.authenticatorSelection.residentKey }
-            : {}),
-          ...(pk.authenticatorSelection?.requireResidentKey !== undefined
-            ? { requireResidentKey: pk.authenticatorSelection.requireResidentKey }
-            : {}),
-          userVerification: "required",
-        },
-        excludeCredentials: (pk.excludeCredentials ?? []).map((c: { id: string }) => ({
-          type: "public-key",
-          id: decode(c.id),
-        })),
-      };
-      const credential = await navigator.credentials.create({ publicKey });
+      const credential = await createOwnerCredential(options.publicKey);
       const response = credentialJSON(credential);
       await request("POST", "/auth/bootstrap", { action: "finish", credential: response });
       setRegistered(true);

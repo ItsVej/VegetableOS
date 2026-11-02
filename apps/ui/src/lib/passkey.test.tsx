@@ -60,6 +60,32 @@ it("asks the pinned credential for UV over the recomputed digest and serializes 
   expect(get).toHaveBeenCalledOnce();
 });
 
+it("offers this site's passkeys when no credential ID is remembered, then remembers it", async () => {
+  const operation = {
+    kind: "thaw",
+    node: "node-a",
+    target: "node",
+    parameters: {},
+    id: Array(32).fill(2),
+    expires: Math.floor(Date.now() / 1000) + 300,
+  };
+  const digest = await operationDigest(operation);
+  const get = vi.fn().mockResolvedValue(new Credential());
+  Object.defineProperty(navigator, "credentials", { configurable: true, value: { get } });
+  localStorage.removeItem("veg-public-credential-id");
+  const result = await signOperation({ operation, digest: hex(digest) }, "");
+  expect(get.mock.calls[0]?.[0].publicKey.allowCredentials).toEqual([]);
+  expect(get.mock.calls[0]?.[0].publicKey.userVerification).toBe("required");
+  expect(result.id).toBe("AQ");
+  // Nothing is remembered until the node accepts the approval.
+  expect(localStorage.getItem("veg-public-credential-id")).toBeNull();
+  // A remembered ID is used even when the page loaded before it was saved.
+  localStorage.setItem("veg-public-credential-id", "AQ");
+  await signOperation({ operation, digest: hex(digest) }, "");
+  expect(get.mock.calls[1]?.[0].publicKey.allowCredentials).toEqual([
+    { type: "public-key", id: new Uint8Array([1]) },
+  ]);
+});
 it("exposes assertions only through the approval screen with a browser-computed digest", async () => {
   const { globSync, readFileSync } = await import("node:fs");
   const { cleanup, fireEvent, render, screen, waitFor } = await import("@testing-library/react");
@@ -105,6 +131,7 @@ it("exposes assertions only through the approval screen with a browser-computed 
   };
   const digest = await operationDigest(operation);
   render(<ApprovalScreen pending={{ operation, digest: hex(digest) }} credentialId="AQ" submit={vi.fn()} />);
+  fireEvent.click(screen.getByText("Technical details"));
   expect(await screen.findByText(hex(digest))).toBeVisible();
   expect(get).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
@@ -159,4 +186,5 @@ it("uses the server sign-in challenge and sends the assertion with same-origin c
   expect(fetchMock.mock.calls[1]?.[0]).toBe("/auth/finish");
   expect(fetchMock.mock.calls[1]?.[1].credentials).toBe("same-origin");
   expect(JSON.parse(fetchMock.mock.calls[1]?.[1].body).id).toBe("server-id");
+  expect(localStorage.getItem("veg-public-credential-id")).toBe("AQ");
 });

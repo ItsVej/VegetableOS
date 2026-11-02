@@ -1,9 +1,31 @@
-import { useQuery } from "@tanstack/react-query";
-import { request } from "@/lib/api";
-import { names } from "@/routes/adopt/-adopt";
+import { useQueries, useQuery } from "@tanstack/react-query";
+import { type ReactNode, useEffect, useRef, useState } from "react";
+import { api, request } from "@/lib/api";
+import { Gauge, NodeMetrics } from "@/routes/monitoring/-metrics";
+import { relativeTime } from "./records";
+import { Icon } from "./shell";
+import { type Machine, VegIcon } from "./vegetables";
 
-type Node = { node: string; name: string; state: string };
-export function Nodes() {
+export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; welcome?: ReactNode }) {
+  const [selected, setSelected] = useState(() =>
+    location.hash.startsWith("#machine-") ? decodeURIComponent(location.hash.slice(9)) : "",
+  );
+  const drawer = useRef<HTMLElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const close = () => {
+    setSelected("");
+    opener.current?.focus();
+  };
+  useEffect(() => {
+    if (!selected) return;
+    opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    drawer.current?.focus();
+  }, [selected]);
+  const seen = useQuery({
+    queryKey: ["metric-nodes"],
+    queryFn: () => request("GET", "/owner/metrics") as Promise<{ node: string; last_seen: number }[]>,
+    retry: false,
+  });
   const nodes = useQuery({
     queryKey: ["nodes"],
     queryFn: async () => {
@@ -13,30 +35,246 @@ export function Nodes() {
         !value.every((n) => n && [n.node, n.name, n.state].every((v) => typeof v === "string"))
       )
         throw new Error("Machine listing unavailable");
-      return value as Node[];
+      return value as Machine[];
     },
+    retry: false,
     refetchInterval: 30000,
+  });
+  const hardware = useQuery({
+    queryKey: ["adoption"],
+    queryFn: () => request("GET", "/owner/adoption") as Promise<{ fingerprint: string; model: string }[]>,
     retry: false,
   });
+  const hardwareName = (n: Machine) =>
+    n.model ||
+    (Array.isArray(hardware.data)
+      ? hardware.data.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === n.node)?.model
+      : undefined);
   return (
-    <section aria-labelledby="nodes-title" id="nodes">
-      <h2 id="nodes-title">Your garden</h2>
-      <p>Each machine has its own place. Away machines keep their work until they return.</p>
+    <section id="nodes" aria-labelledby="nodes-title">
+      <h2 id="nodes-title" className={fleetView ? "sr-only" : undefined}>
+        {fleetView ? "Machines" : "Your garden"}
+      </h2>
+      {!fleetView && (
+        <a className="see-all" href="/machines">
+          See all →
+        </a>
+      )}
+      {fleetView && nodes.data && (
+        <p className="subtitle">
+          {nodes.data.length} machines · <FleetCounts nodes={nodes.data.map((n) => n.node)} />
+        </p>
+      )}
       {nodes.isPending && <p role="status">Checking on your machines…</p>}
       {nodes.error && <p role="alert">Machines unavailable. Try again when the hub returns.</p>}
       {nodes.data?.length === 0 && <p>No machines here yet. Adopt a machine below to begin.</p>}
-      <ul className="node-grid">
-        {nodes.data?.map((n) => (
-          <li key={n.node}>
-            <span aria-hidden="true">
-              {names.find((name) => name.split(" ")[0] === n.name)?.split(" ")[1] ?? "🌱"}
-            </span>
-            <h3>{n.name || "Unnamed machine"}</h3>
-            <p>{n.state}</p>
-            <small>{n.node}</small>
-          </li>
-        ))}
-      </ul>
+      <div className={fleetView && selected ? "fleet-layout" : undefined}>
+        <div className="fleet-overview">
+          <ul className="node-grid">
+            {nodes.data?.map((n) => (
+              <li key={n.node} className={selected === n.node ? "selected" : undefined}>
+                <VegIcon name={n.name} />
+                <h3>{n.name || "Unnamed machine"}</h3>
+                {(hardwareName(n) || n.role === "hub") && (
+                  <p className="muted machine-hardware">
+                    {hardwareName(n)}
+                    {n.role === "hub" && <span className="state-pill">Hub</span>}
+                  </p>
+                )}
+                <p className="state-pill">{n.state}</p>
+                <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
+                <button
+                  type="button"
+                  className="card-open"
+                  aria-expanded={selected === n.node}
+                  onClick={() => setSelected(selected === n.node ? "" : n.node)}
+                >
+                  View machine →
+                </button>
+              </li>
+            ))}
+          </ul>
+          {welcome}
+        </div>
+        {selected && (
+          <aside
+            className="machine-drawer"
+            ref={drawer}
+            tabIndex={-1}
+            aria-label="Machine details"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") close();
+              if (e.key === "Tab" && matchMedia("(max-width: 640px)").matches) {
+                const controls = Array.from(
+                  e.currentTarget.querySelectorAll<HTMLElement>("button, a, select, summary"),
+                );
+                const first = controls[0],
+                  last = controls.at(-1);
+                if (
+                  e.shiftKey &&
+                  (document.activeElement === first || document.activeElement === drawer.current)
+                ) {
+                  e.preventDefault();
+                  last?.focus();
+                } else if (!e.shiftKey && document.activeElement === last) {
+                  e.preventDefault();
+                  first?.focus();
+                }
+              }
+            }}
+          >
+            <div className="sheet-handle" />
+            <div className="drawer-head">
+              <VegIcon name={nodes.data?.find((n) => n.node === selected)?.name ?? ""} />
+              <div>
+                <h2>{nodes.data?.find((n) => n.node === selected)?.name ?? "Machine"}</h2>
+
+                <span className="state-pill">
+                  {nodes.data?.find((n) => n.node === selected)?.state ?? "Unknown"}
+                </span>
+                <p className="muted">
+                  Seen {relativeTime(seen.data?.find((n) => n.node === selected)?.last_seen ?? 0)}
+                </p>
+              </div>
+              <button
+                type="button"
+                className="drawer-close"
+                aria-label="Close machine details"
+                onClick={close}
+              >
+                <Icon name="close" />
+              </button>
+            </div>
+            <NodeMetrics
+              node={selected}
+              name={nodes.data?.find((n) => n.node === selected)?.name ?? "Machine"}
+              lastSeen={
+                Array.isArray(seen.data) ? (seen.data.find((n) => n.node === selected)?.last_seen ?? 0) : 0
+              }
+            >
+              <MachineWork node={selected} />
+            </NodeMetrics>
+          </aside>
+        )}
+      </div>
     </section>
+  );
+}
+function useTasks() {
+  return useQuery({
+    queryKey: ["tasks"],
+    queryFn: () =>
+      request("GET", "/owner/tasks") as Promise<
+        { node: string; items: { task?: string; template?: string }[] }[]
+      >,
+    retry: false,
+  });
+}
+function MachineWork({ node }: { node: string }) {
+  const tasks = useTasks();
+  const paused = useQuery({
+    queryKey: ["paused-tasks", node],
+    queryFn: () => api.get("/owner/nodes/{node}/paused-tasks", node),
+    retry: false,
+  });
+  const items = Array.isArray(tasks.data) ? (tasks.data.find((n) => n.node === node)?.items ?? []) : [];
+  const pausedItems = Array.isArray(paused.data) ? paused.data : [];
+  return (
+    <section className="machine-work">
+      {items.length > 0 && (
+        <>
+          <h3>Tasks</h3>
+          <ul>
+            {items.map((t) => (
+              <li key={`${t.task}-${t.template}`}>
+                {t.task} · {t.template}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {pausedItems.length > 0 && (
+        <>
+          <h3>Paused tasks</h3>
+          <ul>
+            {pausedItems.map((task) => (
+              <li key={task}>{task} — paused</li>
+            ))}
+          </ul>
+        </>
+      )}
+      <a href="/settings/#templates">Manage tasks and recovery →</a>
+    </section>
+  );
+}
+function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void }) {
+  const tasks = useTasks();
+  const metrics = useQuery({
+    queryKey: ["metrics", node],
+    queryFn: () =>
+      request("GET", `/owner/nodes/${encodeURIComponent(node)}/metrics`) as Promise<{
+        points: { observed_at: number; metrics: Record<string, number> }[];
+        workspaces: string[];
+        alerts?: { id: number }[];
+      }>,
+    retry: false,
+    refetchInterval: 60000,
+  });
+  useEffect(() => {
+    if (metrics.data?.alerts?.some((a) => location.hash === `#alert-${a.id}`)) onAlert();
+  }, [metrics.data, onAlert]);
+  const count = Array.isArray(metrics.data?.workspaces) ? metrics.data.workspaces.length : undefined;
+  const taskCount = Array.isArray(tasks.data)
+    ? tasks.data.find((n) => n.node === node)?.items?.length
+    : undefined;
+  return (
+    <div className="machine-meters">
+      {Array.isArray(metrics.data?.points) && (
+        <>
+          <Gauge name="cpu_percent" points={metrics.data.points} />
+          <Gauge name="memory_percent" points={metrics.data.points} />
+          {metrics.data.points.some((p) => Number.isFinite(p.metrics.pool_data_percent)) && (
+            <Gauge name="pool_data_percent" points={metrics.data.points} />
+          )}
+        </>
+      )}
+      <div className="machine-counts">
+        {count !== undefined && (
+          <span>
+            {count} {count === 1 ? "workspace" : "workspaces"}
+          </span>
+        )}
+        {taskCount !== undefined && (
+          <span>
+            {taskCount} {taskCount === 1 ? "task" : "tasks"}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function FleetCounts({ nodes }: { nodes: string[] }) {
+  const tasks = useTasks();
+  const metrics = useQueries({
+    queries: nodes.map((node) => ({
+      queryKey: ["metrics", node],
+      queryFn: () =>
+        request("GET", `/owner/nodes/${encodeURIComponent(node)}/metrics`) as Promise<{
+          workspaces: string[];
+        }>,
+      retry: false,
+    })),
+  });
+  const workspaces = metrics.every((m) => Array.isArray(m.data?.workspaces))
+    ? metrics.reduce((n, m) => n + (m.data?.workspaces.length ?? 0), 0)
+    : undefined;
+  const rows = Array.isArray(tasks.data) ? tasks.data : [];
+  return (
+    <span>
+      {workspaces !== undefined && `${workspaces} workspaces · `}
+      {tasks.isSuccess &&
+        `${rows.reduce((n, r) => n + (r.items?.length ?? 0), 0)} ${rows.reduce((n, r) => n + (r.items?.length ?? 0), 0) === 1 ? "task" : "tasks"}`}
+    </span>
   );
 }

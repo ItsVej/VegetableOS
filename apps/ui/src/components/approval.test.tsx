@@ -27,7 +27,8 @@ afterEach(() => {
 it("renders canonical fields and hostile strings inert", async () => {
   const value = await pending();
   const { container } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
-  expect(screen.getByText("node-a")).toBeVisible();
+  fireEvent.click(screen.getByText("Technical details"));
+  expect(screen.getAllByText("node-a")[0]).toBeVisible();
   expect(await screen.findByText(value.digest)).toBeVisible();
   expect(container.querySelector("img,script")).toBeNull();
   expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual(
@@ -45,8 +46,10 @@ it("refuses a digest mismatch before credentials or relay", async () => {
       submit={submit}
     />,
   );
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Digest mismatch");
   fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
-  expect((await screen.findAllByRole("alert"))[0]).toHaveTextContent("Digest mismatch");
+  expect(await screen.findByText(/^Error: Digest mismatch/)).toBeVisible();
   expect(get).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });
@@ -77,17 +80,22 @@ beforeAll(() => {
 it("panic is one-way and requires confirmation; cancellation restores focus", async () => {
   const run = vi.fn().mockResolvedValue({ contained: true });
   render(<Panic run={run} />);
-  const trigger = screen.getByRole("button", { name: "Frost entire garden" });
+  const trigger = screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!;
   fireEvent.click(trigger);
   expect(run).not.toHaveBeenCalled();
+  expect(screen.getByRole("alertdialog")).toHaveTextContent("Thawing needs your passkey");
   expect(screen.getByRole("alertdialog")).toHaveTextContent("no automatic rollback");
   await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+  fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Tab", shiftKey: true });
+  expect(screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!).toHaveFocus();
+  fireEvent.keyDown(screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!, { key: "Tab" });
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(trigger).toHaveFocus());
   fireEvent.click(trigger);
-  fireEvent.click(screen.getByRole("button", { name: "Confirm frost" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!);
   await waitFor(() => expect(run).toHaveBeenCalledOnce());
-  expect(await screen.findByRole("status")).toHaveTextContent("contained");
+  expect(await screen.findByRole("status")).toHaveTextContent("Frost requested");
   expect(screen.getByRole("status")).toHaveFocus();
 });
 
@@ -118,8 +126,9 @@ it("makes bidi, zero-width, controls and separators visible without changing the
   const digest = hex(await operationDigest(operation));
   render(<ApprovalScreen pending={{ operation, digest }} credentialId="AQ" submit={vi.fn()} />);
   expect(screen.getByRole("note")).toHaveTextContent("invisible");
-  expect(screen.getByText(String.raw`repo\u{202E}txt\u{200B}`)).toBeVisible();
-  expect(screen.getByText(String.raw`a\u{FEFF}b\u{0001}\u{2028}\u{2065}`)).toBeVisible();
+  expect(screen.getAllByText(/repo\\u\{202E\}txt\\u\{200B\}/)[0]).toBeVisible();
+  expect(screen.getAllByText(/a\\u\{FEFF\}b\\u\{0001\}\\u\{2028\}\\u\{2065\}/)[0]).toBeVisible();
+  fireEvent.click(screen.getByText("Technical details"));
   expect(await screen.findByText(digest)).toBeVisible();
 });
 
@@ -140,8 +149,9 @@ it.each([
     chars,
     (c) => `\\u{${c.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}}`,
   ).join("");
-  expect(screen.getByText(`a${escaped}b`)).toBeVisible();
+  expect(screen.getByText(`value: a${escaped}b`)).toBeVisible();
   expect(screen.getByRole("note")).toHaveTextContent("Warning");
+  fireEvent.click(screen.getByText("Technical details"));
   expect(await screen.findByText(digest)).toBeVisible();
   expect(hex(await operationDigest(operation))).toBe(digest);
 });
@@ -155,10 +165,12 @@ it("escapes every non-printable-ASCII identifier but preserves ordinary Unicode 
   const operation = { ...op, kind: "thawé", node: "node-é", target: "repo-é", parameters: { keyé: "café" } };
   const digest = hex(await operationDigest(operation));
   render(<ApprovalScreen pending={{ operation, digest }} credentialId="AQ" submit={vi.fn()} />);
-  for (const text of ["thaw", "node-", "repo-"]) expect(screen.getByText(`${text}\\u{00E9}`)).toBeVisible();
-  expect(screen.getByText("Parameter: key\\u{00E9}")).toBeVisible();
-  expect(screen.getByText("café")).toBeVisible();
+  const summary = document.querySelector(".change-summary")!;
+  for (const value of ["thaw\\u{00E9}", "repo-\\u{00E9}", "key\\u{00E9}", "café"])
+    expect(summary).toHaveTextContent(value);
+  expect(screen.getAllByText("node-\\u{00E9}")[0]).toBeVisible();
   expect(screen.getByRole("note")).toBeVisible();
+  fireEvent.click(screen.getByText("Technical details"));
   expect(await screen.findByText(digest)).toBeVisible();
 });
 
@@ -201,9 +213,10 @@ it("renders the complete node change-set diff and binds every field to the chall
   const operation = { ...op, kind: "change-set", target: "bot", parameters: { canonical_diff: diff } };
   const value = { operation, digest: hex(await operationDigest(operation)) };
   const { container } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
-  expect(container.querySelector("pre")?.textContent).toBe(diff);
-  expect(container.textContent).toContain(new Date(1800000000 * 1000).toLocaleString());
-  expect(container.textContent).toContain("Existing shorter expiries are retained");
+  fireEvent.click(screen.getByText("Technical details"));
+  expect(container.textContent).toContain(diff);
+  expect(container.textContent).toContain("Allows outgoing traffic to exp.host:443 until");
+  expect(container.textContent).toContain("Existing shorter grants are kept");
   await expect(verifiedChallenge(value)).resolves.toHaveLength(32);
   await expect(
     verifiedChallenge({
@@ -226,6 +239,188 @@ it("shows the new owner RP ID and origin before rotation", async () => {
       submit={vi.fn()}
     />,
   );
+  expect(screen.getByRole("region", { name: "New owner key" })).toBeVisible();
   expect(screen.getByRole("region", { name: "New owner key" })).toHaveTextContent("new.example.test");
   expect(screen.getByRole("region", { name: "New owner key" })).toHaveTextContent("https://new.example.test");
+});
+
+it("shows all widening fields and unknown fields above Approve with disclosures closed", async () => {
+  const diff = {
+    egress: ["api.example:443"],
+    egress_expires_utc: 1800000000,
+    ports: [8080],
+    credential_types: ["github-read"],
+    mcp: ["docs"],
+    skills: ["review"],
+    runtime: {
+      vcpu: 4,
+      memory_gib: 8,
+      disk_gib: 40,
+      bridge: "bot",
+      ingress_ports: [8080],
+      guest_docker_override: true,
+      reserved_address: "10.231.0.2",
+    },
+    bot: {
+      revision: 1,
+      manifest_sha256: "a".repeat(64),
+      configuration: {
+        guest_hostname: "bot.example.com",
+        agents: [{ id: "helper", role: "assistant", delegates: [] }],
+      },
+      configuration_sha256: "c".repeat(64),
+    },
+    provisioning: {
+      instance: "bot-shop",
+      template: "workspace",
+      fingerprint: "d".repeat(64),
+      current: null,
+      connector: "10.231.0.1",
+    },
+    future_field: { scope: "new" },
+    recipe: "web-tools",
+    recipe_digest: "a".repeat(64),
+    workspace: "shop",
+    absent: null,
+    empty: [],
+    blank: "",
+    previous: "b".repeat(64),
+  };
+  const operation = { ...op, kind: "change-set", parameters: { canonical_diff: JSON.stringify(diff) } };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  const approve = screen.getByRole("button", { name: "Approve with passkey" });
+  expect(container.querySelector("details")).not.toHaveAttribute("open");
+  for (const label of [
+    "Allows outgoing traffic to api.example:443 until",
+    "Existing shorter grants are kept",
+    "Opens port 8080",
+    "Grants the github-read credential",
+    "Enables MCP server docs",
+    "Installs skill review",
+    "vCPU: 4",
+    "Memory (GiB): 8",
+    "Disk (GiB): 40",
+    "Network bridge: Bot network",
+    "Ingress ports: 8080",
+    "Guest Docker override: Enabled",
+    "Reserved address: 10.231.0.2",
+    "Configures bot (revision: 1, manifest_sha256:",
+    "Provisions workspace (instance: bot-shop, template: workspace",
+    'future_field: {"scope":"new"}',
+    "Installs recipe web-tools (pinned version)",
+    "In workspace shop",
+  ]) {
+    const row = Array.from(container.querySelectorAll(".parameter-summary li")).find((row) =>
+      row.textContent?.includes(label),
+    )!;
+    expect(row).toBeVisible();
+    expect(row.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+  const summary = container.querySelector(".change-summary")!;
+  for (const key of ["absent", "empty", "blank", "previous", "recipe_digest"])
+    expect(summary).not.toHaveTextContent(key);
+  expect(summary.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(screen.getByText("Technical details"));
+  const signed = screen.getByRole("region", { name: "Signed operation" });
+  for (const field of signed.querySelectorAll("dt, dd")) expect(field).toBeVisible();
+});
+
+it.each([
+  ["clear-pause", "task-one", {}, "Clears the pause for task-one"],
+  ["restore", "shop", { snapshot: "backup-1" }, "Restores workspace shop’s local disk"],
+  [
+    "egress",
+    "shop",
+    { host: "api.example.com", port: "443", expiry: "1800000000" },
+    "Allows outgoing traffic to api.example.com:443 until",
+  ],
+  [
+    "publish",
+    "shop",
+    { repo: "org/shop", branch: "refs/heads/main", expected_head: "a".repeat(40), new_head: "b".repeat(40) },
+    `Pushes ${"b".repeat(40)} to refs/heads/main on org/shop`,
+  ],
+  [
+    "publish",
+    "shop",
+    {
+      repo: "org/shop",
+      branch: "refs/heads/feature",
+      expected_head: "0".repeat(40),
+      new_head: "c".repeat(40),
+    },
+    `Creates refs/heads/feature at ${"c".repeat(40)} on org/shop, only if it does not exist yet`,
+  ],
+  [
+    "publish",
+    "shop",
+    { repo: "org/shop", branch: "refs/heads/main", expected_head: "a".repeat(40), new_head: "0".repeat(40) },
+    "Deletes refs/heads/main on org/shop",
+  ],
+  [
+    "template-edit",
+    "daily",
+    { template: JSON.stringify({ budget: 12, recipe: "docs" }) },
+    "Updates template daily",
+  ],
+  ["template-edit", "daily", { template: "[1,2]" }, "Template JSON: [1,2]"],
+] as const)("summarizes %s in the default view", async (kind, target, parameters, expected) => {
+  const operation = { ...op, kind, target, parameters: parameters as Record<string, string> };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(container.querySelector("details")).not.toHaveAttribute("open");
+  const summary = container.querySelector(".change-summary")!;
+  expect(summary).toHaveTextContent(expected);
+  expect(summary).toBeVisible();
+  if (kind === "template-edit" && parameters.template.startsWith("{"))
+    expect(summary).toHaveTextContent("Sets budget to 12");
+  if (kind === "publish") {
+    if (parameters.expected_head !== "0".repeat(40))
+      expect(summary).toHaveTextContent(`Only if the branch is still at ${"a".repeat(40)}`);
+    else expect(summary).not.toHaveTextContent("still at");
+    // The sentence covers every publish field; no duplicate raw key rows.
+    expect(summary).not.toHaveTextContent("expected_head:");
+  }
+});
+it("only hides integrity fields in canonical change sets and thaw epoch", async () => {
+  const parameters = {
+    id: "future-id",
+    digest: "future-digest",
+    previous: "prior",
+    recipe_digest: "recipe",
+    epoch: "future-epoch",
+  };
+  const operation = { ...op, kind: "future-action", parameters };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  for (const [key, value] of Object.entries(parameters))
+    expect(container.querySelector(".change-summary")).toHaveTextContent(`${key}: ${value}`);
+});
+
+it("flags an unusual thaw target in the default view", async () => {
+  const operation = { ...op, kind: "thaw", target: "everything", parameters: { epoch: "ab".repeat(32) } };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".change-summary")).toHaveTextContent("Unusual target: everything");
 });
