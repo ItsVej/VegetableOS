@@ -89,6 +89,8 @@ fn manifest(
             digest: digest.into(),
         },
         created: created.into(),
+        cli: None,
+        workspace_template: None,
     };
     m.validate()?;
     Ok(m)
@@ -122,6 +124,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
         "publish" => &["--tag", "--key"],
         _ => return Err(USAGE.into()),
     };
+    let workspace_template = options.remove("--workspace-template");
+    if workspace_template.is_some() && !matches!(sub.as_str(), "manifest" | "publish") {
+        return Err(USAGE.into());
+    }
+    let cli_dir = options.remove("--cli-dir");
+    if cli_dir.is_some() && !matches!(sub.as_str(), "manifest" | "publish") {
+        return Err(USAGE.into());
+    }
     if options.len() != expected.len() || expected.iter().any(|k| !options.contains_key(k)) {
         return Err(USAGE.into());
     }
@@ -143,13 +153,17 @@ pub fn run(args: &[String]) -> Result<(), String> {
             );
         }
         "manifest" => {
-            let m = manifest(
+            let mut m = manifest(
                 get("--tag"),
                 get("--commit"),
                 Path::new(get("--iso")),
                 get("--digest"),
                 get("--created"),
             )?;
+            if let Some(dir) = cli_dir {
+                add_cli(&mut m, Path::new(dir))?;
+            }
+            add_template(&mut m, workspace_template.map(Path::new))?;
             write_new(Path::new(get("--out")), &m.canonical()?)?;
         }
         "sign" => {
@@ -168,7 +182,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             release::verify_iso(&m, File::open(get("--iso")).map_err(|e| e.to_string())?)?;
             println!("Verified {}", m.tag);
         }
-        "publish" => publish(get("--tag"), Path::new(get("--key")))?,
+        "publish" => publish(
+            get("--tag"),
+            Path::new(get("--key")),
+            cli_dir.map(Path::new),
+            workspace_template.map(Path::new),
+        )?,
         _ => return Err(USAGE.into()),
     }
     Ok(())
@@ -217,7 +236,49 @@ fn check_remote_tag(
     }
     Err("remote tag nesting exceeds limit".into())
 }
-fn publish(tag: &str, path: &Path) -> Result<(), String> {
+fn add_template(m: &mut Manifest, path: Option<&Path>) -> Result<(), String> {
+    if let Some(path) = path {
+        m.workspace_template = Some(
+            serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?,
+        );
+        m.format = 3;
+        m.validate()?;
+    }
+    Ok(())
+}
+fn add_cli(m: &mut Manifest, dir: &Path) -> Result<(), String> {
+    let mut artifacts = Vec::new();
+    for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let name = entry.file_name();
+        let Some(platform) = name.to_str().and_then(|n| n.strip_prefix("veg-")) else {
+            continue;
+        };
+        let (size, sha256) =
+            release::checksum(File::open(entry.path()).map_err(|e| e.to_string())?)?;
+        artifacts.push(release::CliArtifact {
+            platform: platform.into(),
+            size,
+            sha256,
+            url: format!(
+                "https://github.com/{REPO}/releases/download/{}/veg-{platform}",
+                m.tag
+            ),
+        });
+    }
+    artifacts.sort_by(|a, b| a.platform.cmp(&b.platform));
+    m.format = 2;
+    m.cli = Some(artifacts);
+    m.validate()
+}
+#[allow(clippy::too_many_lines)] // Keep signing and publication ordering visible together.
+fn publish(
+    tag: &str,
+    path: &Path,
+    cli_dir: Option<&Path>,
+    workspace_template: Option<&Path>,
+) -> Result<(), String> {
     if !release::valid_tag(tag) {
         return Err("invalid release tag".into());
     }
@@ -282,7 +343,21 @@ fn publish(tag: &str, path: &Path) -> Result<(), String> {
         .strip_prefix("ghcr.io/itsvej/vegetableos@")
         .ok_or("unexpected image digest origin")?;
     let created = output(Command::new("date").args(["-u", "+%Y-%m-%dT%H:%M:%SZ"]))?;
-    let m = manifest(tag, &sha, &iso, digest, &created)?;
+    let mut m = manifest(tag, &sha, &iso, digest, &created)?;
+    let mut assets = Vec::new();
+    if let Some(dir) = cli_dir {
+        for entry in fs::read_dir(dir).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let name = entry.file_name();
+            if name.to_str().is_some_and(|s| s.starts_with("veg-")) {
+                let dest = tmp.path().join(name);
+                fs::copy(entry.path(), &dest).map_err(|e| e.to_string())?;
+                assets.push(dest);
+            }
+        }
+        add_cli(&mut m, tmp.path())?;
+    }
+    add_template(&mut m, workspace_template)?;
     let bytes = m.canonical()?;
     let sig = release::hex(key.sign(&bytes).as_ref());
     release::verify(&bytes, &sig)?;
@@ -310,7 +385,8 @@ fn publish(tag: &str, path: &Path) -> Result<(), String> {
             ])
             .arg(iso)
             .arg(mp)
-            .arg(sp),
+            .arg(sp)
+            .args(assets),
     )?;
     Ok(())
 }

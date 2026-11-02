@@ -144,3 +144,18 @@ key and backup, ships the public pin, applies/verifies GitHub protections and
 fleet removal, runs a tag build, confirms current size, creates a real signed
 release and verifies the downloaded three files through CLI and browser. No
 release or external configuration was created by this implementation task.
+
+## Format 2 CLI artifacts
+
+Format 1 remains byte-for-byte verifiable. Format 2 adds `cli` after `created`,
+a nonempty list sorted by platform. Each entry has `platform`, `size`, `sha256`,
+`url` in that order. Names are `veg-PLATFORM`; URLs use the same GitHub release
+origin and tag. Sizes are at most 256 MiB. Supported platforms are x86_64/aarch64
+Linux gnu/musl and Apple Darwin. The detached manifest signature binds every
+artifact digest. Unknown fields and duplicate platforms are refused.
+
+`cargo xtask release manifest` and `publish` accept optional `--cli-dir PATH`.
+Place the corresponding trusted, locally built `veg-PLATFORM` binaries there.
+Manifest generation hashes them; publish copies them to its private staging
+directory before hashing, signing and uploading with the ISO. No CLI artifacts
+are implied when this option is absent; it emits the original format 1.

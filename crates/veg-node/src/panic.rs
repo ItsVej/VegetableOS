@@ -758,6 +758,7 @@ pub(crate) fn read_templates() -> Result<BTreeMap<String, Value>, String> {
         Err(e) => Err(e.to_string()),
     }
 }
+#[cfg(test)]
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     println!("{}", dispatch(args)?);
     Ok(())

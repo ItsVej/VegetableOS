@@ -20,6 +20,7 @@ mod snapshot;
 mod t3_access;
 mod task_token;
 mod telemetry;
+mod updates;
 mod vsock;
 mod workspace;
 
@@ -29,6 +30,12 @@ fn main() -> std::process::ExitCode {
         dashboard_console::read().map(|text| println!("{text}"))
     } else if args == ["owner-bootstrap"] {
         bootstrap::run()
+    } else if args == ["update-health"] {
+        updates::health()
+    } else if let [verb, action] = args.as_slice()
+        && verb == "update-worker"
+    {
+        updates::worker(action)
     } else if args == ["activate"] {
         veg_node::activation::run()
     } else if args == ["fleet-agent"] {
@@ -82,7 +89,7 @@ fn main() -> std::process::ExitCode {
         {
             control::generate(std::path::Path::new(output))
         } else {
-            panic::run(&args[1..])
+            control::dispatch_relay(&args[1..]).map(|v| println!("{v}"))
         }
     } else if args.first().is_some_and(|s| s == "pool") {
         pool::run(&args[1..])

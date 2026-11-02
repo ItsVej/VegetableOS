@@ -12,12 +12,19 @@ use std::{
 pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
 const USAGE: &str = "usage: cargo xtask itest <drills-all [--hermetic|--dry-run]|multinode [--hermetic]|adoption-spoofing [--hermetic]|installer [--iso <path>|--dry-run]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|monitoring|operator|changeset|recipe-codex|recipe-rakazo|runner-escape [--dry-run]|garm [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S20c in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
 
+#[allow(clippy::too_many_lines)] // Closed suite dispatch stays in one match.
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
         Some("drills-disk") if args.len() == 1 => super::devvm::offline_test("drills-disk"),
         Some("drills-restore") if args.len() == 1 => super::devvm::offline_test("drills-restore"),
         Some("drills-hub") if args.len() == 1 => super::devvm::offline_test("drills-hub"),
         Some("drills-stopped") if args.len() == 1 => super::devvm::offline_test("drills-stopped"),
+        Some("fleet-update") if args.len() == 2 && args[1] == "--hermetic" => {
+            for package in ["veg-common", "veg-node", "veg-hub"] {
+                execute(Command::new("cargo").args(["test", "-p", package, "fleet_update", "--locked", "--features", "veg-common/authz"]))?;
+            }
+            execute(Command::new("cargo").args(["test", "-p", "veg-hub", "fleet_mcp", "--locked"]))
+        }
         Some("drills-all") => drills::run(&args[1..]),
         Some("multinode") if args.len() == 2 && args[1] == "--hermetic" => {
             execute(Command::new("cargo").args(["test", "-p", "veg-hub", "multinode", "--locked"]))?;

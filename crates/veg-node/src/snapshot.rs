@@ -457,7 +457,37 @@ fn prune_class(project: &str, limit: usize, protected: &[&str], kind: Kind) -> R
     }
     Ok(())
 }
+pub(crate) fn begin_template_refresh(
+    dir: &Path,
+    template: &veg_common::release::WorkspaceTemplate,
+) -> Result<(), String> {
+    durable(
+        dir,
+        "template-refresh.json",
+        &serde_json::to_vec(template).map_err(|e| e.to_string())?,
+    )
+}
+pub(crate) fn finish_template_refresh(
+    dir: &Path,
+    template: &veg_common::release::WorkspaceTemplate,
+) -> Result<(), String> {
+    durable(
+        dir,
+        "guest-image.json",
+        &serde_json::to_vec(&json!({
+            "version":template.version.trim_start_matches("ubuntu-26.04-"),
+            "fingerprint":template.digest.trim_start_matches("sha256:")
+        }))
+        .map_err(|e| e.to_string())?,
+    )?;
+    remove(dir, "template-refresh.json")
+}
 pub(crate) fn allow_start(project: &str) -> Result<(), String> {
+    let refresh = root().join(project).join("template-refresh.json");
+    safe_path(&refresh)?;
+    if refresh.exists() {
+        return Err("template refresh recovery required; keep workspace stopped and inspect checkpoint and root image".into());
+    }
     let path = root().join(project).join("restore.json");
     safe_path(&path)?;
     if path.exists() {
@@ -1167,6 +1197,28 @@ mod tests {
             TEST_ROOT.with(|r| *r.borrow_mut() = None);
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+    #[test]
+    fn fleet_update_refresh_journal_blocks_start_until_image_record_is_durable() {
+        let dir = tempfile::tempdir().unwrap();
+        TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let workspace = directory("alpha").unwrap();
+        let template = veg_common::release::WorkspaceTemplate {
+            version: ws::TEMPLATE.into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+        };
+        begin_template_refresh(&workspace, &template).unwrap();
+        assert!(
+            allow_start("alpha")
+                .unwrap_err()
+                .contains("template refresh recovery")
+        );
+        finish_template_refresh(&workspace, &template).unwrap();
+        assert!(!workspace.join("template-refresh.json").exists());
+        let image: Value =
+            serde_json::from_slice(&fs::read(workspace.join("guest-image.json")).unwrap()).unwrap();
+        assert_eq!(image["fingerprint"], "a".repeat(64));
+        TEST_ROOT.with(|r| *r.borrow_mut() = None);
     }
     #[test]
     fn stale_guest_provenance_refuses_recreated_instance_and_fresh_create() {

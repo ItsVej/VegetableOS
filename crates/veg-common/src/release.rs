@@ -20,6 +20,32 @@ pub struct Manifest {
     pub iso: Iso,
     pub image: Image,
     pub created: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli: Option<Vec<CliArtifact>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_template: Option<WorkspaceTemplate>,
+}
+/// A locally imported Incus image; never an alias or a guest-controlled URL.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceTemplate {
+    pub version: String,
+    pub digest: String,
+}
+impl WorkspaceTemplate {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.version.strip_prefix("ubuntu-26.04-").is_some_and(|v| {
+            let parts: Vec<_> = v.split('.').collect();
+            parts.len() == 3
+                && parts
+                    .iter()
+                    .all(|p| p.parse::<u64>().is_ok_and(|n| n.to_string() == *p))
+        }) && self
+            .digest
+            .strip_prefix("sha256:")
+            .is_some_and(|d| is_hex(d, 64))
+    }
 }
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -34,6 +60,36 @@ pub struct Iso {
 pub struct Image {
     pub r#ref: String,
     pub digest: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CliArtifact {
+    pub platform: String,
+    pub size: u64,
+    pub sha256: String,
+    pub url: String,
+}
+impl CliArtifact {
+    #[must_use]
+    pub fn valid(&self, tag: &str) -> bool {
+        matches!(
+            self.platform.as_str(),
+            "x86_64-unknown-linux-gnu"
+                | "aarch64-unknown-linux-gnu"
+                | "x86_64-unknown-linux-musl"
+                | "aarch64-unknown-linux-musl"
+                | "x86_64-apple-darwin"
+                | "aarch64-apple-darwin"
+        ) && self.size > 0
+            && self.size <= 268_435_456
+            && is_hex(&self.sha256, 64)
+            && self.url
+                == format!(
+                    "https://github.com/ItsVej/VegetableOS/releases/download/{tag}/veg-{}",
+                    self.platform
+                )
+    }
 }
 
 #[must_use]
@@ -84,7 +140,22 @@ impl Manifest {
     /// # Errors
     /// A schema field is invalid.
     pub fn validate(&self) -> Result<(), String> {
-        if self.format != 1
+        let cli_valid = self.cli.as_ref().is_none_or(|artifacts| {
+            !artifacts.is_empty()
+                && artifacts.len() <= 6
+                && artifacts.iter().all(|a| a.valid(&self.tag))
+                && artifacts.windows(2).all(|w| w[0].platform < w[1].platform)
+        });
+        let format_valid = match self.format {
+            1 => self.cli.is_none() && self.workspace_template.is_none(),
+            2 => self.cli.is_some() && self.workspace_template.is_none(),
+            3 => self
+                .workspace_template
+                .as_ref()
+                .is_some_and(WorkspaceTemplate::valid),
+            _ => false,
+        };
+        if !format_valid || !cli_valid
             || !valid_tag(&self.tag)
             || !is_hex(&self.commit, 40)
             || self.iso.name != "vegetableos-live.iso"
@@ -233,5 +304,81 @@ mod tests {
             }
         }
         assert_eq!(verify(b"", "").unwrap_err(), "no release key pinned");
+    }
+}
+
+#[cfg(test)]
+mod update_tests {
+    use super::*;
+    #[test]
+    fn fleet_update_template_manifest_is_compatible_and_signed() {
+        use ring::{
+            rand::SystemRandom,
+            signature::{Ed25519KeyPair, KeyPair},
+        };
+        let mut m = parse(include_bytes!("../../../fixtures/releases/good.json")).unwrap();
+        assert!(m.workspace_template.is_none());
+        m.format = 3;
+        m.workspace_template = Some(WorkspaceTemplate {
+            version: "ubuntu-26.04-3.2.0".into(),
+            digest: format!("sha256:{}", "a".repeat(64)),
+        });
+        let key = Ed25519KeyPair::from_pkcs8(
+            Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+                .unwrap()
+                .as_ref(),
+        )
+        .unwrap();
+        let keys = [ReleaseKey {
+            label: "test".into(),
+            public_key: hex(key.public_key().as_ref()),
+        }];
+        let bytes = m.canonical().unwrap();
+        let signature = hex(key.sign(&bytes).as_ref());
+        verify_with(&keys, &bytes, &signature).unwrap();
+        m.workspace_template.as_mut().unwrap().digest = format!("sha256:{}", "b".repeat(64));
+        assert!(verify_with(&keys, &m.canonical().unwrap(), &signature).is_err());
+        m.workspace_template.as_mut().unwrap().digest = "latest".into();
+        assert!(m.validate().is_err());
+        m.workspace_template.as_mut().unwrap().digest = format!("sha256:{}", "a".repeat(64));
+        m.workspace_template.as_mut().unwrap().version = "ubuntu-26.04-03.2.0".into();
+        assert!(m.validate().is_err());
+        m.format = 1;
+        assert!(m.validate().is_err());
+    }
+    #[test]
+    fn fleet_update_v2_artifact_digests_are_signed_and_v1_stays_verifiable() {
+        use ring::{
+            rand::SystemRandom,
+            signature::{Ed25519KeyPair, KeyPair},
+        };
+        let bytes = include_bytes!("../../../fixtures/releases/good.json");
+        let mut m = parse(bytes).unwrap();
+        assert_eq!(m.canonical().unwrap(), bytes);
+        m.format = 2;
+        m.cli = Some(vec![CliArtifact {
+            platform: "x86_64-unknown-linux-gnu".into(),
+            size: 3,
+            sha256: hex(digest::digest(&digest::SHA256, b"veg").as_ref()),
+            url: format!(
+                "https://github.com/ItsVej/VegetableOS/releases/download/{}/veg-x86_64-unknown-linux-gnu",
+                m.tag
+            ),
+        }]);
+        let key = Ed25519KeyPair::from_pkcs8(
+            Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+                .unwrap()
+                .as_ref(),
+        )
+        .unwrap();
+        let keys = vec![ReleaseKey {
+            label: "ephemeral test".into(),
+            public_key: hex(key.public_key().as_ref()),
+        }];
+        let canonical = m.canonical().unwrap();
+        let signature = hex(key.sign(&canonical).as_ref());
+        verify_with(&keys, &canonical, &signature).unwrap();
+        m.cli.as_mut().unwrap()[0].sha256 = "f".repeat(64);
+        assert!(verify_with(&keys, &m.canonical().unwrap(), &signature).is_err());
     }
 }

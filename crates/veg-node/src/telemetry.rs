@@ -407,9 +407,9 @@ mod tests {
             assert!(relay_refused(&args));
             assert_eq!(execute(args)["error"], "control verb is local only");
         }
-        assert!(!relay_refused(&["templates".into()]));
+        assert!(!relay_refused(&["update-status".into()]));
         assert!(relay_refused(&["unknown-command".into()]));
-        assert!(relay_refused(&["templates".into(), "extra".into()]));
+        assert!(relay_refused(&["update-status".into(), "extra".into()]));
     }
     #[test]
     fn timeout_is_unknown() {

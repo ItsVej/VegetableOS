@@ -159,7 +159,7 @@ RUN set -eu; \
     if [ "$#" -ne 1 ]; then echo 'Expected exactly one kernel for initramfs regeneration'; exit 1; fi; \
     kver=${1##*/}; \
     DRACUT_NO_XATTR=1 dracut --no-hostonly --reproducible -f "$1/initramfs.img" "$kver"; \
-    systemctl enable vegetableos-adoption.service vegetableos-adoption-config.service vegetableos-adoption-config.timer \
+    systemctl enable vegetableos-update-health.service vegetableos-adoption.service vegetableos-adoption-config.service vegetableos-adoption-config.timer \
         vegetableos-activation.service vegetableos-activation.path vegetableos-fleet-agent.service \
         vegetableos-ledger-export.timer vegetableos-monitoring.timer vegetableos-hub.service vegetableos-facts.service vegetableos-facts.timer vegetableos-snapshots.timer \
         vegetableos-console.service vegetableos-console.timer vegetableos-egress.service; \

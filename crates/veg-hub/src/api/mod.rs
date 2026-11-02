@@ -16,8 +16,13 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+mod updates;
+
 pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/status"),
+    ("get", "/owner/updates"),
+    ("post", "/owner/updates"),
+    ("post", "/owner/updates/packages"),
     ("get", "/owner/nodes"),
     ("get", "/owner/ledgers"),
     ("get", "/owner/nodes/{node}/bot"),
@@ -56,6 +61,9 @@ fn routes(inbox: Shared) -> Router {
     // ROUTES is also the router's source of truth: undocumented routes cannot be mounted.
     for (method, path) in ROUTES {
         let handler = match (*method, *path) {
+            ("get", "/owner/updates") => get(updates::plan),
+            ("post", "/owner/updates") => post(updates::prepare),
+            ("post", "/owner/updates/packages") => post(updates::packages),
             ("get", "/owner/nodes/{node}/bot") => get(bot_status),
             ("post", "/owner/nodes/{node}/bot") => post(bot_request),
             ("get", "/owner/status") => get(|| async { Json(json!({"status":"ok"})) }),
@@ -190,7 +198,8 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         ("GET", "/owner/status") => Route::OwnerStatus,
         (
             "GET",
-            "/owner/approvals"
+            "/owner/updates"
+            | "/owner/approvals"
             | "/owner/nodes"
             | "/owner/ledgers"
             | "/owner/nodes/{node}/bot"
@@ -206,7 +215,9 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         ("POST", "/owner/approvals") => Route::RelayAssertion,
         (
             "POST",
-            "/owner/nodes/{node}/bot"
+            "/owner/updates"
+            | "/owner/updates/packages"
+            | "/owner/nodes/{node}/bot"
             | "/owner/nodes/{node}/templates/{name}"
             | "/owner/nodes/{node}/thaw"
             | "/owner/nodes/{node}/tasks/{task}/clear-pause",
@@ -310,9 +321,10 @@ fn outcome_unknown() -> (StatusCode, String) {
     )
 }
 async fn approvals(State(s): State<Shared>) -> Json<Value> {
+    let mut inbox = s.lock().await;
+    updates::prune(&mut inbox);
     Json(json!(
-        s.lock()
-            .await
+        inbox
             .requests
             .iter()
             .map(|(node, body)| json!({"node":node,"canonical":body}))
@@ -328,6 +340,7 @@ struct Approval {
 async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Value> {
     let canonical = json!({"operation":a.operation,"assertion":a.assertion});
     let op = &a.operation;
+    updates::prune(&mut *s.lock().await);
     if !s
         .lock()
         .await
@@ -336,6 +349,14 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
         .any(|(n, v)| n == &op.node && v["operation"] == canonical["operation"])
     {
         return Err(error("operation is not pending"));
+    }
+    if updates::is_batch(&canonical["operation"]) {
+        let result = updates::approve(s.clone(), a).await;
+        s.lock()
+            .await
+            .requests
+            .retain(|(_, v)| v["operation"] != canonical["operation"]);
+        return result;
     }
     let result = node(
         s.clone(),

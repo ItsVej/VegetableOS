@@ -1,0 +1,100 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { expect, it, vi } from "vitest";
+import { UpdateNotice, Updates, updateStatus } from "./updates";
+
+it("prepares a batch only for selected machines and sends no assertion", async () => {
+  const fetch = vi.fn(async (_path: string, options?: RequestInit) => ({
+    ok: true,
+    json: async () =>
+      options?.method === "POST"
+        ? {}
+        : [
+            {
+              node: "node-a",
+              name: "XPS",
+              result: {
+                current_version: "v1",
+                available: true,
+                checked_at: 1,
+                target: { version: "v2", image_digest: `sha256:${"a".repeat(64)}` },
+                progress: { state: "available" },
+              },
+            },
+          ],
+  }));
+  vi.stubGlobal("fetch", fetch);
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Updates />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByLabelText("XPS")).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Update garden" }));
+  await waitFor(() =>
+    expect(fetch.mock.calls.some(([url, opts]) => url === "/owner/updates" && opts?.method === "POST")).toBe(
+      true,
+    ),
+  );
+  const call = fetch.mock.calls.find(([, opts]) => opts?.method === "POST");
+  expect(JSON.parse(String(call?.[1]?.body))).toEqual({ nodes: ["node-a"] });
+  expect(await screen.findByText(/Ready to review/)).toBeVisible();
+});
+
+it("shows release availability and lifecycle outcomes without raw available progress", () => {
+  const result = {
+    available: true,
+    target: { version: "v2" },
+    progress: { state: "available" },
+  } as Parameters<typeof updateStatus>[0];
+  expect(updateStatus(result)).toBe("Update available v2");
+  for (const [state, label] of Object.entries({
+    staged: "Staged",
+    restarting: "Restarting",
+    healthy: "Healthy",
+    rolled_back: "Rolled back",
+    failed: "Failed",
+  })) {
+    expect(updateStatus({ ...result, progress: { state } })).toBe(label);
+  }
+  expect(updateStatus({ ...result, available: false })).toBe("Up to date");
+});
+
+it("shows stopped rollout errors and prevents selecting a kept staged image", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => [
+        {
+          node: "node-a",
+          name: "Carrot",
+          result: {
+            current_version: "v1",
+            available: true,
+            target: { version: "v2" },
+            progress: { state: "undo_failed", error: "Inspect staged deployment" },
+            rollout: { state: "failed", error: "UNDO FAILED on Carrot" },
+          },
+        },
+      ],
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <>
+        <UpdateNotice />
+        <Updates />
+      </>
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Needs inspection: staged image kept")).toBeVisible();
+  expect(screen.getByText("Rollout: stopped")).toBeVisible();
+  expect(screen.getAllByText(/^Rollout:/)).toHaveLength(1);
+  expect(screen.getByText("UNDO FAILED on Carrot")).toBeVisible();
+  expect(screen.getByText("Inspect staged deployment")).toBeVisible();
+  expect(screen.getByLabelText("Carrot")).toBeDisabled();
+  expect(screen.getByLabelText("Carrot")).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Update garden" })).toBeDisabled();
+  expect(screen.queryByRole("link", { name: /Update available/ })).toBeNull();
+});

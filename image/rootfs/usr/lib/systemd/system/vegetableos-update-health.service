@@ -1,0 +1,12 @@
+[Unit]
+Description=Validate approved OS boot and roll back unhealthy deployments
+After=incus.service veg-broker.service vegetableos-fleet-agent.service
+Before=boot-complete.target systemd-bless-boot.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/veg-node update-health
+TimeoutStartSec=7min
+UMask=0077
+[Install]
+WantedBy=multi-user.target
+RequiredBy=boot-complete.target systemd-bless-boot.service

@@ -18,13 +18,20 @@ export function ApprovalScreen({
   credentialId,
   submit,
   machineDisplayName = "This machine",
+  machineNames,
 }: {
   machineDisplayName?: string;
+  machineNames?: (node: string) => string;
   pending: Pending;
   credentialId: string;
   submit: (assertion: unknown) => Promise<unknown>;
 }) {
-  const machineName = (_node: string) => machineDisplayName;
+  const machineName = (node: string) =>
+    node === "batch"
+      ? "Selected machines"
+      : node === pending.operation.node
+        ? machineDisplayName
+        : (machineNames?.(node) ?? node);
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 1000);
@@ -52,6 +59,17 @@ export function ApprovalScreen({
     return <p role="alert">Invalid operation. Refusing to sign.</p>;
   }
   const op = pending.operation;
+  let updateNodes: string[] = [];
+  if (op.kind === "os-update") {
+    try {
+      const nodes: unknown = JSON.parse(op.parameters.nodes ?? "null");
+      if (!Array.isArray(nodes) || !nodes.length || !nodes.every((n) => typeof n === "string"))
+        throw new Error("Invalid update selection");
+      updateNodes = nodes;
+    } catch {
+      return <p role="alert">Invalid update selection. Refusing to sign.</p>;
+    }
+  }
   let diff: Record<string, unknown> = {};
   try {
     diff = JSON.parse(op.parameters.canonical_diff ?? "{}");
@@ -96,12 +114,46 @@ export function ApprovalScreen({
         )}
         <section className="change-summary">
           <h3>What will change</h3>
+          {op.kind === "os-update" && (
+            <section className="update-selection" aria-label="OS update selection">
+              <p>
+                Update these machines to VegetableOS {visibleText(op.parameters.version ?? "", true)}. Running
+                tasks stop before each machine restarts. The hub updates last.
+              </p>
+              <p>Machines:</p>
+              <ul>
+                {updateNodes.map((id) => (
+                  <li key={id}>
+                    <VegIcon name={machineNames?.(id) ?? id} />
+                    <span>
+                      {visibleText(machineNames?.(id) ?? id, true)}
+                      <small>
+                        <code>{visibleText(id, true)}</code>
+                      </small>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+
+              <p>Full image digest:</p>
+              <code className="update-digest">{visibleText(op.parameters.image_digest ?? "", true)}</code>
+              <p>Manifest digest:</p>
+              <code className="update-digest">{visibleText(op.parameters.manifest_digest ?? "", true)}</code>
+              <p>Every selected machine verifies this approval and the signed release before staging.</p>
+            </section>
+          )}
+
+          {op.kind === "os-update" && (op.node !== "batch" || op.target !== "fleet") && (
+            <p className="deletion-warning">
+              Unusual OS update node or target: {visibleText(op.node, true)} / {visibleText(op.target, true)}
+            </p>
+          )}
           {/* The node always signs thaw/node and rotate-owner/owner; anything else is unusual and shown. */}
           {((op.kind === "thaw" && op.target !== "node") ||
             (op.kind === "rotate-owner" && op.target !== "owner")) && (
             <p className="deletion-warning">Unusual target: {visibleText(op.target, true)}</p>
           )}
-          {op.kind !== "change-set" && (
+          {op.kind !== "change-set" && op.kind !== "os-update" && (
             <p>
               {op.kind === "thaw"
                 ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
@@ -129,16 +181,24 @@ export function ApprovalScreen({
               Restore cannot undo this push.
             </p>
           )}
-          <ChangeParameters kind={op.kind} parameters={op.parameters} now={now} />
+          {op.kind !== "os-update" && (
+            <ChangeParameters kind={op.kind} parameters={op.parameters} now={now} />
+          )}
         </section>
         <dl className="approval-facts">
           <div>
-            <dt>Machine</dt>
+            <dt>{op.kind === "os-update" ? "Machines" : "Machine"}</dt>
             <dd>
-              <VegIcon name={machineName(op.node)} /> {machineName(op.node)}
-              <small>
-                <code>{visibleText(op.node, true)}</code>
-              </small>
+              {op.kind === "os-update" ? (
+                <>{updateNodes.length} selected</>
+              ) : (
+                <>
+                  <VegIcon name={machineName(op.node)} /> {machineName(op.node)}
+                  <small>
+                    <code>{visibleText(op.node, true)}</code>
+                  </small>
+                </>
+              )}
             </dd>
           </div>
           {workspace && (
@@ -154,7 +214,7 @@ export function ApprovalScreen({
             </div>
           )}
         </dl>
-        <details>
+        <details open={op.kind === "os-update"}>
           <summary>Technical details</summary>
           <section aria-label="Signed operation">
             <dl className="operation">
@@ -223,7 +283,10 @@ export function ApprovalScreen({
           </Button>
         </div>
         <p className="verify-note">
-          {machineName(op.node)} checks your passkey itself. Only you can approve — the assistant cannot.
+          {op.kind === "os-update"
+            ? "Every selected machine checks your passkey itself."
+            : `${machineName(op.node)} checks your passkey itself.`}{" "}
+          Only you can approve — the assistant cannot.
         </p>
         {op.kind === "restore" && (
           <p>Restoring brings back the local disk only. It cannot undo pushes, messages or spend.</p>

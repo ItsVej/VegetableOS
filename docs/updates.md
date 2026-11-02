@@ -1,0 +1,133 @@
+# Fleet updates
+
+Decision 54 defines the update policy. In Settings → Updates, check each machine,
+select the ones to update, then choose **Update garden**. The approval screen
+shows the selected node identities, release version and complete image and
+manifest digests. One passkey assertion covers that exact batch. Each node checks
+its own pinned owner, origin, RP ID hash, expiry and single-use operation before
+staging. An owner session or fleet MCP cannot authorize an OS update.
+
+Nodes verify the detached Ed25519 release signature using [pinned release
+keys](../releases/keys.json). The list ships empty: OS checks and staging refuse
+with **no release key pinned yet**. Provision a production key through the
+[signed release procedure](releases.md). A local source never bypasses verification.
+
+The default source is
+`https://github.com/ItsVej/VegetableOS/releases/latest/download`. Local root may
+set `/etc/vegetableos/update-source` to another HTTPS asset directory, a directory
+containing `manifest.json` and `manifest.json.sig`, or a manifest file (with its
+`.sig` sidecar). Keep the source root-owned and not writable by guests or the hub.
+Offline benches use the same format and pinned production keys. Test keys belong
+only in hermetic fixtures, never in production pins.
+
+Only the manifest's registry reference with `@sha256:…` is passed to `bootc switch`.
+Tags are never upgrade inputs. Stage persists a durable pending-health marker before bootc can create a deployment, and does not reboot. Apply stops workspace task
+bindings and cleanly stops VMs, then
+reboots through a fixed root service. The health service checks Incus, broker and
+fleet agent plus the booted digest for up to five minutes. If the bootloader already returned to the previous digest, health records `rolled_back` without another rollback. Otherwise an unhealthy approved
+boot triggers `bootc rollback` and reboot. The following boot records the rollback
+outcome. An unapproved boot has no pending-health marker and cannot trigger this
+recovery flow. No update repartitions disks or installs Homebrew on the host.
+
+The hub stages all selected nodes, applies one at a time and waits for health;
+it updates itself last. Rollback, failure or timeout stops further nodes.
+Node update state is durable; the hub's running orchestration is in memory.
+After an unexpected hub restart, inspect every machine's progress before
+requesting another update. Never automatically replay an ambiguous operation.
+Real bootc staging, health checks and rollback still require validation on hardware.
+
+**Update workspace packages (template refresh)** moves each workspace to the
+release's signed workspace template. Format 3 adds an optional-in-older-formats
+`workspace_template` object containing `version` and an immutable Incus image
+`digest` (`sha256:…`); formats 1 and 2 remain verifiable and report that no
+workspace template is available. Pass a JSON object with these two fields to `cargo xtask release manifest` or
+`publish` with `--workspace-template PATH` to include it before signing.
+Import that exact image locally on each node
+before refreshing; the update never follows an image alias or downloads through
+a new guest egress route. The template version must match the node's supported
+configuration version; update VegetableOS first when necessary.
+
+A checkpoint snapshot comes first. The existing explicit template-upgrade path
+validates isolation and records snapshot compatibility, then Incus refreshes only
+the root disk from a stopped, networkless instance of the signed fingerprint.
+The copy uses `instance_only` to preserve existing checkpoint snapshots; direct
+Incus rebuild cannot run while snapshots exist. The separately attached `/workspace`
+data disk, its size, and the VM's isolation configuration stay intact. The
+workspace stays stopped after refresh. An interrupted root refresh leaves a durable
+marker that blocks startup; inspect the checkpoint and root image before recovery.
+Active task bindings refuse unless explicitly forced through the API, even when
+the VM is stopped. Forced refresh pauses broker tasks before stopping the VM.
+Checkpoint failure blocks the root refresh. Results are reported per workspace.
+
+Template moves retain the same egress and credentials and require no passkey;
+the existing metadata-upgrade path requires none. The template deliberately
+removes apt sources and has no Homebrew. No in-guest apt/brew upgrade runs and no
+update widens egress or adds repositories or credentials. Brew is future work only
+if the agent toolkit adds it. Restore covers local disk only and cannot undo
+pushes, messages or spend.
+
+`veg update --check` reads the fleet plan through `VEG_HUB_URL` (the HTTPS dashboard
+origin). `--os-only` prepares an OS approval and prints the dashboard link;
+`--workspaces-only` selects workspace maintenance. `--yes` never authorizes OS
+changes. Owner HTTP authentication is still required; if the CLI cannot reach an
+authenticated owner API, use the dashboard. The optional `VEG_OWNER_COOKIE_FILE` supplies the already authenticated owner browser session cookies as one Cookie header from a private 0600 file owned by the calling user. Keep it on the owner computer or node only; never put it in a workspace, source checkout or ledger. Expired sessions must be renewed through dashboard sign-in. `--self` verifies the configured release
+(`VEG_RELEASE_SOURCE`, default as above). Format-1 manifests list no CLI artifact, so the CLI explains that limitation. Format 2 may list platform binaries with signed sizes, SHA-256 digests and release asset URLs. Self-update verifies the chosen artifact before atomically replacing the binary; absent platforms leave it intact.
+
+## Approval timing and failure recovery
+
+An assertion expires 900 seconds after the request is issued, including owner
+review time. The hub first asks **every** selected node in parallel to verify and consume it;
+no image pull or staging starts until all nodes accept. Release verification and
+local approval consumption happen in this phase; they must finish before expiry.
+If expiry occurs mid-batch or any node refuses, nothing is staged. The hub sends undo to the nodes that consumed, clearing their approval. Request a fresh
+approval; consumed assertions are never retried. Staging and rolling apply may
+continue after expiry because authorization was already consumed on every node.
+
+After all nodes consume, the approval POST returns with `state=staging`.
+A spawned task owns staging, undo and rolling apply, independently of the HTTP
+connection. The Updates plan exposes its in-memory `result.rollout` state and
+error beside each node's durable `progress` (read by `update-status`).
+Stage failures undo every attempted node in reverse order, including the failing
+node whose reply might be lost. Apply failure, failed/rolled-back health and the
+600-second wait timeout undo every remaining staged node in reverse order.
+A node whose apply was attempted is excluded because reboot may be in flight.
+Nodes already on the target release are refused before approval consumption.
+
+**Composefs undo limitation (bootc 1.17.1):** no safe discard-only command was
+established for the pinned image. On the ProBook bench, read-only throwaway
+containers of the exact Fedora base from [the Containerfile](../image/Containerfile)
+(`quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c`)
+reported `bootc 1.17.1`. Evidence: `bootc --help`, `bootc rollback --help`,
+`bootc edit --help` and `bootc loader-entries --help` captured on 2026-11-02.
+Rollback help says it discards staging **and changes boot ordering**; its options
+offer no discard-only mode. Edit changes the host specification, and loader-entries
+only manages kernel options. None documents a safe composefs-only discard.
+The installed image deletes the OSTree sysroot, so `ostree admin cleanup` is
+inapplicable. We do not substitute rollback or manipulate deployment files.
+
+Undo therefore clears an unstaged approval, but **fails closed for pending
+deployments**, recording `undo_failed` and an explicit operator-inspection error.
+The hub reports `UNDO FAILED` and retains the rollout error. `pending_health`
+stays set so an incidental boot is still health-checked. A healthy incidental boot
+into the kept image is blessed and stays running, without the apply path pausing
+tasks or stopping VMs. An unhealthy boot requests rollback. A stopped rollout
+does **not** guarantee removal of staged deployments; inspect affected nodes before
+rebooting. A composefs-native discard requires verified support before enabling it.
+The health unit is required by both `boot-complete.target` and
+`systemd-bless-boot.service`, with ordering before both: health failure blocks
+automatic blessing.
+The inbox removes failed requests and drops expired OS-update entries. Only an
+`os-update` operation for node `batch` and target `fleet` is a batch request.
+
+## Live hardware evidence still required
+
+- Prove Incus refresh preserves existing root snapshots (including the new
+  checkpoint), devices and configuration, and refreshes a 12 GiB source onto
+  the existing root. Hermetic request-body assertions do not prove these semantics.
+- Prove real bootc switch and rollback on composefs/systemd-boot; staged discard remains unsupported as described above.
+- Prove `systemd-bless-boot good` behavior without boot counting. If it is
+  unavailable or errors after digest and service checks pass, health logs and
+  records the warning and marks the boot healthy; it does not stay pending forever.
+- Prove health-unit ordering against Incus, broker, fleet agent and
+  `boot-complete.target` on real boots, including fallback boots.
+- Exercise CLI and browser approval against a deployed owner API.

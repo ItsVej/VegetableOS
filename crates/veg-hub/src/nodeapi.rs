@@ -26,6 +26,7 @@ pub struct Inbox {
     pub(crate) monitoring: Option<Arc<std::sync::Mutex<crate::rollup::Store>>>,
     pub(crate) push: Option<Arc<crate::push::Push>>,
     pub(crate) telemetry: BTreeMap<String, serde_json::Value>,
+    pub(crate) update_rollout: serde_json::Value,
     pub(crate) requests: Vec<(String, serde_json::Value)>,
 }
 #[derive(Clone, Debug)]

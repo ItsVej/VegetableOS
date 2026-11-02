@@ -50,11 +50,58 @@ async function verifyMetadata(
   const bytes = new Uint8Array(await manifest.arrayBuffer());
   const text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   const m: unknown = JSON.parse(text);
-  exact(m, ["format", "tag", "commit", "iso", "image", "created"]);
+  const format = m && typeof m === "object" && "format" in m ? m.format : null;
+  const hasCli = format === 2 || (format === 3 && m && typeof m === "object" && "cli" in m);
+  exact(m, [
+    "format",
+    "tag",
+    "commit",
+    "iso",
+    "image",
+    "created",
+    ...(hasCli ? ["cli"] : []),
+    ...(format === 3 ? ["workspace_template"] : []),
+  ]);
+  if (format === 3) {
+    exact(m.workspace_template, ["version", "digest"]);
+    const template = m.workspace_template;
+    if (
+      typeof template.version !== "string" ||
+      !/^ubuntu-26[.]04-(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$/.test(template.version) ||
+      template.version
+        .slice("ubuntu-26.04-".length)
+        .split(".")
+        .some((v) => BigInt(v) > 18446744073709551615n) ||
+      typeof template.digest !== "string" ||
+      !/^sha256:[a-f0-9]{64}$/.test(template.digest)
+    )
+      throw new ReleaseVerificationError("manifest", "Invalid release manifest");
+  }
+  if (hasCli) {
+    if (!Array.isArray(m.cli) || !m.cli.length || m.cli.length > 6)
+      throw new ReleaseVerificationError("manifest", "Invalid release manifest");
+    let previous = "";
+    for (const item of m.cli) {
+      exact(item, ["platform", "size", "sha256", "url"]);
+      if (
+        typeof item.platform !== "string" ||
+        !/^(x86_64|aarch64)-(unknown-linux-(gnu|musl)|apple-darwin)$/.test(item.platform) ||
+        item.platform <= previous ||
+        !Number.isSafeInteger(item.size) ||
+        Number(item.size) <= 0 ||
+        Number(item.size) > 268435456 ||
+        typeof item.sha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(item.sha256) ||
+        item.url !== `https://github.com/ItsVej/VegetableOS/releases/download/${m.tag}/veg-${item.platform}`
+      )
+        throw new ReleaseVerificationError("manifest", "Invalid release manifest");
+      previous = item.platform;
+    }
+  }
   exact(m.iso, ["name", "size", "sha256", "url"]);
   exact(m.image, ["ref", "digest"]);
   if (
-    m.format !== 1 ||
+    (m.format !== 1 && m.format !== 2 && m.format !== 3) ||
     typeof m.tag !== "string" ||
     !/^v[a-zA-Z0-9._-]*$/.test(m.tag) ||
     m.tag.length > 128 ||

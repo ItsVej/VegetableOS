@@ -389,7 +389,7 @@ impl Broker {
                         paused.remove(task);
                         recovered_overruns.remove(task);
                     }
-                    "overrun_pause_set" => {
+                    "overrun_pause_set" | "update_pause_set" => {
                         paused.insert(task.clone());
                         recovered_overruns.remove(task);
                     }
@@ -557,7 +557,11 @@ impl Broker {
                     detail: Some(d),
                     request,
                     ..
-                } if t == task && d == "overrun_pause_set" => Some(request),
+                } if t == task
+                    && matches!(d.as_str(), "overrun_pause_set" | "update_pause_set") =>
+                {
+                    Some(request)
+                }
                 _ => None,
             })
             .ok_or("pause record unavailable".into())
@@ -737,8 +741,39 @@ impl Broker {
             *n = n.saturating_sub(1);
         }
     }
-    /// Node calls this while the restored VM remains stopped, before removing
-    /// broker-refresh-required. All old workspace tokens are durably revoked.
+    /// Root update control: durably pause bound tasks before clean VM shutdown.
+    pub fn pause_workspace(&mut self, workspace: &str) -> Result<()> {
+        if !id(workspace) {
+            return Err("invalid workspace".into());
+        }
+        let tasks: std::collections::BTreeSet<_> = self
+            .tokens
+            .values()
+            .filter(|b| b.workspace == workspace)
+            .map(|b| b.task.clone())
+            .collect();
+        for task in tasks {
+            self.ledger.append(
+                "local",
+                "broker",
+                Trust::Trusted,
+                Payload::Decision {
+                    task: task.clone(),
+                    outcome: DecisionOutcome::Deny,
+                    rule: RuleCode::PolicyDenied,
+                    detail: Some("update_pause_set".into()),
+                    reservation: None,
+                    request: random()?,
+                    operation_digest: None,
+                },
+                None,
+            )?;
+            self.paused.insert(task.clone());
+            self.tokens.retain(|_, b| b.task != task);
+        }
+        self.save_tokens()
+    }
+    /// Node calls this behind the restore barrier; old tokens are durably revoked.
     pub fn invalidate_workspace(&mut self, workspace: &str) -> Result<()> {
         self.tokens.retain(|_, b| b.workspace != workspace);
         self.save_tokens()

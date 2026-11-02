@@ -2304,3 +2304,110 @@ input[type="checkbox"] {
   flex-wrap: wrap;
   overflow-wrap: anywhere;
 }
+
+.update-rollout {
+  margin-top: 1.5rem;
+  overflow-wrap: anywhere;
+}
+.update-rollout p {
+  margin: 0.35rem 0 0;
+}
+.update-machines {
+  margin: 1.5rem 0;
+  border-block: 1px solid var(--border);
+}
+.update-machine {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  padding: 1.25rem 0;
+}
+.update-machine + .update-machine {
+  border-top: 1px solid var(--border);
+}
+.update-machine input[type="checkbox"] {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  margin: 0;
+}
+.update-machine > .veg-icon {
+  width: 28px;
+  height: 28px;
+  flex: 0 0 auto;
+}
+.update-identity {
+  flex: 1;
+  min-width: 10rem;
+}
+.update-identity p,
+.update-state p {
+  margin: 0.35rem 0 0;
+}
+.update-state {
+  flex: 0 1 26rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.update-state p {
+  flex-basis: 100%;
+  text-align: right;
+}
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+.update-selection > p {
+  margin: 1.5rem 0 0.5rem;
+}
+.update-selection ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+.update-selection li {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.update-selection small {
+  display: block;
+  font-size: 0.75rem;
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.update-digest {
+  display: block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+}
+#updates details {
+  margin-top: 1.5rem;
+}
+#updates details label {
+  display: block;
+  margin: 1rem 0;
+}
+@media (max-width: 600px) {
+  .update-machine {
+    flex-wrap: wrap;
+    gap: 0.75rem;
+  }
+  .update-state {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    padding-left: 4.5rem;
+  }
+  .update-state p {
+    text-align: left;
+  }
+}

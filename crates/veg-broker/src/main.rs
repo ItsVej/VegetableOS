@@ -101,6 +101,10 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                     &b.reissue_workspace(v["workspace"].as_str().ok_or("workspace")?)?,
                 )
                 .map_err(|e| e.to_string())?),
+                Some("pause_workspace") => {
+                    b.pause_workspace(v["workspace"].as_str().ok_or("workspace")?)?;
+                    Ok("ok".into())
+                }
                 Some("invalidate_workspace") => {
                     b.invalidate_workspace(v["workspace"].as_str().ok_or("workspace")?)?;
                     Ok("ok".into())

@@ -13,6 +13,7 @@ import { Notifications } from "./notifications";
 import { Panic } from "./panic";
 import { LedgerExport } from "./records";
 import { Icon } from "./shell";
+import { Updates } from "./updates";
 import { Today } from "./today";
 import { Button } from "./ui/button";
 import { approvalTitle, useMachineNames } from "./vegetables";
@@ -195,8 +196,10 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
                           : "Change from hub"}
                       </strong>
                       <small>
-                        {machineName(row?.canonical?.operation?.node ?? "")} ·{" "}
-                        <span className="state-pill">Pending</span>
+                        {row?.canonical?.operation?.node === "batch"
+                          ? "Selected machines"
+                          : machineName(row?.canonical?.operation?.node ?? "")}{" "}
+                        · <span className="state-pill">Pending</span>
                       </small>
                     </span>
                   </Button>
@@ -209,6 +212,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
                 <QueueCardBoundary key={JSON.stringify(row)}>
                   <QueueCard
                     row={row}
+                    machineNames={machineName}
                     machineDisplayName={machineName(row?.canonical?.operation?.node ?? "")}
                     credentialId={credentialId}
                     onDelivered={(message) => {
@@ -232,6 +236,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
             <h2>Passkey</h2>
             <p>Every approval needs your passkey. Your machines verify it themselves.</p>
           </section>
+          <Updates />
           <Notifications />
           <Bot />
         </>
@@ -310,12 +315,14 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
 function QueueCard({
   row,
   machineDisplayName,
+  machineNames,
   credentialId,
   onDelivered,
   refresh,
 }: {
   row: Queue[number];
   machineDisplayName: string;
+  machineNames: (node: string) => string;
   credentialId: string;
   onDelivered: (message: string) => void;
   refresh: () => Promise<void>;
@@ -325,6 +332,7 @@ function QueueCard({
       <ApprovalScreen
         pending={row.canonical}
         machineDisplayName={machineDisplayName}
+        machineNames={machineNames}
         credentialId={credentialId}
         submit={async (assertion) => {
           const result = await api.approve({

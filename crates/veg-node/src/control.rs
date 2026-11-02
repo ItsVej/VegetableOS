@@ -175,6 +175,11 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "prepare-thaw"
                 | "paused-tasks"
                 | "bot-status"
+                | "update-check"
+                | "update-apply"
+                | "update-stage"
+                | "update-undo"
+                | "update-status"
         ),
         [verb, body] if verb == "adoption-mint" => {
             serde_json::from_str::<veg_common::adoption_control::Mint>(body)
@@ -190,6 +195,20 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 && serde_json::from_str::<Value>(body).is_ok_and(|v| {
                     matches!(v["action"].as_str(), Some("status" | "start" | "finish"))
                 })
+        }
+        [verb, body] if verb == "update-prepare" => serde_json::from_str::<Vec<String>>(body)
+            .is_ok_and(|nodes| {
+                !nodes.is_empty()
+                    && nodes.len() <= 64
+                    && nodes.iter().all(|n| veg_common::validation::valid_team(n))
+            }),
+        [verb, force] if verb == "update-packages-all" => {
+            matches!(force.as_str(), "true" | "false")
+        }
+        [verb, body] if verb == "update-consume" => object(body),
+        [verb, name, force] if verb == "update-packages" => {
+            crate::workspace::validate_name(name).is_ok()
+                && matches!(force.as_str(), "true" | "false")
         }
         [verb, body] if verb == "request-bot" => object(body),
         [verb, body] if verb == "apply" => {
@@ -263,8 +282,43 @@ fn request(socket: &mut UnixStream) -> Result<Value, String> {
     }
     let args: Vec<String> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     validate(&args)?;
+    dispatch(&args)
+}
+// Verbs only the local hub may send over the peer-checked socket. The fleet relay runs
+// `veg-node control` on remote nodes and must never reach them.
+const LOCAL_ONLY: &[&str] = &[
+    "bootstrap",
+    "adoption-fence",
+    "adoption-mint",
+    "adoption-sign",
+];
+pub(crate) fn dispatch_relay(args: &[String]) -> Result<Value, String> {
+    if args
+        .first()
+        .is_some_and(|verb| LOCAL_ONLY.contains(&verb.as_str()))
+    {
+        return Err("control verb is local only".into());
+    }
+    dispatch(args)
+}
+pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
+    if !cfg!(test) && crate::init::effective_uid()? != "0" {
+        return Err("control requires root".into());
+    }
+    validate(args)?;
     match args[0].as_str() {
         "bootstrap" => bootstrap_relay(&args[1]),
+        "update-packages-all" => crate::updates::all_packages(args[1] == "true"),
+        "update-check" => crate::updates::check(),
+        "update-status" => crate::updates::status(),
+        "update-apply" => crate::updates::apply(),
+        "update-prepare" => crate::updates::prepare(
+            &serde_json::from_str::<Vec<String>>(&args[1]).map_err(|e| e.to_string())?,
+        ),
+        "update-consume" => crate::updates::consume(&args[1]),
+        "update-stage" => crate::updates::stage(),
+        "update-undo" => crate::updates::undo(),
+        "update-packages" => crate::updates::packages(&args[1], args[2] == "true"),
         "adoption-fence" => adoption_fence(),
         "adoption-mint" => {
             adoption_mint(serde_json::from_str(&args[1]).map_err(|e| e.to_string())?)
@@ -272,7 +326,7 @@ fn request(socket: &mut UnixStream) -> Result<Value, String> {
         "adoption-sign" => {
             adoption_sign(&serde_json::from_str(&args[1]).map_err(|e| e.to_string())?)
         }
-        _ => crate::panic::dispatch(&args),
+        _ => crate::panic::dispatch(args),
     }
 }
 fn bootstrap_relay(body: &str) -> Result<Value, String> {
@@ -360,6 +414,10 @@ mod tests {
         }
         assert!(validate(&["bootstrap".into(), " ".repeat(16385)]).is_err());
         assert!(validate(&["bootstrap".into()]).is_err());
+        for verb in LOCAL_ONLY {
+            let refused = dispatch_relay(&[(*verb).into(), "{}".into()]).unwrap_err();
+            assert_eq!(refused, "control verb is local only");
+        }
     }
     #[test]
     fn publisher_paths_are_exact_and_cannot_inject_unit_syntax() {

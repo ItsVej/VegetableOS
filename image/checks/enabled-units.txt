@@ -57,3 +57,4 @@ vegetableos-hub.service
 vegetableos-ledger-export.timer
 vegetableos-monitoring.timer
 vegetableos-snapshots.timer
+vegetableos-update-health.service

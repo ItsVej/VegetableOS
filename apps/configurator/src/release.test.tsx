@@ -100,3 +100,46 @@ it.each([
     ),
   ).rejects.toThrow("Invalid release manifest");
 });
+
+it.each([2, 3])("verifies format %i metadata and refuses a swapped digest", async (format) => {
+  vi.stubGlobal("crypto", webcrypto);
+  const manifest = JSON.parse(readFileSync("../../fixtures/releases/good.json", "utf8"));
+  manifest.format = format;
+  manifest.cli = [
+    {
+      platform: "x86_64-unknown-linux-gnu",
+      size: 3,
+      sha256: "a".repeat(64),
+      url: `https://github.com/ItsVej/VegetableOS/releases/download/${manifest.tag}/veg-x86_64-unknown-linux-gnu`,
+    },
+  ];
+  if (format === 3)
+    manifest.workspace_template = { version: "ubuntu-26.04-3.2.0", digest: `sha256:${"a".repeat(64)}` };
+  const pair = (await webcrypto.subtle.generateKey("Ed25519", true, [
+    "sign",
+    "verify",
+  ])) as import("node:crypto").webcrypto.CryptoKeyPair;
+  const publicKey = Buffer.from(await webcrypto.subtle.exportKey("raw", pair.publicKey)).toString("hex");
+  const bytes = new TextEncoder().encode(JSON.stringify(manifest));
+  const sig = Buffer.from(await webcrypto.subtle.sign("Ed25519", pair.privateKey, bytes)).toString("hex");
+  const iso = fixture("good.iso");
+  const blob = (value: string) => new NodeFile([value], "input") as unknown as Blob;
+  expect(
+    await verifyRelease(
+      [{ label: "ephemeral test", public_key: publicKey }],
+      iso,
+      blob(JSON.stringify(manifest)),
+      blob(sig),
+    ),
+  ).toBe(manifest.tag);
+  if (format === 3) manifest.workspace_template.digest = `sha256:${"b".repeat(64)}`;
+  else manifest.cli[0].sha256 = "b".repeat(64);
+  await expect(
+    verifyRelease(
+      [{ label: "ephemeral test", public_key: publicKey }],
+      iso,
+      blob(JSON.stringify(manifest)),
+      blob(sig),
+    ),
+  ).rejects.toThrow("Release signature refused");
+});

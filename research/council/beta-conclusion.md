@@ -425,6 +425,23 @@ All of the following must hold.
 
 53. **Automatic first-run setup (2026-11-02, founder decision, extended).** Install, then the dashboard appears: `veg iso personalize` asks for owner email, domain/hostnames with defaults and machine settings, shows one token link, accepts the pasted token and writes the stick. Booting installs unattended, reboots, activates the verified tunnel and creates the pool only on installer-created partitions. The console shows the dashboard URL and QR code. Cloudflare Access uses email one-time code only: setup ensures the One-time PIN IdP, binds both owner-only applications to it with 15-minute sessions and explicitly disabled app MFA, and removes policy-level MFA overrides. Setup never writes organization MFA or the App Launcher. Reruns disable MFA on only the two VegetableOS apps; existing shared org MFA and launcher configuration remain untouched and may be removed manually if unused. Access is the front door only: the node-verified VegetableOS passkey is the authority for every sign-in and approval (invariants 1 and 3); SSH via Access also needs the owner SSH key. Canopy shows only a first-run welcome until the owner enters the setup code and registers a passkey (Touch ID or 1Password), then signs in automatically and displays the dashboard. A pinned owner without a session sees only passkey sign-in. Root-console registration remains a documented fallback. The setup code is displayed once, never written in plaintext to media; the node verifies its domain-separated hash, 14-day expiry and single use before pinning the first key. Cloudflare management runs only on the owner's computer (decision 41).
 
+54. **Fleet updates (2026-11-02, founder choice).** `veg update` updates VegetableOS on selected nodes,
+   workspace packages (template refresh), and the owner's CLI. It runs on the owner's
+   computer, a node, or through the dashboard. OS changes require one batch passkey approval over the selected
+   nodes and exact release version, manifest digest and image digest, verified independently by each node.
+   Nodes accept only manifests signed by pinned release keys and stage only the signed registry image by
+   `@sha256:` digest, never a tag. Empty pins refuse with "no release key pinned yet". The release source defaults
+   to GitHub Releases and may be configured to a local file or directory for offline/bench use; local manifests
+   require the same signature verification. Stage never reboots. Apply pauses tasks, stops workspaces and
+   records a pending-health marker before rebooting. Rollouts proceed one node at a time, hub last, waiting for
+   health; rollback or failure stops the rollout. Workspace package updates use the release's signed template
+   digest through the explicit template-upgrade path, checkpoint first, preserve the /workspace data disk, and
+   refuse active tasks unless forced. Template refresh keeps the same egress and credentials and requires no
+   passkey (the existing path requires none). The template deliberately removes apt sources and has no brew:
+   remove in-guest apt/brew upgrades, never widen egress. Brew is future work only if the agent toolkit adds it.
+   Hosts never gain brew.
+   Restore covers the local disk only; it cannot undo pushes, messages or spend.
+
 **Prerequisites the founder provides:**
 - **Hardware:** two external SSDs (about 1 TB each, USB 3.2 or USB4), plus USB-Ethernet adapters where needed.
 - **Domain:** register the guest domain.

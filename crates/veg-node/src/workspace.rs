@@ -253,6 +253,22 @@ pub(crate) fn validate_volume(volume: &Value, project: &str) -> Result<(), Strin
     }
     Ok(())
 }
+pub(crate) fn checked_update_instance(project: &str) -> Result<Value, String> {
+    let instance = get_instance(project)?.ok_or("workspace does not exist; create it first")?;
+    upgraded_instance(&instance, project)?;
+    validate_volume(
+        &get_volume(project)?.ok_or("workspace block volume is missing")?,
+        project,
+    )?;
+    if matches!(instance["status_code"].as_u64(), Some(103 | 110)) {
+        let master = fs::read_link(format!("/sys/class/net/{}/master", tap_name(project)))
+            .map_err(|e| format!("workspace tap identity: {e}"))?;
+        if master.file_name().is_none_or(|n| n != "vegbr-ws") {
+            return Err("workspace tap is not on vegbr-ws; refusing".into());
+        }
+    }
+    Ok(instance)
+}
 pub(crate) fn get_instance(project: &str) -> Result<Option<Value>, String> {
     crate::incus::api("GET", &instance_path(project), None, true)
 }
@@ -314,6 +330,10 @@ fn network_address_in(project: &str, directory: &Path) -> Result<String, String>
 
 /// Read actual reservations, including collision probes. Never recompute an SSH target.
 pub(crate) fn allocations() -> Result<Vec<(String, String)>, String> {
+    #[cfg(test)]
+    if let Some(root) = crate::panic::test_root() {
+        return allocations_in(&root.join("allocations"));
+    }
     allocations_in(Path::new("/var/lib/vegetableos-egress"))
 }
 fn allocations_in(dir: &Path) -> Result<Vec<(String, String)>, String> {
@@ -757,6 +777,84 @@ fn upgrade(project: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Reuse the explicit config-upgrade validation and snapshot authorization before
+/// refreshing only the root disk. The separately attached /workspace volume stays.
+pub(crate) fn validate_refresh_template(
+    template: &veg_common::release::WorkspaceTemplate,
+) -> Result<(), String> {
+    if !template.valid() || template.version != TEMPLATE {
+        return Err("release template is unsupported by this node; update the OS first".into());
+    }
+    let fingerprint = template.digest.trim_start_matches("sha256:");
+    let image = crate::incus::api("GET", &format!("/images/{fingerprint}"), None, false)?
+        .ok_or("signed workspace template must be imported locally first")?;
+    if image["type"] != "virtual-machine"
+        || image["properties"]["version"] != TEMPLATE.trim_start_matches("ubuntu-26.04-")
+        || image["properties"]["os"] != "Ubuntu"
+    {
+        return Err("signed template identity mismatch".into());
+    }
+    Ok(())
+}
+pub(crate) fn refresh_template(
+    project: &str,
+    template: &veg_common::release::WorkspaceTemplate,
+) -> Result<(), String> {
+    validate_refresh_template(template)?;
+    upgrade(project)?;
+    let dir = crate::snapshot::directory(project)?;
+    crate::snapshot::begin_template_refresh(&dir, template)?;
+    let fingerprint = template.digest.trim_start_matches("sha256:");
+    // Incus rebuild refuses instances with snapshots. Copy-refresh the root
+    // only from a stopped, networkless image instance so checkpoint pairs survive.
+    refresh_root(project, fingerprint, |method, path, body| {
+        crate::incus::api(method, path, body, false).map(|_| ())
+    })?;
+    let instance = checked_instance(project)?;
+    if instance["expanded_config"]["volatile.base_image"] != fingerprint {
+        return Err("refreshed root image mismatch; workspace stays blocked".into());
+    }
+    crate::snapshot::finish_template_refresh(&dir, template)?;
+    Ok(())
+}
+
+fn refresh_root(
+    project: &str,
+    fingerprint: &str,
+    mut send: impl FnMut(&str, &str, Option<&Value>) -> Result<(), String>,
+) -> Result<(), String> {
+    let source = format!(
+        "template-refresh-{}",
+        &veg_common::identity::digest_hex(format!("{project}-{fingerprint}").as_bytes())[..40]
+    );
+    send(
+        "POST",
+        "/instances",
+        Some(&json!({
+            "name":source, "type":"virtual-machine", "profiles":[],
+            "config":{"security.secureboot":"false","security.guestapi":"false","boot.autostart":"false","limits.cpu":"2","limits.memory":"2GiB"},
+            "devices":{"root":{"type":"disk","path":"/","pool":"workspaces","size":"12GiB"}},
+            "source":{"type":"image","fingerprint":fingerprint}
+        })),
+    )?;
+    // Any ambiguous failure retains the source and journal for operator recovery.
+    send(
+        "POST",
+        "/instances",
+        Some(&json!({
+            "name":format!("ws-{project}"), "source":{"type":"copy","source":source,"refresh":true,"instance_only":true}
+        })),
+    )?;
+    send(
+        "PATCH",
+        &instance_path(project),
+        Some(&json!({"config":{
+            "volatile.base_image":fingerprint,"image.version":TEMPLATE.trim_start_matches("ubuntu-26.04-")
+        }})),
+    )?;
+    send("DELETE", &format!("/instances/{source}"), None)
+}
+
 // Snapshot recovery can resume a VM; those resumes also check the full guard in state().
 pub(crate) fn allow_command(args: &[String]) -> Result<(), String> {
     // `snapshot <p> --stop` restarts the VM afterwards, so it needs the full check up front.
@@ -845,6 +943,39 @@ fn apply_profile(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fleet_update_root_refresh_preserves_data_and_snapshots() {
+        let mut calls = Vec::new();
+        refresh_root("alpha", &"a".repeat(64), |method, path, body| {
+            calls.push((method.to_owned(), path.to_owned(), body.cloned()));
+            Ok(())
+        })
+        .unwrap();
+        let source = calls[0].2.as_ref().unwrap();
+        assert_eq!(source["source"]["fingerprint"], "a".repeat(64));
+        assert_eq!(source["devices"].as_object().unwrap().len(), 1);
+        assert!(source["devices"]["eth0"].is_null());
+        assert_eq!(source["config"]["boot.autostart"], "false");
+        let refresh = calls[1].2.as_ref().unwrap();
+        assert_eq!(refresh["name"], "ws-alpha");
+        assert_eq!(refresh["source"]["instance_only"], true);
+        assert_eq!(refresh["source"]["refresh"], true);
+        assert!(refresh.get("devices").is_none()); // Existing /workspace and isolation stay.
+        assert_eq!(calls[3].0, "DELETE");
+        let mut attempts = 0;
+        assert!(
+            refresh_root("alpha", &"a".repeat(64), |_, _, _| {
+                attempts += 1;
+                if attempts == 2 {
+                    Err("copy failed".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+        );
+        assert_eq!(attempts, 2); // Never delete ambiguous recovery artifacts.
+    }
     #[test]
     fn operation_lock_releases_while_inherited_file_description_stays_open() {
         let root = tempfile::tempdir().unwrap();

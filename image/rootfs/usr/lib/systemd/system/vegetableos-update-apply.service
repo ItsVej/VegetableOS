@@ -1,0 +1,8 @@
+[Unit]
+Description=Apply approved staged OS update
+After=incus.service veg-broker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/veg-node update-worker apply
+TimeoutStartSec=15min
+UMask=0077

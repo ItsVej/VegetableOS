@@ -399,6 +399,58 @@ impl Store {
         tx.commit()?;
         Ok(op)
     }
+    /// Issue one update selection for independent verification on every member.
+    /// # Errors
+    /// Invalid selections or storage failures.
+    pub fn issue_update(&mut self, parameters: BTreeMap<String, String>) -> Result<Operation> {
+        let mut op = self.issue("os-update", "fleet", parameters, MAX_TTL)?;
+        op.node = "batch".into();
+        self.db.execute(
+            "UPDATE pending SET value=?1 WHERE id=?2",
+            params![serde_json::to_string(&op)?, op.id.as_slice()],
+        )?;
+        Ok(op)
+    }
+    /// Verify a batch update using this node's owner pin and durable replay store.
+    /// The caller must reconstruct release parameters from its verified manifest.
+    /// # Errors
+    /// Wrong selection, expiry, signature, replay or storage failure.
+    pub fn consume_update(
+        &mut self,
+        op: &Operation,
+        assertion: &PublicKeyCredential,
+    ) -> Result<()> {
+        self.consume_update_at(op, assertion, now)
+    }
+    fn consume_update_at(
+        &mut self,
+        op: &Operation,
+        assertion: &PublicKeyCredential,
+        time: impl FnOnce() -> Result<u64>,
+    ) -> Result<()> {
+        let nodes: Vec<String> =
+            serde_json::from_str(op.parameters.get("nodes").ok_or("missing nodes")?)?;
+        if op.kind != "os-update"
+            || op.node != "batch"
+            || op.target != "fleet"
+            || !nodes.contains(&self.node)
+            || nodes.is_empty()
+            || nodes.len() > 64
+            || nodes.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err("invalid update selection".into());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO pending VALUES (?1,?2)",
+            params![op.id.as_slice(), serde_json::to_string(op)?],
+        )?;
+        verify(&tx, op, assertion, time()?)?;
+        tx.commit()?;
+        Ok(())
+    }
     /// Whether this node already has a pinned owner.
     /// # Errors
     /// Fails on storage errors.

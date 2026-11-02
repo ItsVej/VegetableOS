@@ -634,7 +634,20 @@ async fn metrics_reads_real_scoped_rollups_without_writes_or_relay() {
 
 #[test]
 fn changeset_mcp_is_request_only() {
-    for name in ["approve_change", "approve", "apply", "consume"] {
+    for name in [
+        "approve_change",
+        "approve",
+        "apply",
+        "consume",
+        "os-update",
+        "update-stage",
+        "update-consume",
+        "update-undo",
+        "update-prepare",
+        "update-packages",
+        "update-packages-all",
+        "update-apply",
+    ] {
         assert!(
             command(
                 name,

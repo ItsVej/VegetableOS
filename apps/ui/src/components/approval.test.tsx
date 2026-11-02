@@ -424,3 +424,55 @@ it("flags an unusual thaw target in the default view", async () => {
   );
   expect(container.querySelector(".change-summary")).toHaveTextContent("Unusual target: everything");
 });
+
+it("shows each signed batch member by mapped name with ID fallback and all signed fields before approval", async () => {
+  const operation = {
+    ...op,
+    kind: "os-update",
+    node: "batch",
+    target: "fleet",
+    parameters: {
+      nodes: JSON.stringify(["node-a", "node-b"]),
+      version: "v2",
+      image_digest: `sha256:${"a".repeat(64)}`,
+      manifest_digest: "b".repeat(64),
+    },
+  };
+  const value = { operation, digest: hex(await operationDigest(operation)) };
+  const { container } = render(
+    <ApprovalScreen
+      pending={value}
+      credentialId="AQ"
+      submit={vi.fn()}
+      machineNames={(id) => (id === "node-a" ? "Carrot" : id)}
+    />,
+  );
+  const selection = screen.getByRole("region", { name: "OS update selection" });
+  expect(selection).toHaveTextContent("Carrot");
+  expect(selection).toHaveTextContent("node-a");
+  expect(selection).toHaveTextContent("node-b");
+  expect(selection).not.toHaveTextContent("This machine");
+  expect(screen.getByText("2 selected")).toBeVisible();
+  expect(container.querySelector("details")).toHaveAttribute("open");
+  expect(await screen.findByText(value.digest)).toBeVisible();
+});
+
+it("flags unusual OS update node and target", async () => {
+  const operation = {
+    ...op,
+    kind: "os-update",
+    node: "unexpected-node",
+    target: "unexpected-target",
+    parameters: { nodes: JSON.stringify(["node-a"]) },
+  };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".deletion-warning")).toHaveTextContent(
+    "Unusual OS update node or target: unexpected-node / unexpected-target",
+  );
+});

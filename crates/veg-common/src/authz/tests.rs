@@ -986,3 +986,60 @@ fn concurrent_adopters_have_exactly_one_durable_winner() {
         _ => panic!("unexpected receipt"),
     }
 }
+
+#[test]
+fn fleet_update_batch_verified_independently_and_replay_refused() {
+    let mut first = Fixture::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let mut second = Store::open(&dir.path().join("auth"), "node-b").unwrap();
+    second
+        .pin_owner(&first.store.export_owner().unwrap())
+        .unwrap();
+    let op = first
+        .store
+        .issue_update(BTreeMap::from([
+            ("nodes".into(), "[\"node-a\",\"node-b\"]".into()),
+            ("version".into(), "v1".into()),
+            ("image_digest".into(), "a".repeat(64)),
+            ("manifest_digest".into(), "b".repeat(64)),
+        ]))
+        .unwrap();
+    let assertion = first.good(&op, 1);
+    first.store.consume_update(&op, &assertion).unwrap();
+    second.consume_update(&op, &assertion).unwrap();
+    assert!(first.store.consume_update(&op, &assertion).is_err());
+    assert!(second.consume_update(&op, &assertion).is_err());
+    let other = tempfile::tempdir().unwrap();
+    let mut excluded = Store::open(&other.path().join("auth"), "node-c").unwrap();
+    excluded
+        .pin_owner(&first.store.export_owner().unwrap())
+        .unwrap();
+    assert!(excluded.consume_update(&op, &assertion).is_err());
+}
+
+#[test]
+fn fleet_update_expiry_between_nodes_refuses_the_same_signed_batch() {
+    let mut first = Fixture::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let mut second = Store::open(&dir.path().join("auth"), "node-b").unwrap();
+    second
+        .pin_owner(&first.store.export_owner().unwrap())
+        .unwrap();
+    let op = first
+        .store
+        .issue_update(BTreeMap::from([(
+            "nodes".into(),
+            "[\"node-a\",\"node-b\"]".into(),
+        )]))
+        .unwrap();
+    let assertion = first.good(&op, 1);
+    first
+        .store
+        .consume_update_at(&op, &assertion, || Ok(op.expires - 1))
+        .unwrap();
+    assert!(
+        second
+            .consume_update_at(&op, &assertion, || Ok(op.expires))
+            .is_err()
+    );
+}

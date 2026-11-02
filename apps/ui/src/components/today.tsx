@@ -1,3 +1,4 @@
+import { UpdateNotice } from "./updates";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api, request } from "@/lib/api";
@@ -120,6 +121,7 @@ export function Today() {
               <span className="muted">Most urgent first</span>
             </div>
             <ul className="needs-list card">
+              <UpdateNotice />
               {Array.isArray(queue.data) &&
                 queue.data.map((row) => (
                   <li key={JSON.stringify(row)}>
