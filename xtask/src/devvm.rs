@@ -393,7 +393,18 @@ pub fn containment2_test() -> Result<(), String> {
     offline_test("containment-2")
 }
 
-pub(super) fn offline_test(suite: &str) -> Result<(), String> {
+pub(super) fn offline_test(drill: &str) -> Result<(), String> {
+    let suite = match drill {
+        "drills-disk" => "egress",
+        "drills-hub" => "owner-plane",
+        "drills-restore" => "restore",
+        "drills-stopped" => "guest-mcp",
+        other => other,
+    };
+    offline_drill(suite, drill)
+}
+
+fn offline_drill(suite: &str, drill: &str) -> Result<(), String> {
     let root = itest::workspace()?;
     let template = matches!(
         suite,
@@ -423,7 +434,7 @@ pub(super) fn offline_test(suite: &str) -> Result<(), String> {
         ));
     }
     let iso = root.join("target/iso/vegetableos-live.iso");
-    prepare_offline_test(&root, &dir, suite, template)?;
+    prepare_offline_test(&root, &dir, suite, template, drill)?;
     let result = up(&dir, &["--iso".into(), iso.to_string_lossy().into_owned()]);
     // The existing offline boot-drill service runs the real CLI and powers off
     // even on assertion failure. QEMU also has a 20-minute outer deadline.
@@ -506,7 +517,9 @@ fn prepare_offline_test(
     dir: &Path,
     suite: &str,
     template: bool,
+    drill: &str,
 ) -> Result<(), String> {
+    let drill_script = itest::drills::script(drill)?;
     let operator_script = format!(
         "{}\n{}",
         include_str!("../itest/egress.sh"),
@@ -529,7 +542,9 @@ fn prepare_offline_test(
             "bash /run/workspace-input/containment-2.sh"
         ),
     );
-    let script: &[u8] = if suite == "changeset" {
+    let script: &[u8] = if let Some(script) = drill_script.as_ref() {
+        script.as_bytes()
+    } else if suite == "changeset" {
         include_bytes!("../itest/changeset.sh")
     } else if suite == "operator" {
         operator_script.as_bytes()
