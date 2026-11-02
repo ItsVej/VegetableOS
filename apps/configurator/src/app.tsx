@@ -1,8 +1,9 @@
 import { configPartition, ValidationError } from "@vegetableos/install-config";
 import { locate, type OutputFile, personalize } from "@vegetableos/install-config/media";
 import { createContext, useContext, useRef, useState } from "react";
-
+import pinnedKeys from "../../../releases/keys.json";
 import { buildConfig } from "./config";
+import { type ReleaseKey, ReleaseVerificationError, verifyRelease } from "./release";
 
 const Errors = createContext<Record<string, string>>({});
 function Field({
@@ -45,7 +46,7 @@ export function fallbackFields(configImported: boolean, overrides: string): stri
   if (overrides.trim()) return ["overrides"];
   return [];
 }
-export function App() {
+export function App({ releaseKeys = pinnedKeys }: { releaseKeys?: ReleaseKey[] }) {
   const [fleet, setFleet] = useState(false),
     [role, setRole] = useState("hub"),
     [target, setTarget] = useState("blank");
@@ -61,6 +62,12 @@ export function App() {
   const [result, setResult] = useState<string>();
   const form = useRef<HTMLFormElement>(null);
   function report(error: unknown) {
+    if (error instanceof ReleaseVerificationError) {
+      setErrors({ [error.field]: error.message });
+      setError(error.message);
+      requestAnimationFrame(() => document.getElementById(error.field)?.focus());
+      return;
+    }
     const mappings: Record<string, string[]> = {
       machine: ["hostname"],
       owner: ["ssh_keys"],
@@ -163,6 +170,13 @@ export function App() {
       partition.fill(0);
       const iso = data.get("iso");
       if (!(iso instanceof File) || !iso.size) throw new ValidationError("iso");
+      const manifest = data.get("manifest"),
+        signature = data.get("signature");
+      if (!(manifest instanceof File) || !manifest.size)
+        throw new ReleaseVerificationError("manifest", "Invalid release manifest");
+      if (!(signature instanceof File) || !signature.size)
+        throw new ReleaseVerificationError("signature", "Release signature refused");
+      await verifyRelease(releaseKeys, iso, manifest, signature);
       try {
         await locate(iso);
       } catch {
@@ -262,6 +276,9 @@ export function App() {
   }
   return (
     <main>
+      {!releaseKeys.length && (
+        <p>No release key pinned yet. Verification is unavailable until a production key is pinned.</p>
+      )}
       <h1>Make your VegetableOS installer</h1>
       <p>
         Configure a personal installer entirely on this computer. Nothing is uploaded. No analytics, remote
@@ -281,16 +298,14 @@ export function App() {
         </p>
       </section>
       <section>
-        <h2>Published ISO download unavailable</h2>
+        <h2>Download and verify a release</h2>
         <p>
-          This source revision has no published ISO URL, checksum manifest, signature format or pinned release
-          key in the CLI. Automatic downloads are disabled until that shared verification contract exists.
-          Local input below receives the CLI’s GPT CRC and partition checks; these do not authenticate the
-          publisher.
+          Download the generic ISO, manifest.json and manifest.json.sig from the same release, then choose all
+          three below. GitHub does not allow browser fetches of these assets. The signature and the entire ISO
+          checksum are checked locally before personalisation. No release key is pinned yet; verification
+          refuses until the owner pins a production key.
         </p>
-        <button type="button" disabled>
-          Download and verify published ISO (not configured)
-        </button>
+        <a href="https://github.com/ItsVej/VegetableOS/releases/latest">Open latest release downloads</a>
       </section>
       <Errors value={errors}>
         <form
@@ -610,9 +625,23 @@ export function App() {
               label="Local generic ISO"
               type="file"
               required
-              help="Choose a trusted generic ISO. Publisher authentication is unavailable in this revision. The original file stays unchanged."
+              help="Choose the downloaded generic ISO and its signed metadata below. Verification failures refuse all writes. The original file stays unchanged."
             />
 
+            <Field
+              name="manifest"
+              label="Release manifest.json"
+              type="file"
+              required
+              help="Download from the same release as the ISO."
+            />
+            <Field
+              name="signature"
+              label="Release manifest.json.sig"
+              type="file"
+              required
+              help="Detached Ed25519 signature; checked against the pinned release keys."
+            />
             <label htmlFor="accept">
               <input
                 id="accept"

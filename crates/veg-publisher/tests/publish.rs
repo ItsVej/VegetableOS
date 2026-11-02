@@ -1361,6 +1361,10 @@ fn committed_workflows_pass_real_tree_and_guest_escalations_fail() {
         for (name, source) in [
             ("ci.yml", include_str!("../../../.github/workflows/ci.yml")),
             (
+                "release.yml",
+                include_str!("../../../.github/workflows/release.yml"),
+            ),
+            (
                 "review.yml",
                 include_str!("../../../.github/workflows/review.yml"),
             ),
@@ -1571,4 +1575,30 @@ fn other_repository_default_workflows_use_conservative_syntax_policy() {
     assert!(workflow_policy_file(image, "image.yml", "owner/repo", "master").is_err());
     let source = "on: {push: {branches: [master]}}\npermissions: {packages: write}\njobs: {test: {permissions: {contents: read}, steps: []}}";
     assert!(workflow_policy_file(source, "test.yml", "owner/repo", "master").is_err());
+}
+
+#[test]
+fn release_workflow_contract_refuses_escalations() {
+    let source = include_str!("../../../.github/workflows/release.yml");
+    workflow_policy_file(source, "release.yml", "ItsVej/VegetableOS", "master").unwrap();
+    for (from, to) in [
+        ("tags: [\"v*\"]", "branches: [master]"),
+        ("ubuntu-24.04", "ubuntu-latest"),
+        ("ubuntu-24.04", "vegetableos-ci"),
+        ("contents: read", "contents: write"),
+        ("contents: read", "contents: read\n  packages: write"),
+        ("persist-credentials: false", "persist-credentials: true"),
+    ] {
+        assert!(source.contains(from), "fixture must mutate {from}");
+        assert!(
+            workflow_policy_file(
+                &source.replace(from, to),
+                "release.yml",
+                "ItsVej/VegetableOS",
+                "master"
+            )
+            .is_err(),
+            "{to}"
+        );
+    }
 }

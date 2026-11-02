@@ -6,7 +6,15 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["**", "!**/routeTree.gen.ts", "!**/*.md", "!research", "!plans", "!target"]
+    "includes": [
+      "**",
+      "!**/routeTree.gen.ts",
+      "!**/*.md",
+      "!research",
+      "!plans",
+      "!target",
+      "!fixtures/releases"
+    ]
   },
   "formatter": {
     "indentStyle": "space",

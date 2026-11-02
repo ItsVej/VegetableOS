@@ -61,6 +61,10 @@ export function violations(source, filename) {
     }
   }
   permissions(workflow.permissions);
+  if (contract?.exact_events && JSON.stringify(events) !== JSON.stringify(contract.exact_events))
+    fail("triggers");
+  if (contract?.permissions && JSON.stringify(workflow.permissions) !== JSON.stringify(contract.permissions))
+    fail("permissions");
   if (!workflow.jobs || !Object.keys(workflow.jobs).length) fail("jobs");
   for (const [id, job] of Object.entries(workflow.jobs ?? {})) {
     const allowed = contract?.jobs[id];
@@ -93,7 +97,10 @@ export function violations(source, filename) {
       Object.keys(events ?? {}).every((e) => ["push", "workflow_dispatch"].includes(e)) &&
       (!("push" in events) || JSON.stringify(events.push) === JSON.stringify({ tags: ["v*"] })) &&
       job.if === "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')";
-    permissions(job.permissions, image || review || filename === "ci.yml" ? allowed?.permissions : {});
+    permissions(
+      job.permissions,
+      image || review || filename === "ci.yml" || allowed?.runner ? allowed?.permissions : {},
+    );
     if (
       review &&
       (Object.keys(events ?? {}).join() !== "pull_request" ||
@@ -106,8 +113,11 @@ export function violations(source, filename) {
         job.if !== "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')")
     )
       fail("build-ref");
+    if (allowed?.exact_permissions && JSON.stringify(job.permissions) !== JSON.stringify(allowed.permissions))
+      fail("permissions");
     const runner = job["runs-on"];
-    if (runner !== "ubuntu-latest") {
+    if (allowed?.runner && runner !== allowed.runner) fail("runner");
+    if (runner !== "ubuntu-latest" && runner !== allowed?.runner) {
       if (runner !== "vegetableos-ci" && !(Array.isArray(runner) && runner.includes("self-hosted")))
         fail("runner");
       if (job.if !== fleetGuard || Object.keys(events ?? {}).join() !== "pull_request") fail("fleet-guard");

@@ -48,6 +48,29 @@
             "if": "github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')"
           }
         }
+      },
+      "release.yml": {
+        "triggers": ["push"],
+        "push": {
+          "tags": ["v*"]
+        },
+        "exact_events": {
+          "push": {
+            "tags": ["v*"]
+          }
+        },
+        "permissions": {
+          "contents": "read"
+        },
+        "jobs": {
+          "release": {
+            "permissions": {
+              "contents": "read"
+            },
+            "exact_permissions": true,
+            "runner": "ubuntu-24.04"
+          }
+        }
       }
     }
   },

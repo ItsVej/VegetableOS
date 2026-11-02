@@ -818,6 +818,15 @@ fn job_context_policy(job: &serde_json::Value, policy: &serde_json::Value) -> Re
     Ok(())
 }
 
+fn pinned_action(action: &str) -> bool {
+    action.split_once('@').is_some_and(|(name, pin)| {
+        name.contains('/')
+            && !name.starts_with('.')
+            && pin.len() == 40
+            && pin.bytes().all(|b| b.is_ascii_hexdigit())
+    })
+}
+
 /// The host binary embeds this policy: guest edits cannot change its authority.
 /// The JS checker loads the same checked-in contract.
 pub fn workflow_policy_file(
@@ -858,6 +867,11 @@ pub fn workflow_policy_file(
         && events["push"] != contract["push"])
     {
         return Err("unsupported workflow trigger".into());
+    }
+    if (!contract["exact_events"].is_null() && value["on"] != contract["exact_events"])
+        || (!contract["permissions"].is_null() && value["permissions"] != contract["permissions"])
+    {
+        return Err("release workflow contract refused".into());
     }
     if let Some(filters) = events.get("push")
         && !filters.as_object().is_some_and(|m| {
@@ -903,20 +917,18 @@ pub fn workflow_policy_file(
         }
         job_context_policy(job, &policy)?;
         let runner = job["runs-on"].as_str().ok_or("unknown runner")?;
-        if runner != "ubuntu-latest" && !(runner == "vegetableos-ci" && filename == "review.yml") {
+        if (!allowed["runner"].is_null() && allowed["runner"] != runner)
+            || (runner != "ubuntu-latest"
+                && allowed["runner"] != runner
+                && !(runner == "vegetableos-ci" && filename == "review.yml"))
+        {
             return Err("unknown runner".into());
         }
         for step in job["steps"].as_array().into_iter().flatten() {
-            if let Some(action) = step["uses"].as_str() {
-                let valid = action.split_once('@').is_some_and(|(name, pin)| {
-                    name.contains('/')
-                        && !name.starts_with('.')
-                        && pin.len() == 40
-                        && pin.bytes().all(|b| b.is_ascii_hexdigit())
-                });
-                if !valid {
-                    return Err("action must be pinned".into());
-                }
+            if let Some(action) = step["uses"].as_str()
+                && !pinned_action(action)
+            {
+                return Err("action must be pinned".into());
             }
         }
         // Legacy YAML/checkout checks below need no write authority; the shared

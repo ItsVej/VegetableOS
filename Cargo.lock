@@ -3193,6 +3193,7 @@ version = "0.0.0"
 dependencies = [
  "openssl",
  "ring",
+ "rustix",
  "serde",
  "serde_cbor_2",
  "serde_json",
@@ -3201,6 +3202,7 @@ dependencies = [
  "veg-common",
  "veg-publisher",
  "webauthn-rs-core",
+ "zeroize",
 ]
 
 [[package]]

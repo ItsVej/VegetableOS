@@ -7,7 +7,10 @@ describe("configurator accessibility and privacy", () => {
   it("has labelled single-machine and fleet forms with no axe violations", async () => {
     const { container } = render(<App />);
     expect(screen.getByRole("heading", { name: "The stick is a key" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Download and verify/ })).toBeDisabled();
+    expect(screen.getByRole("link", { name: /Open latest release/ })).toHaveAttribute(
+      "href",
+      "https://github.com/ItsVej/VegetableOS/releases/latest",
+    );
     for (const fleet of [false, true]) {
       if (fleet) fireEvent.click(screen.getByLabelText("One stick for a fleet (version 2)"));
       const result = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
@@ -112,7 +115,11 @@ target = "blank"
     );
     try {
       fireEvent.click(screen.getByLabelText(/I understand the stick/));
-      await expectFieldError(container, "iso", "Check Local generic ISO.");
+      await expectFieldError(
+        container,
+        corrupt ? "manifest" : "iso",
+        corrupt ? "Invalid release manifest" : "Check Local generic ISO.",
+      );
       expect(screen.getByLabelText("Existing vegos.toml (optional)")).toHaveAttribute(
         "aria-invalid",
         "false",

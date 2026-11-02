@@ -28,7 +28,7 @@ ring = "0.17.14"
 rustix = { version = "1", features = ["fs", "process"] }
 
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
-time = "0.3"
+time = { version = "0.3", features = ["parsing"] }
 x509-parser = "0.18"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "x509-parser"] }
 webauthn-rs-core = { version = "=0.5.5", optional = true }

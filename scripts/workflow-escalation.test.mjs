@@ -222,3 +222,35 @@ test("context objects cannot bypass job scope with toJSON", () => {
   workflow.jobs.review.env.BAD = "${{ toJSON(runner) }}";
   assert.ok(violations(dump(workflow), "review.yml").includes("job-context"));
 });
+
+test("release accepts only read-only hosted v-tag builds", () => {
+  const release = load(readFileSync(".github/workflows/release.yml", "utf8"));
+  assert.deepEqual(violations(dump(release), "release.yml"), []);
+  for (const mutate of [
+    (w) => {
+      w.on.workflow_dispatch = null;
+    },
+    (w) => {
+      w.on = { push: { branches: ["master"] } };
+    },
+    (w) => {
+      w.jobs.release["runs-on"] = "vegetableos-ci";
+    },
+    (w) => {
+      w.jobs.release["runs-on"] = ["self-hosted", "linux"];
+    },
+    (w) => {
+      w.jobs.release.permissions.contents = "write";
+    },
+    (w) => {
+      w.jobs.release.permissions.packages = "write";
+    },
+    (w) => {
+      w.permissions.contents = "write";
+    },
+  ]) {
+    const w = structuredClone(release);
+    mutate(w);
+    assert.ok(violations(dump(w), "release.yml").length > 0);
+  }
+});

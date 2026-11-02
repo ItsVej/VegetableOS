@@ -12,9 +12,10 @@ The workflow inventory is:
 | --- | --- | --- | --- |
 | `ci.yml` | Existing non-draft `ci` label opt-in, or dispatch | contents read | GitHub hosted |
 | `image.yml` | `v*` tags or dispatch on master/v* only | contents read, packages write | GitHub hosted, build/ISO artifacts and GHCR publication |
+| `release.yml` | `v*` tag push only | contents read | GitHub hosted ubuntu-24.04; unsigned ISO workflow artifact only |
 | `review.yml` | Same-repository private PR only | contents read, pull-requests write | `vegetableos-ci` repository pool |
 
-There are no schedules or new per-push jobs. Write grants use an explicit per-job
+There are no schedules or new branch-push jobs. Release publishing is owner-side only; see [signed releases](../releases.md). Write grants use an explicit per-job
 allowlist: review gets pull-requests write; image gets packages write only for
 v* tag pushes or guarded manual dispatch. Every other write grant fails policy.
 CI's opt-in semantics are unchanged. The image ref guard is defence in depth;

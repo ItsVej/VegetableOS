@@ -34,6 +34,9 @@ recipes/*
 !recipes/rakazo/
 recipes/rakazo/*
 !recipes/rakazo/manifest.json
+!releases/
+releases/*
+!releases/keys.json
 !policy/
 policy/*
 !policy/workflows.json

@@ -1,0 +1,13 @@
+**CLEAN REVIEW apart from the live signed release.**
+
+The round 3 finding (Rust accepted a month-end leap second) is fixed:
+
+- **Rust (`crates/veg-common/src/release.rs:113-114`):** `validate` now refuses any `created` whose seconds are `60`, before `time::OffsetDateTime::parse` runs. The slice `[17..19]` can't panic: the checks just before it (line 105 onwards) already require exactly 20 bytes, all ASCII, and stop on the first failure.
+- **Both test suites:** `2026-06-30T23:59:60Z` is now in the refusal list at `release.rs:225` and `release.test.tsx:88`. On the Rust side the test calls `m.validate()` directly and expects `"invalid release manifest"`, so the new case goes through the new check rather than failing somewhere else. The browser already refused this value; its new test just guards against a regression.
+- **Same rules on both sides:** Rust and the browser now accept and refuse the same `created` values, including lowercase `t`/`z`, any `:60` second, Feb 30 and `T24`.
+
+Tests, run in this worktree:
+- `CARGO_INCREMENTAL=0 cargo test -p veg-common --locked --offline`: all pass (55 + 2 + 0, none failed).
+- `pnpm --filter configurator test`: 32 of 32 pass (round 3 had 31; the extra one is the new leap-second case).
+
+I couldn't do the TDD red check, where I'd temporarily remove line 114 and confirm the Rust test fails: the command needed approval and wasn't run. Round 3's reading of `time` 0.3.55 (it accepts `23:59:60` at month end) suggests that without the new check the new case would have parsed and the test would have failed, but I haven't seen it fail myself.
