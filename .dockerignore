@@ -34,6 +34,9 @@ recipes/*
 !recipes/rakazo/
 recipes/rakazo/*
 !recipes/rakazo/manifest.json
+!policy/
+policy/*
+!policy/workflows.json
 
 # Personal answers, ISOs and private staging files must never enter a generic
 # image context, even from an otherwise allowed source/rootfs directory.

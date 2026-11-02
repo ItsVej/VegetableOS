@@ -668,3 +668,65 @@ fn reissue_preserves_paused_and_multiple_tasks_and_longest_ttl() {
     .unwrap();
     assert_eq!(ledger.records_for_actor("broker").unwrap().iter().filter(|r| matches!(&r.data, Payload::Decision {detail:Some(d), ..} if d == "workspace_token_rotated")).count(), 2);
 }
+
+#[test]
+fn runner_scope_is_bounded_persistent_and_revocable() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let mut config = Config::test(
+        dir.path(),
+        Limits {
+            dollars_micros: 10_000_000,
+            tokens: 10_000_000,
+            requests: 1000,
+        },
+    );
+    config.models = vec![veg_common::DEFAULT_MODEL.into(), "gpt-other".into()];
+    let mut broker = Broker::open_owned(config.clone(), owner(dir.path())).unwrap();
+    for (job, ttl) in [("ci-test", 0), ("ci-test", 1201), ("workspace", 60)] {
+        assert!(broker.issue_runner(job, ttl).is_err());
+    }
+    let token = broker.issue_runner("ci-test", 1200).unwrap();
+    assert!(broker.model_allowed(&token, veg_common::DEFAULT_MODEL));
+    assert!(!broker.model_allowed(&token, "gpt-other"));
+    assert!(!broker.model_allowed(&token, "unknown"));
+    assert!(
+        broker
+            .reserve(&token, "ci-test", "ci-test", 1_000_001)
+            .is_err()
+    );
+    let token2 = broker.issue_runner("ci-second", 60).unwrap();
+    drop(broker);
+    let mut broker = Broker::open_owned(config, owner(dir.path())).unwrap();
+    assert!(!broker.model_allowed(&token2, "gpt-other"));
+    assert!(broker.reserve(&token2, "ci-second", "ci-second", 1).is_ok());
+    broker.invalidate_workspace("ci-second").unwrap();
+    assert!(broker.authenticate(&token2).is_err());
+    assert!(!broker.model_allowed(&token2, veg_common::DEFAULT_MODEL));
+}
+
+#[test]
+fn runner_request_cap_and_restore_cannot_upgrade() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let mut config = Config::test(
+        dir.path(),
+        Limits {
+            dollars_micros: 10_000_000,
+            tokens: 10_000_000,
+            requests: 1000,
+        },
+    );
+    config.models.push(veg_common::DEFAULT_MODEL.into());
+    let mut b = Broker::open_owned(config.clone(), owner(dir.path())).unwrap();
+    let token = b.issue_runner("ci-cap", 1200).unwrap();
+    for _ in 0..100 {
+        let key = b.reserve(&token, "ci-cap", "ci-cap", 1).unwrap();
+        b.settle(&key, Some(0), false).unwrap();
+    }
+    assert!(b.reserve(&token, "ci-cap", "ci-cap", 1).is_err());
+    let token = b.issue_runner("ci-restore", 1200).unwrap();
+    let workspace = config.workspace_dir.join("ci-restore");
+    std::fs::create_dir_all(&workspace).unwrap();
+    std::fs::write(workspace.join("broker-refresh-required"), "").unwrap();
+    assert!(b.reissue_workspace("ci-restore").unwrap().is_empty());
+    assert!(b.authenticate(&token).is_err());
+}

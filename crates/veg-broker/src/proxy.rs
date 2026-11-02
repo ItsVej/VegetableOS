@@ -298,7 +298,10 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
                 !v.as_array()
                     .is_some_and(|a| a.iter().all(|v| v == "reasoning.encrypted_content"))
             })
-            || !config.models.iter().any(|m| body["model"] == *m)
+            || !shared
+                .lock()
+                .map_err(|_| "lock")?
+                .model_allowed(&token, body["model"].as_str().unwrap_or(""))
             || max.is_none_or(|n| n == 0 || n > config.max_output_tokens)
             || body.get("n").is_some_and(|n| n != 1)
             || body.get("stream").is_some_and(|s| !s.is_boolean()))
@@ -366,7 +369,7 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     if models {
         guard.usage = Some(0);
         guard.finish()?;
-        let data = json!({"object":"list","data":config.models.iter().map(|m| json!({"id":m,"object":"model","owned_by":"host"})).collect::<Vec<_>>()});
+        let data = json!({"object":"list","data":config.models.iter().filter(|m| shared.lock().is_ok_and(|b| b.model_allowed(&token, m))).map(|m| json!({"id":m,"object":"model","owned_by":"host"})).collect::<Vec<_>>()});
         request
             .respond(Response::from_string(data.to_string()).with_header(json_header()))
             .map_err(|_| "downstream")?;

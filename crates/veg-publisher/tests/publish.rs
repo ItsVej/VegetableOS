@@ -1,14 +1,14 @@
 #![allow(clippy::unwrap_used, clippy::too_many_lines)]
-use veg_publisher::workflow_policy;
+use veg_publisher::workflow_policy_file;
 #[test]
 fn workflow_permissions_fail_closed() {
-    assert!(workflow_policy("on: [push, pull_request]\npermissions: {contents: read}\njobs:\n  test:\n    permissions: {contents: read}\n    steps: []\n", "master").is_ok());
+    assert!(workflow_policy_file("on: [push, pull_request]\npermissions: {contents: read}\njobs:\n  test:\n    permissions: {contents: read}\n    steps: []\n", "test.yml", "owner/repo", "master").is_ok());
     for yaml in [
         "on: push\npermissions: write-all\njobs: {}",
         "on: push\njobs: {}",
         "on: push\npermissions: {id-token: write}\njobs: {}",
     ] {
-        assert!(workflow_policy(yaml, "master").is_err());
+        assert!(workflow_policy_file(yaml, "test.yml", "owner/repo", "master").is_err());
     }
 }
 
@@ -194,7 +194,7 @@ impl Fixture {
     fn binding(&self, branch: &str) -> Binding {
         let mut b = Binding {
             id: "binding-1".into(),
-            repo: "owner/repo".into(),
+            repo: self.c.repo.clone(),
             branch: branch.into(),
             expected_head: ZERO.into(),
             new_head: self.head.clone(),
@@ -318,7 +318,7 @@ fn it_publish_workflow_diff_stays_pending() {
 #[test]
 fn workflow_trigger_and_yaml_ambiguity_guards() {
     let safe = "on:\n  push:\n    branches: [master]\npermissions: {contents: write}\njobs:\n  release:\n    permissions: {contents: write}\n    steps: []\n";
-    assert!(workflow_policy(safe, "master").is_ok());
+    assert!(workflow_policy_file(safe, "test.yml", "owner/repo", "master").is_ok());
     for bad in [
         safe.replace("[master]", "['agent/**']"),
         safe.replace("branches: [master]", "branches-ignore: [master]"),
@@ -330,7 +330,10 @@ fn workflow_trigger_and_yaml_ambiguity_guards() {
         safe.replace("steps: []", "steps:\n      - uses: actions/checkout@v4"),
         safe.replace("contents: write", "id-token: write"),
     ] {
-        assert!(workflow_policy(&bad, "master").is_err(), "{bad}");
+        assert!(
+            workflow_policy_file(&bad, "test.yml", "owner/repo", "master").is_err(),
+            "{bad}"
+        );
     }
 }
 #[test]
@@ -439,17 +442,27 @@ fn it_publish_malformed_metadata_is_audited_without_raw_input() {
 #[test]
 fn workflow_review_and_privileged_triggers_and_checkout() {
     let base = "on: pull_request\njobs:\n  check:\n    permissions: {contents: read, issues: write}\n    steps: []\n";
-    assert!(workflow_policy(base, "master").is_ok());
-    assert!(workflow_policy(&base.replace("contents: read", "contents: write"), "master").is_err());
+    assert!(workflow_policy_file(base, "test.yml", "owner/repo", "master").is_ok());
+    assert!(
+        workflow_policy_file(
+            &base.replace("contents: read", "contents: write"),
+            "test.yml",
+            "owner/repo",
+            "master"
+        )
+        .is_err()
+    );
     for trigger in [
         "\n  push:\n    tags: ['v*']",
         "\n  push:\n    branches: [master]",
     ] {
         assert!(
-            workflow_policy(
+            workflow_policy_file(
                 &base
                     .replace("pull_request", trigger)
                     .replace("contents: read", "contents: write"),
+                "test.yml",
+                "owner/repo",
                 "master"
             )
             .is_ok()
@@ -457,10 +470,12 @@ fn workflow_review_and_privileged_triggers_and_checkout() {
     }
     for action in ["actions/checkout", "Actions/Checkout", "other/CHECKOUT"] {
         let yaml = base.replace("steps: []", &format!("steps:\n      - uses: {action}@v4"));
-        assert!(workflow_policy(&yaml, "master").is_err());
+        assert!(workflow_policy_file(&yaml, "test.yml", "owner/repo", "master").is_err());
         assert!(
-            workflow_policy(
+            workflow_policy_file(
                 &(yaml + "\n        with:\n          persist-credentials: false\n"),
+                "test.yml",
+                "owner/repo",
                 "master"
             )
             .is_ok()
@@ -921,7 +936,7 @@ fn local_composite_actions_are_refused() {
             "on: pull_request\njobs:\n  test:\n    permissions: {{contents: read}}\n    steps:\n      - uses: {action}\n"
         );
         assert_eq!(
-            workflow_policy(&source, "master").unwrap_err(),
+            workflow_policy_file(&source, "test.yml", "owner/repo", "master").unwrap_err(),
             "local actions cannot be audited"
         );
     }
@@ -1110,27 +1125,39 @@ fn push_error_reconciles_landed_or_unknown_outcome() {
 #[test]
 fn dispatch_requires_review_permissions_and_current_ci_passes() {
     let source = "on: workflow_dispatch\njobs:\n  check:\n    permissions: {contents: read, issues: write}\n    steps: []\n";
-    assert!(workflow_policy(source, "master").is_ok());
+    assert!(workflow_policy_file(source, "test.yml", "owner/repo", "master").is_ok());
     assert!(
-        workflow_policy(
+        workflow_policy_file(
             &source.replace("contents: read", "contents: write"),
+            "test.yml",
+            "owner/repo",
             "master"
         )
         .is_err()
     );
     assert!(
-        workflow_policy(
+        workflow_policy_file(
             &source
                 .replace(
                     "on: workflow_dispatch",
                     "on:\n  push:\n    branches: [master]\n  workflow_dispatch:"
                 )
                 .replace("contents: read", "contents: write"),
+            "test.yml",
+            "owner/repo",
             "master"
         )
         .is_err()
     );
-    assert!(workflow_policy(include_str!("../../../.github/workflows/ci.yml"), "master").is_ok());
+    assert!(
+        workflow_policy_file(
+            include_str!("../../../.github/workflows/ci.yml"),
+            "ci.yml",
+            "ItsVej/VegetableOS",
+            "master"
+        )
+        .is_ok()
+    );
 }
 
 #[test]
@@ -1262,7 +1289,11 @@ fn it_publish_approved_workflow_tag_and_deletion() {
         if case == "workflow" {
             let work = f.root.join("work");
             fs::create_dir_all(work.join(".github/workflows")).unwrap();
-            fs::write(work.join(".github/workflows/safe.yml"),"on: [push, pull_request]\npermissions: {contents: read}\njobs:\n  test:\n    permissions: {contents: read}\n    steps: []\n").unwrap();
+            fs::write(
+                work.join(".github/workflows/safe.yml"),
+                "on: pull_request\njobs:\n  test:\n    permissions: {contents: read}\n    steps: []\n",
+            )
+            .unwrap();
             git(&work, &["add", "."]);
             git(&work, &["commit", "-m", "workflow"]);
             f.head = git(&work, &["rev-parse", "HEAD"]);
@@ -1318,4 +1349,226 @@ fn it_publish_untrusted_or_expired_pending_cannot_authorize() {
         assert!(veg_publisher::require_pending(&f.c, &f.ledger, &b).is_err());
     }
     assert!(!f.root.join("forwarded").exists());
+}
+
+#[test]
+fn committed_workflows_pass_real_tree_and_guest_escalations_fail() {
+    for mutation in ["ordinary", "contents", "packages", "new"] {
+        let mut f = Fixture::new();
+        f.c.repo = "itsvej/vegetableos".into();
+        let work = f.root.join("work");
+        fs::create_dir_all(work.join(".github/workflows")).unwrap();
+        for (name, source) in [
+            ("ci.yml", include_str!("../../../.github/workflows/ci.yml")),
+            (
+                "review.yml",
+                include_str!("../../../.github/workflows/review.yml"),
+            ),
+            (
+                "image.yml",
+                include_str!("../../../.github/workflows/image.yml"),
+            ),
+        ] {
+            workflow_policy_file(source, name, "ItsVej/VegetableOS", "master").unwrap();
+            fs::write(work.join(".github/workflows").join(name), source).unwrap();
+        }
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-m", "committed workflows"]);
+        for repo in [&f.c.staging, &f.c.publish_repo, &f.root.join("repo.git")] {
+            git(repo, &["fetch", work.to_str().unwrap(), "master:master"]);
+        }
+        if mutation == "ordinary" {
+            fs::write(work.join("readme"), "ordinary with valid default workflows").unwrap();
+        } else {
+            let source = include_str!("../../../.github/workflows/review.yml");
+            let changed = match mutation {
+                "contents" => source.replace("contents: read", "contents: write"),
+                "packages" => {
+                    source.replace("contents: read", "contents: read\n      packages: write")
+                }
+                _ => source.to_owned(),
+            };
+            let name = if mutation == "new" {
+                "new.yml"
+            } else {
+                "review.yml"
+            };
+            assert!(workflow_policy_file(&changed, name, "ItsVej/VegetableOS", "master").is_err());
+            fs::write(work.join(".github/workflows").join(name), changed).unwrap();
+        }
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-m", "guest change"]);
+        f.head = git(&work, &["rev-parse", "HEAD"]);
+        git(&f.c.staging, &["fetch", work.to_str().unwrap(), "master"]);
+        let mut b = f.binding("agent/demo");
+        if mutation == "ordinary" {
+            f.publish(&b).unwrap();
+        } else {
+            assert_eq!(f.publish(&b).unwrap_err(), "pending passkey approval");
+            b.id = "approved-escalation".into();
+            assert_eq!(
+                veg_publisher::publish_authorized(&f.c, &mut f.ledger, &b, || Ok(())).unwrap_err(),
+                "workflow grants unsafe or unknown permissions"
+            );
+            assert!(!f.root.join("minted").exists());
+        }
+    }
+}
+
+#[test]
+fn opencode_project_configuration_requires_passkey() {
+    for path in [
+        ".opencode/plugins/evil.ts",
+        "opencode.json",
+        "nested/opencode.jsonc",
+        ".agents/skills/evil/SKILL.md",
+        ".claude/agents/evil.md",
+        "nested/AGENTS.md",
+        "CLAUDE.md",
+        "CONTEXT.md",
+        "policy/workflows.json",
+    ] {
+        let mut f = Fixture::new();
+        let work = f.root.join("work");
+        let file = work.join(path);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, "guest configuration").unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-m", "guest config"]);
+        f.head = git(&work, &["rev-parse", "HEAD"]);
+        git(&f.c.staging, &["fetch", work.to_str().unwrap(), "master"]);
+        let b = f.binding("agent/demo");
+        assert_eq!(
+            f.publish(&b).unwrap_err(),
+            "pending passkey approval",
+            "{path}"
+        );
+        assert!(!f.root.join("minted").exists());
+    }
+}
+
+#[test]
+fn review_workflow_uses_broker_default_model() {
+    let workflow: serde_json::Value =
+        serde_saphyr::from_str(include_str!("../../../.github/workflows/review.yml")).unwrap();
+    assert_eq!(
+        workflow["jobs"]["review"]["env"]["REVIEW_MODEL"],
+        veg_common::DEFAULT_MODEL
+    );
+}
+
+#[test]
+fn shared_policy_rejects_unavailable_job_contexts() {
+    let source = include_str!("../../../.github/workflows/review.yml");
+    for context in ["runner", "env", "steps", "job", "unknown"] {
+        let changed = source.replace(
+            "REVIEW_MODEL: gpt-6.1-sol",
+            &format!("REVIEW_MODEL: ${{{{ {context}.value }}}}"),
+        );
+        assert_eq!(
+            workflow_policy_file(&changed, "review.yml", "ItsVej/VegetableOS", "master")
+                .unwrap_err(),
+            "forbidden job context"
+        );
+    }
+    for (filename, source) in [
+        (
+            "review.yml",
+            include_str!("../../../.github/workflows/review.yml"),
+        ),
+        (
+            "image.yml",
+            include_str!("../../../.github/workflows/image.yml"),
+        ),
+        ("ci.yml", include_str!("../../../.github/workflows/ci.yml")),
+    ] {
+        workflow_policy_file(source, filename, "ItsVej/VegetableOS", "master").unwrap();
+    }
+}
+
+#[test]
+fn other_repository_default_workflows_use_conservative_syntax_policy() {
+    for (filename, permission, runner, expected_error) in [
+        ("test.yml", "contents: read", "ubuntu-latest", None),
+        (
+            "test.yml",
+            "packages: write",
+            "ubuntu-latest",
+            Some("workflow grants unsafe or unknown permissions"),
+        ),
+        ("ci.yml", "contents: read", "ubuntu-latest", None),
+        (
+            "ci.yml",
+            "packages: write",
+            "ubuntu-latest",
+            Some("workflow grants unsafe or unknown permissions"),
+        ),
+        (
+            "image.yml",
+            "packages: write",
+            "ubuntu-latest",
+            Some("workflow grants unsafe or unknown permissions"),
+        ),
+        // Other repositories keep hosted runners, matrices and pinned images as on master.
+        ("test.yml", "contents: write", "macos-latest", None),
+        ("test.yml", "contents: read", "ubuntu-24.04", None),
+        ("test.yml", "contents: write", "[windows-latest]", None),
+        ("test.yml", "contents: read", "'${{ matrix.os }}'", None),
+        // Fleet or unresolved labels may only carry row 17's read + PR comment grants.
+        ("review.yml", "contents: read", "vegetableos-ci", None),
+        ("test.yml", "pull-requests: write", "vegetableos-ci", None),
+        (
+            "test.yml",
+            "contents: write",
+            "vegetableos-ci",
+            Some("fleet or unresolved runner with write permissions"),
+        ),
+        (
+            "test.yml",
+            "contents: write",
+            "[self-hosted, vegetableos-ci]",
+            Some("fleet or unresolved runner with write permissions"),
+        ),
+        (
+            "test.yml",
+            "contents: write",
+            "'${{ matrix.os }}'",
+            Some("fleet or unresolved runner with write permissions"),
+        ),
+    ] {
+        let mut f = Fixture::new();
+        let work = f.root.join("work");
+        let source = format!(
+            "name: image\non:\n  push:\n    branches: [master]\npermissions: {{contents: read}}\njobs:\n  another_job:\n    runs-on: {runner}\n    permissions: {{{permission}}}\n    steps: []\n"
+        );
+        let result = workflow_policy_file(&source, filename, &f.c.repo, "master");
+        assert_eq!(
+            result,
+            expected_error.map_or(Ok(()), |error| Err(error.into()))
+        );
+        fs::create_dir_all(work.join(".github/workflows")).unwrap();
+        fs::write(work.join(".github/workflows").join(filename), source).unwrap();
+        git(&work, &["add", "."]);
+        git(&work, &["commit", "-m", "default workflow"]);
+        for repo in [&f.c.staging, &f.c.publish_repo, &f.root.join("repo.git")] {
+            git(repo, &["fetch", work.to_str().unwrap(), "master:master"]);
+        }
+        fs::write(work.join("readme"), "ordinary guest update").unwrap();
+        git(&work, &["commit", "-am", "guest update"]);
+        f.head = git(&work, &["rev-parse", "HEAD"]);
+        git(&f.c.staging, &["fetch", work.to_str().unwrap(), "master"]);
+        let b = f.binding("agent/demo");
+        if expected_error.is_some() {
+            assert_eq!(f.publish(&b).unwrap_err(), "default branch policy denied");
+            assert!(!f.root.join("minted").exists());
+        } else {
+            f.publish(&b).unwrap();
+            assert!(f.root.join("forwarded").exists());
+        }
+    }
+    // Neither workflow nor job scope can grant package writes in generic repos.
+    let image = include_str!("../../../.github/workflows/image.yml");
+    assert!(workflow_policy_file(image, "image.yml", "owner/repo", "master").is_err());
+    let source = "on: {push: {branches: [master]}}\npermissions: {packages: write}\njobs: {test: {permissions: {contents: read}, steps: []}}";
+    assert!(workflow_policy_file(source, "test.yml", "owner/repo", "master").is_err());
 }

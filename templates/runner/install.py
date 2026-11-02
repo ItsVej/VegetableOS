@@ -16,6 +16,24 @@ def install(root, archive):
     assert json.loads((HERE.parent / 'ubuntu-26.04/template.json').read_text())['version'] == lock['base_version']
     with archive.open('rb') as f:
         assert hashlib.file_digest(f, 'sha256').hexdigest() == lock['sha256'], 'runner checksum mismatch'
+    opencode = archive.with_name('opencode.tar.gz')
+    with opencode.open('rb') as f:
+        assert hashlib.file_digest(f, 'sha256').hexdigest() == lock['opencode']['sha256'], 'OpenCode checksum mismatch'
+    with tarfile.open(opencode) as tar:
+        member, = [m for m in tar.getmembers() if m.name.removeprefix('./') == 'opencode' and m.isfile()]
+        with tar.extractfile(member) as source, (root / 'usr/local/bin/opencode').open('wb') as output:
+            shutil.copyfileobj(source, output)
+    (root / 'usr/local/bin/opencode').chmod(0o755)
+    notices = root / 'usr/share/licenses/opencode'
+    notices.mkdir(parents=True)
+    shutil.copyfile(HERE / 'opencode.LICENSE', notices / 'LICENSE')
+    shutil.copyfile(HERE / 'opencode.NOTICE', notices / 'NOTICE')
+    # OpenCode skips config dependency installation when this directory is not
+    # writable (Npm.install in v1.14.19). Dynamic broker config uses OPENCODE_CONFIG.
+    config = root / 'etc/vegetableos/review-config/opencode'
+    config.mkdir(parents=True)
+    config.chmod(0o755)
+    (config / '.gitignore').write_text('node_modules\n')
     target = root / 'opt/actions-runner'
     target.mkdir(parents=True, exist_ok=False)
     with tarfile.open(archive) as tar:

@@ -715,3 +715,59 @@ fn subscription_reserves_host_maximum_despite_guest_limit() {
         }
     }
 }
+
+#[test]
+fn runner_proxy_refuses_other_models_and_filters_inventory() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let mut config = Config::test(
+        dir.path(),
+        Limits {
+            dollars_micros: 10_000_000,
+            tokens: 10_000_000,
+            requests: 1000,
+        },
+    );
+    config.models = vec!["gpt-6.1-sol".into(), "gpt-other".into()];
+    let mut broker = Broker::open_owned(config, owner(dir.path())).unwrap();
+    let token = broker.issue_runner("ci-models", 1200).unwrap();
+    let shared = Arc::new(Mutex::new(broker));
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let address = server.server_addr().to_ip().unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            for _ in 0..2 {
+                proxy::handle(server.recv().unwrap(), &shared).unwrap();
+            }
+        });
+        let agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .http_status_as_error(false)
+            .build()
+            .new_agent();
+        let mut response = agent
+            .post(format!("http://{address}/v1/responses"))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("X-Veg-Workspace", "ci-models")
+            .header("X-Veg-Task", "ci-models")
+            .send(
+                serde_json::json!({"model":"gpt-other","input":"hello","max_output_tokens":10})
+                    .to_string()
+                    .as_bytes(),
+            )
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 400);
+        let _ = response.body_mut().read_to_string().unwrap();
+        let mut response = agent
+            .get(format!("http://{address}/v1/models"))
+            .header("Authorization", format!("Bearer {token}"))
+            .header("X-Veg-Workspace", "ci-models")
+            .header("X-Veg-Task", "ci-models")
+            .call()
+            .unwrap();
+        assert_eq!(response.status().as_u16(), 200);
+        let body: serde_json::Value =
+            serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
+        assert_eq!(body["data"].as_array().unwrap().len(), 1);
+        assert_eq!(body["data"][0]["id"], "gpt-6.1-sol");
+    });
+}

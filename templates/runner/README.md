@@ -4,7 +4,13 @@ This overlay derives from Ubuntu 26.04 template **3.2.0**, never from a mutable
 upstream alias. GitHub Actions runner **2.333.0** is SHA-256 locked in
 `runner.json`; checksum provenance is the actions/runner v2.333.0 release asset.
 The image contains no registration, model, GitHub, cloud or SSH credentials.
-The runner distribution includes its MIT licence. No new package resolver runs.
+The runner distribution includes its MIT licence. OpenCode **1.14.19** is baked
+into /usr/local/bin from the SHA-256-verified release artifact in runner.json.
+Its MIT licence and NOTICE ship in /usr/share/licenses/opencode. No CLI installer,
+Action, auto-update or package resolver runs during a review job. The root-owned
+/etc/vegetableos/review-config/opencode directory is not writable by the runner,
+which makes OpenCode 1.14.19 skip its optional config-dependency installation.
+Default plugins and model catalog fetching are disabled.
 
 Build on the ProBook dev bench after building the base template:
 
@@ -200,3 +206,43 @@ Check upstream releases weekly and rebuild/test/re-pin the tarball SHA-256 and
 Incus fingerprint at least monthly, before GitHub's 30-day update window closes.
 Security updates are immediate. Updates remain disabled inside a job VM; replace
 the immutable pool image and drain old runners. A stale pin may stop assignment.
+
+
+## Review broker capabilities
+
+After consuming admission, before Incus init, the lifecycle requests issue_runner
+on the existing root-only broker control socket. Issuance failure creates no VM.
+The broker scope fixes the model to gpt-6.1-sol, TTL to at most 1,200 seconds,
+and cumulative limits to 1,000,000 dollar micros ($1), 1,000,000 tokens and 100
+requests, further narrowed by the configured task/day limits. Subscription
+unavailability still pauses requests. Jobs longer than 20 minutes lose model access.
+
+Delivery precedes JIT registration: incus file push reads stdin into
+/run/veg-task-token, uid/gid 1000, mode 0600. The token never enters host argv,
+environment, Incus config or diagnostics. The public ci-* name is the task and
+workspace scope. Normal exit, partial creation, failure, timeout and cancellation
+all revoke in destroy; controller fallback and sweeper use the same destroy path,
+even for an already absent VM. Deletion still runs when revocation fails, and the
+root-owned mode-0700 `/var/lib/vegetableos/runner-pending-revoke` directory
+retains a mode-0600 public workspace-name marker. The sweeper retries these
+revocations even after VM deletion, removing a marker only after broker success. Absolute expiry bounds host crash/SIGKILL and
+an indeterminate issuance before any VM exists. No provider credential is issued.
+Live bench evidence must still demonstrate actual socket access, guest ownership,
+broker routing/quota, revocation and destruction.
+
+OpenCode 1.14.19 source audit: `ConfigPaths.directories` omits project `.opencode/`
+when `OPENCODE_DISABLE_PROJECT_CONFIG` is set; the global/home directories remain.
+Project config files are `opencode.json` and `opencode.jsonc`; `.opencode/` includes
+plugins, agents, commands and tools. Instruction discovery also reads `AGENTS.md`,
+`CLAUDE.md` and legacy `CONTEXT.md`. The publisher guards these names at every depth,
+plus `.agents/` and `.claude/` skill paths. The read-only review permissions allow
+read/glob/grep only; edit, bash, webfetch and all other tools are denied. GitHub's
+runner builds PR context via its own API calls, outside model tools; these tool
+denials do not restrict the CLI's own checkout/comment code.
+
+Source references: [config discovery](https://github.com/anomalyco/opencode/blob/v1.14.19/packages/opencode/src/config/paths.ts),
+[instructions](https://github.com/anomalyco/opencode/blob/v1.14.19/packages/opencode/src/session/instruction.ts),
+[external skills](https://github.com/anomalyco/opencode/blob/v1.14.19/packages/opencode/src/skill/index.ts),
+and [GitHub runner](https://github.com/anomalyco/opencode/blob/v1.14.19/packages/opencode/src/cli/cmd/github.ts).
+External skill discovery has its own flag; the review also sets
+`OPENCODE_DISABLE_EXTERNAL_SKILLS=true`.

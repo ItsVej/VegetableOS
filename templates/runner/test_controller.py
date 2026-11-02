@@ -31,6 +31,10 @@ def bootstrap():
 
 
 class Adapter(unittest.TestCase):
+    def setUp(self):
+        patch.object(lifecycle, 'broker', return_value='bounded-test-token').start()
+        self.addCleanup(patch.stopall)
+
     def test_worker_delivers_only_jit_and_reports_real_creation(self):
         request = controller.bootstrap(bootstrap()) | {'provider_id': 'ci-aaaaaaaaaaaa'}
         self.assertNotIn('extra_specs', request)
@@ -68,8 +72,12 @@ class Adapter(unittest.TestCase):
                 admission.assert_called_once()
                 destroy.assert_called_once()
                 delivery = [c for c in host.call_args_list if c.args[0] == 'file']
-                self.assertEqual(len(delivery), 1)
-                delivered = delivery[0].kwargs['data']
+                self.assertEqual(len(delivery), 2)
+                self.assertEqual(delivery[0].kwargs['data'], 'bounded-test-token')
+                self.assertNotIn('bounded-test-token', output.getvalue())
+                for call in host.call_args_list:
+                    self.assertNotIn('bounded-test-token', str(call.args))
+                delivered = delivery[1].kwargs['data']
                 lifecycle.validate_jit(delivered, 'ItsVej/private')
                 for secret in (TOKEN, WRAPPER, 'metadata-url', 'extra_specs'):
                     self.assertNotIn(secret, str(host.call_args_list))

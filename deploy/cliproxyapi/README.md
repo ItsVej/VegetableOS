@@ -101,10 +101,12 @@ After successful login, edit the existing root:root 0600 broker configuration
   "route": "subscription",
   "upstream": "http://127.0.0.1:8317",
   "credential_file": "/var/lib/vegetableos/cliproxyapi/broker-key",
-  "models": ["gpt-5-codex"],
+  "models": ["gpt-6.1-sol"],
   "price_micros": 0
 }
 ```
+
+The broker’s configured models must include `gpt-6.1-sol` for fleet runner reviews.
 
 This is a field fragment, not a complete broker config. Select only models the
 subscription actually supports. The broker restricts models to OpenAI names,

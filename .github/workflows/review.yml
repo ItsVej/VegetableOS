@@ -1,0 +1,72 @@
+name: review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions: {}
+
+jobs:
+  review:
+    # Defence in depth only: T1 repository pools + T2 fresh private-repository admission enforce scope.
+    # Private-only/same-repo product scope is pending founder confirmation. Never run fork PRs here.
+    if: github.event.repository.private == true && github.event.pull_request.head.repo.full_name == github.event.pull_request.base.repo.full_name
+    runs-on: vegetableos-ci
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: write
+    env:
+      HTTPS_PROXY: http://10.233.0.1:4750
+      HTTP_PROXY: http://10.233.0.1:4750
+      NO_PROXY: 127.0.0.1,localhost,10.233.0.1
+      REVIEW_MODEL: gpt-6.1-sol
+      OPENCODE_DISABLE_AUTOUPDATE: "true"
+      OPENCODE_DISABLE_PROJECT_CONFIG: "true"
+      OPENCODE_DISABLE_EXTERNAL_SKILLS: "true"
+      OPENCODE_DISABLE_DEFAULT_PLUGINS: "true"
+      OPENCODE_DISABLE_MODELS_FETCH: "true"
+      XDG_CONFIG_HOME: /etc/vegetableos/review-config
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Configure broker only
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "XDG_DATA_HOME=$RUNNER_TEMP/review-data" >> "$GITHUB_ENV"
+          # The CLI fetches the PR branch after checkout. Authenticate only via its job env.
+          cat > "$RUNNER_TEMP/review-askpass" <<'ASKPASS'
+          #!/bin/sh
+          case "$1" in
+            "Username for 'https://github.com': ") printf '%s\n' x-access-token ;;
+            "Password for 'https://github.com': "|"Password for 'https://x-access-token@github.com': ") printf '%s\n' "$GITHUB_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          ASKPASS
+          chmod 700 "$RUNNER_TEMP/review-askpass"
+          # Host-issued, bounded task capability; never a model-provider API key.
+          # Delivered by the host before JIT registration.
+          test -s /run/veg-task-token
+          config="$RUNNER_TEMP/review-opencode.json"
+          jq -n --arg model "$REVIEW_MODEL" --rawfile token /run/veg-task-token '{
+            permission: {"*": "deny", read: "allow", glob: "allow", grep: "allow",
+              edit: "deny", bash: "deny", webfetch: "deny"},
+            lsp: false, enabled_providers: ["fleet"], share: "disabled", autoupdate: false,
+            provider: {fleet: {npm: "@ai-sdk/openai-compatible", name: "Fleet broker",
+              options: {baseURL: "http://10.233.0.1:8444/v1", apiKey: ($token | rtrimstr("\n"))},
+              models: {($model): {name: $model}}}}
+          }' > "$config"
+          chmod 600 "$config"
+          echo "OPENCODE_CONFIG=$config" >> "$GITHUB_ENV"
+      - name: Review through the fleet broker
+        run: opencode github run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GIT_ASKPASS: ${{ runner.temp }}/review-askpass
+          GIT_TERMINAL_PROMPT: "0"
+          MODEL: fleet/${{ env.REVIEW_MODEL }}
+          USE_GITHUB_TOKEN: "true"
+          SHARE: "false"
+          PROMPT: Review this pull request for correctness and security. Report actionable findings in a PR comment. Do not edit files, push commits, or open another PR.

@@ -25,6 +25,13 @@ def jit_config(settings=None, extra=None):
 
 
 class LifecycleTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        patch.object(runner, 'PENDING_REVOKE', Path(directory.name) / 'pending').start()
+        self.broker = patch.object(runner, 'broker', return_value='bounded-test-token').start()
+        self.addCleanup(patch.stopall)
+
     def test_teardown_for_success_failure_timeout_and_partial_create(self):
         for failure in [None, 'init', 'init-timeout', 'init-cancel', 'start', 'file', 'timeout', 'job', 'cancel']:
             calls = []
@@ -63,11 +70,82 @@ class LifecycleTests(unittest.TestCase):
                 else:
                     runner.run('ItsVej/private', 'a' * 64, jit_config())
                 self.assertEqual(alive, [])
+                self.assertEqual(self.broker.call_args.args[0]['command'], 'invalidate_workspace')
                 delivery = [c for c in calls if c[0][0] == 'file']
                 for args, kwargs in delivery:
                     self.assertNotIn(jit_config(), args)
-                    self.assertEqual(kwargs['data'], jit_config())
+                    self.assertEqual(kwargs['data'], 'bounded-test-token' if args[-1].endswith('/veg-task-token') else jit_config())
+                    self.assertNotIn('bounded-test-token', args)
+                    if args[-1].endswith('/veg-task-token'):
+                        self.assertIn('--uid=1000', args)
                     self.assertIn('--mode=0600', args)
+
+    def test_issuance_failure_creates_no_vm_and_revokes(self):
+        self.broker.side_effect = [RuntimeError('unavailable'), 'ok']
+        with (patch.object(runner, 'repository_allowed'), patch.object(runner, 'command'),
+              patch.object(runner, 'LOCK', Path(tempfile.gettempdir()) / 'vobp7t3-test.lock'),
+              patch.object(runner, 'incus', return_value='[]') as incus):
+            with self.assertRaisesRegex(RuntimeError, 'unavailable'):
+                runner.run('ItsVej/private', 'a' * 64, jit_config())
+            self.assertFalse(any(c.args[0] == 'init' for c in incus.call_args_list))
+            self.assertEqual(self.broker.call_args.args[0]['command'], 'invalidate_workspace')
+
+    def test_broker_errors_and_transfer_timeout_are_redacted(self):
+        # Exercise the real helper, bypassing the normal lifecycle mock.
+        with (patch.object(runner.Path, 'read_text', return_value='{"state_dir":"/private"}'),
+              patch.object(runner.socket, 'socket') as socket):
+            socket.return_value.__enter__.return_value.makefile.side_effect = ValueError('bounded-test-token')
+            with self.assertRaises(RuntimeError) as error:
+                type(self).real_broker({'command': 'issue_runner', 'job': 'ci-aaaaaaaaaaaa', 'ttl': 1200})
+            self.assertNotIn('bounded-test-token', str(error.exception))
+        with patch.object(runner.subprocess, 'run', side_effect=subprocess.TimeoutExpired('incus', 1, output='bounded-test-token')):
+            with self.assertRaises(RuntimeError) as error:
+                type(self).real_command(['/usr/bin/incus', 'file', 'push', '-'], data='bounded-test-token')
+            self.assertNotIn('bounded-test-token', str(error.exception))
+
+    real_broker = staticmethod(runner.broker)
+    real_command = staticmethod(runner.command)
+
+    def test_sweeper_revokes_and_deletes_even_when_broker_fails(self):
+        old = {'name': 'ci-aaaaaaaaaaaa', 'type': 'virtual-machine',
+               'expanded_devices': {'eth0': {'type': 'nic', 'network': 'vegbr-ci'}}}
+        with patch.object(runner, 'incus', side_effect=[json.dumps([old]), '[]']):
+            runner.sweep()
+        self.assertEqual(self.broker.call_args.args[0],
+                         {'command': 'invalidate_workspace', 'workspace': old['name']})
+        self.broker.side_effect = RuntimeError('broker unavailable')
+        with patch.object(runner, 'incus', side_effect=[json.dumps([old]), json.dumps([old]), '', '[]']) as incus:
+            with self.assertRaisesRegex(RuntimeError, 'broker unavailable'):
+                runner.sweep()
+            self.assertTrue(any(c.args[:2] == ('delete', '--force') for c in incus.call_args_list))
+
+    def test_pending_revocation_retried_after_vm_disappears(self):
+        self.broker.side_effect = RuntimeError('offline')
+        with patch.object(runner, 'incus', return_value='[]'):
+            with self.assertRaises(RuntimeError):
+                runner.destroy('ci-aaaaaaaaaaaa')
+            pending = runner.PENDING_REVOKE / 'ci-aaaaaaaaaaaa'
+            self.assertTrue(pending.exists())
+            self.assertEqual(pending.stat().st_mode & 0o777, 0o600)
+            self.broker.side_effect = None
+            self.broker.return_value = 'ok'
+            runner.sweep()
+            self.assertFalse(pending.exists())
+
+    def test_real_broker_reply_validation(self):
+        for command, result, valid in [('issue_runner', 'a'*64, True),
+                ('issue_runner', 'ok', False), ('issue_runner', 'g'*64, False),
+                ('invalidate_workspace', 'ok', True), ('invalidate_workspace', 'a'*64, False),
+                ('issue_runner', None, False)]:
+            with (self.subTest(command=command, result=result),
+                  patch.object(runner.Path, 'read_text', return_value='{"state_dir":"/private"}'),
+                  patch.object(runner.socket, 'socket') as socket):
+                socket.return_value.__enter__.return_value.makefile.return_value.__enter__.return_value.readline.return_value = json.dumps({'result': result}).encode()
+                if valid:
+                    self.assertEqual(type(self).real_broker({'command': command}), result)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, 'runner broker operation failed'):
+                        type(self).real_broker({'command': command})
 
     def test_probe_routes_precede_callback(self):
         calls = []

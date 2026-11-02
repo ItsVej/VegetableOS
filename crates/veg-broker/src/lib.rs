@@ -155,6 +155,8 @@ struct Binding {
     workspace: String,
     task: String,
     expires: u64,
+    #[serde(default)]
+    runner: bool,
 }
 #[derive(Debug, Clone)]
 struct Reservation {
@@ -649,9 +651,15 @@ impl Broker {
         if ttl == 0 || ttl > 86400 {
             return Err("invalid binding".into());
         }
-        self.issue_replacement(workspace, task, now() + ttl)
+        self.issue_replacement(workspace, task, now() + ttl, false)
     }
-    fn issue_replacement(&mut self, workspace: &str, task: &str, expires: u64) -> Result<String> {
+    fn issue_replacement(
+        &mut self,
+        workspace: &str,
+        task: &str,
+        expires: u64,
+        runner: bool,
+    ) -> Result<String> {
         if self.panic_status()? {
             return Err("node panic active".into());
         }
@@ -671,10 +679,33 @@ impl Broker {
                 workspace: workspace.into(),
                 task: task.into(),
                 expires,
+                runner,
             },
         );
         self.save_tokens()?;
         Ok(token)
+    }
+    /// Host-only single-job review scope. No caller-selected model or budget.
+    pub fn issue_runner(&mut self, job: &str, ttl: u64) -> Result<String> {
+        if !job.starts_with("ci-")
+            || ttl == 0
+            || ttl > 1200
+            || self.paused.contains(job)
+            || !self
+                .config
+                .models
+                .iter()
+                .any(|m| m == veg_common::DEFAULT_MODEL)
+        {
+            return Err("invalid runner binding".into());
+        }
+        self.issue_replacement(job, job, now() + ttl, true)
+    }
+    pub fn model_allowed(&self, token: &str, model: &str) -> bool {
+        self.tokens
+            .get(&hash(token))
+            .is_some_and(|b| !b.runner || model == veg_common::DEFAULT_MODEL)
+            && self.config.models.iter().any(|m| m == model)
     }
     pub fn revoke(&mut self, token: &str) -> Result<()> {
         self.revoke_hash(&hash(token))
@@ -732,7 +763,7 @@ impl Broker {
         for binding in self
             .tokens
             .values()
-            .filter(|b| b.workspace == workspace && b.expires > now())
+            .filter(|b| b.workspace == workspace && b.expires > now() && !b.runner)
         {
             let expires = bindings.entry(binding.task.clone()).or_default();
             *expires = (*expires).max(binding.expires);
@@ -742,7 +773,7 @@ impl Broker {
         for (task, expires) in bindings {
             let ttl = expires.saturating_sub(now());
             if ttl > 0 {
-                let token = self.issue_replacement(workspace, &task, expires)?;
+                let token = self.issue_replacement(workspace, &task, expires, false)?;
                 self.ledger.append(
                     "local",
                     "broker",
@@ -842,7 +873,14 @@ impl Broker {
         let day = now() / 86400;
         let task_used = self.task_totals.get(task).copied().unwrap_or(ZERO);
         let day_used = self.day_totals.get(&day).copied().unwrap_or(ZERO);
-        if !task_used.plus(amount)?.fits(self.config.task_limit)
+        let runner_limit = Limits {
+            dollars_micros: 1_000_000,
+            tokens: 1_000_000,
+            requests: 100,
+        };
+        if (self.tokens.get(&hash(token)).is_some_and(|b| b.runner)
+            && !task_used.plus(amount)?.fits(runner_limit))
+            || !task_used.plus(amount)?.fits(self.config.task_limit)
             || !day_used.plus(amount)?.fits(self.config.day_limit)
         {
             self.deny(task, RuleCode::BudgetExceeded)?;

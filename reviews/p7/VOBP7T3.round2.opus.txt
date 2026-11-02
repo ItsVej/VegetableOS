@@ -1,0 +1,41 @@
+**Not clean.** Every round-1 fix holds up, but the M2 fix introduces one medium regression and one low issue.
+
+## Medium
+
+**M1. The publisher now rejects every workflow outside VegetableOS's own three, in every bound repository** — `crates/veg-publisher/src/lib.rs:806`, called from `inspect_tree` at `lib.rs:1201`
+- **Problem:** `workflow_policy_file` looks up a contract by filename only, in the embedded `policy/workflows.json`. Any file other than `ci.yml`, `review.yml` or `image.yml` gets `workflow grants unsafe or unknown permissions`. So does a `ci.yml` whose job isn't named `check`.
+- **Why every publish fails:** `inspect_tree(c, &default_sha)` runs on every publish (`lib.rs:1062`). One harmless workflow such as `.github/workflows/test.yml` on another repo's default branch therefore makes *every* guest publish to that repo fail with `default branch policy denied`. A passkey doesn't help.
+- **Impact:** the publisher isn't VegetableOS-only. #VOBP5T11's evidence line is "one task opens a PR on the test repository through the bound publisher", and real-repo tasks use it too. It fails closed, so this is an availability regression, not an escalation.
+- **Evidence:** this commit changed the existing approved-workflow test (`tests/publish.rs:1262`) from a safe `safe.yml` to a copy of VegetableOS's `ci.yml`, because the generic case no longer passes.
+- **Fix:**
+  - Key the contract by repository as well as filename, e.g. `{"repositories": {"ItsVej/VegetableOS": {...}}}`, and select it by `c.repo`.
+  - Other repos keep the conservative `workflow_syntax_policy`, which never allows `packages: write` or the `vegetableos-ci` runner.
+  - Add a publisher test: a non-VegetableOS repo with a safe `test.yml` on its default branch publishes normally, and the same workflow with `packages: write` still fails.
+
+## Low
+
+**L1. The public `workflow_policy` guesses the contract from the YAML `name:` field** — `crates/veg-publisher/src/lib.rs:735-743`
+- Production only calls `workflow_policy_file`. This wrapper maps `name: image` to the `image.yml` contract, and sends unnamed snippets to the syntax-only validator, which production never uses on its own.
+- The old tests that call it without a `name` (`tests/publish.rs:5, 321, 442, 1113`) therefore check a path production never takes, which gives false assurance.
+- **Fix:** make it test-only or remove it, and point those tests at `workflow_policy_file` with an explicit filename. This also folds in naturally if M1 adds the repository key.
+
+## Round-1 fixes checked
+- **H1:** `XDG_DATA_HOME` is now set through `$GITHUB_ENV` and the job-level `runner` reference is gone. The JS and Rust checks both reject `runner`, `env`, `steps`, `job` and unknown contexts at job scope, including a bare `if` and `toJSON(runner)`.
+- **M1 (GHCR wording):** the `image.yml` comment and the runbook now say Git tag rulesets don't protect GHCR tags, that the `job.if` check only guards the committed copy, and that trust comes from the signed manifest digest. The bootc follow-up is recorded.
+- **M2 (your three regression checks):**
+  - **Publishes to this repo:** a test with all three committed workflows on the default branch confirms an ordinary publish succeeds, so the old `default branch policy denied` failure is fixed.
+  - **Guest workflow changes:** escalating `review.yml` to `contents: write` or `packages: write`, or adding `new.yml`, returns `pending passkey approval` without a passkey. With one it fails `workflow grants unsafe or unknown permissions`, and no token is minted.
+  - **Shared allowlist:** a guest can't widen it without a passkey. `policy/workflows.json` is a guarded path (`git diff --no-renames`, so a rename can't slip past). The host enforces its own build-time embedded copy (`include_str!`), so even a passkey-approved guest edit changes nothing until it is merged to `master` and the host image is rebuilt.
+  - The Rust grants come only from that shared contract: the code replaces each job's permissions before the old syntax validator runs.
+- **L1:** the OpenCode tools are deny-by-default, allowing only `read`, `glob` and `grep`. The askpass matches git's exact `https://github.com` prompts. `OPENCODE_DISABLE_EXTERNAL_SKILLS` is added. The `.opencode`, `opencode.json(c)`, `AGENTS.md`, `CLAUDE.md`, `CONTEXT.md`, `.agents` and `.claude` paths are guarded at any depth.
+  - Side effect: guest edits to `AGENTS.md` or `CLAUDE.md` in any repo now need a passkey. That looks intended.
+- **L2:** a pending-revoke marker is written and fsynced (file and directory) before the broker call. VM deletion still runs in `finally` if revocation fails. The sweeper drains the markers even when no VMs are live, and removes a marker only after the broker succeeds.
+- **L3:** there are now real proxy tests that a runner token is refused other models and that `/v1/models` is filtered. The 100-request cap and restore/reissue exclusion are tested. A control-socket test checks `issue_runner`, including refusing a TTL of 1201. The Python reply checks match the broker's real output: `random()` gives 64 lowercase hex characters, and control replies are `"ok"`.
+
+## Tests run (locally on this machine, in this worktree)
+- `CARGO_INCREMENTAL=0 cargo test -p veg-broker -p veg-publisher --locked --offline`: pass (publisher integration tests 38 passed, 1 ignored)
+- `node --test scripts/workflow-escalation.test.mjs`: 36/36 pass
+- `python3 templates/runner/test_runner.py`: 21/21 pass
+- `python3 templates/runner/test_controller.py`: 10/10 pass
+
+The live runs are still outstanding. They also need to confirm that OpenCode 1.14.19 accepts the `permission` block with `"*"` and still writes its review with only `read`, `glob` and `grep` allowed.

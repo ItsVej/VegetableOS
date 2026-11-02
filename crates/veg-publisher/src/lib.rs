@@ -603,6 +603,31 @@ pub fn installation_token(c: &Config) -> Result<String, String> {
     Ok(token.to_owned())
 }
 
+fn fleet_or_unresolved_runner(runs_on: &serde_json::Value) -> bool {
+    let fleet = |label: &str| {
+        let label = label.to_ascii_lowercase();
+        label.contains("${{") || label == "self-hosted" || label.starts_with("vegetableos")
+    };
+    match runs_on {
+        serde_json::Value::String(label) => fleet(label),
+        serde_json::Value::Array(labels) => {
+            labels.iter().any(|label| label.as_str().is_none_or(fleet))
+        }
+        _ => true,
+    }
+}
+
+/// True when a permissions value grants writes beyond PR comments and reviews.
+fn comment_plus_writes(permissions: &serde_json::Value) -> bool {
+    match permissions {
+        serde_json::Value::Null => false,
+        serde_json::Value::Object(m) => m.iter().any(|(k, v)| {
+            v != "read" && v != "none" && !matches!(k.as_str(), "issues" | "pull-requests")
+        }),
+        _ => true,
+    }
+}
+
 fn permissions(v: &serde_json::Value, review: bool) -> Result<(), String> {
     let m = v
         .as_object()
@@ -640,7 +665,7 @@ fn permissions(v: &serde_json::Value, review: bool) -> Result<(), String> {
 /// Deliberately conservative: every job explicitly declares row-11 permissions.
 /// Privileged workflows are allowed only for exact default-branch pushes/tags
 /// only; dispatch and PRs require review-level permissions.
-pub fn workflow_policy(source: &str, default: &str) -> Result<(), String> {
+fn workflow_syntax_policy(source: &str, default: &str) -> Result<(), String> {
     let mut options = serde_saphyr::Options::default();
     options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
     options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
@@ -693,9 +718,12 @@ pub fn workflow_policy(source: &str, default: &str) -> Result<(), String> {
                 });
                 privileged &= safe;
             }
-            "pull_request" | "workflow_dispatch" => privileged = false,
+            "pull_request" | "workflow_dispatch" | "workflow_run" => privileged = false,
             _ => return Err("unsupported workflow trigger".into()),
         }
+    }
+    if v["permissions"]["packages"] == "write" {
+        return Err("workflow grants unsafe or unknown permissions".into());
     }
     if !v["permissions"].is_null() {
         permissions(&v["permissions"], !privileged)?;
@@ -705,6 +733,17 @@ pub fn workflow_policy(source: &str, default: &str) -> Result<(), String> {
         .filter(|m| !m.is_empty())
         .ok_or("workflow has no jobs")?;
     for (_, job) in jobs {
+        // Hosted runners stay as on master. A fleet label, or a label this audit cannot resolve
+        // (expressions, objects), may only carry row 17's grants: reads plus PR comment/review.
+        if !job["runs-on"].is_null()
+            && fleet_or_unresolved_runner(&job["runs-on"])
+            && (comment_plus_writes(&v["permissions"]) || comment_plus_writes(&job["permissions"]))
+        {
+            return Err("fleet or unresolved runner with write permissions".into());
+        }
+        if job["permissions"]["packages"] == "write" {
+            return Err("workflow grants unsafe or unknown permissions".into());
+        }
         // Every job declares permissions, including narrowly triggered privileged jobs.
         permissions(&job["permissions"], !privileged)?;
         if !job["uses"].is_null() {
@@ -728,6 +767,164 @@ pub fn workflow_policy(source: &str, default: &str) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+fn job_context_policy(job: &serde_json::Value, policy: &serde_json::Value) -> Result<(), String> {
+    for (key, entry) in job.as_object().ok_or("invalid job")? {
+        if key == "steps" {
+            continue;
+        }
+        let text = if key == "if" && entry.as_str().is_some_and(|s| !s.contains("${{")) {
+            format!("${{{{ {} }}}}", entry.as_str().unwrap_or(""))
+        } else {
+            entry.to_string()
+        };
+        for expression in text.split("${{").skip(1) {
+            let expression = expression.split("}}").next().unwrap_or("");
+            // Fail closed on unknown expression syntax at job scope.
+            let mut quoted = false;
+            let mut word = String::new();
+            let mut nested = false;
+            for ch in expression.chars().chain(std::iter::once('\0')) {
+                if ch == '\'' {
+                    quoted = !quoted;
+                }
+                if quoted {
+                    continue;
+                }
+                if ch.is_whitespace() {
+                    continue;
+                }
+                if ch.is_ascii_alphanumeric() || ch == '_' || ch == '-' {
+                    word.push(ch);
+                    continue;
+                }
+                if ch != '('
+                    && !nested
+                    && !matches!(word.as_str(), "true" | "false" | "null")
+                    && !word.bytes().next().is_some_and(|b| b.is_ascii_digit())
+                    && !word.is_empty()
+                    && !policy["job_contexts"][key]
+                        .as_array()
+                        .is_some_and(|a| a.contains(&serde_json::json!(word)))
+                {
+                    return Err("forbidden job context".into());
+                }
+                nested = ch == '.' || ch == '[';
+                word.clear();
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The host binary embeds this policy: guest edits cannot change its authority.
+/// The JS checker loads the same checked-in contract.
+pub fn workflow_policy_file(
+    source: &str,
+    filename: &str,
+    repo: &str,
+    default: &str,
+) -> Result<(), String> {
+    let policy: serde_json::Value =
+        serde_json::from_str(include_str!("../../../policy/workflows.json"))
+            .map_err(|_| "invalid embedded workflow policy")?;
+    let contract_repo = policy["repositories"].as_object().and_then(|repositories| {
+        repositories
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(repo))
+    });
+    let Some((_, workflows)) = contract_repo else {
+        return workflow_syntax_policy(source, default);
+    };
+    let mut options = serde_saphyr::Options::default();
+    options.duplicate_keys = serde_saphyr::DuplicateKeyPolicy::Error;
+    options.merge_keys = serde_saphyr::MergeKeyPolicy::Error;
+    let mut value: serde_json::Value = serde_saphyr::from_str_with_options(source, options)
+        .map_err(|_| "ambiguous workflow YAML")?;
+    let contract = &workflows[filename];
+    if contract.is_null() {
+        return Err("workflow grants unsafe or unknown permissions".into());
+    }
+    let events = value["on"]
+        .as_object()
+        .ok_or("workflow triggers must be a mapping")?;
+    if events.keys().any(|event| {
+        !contract["triggers"]
+            .as_array()
+            .is_some_and(|a| a.contains(&serde_json::json!(event)))
+    }) || (events.contains_key("push")
+        && !contract["push"].is_null()
+        && events["push"] != contract["push"])
+    {
+        return Err("unsupported workflow trigger".into());
+    }
+    if let Some(filters) = events.get("push")
+        && !filters.as_object().is_some_and(|m| {
+            !m.is_empty()
+                && m.iter().all(|(key, values)| {
+                    values.as_array().is_some_and(|a| {
+                        !a.is_empty()
+                            && a.iter().all(|v| {
+                                policy["push_filters"][key]
+                                    .as_array()
+                                    .is_some_and(|allowed| allowed.contains(v))
+                            })
+                    })
+                })
+        })
+    {
+        return Err("unsupported workflow trigger".into());
+    }
+    permissions(&value["permissions"], true)?;
+    if value["permissions"].as_object().is_some_and(|m| {
+        m.iter()
+            .any(|(k, v)| v != "none" && (policy["permissions"][k] != *v))
+    }) {
+        return Err("workflow grants unsafe or unknown permissions".into());
+    }
+    let jobs = value["jobs"]
+        .as_object_mut()
+        .ok_or("workflow has no jobs")?;
+    for (id, job) in jobs {
+        let allowed = &contract["jobs"][id];
+        let grants = job["permissions"]
+            .as_object()
+            .ok_or("permissions must be an explicit mapping")?;
+        if allowed.is_null()
+            || (allowed["exact_permissions"] == true
+                && job["permissions"] != allowed["permissions"])
+            || grants
+                .iter()
+                .any(|(k, v)| v != "none" && allowed["permissions"][k] != *v)
+            || (!allowed["if"].is_null() && job["if"] != allowed["if"])
+        {
+            return Err("workflow grants unsafe or unknown permissions".into());
+        }
+        job_context_policy(job, &policy)?;
+        let runner = job["runs-on"].as_str().ok_or("unknown runner")?;
+        if runner != "ubuntu-latest" && !(runner == "vegetableos-ci" && filename == "review.yml") {
+            return Err("unknown runner".into());
+        }
+        for step in job["steps"].as_array().into_iter().flatten() {
+            if let Some(action) = step["uses"].as_str() {
+                let valid = action.split_once('@').is_some_and(|(name, pin)| {
+                    name.contains('/')
+                        && !name.starts_with('.')
+                        && pin.len() == 40
+                        && pin.bytes().all(|b| b.is_ascii_hexdigit())
+                });
+                if !valid {
+                    return Err("action must be pinned".into());
+                }
+            }
+        }
+        // Legacy YAML/checkout checks below need no write authority; the shared
+        // contract above is the sole source of job grants.
+        job["permissions"] = serde_json::json!({"contents":"read"});
+        job["runs-on"] = serde_json::json!("ubuntu-latest");
+    }
+    workflow_syntax_policy(&value.to_string(), default)
 }
 
 fn decision(
@@ -928,7 +1125,21 @@ fn guarded_publish(c: &Config, b: &Binding, approved: bool) -> Result<(), String
             .split(|b| *b == 0)
             .filter(|p| !p.is_empty())
             .any(|p| {
-                p == b".github"
+                p == b"policy/workflows.json"
+                    || p.split(|b| *b == b'/').any(|part| {
+                        matches!(
+                            part,
+                            b".opencode"
+                                | b"opencode.json"
+                                | b"opencode.jsonc"
+                                | b"AGENTS.md"
+                                | b"CLAUDE.md"
+                                | b"CONTEXT.md"
+                                | b".agents"
+                                | b".claude"
+                        )
+                    })
+                    || p == b".github"
                     || p == b".github/workflows"
                     || p == b".github/actions"
                     || p.starts_with(b".github/workflows/")
@@ -1028,7 +1239,12 @@ fn inspect_tree(c: &Config, head: &str) -> Result<(), String> {
                 &["cat-file", "blob", &format!("{head}:{path}")],
                 None,
             )?;
-            workflow_policy(&source, &c.default_branch)?;
+            workflow_policy_file(
+                &source,
+                path.trim_start_matches(".github/workflows/"),
+                &c.repo,
+                &c.default_branch,
+            )?;
         }
     }
     Ok(())

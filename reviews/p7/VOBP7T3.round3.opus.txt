@@ -1,0 +1,37 @@
+**Not clean.** Every round-2 fix holds up, but the M1 fix brings back the same kind of problem it was fixing, this time through the runner check.
+
+## Medium
+
+**M1. Other bound repositories may now use only the `ubuntu-latest` runner, so common workflows block every publish to them.** This is at `crates/veg-publisher/src/lib.rs:711-713`, inside `workflow_syntax_policy`, which is the path for every repository that isn't VegetableOS.
+
+- **Problem:** the new rule `job["runs-on"] != "ubuntu-latest" → "unknown runner"` rejects many ordinary GitHub-hosted runners that `master` accepted:
+  - `macos-latest`, `windows-latest` and pinned versions such as `ubuntu-24.04`.
+  - Expressions such as `runs-on: ${{ matrix.os }}`, and label arrays.
+- **Why every publish fails:** `inspect_tree(c, &default_sha)` runs on every publish. One cross-platform matrix workflow on another repository's default branch therefore makes every guest publish to that repository fail with `default branch policy denied`, and a passkey doesn't help. That is exactly what round-2 M1 was about.
+- **What round 2 asked for:** the fix only needed to stop other repositories using the `vegetableos-ci` runner. Limiting them to one hosted label goes further than that and is a functional change from `master`.
+- **Tests:** they only cover `ubuntu-latest` or no `runs-on` at all. Nothing pins down the generic runner behaviour.
+- **Fix:** replace the single-label rule with a deny rule, applied to string or array `runs-on` values:
+  - Reject `vegetableos-ci`, `self-hosted`, and any label the fleet's GARM pools register.
+  - Either allow the GitHub-hosted families (`ubuntu-*`, `windows-*`, `macos-*`), or allow everything except the fleet labels.
+  - If expressions stay rejected, record that as an accepted, documented limit for other repositories.
+  - Add a publisher test: another repository with a `macos-latest` or `ubuntu-24.04` workflow on its default branch publishes normally, while `vegetableos-ci` and `[self-hosted, vegetableos-ci]` still fail.
+
+  The contract path is unaffected: contract jobs are checked against their real runner first and then set to `ubuntu-latest`.
+
+## Round-2 fixes checked
+- **Contract selected by repository:** `workflow_policy_file` selects the contract from `policy["repositories"]` using the bound `c.repo`, passed in from `inspect_tree` (`lib.rs:1215`).
+  - Case is handled with `eq_ignore_ascii_case`. That is safe because GitHub names are case-insensitive and owner-configured.
+  - A Unicode lookalike or different name doesn't match, so it falls through to the conservative policy.
+  - The lowercase `itsvej/vegetableos` binding is exercised by a real publisher test.
+- **No grants leak to other repositories:** they never touch the contract. The conservative policy refuses `packages: write` at workflow and job scope, and `write-all` as a string is still refused because permissions must be an explicit mapping. A YAML `name: image` or a filename called `image.yml`/`review.yml` gets no VegetableOS grants or fleet runner (covered by `other_repository_default_workflows_use_conservative_syntax_policy`).
+- **VegetableOS still fails closed:** unknown files and unknown job IDs in VegetableOS are refused (`lib.rs:815-817` and the per-job `allowed.is_null()` check).
+- **L1 (name-guessing wrapper):** removed. Every old test now calls `workflow_policy_file(source, filename, repo, default)` explicitly. The generic `safe.yml` owner-approved publish test is back.
+- **JS checker:** it reads `repositories["ItsVej/VegetableOS"]` from the same file, and its 36 checks still pass.
+- **Round-1 properties:** this amendment doesn't change them. The policy is still embedded at build time with `include_str!`, `policy/workflows.json` is still a guarded path, the job-context and `runner` restrictions are unchanged, and no token is minted when policy is denied.
+
+## Tests run
+Both ran locally in this worktree:
+- `CARGO_INCREMENTAL=0 cargo test -p veg-publisher -p veg-broker --locked --offline`: all pass (publisher integration tests 39 passed, 1 ignored).
+- `node --test scripts/workflow-escalation.test.mjs`: 36/36 pass.
+
+The live runs are still outstanding. They include checking that OpenCode 1.14.19 accepts the `permission` block with `"*"`.

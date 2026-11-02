@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 import re
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -19,15 +20,39 @@ import uuid
 MAX_LIFETIME = 21600
 POLICY = Path('/etc/vegetableos/runner-repositories.json')
 LOCK = Path('/run/vegetableos/runner-admissions/controller.lock')
+PENDING_REVOKE = Path('/var/lib/vegetableos/runner-pending-revoke')
 ADMISSIONS = Path('/run/vegetableos/runner-admissions')
 
 
 def command(args, data=None, timeout=60):
-    result = subprocess.run(args, input=data, text=True, capture_output=True, timeout=timeout, check=False)
+    try:
+        result = subprocess.run(args, input=data, text=True, capture_output=True, timeout=timeout, check=False)
+    except (subprocess.TimeoutExpired, OSError):
+        raise RuntimeError('runner host operation unavailable') from None
     if result.returncode:
         # Never echo a JIT config or guest output through an exception.
         raise RuntimeError('runner host operation failed: ' + args[0])
     return result.stdout
+
+
+
+def broker(request):
+    # Root host control channel, same protocol as veg-node task_token.rs.
+    # Neither request/response nor socket/JSON errors may reach diagnostics.
+    try:
+        config = json.loads(Path('/etc/vegetableos/broker.json').read_text())
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(120)
+            connection.connect(str(Path(config['state_dir']) / 'control.sock'))
+            connection.sendall((json.dumps(request) + '\n').encode())
+            with connection.makefile('rb') as stream:
+                response = json.loads(stream.readline(4096))
+            result = response['result']
+            if not isinstance(result, str) or not (re.fullmatch(r'[0-9a-f]{64}', result) if request.get('command') == 'issue_runner' else result == 'ok'):
+                raise ValueError()
+            return result
+    except Exception:
+        raise RuntimeError('runner broker operation failed') from None
 
 
 def incus(*args, data=None, timeout=60):
@@ -98,6 +123,29 @@ def destroy(name):
 
 
 def _destroy(name):
+    name_ok(name)
+    try:
+        revoke_pending(name)
+    finally:
+        _delete_vm(name)
+
+
+def revoke_pending(name):
+    # Persist intent before contacting the broker, including across host restarts.
+    PENDING_REVOKE.mkdir(mode=0o700, parents=True, exist_ok=True)
+    pending = PENDING_REVOKE / name
+    fd = os.open(pending, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    os.fsync(fd)
+    os.close(fd)
+    directory = os.open(PENDING_REVOKE, os.O_RDONLY | os.O_DIRECTORY)
+    os.fsync(directory)
+    os.close(directory)
+    # Scope is the public VM name, so cancellation/sweeping needs no token record.
+    broker({'command': 'invalidate_workspace', 'workspace': name})
+    pending.unlink(missing_ok=True)
+
+
+def _delete_vm(name):
     # Query first: absence is idempotent; an unavailable daemon is not absence.
     live = json.loads(incus('list', '--format=json'))
     if not any(v['name'] == name for v in live):
@@ -127,6 +175,14 @@ def expired(instance, now):
 
 def sweep(now=None):
     errors = []
+    if PENDING_REVOKE.exists():
+        for pending in PENDING_REVOKE.iterdir():
+            try:
+                name_ok(pending.name)
+                broker({'command': 'invalidate_workspace', 'workspace': pending.name})
+                pending.unlink()
+            except (ValueError, RuntimeError) as error:
+                errors.append(str(error))
     for vm in json.loads(incus('list', '--format=json')):
         if expired(vm, time.time() if now is None else now):
             try:
@@ -171,14 +227,15 @@ def run(repository, image, jit, lifetime=MAX_LIFETIME, probe=None, ready=None, n
     name_ok(name)
     # The finally block covers partial init, failed boot/delivery, runner failure
     # and timeout. SIGKILL/host crash is covered by the systemd sweeper.
-    created = False
+    admitted = False
     try:
         # Allocation and NIC reservation are one critical section across processes.
         with LOCK.open('a') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             repository_allowed(repository, jit)
+            admitted = True  # Also revoke an indeterminate issuance on every exception.
+            token = broker({'command': 'issue_runner', 'job': name, 'ttl': min(lifetime, 1200)})
             address = allocate_address()
-            created = True  # Init may create the VM before its client is interrupted.
             incus('init', image, name, '--vm', '--profile', '',
               '--storage', 'workspaces', '--network', 'vegbr-ci', '-c', 'security.guestapi=false',
               '-c', 'boot.autostart=false', '-c', 'limits.cpu=2', '-c', 'limits.memory=4GiB')
@@ -203,6 +260,8 @@ def run(repository, image, jit, lifetime=MAX_LIFETIME, probe=None, ready=None, n
             incus('exec', name, '--user', '0', '--', 'ip', 'route', 'replace', 'default', 'via', '10.233.0.1')
             incus('exec', name, '--user', '0', '--', 'ip', '-6', 'route', 'replace', 'default', 'dev', 'eth0')
             probe(name)
+        incus('file', 'push', '--uid=1000', '--gid=1000', '--mode=0600', '-',
+              name + '/run/veg-task-token', data=token)
         incus('exec', name, '--', 'systemctl', 'start', 'veg-runner.service')
         # Same root-controlled stdin file channel as task_token.rs (#VOBP5T8).
         incus('file', 'push', '--uid=0', '--gid=0', '--mode=0600', '-',
@@ -222,7 +281,7 @@ def run(repository, image, jit, lifetime=MAX_LIFETIME, probe=None, ready=None, n
             time.sleep(2)
         raise TimeoutError('runner maximum lifetime exceeded')
     finally:
-        if created:
+        if admitted:
             destroy(name)
 
 
