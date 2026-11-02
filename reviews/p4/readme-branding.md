@@ -1,5 +1,7 @@
 # README branding review
 
+- PR: [#61](https://github.com/ItsVej/VegetableOS/pull/61).
+- Reviewed files committed in `89974cd`; the only subsequent change is this review metadata.
 - Scope: founder-requested documentation and brand assets, outside the numbered implementation plan.
 - Branch: `docs/readme-branding`, based on `6aaf06d37ac1ad736534b73ac4b5bde1a7d4400a`.
 - Reviewed staged tree: `1950536396c67bd22b838e31d3dec000ca765f9c` (the four README/asset files).
