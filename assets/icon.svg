@@ -1,5 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img">
-  <title>VegetableOS</title>
-  <rect width="64" height="64" rx="14" fill="#db2777"/>
-  <text x="32" y="32" dy="0.35em" text-anchor="middle" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="32" font-weight="600" fill="#ffffff">V</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
+  <title id="title">VegetableOS — Vej Open Pod mark</title>
+  <rect width="128" height="128" rx="28" fill="#173f32"/>
+  <g transform="translate(24 22.4) scale(.8)" fill="#7CBE8E">
+    <path d="M29 5C32 24 8 30 8 52C8 77 31 88 50 97C26 70 31 33 29 5Z"/>
+    <path d="M29 5C32 24 8 30 8 52C8 77 31 88 50 97C26 70 31 33 29 5Z" transform="translate(100 0) scale(-1 1)"/>
+    <circle cx="50" cy="24" r="10"/>
+    <circle cx="50" cy="48" r="11"/>
+    <circle cx="50" cy="72" r="10"/>
+  </g>
 </svg>
