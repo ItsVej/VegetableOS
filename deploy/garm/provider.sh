@@ -8,7 +8,16 @@ case "${GARM_COMMAND:-}" in
     # Start is not used for ephemeral runners; never restart outside admission.
     [ "$GARM_COMMAND" = CreateInstance ] || exit 1
     request=$(mktemp /run/bootstrap.XXXXXX)
-    trap 'rm -f "$request"' EXIT
+    adapter_pid=
+    cleanup() {
+      if [ -n "$adapter_pid" ]; then
+        kill -TERM "$adapter_pid" 2>/dev/null || true
+        wait "$adapter_pid" 2>/dev/null || true
+      fi
+      rm -f "$request"
+    }
+    trap cleanup EXIT
+    trap 'exit 143' TERM HUP INT
     chmod 600 "$request"
     head -c 65537 > "$request"
     [ "$(wc -c < "$request")" -le 65536 ]
@@ -35,10 +44,13 @@ case "${GARM_COMMAND:-}" in
     done
     # T2 owns this adapter. Never invoke upstream cloud-init bootstrap: it embeds
     # GARM's instance token in the guest. Adapter must satisfy README's contract.
-    /opt/veg-garm-runner-provider < "$request"
+    /opt/veg-garm-runner-provider < "$request" &
+    adapter_pid=$!
+    wait "$adapter_pid"
+    adapter_pid=
     ;;
   DeleteInstance|GetInstance|ListInstances|RemoveAllInstances|Stop)
-    exec /opt/garm-provider-incus
+    exec /opt/veg-garm-runner-provider
     ;;
   *) exit 1 ;;
 esac

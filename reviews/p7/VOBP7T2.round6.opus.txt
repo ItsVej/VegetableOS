@@ -1,0 +1,29 @@
+**CLEAN REVIEW apart from the live IT runner-escape and IT garm runs.**
+
+I reviewed `git diff 08ac315 1dd3c50` locally in this worktree (host is CachyOS Linux), using the code-review, security-review and tdd checklists myself rather than through subagents.
+
+## What ran (all passed)
+- `python3 templates/runner/test_runner.py`: 16 tests passed. There is one fewer than in round 5 because `test_failed_init_does_not_destroy_collision` was removed on purpose; see note 2.
+- `python3 templates/runner/test_controller.py`: 10 tests passed (8 before, plus 2 new ones).
+- `python3 deploy/garm/test_provider.py`: 1 test passed.
+- `CARGO_INCREMENTAL=0 cargo test -p veg-node --locked --offline`: 16, 137 and 2 tests passed.
+- I did not run `node --test scripts/runner-vm.test.mjs`, because it wasn't on the list of commands you allowed. I checked what its new assertions test by reading the unit files instead.
+
+## Round 5 fixes
+1. **Medium, VM left behind on cancel during init: fixed.** `created = True` is now set before `incus init` (`templates/runner/lifecycle.py:181`). `_destroy` lists the VMs first, so it does nothing when no VM exists (`lifecycle.py:100-107`). The new subtests `init`, `init-timeout` and `init-cancel` create the VM and then raise. They assert `alive == []` (`test_runner.py:29,39-42,65`), which would fail on the old ordering.
+2. **Low–medium, runtime directory recreated on restart: fixed.** The unit now has `RuntimeDirectoryPreserve=yes` (`veg-garm-runner.service:11`). `serve()` still removes and recreates the socket with mode 0600 (`controller.py:277-279`). `garm.container:3-4` adds `After=` and `Wants=veg-garm-runner.service`.
+3. **Low, cancel waits less than teardown takes: fixed.** The wait is now `TEARDOWN_WAIT=300`, which is at least the 240 s teardown. If it times out, the controller kills the worker and waits again. In both cases a `finally` block runs `_destroy` and only then removes the job from the registry (`controller.py:131-148`). `TimeoutStopSec=660` is long enough for the workers' parallel cgroup SIGTERM teardown. The new test covers a timeout during `RemoveAllInstances` across two jobs and checks the order: destroy first, then the registry entry is dropped.
+4. **Low, registry lock held across create: fixed.** The name is generated on the host, and the job is registered as `creating` while the lock is held only around `Popen`. Booting happens without the lock, and the result is checked against the reserved name (`controller.py:159-180`). If a concurrent Delete or RemoveAll cancels a pending create, the create fails safely: `key not in self.jobs` triggers a `RuntimeError` or a read at end of file, and `finish_create` also checks the key (`controller.py:254`). The new barrier test shows two creates booting at the same time.
+
+## Round 5 guarantees still intact
+- **Token isolation.** The `creating` registry entry holds only `provider_id`, `name` and `status`. The token still reaches the worker only over its stdin pipe and only appears in the loopback `Authorization` header. The `bootstrap()` allowlist still drops `extra_specs` and the wrapper, and error text is still generic. Because `bootstrap()` doesn't copy `provider_id`, GARM can't influence the VM name, and the worker checks it again with `name_ok` (`lifecycle.py:171`).
+- **Admission.** The hub-check, the JIT-digest admission record, and `repository_allowed` plus `allocate_address` inside the `flock` are unchanged. The 401/403 path still fails before any admission or VM is created (the test passes).
+
+## Non-blocking notes (not findings)
+- **Lock held during cancel on failure paths.** The create error path and Delete still call `cancel()` while holding `self.lock` (`controller.py:183-185,208-209`). In the worst case this is about 600 s, but it is usually seconds, because the worker has already exited or deletes its VM quickly. Round 5's finding was about the normal create path, which is now fixed.
+- **Removed collision test.** The removed test protected a colliding VM name from being destroyed. Destroying on init failure is now intended. Collisions are negligible: the name is a 48-bit random value generated on the host, and `serve()` refuses to start while any `ci-*` VM exists.
+- **`creating` status in List and Get.** List and Get now report `creating` for pending jobs. That is a valid GARM instance status, but the live IT garm run should confirm that GARM reconciles the partial instance record, along with the metadata and callback paths it still has to check.
+
+## Still open before merge
+- The live IT `runner-escape` and IT `garm` runs.
+- Commit the raw outputs from rounds 1–6 into `reviews/p7/VOBP7T2.md`.

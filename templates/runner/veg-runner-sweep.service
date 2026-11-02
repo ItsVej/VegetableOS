@@ -1,0 +1,7 @@
+[Unit]
+Description=Remove expired CI runner VMs
+After=incus.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/libexec/veg-runner-host/lifecycle.py sweep
+User=root

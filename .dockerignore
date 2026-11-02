@@ -58,3 +58,17 @@ apps/ui/dist
 apps/ui/.env
 apps/ui/.env.*
 apps/ui/**/node_modules
+
+!templates/runner/
+templates/runner/*
+!templates/runner/lifecycle.py
+!templates/runner/host-egress.py
+!templates/runner/controller.py
+!templates/runner/hub-check.py
+!templates/runner/provider.sh
+!templates/runner/github-endpoints.json
+!templates/runner/install-host.sh
+!templates/runner/veg-garm-runner.service
+!templates/runner/veg-runner-sweep.service
+!templates/runner/veg-runner-sweep.timer
+!templates/runner/veg-runner-egress@.service

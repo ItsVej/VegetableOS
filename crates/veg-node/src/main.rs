@@ -41,6 +41,8 @@ fn main() -> std::process::ExitCode {
         net::check_operator()
     } else if args == ["operator-start"] {
         net::start_operator()
+    } else if args == ["runner-network"] {
+        net::ensure_runner()
     } else if args == ["monitoring"] {
         monitoring::run()
     } else if args == ["tenant-socket"] {

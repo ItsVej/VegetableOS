@@ -1,0 +1,55 @@
+**Round 5 on #VOBP7T2 (08ac315, rebased onto 9d9e8b5): not a CLEAN REVIEW.** The adapter's token isolation, peer-credential check and admission all hold up. Three problems remain in cancellation, teardown and availability, plus one timing issue.
+
+## What I ran (locally, in this worktree)
+- `python3 templates/runner/test_runner.py`: 17 tests passed.
+- `python3 templates/runner/test_controller.py`: 8 tests passed.
+- `python3 deploy/garm/test_provider.py`: 1 test passed.
+- `CARGO_INCREMENTAL=0 cargo test -p veg-node --locked --offline`: all passed (16, 137 and 2 tests).
+- I did not run `build.py --dry-run` on its own, but it is part of `scripts/runner-vm.test.mjs`.
+- No live Incus, nft or GARM runs.
+
+## Verified
+- **The instance token stays out of the guest, argv, environment, logs and error text.**
+  - It travels only through the worker's stdin pipe (`controller.py:151-156`) and the loopback `Authorization` header (`controller.py:44`).
+  - `bootstrap()` copies an allowlist of keys, so `extra_specs` and the wrapper are dropped (`controller.py:59`).
+  - The worker's stderr goes to `DEVNULL`, all errors are generic, and `log_message` is silenced.
+  - `lifecycle.command` redacts its errors. The guest only receives the JIT, by `incus file push` over stdin.
+  - The container client keeps the token in curl's stdin (`--data-binary @-`, `-q`).
+- **401/403:** any non-200 from GARM raises `GarmRefused`. The worker then sends no status callback and makes no further request, and no VM exists yet. The test covers this.
+- **Peer credentials and socket:** `SO_PEERCRED` must report uid 0, checked before the body is read. The runtime directory is 0700 and the socket 0600, with `UMask=0077`, and `check.sh` asserts both. The container runs as `User=0:0`, so this matches.
+- **Admission and address allocation:**
+  - The hub admission is bound to the JIT digest and consumed once.
+  - `allocate_address` and the NIC reservation stay inside the `flock`, and callers never supply an address.
+  - All other GARM operations now go through the adapter, and Start is refused.
+- **Rounds 1–4 survived the rebase.**
+  - The probe counter is placed before the catch-all and removed in `finally`, using the known handle (`bench.py:83-91`).
+  - The test now asserts `insert … position 42` (`test_runner.py:242,261`).
+  - The README describes the per-probe counter (`README.md:173-180`) and the adapter (`README.md:56-67`).
+  - `lifecycle.py` no longer calls itself the GARM adapter.
+  - The runner nft JSON test passes.
+
+## Findings
+1. **Medium: cancelling or timing out during `incus init` leaves a VM behind** (`templates/runner/lifecycle.py:180-183`).
+   - `created = True` is only set after `incus init` returns.
+   - If SIGTERM arrives during the init (create disconnect, Delete or RemoveAll), `subprocess.run` kills only the incus client. The same happens on its 60 s timeout.
+   - The Incus daemon still finishes creating the VM, and `finally` skips `destroy`. The controller's create error path can't fall back to `_destroy` either, because it doesn't know the `provider_id` yet (`controller.py:167-171`).
+   - The VM is never started, but it stays until the sweeper's 6 h limit. Meanwhile `serve()` refuses to start while any `ci-*` VM exists (`controller.py:255`), so a controller restart is blocked for up to 6 h.
+   - **Fix:** set `created = True` before `incus init`. `_destroy` checks first, so it is already safe when nothing exists. Add a test where `init` raises after the instance exists.
+2. **Low–medium: a controller restart cuts GARM off from the socket** (`templates/runner/veg-garm-runner.service:9`).
+   - Without `RuntimeDirectoryPreserve=`, systemd deletes and recreates `/run/vegetableos/garm-runner` on every stop and restart, including `Restart=on-failure`.
+   - The GARM container bind-mounts that directory (`deploy/garm/garm.container:24`). After a restart the mount still points at the old, deleted directory, so every provider call fails until GARM itself restarts. It fails closed, but silently.
+   - **Fix:** add `RuntimeDirectoryPreserve=yes` (`serve()` already unlinks and recreates the socket), or bind-mount a parent directory that persists. Also add `After=`/`Wants=veg-garm-runner.service` to `garm.container`.
+3. **Low: `cancel` waits less time than teardown can take** (`controller.py:134,138-139`; same in `:169`).
+   - `process.wait(timeout=180)` is shorter than the worker's worst-case `destroy`: list 60 s + delete 120 s + list 60 s = 240 s.
+   - On a timeout, `TimeoutExpired` is raised before the independent `lifecycle._destroy` and the `del self.jobs[key]`. A `RemoveAllInstances` loop then stops partway through. This contradicts the README's "waits for its finally-block teardown, and independently confirms absence".
+   - **Fix:** wait at least 240 s, which needs `TimeoutStopSec` raised above that, or call `_destroy` in a `finally` even after the wait times out.
+4. **Low: the registry lock is held for the whole create** (`controller.py:146-166`).
+   - A create blocks every other operation (Get, List, Delete, other creates) for up to 240 s.
+   - The container client's `curl --max-time 300` (`templates/runner/provider.sh:8`) counts the time spent waiting for the lock. A second concurrent create therefore gets only about 60 s to boot before curl gives up, and its disconnect then cancels it. With `min-idle` above 1 this will fail regularly.
+   - **Fix:** release the lock while waiting for the worker to report ready. Reserve the key under the lock, then insert the job under it. At minimum, document that creates run one at a time.
+
+## Still open
+- The live IT `runner-escape` and IT `garm` runs. These also need to confirm the exact GARM metadata and callback paths (`credentials/<file>`, `status`) and the payload format, which the unit tests can't check.
+- `reviews/p7/VOBP7T2.md` still needs the raw outputs from rounds 1–5 committed before merge.
+
+Once findings 1 and 2 are fixed, and 3 is fixed or explicitly accepted, I'd expect a CLEAN REVIEW apart from the live IT runner-escape and IT garm runs.

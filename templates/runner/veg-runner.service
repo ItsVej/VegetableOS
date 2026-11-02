@@ -1,0 +1,18 @@
+[Unit]
+Description=Single ephemeral GitHub Actions runner
+After=network.target
+[Service]
+Type=exec
+ExecStart=/usr/local/libexec/veg-runner
+WorkingDirectory=/opt/actions-runner
+Environment=http_proxy=http://10.233.0.1:4750
+Environment=https_proxy=http://10.233.0.1:4750
+Environment=HTTP_PROXY=http://10.233.0.1:4750
+Environment=HTTPS_PROXY=http://10.233.0.1:4750
+Environment=NO_PROXY=10.233.0.1
+Environment=no_proxy=10.233.0.1
+StandardOutput=null
+StandardError=null
+Restart=no
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,32 @@
+Round 3 is **not clean**. Four of the five round 2 findings (M1, L2, L3, L4) are fixed. L1 is only partly fixed, and that is the one open finding besides the live IT runner-escape run.
+
+## What I ran (this worktree, `2caaf36`)
+- `CARGO_INCREMENTAL=0 cargo test -p veg-node --locked --offline`: all passed (131 unit tests, then 16 and 2, including `runner_tests`).
+- `python3 templates/runner/test_runner.py`: all 15 passed (up from 12; the new ones include the 3 `BenchTests`).
+- I tried to run the tests again under `python3 -O`, but that command needed approval, so it didn't run. The new AST test checks the same thing statically: it compiles every guest snippet with `optimize=2` and finds no `assert` statements.
+- No VM, Incus or live run.
+
+## Round 2 fixes verified
+- **M1 fixed.** `peer_alive` (`templates/runner/bench.py:23-38`) checks that exactly one running VM has an eth0 NIC on `vegbr-ci` with that pinned `ipv4.address`, and that its name is `ci-*` (`name_ok`). It then proves the listener with a root `incus exec` inside that peer. If the command fails, `lifecycle.command` raises. The host never connects to the peer. A `--workspace` target that isn't on port 22 is refused (`:91-92`), and the README now documents the SSH-set requirement. Tests cover zero peers, two peers, a container, a non-`ci-*` name and a missing NIC.
+- **L2 fixed.** `lifecycle.py:64-71` now allows timestamps up to 5 s in the future and requires `checked_at` to be an `int` or `float` by exact type, which rules out `bool`. A NaN fails the range check. Tests cover 101, 106, 41 (accepted) and 0, 107, 200, `'101'`, `None`, `True`, NaN (refused), all with `ValueError`.
+- **L3 fixed.** The README now documents the steps: run `hub-check.py` on the hub only, with the App token through `LoadCredential`; install the admission as root 0600 at `<jit_sha256>.json`; start within 60 s; each admission works once; the token never goes to the node or a guest.
+- **L4 fixed.** All checks now use `raise` or `SystemExit`. A non-zero exit in the guest becomes a `RuntimeError` on the host. The AST test confirms no `assert` statements in `bench.py` or the three guest snippets, and it runs the connect snippet both ways.
+- **The comment's routing claim holds.** In `runner_objects` (`crates/veg-node/src/net.rs:805-819`), every admitted IPv4 or ARP rule requires a source in 10.233.0.0/24. The bridge `prerouting` exceptions allow only ARP for the gateway and TCP to 10.233.0.1:{4750,8444}. So off-subnet IPv4, the extra host ports, 10.231.0.1, IPv6, the spoofed source and the peer's ARP all reach the bridge `prerouting` catch-all drop. `require_drop` matches only that one rule, because bridge `input` and `forward` are filtered out.
+- **No regressions.** Moving the code into `main()` changes nothing at runtime; it just lets the tests import the module. The CI fence is unchanged, and so is everything in `lifecycle.py` except the timestamp check.
+
+## Finding
+
+**L1 (Low, partly fixed): the counter that must increase is shared by every frame on `vegbr-ci`, not just the probe's** (`templates/runner/bench.py:41-58`, `:128-130`, `:142-144`).
+- The delta is now tied to one rule, but that rule drops all unadmitted traffic from both VMs. That includes IPv6 link-local and MLD/RS traffic from the probed guest after the `fd00:233::2` address is added (`:109`), and the peer VM's ARP, any DHCP or NTP attempts, and similar.
+- Any of that traffic during the 3 s connect window counts as a fence drop. A connect that failed for some other reason (the target's own firewall dropping it, an Incus filter, rp_filter) could then still print PASS. That is the false PASS round 2 described, only narrowed to one rule.
+- This doesn't weaken the production fence, which `validate_fence` checks separately. It does weaken the live evidence.
+- **Fix:** tie the delta to the probe's own flow. Two options:
+  1. Measure a quiet baseline over the same window and require the probe's delta to exceed it by at least the expected SYN retransmits.
+  2. On this disposable bench only, add a temporary counter rule ahead of the catch-all that matches the probe's source and destination (and port), then remove it in `finally`.
+- Also count only a timeout as a denial, rejecting `ECONNREFUSED`, `EHOSTUNREACH` and `ENETUNREACH`, since the fence drops packets silently.
+
+## Still open
+- The live IT runner-escape run on the ProBook bench.
+- Process: `reviews/p7/VOBP7T2.md` still needs the round 1, 2 and 3 raw outputs committed before merge.
+
+Once L1 is tied to the probe, I'd expect a CLEAN REVIEW apart from the live IT runner-escape run.

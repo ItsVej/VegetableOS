@@ -117,6 +117,10 @@ COPY --from=logo /cliproxyapi-base.oci.tar /usr/share/vegetableos/cliproxyapi/ba
 COPY deploy/cliproxyapi/cliproxyapi.container /usr/share/containers/systemd/cliproxyapi.container
 COPY deploy/garm/provider.sh deploy/garm/check.sh /usr/share/vegetableos/garm/
 COPY deploy/garm/install.sh deploy/garm/artifacts.json /usr/share/vegetableos/garm/
+COPY templates/runner/lifecycle.py templates/runner/host-egress.py templates/runner/controller.py templates/runner/hub-check.py /usr/libexec/veg-runner-host/
+COPY --chmod=0700 templates/runner/provider.sh /usr/libexec/veg-garm-runner-provider
+COPY templates/runner/veg-garm-runner.service templates/runner/veg-runner-sweep.service templates/runner/veg-runner-sweep.timer templates/runner/veg-runner-egress@.service /usr/lib/systemd/system/
+COPY templates/runner/github-endpoints.json templates/runner/install-host.sh /usr/share/vegetableos/runner/
 COPY deploy/garm/garm.container /usr/share/containers/systemd/garm.container
 COPY deploy/garm/vegetableos-garm-admission.socket deploy/garm/vegetableos-garm-admission@.service /usr/lib/systemd/system/
 COPY deploy/cliproxyapi/config.json /usr/share/vegetableos/cliproxyapi/config.json

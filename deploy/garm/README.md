@@ -108,7 +108,7 @@ Workflows in that private repository target `runs-on: vegetableos-ci`.
 
 ## T2 interface: activation and merge requirement
 
-T1 intentionally **cannot activate safely without T2's host adapter** at
+Activation requires T2's host adapter at
 `/usr/libexec/veg-garm-runner-provider`. The Quadlet mounts this executable at
 `/opt/veg-garm-runner-provider`; CreateInstance calls it only after admission.
 Do not replace it with `garm-provider-incus`'s cloud-init create path.
@@ -130,21 +130,31 @@ of T2's root-only **host** controller at
 Python, host paths or a host PID namespace. The host controller must fetch the already-issued JIT files from **loopback GARM**
 using the instance token on the host, validate the runner identity and
 repository, deliver only the per-runner JIT to T2's `lifecycle.run(repository,
-fingerprint, unused_ci_ip, encoded_jit_config)` / documented blocking CLI via
-stdin and host-controlled Incus file push, and supervise it through teardown.
+fingerprint, encoded_jit_config, ready=callback)` and host-controlled Incus
+file push, and supervise it through teardown. Address allocation stays inside
+the lifecycle's cross-process lock; callers never supply an address.
+The controller obtains a fresh hub admission bound to this JIT via `hub-check.py`
+using the same expiring host-only admission credential described above.
 It must return a real instance only after creation, keep lifecycle supervision
-alive, propagate cancellation and report status to GARM on the host. Align
-instance names/IDs and list/delete behavior with the upstream Incus provider's
-controller/pool tags before using that provider for non-create operations.
-This is a **blocking T2 integration requirement**, not a claim that this adapter
-is implemented in T1. Never invoke the blocking lifecycle directly and report
-its already-destroyed VM as a successful create.
+alive, propagate cancellation and report status to GARM on the host. All create/list/get/delete/stop/remove-all operations route to the T2 adapter;
+none uses upstream Incus provider state or tags. The root controller registry
+keys instances by controller ID, pool ID and actual `ci-*` VM name (provider ID);
+the reported runner name remains GARM's bootstrap name. Start stays refused.
+The worker reports readiness after live VM boot and JIT delivery, then waits for
+the HTTP create response before continuing to supervise the job and teardown.
+Create responds while the VM is live; job completion is not a create response.
+Cancellation terminates the owned worker, waits for its finally-block teardown,
+and independently confirms absence; disconnect during create also cancels.
+Status callbacks (`installing`, `terminated` or `failed`) run only on the host.
+A 401/403 stops immediately without another request using that token.
 
 No instance-token, callback/metadata URL, App/PAT, SSH, cloud or model secret
 may enter guest startup data/config. No guest reaches **any** GARM endpoint;
 there is no metadata relay listener on the CI bridge. T2 must prove these
 negative controls before merge. JIT is only that runner's short-lived bootstrap
-capability, delivered through the host Incus channel, removed before the job.
+capability, delivered through the host Incus channel. Its delivery file is
+unlinked before the job; listener argv and runner files remain job-readable
+until VM destruction (see the runner template README).
 Guest network remains broker/proxy-only. Workflow job tokens are limited to
 contents:read plus PR comment/review permissions, no OIDC or contents:write,
 checkout `persist-credentials: false`; P7T3 enforces workflow policy.

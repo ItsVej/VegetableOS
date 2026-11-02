@@ -1,6 +1,7 @@
 [Unit]
 Description=Host-only GARM (owner provisioned, private ItsVej repositories)
-After=network-online.target vegetableos-garm-admission.socket
+After=network-online.target vegetableos-garm-admission.socket veg-garm-runner.service
+Wants=veg-garm-runner.service
 Requires=vegetableos-garm-admission.socket
 StartLimitIntervalSec=60
 StartLimitBurst=3

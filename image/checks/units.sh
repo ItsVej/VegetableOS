@@ -188,6 +188,15 @@ fi
 rm /var/lib/vegetableos/authorization/privilege-probe
 [ "$auth_dir_existed" = 1 ] || rmdir /var/lib/vegetableos/authorization
 [ "$node_dir_existed" = 1 ] || rmdir /var/lib/vegetableos
+# Runner host code is immutable; activation is owner opt-in.
+for unit in veg-garm-runner.service veg-runner-sweep.service veg-runner-sweep.timer veg-runner-egress@.service; do
+  case "$(state "$unit")" in disabled|static) ;; *) fail=1 ;; esac
+done
+for file in lifecycle.py controller.py hub-check.py host-egress.py; do
+  [ -f "/usr/libexec/veg-runner-host/$file" ] || fail=1
+done
+[ -x /usr/libexec/veg-garm-runner-provider ] || fail=1
+
 # GARM is owner opt-in. Incus access stays host-side; runner guests never see these mounts.
 for unit in vegetableos-garm-admission.socket vegetableos-garm-admission@.service; do
   [ "$(state "$unit")" = static ] || fail=1

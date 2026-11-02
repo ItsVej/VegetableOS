@@ -1299,3 +1299,155 @@ mod bot_tests {
         assert!(text.contains("8080"));
     }
 }
+
+/// Runner network uses the same audited L2/L3 fence, with no SSH exception.
+/// The host runner lifecycle must call this before attaching a guest.
+pub fn ensure_runner() -> Result<(), String> {
+    crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
+    crate::workspace::command("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
+    bridge_filtering()?;
+    let mut commands = Vec::new();
+    for family in ["bridge", "inet", "arp"] {
+        commands.push(json!({"add":{"table":{"family":family,"name":"veg_ci"}}}));
+        commands.push(json!({"delete":{"table":{"family":family,"name":"veg_ci"}}}));
+    }
+    commands.extend(runner_objects().into_iter().map(|o| json!({"add":o})));
+    crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "-f", "-"],
+        Some(&json!({"nftables":commands}).to_string()),
+    )?;
+    let mut config = bridge_config();
+    config["ipv4.address"] = json!("10.233.0.1/24");
+    if crate::incus::api("GET", "/networks/vegbr-ci", None, true)?.is_none() {
+        crate::incus::api(
+            "POST",
+            "/networks",
+            Some(&json!({"name":"vegbr-ci","type":"bridge","config":config})),
+            false,
+        )?;
+    }
+    let live = crate::incus::api("GET", "/networks/vegbr-ci", None, false)?
+        .ok_or("runner bridge missing")?;
+    let actual = live["config"]
+        .as_object()
+        .ok_or("runner bridge config missing")?;
+    if live["type"] != "bridge"
+        || live["managed"] != true
+        || config
+            .as_object()
+            .ok_or("runner config")?
+            .iter()
+            .any(|(k, v)| actual.get(k) != Some(v))
+        || actual
+            .keys()
+            .any(|k| config.get(k).is_none() && !k.starts_with("volatile."))
+    {
+        return Err("conflicting runner bridge configuration".into());
+    }
+    disable_forwarding(std::path::Path::new(
+        "/proc/sys/net/ipv4/conf/vegbr-ci/forwarding",
+    ))?;
+    let addresses: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/ip",
+        &["-json", "address", "show", "dev", "vegbr-ci"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    if !addresses.as_array().is_some_and(|a| {
+        a.len() == 1
+            && a[0]["addr_info"].as_array().is_some_and(|info| {
+                info.len() == 1
+                    && info[0]["family"] == "inet"
+                    && info[0]["local"] == "10.233.0.1"
+                    && info[0]["prefixlen"] == 24
+            })
+    }) {
+        return Err("runner bridge kernel addresses differ from pin".into());
+    }
+    let live: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "list", "ruleset"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    validate_fence(&live, runner_objects(), "veg_ci")
+}
+
+fn runner_objects() -> Vec<Value> {
+    fn translate(value: &mut Value) {
+        match value {
+            Value::String(s) => {
+                match s.as_str() {
+                    "veg_workspace" => "veg_ci",
+                    "vegbr-ws" => "vegbr-ci",
+                    "ws-*" => "ci-*",
+                    "10.231.0.1" => "10.233.0.1",
+                    _ => return,
+                }
+                .clone_into(s);
+            }
+            Value::Array(a) => a.iter_mut().for_each(translate),
+            Value::Object(o) => o.values_mut().for_each(translate),
+            _ => (),
+        }
+    }
+    let mut objects = objects_at(&[]);
+    for object in &mut objects {
+        translate(object);
+        // Pin IP identity on every admitted IPv4/ARP frame in both directions.
+        // Incus additionally pins the MAC and IP on the single runner NIC.
+        if let Some(rule) = object.get_mut("rule") {
+            let reply = rule["chain"] == "output";
+            let Some(expr) = rule["expr"].as_array_mut() else {
+                continue;
+            };
+            if expr.last().is_some_and(|e| e.get("accept").is_some()) {
+                let arp = expr
+                    .iter()
+                    .any(|e| e["match"]["left"]["payload"]["protocol"] == "arp");
+                expr.insert(1, json!({"match":{"op":"==","left":{"payload":{
+                    "protocol":if arp {"arp"} else {"ip"},
+                    "field":if arp {if reply {"daddr ip"} else {"saddr ip"}} else if reply {"daddr"} else {"saddr"}
+                }},"right":{"prefix":{"addr":"10.233.0.0","len":24}}}}));
+            }
+        }
+    }
+    objects
+}
+
+#[cfg(test)]
+mod runner_tests {
+    use super::*;
+    #[test]
+    fn fixed_runner_contract() {
+        let expected: Value =
+            serde_json::from_str(include_str!("../tests/runner-nft.json")).unwrap();
+        assert!(validate_fence(&expected, runner_objects(), "veg_ci").is_ok());
+        let mut extra = expected.clone();
+        extra["nftables"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"rule": {
+                "family": "inet", "table": "veg_ci", "chain": "input",
+                "expr": [{"accept": null}]
+            }}));
+        assert!(validate_fence(&extra, runner_objects(), "veg_ci").is_err());
+        for (i, object) in expected["nftables"].as_array().unwrap().iter().enumerate() {
+            if object.get("rule").is_none() {
+                continue;
+            }
+            let mut bad = expected.clone();
+            bad["nftables"].as_array_mut().unwrap().remove(i);
+            assert!(validate_fence(&bad, runner_objects(), "veg_ci").is_err());
+            for j in 0..object["rule"]["expr"].as_array().unwrap().len() {
+                let mut bad = expected.clone();
+                bad["nftables"][i]["rule"]["expr"]
+                    .as_array_mut()
+                    .unwrap()
+                    .remove(j);
+                assert!(validate_fence(&bad, runner_objects(), "veg_ci").is_err());
+            }
+        }
+    }
+}
