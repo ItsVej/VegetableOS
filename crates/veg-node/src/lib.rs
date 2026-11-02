@@ -5,4 +5,5 @@ pub mod recipe;
 
 pub mod bot;
 
+pub mod adopt;
 pub mod changes;

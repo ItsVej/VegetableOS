@@ -29,6 +29,23 @@ fn main() -> std::process::ExitCode {
         dashboard_console::read().map(|text| println!("{text}"))
     } else if args == ["owner-bootstrap"] {
         bootstrap::run()
+    } else if args == ["adopt-fleet"] {
+        veg_node::adopt::fleet::run().map_err(str::to_owned)
+    } else if args.first().is_some_and(|s| s == "adopt") {
+        match args.as_slice() {
+            [_, address] => address
+                .parse()
+                .map_err(|_| "invalid adoption address".to_owned())
+                .and_then(|address| {
+                    veg_node::adopt::serve(
+                        std::path::Path::new("/var/lib/vegetableos/authorization"),
+                        "local",
+                        address,
+                    )
+                    .map_err(str::to_owned)
+                }),
+            _ => Err("usage: veg-node adopt LAN_IP:4761".into()),
+        }
     } else if args == ["garm-admit"] {
         garm::serve()
     } else if args == ["garm-priority"] {

@@ -20,7 +20,8 @@ veg-node approve pin-owner owner-public.json
 ```
 
 Import refuses an existing pin; it cannot reset counters or replay state.
-Adoption (#VOBP8T*) and fleet media (decision 40) will distribute this same pin.
+[Node adoption](adoption.md) and fleet media (decision 40) distribute this same pin,
+with atomic passkey verification and operation consumption before pinning.
 The export includes the credential counter/backup metadata along with its key.
 
 Only a trusted local root operator may start/finish bootstrap registration:

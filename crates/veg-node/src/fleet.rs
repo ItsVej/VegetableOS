@@ -145,7 +145,7 @@ fn public_state() -> Result<serde_json::Value, String> {
     serde_json::from_str(&text).map_err(|_| "invalid fleet state".into())
 }
 // Route absence/ambiguity is transient; an unsafe selected uplink is fatal.
-fn lan_interface() -> Result<Option<String>, String> {
+pub(crate) fn lan_interface() -> Result<Option<String>, String> {
     let routes = fs::read_to_string("/proc/net/route").map_err(|_| "LAN route unavailable")?;
     select_lan_interface(&routes, |iface| {
         Path::new(&format!("/sys/class/net/{iface}/bridge")).exists()
@@ -175,7 +175,7 @@ fn wait_for_lan_interface(
     }
 }
 // Never join guest bridge multicast, including while waiting for a LAN route.
-fn lan_daemon(iface: &str) -> Result<ServiceDaemon, String> {
+pub(crate) fn lan_daemon(iface: &str) -> Result<ServiceDaemon, String> {
     let daemon = ServiceDaemon::new().map_err(|_| "hub discovery unavailable")?;
     daemon
         .disable_interface(mdns_sd::IfKind::All)

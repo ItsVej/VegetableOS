@@ -1451,3 +1451,32 @@ mod runner_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod adoption_tests {
+    use super::*;
+    #[test]
+    fn adoption_port_is_never_a_guest_exception() {
+        for objects in [objects_at(&[]), runner_objects()] {
+            let text = serde_json::to_string(&objects).unwrap();
+            assert!(!text.contains("4761"));
+            assert!(!text.contains("4762"));
+            // All accepted TCP host traffic is pinned to broker/proxy; the
+            // existing exact fence contract tests reject added accept rules.
+            for object in objects {
+                let rule = &object["rule"];
+                if rule["chain"] != "input" {
+                    continue;
+                }
+                if let Some(expr) = rule["expr"].as_array()
+                    && expr.iter().any(|e| e.get("accept").is_some())
+                    && expr
+                        .iter()
+                        .any(|e| e["match"]["left"]["payload"]["protocol"] == "tcp")
+                {
+                    assert!(expr.iter().any(|e| e["match"]["right"]==json!({"set":[veg_common::egress::PROXY_PORT,veg_common::egress::BROKER_PORT]})));
+                }
+            }
+        }
+    }
+}

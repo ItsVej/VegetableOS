@@ -69,6 +69,53 @@ pub struct Owner {
     origin: String,
     credential: Credential,
 }
+impl Owner {
+    /// Export the standard numeric-label COSE public key used by install media.
+    /// # Errors
+    /// Only the supported WebAuthn ES256 and Ed25519 algorithms are accepted.
+    pub fn media_pin(&self) -> Result<crate::install_config::fleet::OwnerPin> {
+        Ok(crate::install_config::fleet::OwnerPin {
+            cose_key: crate::identity::hex(&serde_cbor_2::to_vec(&self.cose_key()?)?),
+            rp_id: self.rp.clone(),
+            origin: self.origin.clone(),
+        })
+    }
+    fn cose_key(&self) -> Result<serde_cbor_2::Value> {
+        use serde_cbor_2::Value::{Bytes as B, Integer as I, Map};
+        use webauthn_rs_core::proto::{COSEKeyType, ECDSACurve};
+        let fields = match (&self.credential.cred.type_, &self.credential.cred.key) {
+            (COSEAlgorithm::ES256, COSEKeyType::EC_EC2(k)) if k.curve == ECDSACurve::SECP256R1 => {
+                vec![
+                    (I(1), I(2)),
+                    (I(3), I(-7)),
+                    (I(-1), I(1)),
+                    (I(-2), B(k.x.to_vec())),
+                    (I(-3), B(k.y.to_vec())),
+                ]
+            }
+            (COSEAlgorithm::EDDSA, COSEKeyType::EC_OKP(k)) => vec![
+                (I(1), I(1)),
+                (I(3), I(-8)),
+                (I(-1), I(6)),
+                (I(-2), B(k.x.to_vec())),
+            ],
+            _ => return Err("unsupported adoption owner key".into()),
+        };
+        Ok(Map(fields.into_iter().collect()))
+    }
+    /// Compare the media's COSE pin using the credential library's COSE encoding.
+    /// # Errors
+    /// Rejects a different key, RP ID or origin, including malformed pins.
+    pub fn matches_media(&self, pin: &crate::install_config::fleet::OwnerPin) -> Result<()> {
+        pin.validate()?;
+        let pinned: serde_cbor_2::Value =
+            serde_cbor_2::from_slice(&crate::identity::unhex(&pin.cose_key)?)?;
+        if self.cose_key()? != pinned || self.rp != pin.rp_id || self.origin != pin.origin {
+            return Err("owner media pin mismatch".into());
+        }
+        Ok(())
+    }
+}
 fn core(rp: &str, origin: &str) -> Result<WebauthnCore> {
     let url = url::Url::parse(origin)?;
     if url.scheme() != "https"
@@ -205,7 +252,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS owner(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pending(id BLOB PRIMARY KEY NOT NULL, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS consumed(id BLOB PRIMARY KEY NOT NULL);
-            CREATE TABLE IF NOT EXISTS registration(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL, expires INTEGER NOT NULL);")?;
+            CREATE TABLE IF NOT EXISTS registration(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL, expires INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS adoption_receipt(id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL);")?;
         fs::File::open(dir)?.sync_all()?;
         Ok(Self {
             db,
@@ -378,6 +426,52 @@ impl Store {
             "INSERT INTO owner VALUES (1,?1)",
             [serde_json::to_string(pin)?],
         )?;
+        Ok(())
+    }
+    /// Host-only provisioning retained atomically with the verified owner pin.
+    /// # Errors
+    /// Storage errors fail closed; no receipt exists before committed adoption.
+    pub fn adoption_receipt(&self) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>> {
+        let value: Option<Vec<u8>> = self
+            .db
+            .query_row("SELECT payload FROM adoption_receipt WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(value.map(zeroize::Zeroizing::new))
+    }
+    /// Atomically bootstrap adoption and consume its batch operation. The caller
+    /// reconstructs the complete selected set before invoking this method.
+    /// # Errors
+    /// Rejects replacement, replay, expiry and invalid owner assertions.
+    pub fn adopt(
+        &mut self,
+        pin: &Owner,
+        operation: &Operation,
+        assertion: serde_json::Value,
+        receipt: &[u8],
+        time: u64,
+    ) -> Result<()> {
+        core(&pin.rp, &pin.origin)?;
+        pin.cose_key()?;
+        if operation.kind != "adopt" || operation.node != "batch" || operation.target != "fleet" {
+            return Err("invalid adoption operation".into());
+        }
+        let assertion: PublicKeyCredential = serde_json::from_value(assertion)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO owner VALUES (1,?1)",
+            [serde_json::to_string(pin)?],
+        )?;
+        tx.execute(
+            "INSERT INTO pending VALUES (?1,?2)",
+            params![operation.id.as_slice(), serde_json::to_string(operation)?],
+        )?;
+        verify(&tx, operation, &assertion, time)?;
+        tx.execute("INSERT INTO adoption_receipt VALUES (1,?1)", [receipt])?;
+        tx.commit()?;
         Ok(())
     }
     /// Local operator only. Registration state stays on the node, expires in 120s.

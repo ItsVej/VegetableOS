@@ -888,3 +888,99 @@ fn separate_sign_in_counters_and_root_pin_refresh() {
         serde_json::to_value(next).unwrap()
     );
 }
+
+#[test]
+fn adoption_transaction_replay_expiry_replacement_and_receipt() {
+    for ed in [false, true] {
+        let f = Fixture::new(ed);
+        let pin = f.store.export_owner().unwrap();
+        let mut media = pin.media_pin().unwrap();
+        pin.matches_media(&media).unwrap();
+        media.origin = "https://other.lodekennes.com".into();
+        assert!(pin.matches_media(&media).is_err());
+        let other = Fixture::new(ed).store.export_owner().unwrap();
+        assert!(other.matches_media(&pin.media_pin().unwrap()).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mut store = Store::open(dir.path(), "node-b").unwrap();
+        let mut batch = op();
+        batch.kind = "adopt".into();
+        batch.node = "batch".into();
+        batch.target = "fleet".into();
+        let assertion = serde_json::to_value(f.good(&batch, 1)).unwrap();
+        assert!(
+            store
+                .adopt(&pin, &batch, assertion.clone(), b"receipt", 200)
+                .is_err()
+        );
+        assert!(!store.has_owner().unwrap());
+        store
+            .adopt(&pin, &batch, assertion.clone(), b"receipt", 100)
+            .unwrap();
+        drop(store);
+        let mut store = Store::open(dir.path(), "node-b").unwrap();
+        assert!(
+            store
+                .adopt(&pin, &batch, assertion.clone(), b"receipt", 100)
+                .is_err()
+        );
+        assert!(
+            store
+                .adopt(&other, &batch, assertion.clone(), b"receipt", 100)
+                .is_err()
+        );
+        let receipt: Vec<u8> = store
+            .db
+            .query_row("SELECT payload FROM adoption_receipt", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(receipt, b"receipt");
+        // Even a damaged/recreated owner row cannot revive the consumed ID.
+        store.db.execute("DELETE FROM owner", []).unwrap();
+        assert!(
+            store
+                .adopt(&pin, &batch, assertion, b"receipt", 100)
+                .is_err()
+        );
+        assert!(!store.has_owner().unwrap());
+    }
+}
+
+#[test]
+fn concurrent_adopters_have_exactly_one_durable_winner() {
+    let first = Fixture::new(true);
+    let second = Fixture::new(true);
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut one = Store::open(dir.path(), "node-b").unwrap();
+    let mut two = Store::open(dir.path(), "node-b").unwrap();
+    let mut batch = op();
+    batch.kind = "adopt".into();
+    batch.node = "batch".into();
+    batch.target = "fleet".into();
+    let pin1 = first.store.export_owner().unwrap();
+    let pin2 = second.store.export_owner().unwrap();
+    let assertion1 = serde_json::to_value(first.good(&batch, 1)).unwrap();
+    let assertion2 = serde_json::to_value(second.good(&batch, 1)).unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            barrier.wait();
+            one.adopt(&pin1, &batch, assertion1, b"first", 100).is_ok()
+        });
+        let b = scope.spawn(|| {
+            barrier.wait();
+            two.adopt(&pin2, &batch, assertion2, b"second", 100).is_ok()
+        });
+        assert_ne!(a.join().unwrap(), b.join().unwrap());
+    });
+    drop(one);
+    drop(two);
+    let store = Store::open(dir.path(), "node-b").unwrap();
+    let winner = store.export_owner().unwrap();
+    let receipt = store.adoption_receipt().unwrap().unwrap();
+    match receipt.as_slice() {
+        b"first" => winner.matches_media(&pin1.media_pin().unwrap()).unwrap(),
+        b"second" => winner.matches_media(&pin2.media_pin().unwrap()).unwrap(),
+        _ => panic!("unexpected receipt"),
+    }
+}
