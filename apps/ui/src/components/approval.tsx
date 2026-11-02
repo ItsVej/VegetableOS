@@ -61,6 +61,8 @@ export function ApprovalScreen({
     setBusy(true);
     setError("");
     try {
+      if (op.kind === "rotate-owner" && (!op.parameters.rp_id || !op.parameters.origin))
+        throw new Error("New owner RP ID and origin are required");
       await verifiedChallenge(pending);
       const assertion = await signOperation(pending, credentialId);
       await submit(assertion);
@@ -122,6 +124,17 @@ export function ApprovalScreen({
             <dd role="alert">Digest mismatch. Refusing to sign.</dd>
           )}
         </dl>
+        {op.kind === "rotate-owner" && (
+          <section aria-label="New owner key">
+            <h4>New owner key</h4>
+            <dl>
+              <dt>RP ID</dt>
+              <dd>{op.parameters.rp_id || "Missing — refuse rotation"}</dd>
+              <dt>Origin</dt>
+              <dd>{op.parameters.origin || "Missing — refuse rotation"}</dd>
+            </dl>
+          </section>
+        )}
         {op.kind === "restore" && (
           <p>Replanting restores local disk only. It cannot undo pushes, messages or spend.</p>
         )}

@@ -212,3 +212,20 @@ it("renders the complete node change-set diff and binds every field to the chall
     }),
   ).rejects.toThrow("Digest mismatch");
 });
+it("shows the new owner RP ID and origin before rotation", async () => {
+  const operation = {
+    ...op,
+    kind: "rotate-owner",
+    target: "owner",
+    parameters: { credential: "a".repeat(64), rp_id: "new.example.test", origin: "https://new.example.test" },
+  };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("region", { name: "New owner key" })).toHaveTextContent("new.example.test");
+  expect(screen.getByRole("region", { name: "New owner key" })).toHaveTextContent("https://new.example.test");
+});

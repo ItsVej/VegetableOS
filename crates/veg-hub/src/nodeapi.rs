@@ -21,6 +21,7 @@ use veg_common::{identity, tls::FleetTls};
 // Fixed-size inboxes: only the latest telemetry and 128 pending requests.
 #[derive(Default, Debug)]
 pub struct Inbox {
+    pub(crate) adoption: Option<crate::adopt::Shared>,
     pub(crate) monitoring: Option<Arc<std::sync::Mutex<crate::rollup::Store>>>,
     pub(crate) push: Option<Arc<crate::push::Push>>,
     pub(crate) telemetry: BTreeMap<String, serde_json::Value>,
@@ -144,6 +145,11 @@ async fn submit(c: Connection, id: String, body: Bytes, request: bool) -> Status
             });
         }
     } else {
+        if let Some(hub) = &inbox.adoption
+            && let Ok(h) = hub.lock()
+        {
+            h.seen(&id, &value);
+        }
         inbox.telemetry.insert(id, value);
     }
     StatusCode::NO_CONTENT

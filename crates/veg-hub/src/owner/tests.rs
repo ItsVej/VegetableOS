@@ -306,6 +306,10 @@ async fn composed_owner_router_protects_static_fallback_api_and_auth() {
         ("/assets/missing.js", "GET", 404),
         ("/owner/status", "GET", 200),
         ("/owner/unknown", "GET", 403),
+        // Absent features answer "not configured", still behind Access and the session.
+        ("/owner/adoption", "GET", 404),
+        ("/owner/adoption/prepare", "POST", 404),
+        ("/owner/push", "GET", 404),
         // Invalid bodies reach the auth handler/extractor only with Access.
         ("/auth/start", "GET", 405),
         ("/auth/finish", "POST", 422),
@@ -328,7 +332,10 @@ async fn composed_owner_router_protects_static_fallback_api_and_auth() {
                     .oneshot(req.body(axum::body::Body::from("{}")).unwrap())
                     .await
                     .unwrap();
-                let expected = if !header || (path == "/owner/status" && !session) {
+                let needs_session = path == "/owner/status"
+                    || path.starts_with("/owner/adoption")
+                    || path == "/owner/push";
+                let expected = if !header || (needs_session && !session) {
                     403
                 } else {
                     authorized_status

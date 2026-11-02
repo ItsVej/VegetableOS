@@ -7,6 +7,7 @@ use std::{
     path::Path,
 };
 #[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Serving {
     node_id: String,
     ca: Vec<u8>,
@@ -23,6 +24,22 @@ pub(crate) fn prepare() -> Result<(), Box<dyn std::error::Error>> {
         return Err("hub role required".into());
     }
     let root = Path::new("/var/lib/vegetableos");
+    let mut adoption = serde_json::Value::Null;
+    let mut verifier = serde_json::json!({});
+    if root.join("adoption.json").exists() {
+        let bytes = fs::read(root.join("adoption.json"))?;
+        adoption = serde_json::from_slice(&bytes)?;
+        let installed: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("fleet.json"))?)?;
+        let key = zeroize::Zeroizing::new(fs::read_to_string(root.join("hub-identity.pkcs8"))?);
+        if installed["fleet_id"] != adoption["fleet_id"]
+            || installed["hub_public_key"] != veg_common::identity::public_key(key.trim())?
+        {
+            return Err("adoption identity mismatch".into());
+        }
+        verifier =
+            serde_json::json!({"fleet_id":installed["fleet_id"],"verifier":installed["verifier"]});
+    }
     let hostname = fs::read_to_string("/etc/hostname")?;
     let tls = crate::nodeapi::enroll(root, hostname.trim())?.serving();
     let public = Path::new(PUBLIC);
@@ -90,6 +107,12 @@ pub(crate) fn prepare() -> Result<(), Box<dyn std::error::Error>> {
         .set_permissions(fs::Permissions::from_mode(0o644))?;
     temp.as_file().sync_all()?;
     temp.persist(public.join("identity.json"))?;
+    for (name, value) in [("adoption", adoption), ("join-verifier", verifier)] {
+        let mut temp = tempfile::NamedTempFile::new_in(public)?;
+        temp.write_all(&serde_json::to_vec(&value)?)?;
+        temp.as_file().sync_all()?;
+        temp.persist(public.join(name))?;
+    }
     fs::File::open(public)?.sync_all()?;
     Ok(())
 }
@@ -103,4 +126,74 @@ pub(crate) fn serving() -> Result<veg_common::tls::ServingTls, Box<dyn std::erro
         server_key: v.server_key,
         client: v.client,
     })
+}
+
+/// The serving process has no filesystem fallback to root secrets.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn control(verb: &str, body: &serde_json::Value) -> Result<serde_json::Value, String> {
+    use std::io::Read;
+    let mut socket = std::os::unix::net::UnixStream::connect("/run/vegetableos/node-control.sock")
+        .map_err(|e| e.to_string())?;
+    socket
+        .set_read_timeout(Some(std::time::Duration::from_secs(9)))
+        .map_err(|e| e.to_string())?;
+    socket
+        .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+        .map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&[verb, &body.to_string()]).map_err(|e| e.to_string())?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("control request too large".into());
+    }
+    socket.write_all(&bytes).map_err(|e| e.to_string())?;
+    socket
+        .shutdown(std::net::Shutdown::Write)
+        .map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    socket
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > 1024 * 1024 {
+        return Err("control response too large".into());
+    }
+    let response: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    response
+        .get("result")
+        .cloned()
+        .ok_or_else(|| "control operation refused".into())
+}
+pub(crate) fn adoption_listener(
+    address: std::net::SocketAddr,
+) -> Result<tokio::net::TcpListener, Box<dyn std::error::Error>> {
+    let fd = rustix::io::dup(std::io::stdin())?;
+    let listener = std::net::TcpListener::from(fd);
+    if listener.local_addr()? != address || address.port() != 443 {
+        return Err("adoption requires the configured activated socket".into());
+    }
+    listener.set_nonblocking(true)?;
+    Ok(tokio::net::TcpListener::from_std(listener)?)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn root_keys_are_rejected_by_serving_credential_grammar() {
+        let base =
+            serde_json::json!({"node_id":"hub","ca":[],"server":[],"server_key":[],"client":[]});
+        assert!(serde_json::from_value::<Serving>(base.clone()).is_ok());
+        for key in ["ca_key", "identity_key", "hub-identity.pkcs8"] {
+            let mut value = base.clone();
+            value[key] = serde_json::json!([1, 2, 3]);
+            assert!(serde_json::from_value::<Serving>(value).is_err());
+        }
+        let unit =
+            include_str!("../../../image/rootfs/usr/lib/systemd/system/vegetableos-hub.service");
+        assert!(!unit.contains("LoadCredential=ca"));
+        assert!(!unit.contains("LoadCredential=identity"));
+        assert!(unit.contains("CapabilityBoundingSet=\n"));
+    }
+    #[test]
+    fn bootstrap_requires_activated_socket() {
+        assert!(adoption_listener("127.0.0.1:443".parse().unwrap()).is_err());
+    }
 }

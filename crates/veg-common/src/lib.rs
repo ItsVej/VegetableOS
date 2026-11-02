@@ -45,5 +45,7 @@ pub mod monitoring;
 
 pub mod release;
 
+pub mod adoption_control;
+
 /// Owner-approved default for the fleet ChatGPT subscription route.
 pub const DEFAULT_MODEL: &str = "gpt-6.1-sol";

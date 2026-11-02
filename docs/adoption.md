@@ -265,3 +265,112 @@ No image, disk-selection, T3, hub UI or external deployment changes are included
 - Console refuses fleet media. Discovery shutdown failure after commit still
   yields OK and a non-secret warning. Join verifier/hex/proof buffers zeroise;
   ring HMAC pad-state limitation is documented above.
+## Hub and Canopy integration (T2)
+
+The hub owner plane exposes `/owner/adoption` and the `discover`, `prepare`,
+`deliver`, `forget` and `revoke` POST subpaths, plus GET
+`/owner/adoption/credentials`. They inherit both Access identity and the
+owner passkey sign-in session. Those sessions permit transport only. Neither
+these routes nor the fleet MCP replace the node's independent batch verifier.
+Preparation returns `machines` keyed by fingerprint: public node ID, certificates
+(`ca`, `server`, `client`), owner SSH public keys, name, hostname, model, disk
+serial and fingerprint. It returns the hub-computed payload digests in
+`operation.parameters`, the operation and its digest. Full plaintext and private
+keys stay hub-side; only the hub encrypts them to each node. Canopy checks the
+exact selected fingerprint set before signing, without recomputing plaintext
+digests. Follow-up: node-generated TLS keys so the payload carries certificates
+only; this requires coordinated node/activation changes and is not implemented here.
+Pairing codes live only in the entry form and transient delivery request; they
+are never returned, stored in SQLite, included in an envelope, or logged.
+
+Enable the host endpoint with root-owned mode-0600
+`/var/lib/vegetableos/adoption.json`: fields `fleet_id`, `owner` (the exported
+registered public Owner record), `owner_ssh_keys` (public keys), `listen` (the
+physical LAN address on port 443, matching existing hub discovery), and
+`interface` (physical LAN interface). No private identity is accepted in this
+configuration. Root preparation checks the existing `hub-identity.pkcs8` against the installer
+fleet identity; the hub receives only the join verifier through LoadCredential. The bootstrap
+listener supports only framed adoption TLS 1.3, no early data and no owner API.
+Absent configuration leaves adoption disabled. This task does not enable
+image services or change network fences.
+
+Stick credential IDs are SHA-256 of the bytes `VegetableOS/join-credential-id/v1\0`
+followed by the UTF-8 verifier hex string. Legacy verifier-as-ID rows and their
+join accounting migrate together on startup; the verifier stays host-only. Importing the same
+credential on restart preserves consumed uses and revocation. Immediate SQLite
+transactions couple cap/expiry/revocation enforcement to waiting-entry insertion.
+Revocation refuses future joins, deduplicated reconnects and pending deliveries;
+it does not undo committed adoption. The host-private adoption database is 0600.
+
+The exact provisioning JSON has `node_credential`, `owner_ssh_keys` and optional `hostname`.
+The owner COSE public key, RP ID and origin travel in the envelope's typed
+`owner`, as required by T1.
+`node_credential` contains `node_id` (`node-` plus the first 58 fingerprint hex characters), `ca`, `server`,
+`server_key`, `client`, and `client_key` (DER octet arrays). There is no CA private
+key, model credential, SSH private key, Cloudflare token or guest credential.
+The client certificate uses a fingerprint-derived internal identity; vegetable
+names remain display labels; the lowercase RFC 1123 label is sent as hostname. Host activation must verify
+key/certificate matching, fleet issuer, exact issued identity and validity before
+installing this receipt; T1 deliberately leaves activation to a host supervisor.
+
+Canopy lists Discovered, Awaiting approval, Delivered, Ready and Offline.
+Fleet delivery writes remain Delivering (awaiting approval acknowledgement);
+a valid fleet ack or console OK shows Delivered. Neither is authenticated proof
+of activation: T1's fleet ack is unauthenticated, a wire limitation for T3.
+Only authenticated telemetry from the issued certificate marks Ready.
+Console OK and fleet ack remove the stored delivery. Expiry discards stale
+envelopes and resets only Delivering machines to Awaiting approval; Delivered
+machines remain Delivered until authenticated telemetry arrives.
+Delivering and Delivered machines show “Waiting for the machine to check in”
+without approval controls.
+
+POST `/owner/adoption/deliver` returns `{"results":{fingerprint:result}}`.
+Each console result has `status: "delivered"`, or `status: "failed"` with a
+safe `reason` string. Every console machine is attempted, including after a
+failure; failed machines immediately return to Awaiting approval. Fleet entries
+return `status: "waiting"` while awaiting their separate acknowledgement.
+Invalid batch approval still fails the whole request before transport effects.
+Canopy shows each result beside its machine.
+Telemetry also tracks liveness: after 120 seconds without a report a previously
+reporting machine is Offline. Hardware facts come from the join-proof frame,
+after the node authenticates the hub. Typed fallback fetches the key using
+`get_key` at the console address and rejects a console fingerprint mismatch.
+The pairing code then binds the console encryption key and MAC.
+Batch count and encoded size are checked before approval and delivery.
+
+Names suggest unused vegetables first, with Pea, Pepper and Pumpkin last to
+avoid confusion with scoring models. Copy uses “machine Pea” for the machine.
+Owner rotation now binds and displays the candidate's exact RP ID and origin
+alongside its credential digest; omitting or replacing either fails verification.
+
+See [adoption spoofing](testing/adoption-spoofing.md) for hermetic and live tests.
+
+The owner credential listing returns `id`, `short_id`, `expires`, `cap`,
+`remaining` (cap minus consumed uses) and `revoked`; it never exposes verifiers.
+Revoking an unknown ID returns 404. Canopy requires a confirmation per row and
+reports the route outcome. Forget accepts a fingerprint for an unactivated
+machine and removes its pending preparations, delivery and channel. Ready or
+Offline machines cannot be forgotten through adoption. Typed fallback can
+replace an unactivated record's address after fetching its matching public key.
+Names and normalized hostnames must be unique in the batch and existing fleet.
+
+## Adoption signing boundary
+
+Root keeps the fleet CA private key and `hub-identity.pkcs8` root-only. The
+unprivileged hub never loads those keys or full `FleetTls`. It calls exactly two
+typed operations on the SO_PEERCRED-protected root control socket:
+`adoption-mint {node_id}` (only `^node-[0-9a-f]{58}$`, at most 64 per rolling
+hour, root-owned journal with certificate fingerprints and no keys), and
+`adoption-sign {domain,message}` (only `VegetableOS/hub-adoption/v1\0` and
+`VegetableOS/hub-provision/v1\0`, exact framed transcript, existing size caps).
+Unknown fields and arbitrary signature domains are refused. Only leaf
+certificates and keys leave root. Node leaf keys still pass through hub pending
+provisioning state until delivery: a compromised hub can steal them. Moving to
+node-generated keys is a follow-up, not implemented here.
+
+Root preparation checks the fleet/identity binding. Systemd LoadCredential
+passes only the join verifier and adoption configuration, never CA or identity
+private keys. The adoption database is hub-owned in veg-hub state and holds no
+CA or hub identity private material. The bootstrap listener requires root-owned
+systemd socket activation on the chosen LAN address:443. The hub receives the
+fd through standard input and has no CAP_NET_BIND_SERVICE.

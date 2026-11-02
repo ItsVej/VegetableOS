@@ -245,6 +245,8 @@ fn rotation_requires_old_key_and_survives_restart() {
         let response = registration(&mut f.store, &new.key, ed);
         assert!(f.store.registration_finish(&response, None).is_err());
         let rotation = f.store.rotation_operation(&response).unwrap();
+        assert_eq!(rotation.parameters["rp_id"], RP);
+        assert_eq!(rotation.parameters["origin"], ORIGIN);
         let forged = new.good(&rotation, 1);
         assert!(
             f.store

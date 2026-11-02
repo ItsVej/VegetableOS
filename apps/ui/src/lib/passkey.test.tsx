@@ -73,6 +73,7 @@ it("exposes assertions only through the approval screen with a browser-computed 
   expect(sources.filter((p) => /\bsignOperation\s*\(/.test(readFileSync(p, "utf8"))).sort()).toEqual([
     "src/components/approval.tsx",
     "src/lib/passkey.ts",
+    "src/routes/adopt/-adopt.tsx",
   ]);
   const get = vi.fn().mockResolvedValue(new Credential());
   const create = vi.fn().mockResolvedValue(null);

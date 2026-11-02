@@ -9,7 +9,7 @@ use std::{
 };
 
 pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
-const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>|--dry-run]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|monitoring|operator|changeset|recipe-codex|recipe-rakazo|runner-escape [--dry-run]|garm [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S20c in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
+const USAGE: &str = "usage: cargo xtask itest <adoption-spoofing [--hermetic]|installer [--iso <path>|--dry-run]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|monitoring|operator|changeset|recipe-codex|recipe-rakazo|runner-escape [--dry-run]|garm [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S20c in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
 
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
@@ -23,6 +23,19 @@ pub fn run(args: &[String]) -> Result<(), String> {
                 .arg(super::image::workspace_root().join("recipes/opencode-operator/bench.py"))
                 .args(&args[1..]),
         ),
+        Some("adoption-spoofing") if args.len()==2 && args[1]=="--hermetic" => {
+            // The full hub adoption module includes round-1 route, expiry and console regressions.
+            for (package,filter) in [("veg-hub","adopt::tests"),("veg-node","adopt"),("veg-common","concurrent_adopters")] {
+                let mut command = Command::new("cargo");
+                command.args(["test","-p",package,filter,"--locked"]);
+                if package == "veg-common" { command.args(["--features","authz"]); }
+                execute(&mut command)?;
+            }
+            Ok(())
+        }
+        Some("adoption-spoofing") if args.len()==1 => {
+            Err("Live adoption-spoofing requires installed nodes and a physical console/passkey; see docs/testing/adoption-spoofing.md. Use --hermetic for the executable protocol suite.".into())
+        }
         Some("garm") if args.len() == 2 && args[1] == "--dry-run" => {
             execute(Command::new("cargo").args([
                 "test", "-p", "veg-node", "--bin", "veg-node", "runner", "--locked",

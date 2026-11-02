@@ -361,3 +361,30 @@ prevent panic or thaw from starting. Only the egress `workspaces` directory is w
 also contains the import scratch directory. Paths must be plain absolute paths
 under `/var/lib`; configuration errors fail closed with the base read-only mounts.
 Git temporary HOME uses the control service's private `/tmp`.
+
+## Adoption signing boundary
+
+Root keeps the fleet CA private key and `hub-identity.pkcs8`, both root-only.
+The unprivileged hub loads only serving leaf material, never `FleetTls` with
+`ca_key` or the hub identity private key. The root control socket admits only
+veg-hub's UID using SO_PEERCRED. Its typed, unknown-field-rejecting operations
+are `adoption-mint {node_id}` and `adoption-sign {domain,message}`.
+Mint accepts only `^node-[0-9a-f]{58}$`, issues server/client leaf credentials,
+and returns no CA key. A locked root-owned, fsynced journal records the node ID
+and certificate fingerprints without keys and enforces 64 mints per rolling hour.
+Signing accepts only the exact `VegetableOS/hub-adoption/v1\0` transcript and
+`VegetableOS/hub-provision/v1\0` envelope domains, validates length framing and
+the 192,000-byte envelope cap. It cannot sign arbitrary domains.
+
+Root verifies installer identity binding during preparation. Systemd
+LoadCredential passes only adoption configuration and the join verifier from
+fleet.json (verification only), never either private signing key. The adoption
+database remains hub-owned under `/var/lib/vegetableos-hub`, without CA or
+identity private material. Node leaf keys pass through the hub and its pending
+provisioning state until delivery; compromise during that interval exposes them.
+Moving issuance to node-generated keys remains a follow-up.
+
+Port 443 requires a root-owned systemd activated socket bound to bootstrap's
+chosen LAN address. The hub receives the listening descriptor through standard
+input, checks its exact address, and has no CAP_NET_BIND_SERVICE. The root
+systemd generator derives that socket from root-owned adoption configuration.

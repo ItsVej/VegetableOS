@@ -2802,6 +2802,7 @@ dependencies = [
  "base64 0.23.1",
  "hyper",
  "hyper-util",
+ "mdns-sd",
  "openssl",
  "p256 0.14.0",
  "rcgen",
@@ -2818,6 +2819,8 @@ dependencies = [
  "ureq",
  "url",
  "veg-common",
+ "veg-node",
+ "zeroize",
 ]
 
 [[package]]

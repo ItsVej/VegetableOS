@@ -19,6 +19,8 @@ LoadCredential=operator-chat-password:/etc/vegetableos/operator-chat-password
 # Until the owner creates the chat password, a short placeholder keeps the hub up; the relay
 # refuses anything under 32 characters. systemd 259 rejects an empty SetCredential value.
 SetCredential=operator-chat-password:unset
+LoadCredential=adoption:/var/lib/vegetableos-hub-public/adoption
+LoadCredential=join-verifier:/var/lib/vegetableos-hub-public/join-verifier
 LoadCredential=serving:/var/lib/vegetableos-hub-public/serving.json
 ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role
 ExecStart=/usr/bin/veg-hub
@@ -46,7 +48,7 @@ RestrictNamespaces=yes
 LockPersonality=yes
 RestrictRealtime=yes
 MemoryDenyWriteExecute=yes
-InaccessiblePaths=-/etc/cloudflared -/root -/var/lib/vegetableos/authorization -/var/lib/vegetableos/tls
+InaccessiblePaths=-/etc/cloudflared -/root -/var/lib/vegetableos/authorization -/var/lib/vegetableos/tls -/var/lib/vegetableos/hub-identity.pkcs8
 # Hide the D-Bus directory: Fedora's SELinux policy denies mounting over the socket file
 # itself. /run/systemd/private is root-only (0700), so veg-hub cannot open it anyway.
 InaccessiblePaths=-/run/dbus

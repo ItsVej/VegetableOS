@@ -19,6 +19,8 @@ use webauthn_rs_core::{
     },
 };
 
+pub mod adoption;
+
 pub const DEFAULT_TTL: u64 = 300;
 pub const MAX_TTL: u64 = 900;
 const OWNER_HANDLE: &[u8] = b"VegetableOS fleet owner v1";
@@ -612,10 +614,7 @@ impl Store {
         self.issue(
             "rotate-owner",
             "owner",
-            BTreeMap::from([(
-                "credential".into(),
-                hex(ring::digest::digest(&ring::digest::SHA256, candidate.as_bytes()).as_ref()),
-            )]),
+            rotation_parameters(&candidate)?,
             DEFAULT_TTL,
         )
     }
@@ -636,12 +635,10 @@ impl Store {
         let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
         if exists {
             let (op, assertion) = rotation.ok_or("rotation requires pinned key approval")?;
-            let digest = ring::digest::digest(&ring::digest::SHA256, candidate.as_bytes());
-            let hex = hex(digest.as_ref());
             if op.node != self.node
                 || op.kind != "rotate-owner"
                 || op.target != "owner"
-                || op.parameters != BTreeMap::from([("credential".into(), hex)])
+                || op.parameters != rotation_parameters(&candidate)?
             {
                 return Err("rotation operation mismatch".into());
             }
@@ -738,6 +735,7 @@ fn candidate(tx: &Transaction<'_>, response: &RegisterPublicKeyCredential) -> Re
     })?)
 }
 
+#[cfg(test)]
 fn hex(bytes: &[u8]) -> String {
     const HEX: &[u8] = b"0123456789abcdef";
     bytes
@@ -749,4 +747,38 @@ fn hex(bytes: &[u8]) -> String {
             ]
         })
         .collect()
+}
+
+fn rotation_parameters(candidate: &str) -> Result<BTreeMap<String, String>> {
+    let owner: Owner = serde_json::from_str(candidate)?;
+    Ok(BTreeMap::from([
+        (
+            "credential".into(),
+            crate::identity::digest_hex(candidate.as_bytes()),
+        ),
+        ("rp_id".into(), owner.rp),
+        ("origin".into(), owner.origin),
+    ]))
+}
+
+impl Owner {
+    /// Defense in depth for a relay before registering an issued certificate.
+    /// This check grants no node authority: every node must still call adopt.
+    /// The relay's pending batch supplies replay protection; no receipt persists.
+    /// # Errors
+    /// Rejects an invalid, expired, wrong-origin or wrong-key assertion.
+    pub fn check_adoption(
+        &self,
+        operation: &Operation,
+        assertion: serde_json::Value,
+        time: u64,
+    ) -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE owner(id INTEGER PRIMARY KEY,value TEXT); CREATE TABLE pending(id BLOB PRIMARY KEY,value TEXT); CREATE TABLE consumed(id BLOB PRIMARY KEY); CREATE TABLE adoption_receipt(id INTEGER PRIMARY KEY,payload BLOB);")?;
+        let mut store = Store {
+            db,
+            node: "batch".into(),
+        };
+        store.adopt(self, operation, assertion, &[], time)
+    }
 }

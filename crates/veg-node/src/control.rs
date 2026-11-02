@@ -14,12 +14,44 @@ pub(crate) fn generate(output: &std::path::Path) -> Result<(), String> {
     if !rustix::process::geteuid().is_root() {
         return Err("generator requires root".into());
     }
-    generate_from(
+    generate_independent(
         output,
+        &generate_adoption_socket(output),
         Path::new("/etc/vegetableos/publisher"),
         Path::new("/var/lib"),
     )
 }
+fn generate_independent(
+    output: &std::path::Path,
+    adoption: &Result<(), String>,
+    configs: &std::path::Path,
+    base: &std::path::Path,
+) -> Result<(), String> {
+    if adoption.is_err() {
+        eprintln!("adoption listener disabled: configuration unavailable");
+    }
+    generate_from(output, configs, base)
+}
+#[test]
+fn adoption_error_does_not_skip_publisher() {
+    let dir = tempfile::tempdir().unwrap();
+    generate_independent(
+        dir.path(),
+        &Err("bad adoption config".into()),
+        std::path::Path::new("/etc/vegetableos/publisher-test-absent"),
+        dir.path(),
+    )
+    .unwrap();
+    assert_eq!(
+        std::fs::read_to_string(
+            dir.path()
+                .join("vegetableos-node-control@.service.d/publisher.conf")
+        )
+        .unwrap(),
+        "[Service]\n"
+    );
+}
+
 fn generate_from(
     output: &std::path::Path,
     configs: &std::path::Path,
@@ -139,6 +171,14 @@ fn validate(args: &[String]) -> Result<(), String> {
             verb.as_str(),
             "panic" | "templates" | "prepare-thaw" | "paused-tasks" | "bot-status"
         ),
+        [verb, body] if verb == "adoption-mint" => {
+            serde_json::from_str::<veg_common::adoption_control::Mint>(body)
+                .is_ok_and(|r| r.valid())
+        }
+        [verb, body] if verb == "adoption-sign" => {
+            serde_json::from_str::<veg_common::adoption_control::Sign>(body)
+                .is_ok_and(|r| r.valid())
+        }
         [verb, task] if verb == "prepare-clear-pause" => crate::panic::validate_task(task).is_ok(),
         [verb, body] if verb == "bootstrap" => {
             body.len() <= 16384
@@ -218,10 +258,16 @@ fn request(socket: &mut UnixStream) -> Result<Value, String> {
     }
     let args: Vec<String> = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     validate(&args)?;
-    if args.first().is_some_and(|v| v == "bootstrap") {
-        return bootstrap_relay(&args[1]);
+    match args[0].as_str() {
+        "bootstrap" => bootstrap_relay(&args[1]),
+        "adoption-mint" => {
+            adoption_mint(serde_json::from_str(&args[1]).map_err(|e| e.to_string())?)
+        }
+        "adoption-sign" => {
+            adoption_sign(&serde_json::from_str(&args[1]).map_err(|e| e.to_string())?)
+        }
+        _ => crate::panic::dispatch(&args),
     }
-    crate::panic::dispatch(&args)
 }
 fn bootstrap_relay(body: &str) -> Result<Value, String> {
     let mut socket = UnixStream::connect("/var/lib/vegetableos/bootstrap.sock")
@@ -422,6 +468,47 @@ mod tests {
         }
     }
     #[test]
+    fn adoption_grammar_is_typed_and_domain_restricted() {
+        let node_id = format!("node-{}", "a".repeat(58));
+        validate(&[
+            "adoption-mint".into(),
+            json!({"node_id":node_id}).to_string(),
+        ])
+        .unwrap();
+        for (verb, body) in [
+            ("adoption-mint", json!({"node_id":node_id,"ca_key":[]})),
+            ("adoption-mint", json!({"node_id":"../../root"})),
+            ("adoption-sign", json!({"domain":"arbitrary","message":[]})),
+            (
+                "adoption-sign",
+                json!({"domain":"VegetableOS/hub-provision/v1\0","message":[],"extra":true}),
+            ),
+        ] {
+            assert!(validate(&[verb.into(), body.to_string()]).is_err());
+        }
+    }
+    #[test]
+    fn framed_adoption_messages_cross_control_grammar() {
+        for (domain, fields) in [
+            (
+                "VegetableOS/hub-adoption/v1\0",
+                vec![vec![0; 36], vec![0; 32], vec![0; 32]],
+            ),
+            (
+                "VegetableOS/hub-provision/v1\0",
+                vec![vec![0; 32], vec![0; 192_000]],
+            ),
+        ] {
+            let refs: Vec<_> = fields.iter().map(Vec::as_slice).collect();
+            let message = veg_common::authz::adoption::fields(domain.as_bytes(), &refs);
+            validate(&[
+                "adoption-sign".into(),
+                json!({"domain":domain,"message":message}).to_string(),
+            ])
+            .unwrap();
+        }
+    }
+    #[test]
     fn closed_grammar() {
         for args in [
             vec!["panic"],
@@ -476,4 +563,153 @@ mod tests {
             peer(&a, uid).unwrap();
         }
     }
+}
+
+fn root_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    use std::os::unix::fs::MetadataExt;
+    crate::init::safe_path(path)?;
+    let meta = std::fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o777 != 0o600 {
+        return Err("root credential refused".into());
+    }
+    std::fs::read(path).map_err(|e| e.to_string())
+}
+fn adoption_sign(request: &veg_common::adoption_control::Sign) -> Result<Value, String> {
+    if !request.valid() {
+        return Err("adoption signature refused".into());
+    }
+    let key = zeroize::Zeroizing::new(root_file(std::path::Path::new(
+        "/var/lib/vegetableos/hub-identity.pkcs8",
+    ))?);
+    let key = std::str::from_utf8(&key).map_err(|e| e.to_string())?.trim();
+    Ok(json!(veg_common::identity::sign(key, &request.message)?))
+}
+fn adoption_mint(request: veg_common::adoption_control::Mint) -> Result<Value, String> {
+    use std::{fs, io::Seek, os::unix::fs::OpenOptionsExt};
+    if !request.valid() {
+        return Err("adoption node identity refused".into());
+    }
+    let path = std::path::Path::new("/var/lib/vegetableos/adoption-mints.jsonl");
+    crate::init::safe_path(path)?;
+    let mut journal = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    journal.lock().map_err(|e| e.to_string())?;
+    root_file(path)?;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    let torn = mint_budget(std::io::BufReader::new(&journal), now)?;
+    if torn {
+        // Replace the incomplete tail with a durable conservative charge.
+        let bytes = fs::read(path).map_err(|e| e.to_string())?;
+        let end = bytes.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+        journal.set_len(end as u64).map_err(|e| e.to_string())?;
+        writeln!(journal, "{}", json!({"time":now,"incomplete":true}))
+            .map_err(|e| e.to_string())?;
+        journal.sync_all().map_err(|e| e.to_string())?;
+    }
+    let mut tls: veg_common::tls::FleetTls = serde_json::from_slice(&root_file(
+        std::path::Path::new("/var/lib/vegetableos/tls/local.json"),
+    )?)
+    .map_err(|e| e.to_string())?;
+    tls.node_id = request.node_id;
+    tls.renew_node_leaves()?;
+    journal
+        .seek(std::io::SeekFrom::End(0))
+        .map_err(|e| e.to_string())?;
+    writeln!(journal,"{}",json!({"time":now,"node_id":tls.node_id,"server":veg_common::identity::digest_hex(&tls.server),"client":veg_common::identity::digest_hex(&tls.client)})).map_err(|e| e.to_string())?;
+    journal.sync_all().map_err(|e| e.to_string())?;
+    fs::File::open(path.parent().ok_or("missing journal parent")?)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| e.to_string())?;
+    Ok(
+        json!({"node_id":tls.node_id,"ca":tls.ca,"server":tls.server,"server_key":tls.server_key,"client":tls.client,"client_key":tls.client_key}),
+    )
+}
+
+fn generate_adoption_socket(output: &std::path::Path) -> Result<(), String> {
+    let config = std::path::Path::new("/var/lib/vegetableos/adoption.json");
+    if !config.exists() {
+        return Ok(());
+    }
+    let config: Value = serde_json::from_slice(&root_file(config)?).map_err(|e| e.to_string())?;
+    let address: std::net::SocketAddr = config["listen"]
+        .as_str()
+        .ok_or("missing adoption address")?
+        .parse()
+        .map_err(|_| "invalid adoption address")?;
+    if address.port() != 443 || address.ip().is_loopback() || address.ip().is_unspecified() {
+        return Err("adoption requires LAN address:443".into());
+    }
+    write_adoption_socket(output, address)
+}
+fn write_adoption_socket(
+    output: &std::path::Path,
+    address: std::net::SocketAddr,
+) -> Result<(), String> {
+    std::fs::create_dir_all(output).map_err(|e| e.to_string())?;
+    std::fs::write(output.join("vegetableos-adoption.socket"),format!("[Unit]\nDescription=Root-bound adoption listener\nDefaultDependencies=no\nRequires=sysinit.target\nAfter=sysinit.target\nBefore=shutdown.target\nConflicts=shutdown.target\nBefore=vegetableos-hub.service\n[Socket]\nFreeBind=yes\nListenStream={address}\nService=vegetableos-hub.service\n")).map_err(|e| e.to_string())?;
+    let dropin = output.join("vegetableos-hub.service.d");
+    std::fs::create_dir_all(&dropin).map_err(|e| e.to_string())?;
+    std::fs::write(dropin.join("adoption.conf"),"[Unit]\nWants=vegetableos-adoption.socket\nAfter=vegetableos-adoption.socket\n[Service]\nStandardInput=socket\nStandardOutput=journal\nStandardError=journal\nSockets=vegetableos-adoption.socket\n").map_err(|e| e.to_string())
+}
+
+// A crash may leave only the final record incomplete. Charge it as one mint.
+fn mint_budget(mut journal: impl std::io::BufRead, now: u64) -> Result<bool, String> {
+    let mut count = 0;
+    let mut torn = false;
+    let mut line = String::new();
+    loop {
+        line.clear();
+        if journal.read_line(&mut line).map_err(|e| e.to_string())? == 0 {
+            break;
+        }
+        if !line.ends_with('\n') {
+            count += 1;
+            torn = true;
+            break;
+        }
+        let event: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        if event["time"].as_u64().ok_or("invalid mint journal")? > now.saturating_sub(3600) {
+            count += 1;
+        }
+    }
+    if count >= 64 {
+        return Err("adoption mint hourly limit".into());
+    }
+    Ok(torn)
+}
+#[test]
+fn torn_mint_record_is_charged_once() {
+    assert!(mint_budget(std::io::Cursor::new(b"{"), 5000).unwrap());
+    let full = "{\"time\":5000}\n".repeat(63);
+    assert!(mint_budget(std::io::Cursor::new(full.clone() + "{"), 5000).is_err());
+    assert!(!mint_budget(std::io::Cursor::new(full), 5000).unwrap());
+}
+#[test]
+fn generated_adoption_units_are_exact() {
+    let output = tempfile::tempdir().unwrap();
+    write_adoption_socket(output.path(), "192.0.2.1:443".parse().unwrap()).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(output.path().join("vegetableos-adoption.socket")).unwrap(),
+        "[Unit]\nDescription=Root-bound adoption listener\nDefaultDependencies=no\nRequires=sysinit.target\nAfter=sysinit.target\nBefore=shutdown.target\nConflicts=shutdown.target\nBefore=vegetableos-hub.service\n[Socket]\nFreeBind=yes\nListenStream=192.0.2.1:443\nService=vegetableos-hub.service\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(
+            output
+                .path()
+                .join("vegetableos-hub.service.d/adoption.conf")
+        )
+        .unwrap(),
+        "[Unit]\nWants=vegetableos-adoption.socket\nAfter=vegetableos-adoption.socket\n[Service]\nStandardInput=socket\nStandardOutput=journal\nStandardError=journal\nSockets=vegetableos-adoption.socket\n"
+    );
+    assert!(!output.path().join("sockets.target.wants").exists());
 }

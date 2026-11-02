@@ -2,6 +2,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useState } from "react";
 import { type Assertion, api, type Queue } from "@/lib/api";
 import { scrollToHashOnce } from "@/lib/scroll-once";
+import { Adoption } from "@/routes/adopt/-adopt";
 import { Monitoring } from "@/routes/monitoring/-metrics";
 import { ApprovalScreen } from "./approval";
 import { Authentication } from "./authentication";
@@ -101,6 +102,7 @@ export function Home() {
         <p>Your garden. Every change in your hands.</p>
       </header>
       <nav aria-label="Main">
+        <a href="#adopt">Machines</a>
         <a href="#approvals">Approvals</a>
         <a href="#bot">Rakazo team</a>
         <a href="#monitoring">Monitoring</a>
@@ -137,6 +139,7 @@ export function Home() {
           </QueueCardBoundary>
         ))}
       </section>
+      <Adoption credentialId={credentialId} />
       <Bot />
       <Monitoring />
       <section id="templates" aria-labelledby="templates-title">

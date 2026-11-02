@@ -1,0 +1,70 @@
+# Independent review of #VOBP8T2 (`0c30b22..c4dd784`): not clean
+
+I applied the code-review, security-review and ui-ux-pro-max checklists myself, without subagents. Everything ran on db-xps-02, in this worktree.
+
+The core binding is sound:
+- **One passkey over the exact set:** the operation's parameters map each selected fingerprint to its payload digest, with `node="batch"`. The hub checks the real assertion before registering any certificate (`adopt.rs:486-489`), and T1 checks it again on every node.
+- **No other approver:** Bearer tokens and Access sessions cannot approve. The adoption routes sit behind both the Access check and the owner session (`main.rs:301-315`), and the fleet MCP has no adoption routes.
+- **Join credentials:** expiry, use cap, revocation and same-key re-join dedup are enforced in one immediate SQLite transaction (`adopt.rs:122-184`).
+- **T1 protocol:** the pairing secret is mixed into the encryption key, the typed-code fallback rejects a fingerprint mismatch, heartbeats run every 20 s, only the latest connection is served, and the hub re-signs on reconnect. The envelope is padded base64 and signatures cover the raw bytes. The 1,024-machine and 192,000-byte limits are checked before delivery, and hostnames become lowercase RFC 1123 labels.
+- **Payload contents:** no CA private key goes out (`adopt.rs:398` picks only certificate and leaf fields). Pairing codes are never stored or logged, and they are zeroised on drop.
+- **Rotate-owner:** the screen now binds and shows the new key's RP ID and origin.
+
+Four Medium findings remain.
+
+## Medium
+
+**M1. Node TLS private keys are sent to the browser (and through the Cloudflare tunnel): `crates/veg-hub/src/adopt.rs:458`, plus `:398`**
+- The `prepare` response returns every selected machine's full plaintext payload, including `node_credential.server_key` and `client_key`.
+- The hub registers that same client certificate as a node identity (`adopt.rs:530-534`, `principal()` at `:207`). Anyone who sees that response can therefore act as that node on the node API.
+- That response passes through Cloudflare's edge, browser memory and devtools, and any session-level compromise. This undercuts the payload-minimality goal.
+- The browser check buys no security. The hub writes both the plaintext and the digest, so recomputing one from the other only proves the hub is self-consistent.
+- The review copy also says "Encrypted host TLS credentials" (`apps/ui/src/routes/adopt/-adopt.tsx:298`), but the browser holds them unencrypted.
+- **Fix:** send Canopy only a public view (node ID, certificates, SSH public keys, hostname) plus the hub-computed digest, and change the copy. The cleaner long-term fix is for the node to generate its own key so the payload carries only certificates. That would need T1/T3 coordination.
+
+**M2. A machine can get stuck in Delivered with no way to retry: `adopt.rs:793`, `:374`, `:539`**
+- `serve_waiting` marks a machine Delivered as soon as the envelope is written. `prepare` only accepts machines in Discovered or Awaiting approval.
+- The stored delivery is never cleared or expired, and it carries the batch's 300-second operation.
+- **Scenario:** the node is disconnected or slow when the owner approves, then reconnects after 300 seconds. The hub resends the expired envelope. The node rejects it (`fleet.rs:453`, verify checks expiry), reconnects, and gets the same envelope again, forever.
+- The machine shows Delivered permanently, and no route lets the owner re-approve or clear it.
+- **Fix:** keep the machine in Awaiting approval until a successful ack, or allow re-preparing Delivered machines whose operation has expired. Drop stored deliveries once their operation expires. Add a test for an expired resend.
+
+**M3. "Revoke remaining uses" says it worked even when nothing was revoked, and the owner can't find the credential ID: `adopt.rs:588-600`, `-adopt.tsx:327-344`**
+- The update's affected-row count is ignored, so a typo or unknown ID still returns `{"revoked":true}`. Canopy then shows "Remaining uses revoked."
+- The ID is the installer's 64-hex verifier digest, and no route or screen ever shows it. In practice the owner can't use the control, and a mistake looks like success while the stick stays live. That is a security-relevant false confirmation.
+- **Fix:** return 404 when no row is updated. List credentials (a short ID, expiry and uses left/cap) with a revoke button on each row. Add a route test for an unknown ID.
+
+**M4. A spoofed console discovery can make a machine show Ready, with no recovery: `adopt.rs:892`, `:294`, `:566-577`**
+- The console address comes from unauthenticated mDNS, and the first advert to arrive wins (`INSERT OR IGNORE`).
+- **Scenario:** a LAN attacker re-advertises a real node's public key from its own IP. The owner's fingerprint comparison still matches.
+- On approval, the hub sends the envelope to the attacker. The attacker can't decrypt it, because the key and MAC are bound to the pairing secret, but it can reply `OK\n`. The hub then marks the machine Ready and registers its certificate.
+- The real machine is never adopted, and it can't be fixed: `discover` uses a plain `INSERT`, which fails on the existing fingerprint, and no route removes a machine.
+- No secret leaks, but Ready is false under exactly the "spoofed discovery" threat the plan names.
+- **Fix:**
+  - Show "Delivered" until authenticated telemetry arrives from the issued certificate, or until T3 adds an ack the node must sign.
+  - Let a typed-fallback `discover` replace an unadopted record's address.
+  - Add a route to forget a Discovered or unadopted machine.
+- The same limit on the unauthenticated fleet `ack` (`:794-798`) is a T1 wire limitation; note it for T3.
+
+## Low
+
+- **L1. Real errors are hidden (`-adopt.tsx:103-104`, `:345`).** Every failure, including digest/set mismatches, a cancelled passkey and a 409, becomes one generic message in a `role="status"` region. Show the specific refusal in a `role="alert"` region.
+- **L2. The batch review is thin (`-adopt.tsx:293-301`).** It shows only the fingerprint and SSH keys. Add each machine's assigned name/hostname, model and disk serial to the reviewed set, before the passkey prompt.
+- **L3. Duplicate names are allowed.** Neither the hub nor the UI rejects two machines with the same name or hostname (`adopt.rs:316-351`, `-adopt.tsx:175-182`). Suggestions skip used names, but typed names don't. Reject duplicates in `prepare`.
+- **L4. The pairing code is hard to type (`-adopt.tsx:197-203`, `:236-241`).** It is a 64-hex masked field with no reveal toggle or character counter. Add a "show" toggle and a grouped-hex hint.
+- **L5. A heartbeat write can be cut off mid-frame (`adopt.rs:806-809`).** The `select!` can drop a heartbeat write partway through when a delivery arrives. The reconnect and resend path heals it, but writing the heartbeat outside the cancellable branch would avoid the extra round trip.
+- **L6. Test gaps:**
+  - No test runs hub `deliver` against T1's real console service, for either the `OK\n` path or refusal.
+  - No route-level test changes a payload or the machine set between `prepare` and `deliver`.
+  - No test covers M2's expired resend.
+  - The hermetic discovery test only checks a malformed fingerprint.
+
+Not counted as findings: the heartbeat/ack wire semantics are T1's; node credential activation and first-boot hub endpoint configuration are handed to T3. The emoji icons appear only in name suggestions, the "machine Pea" copy and the Pea/Pepper/Pumpkin-last ordering meet the model-name collision requirement, and the garden vocabulary stays out of code and APIs (invariant 6). Delivered is a fifth state beyond decision 42's four, which is acceptable.
+
+## Validation run
+- `CARGO_INCREMENTAL=0 cargo test -p veg-hub -p veg-node -p veg-common --all-features --locked --offline`: **passed** (exit 0; 316 passed, 0 failed, 0 ignored). This includes all hub `adopt::tests`, among them the real TLS round trip with T1, reconnect/resend, and the 46-second heartbeat test.
+- `pnpm --filter ./apps/ui test`: **passed** (11 files, 45 tests).
+- `cargo xtask itest adoption-spoofing --hermetic`: **not run**. The permission prompt blocked the command. It selects tests the Rust run above already passed, but the command itself is unverified here.
+- Live runs (physical mDNS, console, hardware passkey, guest-fence checks) remain pending on the ProBook.
+
+**Not a clean review:** fix M1–M4 and re-review before merge.
