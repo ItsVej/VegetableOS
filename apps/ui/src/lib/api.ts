@@ -8,8 +8,11 @@ export type Assertion = components["schemas"]["Assertion"];
 type GetPath = { [P in keyof paths]: paths[P] extends { get: unknown } ? P : never }[keyof paths];
 type PostPath = { [P in keyof paths]: paths[P] extends { post: unknown } ? P : never }[keyof paths];
 export class ApiError extends Error {
-  constructor(public status: number) {
-    super(`Hub error ${status}`);
+  constructor(
+    public status: number,
+    message?: string,
+  ) {
+    super(message || `Hub error ${status}`);
   }
 }
 export async function request(method: "GET" | "POST", path: string, body?: unknown): Promise<unknown> {
@@ -20,7 +23,25 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
-  if (!response.ok) throw new ApiError(response.status);
+  if (!response.ok) {
+    // Approval and workspace conflicts expose closed owner-safe messages. 5xx/52x bodies may come
+    // from Cloudflare (a slow start can exceed its ~100 s limit), so they are never shown.
+    const lifecycle = /^\/owner\/nodes\/[^/]+\/workspaces\/[^/]+\/(?:start|stop)$/.test(path);
+    const message =
+      method === "POST" &&
+      ((response.status === 409 &&
+        (path === "/owner/approvals" || /^\/owner\/nodes\/[^/]+\/workspaces$/.test(path))) ||
+        (lifecycle && [404, 409].includes(response.status)))
+        ? await response.text()
+        : undefined;
+    throw new ApiError(
+      response.status,
+      message ??
+        (method === "POST" && path === "/owner/approvals"
+          ? "The machine did not confirm the result. Check its state before creating another request."
+          : undefined),
+    );
+  }
   return response.json();
 }
 export const api = {

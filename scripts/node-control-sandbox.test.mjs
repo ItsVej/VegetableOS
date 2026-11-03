@@ -1,0 +1,132 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { createHash } from "node:crypto";
+import assert from "node:assert/strict";
+import { test } from "node:test";
+const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
+const audit = JSON.parse(read("image/checks/node-control-effects.json"));
+const unit = read("image/rootfs/usr/lib/systemd/system/vegetableos-node-control@.service");
+test("every audited control write is inside a bounded writable mount", () => {
+  const roots = unit
+    .match(/^ReadWritePaths=(.*)$/m)[1]
+    .split(" ")
+    .map((p) => p.replace(/^-/, ""));
+  const readonly = unit
+    .match(/^ReadOnlyPaths=(.*)$/m)[1]
+    .split(" ")
+    .map((p) => p.replace(/^-/, ""));
+  assert.equal(
+    unit.match(/^ReadOnlyPaths=.*$/m)[0],
+    "ReadOnlyPaths=/etc/ssh/sshd_config -/etc/ssh/sshd_config.d -/etc/ssh/vegetableos-owner.keys -/etc/ssh/vegetableos-jump.keys -/etc/ssh/ssh_host_rsa_key -/etc/ssh/ssh_host_ecdsa_key -/etc/ssh/ssh_host_ed25519_key",
+  );
+  for (const [verb, effects] of Object.entries(audit.verbs)) {
+    for (const path of effects.writes)
+      assert(
+        roots.some((r) => path === r || path.startsWith(`${r}/`)) &&
+          !readonly.some((r) => path === r || path.startsWith(`${r}/`)),
+        `${verb}: ${path}`,
+      );
+  }
+  assert(!roots.includes("/etc"));
+  assert(!roots.includes("/var/lib"));
+  assert(unit.includes("ProtectHome=yes"));
+  assert(unit.includes("PrivateTmp=yes"));
+  assert(unit.includes("AF_UNIX"));
+  assert(unit.includes("User=root"));
+  assert(!/^(SystemCallFilter|CapabilityBoundingSet|PrivateNetwork|InaccessiblePaths)=/m.test(unit));
+  assert(
+    read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").includes(
+      "d /var/lib/vegetableos-egress 0755 root root - -",
+    ),
+  );
+  assert(!/^(InaccessiblePaths|TemporaryFileSystem)=.*\/(run|var\/run)( |$|:)/m.test(unit));
+});
+test("closed grammar changes require updating the per-verb effects audit", () => {
+  const source = read("crates/veg-node/src/control.rs");
+  const grammar = source.slice(source.indexOf("pub(crate) fn validate"), source.indexOf("fn peer("));
+  assert.equal(createHash("sha256").update(grammar).digest("hex"), audit.grammar_sha256);
+  const quoted = (text) => [...text.matchAll(/"([a-z][a-z_-]*)"/g)].map((m) => m[1]);
+  const expected = new Set();
+  const single = grammar.slice(grammar.indexOf("[verb]"), grammar.indexOf("[verb, body]"));
+  for (const verb of quoted(single)) expected.add(verb);
+  for (const [, verb] of grammar.slice(0, grammar.indexOf("[fleet, verb]")).matchAll(/verb == "([a-z_-]+)"/g))
+    expected.add(verb);
+  const apply = grammar.slice(
+    grammar.indexOf("a.operation.kind.as_str()"),
+    grammar.indexOf("[verb, name, body]"),
+  );
+  for (const kind of quoted(apply)) expected.add(`apply/${kind}`);
+  expected.delete("apply");
+  const fleet = grammar.slice(grammar.indexOf("[fleet, verb]"));
+  for (const [, list] of fleet.matchAll(/matches!\(\s*verb.as_str\(\),([^)]*)\)/g))
+    for (const verb of quoted(list)) expected.add(`fleet/${verb}`);
+  for (const [, verb] of fleet.matchAll(/verb == "([a-z_-]+)"/g)) expected.add(`fleet/${verb}`);
+  assert.deepEqual(Object.keys(audit.verbs).sort(), [...expected].sort());
+});
+
+test("exact SSH-writing verbs map every staging, backup and temporary path", () => {
+  const verbs = [
+    "workspace-start",
+    "workspace-stop",
+    "apply/workspace-create",
+    "apply/restore",
+    "apply/change-set",
+    "fleet/start_task",
+    "fleet/stop_task",
+    "fleet/checkpoint",
+  ];
+  const paths = [
+    "vegetableos-jump.staged",
+    "sshd_config.staged",
+    "vegetableos-jump.conf",
+    "vegetableos-jump.previous",
+    ".veg-node-<pid>",
+  ].map((p) => `/etc/ssh/${p}`);
+  for (const [verb, effects] of Object.entries(audit.verbs)) {
+    assert.deepEqual(
+      effects.writes.filter((p) => p.startsWith("/etc/ssh/")).sort(),
+      verbs.includes(verb) ? [...paths].sort() : [],
+      verb,
+    );
+  }
+});
+
+test("kernel modules and sysctl writes are boot-only effects", () => {
+  for (const flag of [
+    "ProtectKernelModules",
+    "ProtectKernelTunables",
+    "ProtectControlGroups",
+    "ProtectClock",
+    "ProtectHostname",
+    "ProtectKernelLogs",
+    "RestrictNamespaces",
+  ])
+    assert(unit.includes(`${flag}=yes`));
+  assert.deepEqual(audit.boot_only.entrypoints, ["incus-boot", "incus-fence"]);
+  for (const [verb, effects] of Object.entries(audit.verbs)) {
+    assert.deepEqual(effects.kernel_modules, [], verb);
+    assert.deepEqual(effects.sysctl_writes, [], verb);
+    assert(!effects.writes.some((p) => /^\/(proc\/sys|sys|lib\/modules)/.test(p)), verb);
+  }
+  const source = read("crates/veg-node/src/net.rs");
+  const boot = source.slice(source.indexOf("fn boot_kernel_with("), source.indexOf("pub fn check()"));
+  assert(boot.includes('"/usr/sbin/modprobe"'));
+  assert(boot.includes('"/usr/sbin/sysctl"'));
+  for (const file of readdirSync(new URL("../crates/veg-node/src/", import.meta.url), { recursive: true })) {
+    if (!file.endsWith(".rs")) continue;
+    // Test fixtures may name forbidden commands; only production code has effects.
+    const production = read(`crates/veg-node/src/${file}`).replace(
+      /^#\[cfg\(test\)\]\nmod [^\n]+\{\n[\s\S]*?^\}/gm,
+      "",
+    );
+    const outsideBoot = file === "net.rs" ? production.replace(boot, "") : production;
+    assert(!/\b(modprobe|sysctl)\b/.test(outsideBoot), file);
+    // Permit only the existing read forms. Any new /proc/sys use needs review,
+    // including indirect writes through a path variable or a shell command.
+    const withoutReads = outsideBoot
+      .replace(/(?:fs|std::fs)::read_to_string\("\/proc\/sys\/[^"\n]+"\)/g, "")
+      .replace(/check_forwarding\(std::path::Path::new\(\s*"\/proc\/sys\/[^"\n]+",?\s*\)\)/g, "")
+      .replace(/run\(\s*"\/usr\/bin\/cat",\s*&\[&format!\("\/proc\/sys\/[^"\n]+"\)\],\s*None,?\s*\)/g, "");
+    assert(!withoutReads.includes("/proc/sys"), `${file}: unreviewed kernel path access`);
+  }
+  assert(source.includes("fn check_forwarding("));
+});

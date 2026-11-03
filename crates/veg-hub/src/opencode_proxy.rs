@@ -507,6 +507,23 @@ mod tests {
         assert_eq!(error.to_string(), "invalid chat password");
     }
     #[tokio::test]
+    async fn missing_or_unset_password_reports_unavailable() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("password");
+        for unset in [false, true] {
+            if unset {
+                std::fs::write(&path, "unset").unwrap();
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+            }
+            let state = RelayState::new("http://127.0.0.1:1".into(), path.clone());
+            let response = configured_router(state)
+                .oneshot(request(Body::empty()))
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        }
+    }
+    #[tokio::test]
     async fn owner_fairness_reserves_capacity_for_other_owners_and_prompts() {
         let state = RelayState::new("http://127.0.0.1:1".into(), "/nonexistent".into());
         let owner = state.owner_slots(&crate::owner::test_identity());
@@ -523,7 +540,7 @@ mod tests {
     }
     #[tokio::test]
     async fn upstream_non_success_and_safe_status_mapping() {
-        for status in [400, 408, 413, 429, 500, 302] {
+        for status in [400, 401, 403, 408, 413, 429, 500, 302] {
             let (state, _dir, worker) = fake_upstream(status, 0, false);
             let response = configured_router(state)
                 .oneshot(request(Body::empty()))
@@ -531,7 +548,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 response.status().as_u16(),
-                if status == 500 || status == 302 {
+                if matches!(status, 401 | 403 | 500 | 302) {
                     503
                 } else {
                     status

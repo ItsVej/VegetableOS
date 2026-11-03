@@ -144,8 +144,54 @@ impl Config {
             upstream_total_seconds: 1800,
         }
     }
+    fn normalize_addresses(&mut self) {
+        self.guest_bridge_address = self.guest_bridge_address.to_canonical();
+        self.listen.set_ip(self.listen.ip().to_canonical());
+    }
+    /// Validate host policy without opening credentials or mutating accounting state.
+    pub fn validate_policy(&self) -> Result<()> {
+        let mut normalized = self.clone();
+        normalized.normalize_addresses();
+        normalized.validate_normalized_policy()
+    }
+    fn validate_normalized_policy(&self) -> Result<()> {
+        if self.max_input_tokens == 0
+            || !self.valid_listen()
+            || self.guest_bridge_address.is_unspecified()
+            || self.guest_bridge_address.is_multicast()
+            || self.guest_bridge_address.is_loopback()
+            || matches!(self.guest_bridge_address, std::net::IpAddr::V4(ip) if ip.is_broadcast())
+            || self
+                .max_workspaces
+                .checked_mul(self.workspace_concurrency)
+                .is_none_or(|n| n > 64)
+            || self
+                .max_workspaces
+                .checked_mul(self.header_readers_per_peer)
+                .is_none_or(|n| n > 256)
+            || self.header_readers_per_peer == 0
+            || self.max_workspaces == 0
+            || self.workspace_concurrency == 0
+            || self.upstream_total_seconds == 0
+            || self.default_output_tokens == 0
+            || self.max_output_tokens == 0
+            || self.epoch_day > now() / 86400
+            || self.models.is_empty()
+            || self
+                .models
+                .iter()
+                .any(|m| !id(m) || !route::openai_model(m))
+        {
+            return Err("invalid host policy".into());
+        }
+        Ok(())
+    }
     pub fn load(path: &Path) -> Result<Self> {
-        private_file(path, (0, 0))?;
+        Self::load_owned(path, (0, 0))
+    }
+    /// Explicit file owner for unprivileged local integration tests.
+    pub fn load_owned(path: &Path, owner: (u32, u32)) -> Result<Self> {
+        private_file(path, owner)?;
         serde_json::from_slice(&fs::read(path).map_err(|_| "config read failed")?)
             .map_err(|_| "invalid broker config".into())
     }
@@ -312,37 +358,8 @@ impl Broker {
     }
     /// Explicit host owner for unprivileged local integration tests.
     pub fn open_owned(mut config: Config, owner: (u32, u32)) -> Result<Self> {
-        config.guest_bridge_address = config.guest_bridge_address.to_canonical();
-        config.listen.set_ip(config.listen.ip().to_canonical());
-        if config.max_input_tokens == 0
-            || !config.valid_listen()
-            || config.guest_bridge_address.is_unspecified()
-            || config.guest_bridge_address.is_multicast()
-            || config.guest_bridge_address.is_loopback()
-            || matches!(config.guest_bridge_address, std::net::IpAddr::V4(ip) if ip.is_broadcast())
-            || config
-                .max_workspaces
-                .checked_mul(config.workspace_concurrency)
-                .is_none_or(|n| n > 64)
-            || config
-                .max_workspaces
-                .checked_mul(config.header_readers_per_peer)
-                .is_none_or(|n| n > 256)
-            || config.header_readers_per_peer == 0
-            || config.max_workspaces == 0
-            || config.workspace_concurrency == 0
-            || config.upstream_total_seconds == 0
-            || config.default_output_tokens == 0
-            || config.max_output_tokens == 0
-            || config.epoch_day > now() / 86400
-            || config.models.is_empty()
-            || config
-                .models
-                .iter()
-                .any(|m| !id(m) || !route::openai_model(m))
-        {
-            return Err("invalid host policy".into());
-        }
+        config.normalize_addresses();
+        config.validate_policy()?;
         for path in config.workspace_dir.ancestors() {
             let m = fs::symlink_metadata(path).map_err(|_| "workspace directory unavailable")?;
             if !m.is_dir() || (m.uid() != 0 && m.uid() != owner.0) || m.mode() & 0o022 != 0 {
@@ -1277,4 +1294,23 @@ mod review_tests {
         assert_eq!(b.task_totals["task"].dollars_micros, 0);
         assert!(b.reserve(&token, "ws", "task", 100).is_ok());
     }
+}
+
+#[test]
+fn policy_normalizes_mapped_listen_and_bridge_addresses() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::test(dir.path(), ZERO);
+    config.listen = "[::ffff:127.0.0.1]:8444".parse().unwrap();
+    config.validate_policy().unwrap();
+    config.guest_bridge_address = "::ffff:127.0.0.1".parse().unwrap();
+    assert_eq!(config.validate_policy(), Err("invalid host policy".into()));
+    config.guest_bridge_address = "::ffff:10.231.0.1".parse().unwrap();
+    config.listen = "[::ffff:10.231.0.1]:8444".parse().unwrap();
+    config.validate_policy().unwrap();
+    config.normalize_addresses();
+    assert_eq!(
+        config.listen.ip(),
+        "10.231.0.1".parse::<std::net::IpAddr>().unwrap()
+    );
+    assert_eq!(config.guest_bridge_address, config.listen.ip());
 }

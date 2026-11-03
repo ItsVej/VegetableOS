@@ -537,7 +537,7 @@ fn prepare_offline_test(
             // broker launched by broker-fixture.sh in this disposable VM.
             "kill \"$fixture_broker\"\n",
             "wait \"$fixture_broker\" || [[ $? == 143 ]]\n",
-            "rm -f /etc/vegetableos/broker.json\n",
+            "rm -f /etc/vegetableos/broker/config.json\n",
             "rm -rf /var/lib/vegetableos/broker\n",
             "bash /run/workspace-input/containment-2.sh"
         ),

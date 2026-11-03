@@ -115,10 +115,23 @@ fn parse_owner_keys(text: &str) -> Result<String, String> {
     }
     Ok(keys.concat())
 }
-/// Write only after stopping SSH. Errors leave it stopped. Bootstrap decides when to start.
-pub(crate) fn configure() -> Result<(), String> {
-    let run = crate::workspace::command;
-    if run("/usr/bin/id", &["-u", "veg-jump"], None).is_err() {
+/// Bootstrap owns snapshots, validation and rollback before restarting SSH.
+pub(crate) fn configure(write: impl FnMut(&str, &str) -> Result<(), String>) -> Result<(), String> {
+    configure_with(
+        // Bootstrap runs outside ProtectHome and must retain generic-media root access.
+        &owner_keys(true)?,
+        &addresses()?,
+        |program, args| crate::workspace::command(program, args, None),
+        write,
+    )
+}
+fn configure_with(
+    keys: &str,
+    addresses: &[String],
+    mut run: impl FnMut(&str, &[&str]) -> Result<String, String>,
+    mut write: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    if run("/usr/bin/id", &["-u", "veg-jump"]).is_err() {
         run(
             "/usr/sbin/useradd",
             &[
@@ -128,7 +141,6 @@ pub(crate) fn configure() -> Result<(), String> {
                 "/usr/sbin/nologin",
                 "veg-jump",
             ],
-            None,
         )?;
     }
     // An impossible password, but not a locked account: key auth works with UsePAM no too.
@@ -141,16 +153,29 @@ pub(crate) fn configure() -> Result<(), String> {
             "*",
             "veg-jump",
         ],
-        None,
     )?;
     for (path, text) in [
-        ("/etc/ssh/vegetableos-jump.keys", owner_keys(true)?),
-        (JUMP_PATH, jump_policy(&addresses()?)),
+        ("/etc/ssh/vegetableos-jump.keys", keys.to_owned()),
+        (JUMP_PATH, jump_policy(addresses)),
     ] {
-        crate::init::write_changed(Path::new(path), &text, 0o644, false)?;
-        run("/usr/sbin/restorecon", &["-F", path], None)?;
+        write(path, &text)?;
+        run("/usr/sbin/restorecon", &["-F", path])?;
     }
     Ok(())
+}
+/// Restored pre-hub originals were never hub-compliant: check syntax and the sshd command only.
+pub(crate) fn validate_pre_hub() -> Result<(), String> {
+    let run = crate::workspace::command;
+    run(
+        "/usr/sbin/sshd",
+        &["-t", "-f", "/etc/ssh/sshd_config"],
+        None,
+    )?;
+    crate::init::check_ssh_command(&run(
+        "/usr/bin/systemctl",
+        &["show", "--property=ExecStart", "--value", "sshd.service"],
+        None,
+    )?)
 }
 pub(crate) fn validate() -> Result<(), String> {
     crate::init::check_ssh_layout()?;
@@ -299,13 +324,28 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
     if !is_hub() {
         return Ok(());
     }
+    provision_at(
+        project,
+        Path::new("/"),
+        crate::init::safe_path,
+        crate::workspace::command_status,
+    )
+}
+fn provision_at(
+    project: &str,
+    root: &Path,
+    validate: impl FnOnce(&Path) -> Result<(), String>,
+    mut run: impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    // Refuse legacy homes before any guest effects in the sandboxed path.
+    let keys = owner_keys_at(root, false, validate)?;
     let name = format!("ws-{project}");
     // The network-stage SSH module deletes host keys. Wait for its oneshot to
     // exit, including degraded cloud-init runs, before generating fresh keys.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
     let mut last_state = String::new();
     while std::time::Instant::now() < deadline {
-        last_state = crate::workspace::command_status(
+        last_state = run(
             "/usr/bin/incus",
             &[
                 "exec",
@@ -320,7 +360,7 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
         )
         .unwrap_or_else(|error| error);
         if cloud_network_finished(&last_state) {
-            crate::workspace::command_status(
+            run(
                 "/usr/bin/incus",
                 &[
                     "exec",
@@ -330,7 +370,7 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
                     "-ec",
                     include_str!("../../../templates/ubuntu-26.04/t3-provision.sh"),
                 ],
-                Some(&owner_keys(false)?),
+                Some(&keys),
             )?;
             return Ok(());
         }
@@ -518,13 +558,42 @@ mod owner_key_fallback_tests {
     }
 
     #[test]
-    fn legacy_root_keys_require_migration_even_when_readable() {
+    fn legacy_root_keys_allow_configure_but_require_migration_for_provision() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         fs::create_dir_all(root.join("var/roothome/.ssh")).unwrap();
         let key =
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
         fs::write(root.join("var/roothome/.ssh/authorized_keys"), key).unwrap();
+        assert!(veg_common::owner_user::configured(root).is_none());
+        assert!(!root.join("etc/ssh/vegetableos-owner.keys").exists());
+        let keys = owner_keys_at(root, true, |_| Ok(())).unwrap();
+        let mut writes = Vec::new();
+        configure_with(
+            &keys,
+            &[],
+            |_, _| Ok(String::new()),
+            |path, text| {
+                writes.push((path.to_owned(), text.to_owned()));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(
+            writes
+                .iter()
+                .any(|(path, text)| path.ends_with("jump.keys") && text == key)
+        );
+        assert!(
+            provision_at(
+                "test",
+                root,
+                |_| panic!("must not read hidden home"),
+                |_, _, _| panic!("must not touch guest before migration")
+            )
+            .unwrap_err()
+            .contains("Legacy root keys are unsupported")
+        );
         assert!(
             owner_keys_at(root, false, |_| panic!("must not read hidden home"))
                 .unwrap_err()

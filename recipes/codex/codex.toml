@@ -1,5 +1,5 @@
 # No credentials. The host delivers a short-lived, task-scoped capability.
-model = "gpt-5-codex"
+model = "gpt-6.1-sol"
 model_provider = "vegetableos"
 forced_login_method = "api"
 cli_auth_credentials_store = "ephemeral"

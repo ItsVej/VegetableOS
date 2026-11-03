@@ -351,9 +351,58 @@ pub(crate) fn profile_values(spec: &mut Value, runtime: &Runtime, config: &str, 
     spec[devices]["root"]["size"] = json!(format!("{}GiB", runtime.disk_gib));
 }
 
+pub(crate) fn remove_workspace_profile(project: &str) -> Result<(), String> {
+    crate::workspace::validate_name(project)?;
+    remove(&profiles().join(format!("{project}.json")))
+}
+/// Persist only the closed workspace profile, without changing an existing envelope.
+pub(crate) fn write_workspace_profile(
+    project: &str,
+    vcpu: u16,
+    memory_gib: u16,
+) -> Result<(), String> {
+    crate::workspace::validate_name(project)?;
+    let runtime = Runtime {
+        vcpu,
+        memory_gib,
+        disk_gib: 12,
+        bridge: Bridge::Workspace,
+        reserved_address: None,
+        ingress_ports: std::collections::BTreeSet::default(),
+        guest_docker_override: false,
+    };
+    runtime.validate()?;
+    let dir = profiles();
+    safe_path(&dir)?;
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join(format!("{project}.json"));
+    let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
+    file.write_all(&serde_json::to_vec(&runtime).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    file.as_file().sync_all().map_err(|e| e.to_string())?;
+    file.persist_noclobber(path).map_err(|e| e.to_string())?;
+    fs::File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn coding_profile_has_new_limits_and_cannot_overwrite_existing() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        write_workspace_profile("demo", 4, 8).unwrap();
+        let profile = workspace_profile("demo").unwrap().unwrap();
+        assert_eq!(
+            (profile.vcpu, profile.memory_gib, profile.disk_gib),
+            (4, 8, 12)
+        );
+        assert!(write_workspace_profile("demo", 2, 2).is_err());
+        assert_eq!(workspace_profile("demo").unwrap().unwrap(), profile);
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
     #[test]
     fn plain_recipe_and_skill_require_running_existing_workspace() {
         assert!(

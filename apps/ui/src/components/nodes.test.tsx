@@ -29,8 +29,151 @@ it("shows each machine's display name, identity and offline state", async () => 
   opener.focus();
   fireEvent.click(opener);
   expect(screen.getByRole("complementary", { name: "Machine details" })).toHaveFocus();
+  expect(screen.getAllByRole("heading", { name: "Workspaces" })).toHaveLength(1);
   fireEvent.click(screen.getByText("Technical details"));
   expect(screen.getByText(/Machine: node-two/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Close machine details" }));
   expect(opener).toHaveFocus();
+});
+
+it("lists stopped and incomplete workspaces and starts only a matching approved template", async () => {
+  const fetch = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url.endsWith("/start-work")
+        ? {
+            workspaces: [
+              {
+                name: "test",
+                state: "Stopped",
+                size: "64GiB",
+                cpus: "4",
+                memory: "8GiB",
+                template: "ubuntu-test",
+                created_at: "2026-11-03T10:00:00Z",
+              },
+              { name: "partial", state: "Stopped" },
+            ],
+            templates: { coding: { workspace: "test" }, other: { workspace: "elsewhere" } },
+          }
+        : {},
+  }));
+  vi.stubGlobal("fetch", fetch);
+  const { Workspaces } = await import("./nodes");
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Workspaces node="node-one" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("heading", { name: "test" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "partial" })).toBeVisible();
+  for (const value of ["64GiB", "4", "8GiB", "ubuntu-test"]) expect(screen.getByText(value)).toBeVisible();
+  expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
+  expect(screen.queryByRole("button", { name: "Start other" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getAllByText("Open in T3 Code")[0]!);
+  expect(screen.getByText("veg workspace ssh-config test")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Start coding" }));
+  expect(await screen.findByText("Task started within its approved template limits.")).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith(
+    "/owner/nodes/node-one/templates/coding/start",
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(screen.queryByRole("button", { name: /delete|snapshot|stop/i })).not.toBeInTheDocument();
+});
+
+it("shows listing unavailable when Incus cannot list workspaces", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ workspaces: null, workspace_listing: "unavailable", templates: {} }),
+    }),
+  );
+  const { Workspaces } = await import("./nodes");
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Workspaces node="node-one" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent("Workspace listing unavailable");
+  expect(screen.queryByText("No workspaces on this machine yet.")).not.toBeInTheDocument();
+});
+
+it("starts and stops a workspace and refreshes its state", async () => {
+  let state = "Stopped";
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith("/start")) state = "Running";
+    if (url.endsWith("/stop")) state = "Stopped";
+    return { ok: true, json: async () => ({ workspaces: [{ name: "demo", state }], templates: {} }) };
+  });
+  vi.stubGlobal("fetch", fetch);
+  const { Workspaces } = await import("./nodes");
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Workspaces node="one" />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Start workspace demo" }));
+  expect(await screen.findByText("Workspace demo started.")).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Stop workspace demo" }));
+  expect(await screen.findByText("Workspace demo stopped.")).toBeVisible();
+});
+
+it("counts stopped workspaces from the listing even when telemetry is empty", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url === "/owner/nodes"
+          ? [{ node: "one", name: "Carrot", state: "Ready" }]
+          : url.endsWith("/start-work")
+            ? { workspaces: [{ name: "demo", state: "Stopped" }] }
+            : url.endsWith("/metrics") && url !== "/owner/metrics"
+              ? { points: [], workspaces: [] }
+              : [],
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Nodes fleetView />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("1 workspace")).toBeVisible();
+  expect(await screen.findByText(/1 workspace ·/)).toBeVisible();
+});
+
+it.each([
+  [409, "This machine is busy with another workspace operation. Try again shortly."],
+  [404, "Workspace not found. Refresh the workspace list."],
+  [409, "This workspace is already running."],
+])("shows closed workspace errors (%s)", async (status, message) => {
+  let complete: (() => void) | undefined;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/start")) {
+        await new Promise<void>((resolve) => {
+          complete = resolve;
+        });
+        return { ok: false, status, text: async () => message };
+      }
+      return {
+        ok: true,
+        json: async () => ({ workspaces: [{ name: "demo", state: "Stopped" }], templates: {} }),
+      };
+    }),
+  );
+  const { Workspaces } = await import("./nodes");
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Workspaces node="one" />
+    </QueryClientProvider>,
+  );
+  const start = await screen.findByRole("button", { name: "Start workspace demo" });
+  fireEvent.click(start);
+  expect(start).toBeDisabled();
+  expect(start).toHaveTextContent("Starting…");
+  complete?.();
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
 });

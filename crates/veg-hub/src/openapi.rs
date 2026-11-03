@@ -39,7 +39,7 @@ pub fn spec() -> Value {
         json!({"$ref":"#/components/schemas/Assertion"});
     schemas["Pending"] = json!({"type":"object","required":["operation","digest"],"properties":{"operation":{"$ref":"#/components/schemas/Operation"},"digest":{"type":"string","pattern":"^[0-9a-f]{64}$"}}});
     schemas["Result"] = json!({"type":"object","required":["status"],"properties":{"status":{"type":"string","enum":["ok","frozen","thawed","updated","restored","applied"]},"egress":{"type":"string"},"tokens":{"type":"string"},"scope":{"type":"string"}}});
-    schemas["Queue"] = json!({"type":"array","items":{"type":"object","required":["node","canonical"],"properties":{"node":{"type":"string"},"canonical":{"$ref":"#/components/schemas/Pending"}}}});
+    schemas["Queue"] = json!({"type":"array","items":{"type":"object","required":["node","canonical"],"properties":{"expired":{"type":"boolean"},"node":{"type":"string"},"canonical":{"$ref":"#/components/schemas/Pending"}}}});
     schemas["Projection"] = json!({"type":"array","items":{"type":"object","required":["node","items"],"properties":{"node":{"type":"string"},"items":{"type":"array","items":{"type":"object","additionalProperties":true}}}}});
     schemas["FleetResult"] = json!({"type":"array","items":{"type":"object","required":["node","result"],"properties":{"node":{"type":"string"},"result":{"$ref":"#/components/schemas/Result"}}}});
     schemas["OpenAPI"] = json!({"type":"object","required":["openapi","info","paths","components"],"properties":{"openapi":{"type":"string"},"info":{"type":"object","additionalProperties":true},"paths":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"components":{"type":"object","additionalProperties":true},"servers":{"type":"array","items":{"type":"object","additionalProperties":true}}}});
@@ -95,6 +95,37 @@ pub fn spec() -> Value {
     spec
 }
 fn extend_paths(spec: &mut Value) {
+    for action in ["start", "stop"] {
+        let path = format!("/owner/nodes/{{node}}/workspaces/{{name}}/{action}");
+        spec["paths"][&path]["post"]["description"] = json!(
+            "Owner session only. Operates an existing approved workspace without widening its envelope. Not available through fleet MCP."
+        );
+        spec["paths"][&path]["post"]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["status","workspace"],"properties":{"status":{"const":"ok"},"workspace":{"type":"string"}}});
+        spec["paths"][&path]["post"]["responses"]["404"] =
+            json!({"description":"Workspace not found"});
+        spec["paths"][&path]["post"]["responses"]["409"]["description"] =
+            json!("Closed owner-safe message: busy, already running, or refused");
+    }
+    let path = "/owner/nodes/{node}/workspaces";
+    spec["paths"][path]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["name","template","size_gib","vcpu","memory_gib"],"properties":{"name":{"type":"string","pattern":"^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$"},"template":{"type":"string"},"size_gib":{"type":"integer","minimum":1,"maximum":1024},"vcpu":{"type":"integer","minimum":1,"maximum":64},"memory_gib":{"type":"integer","minimum":1,"maximum":256}}}}}});
+    spec["paths"][path]["post"]["responses"]["200"]["content"]["application/json"]["schema"] =
+        json!({"$ref":"#/components/schemas/Pending"});
+    spec["paths"]["/owner/nodes/{node}/start-work"]["get"]["responses"]["200"]["content"]["application/json"]
+        ["schema"] = json!({"type":"object","additionalProperties":true,"description":"Host-computed defaults, capacity, workspaces and setup guidance. Contains no credentials."});
+    spec["paths"]["/owner/nodes/{node}/templates/{name}/start"]["post"]["responses"]["200"]["content"]
+        ["application/json"]["schema"] = json!({"type":"object","required":["status","task","template"],"additionalProperties":false,"properties":{"status":{"const":"started"},"task":{"type":"string"},"template":{"type":"string"}}});
+    for path in [
+        "/owner/nodes/{node}/model-login",
+        "/owner/nodes/{node}/model-login/cancel",
+    ] {
+        for method in ["get", "post"] {
+            if spec["paths"][path][method].is_object() {
+                spec["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["state"],"properties":{"state":{"enum":["idle","waiting","verified","failed","expired"]},"url":{"type":"string","const":"https://auth.openai.com/codex/device"},"code":{"type":"string"},"expires_in":{"type":"integer"},"expires_at":{"type":"integer"}},"description":"Ephemeral owner-session-only device code. Never persist, cache or log."});
+            }
+        }
+    }
+    spec["paths"]["/owner/nodes/{node}/model-route"]["post"]["responses"]["200"]["content"]["application/json"]
+        ["schema"] = json!({"$ref":"#/components/schemas/Pending"});
     push_paths(spec);
     bot_paths(spec);
 }

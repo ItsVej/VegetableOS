@@ -1,7 +1,8 @@
 import { saveCredentialId } from "@/lib/passkey";
+import { StartWork } from "./start-work";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
-import { type Assertion, api, type Queue } from "@/lib/api";
+import { type Assertion, api, request, type Queue } from "@/lib/api";
 import { scrollToHashOnce } from "@/lib/scroll-once";
 import { Adoption } from "@/routes/adopt/-adopt";
 
@@ -37,6 +38,12 @@ const operationId = (row: Queue[number]) =>
 const rowKey = (row: Queue[number]) => operationId(row) ?? `malformed:${JSON.stringify(row)}`;
 export function Home({ area = "today" }: { area?: "today" | "approvals" | "machines" | "settings" }) {
   const client = useQueryClient();
+  const [now, setNow] = useState(Date.now);
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
   const machineName = useMachineNames();
   const [credentialId, updateCredentialId] = useState(() => {
     try {
@@ -112,7 +119,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
       setPreparingTask("");
     }
   }
-  const rows = Array.isArray(queue.data) ? queue.data : [];
+  const rows = Array.isArray(queue.data) ? queue.data.filter((row) => !dismissed.includes(rowKey(row))) : [];
   async function prepare(thaw: boolean) {
     setError("");
     try {
@@ -142,6 +149,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
               Welcome a machine
             </Button>
           </header>
+          <StartWork compact />
           <Nodes
             fleetView
             welcome={
@@ -181,7 +189,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
           <div className={`approval-layout ${rows.length && selectedApproval !== null ? "has-detail" : ""}`}>
             {rows.length > 0 && (
               <nav className="approval-list" aria-label="Pending changes">
-                <p className="list-label">Pending {rows.length}</p>
+                <p className="list-label">Requests {rows.length}</p>
                 {rows.map((row) => (
                   <Button
                     key={JSON.stringify(row)}
@@ -199,7 +207,14 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
                         {row?.canonical?.operation?.node === "batch"
                           ? "Selected machines"
                           : machineName(row?.canonical?.operation?.node ?? "")}{" "}
-                        · <span className="state-pill">Pending</span>
+                        ·{" "}
+                        <span className="state-pill">
+                          {row?.expired || (row?.canonical?.operation?.expires ?? Infinity) * 1000 <= now
+                            ? "Expired"
+                            : !row?.canonical?.operation?.expires
+                              ? "Pending"
+                              : `Pending · ${approvalTimeLeft(row.canonical.operation.expires, now)}`}
+                        </span>
                       </small>
                     </span>
                   </Button>
@@ -209,14 +224,18 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
             {rows
               .filter((row) => selectedApproval !== null && rowKey(row) === selectedApproval)
               .map((row) => (
-                <QueueCardBoundary key={JSON.stringify(row)}>
+                <QueueCardBoundary key={rowKey(row)}>
                   <QueueCard
                     row={row}
+                    expired={row?.expired || (row?.canonical?.operation?.expires ?? Infinity) * 1000 <= now}
+                    dismiss={() => {
+                      setDismissed((old) => [...old, rowKey(row)]);
+                      setSelectedApproval(null);
+                    }}
                     machineNames={machineName}
                     machineDisplayName={machineName(row?.canonical?.operation?.node ?? "")}
                     credentialId={credentialId}
                     onDelivered={(message) => {
-                      setSelectedApproval(null);
                       setApprovalStatus(message);
                     }}
                     refresh={() => client.invalidateQueries({ queryKey: ["approvals"] })}
@@ -314,6 +333,8 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
 
 function QueueCard({
   row,
+  expired,
+  dismiss,
   machineDisplayName,
   machineNames,
   credentialId,
@@ -321,15 +342,63 @@ function QueueCard({
   refresh,
 }: {
   row: Queue[number];
+  expired: boolean;
+  dismiss: () => void;
   machineDisplayName: string;
   machineNames: (node: string) => string;
   credentialId: string;
   onDelivered: (message: string) => void;
   refresh: () => Promise<void>;
 }) {
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [signing, setSigning] = useState(false);
+  const [done, setDone] = useState(false);
+  const op = row.canonical.operation;
+  const canRecreate = ["workspace-create", "model-route", "template-edit"].includes(op.kind);
+  async function recreate() {
+    setBusy(true);
+    setError("");
+    try {
+      const base = `/owner/nodes/${encodeURIComponent(op.node)}`;
+      if (op.kind === "workspace-create")
+        await request("POST", `${base}/workspaces`, JSON.parse(op.parameters.workspace ?? "null"));
+      else if (op.kind === "model-route") await request("POST", `${base}/model-route`);
+      else
+        await request(
+          "POST",
+          `${base}/templates/${encodeURIComponent(op.target)}`,
+          JSON.parse(op.parameters.template ?? "null"),
+        );
+      await refresh();
+      dismiss();
+    } catch (e) {
+      setError(String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (expired && !signing && !done)
+    return (
+      <section aria-label="Expired approval">
+        <h2>Expired</h2>
+        <p>This request can no longer be approved.</p>
+        {canRecreate && (
+          <Button disabled={busy} onClick={recreate}>
+            {busy ? "Preparing…" : "Create again"}
+          </Button>
+        )}
+        <Button variant="outline" onClick={dismiss}>
+          Dismiss
+        </Button>
+        {error && <p role="alert">{error}</p>}
+      </section>
+    );
   return (
     <div id={`approvals-${row.canonical.operation.id.map((b) => b.toString(16).padStart(2, "0")).join("")}`}>
       <ApprovalScreen
+        onBusyChange={setSigning}
+        onDismiss={dismiss}
         pending={row.canonical}
         machineDisplayName={machineDisplayName}
         machineNames={machineNames}
@@ -339,6 +408,7 @@ function QueueCard({
             operation: row.canonical.operation,
             assertion: assertion as Assertion,
           });
+          setDone(true);
           onDelivered(`Approval delivered. Hub node result (untrusted): ${JSON.stringify(result)}`);
           await refresh();
           return result;

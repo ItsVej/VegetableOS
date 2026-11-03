@@ -210,8 +210,8 @@ TOKENS
 # Cause a real settlement overrun with the same broker library while stopped.
 kill "$fixture_broker"
 wait "$fixture_broker" || :
-restore-authenticator overrun /etc/vegetableos/broker.json /run/new-task-token
-/run/itest-broker/veg-broker /etc/vegetableos/broker.json > /run/itest-broker/broker.log 2>&1 &
+restore-authenticator overrun /etc/vegetableos/broker/config.json /run/new-task-token
+/run/itest-broker/veg-broker /etc/vegetableos/broker/config.json > /run/itest-broker/broker.log 2>&1 &
 fixture_broker=$!
 for _ in {1..50}; do
     veg-node control paused-tasks > /run/paused-tasks.json 2>/dev/null && break

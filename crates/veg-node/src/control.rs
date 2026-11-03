@@ -164,6 +164,7 @@ fn publisher_write_paths(paths: &[std::path::PathBuf]) -> Result<String, String>
     Ok(body)
 }
 
+#[allow(clippy::too_many_lines)] // Keep the complete closed grammar in one auditable match.
 pub(crate) fn validate(args: &[String]) -> Result<(), String> {
     let object = |s: &str| serde_json::from_str::<Value>(s).is_ok_and(|v| v.is_object());
     let valid = match args {
@@ -172,6 +173,8 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             "adoption-fence"
                 | "panic"
                 | "templates"
+                | "start-work-status"
+                | "prepare-model-route"
                 | "prepare-thaw"
                 | "paused-tasks"
                 | "bot-status"
@@ -188,6 +191,9 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         [verb, body] if verb == "adoption-sign" => {
             serde_json::from_str::<veg_common::adoption_control::Sign>(body)
                 .is_ok_and(|r| r.valid())
+        }
+        [verb, name] if verb == "workspace-start" || verb == "workspace-stop" => {
+            crate::workspace::validate_name(name).is_ok()
         }
         [verb, task] if verb == "prepare-clear-pause" => crate::panic::validate_task(task).is_ok(),
         [verb, body] if verb == "bootstrap" => {
@@ -210,6 +216,10 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             crate::workspace::validate_name(name).is_ok()
                 && matches!(force.as_str(), "true" | "false")
         }
+        [verb, action, owner] if verb == "model-login" => crate::model_login::valid(action, owner),
+        [verb, body] if verb == "prepare-workspace" => {
+            serde_json::from_str::<crate::start_work::Create>(body).is_ok_and(|r| r.valid())
+        }
         [verb, body] if verb == "request-bot" => object(body),
         [verb, body] if verb == "apply" => {
             #[derive(serde::Deserialize)]
@@ -229,6 +239,8 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                             | "restore"
                             | "clear-pause"
                             | "change-set"
+                            | "workspace-create"
+                            | "model-route"
                     )
             })
         }
@@ -307,6 +319,8 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     }
     validate(args)?;
     match args[0].as_str() {
+        "workspace-start" => crate::workspace::owner_lifecycle("start", &args[1]),
+        "workspace-stop" => crate::workspace::owner_lifecycle("stop", &args[1]),
         "bootstrap" => bootstrap_relay(&args[1]),
         "update-packages-all" => crate::updates::all_packages(args[1] == "true"),
         "update-check" => crate::updates::check(),
@@ -621,6 +635,8 @@ mod tests {
             "restore",
             "clear-pause",
             "change-set",
+            "workspace-create",
+            "model-route",
         ] {
             let body = json!({"operation":{"kind":kind,"node":"node","target":"build","parameters":{},"id":vec![0u8;32],"expires":123},"assertion":{}}).to_string();
             validate(&["apply".into(), body]).unwrap();
@@ -819,4 +835,38 @@ fn root_mint_response_passes_activation() {
 #[test]
 fn activation_is_not_in_hub_grammar() {
     assert!(validate(&["activate".into()]).is_err());
+}
+
+#[test]
+fn start_work_control_is_closed() {
+    let body = json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8});
+    assert!(validate(&["start-work-status".into()]).is_ok());
+    assert!(validate(&["prepare-workspace".into(), body.to_string()]).is_ok());
+    for extra in ["command", "image", "assertion", "approved", "upstream"] {
+        let mut changed = body.clone();
+        changed[extra] = json!("arbitrary");
+        assert!(validate(&["prepare-workspace".into(), changed.to_string()]).is_err());
+    }
+    for args in [
+        vec!["start-work-status", "secret"],
+        vec!["workspace-create", "demo"],
+        vec!["model-enable"],
+        vec!["fleet", "prepare-workspace", "{}"],
+        vec!["fleet", "approve", "demo"],
+    ] {
+        assert!(validate(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_err());
+    }
+}
+
+#[test]
+fn workspace_lifecycle_grammar_is_owner_only_and_closed() {
+    for verb in ["workspace-start", "workspace-stop"] {
+        assert!(validate(&[verb.into(), "demo".into()]).is_ok());
+        for name in ["", "../demo", "Demo", "demo-", "a;b"] {
+            assert!(validate(&[verb.into(), name.into()]).is_err());
+        }
+        assert!(validate(&[verb.into()]).is_err());
+        assert!(validate(&[verb.into(), "demo".into(), "extra".into()]).is_err());
+        assert!(validate(&["fleet".into(), verb.into(), "demo".into()]).is_err());
+    }
 }

@@ -19,7 +19,11 @@ export function ApprovalScreen({
   submit,
   machineDisplayName = "This machine",
   machineNames,
+  onBusyChange,
+  onDismiss,
 }: {
+  onBusyChange?: (busy: boolean) => void;
+  onDismiss?: () => void;
   machineDisplayName?: string;
   machineNames?: (node: string) => string;
   pending: Pending;
@@ -53,6 +57,9 @@ export function ApprovalScreen({
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  useEffect(() => {
+    onBusyChange?.(busy || Boolean(error));
+  }, [busy, error, onBusyChange]);
   try {
     validateOperation(pending.operation);
   } catch {
@@ -76,7 +83,63 @@ export function ApprovalScreen({
   } catch {
     /* Raw value stays visible. */
   }
-  const workspace = op.parameters.workspace || (typeof diff?.workspace === "string" ? diff.workspace : "");
+  let create:
+    | { name: string; size_gib: number; vcpu: number; memory_gib: number; template: string }
+    | undefined;
+  if (op.kind === "workspace-create") {
+    try {
+      create = JSON.parse(op.parameters.workspace ?? "null");
+    } catch {
+      return <p role="alert">Invalid workspace request. Refusing to sign.</p>;
+    }
+    if (
+      !create ||
+      create.name !== op.target ||
+      ![create.size_gib, create.vcpu, create.memory_gib].every(Number.isInteger) ||
+      typeof create.template !== "string"
+    )
+      return <p role="alert">Invalid workspace request. Refusing to sign.</p>;
+  }
+  let modelLimits:
+    | {
+        task_limit: { tokens: bigint; requests: bigint };
+        day_limit: { tokens: bigint; requests: bigint };
+        max_input_tokens: bigint;
+        max_output_tokens: bigint;
+      }
+    | undefined;
+  if (op.kind === "model-route") {
+    try {
+      // Reviver source preserves the canonical u64 digits before JS rounds them.
+      // Older engines can still display safe integers; unsafe ones fail closed.
+      modelLimits = JSON.parse(
+        op.parameters.broker_config ?? "null",
+        (_key, value, context?: { source?: string }) => {
+          if (typeof value !== "number") return value;
+          const raw = context?.source ?? (Number.isSafeInteger(value) ? String(value) : "");
+          return /^\d+$/.test(raw) ? BigInt(raw) : null;
+        },
+      );
+    } catch {
+      return <p role="alert">Invalid broker configuration. Refusing to sign.</p>;
+    }
+    if (
+      !modelLimits ||
+      ![
+        modelLimits.task_limit?.tokens,
+        modelLimits.task_limit?.requests,
+        modelLimits.day_limit?.tokens,
+        modelLimits.day_limit?.requests,
+        modelLimits.max_input_tokens,
+        modelLimits.max_output_tokens,
+      ].every((n) => typeof n === "bigint" && n >= 0n && n <= 18446744073709551615n)
+    )
+      return <p role="alert">Invalid broker limits. Refusing to sign.</p>;
+  }
+  const workspace =
+    create?.name ||
+    (op.kind !== "workspace-create" ? op.parameters.workspace : "") ||
+    (typeof diff?.workspace === "string" ? diff.workspace : "");
   const task = op.parameters.task || (typeof diff?.task === "string" ? diff.task : "");
   const hidden =
     [op.kind, op.node, op.target, ...Object.keys(op.parameters)].some((v) => visibleText(v, true) !== v) ||
@@ -99,6 +162,8 @@ export function ApprovalScreen({
       setBusy(false);
     }
   }
+  if (!busy && !done && !error && op.expires * 1000 <= now)
+    return <p role="status">Expired. Create this request again from Approvals.</p>;
   return (
     <Card>
       <CardHeader>
@@ -155,21 +220,38 @@ export function ApprovalScreen({
           )}
           {op.kind !== "change-set" && op.kind !== "os-update" && (
             <p>
-              {op.kind === "thaw"
-                ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
-                : op.kind === "clear-pause"
-                  ? `Clears the pause for ${visibleText(op.target, true)}. Existing quotas still apply.`
-                  : op.kind === "restore"
-                    ? `Restores workspace ${visibleText(op.target, true)}’s local disk. It cannot undo pushes, messages or spend.`
-                    : op.kind === "rotate-owner"
-                      ? "Replaces the pinned owner passkey. Review the new key below."
-                      : op.kind === "egress"
-                        ? `Allows outgoing traffic to ${visibleText(op.parameters.host ?? "")}:${visibleText(op.parameters.port ?? "")} until ${new Date(Number(op.parameters.expiry) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}.`
-                        : op.kind === "publish"
-                          ? `${/^0+$/.test(op.parameters.new_head ?? "") ? "Deletes" : /^0+$/.test(op.parameters.expected_head ?? "") ? `Creates ${visibleText(op.parameters.branch ?? "")} at ${visibleText(op.parameters.new_head ?? "")} on ${visibleText(op.parameters.repo ?? "")}, only if it does not exist yet` : `Pushes ${visibleText(op.parameters.new_head ?? "")} to`}${/^0+$/.test(op.parameters.expected_head ?? "") && !/^0+$/.test(op.parameters.new_head ?? "") ? "" : ` ${visibleText(op.parameters.branch ?? "")} on ${visibleText(op.parameters.repo ?? "")}`}`
-                          : op.kind === "template-edit"
-                            ? `Updates template ${visibleText(op.target, true)}`
-                            : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
+              {create
+                ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, template ${visibleText(create.template, true)}`
+                : op.kind === "model-route"
+                  ? op.parameters.previous_state === "absent"
+                    ? "Turn on ChatGPT for agents: creates the model broker with these limits"
+                    : "Turn on ChatGPT for agents. Existing quotas stay in place. Sign-in alone does not turn this on."
+                  : op.kind === "thaw"
+                    ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
+                    : op.kind === "clear-pause"
+                      ? `Clears the pause for ${visibleText(op.target, true)}. Existing quotas still apply.`
+                      : op.kind === "restore"
+                        ? `Restores workspace ${visibleText(op.target, true)}’s local disk. It cannot undo pushes, messages or spend.`
+                        : op.kind === "rotate-owner"
+                          ? "Replaces the pinned owner passkey. Review the new key below."
+                          : op.kind === "egress"
+                            ? `Allows outgoing traffic to ${visibleText(op.parameters.host ?? "")}:${visibleText(op.parameters.port ?? "")} until ${new Date(Number(op.parameters.expiry) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}.`
+                            : op.kind === "publish"
+                              ? `${/^0+$/.test(op.parameters.new_head ?? "") ? "Deletes" : /^0+$/.test(op.parameters.expected_head ?? "") ? `Creates ${visibleText(op.parameters.branch ?? "")} at ${visibleText(op.parameters.new_head ?? "")} on ${visibleText(op.parameters.repo ?? "")}, only if it does not exist yet` : `Pushes ${visibleText(op.parameters.new_head ?? "")} to`}${/^0+$/.test(op.parameters.expected_head ?? "") && !/^0+$/.test(op.parameters.new_head ?? "") ? "" : ` ${visibleText(op.parameters.branch ?? "")} on ${visibleText(op.parameters.repo ?? "")}`}`
+                              : op.kind === "template-edit"
+                                ? `Updates template ${visibleText(op.target, true)}`
+                                : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
+            </p>
+          )}
+          {modelLimits && (
+            <p>
+              Per task: {modelLimits.task_limit.tokens.toLocaleString("en-US")} tokens,{" "}
+              {modelLimits.task_limit.requests.toLocaleString("en-US")} requests. Per UTC day (all tasks):{" "}
+              {modelLimits.day_limit.tokens.toLocaleString("en-US")} tokens,{" "}
+              {modelLimits.day_limit.requests.toLocaleString("en-US")} requests. Per request: up to{" "}
+              {modelLimits.max_input_tokens.toLocaleString("en-US")} input tokens and{" "}
+              {modelLimits.max_output_tokens.toLocaleString("en-US")} output tokens. The exact configuration
+              is under Technical details.
             </p>
           )}
           {op.kind === "publish" && (
@@ -181,7 +263,7 @@ export function ApprovalScreen({
               Restore cannot undo this push.
             </p>
           )}
-          {op.kind !== "os-update" && (
+          {!["os-update", "workspace-create", "model-route"].includes(op.kind) && (
             <ChangeParameters kind={op.kind} parameters={op.parameters} now={now} />
           )}
         </section>
@@ -230,7 +312,10 @@ export function ApprovalScreen({
               <dd>
                 <CopyRow value={visibleText(op.target, true)} label="Copy target" />
               </dd>
-              {sortedParameters(op).map(([k, v]) => (
+              {(create
+                ? Object.entries(create).map(([k, v]) => [`workspace.${k}`, String(v)] as const)
+                : sortedParameters(op)
+              ).map(([k, v]) => (
                 <div key={k}>
                   <dt>Parameter: {visibleText(k, true)}</dt>
                   <dd>
@@ -262,6 +347,7 @@ export function ApprovalScreen({
           <CopyRow
             value={JSON.stringify({ operation: op, digest: computed || pending.digest }, null, 2)}
             label="Copy canonical JSON"
+            showValue={!create}
             pretty
           />
         </details>
@@ -291,7 +377,16 @@ export function ApprovalScreen({
         {op.kind === "restore" && (
           <p>Restoring brings back the local disk only. It cannot undo pushes, messages or spend.</p>
         )}
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <>
+            <p role="alert">{error}</p>
+            {onDismiss && (
+              <Button variant="outline" onClick={onDismiss}>
+                Dismiss
+              </Button>
+            )}
+          </>
+        )}
         {done && <p role="status">Approval delivered. The machine is the authority.</p>}
       </CardContent>
     </Card>

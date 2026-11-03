@@ -1,5 +1,9 @@
 # Project workspaces
 
+New workspaces default to a thin-provisioned 64 GiB `/workspace`, 4 vCPU and
+8 GiB memory capped by node hardware. Existing workspaces retain their profiles.
+See [Canopy startup](start-work.md) for owner API authorisation and limits.
+
 Run `veg-node workspace create|start|stop|delete <project>` as root **on the
 node**. Node code enforces root, validates names and serialises lifecycle
 operations. Only `veg-node` ships in the node image. The owner-side `veg workspace …` currently remains a thin Phase 2 local delegator to the fixed
@@ -12,7 +16,7 @@ digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
 `ubuntu-26.04-3.2.0` image alias, resolving it to a fingerprint before creation.
-Each VM has a 12 GiB root and its own custom **block** volume (4 GiB by default), also named
+Each VM has a 12 GiB root and its own custom **block** volume (64 GiB by default), also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never
 mounts its filesystem. Template 3.0.0's guest-side service formats only the
@@ -535,3 +539,21 @@ No workspace is automatically resumed: `boot.autostart=false` remains mandatory,
 and explicit VM starts retain their bridge, fence, policy and snapshot checks.
 The bot fence starts without public ingress; its normal lifecycle restores only
 approved ingress. This boot gate grants no new task or owner authorization.
+
+## Install the workspace template
+
+The generic image currently does not include the workspace template. Build it
+with the [template builder](../templates/ubuntu-26.04/README.md), then transfer the
+build directory containing `artifacts.json`, the qcow2 disk and metadata archive
+to the node. As root on that node, run:
+
+```sh
+sudo veg-node template import /path/to/template-build
+```
+
+This checks the version against the node's supported `ubuntu-26.04-3.2.0`, verifies
+both files' exact sizes and SHA-256 hashes, and imports metadata and disk into
+Incus with that alias. The manifest provides integrity checking, not authenticity:
+use artifacts from your trusted local build. Distribution through signed releases
+is future work. Canopy reports a missing template before preparing workspace
+approval; import it on each machine where workspaces will be created.

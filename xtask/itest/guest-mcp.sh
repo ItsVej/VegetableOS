@@ -46,7 +46,7 @@ python3 - <<'CONFIG'
 import json, pathlib, time
 p=pathlib.Path('/var/lib/vegetableos'); pathlib.Path('/run/tenant-test').mkdir(mode=0o700)
 c=dict(state_dir=str(p/'broker'),workspace_dir='/var/lib/vegetableos/snapshots',epoch_day=int(time.time())//86400,listen='127.0.0.1:8444',upstream=None,credential_file=None,route='subscription',models=['gpt-test'],price_micros=1,task_limit=dict(dollars_micros=100000,tokens=100000,requests=100),day_limit=dict(dollars_micros=100000,tokens=100000,requests=100),max_output_tokens=1024,max_input_tokens=4096)
-path=pathlib.Path('/etc/vegetableos/broker.json');path.write_text(json.dumps(c));path.chmod(0o600)
+path=pathlib.Path('/etc/vegetableos/broker/config.json');path.write_text(json.dumps(c));path.chmod(0o600)
 CONFIG
 mkdir -p /var/lib/vegetableos/workspaces /var/lib/vegetableos/snapshots
 mkdir -p /var/lib/vegetableos/cliproxyapi
@@ -83,7 +83,7 @@ owner_snapshots=$(find /var/lib/vegetableos/snapshots/alpha -maxdepth 1 -name '*
 systemctl stop veg-broker.service
 python3 - <<'REBIND'
 import json,pathlib
-p=pathlib.Path('/etc/vegetableos/broker.json'); c=json.loads(p.read_text())
+p=pathlib.Path('/etc/vegetableos/broker/config.json'); c=json.loads(p.read_text())
 c['listen']='10.231.0.1:8444'; p.write_text(json.dumps(c))
 REBIND
 systemctl start veg-broker.service

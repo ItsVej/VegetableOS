@@ -17,6 +17,10 @@ Volume=/usr/libexec/cli-proxy-api:/usr/local/bin/cli-proxy-api:ro
 Volume=/var/lib/vegetableos/cliproxyapi/config.json:/config/config.json:ro,Z
 Volume=/var/lib/vegetableos/cliproxyapi/auth:/var/lib/vegetableos/cliproxyapi/auth:Z
 ReadOnly=true
+# CLIProxyAPI writes error logs (request headers incl. Authorization, and bodies) under
+# WRITABLE_PATH, else into the token store, which then fails the boot check. Point it at the
+# read-only /tmp (--read-only-tmpfs=false below) so nothing is ever persisted.
+Environment=WRITABLE_PATH=/tmp
 NoNewPrivileges=true
 DropCapability=all
 User=0:0

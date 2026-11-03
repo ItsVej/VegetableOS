@@ -484,3 +484,42 @@ test("Send rate-limit errors survive a successful reconnect", async () => {
   expect(streams).toBe(2);
   expect(screen.getByRole("alert")).toHaveTextContent(statusMessage(429));
 });
+
+test.each([503, 502])(
+  "explains operator setup on relay refusal %s instead of showing broken chat",
+  async (status) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status })),
+    );
+    render(<Chat />);
+    expect(await screen.findByRole("heading", { name: "Set up the Assistant" })).toBeVisible();
+    expect(screen.getByText("/etc/vegetableos/operator-chat-password")).toBeVisible();
+    expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute("href", "/approvals");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+  },
+);
+
+test.each(["/prompt_async", "/session"])("503 from %s keeps the loaded transcript", async (failedPath) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options?: RequestInit) => {
+      if (options?.method === "POST" && url.endsWith(failedPath)) return { ok: false, status: 503 };
+      if (url.endsWith("/event")) return { ok: true, body: new ReadableStream() };
+      if (url.endsWith("/message"))
+        return { ok: true, json: async () => [historyMessage("saved", "Saved transcript")] };
+      return { ok: true, json: async () => [{ id: "ses_1", title: "Existing" }] };
+    }),
+  );
+  render(<Chat />);
+  await screen.findByRole("option", { name: "Existing" });
+  fireEvent.change(screen.getByLabelText("Conversation"), { target: { value: "ses_1" } });
+  await screen.findByText("Saved transcript");
+  fireEvent.change(screen.getByLabelText("Message"), { target: { value: "hello" } });
+  fireEvent.click(
+    screen.getByRole("button", { name: failedPath === "/session" ? "New conversation" : "Send" }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(statusMessage(503));
+  expect(screen.getByText("Saved transcript")).toBeVisible();
+  expect(screen.queryByText("Set up the Assistant")).toBeNull();
+});

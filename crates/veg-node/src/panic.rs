@@ -99,7 +99,7 @@ pub(crate) fn broker_request(value: &Value) -> Result<String, String> {
             .ok_or("invalid broker response".into());
     }
     let config: Value = serde_json::from_slice(
-        &fs::read("/etc/vegetableos/broker.json").map_err(|e| e.to_string())?,
+        &fs::read("/etc/vegetableos/broker/config.json").map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
     let path =
@@ -132,36 +132,91 @@ pub(crate) fn broker_request(value: &Value) -> Result<String, String> {
 fn broker_control(command: &str) -> Result<String, String> {
     #[cfg(test)]
     if let Some(result) = effect(command, Value::Null) {
-        return Ok(result?.as_str().unwrap_or("clear").into());
+        return Ok(result
+            .map_err(|_| BROKER_UNAVAILABLE)?
+            .as_str()
+            .unwrap_or("clear")
+            .into());
     }
     #[cfg(test)]
     if cfg!(test) {
         return Ok("clear".into());
     }
-    let config: Value = serde_json::from_slice(
-        &fs::read("/etc/vegetableos/broker.json").map_err(|e| e.to_string())?,
+    broker_control_at(
+        command,
+        Path::new("/etc/vegetableos/broker/config.json"),
+        Path::new("/etc/vegetableos/broker.json"),
     )
-    .map_err(|e| e.to_string())?;
-    let path =
-        Path::new(config["state_dir"].as_str().ok_or("broker state_dir")?).join("control.sock");
-    let mut socket = UnixStream::connect(path).map_err(|e| e.to_string())?;
-    socket
-        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
-        .map_err(|e| e.to_string())?;
-    socket
-        .set_write_timeout(Some(std::time::Duration::from_secs(3)))
-        .map_err(|e| e.to_string())?;
-    writeln!(socket, "{}", json!({"command":command})).map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    BufReader::new(socket)
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
-    let response: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-    response["result"]
-        .as_str()
-        .map(str::to_owned)
-        .ok_or("broker panic control failed".into())
 }
+const BROKER_UNAVAILABLE: &str =
+    "The configured model broker is unreachable. Start veg-broker.service before continuing.";
+const BROKER_INVALID: &str =
+    "The model broker configuration is malformed or unreadable. Repair it before continuing.";
+const BROKER_LEGACY: &str =
+    "Move /etc/vegetableos/broker.json to /etc/vegetableos/broker/config.json before continuing.";
+pub(crate) fn broker_state() -> std::path::PathBuf {
+    #[cfg(test)]
+    if let Some(root) = test_root() {
+        return root.join("broker-state");
+    }
+    Path::new("/var/lib/vegetableos/broker").into()
+}
+fn broker_present(path: &Path) -> Result<bool, String> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(_) => Err(BROKER_INVALID.into()),
+    }
+}
+fn broker_socket(config: &Path, legacy: &Path) -> Result<Option<std::path::PathBuf>, String> {
+    if broker_present(config)? {
+        let config: Value = fs::read(config)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .ok_or(BROKER_INVALID)?;
+        return Ok(Some(
+            Path::new(config["state_dir"].as_str().ok_or(BROKER_INVALID)?).join("control.sock"),
+        ));
+    }
+    if broker_present(legacy)? {
+        return Err(BROKER_LEGACY.into());
+    }
+    // State (including old tokens/frost) survives removal of config.json. Contact
+    // the normal socket so panic/revoke/thaw still reach that broker, or refuse.
+    let state = broker_state();
+    let socket = state.join("control.sock");
+    if broker_present(&state)? || broker_present(&socket)? {
+        Ok(Some(socket))
+    } else {
+        Ok(None)
+    }
+}
+fn broker_control_at(command: &str, config_path: &Path, legacy: &Path) -> Result<String, String> {
+    let Some(path) = broker_socket(config_path, legacy)? else {
+        return Ok("clear".into());
+    };
+    let request = || -> Result<String, String> {
+        let mut socket = UnixStream::connect(path).map_err(|e| e.to_string())?;
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .map_err(|e| e.to_string())?;
+        socket
+            .set_write_timeout(Some(std::time::Duration::from_secs(3)))
+            .map_err(|e| e.to_string())?;
+        writeln!(socket, "{}", json!({"command":command})).map_err(|e| e.to_string())?;
+        let mut line = String::new();
+        BufReader::new(socket)
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        let response: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        response["result"]
+            .as_str()
+            .map(str::to_owned)
+            .ok_or("broker panic control failed".into())
+    };
+    request().map_err(|_| BROKER_UNAVAILABLE.to_owned())
+}
+
 fn save(path: &Path, value: &Value) -> Result<(), String> {
     safe_path(path)?;
     let directory =
@@ -318,34 +373,41 @@ fn revoke(workspace: &str) -> Result<(), String> {
     if let Some(result) = effect("revoke", json!(workspace)) {
         return result.map(|_| ());
     }
-    let config: Value = serde_json::from_slice(
-        &fs::read("/etc/vegetableos/broker.json").map_err(|e| e.to_string())?,
+    revoke_at(
+        workspace,
+        Path::new("/etc/vegetableos/broker/config.json"),
+        Path::new("/etc/vegetableos/broker.json"),
     )
-    .map_err(|e| e.to_string())?;
-    let path =
-        Path::new(config["state_dir"].as_str().ok_or("broker state_dir")?).join("control.sock");
-    let mut socket = UnixStream::connect(path).map_err(|e| e.to_string())?;
-    socket
-        .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+}
+fn revoke_at(workspace: &str, config: &Path, legacy: &Path) -> Result<(), String> {
+    let Some(path) = broker_socket(config, legacy)? else {
+        return Ok(());
+    };
+    let request = || -> Result<(), String> {
+        let mut socket = UnixStream::connect(path).map_err(|e| e.to_string())?;
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+            .map_err(|e| e.to_string())?;
+        socket
+            .set_write_timeout(Some(std::time::Duration::from_secs(3)))
+            .map_err(|e| e.to_string())?;
+        writeln!(
+            socket,
+            "{}",
+            json!({"command":"invalidate_workspace","workspace":workspace})
+        )
         .map_err(|e| e.to_string())?;
-    socket
-        .set_write_timeout(Some(std::time::Duration::from_secs(3)))
-        .map_err(|e| e.to_string())?;
-    writeln!(
-        socket,
-        "{}",
-        json!({"command":"invalidate_workspace","workspace":workspace})
-    )
-    .map_err(|e| e.to_string())?;
-    let mut line = String::new();
-    BufReader::new(socket)
-        .read_line(&mut line)
-        .map_err(|e| e.to_string())?;
-    let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
-    if v["result"] != "ok" {
-        return Err("broker revocation failed".into());
-    }
-    Ok(())
+        let mut line = String::new();
+        BufReader::new(socket)
+            .read_line(&mut line)
+            .map_err(|e| e.to_string())?;
+        let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+        if v["result"] != "ok" {
+            return Err("broker revocation failed".into());
+        }
+        Ok(())
+    };
+    request().map_err(|_| BROKER_UNAVAILABLE.into())
 }
 // The broker persists panic state and revokes all tokens, including stopped or
 // deleted workspaces, without depending on the node's token registry snapshot.
@@ -606,9 +668,7 @@ fn thaw(op: &Operation, assertion: Value) -> Result<Value, String> {
             crate::snapshot::allow_start(project)?;
         }
     }
-    broker_control("panic_status").map_err(|e| {
-        format!("thaw refused: broker unavailable; root must start veg-broker.service before retrying: {e}")
-    })?;
+    broker_control("panic_status")?;
     consume(op, assertion)?;
     for (name, status) in &names {
         if owned.contains(name)
@@ -656,6 +716,27 @@ fn apply(a: Approval) -> Result<Value, String> {
     }
     match op.kind.as_str() {
         "thaw" if op.target == "node" => thaw(op, a.assertion),
+        "model-route" => {
+            crate::start_work::require_model_route(op, &crate::start_work::model_route()?)?;
+            allow_operations()?;
+            crate::start_work::check_model_containment()?;
+            crate::start_work::check_model()?;
+            crate::start_work::apply_model(op, || consume(op, a.assertion))
+        }
+        "workspace-create" => {
+            let parameters = op
+                .parameters
+                .get("workspace")
+                .ok_or("missing workspace request")?;
+            let request: crate::start_work::Create =
+                serde_json::from_str(parameters).map_err(|_| "invalid workspace request")?;
+            if op.target != request.name || op.parameters != request.parameters()? {
+                return Err("workspace request drift".into());
+            }
+            request.admit()?;
+            consume(op, a.assertion)?;
+            request.create()
+        }
         "change-set" => crate::changes_runtime::apply(op, a.assertion),
         "egress" | "publish" => {
             allow_operations()?;
@@ -789,6 +870,20 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             let domains = serde_json::from_slice(&fs::read(path).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "Rakazo domain policy not provisioned (Phase 6)".to_owned() } else { e.to_string() })?).map_err(|e|e.to_string())?;
             veg_node::bot::request(&root(),body,owner["rp"].as_str().ok_or("owner RP missing")?,&domains)?
         },
+        [action,verb,owner] if action=="model-login"=>crate::model_login::request(verb,owner)?,
+        [action] if action=="prepare-model-route"=>{
+            crate::start_work::check_model()?;
+            pending(&store()?.issue("model-route","node",crate::start_work::model_route()?,300).map_err(|e|e.to_string())?)
+        },
+        [action] if action=="start-work-status"=>crate::start_work::status()?,
+        [action,body] if action=="prepare-workspace"=> {
+            let prepared = (|| -> Result<Value, String> {
+                let request: crate::start_work::Create=serde_json::from_str(body).map_err(|_| "invalid workspace request")?;
+                request.admit()?;
+                Ok(pending(&store()?.issue("workspace-create",&request.name,request.parameters()?,300).map_err(|e| e.to_string())?))
+            })();
+            prepared.map_err(|e| veg_common::validation::workspace_prepare_message(&e).to_owned())?
+        }
         [action] if action=="templates"=>json!(read_templates()?),
         [action] if action=="prepare-thaw"=> {
             if !marker().try_exists().map_err(|e|e.to_string())? {return Err("node is not panicked".into());}
@@ -802,7 +897,14 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             let template:Value=serde_json::from_str(template).map_err(|e|e.to_string())?;
             pending(&store()?.issue("template-edit",name,BTreeMap::from([("template".into(),template.to_string())]),300).map_err(|e|e.to_string())?)
         }
-        [action,body] if action=="apply"=>apply(serde_json::from_str(body).map_err(|e|e.to_string())?)?,
+        [action,body] if action=="apply"=> {
+            let approval: Approval = serde_json::from_str(body).map_err(|_| "Invalid approval request")?;
+            let kind = approval.operation.kind.clone();
+            apply(approval).map_err(|e| {
+                eprintln!("node apply {kind} failed: {e}");
+                veg_common::validation::approval_message(&kind, &e)
+            })?
+        },
         _=>return Err("usage: veg-node control panic|templates|prepare-thaw|prepare-template <name> <json>|apply <json>".into())
     };
     Ok(value)
@@ -815,6 +917,256 @@ fn pending(op: &Operation) -> Value {
 mod tests {
     use super::*;
     use std::{os::unix::fs::PermissionsExt, time::Duration};
+    #[test]
+    fn workspace_frost_admission_with_optional_broker() {
+        for (configured, marker_present, drops, status) in [
+            (false, false, false, "clear"),
+            (false, true, false, "clear"),
+            (false, false, true, "clear"),
+            (true, false, false, "unreachable"),
+            (true, false, false, "clear"),
+            (true, false, false, "active"),
+        ] {
+            let fixture = Fixture::new();
+            let config = fixture.0.path().join("broker.json");
+            let legacy = fixture.0.path().join("legacy.json");
+            let socket = fixture.0.path().join("control.sock");
+            if configured {
+                fs::write(&config, json!({"state_dir":fixture.0.path()}).to_string()).unwrap();
+            }
+            let server = if configured && status != "unreachable" {
+                let listener = std::os::unix::net::UnixListener::bind(socket).unwrap();
+                Some(std::thread::spawn(move || {
+                    let (mut stream, _) = listener.accept().unwrap();
+                    let mut line = String::new();
+                    BufReader::new(stream.try_clone().unwrap())
+                        .read_line(&mut line)
+                        .unwrap();
+                    assert_eq!(
+                        serde_json::from_str::<Value>(&line).unwrap()["command"],
+                        "panic_status"
+                    );
+                    writeln!(stream, "{}", json!({"result":status})).unwrap();
+                }))
+            } else {
+                None
+            };
+            let broker = broker_control_at("panic_status", &config, &legacy);
+            if let Some(server) = server {
+                server.join().unwrap();
+            }
+            if status == "unreachable" {
+                assert_eq!(broker.as_ref().unwrap_err(), BROKER_UNAVAILABLE);
+            }
+            if marker_present {
+                fs::write(marker(), "{}").unwrap();
+            }
+            EFFECT.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |action, _| match action {
+                    "panic_status" => broker.clone().map(Value::String),
+                    "drop-status" => Ok(json!(drops)),
+                    _ => panic!("unexpected action: {action}"),
+                }));
+            });
+            assert_eq!(
+                allow_operations().is_ok(),
+                !marker_present && !drops && status == "clear"
+            );
+        }
+    }
+    #[test]
+    fn legacy_broker_and_invalid_config_fail_closed() {
+        let fixture = Fixture::new();
+        let config = fixture.0.path().join("broker.json");
+        let legacy = fixture.0.path().join("legacy.json");
+        fs::write(&legacy, "{}").unwrap();
+        assert_eq!(
+            broker_control_at("panic_status", &config, &legacy).unwrap_err(),
+            BROKER_LEGACY
+        );
+        fs::write(&config, "invalid").unwrap();
+        assert_eq!(
+            broker_control_at("panic_status", &config, &legacy).unwrap_err(),
+            BROKER_INVALID
+        );
+    }
+    #[test]
+    fn broker_state_survives_removed_config_and_revocation_never_skips_it() {
+        let fixture = Fixture::new();
+        let config = fixture.0.path().join("config.json");
+        let legacy = fixture.0.path().join("legacy.json");
+        // This is revoke's real skip branch, before any socket access.
+        revoke_at("alpha", &config, &legacy).unwrap();
+        fs::create_dir(broker_state()).unwrap();
+        fs::write(broker_state().join("tokens.json"), "{}").unwrap();
+        assert_eq!(
+            broker_control_at("panic_clear", &config, &legacy).unwrap_err(),
+            BROKER_UNAVAILABLE
+        );
+        assert_eq!(
+            revoke_at("alpha", &config, &legacy).unwrap_err(),
+            BROKER_UNAVAILABLE
+        );
+        let listener =
+            std::os::unix::net::UnixListener::bind(broker_state().join("control.sock")).unwrap();
+        let server = std::thread::spawn(move || {
+            for expected in ["panic_revoke", "panic_clear", "invalidate_workspace"] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut line = String::new();
+                BufReader::new(stream.try_clone().unwrap())
+                    .read_line(&mut line)
+                    .unwrap();
+                assert_eq!(
+                    serde_json::from_str::<Value>(&line).unwrap()["command"],
+                    expected
+                );
+                writeln!(stream, "{}", json!({"result":"ok"})).unwrap();
+            }
+        });
+        for action in ["panic_revoke", "panic_clear"] {
+            broker_control_at(action, &config, &legacy).unwrap();
+        }
+        revoke_at("alpha", &config, &legacy).unwrap();
+        server.join().unwrap();
+        // A reinstalled config still contacts the configured broker.
+        fs::write(&config, json!({"state_dir":broker_state()}).to_string()).unwrap();
+        assert!(broker_socket(&config, &legacy).unwrap().is_some());
+    }
+    #[test]
+    fn broken_symlink_and_permission_errors_are_invalid_configuration() {
+        let fixture = Fixture::new();
+        let config = fixture.0.path().join("config.json");
+        let legacy = fixture.0.path().join("legacy.json");
+        std::os::unix::fs::symlink(fixture.0.path().join("missing"), &config).unwrap();
+        assert_eq!(
+            broker_control_at("panic_status", &config, &legacy).unwrap_err(),
+            BROKER_INVALID
+        );
+        fs::remove_file(&config).unwrap();
+        fs::write(&config, "{}").unwrap();
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o0)).unwrap();
+        // This suite runs as the unprivileged development user; do not silently
+        // accept a test running as root that bypasses the permission error.
+        assert_eq!(
+            fs::read(&config).unwrap_err().kind(),
+            std::io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            broker_control_at("panic_status", &config, &legacy).unwrap_err(),
+            BROKER_INVALID
+        );
+        fs::set_permissions(&config, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+    #[test]
+    fn frost_during_model_approval_refuses_before_persist_or_activation() {
+        let _fixture = Fixture::new();
+        let parameters = BTreeMap::from([("broker_config".to_owned(), "{}".to_owned())]);
+        let rebuilt = parameters.clone();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |action, _| match action {
+                "model-rebuild" => Ok(json!(rebuilt)),
+                "consume" => {
+                    fs::write(marker(), "{}").unwrap();
+                    Ok(Value::Null)
+                }
+                "model-replace" | "model-start" => panic!("activation after frost"),
+                "panic_status" => Ok(json!("clear")),
+                "drop-status" => Ok(json!(false)),
+                _ => Ok(Value::Null),
+            }));
+        });
+        let mut a = approval("");
+        a.operation.kind = "model-route".into();
+        a.operation.parameters = parameters;
+        assert!(apply(a).unwrap_err().contains("passkey thaw required"));
+    }
+    #[test]
+    fn frost_after_model_start_reaches_new_broker() {
+        let _fixture = Fixture::new();
+        let parameters = BTreeMap::from([("broker_config".to_owned(), "{}".to_owned())]);
+        let rebuilt = parameters.clone();
+        let started = std::rc::Rc::new(std::cell::Cell::new(false));
+        let revoked = std::rc::Rc::new(std::cell::Cell::new(false));
+        let (start_seen, revoke_seen) = (started.clone(), revoked.clone());
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |action, value| match action {
+                "model-rebuild" => Ok(json!(rebuilt)),
+                "model-start" => {
+                    if value == json!(["start", "veg-broker.service"]) {
+                        start_seen.set(true);
+                    }
+                    Ok(Value::Null)
+                }
+                "panic_revoke" | "revoke-all" => {
+                    assert!(start_seen.get());
+                    revoke_seen.set(true);
+                    Ok(json!("ok"))
+                }
+                "instances" => Ok(json!([])),
+                "panic_status" => Ok(json!("clear")),
+                "drop-status" => Ok(json!(false)),
+                _ => Ok(Value::Null),
+            }));
+        });
+        let mut a = approval("");
+        a.operation.kind = "model-route".into();
+        a.operation.parameters = parameters;
+        apply(a).unwrap();
+        panic_node().unwrap();
+        assert!(started.get() && revoked.get());
+        assert!(allow_operations().is_err());
+    }
+    #[test]
+    fn panic_without_broker_keeps_local_barriers_until_passkey_thaw() {
+        let fixture = Fixture::new();
+        let config = fixture.0.path().join("broker.json");
+        let legacy = fixture.0.path().join("legacy.json");
+        let fenced = std::rc::Rc::new(std::cell::Cell::new(false));
+        let seen = fenced.clone();
+        let frozen = std::rc::Rc::new(std::cell::Cell::new(false));
+        let frozen_seen = frozen.clone();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |action, _| match action {
+                "panic_status" | "panic_revoke" | "panic_clear" => {
+                    broker_control_at(action, &config, &legacy).map(Value::String)
+                }
+                "revoke-all" | "revoke" => {
+                    broker_control_at("panic_revoke", &config, &legacy).map(Value::String)
+                }
+                "freeze" => {
+                    assert!(marker().exists());
+                    assert!(seen.get());
+                    frozen_seen.set(true);
+                    Ok(Value::Null)
+                }
+                "instances" => Ok(json!([[
+                    "ws-alpha",
+                    if frozen_seen.get() { 110 } else { 103 }
+                ]])),
+                "drop" => {
+                    seen.set(true);
+                    Ok(Value::Null)
+                }
+                "unfence" => {
+                    seen.set(false);
+                    Ok(Value::Null)
+                }
+                "drop-status" => Ok(json!(seen.get())),
+                _ => Ok(Value::Null),
+            }));
+        });
+        panic_node().unwrap();
+        assert!(marker().exists());
+        assert!(frozen.get());
+        assert!(fallback().exists());
+        assert!(fenced.get());
+        assert!(allow_operations().is_err());
+        let epoch = barrier().unwrap()["epoch"].as_str().unwrap().to_owned();
+        apply(approval(&epoch)).unwrap();
+        assert!(!marker().exists());
+        assert!(!fenced.get());
+        allow_operations().unwrap();
+    }
     #[test]
     fn panic_fences_both_directions_of_workspace_ssh() {
         for family in ["bridge", "inet"] {
@@ -978,6 +1330,34 @@ mod tests {
             },
             assertion: json!({}),
         }
+    }
+    #[test]
+    fn workspace_approval_refuses_destination_target_and_parameter_drift() {
+        let _fixture = Fixture::new();
+        let request = crate::start_work::Create {
+            name: "demo".into(),
+            template: ws::TEMPLATE.into(),
+            size_gib: 64,
+            vcpu: 4,
+            memory_gib: 8,
+        };
+        for variant in 0..3 {
+            let mut a = approval("epoch");
+            a.operation.kind = "workspace-create".into();
+            a.operation.target = "demo".into();
+            a.operation.parameters = request.parameters().unwrap();
+            match variant {
+                0 => a.operation.node = "other".into(),
+                1 => a.operation.target = "other".into(),
+                _ => {
+                    a.operation
+                        .parameters
+                        .insert("approved".into(), "true".into());
+                }
+            }
+            assert!(apply(a).is_err());
+        }
+        assert!(!root().join("runtime-profiles").exists());
     }
     #[test]
     fn panic_narrows_before_waiting_for_capture_resume() {
@@ -1446,10 +1826,7 @@ mod tests {
             }));
         });
         let error = apply(approval("one")).unwrap_err();
-        assert!(
-            error.contains("root must start veg-broker.service"),
-            "{error}"
-        );
+        assert_eq!(error, BROKER_UNAVAILABLE);
         assert_eq!(barrier().unwrap(), record);
         assert_eq!(
             serde_json::from_slice::<Value>(&fs::read(fallback()).unwrap()).unwrap(),
@@ -1503,7 +1880,8 @@ mod tests {
             });
             let expected = match state {
                 "broker" | "nft" => Some("node panic containment active; passkey thaw required"),
-                "broker-unavailable" | "nft-unavailable" => Some("unavailable"),
+                "broker-unavailable" => Some(BROKER_UNAVAILABLE),
+                "nft-unavailable" => Some("unavailable"),
                 _ => None,
             };
             let error =
@@ -1584,7 +1962,14 @@ mod tests {
             for kind in ["egress", "publish", "template-edit", "restore"] {
                 let mut a = approval("unused");
                 a.operation.kind = kind.into();
-                assert!(apply(a).unwrap_err().contains("unavailable"));
+                assert_eq!(
+                    apply(a).unwrap_err(),
+                    if failure == "panic_status" {
+                        BROKER_UNAVAILABLE
+                    } else {
+                        "unavailable"
+                    }
+                );
             }
         }
         EFFECT.with(|f| {
@@ -1760,6 +2145,165 @@ mod tests {
             calls[relay].1,
             json!({"command":"clear_pause","operation":a.operation,"node_relayed":true})
         );
+    }
+    #[test]
+    fn apply_dispatch_closes_real_verifier_errors() {
+        for (raw, reason) in [
+            ("approval expired", "the approval expired. Create it again."),
+            (
+                "approval already consumed",
+                "the approval was already used. Check the machine’s state.",
+            ),
+        ] {
+            let fixture = Fixture::new();
+            let dir = fixture.0.path().join("verifier");
+            let mut verifier = Store::open(&dir, "node-a").unwrap();
+            if raw == "approval already consumed" {
+                rusqlite::Connection::open(dir.join("owner.sqlite3"))
+                    .unwrap()
+                    .execute(
+                        "INSERT INTO consumed(id) VALUES (?1)",
+                        [[1_u8; 32].as_slice()],
+                    )
+                    .unwrap();
+            }
+            EFFECT.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |action, value| {
+                    if action == "consume" {
+                        let op: Operation = serde_json::from_value(value).unwrap();
+                        let assertion = serde_json::from_value(json!({"id":"AQ","rawId":"AQ","type":"public-key","response":{"clientDataJSON":"AQ","authenticatorData":"AQ","signature":"AQ"},"extensions":{}})).unwrap();
+                        let error = verifier.consume(&op, &assertion).unwrap_err().to_string();
+                        assert_eq!(error, raw);
+                        Err(error)
+                    } else {
+                        Ok(json!({}))
+                    }
+                }));
+            });
+            let mut a = approval("");
+            if raw == "approval already consumed" {
+                a.operation.expires = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_secs()
+                    + 300;
+            }
+            a.operation.kind = "workspace-create".into();
+            a.operation.target = "demo".into();
+            a.operation.parameters = crate::start_work::Create {
+                name: "demo".into(),
+                template: ws::TEMPLATE.into(),
+                size_gib: 64,
+                vcpu: 4,
+                memory_gib: 8,
+            }
+            .parameters()
+            .unwrap();
+            assert_eq!(
+                dispatch(&[
+                    "apply".into(),
+                    json!({"operation": a.operation, "assertion": a.assertion}).to_string()
+                ])
+                .unwrap_err(),
+                format!("The workspace could not be created: {reason}")
+            );
+        }
+    }
+    #[test]
+    fn workspace_create_hub_wire_grammar_reaches_apply_dispatch() {
+        let _fixture = Fixture::new();
+        let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let calls = seen.clone();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |action, _| {
+                calls.borrow_mut().push(action.to_owned());
+                Ok(json!({"created":true}))
+            }));
+        });
+        let request = crate::start_work::Create {
+            name: "demo".into(),
+            template: ws::TEMPLATE.into(),
+            size_gib: 64,
+            vcpu: 4,
+            memory_gib: 8,
+        };
+        let mut a = approval("");
+        a.operation.kind = "workspace-create".into();
+        a.operation.target = "demo".into();
+        a.operation.parameters = request.parameters().unwrap();
+        let wire = json!({"operation":a.operation,"assertion":a.assertion}).to_string();
+        crate::control::validate(&["apply".into(), wire.clone()]).unwrap();
+        apply(serde_json::from_str(&wire).unwrap()).unwrap();
+        assert_eq!(
+            *seen.borrow(),
+            ["workspace-admit", "consume", "workspace-create"]
+        );
+    }
+    #[test]
+    fn model_route_apply_orders_all_checks_and_stops_on_every_refusal() {
+        use std::{cell::RefCell, rc::Rc};
+        let expected = [
+            "model-rebuild",
+            "panic_status",
+            "drop-status",
+            "network-check",
+            "model-store",
+            "model-stage",
+            "model-rebuild",
+            "consume",
+            "panic_status",
+            "drop-status",
+            "model-replace",
+            "model-start",
+            "model-start",
+            "model-start",
+            "model-start",
+        ];
+        for refusal in 0..=expected.len() {
+            let _fixture = Fixture::new();
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let seen = calls.clone();
+            let parameters = BTreeMap::from([("broker_config".to_owned(), "{}".to_owned())]);
+            let rebuilt = parameters.clone();
+            EFFECT.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |action, value| {
+                    seen.borrow_mut().push(action.to_owned());
+                    if seen.borrow().len() == refusal + 1 {
+                        return Err("refused".into());
+                    }
+                    if action == "model-start" {
+                        let index = seen.borrow().len() - 12;
+                        assert_eq!(
+                            value,
+                            json!(
+                                [
+                                    vec!["daemon-reload"],
+                                    vec!["start", "cliproxyapi.service"],
+                                    vec!["start", "veg-broker.service"],
+                                    vec!["restart", "veg-broker.service"]
+                                ][index]
+                            )
+                        );
+                    }
+                    Ok(match action {
+                        "model-rebuild" => json!(rebuilt),
+                        "panic_status" => json!("clear"),
+                        "drop-status" => json!(false),
+                        _ => Value::Null,
+                    })
+                }));
+            });
+            let mut a = approval("");
+            a.operation.kind = "model-route".into();
+            a.operation.parameters = parameters;
+            let body = json!({"operation":a.operation,"assertion":a.assertion}).to_string();
+            crate::control::validate(&["apply".into(), body]).unwrap();
+            assert_eq!(apply(a).is_ok(), refusal == expected.len());
+            assert_eq!(
+                *calls.borrow(),
+                expected[..(refusal + 1).min(expected.len())]
+            );
+        }
     }
     #[test]
     fn template_apply_consumes_before_write() {

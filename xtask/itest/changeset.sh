@@ -54,6 +54,7 @@ cp node-tenant@.service /etc/systemd/system/vegetableos-node-tenant@.service
 systemctl daemon-reload
 systemctl start vegetableos-node-tenant.socket
 install -d -m 700 /run/owner-broker /var/lib/vegetableos/snapshots
+install -d -m 700 /etc/vegetableos/broker
 python3 - <<'CONFIG'
 import json,time
 cap={"dollars_micros":1000000,"tokens":100000,"requests":1000}
@@ -61,10 +62,10 @@ c={"state_dir":"/run/owner-broker/state","workspace_dir":"/var/lib/vegetableos/s
 "epoch_day":int(time.time())//86400,"listen":"127.0.0.1:8444",
 "upstream":None,"credential_file":None,"route":"subscription","models":["gpt-test"],
 "price_micros":1,"task_limit":cap,"day_limit":cap,"max_output_tokens":1024,"max_input_tokens":4096}
-open('/etc/vegetableos/broker.json','w').write(json.dumps(c))
+open('/etc/vegetableos/broker/config.json','w').write(json.dumps(c))
 CONFIG
-chmod 600 /etc/vegetableos/broker.json
-veg-broker /etc/vegetableos/broker.json > /run/owner-broker.log 2>&1 &
+chmod 600 /etc/vegetableos/broker/config.json
+veg-broker /etc/vegetableos/broker/config.json > /run/owner-broker.log 2>&1 &
 for _ in {1..50}; do [[ -S /run/owner-broker/state/control.sock ]] && break; sleep .1; done
 broker_pid=$!
 veg-node workspace create alpha
@@ -75,10 +76,10 @@ kill "$broker_pid"
 wait "$broker_pid" || :
 python3 - <<'REBIND'
 import json,pathlib
-p=pathlib.Path('/etc/vegetableos/broker.json');c=json.loads(p.read_text())
+p=pathlib.Path('/etc/vegetableos/broker/config.json');c=json.loads(p.read_text())
 c['listen']='10.231.0.1:8444';p.write_text(json.dumps(c))
 REBIND
-veg-broker /etc/vegetableos/broker.json > /run/owner-broker.log 2>&1 &
+veg-broker /etc/vegetableos/broker/config.json > /run/owner-broker.log 2>&1 &
 for _ in {1..50}; do
     if python3 -c "import socket; socket.create_connection(('10.231.0.1',8444),1).close()"; then break; fi
     sleep .1

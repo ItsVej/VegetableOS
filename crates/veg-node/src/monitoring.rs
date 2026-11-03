@@ -325,7 +325,7 @@ fn workspace_metrics() -> Result<BTreeMap<String, Metrics>, String> {
 
 // Root-only broker control socket exposes a read-only quota summary, including reservations.
 fn spend() -> Result<Option<f64>, String> {
-    let path = "/etc/vegetableos/broker.json";
+    let path = "/etc/vegetableos/broker/config.json";
     if !std::path::Path::new(path).exists() {
         return Ok(None);
     }

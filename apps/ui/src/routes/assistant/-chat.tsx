@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { type Part, readEvents, updateParts, visibleText } from "./-stream";
 
+const unavailable = "Assistant is not set up or its operator service is unavailable.";
 const base = "/owner/assistant";
 export async function chatRequest(path: string, body?: unknown, signal?: AbortSignal) {
   const response = await fetch(base + path, {
@@ -27,7 +28,7 @@ export function statusMessage(status: number) {
         401: "Sign in again to use chat.",
         403: "Sign in again to use chat.",
       } as Record<number, string>
-    )[status] ?? "Chat unavailable. Check operator status and try again."
+    )[status] ?? unavailable
   );
 }
 function errorMessage(error: unknown) {
@@ -122,12 +123,52 @@ export function Transcript({ parts }: { parts: Part[] }) {
     </section>
   );
 }
+export function AssistantSetup() {
+  return (
+    <main className="chat-page">
+      <h1>Set up the Assistant</h1>
+      <p role="status">
+        {unavailable} Chat needs an OpenCode operator VM on the hub and a host-only chat password.
+      </p>
+      <ol>
+        <li>
+          Install the <code>opencode-operator</code> recipe as an approved change set. Review the exact
+          installation and approve it with your passkey in <a href="/approvals">Approvals</a>.
+        </li>
+        <li>Complete the operator API and isolation checks before enabling chat ingress.</li>
+        <li>
+          On the hub, provision a random ASCII password (32–256 characters) at{" "}
+          <code>/etc/vegetableos/operator-chat-password</code>, owned by root with mode 0600. Keep it on the
+          host.
+        </li>
+        <li>
+          Install and enable <code>veg-operator-chat-channel.service</code> as part of the approved setup,
+          then restart <code>vegetableos-hub.service</code> to load the password. If already installed, check
+          that the operator and channel services are running.
+        </li>
+      </ol>
+      <p>
+        <a href="https://github.com/ItsVej/VegetableOS/blob/master/recipes/opencode-operator/README.md">
+          Operator installation guide
+        </a>
+        {" · "}
+        <a href="https://github.com/ItsVej/VegetableOS/blob/master/crates/veg-hub/operator-chat/README.md">
+          Chat channel and password guide
+        </a>
+      </p>
+      <button type="button" onClick={() => window.location.reload()}>
+        Check again
+      </button>
+    </main>
+  );
+}
 export function Chat() {
   const [session, setSession] = useState("");
   const [sessions, setSessions] = useState<{ id: string; title: string }[]>([]);
   const [parts, setParts] = useState<Part[]>([]);
   const [prompt, setPrompt] = useState("");
   const [error, setError] = useState("");
+  const [setupNeeded, setSetupNeeded] = useState(false);
   const [connectionError, setConnectionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [connected, setConnected] = useState(false);
@@ -145,7 +186,11 @@ export function Chat() {
           );
       })
       .catch((e) => {
-        if (active) setError(errorMessage(e));
+        if (active) {
+          const message = e instanceof TypeError ? unavailable : errorMessage(e);
+          setError(message);
+          setSetupNeeded(message === unavailable);
+        }
       });
     return () => {
       active = false;
@@ -269,6 +314,7 @@ export function Chat() {
       setBusy(false);
     }
   }
+  if (setupNeeded) return <AssistantSetup />;
   return (
     <main className="chat-page">
       <header className="space-y-2">

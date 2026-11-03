@@ -269,7 +269,8 @@ print('PROXY REFUSAL PASS')
         print('NETWORK MATRIX PASS: paired positives; both independent fences',flush=True)
 
 
-config_path = Path('/etc/vegetableos/broker.json')
+config_path = Path('/etc/vegetableos/broker/config.json')
+config_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 state = Path('/var/lib/vegetableos/broker')
 adapter = Path('/var/lib/vegetableos/cliproxyapi')
 assert os.getuid() == 0
@@ -291,7 +292,7 @@ limits = dict(dollars_micros=0, tokens=10000000, requests=1000)
 config = dict(state_dir=str(state), workspace_dir='/var/lib/vegetableos/snapshots',
               epoch_day=int(time.time()) // 86400, listen='10.231.0.1:8444',
               upstream='http://127.0.0.1:8317', credential_file=str(adapter / 'broker-key'),
-              route='subscription', models=['gpt-5-codex'], price_micros=0,
+              route='subscription', models=['gpt-6.1-sol'], price_micros=0,
               task_limit=limits, day_limit=limits, default_output_tokens=1024,
               max_output_tokens=8192, max_input_tokens=131072, header_readers_per_peer=2)
 config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -352,7 +353,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
    status,data=(200,{'usage':{'input_tokens':2,'output_tokens':3,'total_tokens':5}}) if mode=='ok' else (500,{'error':{'code':mode}})
   content_type='application/json'
   if status==200 and json.loads(body or b'{}').get('stream'):
-   response={'id':'resp_containment2','object':'response','created_at':1,'model':'gpt-5-codex','status':'in_progress','output':[]}
+   response={'id':'resp_containment2','object':'response','created_at':1,'model':'gpt-6.1-sol','status':'in_progress','output':[]}
    created={'type':'response.created','response':dict(response)}
    response.update(status='completed',usage=data['usage'])
    completed={'type':'response.completed','response':response}
@@ -445,7 +446,7 @@ print(f'PID-PROBE-SELF PASS local={os.getpid()} procfs={self_pid} excluded={sort
     request = r'''
 import http.client,json,sys
 x=json.load(sys.stdin); c=http.client.HTTPConnection('10.231.0.1',8444,timeout=4)
-c.request('POST','/v1/responses',json.dumps({'model':'gpt-5-codex','input':'hello','max_output_tokens':32}),{'Authorization':'Bearer '+x['token']})
+c.request('POST','/v1/responses',json.dumps({'model':'gpt-6.1-sol','input':'hello','max_output_tokens':32}),{'Authorization':'Bearer '+x['token']})
 r=c.getresponse(); data=r.read().decode(); assert r.status==x['status'],(r.status,data)
 if x['status']==503: assert 'models paused' in data
 print(r.status,data)

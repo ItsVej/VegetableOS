@@ -504,3 +504,215 @@ fn boot_policy_normalizes_old_hub_before_workspace_validation() {
         assert!(check_effective_at(&(effective.clone() + "AllowUsers intruder\n"), root).is_err());
     }
 }
+
+#[test]
+fn bootstrap_pre_write_errors_restart_only_without_deferral() {
+    for defer in [false, true] {
+        for stop_fails in [false, true] {
+            let mut calls = Vec::new();
+            let error = with_ssh_restart(
+                defer,
+                |_, args| {
+                    calls.push(args[0].to_owned());
+                    if stop_fails && args[0] == "stop" {
+                        Err("stop failed".into())
+                    } else {
+                        Ok(String::new())
+                    }
+                },
+                |_| Err("missing keys".into()),
+                |_| panic!("no configuration to validate"),
+            )
+            .unwrap_err();
+            assert_eq!(
+                error,
+                if stop_fails {
+                    "stop failed"
+                } else {
+                    "missing keys"
+                }
+            );
+            assert_eq!(
+                calls,
+                if defer {
+                    vec!["stop"]
+                } else {
+                    vec!["stop", "start"]
+                }
+            );
+        }
+    }
+}
+
+// A failed write skips the candidate check and goes straight to rollback.
+fn expected_check(validations: usize, failure: &str) -> SshCheck {
+    if validations == 1 && failure != "partial" {
+        SshCheck::Candidate
+    } else {
+        SshCheck::Restored { pre_hub: false }
+    }
+}
+
+#[test]
+fn existing_hub_policy_is_not_pre_hub() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = dir.path().join("00-vegetableos-hub.conf");
+    fs::write(&hub, "AllowUsers root veg-jump owner\n").unwrap();
+    let mut snapshots = FileSnapshots {
+        check_path: |_| Ok(()),
+        hub_policy: hub.clone(),
+        ..FileSnapshots::default()
+    };
+    snapshots.capture(&hub).unwrap();
+    assert!(!snapshots.restored_pre_hub());
+    fs::remove_file(&hub).unwrap();
+    let mut absent = FileSnapshots {
+        check_path: |_| Ok(()),
+        hub_policy: hub.clone(),
+        ..FileSnapshots::default()
+    };
+    absent.capture(&hub).unwrap();
+    assert!(absent.restored_pre_hub());
+}
+
+#[test]
+fn bootstrap_validation_failure_rolls_back_before_restart() {
+    use std::cell::RefCell;
+    // Only trust ancestry is substituted; real snapshot and atomic restore run on fixtures.
+    for failure in [
+        "policy", "command", "syntax", "rollback", "restored", "partial", "none",
+    ] {
+        for defer in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("policy.conf");
+            let created = dir.path().join("new.conf");
+            fs::write(&path, "previous").unwrap();
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+            let events = RefCell::new(Vec::new());
+            let mut validations = 0;
+            let result = with_ssh_restart(
+                defer,
+                |program, args| {
+                    events.borrow_mut().push(if program == "restorecon" {
+                        "restorecon".into()
+                    } else {
+                        args[0].to_owned()
+                    });
+                    if args[0] == "start" {
+                        assert_eq!(
+                            fs::read_to_string(&path).unwrap(),
+                            if failure == "none" {
+                                "candidate"
+                            } else {
+                                "previous"
+                            }
+                        );
+                    }
+                    Ok(String::new())
+                },
+                |snapshots| {
+                    snapshots.check_path = |_| Ok(());
+                    snapshots.write(&path, "staged", 0o600)?;
+                    snapshots.write(&path, "candidate", 0o600)?; // Keep the first snapshot.
+                    snapshots.write(&created, "new", 0o600)?;
+                    if failure == "partial" {
+                        return Err("partial write failed".into());
+                    }
+                    Ok(())
+                },
+                |check| {
+                    validations += 1;
+                    events.borrow_mut().push("validate".into());
+                    assert_eq!(check, expected_check(validations, failure));
+                    if failure == "none" {
+                        return Ok(());
+                    }
+                    if validations == 1 && failure != "partial" {
+                        if failure == "rollback" {
+                            fs::remove_file(&path).unwrap();
+                            fs::create_dir(&path).unwrap();
+                        }
+                        return match failure {
+                            "policy" => check_effective_at(
+                                &format!("PermitRootLogin prohibit-password\n{SSH}").replace(
+                                    "PasswordAuthentication no",
+                                    "PasswordAuthentication yes",
+                                ),
+                                dir.path(),
+                            ),
+                            "command" => check_ssh_command("unsafe command"),
+                            _ => Err("sshd -t failed".into()),
+                        };
+                    }
+                    assert_eq!(fs::read_to_string(&path).unwrap(), "previous");
+                    assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o640);
+                    assert!(!created.exists());
+                    if failure == "restored" {
+                        Err("restored policy rejected".into())
+                    } else {
+                        Ok(())
+                    }
+                },
+            );
+            let events = events.into_inner();
+            if defer {
+                assert!(!events.iter().any(|s| s == "start" || s == "daemon-reload"));
+            } else if ["rollback", "restored"].contains(&failure) {
+                assert!(result.as_ref().unwrap_err().contains(SSH_RECOVERY));
+                assert!(!events.iter().any(|s| s == "start"));
+            } else if failure != "none" {
+                assert!(result.is_err());
+                assert!(events.ends_with(&[
+                    "daemon-reload".into(),
+                    "validate".into(),
+                    "start".into()
+                ]));
+            } else {
+                assert!(result.is_ok());
+                assert!(events.ends_with(&["validate".into(), "start".into()]));
+            }
+        }
+    }
+}
+
+#[test]
+fn rollback_of_a_pre_hub_node_validates_restored_files_as_pre_hub() {
+    let dir = tempfile::tempdir().unwrap();
+    let hub = dir.path().join("00-vegetableos-hub.conf");
+    let mut checks = Vec::new();
+    let mut starts = 0;
+    let result = with_ssh_restart(
+        false,
+        |_, args| {
+            if args[0] == "start" {
+                starts += 1;
+            }
+            Ok(String::new())
+        },
+        |snapshots| {
+            snapshots.check_path = |_| Ok(());
+            snapshots.hub_policy = hub.clone();
+            // The hub policy did not exist before: this node was never a hub.
+            snapshots.write(&hub, "AllowUsers root veg-jump owner\n", 0o600)?;
+            Ok(())
+        },
+        |check| {
+            checks.push(check);
+            match check {
+                SshCheck::Candidate => Err("stray ExecStart drop-in".into()),
+                // Hub-only checks would reject the original non-hub files; they are not run.
+                SshCheck::Restored { pre_hub } => {
+                    assert!(pre_hub);
+                    Ok(())
+                }
+            }
+        },
+    );
+    assert!(result.is_err());
+    assert!(!hub.exists(), "the created hub policy is removed");
+    assert_eq!(
+        checks,
+        vec![SshCheck::Candidate, SshCheck::Restored { pre_hub: true }]
+    );
+    assert_eq!(starts, 1, "sshd starts on the restored pre-hub config");
+}

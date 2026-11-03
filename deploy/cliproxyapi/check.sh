@@ -8,11 +8,13 @@ trap 'exit 1' HUP INT TERM
 [ "$(id -u)" = 0 ]
 [ "$(stat -c '%u:%g:%a' "$root")" = 0:0:700 ]
 [ "$(stat -c '%u:%g:%a' "$root/auth")" = 0:0:700 ]
-[ ! -L "$root" ] && [ ! -L "$root/auth" ]
+[ ! -L "$root" ]
+[ ! -L "$root/auth" ]
 [ "$(stat -c '%u:%g:%a' "$root/config.json")" = 0:0:600 ]
 [ ! -L "$root/config.json" ]
 # Generated config must equal the immutable template except the local API key.
-[ -f "$root/broker-key" ] && [ ! -L "$root/broker-key" ]
+[ -f "$root/broker-key" ]
+[ ! -L "$root/broker-key" ]
 [ "$(stat -c '%u:%g:%a' "$root/broker-key")" = 0:0:600 ]
 key=$(cat "$root/broker-key")
 [ "${#key}" = 64 ]
@@ -26,8 +28,18 @@ for file in "$root"/auth/.[!.]* "$root"/auth/..?*; do
 done
 found=false
 for file in "$root"/auth/*; do
-  [ -f "$file" ] && [ ! -L "$file" ]
+  [ -f "$file" ]
+  [ ! -L "$file" ]
   [ "$(stat -c '%u:%g:%a' "$file")" = 0:0:600 ]
+  case "$file" in
+    *.json.lock)
+      # CLIProxyAPI's per-store file lock: empty, and only beside its own token file.
+      [ ! -s "$file" ]
+      [ -f "${file%.lock}" ]
+      [ ! -L "${file%.lock}" ]
+      continue
+      ;;
+  esac
   jq -e '.type == "codex" and (.access_token | type == "string")' "$file" >/dev/null
   found=true
 done

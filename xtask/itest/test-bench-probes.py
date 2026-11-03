@@ -193,7 +193,7 @@ for streaming in (False, True):
 print('BENCH-ADAPTER-PROTOCOL PASS: JSON and terminal SSE both carry exact trusted five-token usage')
 
 # A post-send disconnect must prove receipt before closing, with no response.
-payload = b'{"model":"gpt-5-codex","input":"hello"}'
+payload = b'{"model":"gpt-6.1-sol","input":"hello"}'
 handler.headers = {'Content-Length': str(len(payload)), 'Authorization': 'Bearer synthetic-adapter-key'}
 handler.rfile = io.BytesIO(payload)
 handler.wfile = io.BytesIO()

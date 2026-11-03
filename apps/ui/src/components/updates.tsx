@@ -27,7 +27,7 @@ export function UpdateNotice() {
   const plan = useQuery({ queryKey: ["updates"], queryFn: updatePlan, retry: false, staleTime: 300000 });
   return plan.data?.some(selectableUpdate) ? (
     <li>
-      <a href="/settings/#updates">
+      <a className="setup-update-notice" href="/settings/#updates">
         <strong>Update available</strong>
         <span>Review the latest VegetableOS release in Settings.</span>
       </a>

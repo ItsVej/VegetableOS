@@ -19,6 +19,14 @@ pub async fn dispatch(
     let (send, receive) = oneshot::channel();
     let id;
     let panic = args.first().is_some_and(|a| a == "panic");
+    let approval_kind = if args.first().is_some_and(|a| a == "apply") {
+        args.get(1)
+            .and_then(|body| serde_json::from_str::<Value>(body).ok())
+            .and_then(|v| v["operation"]["kind"].as_str().map(str::to_owned))
+    } else {
+        None
+    };
+    let workspace = args.first().is_some_and(|a| a == "prepare-workspace");
     {
         let mut i = inbox.lock().await;
         let known = i
@@ -63,7 +71,17 @@ pub async fn dispatch(
             StatusCode::GATEWAY_TIMEOUT,
             "outcome unknown; do not automatically retry".into(),
         )),
-        Ok(Ok(_)) => Err((StatusCode::CONFLICT, "node refused operation".into())),
+        Ok(Ok(v)) => Err((
+            StatusCode::CONFLICT,
+            if workspace {
+                veg_common::validation::workspace_prepare_message(v["error"].as_str().unwrap_or(""))
+                    .into()
+            } else if let Some(kind) = approval_kind {
+                veg_common::validation::approval_message(&kind, v["error"].as_str().unwrap_or(""))
+            } else {
+                "node refused operation".into()
+            },
+        )),
         _ => Err((
             StatusCode::GATEWAY_TIMEOUT,
             "outcome unknown; do not automatically retry".into(),

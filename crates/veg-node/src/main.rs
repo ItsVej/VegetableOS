@@ -12,14 +12,17 @@ mod garm;
 mod incus;
 mod init;
 mod metrics;
+mod model_login;
 mod monitoring;
 mod net;
 mod panic;
 mod pool;
 mod snapshot;
+mod start_work;
 mod t3_access;
 mod task_token;
 mod telemetry;
+mod template;
 mod updates;
 mod vsock;
 mod workspace;
@@ -31,6 +34,8 @@ fn main() -> std::process::ExitCode {
         .is_some_and(|v| v == "owner-user" || v == "owner-ssh-policy")
     {
         owner_command(&args)
+    } else if args == ["model-login-server"] {
+        model_login::serve()
     } else if args == ["dashboard-console"] {
         dashboard_console::read().map(|text| println!("{text}"))
     } else if args == ["owner-bootstrap"] {
@@ -102,6 +107,11 @@ fn main() -> std::process::ExitCode {
         }
     } else if args.first().is_some_and(|s| s == "pool") {
         pool::run(&args[1..])
+    } else if let [verb, action, directory] = args.as_slice()
+        && verb == "template"
+        && action == "import"
+    {
+        template::import(std::path::Path::new(directory))
     } else if args.first().is_some_and(|s| s == "workspace") {
         workspace::run(&args[1..])
     } else {

@@ -272,3 +272,167 @@ mod tests {
         assert!(!valid_hub("192.0.2.1:0"));
     }
 }
+
+/// Closed owner-facing workspace errors; never relay arbitrary node diagnostics.
+#[must_use]
+pub fn workspace_prepare_message(message: &str) -> &str {
+    if let Some(name) = message.strip_prefix("Workspace '").and_then(|s| {
+        s.strip_suffix(
+            "' already exists. Find it under Garden or Machines → View machine → Workspaces.",
+        )
+    }) && (1..=40).contains(&name.len())
+        && name.as_bytes()[0].is_ascii_lowercase()
+        && name.as_bytes()[name.len() - 1].is_ascii_alphanumeric()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return message;
+    }
+    match message {
+        "versioned template is not imported" | "template image missing" => {
+            "The workspace template is not installed on this machine yet."
+        }
+        "The workspace template is not installed on this machine yet." => message,
+        "invalid workspace request" => "Choose a valid workspace name and resource sizes.",
+        "Choose a valid workspace name and resource sizes."
+        | "This machine cannot provide the requested CPU or memory."
+        | "A workspace with this name already exists. Choose another name."
+        | "Workspace storage is unavailable. Check this machine's storage pool and try again."
+        | "There is not enough safe storage capacity for this workspace. Free space or choose a smaller size."
+        | "Frost is active on this machine. Use your passkey to thaw it before creating a workspace."
+        | "The model broker configuration is malformed or unreadable. Repair it before continuing."
+        | "Move /etc/vegetableos/broker.json to /etc/vegetableos/broker/config.json before continuing."
+        | "The configured model broker is unreachable. Start veg-broker.service before continuing." => {
+            message
+        }
+        _ => "This machine could not prepare the workspace. Check the machine and try again.",
+    }
+}
+
+#[test]
+fn workspace_messages_never_expose_diagnostics() {
+    assert_eq!(
+        workspace_prepare_message("failed /etc/private token=secret"),
+        "This machine could not prepare the workspace. Check the machine and try again."
+    );
+    let message =
+        "Frost is active on this machine. Use your passkey to thaw it before creating a workspace.";
+    assert_eq!(workspace_prepare_message(message), message);
+}
+
+#[test]
+fn missing_workspace_template_has_a_closed_message() {
+    for diagnostic in [
+        "versioned template is not imported",
+        "template image missing",
+        "The workspace template is not installed on this machine yet.",
+    ] {
+        assert_eq!(
+            workspace_prepare_message(diagnostic),
+            "The workspace template is not installed on this machine yet."
+        );
+    }
+}
+
+/// Closed approval failures, shared by the node and the hub's untrusted transport boundary.
+#[must_use]
+pub fn approval_message(kind: &str, message: &str) -> String {
+    if kind == "workspace-create" && message == "Bridge filtering is not ready; restart the machine"
+    {
+        return message.to_owned();
+    }
+    let action = match kind {
+        "workspace-create" => "The workspace could not be created",
+        "model-route" => "The model route could not be enabled",
+        "template-edit" => "The template could not be saved",
+        _ => "The approved operation could not be applied",
+    };
+    let reason = match message {
+        "approval expired" | "operation expired or expiry exceeds fifteen minutes" => {
+            "the approval expired. Create it again."
+        }
+        "approval already consumed" => "the approval was already used. Check the machine’s state.",
+        "pending operation mismatch" | "rotation operation mismatch" => {
+            "the approval did not match the pending request. Create it again."
+        }
+        "origin mismatch" => {
+            "the app origin does not match this machine’s owner configuration. Open the configured owner app."
+        }
+        "destination node mismatch" | "wrong destination" => {
+            "the request belongs to another machine."
+        }
+        "node panic active; passkey thaw required" => "Frost is active. Thaw the machine first.",
+        _ => {
+            "the machine could not complete the operation. Check its state before creating another request."
+        }
+    };
+    // Idempotent only for exact closed messages, never arbitrary prefixed diagnostics.
+    for known in [
+        "the approval expired. Create it again.",
+        "the approval was already used. Check the machine’s state.",
+        "the approval did not match the pending request. Create it again.",
+        "the request belongs to another machine.",
+        "the app origin does not match this machine’s owner configuration. Open the configured owner app.",
+        "Frost is active. Thaw the machine first.",
+        "the machine could not complete the operation. Check its state before creating another request.",
+    ] {
+        let safe = format!("{action}: {known}");
+        if message == safe {
+            return safe;
+        }
+    }
+    format!("{action}: {reason}")
+}
+#[test]
+fn approval_errors_are_closed_and_idempotent() {
+    for kind in [
+        "workspace-create",
+        "model-route",
+        "template-edit",
+        "restore",
+    ] {
+        for raw in [
+            "secret /etc/private",
+            "wrong destination",
+            "approval expired",
+            "approval already consumed",
+            "pending operation mismatch",
+            "origin mismatch",
+            "rotation operation mismatch",
+            "destination node mismatch",
+            "operation expired or expiry exceeds fifteen minutes",
+        ] {
+            let safe = approval_message(kind, raw);
+            assert!(!safe.contains("/etc/private"));
+            assert_eq!(approval_message(kind, &safe), safe);
+        }
+    }
+}
+
+#[test]
+fn origin_mismatch_points_to_owner_app_configuration() {
+    let message = approval_message("restore", "origin mismatch");
+    assert!(message.contains("app origin"));
+    assert!(!message.contains("Create it again"));
+}
+
+#[test]
+fn workspace_collision_message_is_closed_and_names_the_machine_list() {
+    let message = "Workspace 'test' already exists. Find it under Garden or Machines → View machine → Workspaces.";
+    assert_eq!(workspace_prepare_message(message), message);
+    for name in ["bad/name", "UPPER", "", "test\nsecret", "test' injection"] {
+        let unsafe_message = message.replace("'test'", &format!("'{name}'"));
+        assert_ne!(workspace_prepare_message(&unsafe_message), unsafe_message);
+    }
+    let bridge = "Bridge filtering is not ready; restart the machine";
+    assert_eq!(approval_message("workspace-create", bridge), bridge);
+    assert_eq!(
+        approval_message(
+            "workspace-create",
+            &approval_message("workspace-create", bridge)
+        ),
+        bridge
+    );
+    assert!(!approval_message("workspace-create", &format!("{bridge}: secret")).contains("secret"));
+}

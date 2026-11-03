@@ -212,7 +212,7 @@ pub(crate) fn instance_path(project: &str) -> String {
 pub(crate) fn volume_path(project: &str) -> String {
     format!("/storage-pools/workspaces/volumes/custom/ws-{project}")
 }
-pub(crate) const DEFAULT_SIZE_GIB: u64 = 4;
+pub(crate) const DEFAULT_SIZE_GIB: u64 = 64;
 pub(crate) fn size_gib(text: &str) -> Result<u64, String> {
     let size = text
         .strip_suffix("GiB")
@@ -483,6 +483,29 @@ fn configure_network(project: &str) -> Result<(), String> {
     Err("guest static network provisioning failed; workspace remains fenced".into())
 }
 
+pub(crate) fn template_fingerprint() -> Result<String, String> {
+    template_fingerprint_with(|path| crate::incus::api("GET", path, None, true))
+}
+fn template_fingerprint_with(
+    mut get: impl FnMut(&str) -> Result<Option<Value>, String>,
+) -> Result<String, String> {
+    let alias =
+        get(&format!("/images/aliases/{TEMPLATE}"))?.ok_or("versioned template is not imported")?;
+    let fingerprint = alias["target"]
+        .as_str()
+        .ok_or("template alias has no fingerprint")?;
+    if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("invalid local template fingerprint".into());
+    }
+    let image = get(&format!("/images/{fingerprint}"))?.ok_or("template image missing")?;
+    if image["type"] != "virtual-machine"
+        || image["properties"]["version"] != TEMPLATE.trim_start_matches("ubuntu-26.04-")
+        || image["properties"]["os"] != "Ubuntu"
+    {
+        return Err("versioned template identity mismatch".into());
+    }
+    Ok(fingerprint.to_owned())
+}
 fn create(project: &str, size: u64) -> Result<(), String> {
     if get_instance(project)?.is_some() {
         checked_instance(project)?;
@@ -506,41 +529,37 @@ fn create(project: &str, size: u64) -> Result<(), String> {
     register_network(project, false)?;
     // Resolve a local immutable image fingerprint before allocating anything.
     // An alias is never followed remotely and no Incus remote is consulted.
-    let alias = crate::incus::api("GET", &format!("/images/aliases/{TEMPLATE}"), None, false)?
-        .ok_or("versioned template is not imported")?;
-    let fingerprint = alias["target"]
-        .as_str()
-        .ok_or("template alias has no fingerprint")?;
-    if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("invalid local template fingerprint".into());
+    let fingerprint = template_fingerprint()?;
+    let new_profile = crate::changes_vm::workspace_profile(project)?.is_none();
+    if new_profile {
+        let (cpu, memory) = crate::start_work::capacity()?;
+        crate::changes_vm::write_workspace_profile(project, 4.min(cpu), 8.min(memory))?;
     }
-    let image = crate::incus::api("GET", &format!("/images/{fingerprint}"), None, false)?
-        .ok_or("template image missing")?;
-    if image["type"] != "virtual-machine"
-        || image["properties"]["version"] != TEMPLATE.trim_start_matches("ubuntu-26.04-")
-        || image["properties"]["os"] != "Ubuntu"
-    {
-        return Err("versioned template identity mismatch".into());
+    let result = (|| {
+        crate::incus::api(
+            "POST",
+            "/storage-pools/workspaces/volumes/custom",
+            Some(
+                &json!({"name":format!("ws-{project}"),"type":"custom","content_type":"block","config":volume_config_size(project, size)}),
+            ),
+            false,
+        )?;
+        // On interruption, retain partial state rather than deleting an object we
+        // cannot prove we created. A rerun reports it for explicit operator cleanup.
+        let mut spec = json!({"name":format!("ws-{project}"),"type":"virtual-machine","profiles":[],"config":config(project),"devices":devices(project, &network_address(project)?),"source":{"type":"image","fingerprint":fingerprint}});
+        apply_profile(project, &mut spec, "config", "devices")?;
+        crate::incus::api("POST", "/instances", Some(&spec), false)?;
+        let instance = checked_instance(project)?;
+        crate::snapshot::guest_image(project, &instance)?;
+        crate::t3_access::sync()?;
+        crate::net::ensure()?;
+        println!("WORKSPACE-CREATED: {project} (stopped; /workspace is guest-local btrfs)");
+        Ok(())
+    })();
+    if result.is_err() && new_profile && get_instance(project)?.is_none() {
+        crate::changes_vm::remove_workspace_profile(project)?;
     }
-    crate::incus::api(
-        "POST",
-        "/storage-pools/workspaces/volumes/custom",
-        Some(
-            &json!({"name":format!("ws-{project}"),"type":"custom","content_type":"block","config":volume_config_size(project, size)}),
-        ),
-        false,
-    )?;
-    // On interruption, retain partial state rather than deleting an object we
-    // cannot prove we created. A rerun reports it for explicit operator cleanup.
-    let mut spec = json!({"name":format!("ws-{project}"),"type":"virtual-machine","profiles":[],"config":config(project),"devices":devices(project, &network_address(project)?),"source":{"type":"image","fingerprint":fingerprint}});
-    apply_profile(project, &mut spec, "config", "devices")?;
-    crate::incus::api("POST", "/instances", Some(&spec), false)?;
-    let instance = checked_instance(project)?;
-    crate::snapshot::guest_image(project, &instance)?;
-    crate::t3_access::sync()?;
-    crate::net::ensure()?;
-    println!("WORKSPACE-CREATED: {project} (stopped; /workspace is guest-local btrfs)");
-    Ok(())
+    result
 }
 fn finish_start(project: &str, result: Result<(), String>) -> Result<(), String> {
     if let Err(error) = result {
@@ -594,10 +613,33 @@ pub(crate) fn maintenance_stop(project: &str, instance: &Value) -> Result<(), St
     }
 }
 
-pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
-    lifecycle_size(action, project, DEFAULT_SIZE_GIB)
+fn default_create_size(volume: Option<&Value>) -> Result<u64, String> {
+    volume.map_or(Ok(DEFAULT_SIZE_GIB), |v| {
+        size_gib(
+            v["config"]["size"]
+                .as_str()
+                .ok_or("invalid existing size")?,
+        )
+    })
 }
-fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(), String> {
+#[test]
+fn omitted_create_size_preserves_legacy_volumes() {
+    assert_eq!(default_create_size(None).unwrap(), 64);
+    for size in [4, 64, 128] {
+        let volume = json!({"config":{"size":format!("{size}GiB")}});
+        assert_eq!(default_create_size(Some(&volume)).unwrap(), size);
+    }
+    assert!(default_create_size(Some(&json!({}))).is_err());
+}
+pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
+    let size = if action == "create" {
+        default_create_size(get_volume(project)?.as_ref())?
+    } else {
+        DEFAULT_SIZE_GIB
+    };
+    lifecycle_size(action, project, size)
+}
+pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(), String> {
     if matches!(action, "create" | "start" | "unfreeze") {
         crate::panic::allow_operations()?;
     }
@@ -915,16 +957,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
     allow_command(args)?;
     if crate::snapshot::accepts(args) {
         crate::snapshot::run(args)
+    } else if args.len() == 4 {
+        lifecycle_size(&args[0], &args[1], size_gib(&args[3])?)
     } else {
-        lifecycle_size(
-            &args[0],
-            &args[1],
-            if args.len() == 4 {
-                size_gib(&args[3])?
-            } else {
-                DEFAULT_SIZE_GIB
-            },
-        )
+        lifecycle(&args[0], &args[1])
     }
 }
 
@@ -1442,4 +1478,74 @@ mod tests {
             assert!(validate_name(name).is_err(), "{name:?}");
         }
     }
+}
+
+#[test]
+fn missing_template_is_detected_without_allocations() {
+    assert_eq!(
+        template_fingerprint_with(|_| Ok(None)).unwrap_err(),
+        "versioned template is not imported"
+    );
+    let fingerprint = "a".repeat(64);
+    let mut paths = Vec::new();
+    assert_eq!(template_fingerprint_with(|path| {
+        paths.push(path.to_owned());
+        Ok(Some(if path.contains("/aliases/") { json!({"target":fingerprint}) } else { json!({"type":"virtual-machine","properties":{"os":"Ubuntu","version":TEMPLATE.trim_start_matches("ubuntu-26.04-")}}) }))
+    }).unwrap(), fingerprint);
+    assert_eq!(paths.len(), 2);
+}
+
+// Owner-only control uses the same lock, policy checks and lifecycle as the CLI.
+// Keep expected refusals in a closed result so local and enrolled relays agree.
+pub(crate) fn owner_lifecycle(action: &str, project: &str) -> Result<Value, String> {
+    validate_name(project)?;
+    let result = (|| {
+        let _lock = operation_lock()?;
+        let instance = get_instance(project)?.ok_or("workspace not found")?;
+        if action == "start" && instance["status_code"] == 103 {
+            return Err("workspace already running".into());
+        }
+        allow_command(&[action.into(), project.into()])?;
+        lifecycle(action, project)
+    })();
+    Ok(
+        serde_json::json!({"status": owner_lifecycle_status(result.as_ref().err().map(String::as_str)), "workspace": project}),
+    )
+}
+fn owner_lifecycle_status(error: Option<&str>) -> &'static str {
+    match error {
+        None => "ok",
+        Some(e) if e.starts_with("workspace operation already running:") => "busy",
+        Some("workspace not found") => "not_found",
+        Some("workspace already running") => "already_running",
+        Some(_) => "refused",
+    }
+}
+#[test]
+fn owner_lifecycle_errors_are_closed() {
+    for (error, status) in [
+        (None, "ok"),
+        (Some("workspace operation already running: locked"), "busy"),
+        (Some("workspace not found"), "not_found"),
+        (Some("workspace already running"), "already_running"),
+        (Some("private path /etc/secret"), "refused"),
+    ] {
+        assert_eq!(owner_lifecycle_status(error), status);
+    }
+}
+
+#[test]
+fn owner_lifecycle_reports_busy_without_touching_incus() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let held = operation_lock().unwrap();
+    for action in ["start", "stop"] {
+        assert_eq!(
+            owner_lifecycle(action, "demo").unwrap(),
+            json!({"status":"busy","workspace":"demo"})
+        );
+        assert!(owner_lifecycle(action, "../demo").is_err());
+    }
+    drop(held);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

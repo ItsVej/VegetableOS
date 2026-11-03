@@ -130,12 +130,15 @@ grep -qxF 'OnCalendar=*:0/30' /usr/lib/systemd/system/vegetableos-snapshots.time
 [ "$(state vegetableos-snapshots.service)" = static ] || fail=1
 echo 'SNAPSHOT-IMAGE-CHECK: root-only timer/oneshot, 30 minute schedule'
 
+# Snapshot markers must exist before the first workspace and broker mount namespace.
+grep -qxF 'd /var/lib/vegetableos/snapshots 0700 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1
+
 # Broker is opt-in until host upstream and containment-2 are configured.
 [ -x /usr/bin/veg-broker ] || fail=1
 [ "$(state veg-broker.service)" = static ] || fail=1
 # Main + control + 64 workers + 64 watchdogs + 256 header readers = 386;
 # reserve the remainder of 512 for upstream/runtime helper threads.
-for setting in 'After=network.target incus.service' 'StartLimitIntervalSec=0' 'Restart=on-failure' 'RestartSec=2s' 'IPAddressAllow=10.231.0.0/16' 'TasksMax=512' 'KillSignal=SIGKILL' 'SuccessExitStatus=SIGKILL' 'User=root' 'UMask=0077' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' 'ProtectSystem=strict' 'ProtectHome=yes' 'PrivateDevices=yes' 'SystemCallFilter=@system-service' 'IPAddressDeny=any' 'IPAddressAllow=localhost' 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' 'StateDirectory=vegetableos/broker' 'StateDirectoryMode=0700' 'TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro' 'BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json /var/lib/vegetableos/cliproxyapi/broker-key'; do
+for setting in 'After=network.target incus.service' 'StartLimitIntervalSec=0' 'Restart=on-failure' 'RestartSec=2s' 'IPAddressAllow=10.231.0.0/16' 'TasksMax=512' 'KillSignal=SIGKILL' 'SuccessExitStatus=SIGKILL' 'User=root' 'UMask=0077' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' 'ProtectSystem=strict' 'ProtectHome=yes' 'PrivateDevices=yes' 'SystemCallFilter=@system-service' 'IPAddressDeny=any' 'IPAddressAllow=localhost' 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' 'StateDirectory=vegetableos/broker' 'StateDirectoryMode=0700' 'TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro' 'BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker/config.json /var/lib/vegetableos/cliproxyapi/broker-key'; do
   grep -qxF "$setting" /usr/lib/systemd/system/veg-broker.service || fail=1
 done
 
@@ -159,12 +162,14 @@ for setting in 'User=veg-hub' 'ExecCondition=/usr/bin/grep -qx hub /etc/vegetabl
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-hub.service || fail=1
 done
 
+grep -qxF 'd /var/lib/vegetableos-egress 0755 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || fail=1
+
 # The control socket is accessible only to the hub and authenticates SO_PEERCRED.
 getent passwd veg-hub >/dev/null || fail=1
 for setting in 'ListenStream=/run/vegetableos/node-control.sock' 'SocketMode=0600' 'SocketUser=veg-hub' 'Accept=yes' 'MaxConnections=16'; do
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-node-control.socket || fail=1
 done
-for setting in 'User=root' 'StandardInput=socket' 'ExecStart=/usr/bin/veg-node control socket' 'StandardOutput=journal' 'PrivateTmp=yes' 'ReadWritePaths=/etc/vegetableos/egress/workspaces /var/lib/vegetableos /run/vegetableos /run/incus /run/lock/lvm -/run/lvm'; do
+for setting in 'User=root' 'StandardInput=socket' 'ReadOnlyPaths=/etc/ssh/sshd_config -/etc/ssh/sshd_config.d -/etc/ssh/vegetableos-owner.keys -/etc/ssh/vegetableos-jump.keys -/etc/ssh/ssh_host_rsa_key -/etc/ssh/ssh_host_ecdsa_key -/etc/ssh/ssh_host_ed25519_key' 'ExecStart=/usr/bin/veg-node control socket' 'StandardOutput=journal' 'PrivateTmp=yes' 'ReadWritePaths=/etc/ssh /etc/vegetableos/broker /etc/vegetableos/egress/workspaces /var/lib/vegetableos /var/lib/vegetableos-egress /run/vegetableos /run/incus /run/lock/lvm -/run/lvm'; do
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-node-control@.service || fail=1
 done
 [ -x /usr/lib/systemd/system-generators/vegetableos-node-control ] || fail=1
@@ -261,5 +266,18 @@ done
 for consumer in vegetableos-monitoring.service vegetableos-snapshots.service veg-broker.service vegetableos-update-apply.service vegetableos-update-health.service; do
   grep '^Before=' "$boot_unit" | grep -qwF "$consumer" || fail=1
 done
+
+
+login="/usr/lib/systemd/system/vegetableos-model-login.service"
+for setting in 'NoNewPrivileges=yes' 'ProtectSystem=strict' 'ReadWritePaths=/var/lib/vegetableos/cliproxyapi /run/vegetableos' 'PrivateTmp=yes' 'ProtectHome=yes' 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' 'CapabilityBoundingSet=' 'MemoryDenyWriteExecute=yes'; do
+  grep -Fxq "$setting" "$login" || { echo "model-login missing $setting"; fail=1; }
+done
+
+# Restore only a previously approved route after reboot.
+route=/usr/lib/systemd/system/vegetableos-model-route.service
+for setting in 'Description=Restore the owner-approved ChatGPT model route' 'ConditionPathExists=/etc/vegetableos/broker/config.json' 'ConditionPathExists=/var/lib/vegetableos/cliproxyapi/ready' 'ConditionPathExists=!/var/lib/vegetableos/panic.json' 'Requires=vegetableos-incus-boot.service' 'ExecCondition=/usr/bin/jq -e ".route == \"subscription\" and .upstream == \"http://127.0.0.1:8317\"" /etc/vegetableos/broker/config.json' 'Wants=network-online.target' 'After=network-online.target vegetableos-incus-boot.service' 'Before=vegetableos-update-apply.service vegetableos-update-health.service vegetableos-hub.service' 'Type=oneshot' 'User=root' 'ExecCondition=/usr/libexec/vegetableos-cliproxyapi-check' 'ExecStart=/usr/bin/systemctl start cliproxyapi.service' 'ExecStart=/usr/bin/systemctl start veg-broker.service' 'RemainAfterExit=yes' 'UMask=0077' 'WantedBy=multi-user.target'; do
+  grep -qxF "$setting" "$route" || { echo "model-route missing $setting"; fail=1; }
+done
+[ "$(state vegetableos-model-route.service)" = enabled ] || { echo "model-route missing enabled state"; fail=1; }
 
 exit "$fail"

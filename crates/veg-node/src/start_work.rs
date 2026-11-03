@@ -1,0 +1,877 @@
+//! Narrow owner workspace requests. Root computes limits; the node consumes approval.
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{collections::BTreeMap, fs, io::Write, os::unix::fs::PermissionsExt};
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Create {
+    pub name: String,
+    pub template: String,
+    pub size_gib: u64,
+    pub vcpu: u16,
+    pub memory_gib: u16,
+}
+impl Create {
+    pub(crate) fn valid(&self) -> bool {
+        crate::workspace::validate_name(&self.name).is_ok()
+            && self.template == crate::workspace::TEMPLATE
+            && (1..=1024).contains(&self.size_gib)
+            && (1..=64).contains(&self.vcpu)
+            && (1..=256).contains(&self.memory_gib)
+    }
+    pub(crate) fn parameters(&self) -> Result<BTreeMap<String, String>, String> {
+        if !self.valid() {
+            return Err("invalid workspace request".into());
+        }
+        Ok(BTreeMap::from([(
+            "workspace".into(),
+            serde_json::to_string(self).map_err(|_| "invalid workspace request")?,
+        )]))
+    }
+    pub(crate) fn admit(&self) -> Result<(), String> {
+        #[cfg(test)]
+        if let Some(result) = crate::panic::effect("workspace-admit", json!(self)) {
+            return result.map(|_| ());
+        }
+        self.parameters()?;
+        crate::workspace::template_fingerprint()
+            .map_err(|e| veg_common::validation::workspace_prepare_message(&e).to_owned())?;
+        crate::panic::allow_operations().map_err(|e| {
+            if e.contains("panic") {
+                "Frost is active on this machine. Use your passkey to thaw it before creating a workspace.".to_owned()
+            } else {
+                veg_common::validation::workspace_prepare_message(&e).to_owned()
+            }
+        })?;
+        let (cpu, memory) =
+            capacity().map_err(|_| "This machine cannot provide the requested CPU or memory.")?;
+        if self.vcpu > cpu || self.memory_gib > memory {
+            return Err("This machine cannot provide the requested CPU or memory.".into());
+        }
+        if crate::workspace::get_instance(&self.name).map_err(|_| "Workspace storage is unavailable. Check this machine's storage pool and try again.")?.is_some()
+            || crate::changes_vm::workspace_profile(&self.name).map_err(|_| "Workspace storage is unavailable. Check this machine's storage pool and try again.")?.is_some()
+        {
+            return Err(format!("Workspace '{}' already exists. Find it under Garden or Machines → View machine → Workspaces.", self.name));
+        }
+        crate::pool::workspace_admit(self.size_gib).map_err(|e| pool_message(&e).to_owned())
+    }
+    pub(crate) fn create(&self) -> Result<Value, String> {
+        #[cfg(test)]
+        if let Some(result) = crate::panic::effect("workspace-create", json!(self)) {
+            return result;
+        }
+        crate::changes_vm::write_workspace_profile(&self.name, self.vcpu, self.memory_gib)?;
+        if let Err(error) = crate::workspace::lifecycle_size("create", &self.name, self.size_gib) {
+            if crate::workspace::get_instance(&self.name)?.is_none() {
+                crate::changes_vm::remove_workspace_profile(&self.name)?;
+            }
+            return Err(error);
+        }
+        Ok(json!({"status":"created","workspace":self.name}))
+    }
+}
+pub(crate) fn capacity() -> Result<(u16, u16), String> {
+    let cpu = u16::try_from(
+        std::thread::available_parallelism()
+            .map_err(|_| "CPU capacity unavailable")?
+            .get()
+            .min(64),
+    )
+    .map_err(|_| "CPU capacity unavailable")?;
+    let memory = fs::read_to_string("/proc/meminfo").map_err(|_| "memory capacity unavailable")?;
+    let kib = memory
+        .lines()
+        .find_map(|l| {
+            l.strip_prefix("MemTotal:")
+                .and_then(|s| s.split_whitespace().next())
+                .and_then(|s| s.parse::<u64>().ok())
+        })
+        .ok_or("memory capacity unavailable")?;
+    Ok((cpu, (kib / 1024 / 1024).min(256) as u16))
+}
+pub(crate) fn status() -> Result<Value, String> {
+    let (cpu, memory) = capacity()?;
+    let resources = crate::incus::resources();
+    let free = resources.as_ref().map_or(0, |r| {
+        r.space.total.saturating_sub(r.space.used) / (1024 * 1024 * 1024)
+    });
+    let workspaces = workspace_listing(
+        crate::incus::api("GET", "/instances?recursion=1", None, false),
+        &mut |name| {
+            crate::incus::api(
+                "GET",
+                &format!("/storage-pools/workspaces/volumes/custom/ws-{name}"),
+                None,
+                true,
+            )
+        },
+    );
+    let has_workspaces = workspaces.as_ref().is_some_and(|rows| !rows.is_empty());
+    // Installs from before the dedicated broker directory keep a config the broker no longer reads.
+    let legacy_model = legacy_broker(
+        std::path::Path::new("/etc/vegetableos/broker.json").exists(),
+        std::path::Path::new("/etc/vegetableos/broker/config.json").exists(),
+    );
+    let model = fs::read("/etc/vegetableos/broker/config.json")
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let model_configured = model
+        .as_ref()
+        .is_some_and(|v| v["route"] == "subscription" && v["upstream"] == "http://127.0.0.1:8317");
+    let model_ready = model_configured
+        && ["cliproxyapi.service", "veg-broker.service"]
+            .iter()
+            .all(|unit| {
+                std::process::Command::new("/usr/bin/systemctl")
+                    .args(["is-active", "--quiet", unit])
+                    .status()
+                    .is_ok_and(|s| s.success())
+            });
+    // A presentation hint from the last validated login. The checker writes expected.json;
+    // keep polling side-effect free and revalidate the store in prepare/apply instead.
+    let signed_in = std::path::Path::new("/var/lib/vegetableos/cliproxyapi/ready").is_file();
+    let template_status = crate::workspace::template_fingerprint();
+    let publisher_ready = fs::read_dir("/etc/vegetableos/publisher").is_ok_and(|entries| {
+        entries.flatten().any(|e| {
+            e.path().extension().is_some_and(|x| x == "json")
+                && veg_publisher::private_file(&e.path()).is_ok()
+        })
+    });
+    // No keys, token files, device codes or publisher configuration cross this boundary.
+    Ok(
+        json!({"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"templates":crate::panic::read_templates().unwrap_or_default(),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":{"state":if publisher_ready {"done"} else {"unavailable"},"reason":"Needs a one-time setup on the machine."},"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"On your computer, run veg workspace ssh-config NAME; add the output to ~/.ssh/config, then select veg-workspace-NAME in T3 Code SSH mode. The hub is a jump host only. Never use T3 Connect or account tokens in a guest."}}),
+    )
+}
+fn workspace_listing(
+    instances: Result<Option<Value>, String>,
+    volume: &mut impl FnMut(&str) -> Result<Option<Value>, String>,
+) -> Option<Vec<Value>> {
+    instances
+        .ok()
+        .flatten()
+        .and_then(|rows| list_workspaces(&rows, volume).ok())
+}
+#[test]
+fn unavailable_incus_keeps_workspace_status_available() {
+    let rows = workspace_listing(Err("private socket error".into()), &mut |_| {
+        panic!("no volumes without Incus")
+    });
+    assert_eq!(json!(rows), Value::Null);
+    let step = workspace_status(false, false, None);
+    assert_eq!(step["state"], "unavailable");
+    assert!(
+        step["reason"]
+            .as_str()
+            .unwrap()
+            .contains("Provision or repair")
+    );
+}
+// Presentation only: incomplete instances remain visible without passing lifecycle validation.
+fn list_workspaces(
+    instances: &Value,
+    volume: &mut impl FnMut(&str) -> Result<Option<Value>, String>,
+) -> Result<Vec<Value>, String> {
+    Ok(instances
+        .as_array()
+        .ok_or("invalid workspace listing")?
+        .iter()
+        .filter_map(|v| {
+            let name = v["name"].as_str()?.strip_prefix("ws-")?;
+            if crate::workspace::validate_name(name).is_err() {
+                return None;
+            }
+            let config = &v["expanded_config"];
+            let disk = volume(name).ok().flatten();
+            Some(json!({"name":name,"state":v["status"],
+            "size":disk.as_ref().map(|d| &d["config"]["size"]),
+            "cpus":config["limits.cpu"],"memory":config["limits.memory"],
+            "template":config["user.vegetableos.template"],"created_at":v["created_at"]}))
+        })
+        .collect::<Vec<_>>())
+}
+fn workspace_status(
+    has_workspaces: bool,
+    storage_ready: bool,
+    template_error: Option<&str>,
+) -> Value {
+    json!({"state": if has_workspaces {"done"} else if !storage_ready || template_error.is_some() {"unavailable"} else {"not started"},
+        "reason": if let Some(error) = template_error {format!("New workspaces need the template. {}", veg_common::validation::workspace_prepare_message(error))} else if !storage_ready {"Workspace storage is unavailable. Provision or repair it in machine settings.".to_owned()} else {String::new()}})
+}
+#[test]
+fn existing_workspaces_stay_done_without_template() {
+    let status = workspace_status(true, true, Some("workspace template missing"));
+    assert_eq!(status["state"], "done");
+    assert!(
+        status["reason"]
+            .as_str()
+            .unwrap()
+            .contains("New workspaces need the template")
+    );
+    assert_eq!(
+        workspace_status(false, true, Some("missing"))["state"],
+        "unavailable"
+    );
+}
+fn model_status(
+    config: Option<&Value>,
+    running: Option<bool>,
+    legacy: bool,
+    signed_in: bool,
+) -> Value {
+    // Offer the passkey update only for a running, signed-in route; otherwise the sign-in or
+    // service diagnostic below is the actionable state.
+    if signed_in
+        && running == Some(true)
+        && config.is_some_and(|v| v["models"] != json!([veg_common::DEFAULT_MODEL]))
+    {
+        return json!({"state":"in progress","update_required":true,
+            "reason":format!("Update the ChatGPT route to {} with your passkey.", veg_common::DEFAULT_MODEL)});
+    }
+    chatgpt_status(running, legacy, signed_in)
+}
+
+fn chatgpt_status(model_running: Option<bool>, legacy_model: bool, signed_in: bool) -> Value {
+    json!({"state":if model_running == Some(true) {"done"} else if model_running == Some(false) && !signed_in && !legacy_model {"not started"} else if legacy_model || model_running.is_some() {"unavailable"} else if signed_in {"in progress"} else {"not started"},"reason":if legacy_model {"An older ChatGPT setup was found at /etc/vegetableos/broker.json. Move it to /etc/vegetableos/broker/config.json on the machine, then restart veg-broker."} else if model_running == Some(true) {"Connected. Canopy does not check whether your subscription is active."} else if model_running == Some(false) && !signed_in {"Sign in again to connect ChatGPT."} else if model_running == Some(false) {"ChatGPT is configured but not running. cliproxyapi.service or veg-broker.service is inactive. Check vegetableos-model-route.service on the machine and restart it after resolving any skipped condition or service error."} else if signed_in {"Signed in. Turn it on with your passkey."} else {"Sign in to connect ChatGPT."}})
+}
+#[test]
+fn stale_route_update_waits_for_sign_in_and_services() {
+    let stale = json!({"models":["gpt-5-codex"]});
+    assert_eq!(
+        model_status(Some(&stale), Some(true), false, true)["update_required"],
+        true
+    );
+    for (running, signed_in, state) in [
+        (Some(false), false, "not started"),
+        (Some(false), true, "unavailable"),
+        (None, true, "in progress"),
+    ] {
+        let status = model_status(Some(&stale), running, false, signed_in);
+        assert!(status.get("update_required").is_none());
+        assert_eq!(status["state"], state);
+    }
+}
+#[test]
+fn signed_in_is_distinct_from_enabled() {
+    assert_eq!(chatgpt_status(None, false, true)["state"], "in progress");
+    assert_eq!(chatgpt_status(None, false, false)["state"], "not started");
+    assert_eq!(chatgpt_status(Some(true), false, true)["state"], "done");
+    assert_eq!(chatgpt_status(None, true, true)["state"], "unavailable");
+}
+
+/// A pre-directory install keeps `/etc/vegetableos/broker.json`, which the broker no longer reads.
+fn legacy_broker(old_config: bool, new_config: bool) -> bool {
+    old_config && !new_config
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn legacy_broker_config_is_reported_only_without_the_new_one() {
+        assert!(legacy_broker(true, false));
+        assert!(!legacy_broker(true, true));
+        assert!(!legacy_broker(false, false));
+        assert!(!legacy_broker(false, true));
+    }
+    #[test]
+    fn closed_workspace_request_and_size_bounds() {
+        let good = json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8});
+        assert!(
+            serde_json::from_value::<Create>(good.clone())
+                .unwrap()
+                .valid()
+        );
+        for (key, value) in [
+            ("name", json!("../bad")),
+            ("template", json!("remote:latest")),
+            ("size_gib", json!(0)),
+            ("size_gib", json!(1025)),
+            ("vcpu", json!(0)),
+            ("memory_gib", json!(257)),
+            ("assertion", json!({})),
+        ] {
+            let mut bad = good.clone();
+            bad[key] = value;
+            assert!(serde_json::from_value::<Create>(bad).map_or(true, |r| !r.valid()));
+        }
+        assert_eq!(crate::workspace::DEFAULT_SIZE_GIB, 64);
+    }
+}
+
+fn route_parameters(
+    bytes: Option<&[u8]>,
+    epoch_day: u64,
+) -> Result<BTreeMap<String, String>, String> {
+    // Absent is a domain-separated state, never the digest of empty file bytes.
+    let previous_digest = bytes.map_or_else(
+        || veg_common::identity::digest_hex(b"vegetableos:model-route:previous-state:absent:v1"),
+        veg_common::identity::digest_hex,
+    );
+    let mut config: Value = match bytes {
+        Some(bytes) => {
+            serde_json::from_slice(bytes).map_err(|_| "broker configuration unavailable")?
+        }
+        None => json!({
+            "state_dir":"/var/lib/vegetableos/broker",
+            "workspace_dir":"/var/lib/vegetableos/snapshots",
+            "epoch_day":epoch_day,
+            "listen":format!("{}:{}", veg_common::egress::HOST, veg_common::egress::BROKER_PORT),
+            "guest_bridge_address":veg_common::egress::HOST,
+            "header_readers_per_peer":4,
+            "max_workspaces":16,
+            "workspace_concurrency":4,
+            "upstream_total_seconds":1800,
+            "task_limit":{"dollars_micros":0,"tokens":1_000_000,"requests":100},
+            "day_limit":{"dollars_micros":0,"tokens":10_000_000,"requests":1000},
+            "default_output_tokens":8192,
+            "max_output_tokens":131_072,
+            "max_input_tokens":131_072
+        }),
+    };
+    if !config.is_object()
+        || [
+            "task_limit",
+            "day_limit",
+            "max_output_tokens",
+            "max_input_tokens",
+        ]
+        .iter()
+        .any(|k| config.get(k).is_none())
+    {
+        return Err("broker quotas unavailable".into());
+    }
+    config["route"] = json!("subscription");
+    config["upstream"] = json!("http://127.0.0.1:8317");
+    config["credential_file"] = json!("/var/lib/vegetableos/cliproxyapi/broker-key");
+    config["models"] = json!([veg_common::DEFAULT_MODEL]);
+    config["price_micros"] = json!(0);
+    let mut parameters = BTreeMap::from([
+        ("previous_digest".into(), previous_digest),
+        ("broker_config".into(), config.to_string()),
+    ]);
+    if bytes.is_none() {
+        parameters.insert("previous_state".into(), "absent".into());
+    }
+    Ok(parameters)
+}
+pub(crate) fn require_model_route(
+    op: &veg_common::authz::Operation,
+    current: &BTreeMap<String, String>,
+) -> Result<(), String> {
+    if op.target != "node" || &op.parameters != current {
+        return Err("model route drift".into());
+    }
+    Ok(())
+}
+pub(crate) fn model_route() -> Result<BTreeMap<String, String>, String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("model-rebuild", Value::Null) {
+        return serde_json::from_value(result?).map_err(|e| e.to_string());
+    }
+    model_route_at(
+        std::path::Path::new("/etc/vegetableos/broker/config.json"),
+        std::path::Path::new("/etc/vegetableos/broker.json"),
+        &crate::panic::broker_state(),
+    )
+}
+fn model_route_at(
+    path: &std::path::Path,
+    legacy: &std::path::Path,
+    state: &std::path::Path,
+) -> Result<BTreeMap<String, String>, String> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            // A legacy config must be migrated, never silently replaced with fresh quotas.
+            match fs::symlink_metadata(legacy) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    match fs::symlink_metadata(state) {
+                        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                            route_parameters(None, veg_broker::now() / 86400)
+                        }
+                        _ => Err(
+                            "existing broker state requires restoring its configuration first"
+                                .into(),
+                        ),
+                    }
+                }
+                _ => Err("migrate legacy broker configuration first".into()),
+            }
+        }
+        _ => {
+            veg_publisher::private_file(path)?;
+            route_parameters(
+                Some(&fs::read(path).map_err(|_| "broker configuration unavailable")?),
+                veg_broker::now() / 86400,
+            )
+        }
+    }
+}
+pub(crate) fn check_model_containment() -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("network-check", Value::Null) {
+        return result.map(|_| ());
+    }
+    crate::net::check()
+}
+pub(crate) fn check_model() -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("model-store", Value::Null) {
+        return result.map(|_| ());
+    }
+    if !std::path::Path::new("/var/lib/vegetableos/cliproxyapi/ready").is_file() {
+        return Err("sign in first".into());
+    }
+    if !std::process::Command::new("/usr/libexec/vegetableos-cliproxyapi-check")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|s| s.success())
+    {
+        return Err("model store validation failed".into());
+    }
+    Ok(())
+}
+pub(crate) fn apply_model(
+    op: &veg_common::authz::Operation,
+    consume: impl FnOnce() -> Result<(), String>,
+) -> Result<Value, String> {
+    #[cfg(test)]
+    if let Some(stage) = crate::panic::effect("model-stage", json!(op)) {
+        stage?;
+        require_model_route(op, &model_route()?)?;
+        consume()?;
+        crate::panic::allow_operations()?;
+        crate::panic::effect("model-replace", json!(op)).unwrap()?;
+        return activate_model();
+    }
+    install_model_at(
+        std::path::Path::new("/etc/vegetableos/broker"),
+        op,
+        (0, 0),
+        || {
+            require_model_route(op, &model_route()?)?;
+            consume()?;
+            // dispatch holds the operation lock; panic barriers are checked after consumption.
+            crate::panic::allow_operations()
+        },
+    )?;
+    activate_model()
+}
+/// Stage and validate before the final drift/approval check, then install atomically.
+fn install_model_at(
+    directory: &std::path::Path,
+    op: &veg_common::authz::Operation,
+    owner: (u32, u32),
+    before_install: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    let mut temp = tempfile::NamedTempFile::new_in(directory).map_err(|_| "route write failed")?;
+    temp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|_| "route write failed")?;
+    temp.write_all(op.parameters["broker_config"].as_bytes())
+        .map_err(|_| "route write failed")?;
+    temp.as_file()
+        .sync_all()
+        .map_err(|_| "route write failed")?;
+    let config = veg_broker::Config::load_owned(temp.path(), owner)?;
+    veg_broker::proxy::validate_upstream(&config, owner)?;
+    config.validate_policy()?;
+    before_install()?;
+    let destination = directory.join("config.json");
+    if op
+        .parameters
+        .get("previous_state")
+        .is_some_and(|s| s == "absent")
+    {
+        temp.persist_noclobber(destination)
+            .map_err(|_| "route write failed or model route drift")?;
+    } else {
+        temp.persist(destination)
+            .map_err(|_| "route write failed")?;
+    }
+    fs::File::open(directory)
+        .and_then(|dir| dir.sync_all())
+        .map_err(|_| "route directory sync failed".into())
+}
+fn activate_model() -> Result<Value, String> {
+    for args in [
+        vec!["daemon-reload"],
+        vec!["start", "cliproxyapi.service"],
+        vec!["start", "veg-broker.service"],
+        vec!["restart", "veg-broker.service"],
+    ] {
+        #[cfg(test)]
+        if let Some(result) = crate::panic::effect("model-start", json!(args)) {
+            result?;
+            continue;
+        }
+        if !std::process::Command::new("/usr/bin/systemctl")
+            .args(args)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return Err("route configured; service activation failed".into());
+        }
+    }
+    Ok(json!({"status":"configured and active","subscription_health_checked":false}))
+}
+#[test]
+fn absent_route_has_exact_canonical_config_and_valid_broker_policy() {
+    let day = veg_broker::now() / 86400;
+    let parameters = route_parameters(None, day).unwrap();
+    let expected = json!({
+        "state_dir":"/var/lib/vegetableos/broker",
+        "workspace_dir":"/var/lib/vegetableos/snapshots",
+        "epoch_day":day,
+        "listen":"10.231.0.1:8444",
+        "guest_bridge_address":"10.231.0.1",
+        "header_readers_per_peer":4,"max_workspaces":16,"workspace_concurrency":4,
+        "upstream_total_seconds":1800,
+        "route":"subscription","upstream":"http://127.0.0.1:8317",
+        "credential_file":"/var/lib/vegetableos/cliproxyapi/broker-key",
+        "models":[veg_common::DEFAULT_MODEL],"price_micros":0,
+        "task_limit":{"dollars_micros":0,"tokens":1_000_000,"requests":100},
+        "day_limit":{"dollars_micros":0,"tokens":10_000_000,"requests":1000},
+        "default_output_tokens":8192,"max_output_tokens":131_072,"max_input_tokens":131_072
+    });
+    assert_eq!(
+        parameters,
+        BTreeMap::from([
+            ("previous_state".into(), "absent".into()),
+            (
+                "previous_digest".into(),
+                veg_common::identity::digest_hex(
+                    b"vegetableos:model-route:previous-state:absent:v1"
+                )
+            ),
+            ("broker_config".into(), expected.to_string()),
+        ])
+    );
+    let config: veg_broker::Config = serde_json::from_str(&parameters["broker_config"]).unwrap();
+    config.validate_policy().unwrap();
+    veg_broker::route::subscription_origin(&config).unwrap();
+    assert!(config.valid_listen());
+    assert_ne!(
+        parameters["previous_digest"],
+        veg_common::identity::digest_hex(b"")
+    );
+}
+#[test]
+fn absent_route_refuses_appearing_config_and_day_or_limit_drift() {
+    let parameters = route_parameters(None, 20757).unwrap();
+    let op = veg_common::authz::Operation {
+        kind: "model-route".into(),
+        node: "a".into(),
+        target: "node".into(),
+        parameters: parameters.clone(),
+        id: [1; 32],
+        expires: 100,
+    };
+    require_model_route(&op, &route_parameters(None, 20757).unwrap()).unwrap();
+    let bytes = parameters["broker_config"].as_bytes();
+    assert!(require_model_route(&op, &route_parameters(Some(bytes), 20757).unwrap()).is_err());
+    let mut changed: Value = serde_json::from_slice(bytes).unwrap();
+    changed["task_limit"]["tokens"] = json!(42);
+    assert!(
+        require_model_route(
+            &op,
+            &route_parameters(Some(changed.to_string().as_bytes()), 20757).unwrap()
+        )
+        .is_err()
+    );
+    assert!(require_model_route(&op, &route_parameters(None, 20758).unwrap()).is_err());
+    let mut no_absent = parameters.clone();
+    no_absent.remove("previous_state");
+    assert!(require_model_route(&op, &no_absent).is_err());
+    // Existing configuration retains every non-route setting and the original parameter shape.
+    let existing = route_parameters(Some(changed.to_string().as_bytes()), 20758).unwrap();
+    assert_eq!(existing.len(), 2);
+    assert_eq!(existing["broker_config"], changed.to_string());
+}
+#[test]
+fn route_binds_previous_bytes_and_retains_quotas() {
+    let a=br#"{"task_limit":{"tokens":5},"day_limit":{"tokens":10},"max_output_tokens":100,"max_input_tokens":1000}"#;
+    let p = route_parameters(Some(a), 1).unwrap();
+    let c: Value = serde_json::from_str(&p["broker_config"]).unwrap();
+    assert_eq!(c["task_limit"]["tokens"], 5);
+    assert_eq!(c["upstream"], "http://127.0.0.1:8317");
+    let mut b = a.to_vec();
+    b.push(b' ');
+    assert_ne!(p, route_parameters(Some(&b), 1).unwrap());
+    assert!(route_parameters(Some(b"{}"), 1).is_err());
+}
+#[test]
+fn route_refuses_config_digest_and_target_drift() {
+    let bytes = br#"{"task_limit":{},"day_limit":{},"max_output_tokens":10,"max_input_tokens":20}"#;
+    let parameters = route_parameters(Some(bytes), 1).unwrap();
+    let op = veg_common::authz::Operation {
+        kind: "model-route".into(),
+        node: "a".into(),
+        target: "node".into(),
+        parameters: parameters.clone(),
+        id: [1; 32],
+        expires: 100,
+    };
+    assert!(require_model_route(&op, &parameters).is_ok());
+    for key in ["previous_digest", "broker_config"] {
+        let mut changed = op.clone();
+        changed.parameters.insert(key.into(), "tampered".into());
+        assert!(require_model_route(&changed, &parameters).is_err());
+    }
+    let mut changed = op;
+    changed.target = "other".into();
+    assert!(require_model_route(&changed, &parameters).is_err());
+}
+
+fn pool_message(error: &str) -> &'static str {
+    if error.starts_with("POOL-REFUSED:") {
+        "There is not enough safe storage capacity for this workspace. Free space or choose a smaller size."
+    } else {
+        "Workspace storage is unavailable. Check this machine's storage pool and try again."
+    }
+}
+#[test]
+fn workspace_pool_failures_are_safe_and_actionable() {
+    for error in [
+        "POOL-REFUSED: requested storage headroom would reach 85%",
+        "POOL-REFUSED: data=90%; threshold 85%",
+        "failed /internal/path secret",
+        "workspace pool has not been provisioned",
+    ] {
+        let message = pool_message(error);
+        assert_eq!(
+            veg_common::validation::workspace_prepare_message(message),
+            message
+        );
+        assert_eq!(
+            message.contains("not enough"),
+            error.starts_with("POOL-REFUSED:")
+        );
+        assert!(!message.contains("/internal/path"));
+    }
+}
+
+#[test]
+fn bootstrap_requires_truly_absent_state_and_reinstalled_config_keeps_quotas() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config.json");
+    let legacy = dir.path().join("legacy.json");
+    let state = dir.path().join("state");
+    assert_eq!(
+        model_route_at(&config, &legacy, &state).unwrap()["previous_state"],
+        "absent"
+    );
+    fs::create_dir(&state).unwrap();
+    fs::write(state.join("tokens.json"), "{}").unwrap();
+    assert!(model_route_at(&config, &legacy, &state).is_err());
+    // Canonical replacement of an existing config preserves its limits and epoch.
+    let mut old: Value =
+        serde_json::from_str(&route_parameters(None, 123).unwrap()["broker_config"]).unwrap();
+    old["task_limit"]["tokens"] = json!(234_567);
+    let params = route_parameters(Some(old.to_string().as_bytes()), 456).unwrap();
+    assert!(!params.contains_key("previous_state"));
+    let new: Value = serde_json::from_str(&params["broker_config"]).unwrap();
+    assert_eq!(new["task_limit"]["tokens"], 234_567);
+    assert_eq!(new["epoch_day"], 123);
+}
+
+#[test]
+fn absent_config_with_leftover_epoch_refuses_before_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("broker");
+    fs::create_dir(&state).unwrap();
+    for epoch in ["123", "invalid"] {
+        fs::write(state.join("epoch"), epoch).unwrap();
+        assert_eq!(
+            model_route_at(
+                &dir.path().join("config.json"),
+                &dir.path().join("legacy.json"),
+                &state
+            ),
+            Err("existing broker state requires restoring its configuration first".into())
+        );
+    }
+}
+
+#[test]
+fn staged_model_install_validates_and_preserves_atomic_install_semantics() {
+    use std::os::unix::fs::MetadataExt;
+    // The real loader rejects group/world-writable ancestors, including /tmp.
+    let dir = tempfile::tempdir_in(std::env::current_dir().unwrap()).unwrap();
+    let metadata = fs::metadata(dir.path()).unwrap();
+    let owner = (metadata.uid(), metadata.gid());
+    let mut config: Value =
+        serde_json::from_str(&route_parameters(None, 0).unwrap()["broker_config"]).unwrap();
+    // No credentials are opened by this test.
+    config["credential_file"] = Value::Null;
+    let mut op = veg_common::authz::Operation {
+        kind: "model-route".into(),
+        node: "a".into(),
+        target: "node".into(),
+        parameters: BTreeMap::from([
+            ("previous_state".into(), "absent".into()),
+            ("broker_config".into(), config.to_string()),
+        ]),
+        id: [1; 32],
+        expires: 100,
+    };
+    let destination = dir.path().join("config.json");
+    install_model_at(dir.path(), &op, owner, || Ok(())).unwrap();
+    assert_eq!(
+        fs::read_to_string(&destination).unwrap(),
+        config.to_string()
+    );
+    assert_eq!(fs::metadata(&destination).unwrap().mode() & 0o777, 0o600);
+    fs::remove_file(&destination).unwrap();
+    // A concurrent creator wins even after the final drift check succeeds.
+    assert!(
+        install_model_at(dir.path(), &op, owner, || {
+            fs::write(&destination, "concurrent config").unwrap();
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(
+        fs::read_to_string(&destination).unwrap(),
+        "concurrent config"
+    );
+    op.parameters.remove("previous_state");
+    install_model_at(dir.path(), &op, owner, || Ok(())).unwrap();
+    assert_eq!(
+        fs::read_to_string(&destination).unwrap(),
+        config.to_string()
+    );
+    // Each staged validation must fail before the approval callback or replacement.
+    for invalid in [
+        "not JSON".to_owned(),
+        {
+            let mut c = config.clone();
+            c["upstream"] = json!("https://example.com");
+            c.to_string()
+        },
+        {
+            let mut c = config.clone();
+            c["guest_bridge_address"] = json!("::ffff:127.0.0.1");
+            c.to_string()
+        },
+    ] {
+        op.parameters.insert("broker_config".into(), invalid);
+        assert!(
+            install_model_at(dir.path(), &op, owner, || panic!(
+                "invalid config consumed approval"
+            ))
+            .is_err()
+        );
+        assert_eq!(
+            fs::read_to_string(&destination).unwrap(),
+            config.to_string()
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
+    // File ownership validation is also applied to the staged config.
+    op.parameters
+        .insert("broker_config".into(), config.to_string());
+    assert!(
+        install_model_at(dir.path(), &op, (owner.0 + 1, owner.1), || panic!(
+            "unsafe file consumed approval"
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn listing_includes_incomplete_stopped_workspaces_with_runtime_limits() {
+    let rows = list_workspaces(&json!([
+        {"name":"ws-test","status":"Stopped","created_at":"2026-11-03T10:00:00Z", "expanded_config":{"limits.cpu":"4","limits.memory":"8GiB","user.vegetableos.template":"test-template"}},
+        {"name":"op-operator"}, {"name":"ws-partial","status":"Stopped"}
+    ]), &mut |name| {
+        if name == "test" { Ok(Some(json!({"config":{"size":"64GiB"}}))) } else { Err("missing volume".into()) }
+    }).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        rows[0],
+        json!({"name":"test","state":"Stopped","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
+    );
+    assert_eq!(rows[1]["name"], "partial");
+    assert!(rows[1]["size"].is_null());
+}
+
+#[test]
+fn configured_model_requires_both_services_running() {
+    let status = chatgpt_status(Some(false), false, true);
+    assert_eq!(status["state"], "unavailable");
+    assert!(
+        status["reason"]
+            .as_str()
+            .unwrap()
+            .contains("configured but not running")
+    );
+    assert!(
+        status["reason"]
+            .as_str()
+            .unwrap()
+            .contains("veg-broker.service")
+    );
+    assert_eq!(chatgpt_status(Some(true), false, true)["state"], "done");
+}
+
+#[test]
+fn configured_model_without_ready_marker_prompts_sign_in_again() {
+    let status = chatgpt_status(Some(false), false, false);
+    assert_eq!(status["state"], "not started");
+    assert_eq!(status["reason"], "Sign in again to connect ChatGPT.");
+}
+
+#[test]
+fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
+    let mut old: Value =
+        serde_json::from_str(&route_parameters(None, 123).unwrap()["broker_config"]).unwrap();
+    old["models"] = json!(["gpt-5-codex"]);
+    old["task_limit"]["tokens"] = json!(234_567);
+    let status = model_status(Some(&old), Some(true), false, true);
+    assert_eq!(status["state"], "in progress");
+    assert_eq!(status["update_required"], true);
+    assert!(
+        status["reason"]
+            .as_str()
+            .unwrap()
+            .contains(veg_common::DEFAULT_MODEL)
+    );
+    let bytes = old.to_string();
+    let parameters = route_parameters(Some(bytes.as_bytes()), 456).unwrap();
+    assert_eq!(
+        parameters["previous_digest"],
+        veg_common::identity::digest_hex(bytes.as_bytes())
+    );
+    let new: Value = serde_json::from_str(&parameters["broker_config"]).unwrap();
+    assert_eq!(new["models"], json!([veg_common::DEFAULT_MODEL]));
+    for key in [
+        "task_limit",
+        "day_limit",
+        "max_output_tokens",
+        "max_input_tokens",
+        "epoch_day",
+    ] {
+        assert_eq!(new[key], old[key]);
+    }
+    assert_eq!(
+        model_status(Some(&new), Some(true), false, true)["state"],
+        "done"
+    );
+    let op = veg_common::authz::Operation {
+        kind: "model-route".into(),
+        node: "a".into(),
+        target: "node".into(),
+        parameters: parameters.clone(),
+        id: [1; 32],
+        expires: 100,
+    };
+    require_model_route(&op, &parameters).unwrap();
+    assert!(
+        require_model_route(
+            &op,
+            &route_parameters(Some(new.to_string().as_bytes()), 456).unwrap()
+        )
+        .is_err()
+    );
+}

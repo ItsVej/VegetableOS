@@ -212,13 +212,22 @@ impl Agent {
         if self.reply.is_null() {
             self.reply = self.completed.try_recv().unwrap_or(serde_json::Value::Null);
         }
-        if let Ok(command) = send(&self.reply) {
+        expire_device_reply(&mut self.reply);
+        let delivery = send(&self.reply);
+        // A device code is never retained for retry after a failed delivery.
+        if self.reply["result"].get("code").is_some() {
+            self.reply["result"] = serde_json::json!({"state":"expired"});
+        }
+        if let Ok(command) = delivery {
             self.reply = serde_json::Value::Null;
             if let (Some(id), Ok(args)) = (
                 command.get("id"),
                 serde_json::from_value::<Vec<String>>(command["args"].clone()),
             ) {
-                if args.first().is_some_and(|a| a == "panic") {
+                if args.first().is_some_and(|a| a == "model-login") {
+                    // Device replies bypass the ordinary completion/retry queue.
+                    self.reply = serde_json::json!({"id":id,"result":(self.run)(args)});
+                } else if args.first().is_some_and(|a| a == "panic") {
                     let results = self.results.clone();
                     let id = id.clone();
                     let run = self.run;
@@ -231,6 +240,28 @@ impl Agent {
             }
         }
     }
+}
+fn expire_device_reply(reply: &mut serde_json::Value) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(u64::MAX, |d| d.as_secs());
+    if reply["result"].get("code").is_some()
+        && reply["result"]["expires_at"]
+            .as_u64()
+            .is_none_or(|expiry| expiry <= now)
+    {
+        reply["result"] = serde_json::json!({"state":"expired"});
+    }
+}
+#[test]
+fn device_replies_expire_without_replaying_codes() {
+    let mut reply = serde_json::json!({"id":1,"result":{"state":"waiting","code":"SYNTHETIC-CODE","expires_at":0}});
+    expire_device_reply(&mut reply);
+    assert_eq!(reply["result"], serde_json::json!({"state":"expired"}));
+    let mut agent = Agent::with_runner(|_| serde_json::Value::Null);
+    agent.reply = serde_json::json!({"id":1,"result":{"state":"waiting","code":"SYNTHETIC-CODE","expires_at":u64::MAX}});
+    agent.poll(|_| Err("offline".into()));
+    assert!(!agent.reply.to_string().contains("SYNTHETIC-CODE"));
 }
 fn execute(args: Vec<String>) -> serde_json::Value {
     // `control socket` and `control generate` are host setup entry points, never relay verbs.

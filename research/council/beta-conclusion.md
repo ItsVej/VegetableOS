@@ -451,6 +451,27 @@ All of the following must hold.
 
 55. **Owner user and operator shell (2026-11-03, founder decision).** Installed machines have an owner-selected non-root wheel user, home `/var/home/<user>` and fish shell. Owner keys and passwordless sudo replace root SSH; root's password is locked. Optional console passwords are hashed locally (yescrypt or SHA-512 crypt); plaintext never reaches VEGCONFIG. Old media remain readable. Existing installs retain root key login until `sudo veg-node owner-user <name>` migrates their keys. A boot unit validates SSH policy before sshd starts. The operator kit gains fzf, zoxide and strictly local Atuin history; Starship, eza and bat configure only interactive shells. This extends decision 32; decision 33's agent toolkit stays in guests, and decision 51's restricted jump account remains separate.
 
+56. **Start work from Canopy (2026-11-03, founder request).** Today offers a short
+    Get started checklist and persistent workspace/task actions. Connections keep
+    credentials on the host. Device login requires Access plus a live passkey
+    session. Implemented browser device login keeps URL/code only in memory,
+    bound to the initiating session, with one concurrent login, cancellation and
+    a four-minute timeout. Enabling a model route widens the envelope and requires a
+    node-verified passkey operation binding the exact broker config and previous
+    state digest. Done means configured route plus active adapter, not subscription
+    health. GitHub manifest provisioning and live T3 detection remain deferred.
+    New workspace creation also requires a
+    node-verified resource-bound operation. GitHub repository/publish binding
+    retains its existing passkey rules. T3 uses the hub jump host and SSH mode
+    only (decisions 37, 42 and 51). Starting work selects an existing owner-defined
+    template, with the same node checks as fleet MCP start_task; template edits
+    still require a passkey. No free-form task intake is added. Owner-session
+    Start/Stop of an existing, already-approved workspace (2026-11-03) reuses the
+    same node lifecycle checks (panic, restore barrier, admission) and widens
+    nothing: a broker pause survives a restart, frozen VMs stay frozen, and the
+    fleet MCP cannot reach these verbs. This extends
+    decision 4 and row 15 to allow explicit owner template selection in Canopy.
+
 ## Post-beta queue
 
 1. Kubernetes `agent-sandbox` SandboxTemplates

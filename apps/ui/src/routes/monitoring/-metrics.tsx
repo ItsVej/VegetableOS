@@ -178,13 +178,16 @@ export function NodeMetrics({
           </li>
         ))}
       </ul>
-      <h3>Workspaces</h3>
-      <ul className="workspace-list">
-        {(host.data?.workspaces ?? []).map((workspaceName) => (
-          <li key={workspaceName}>{workspaceName}</li>
-        ))}
-      </ul>
-      {children}
+      {children ?? (
+        <>
+          <h3>Running workspaces</h3>
+          <ul className="workspace-list">
+            {(host.data?.workspaces ?? []).map((workspaceName) => (
+              <li key={workspaceName}>{workspaceName}</li>
+            ))}
+          </ul>
+        </>
+      )}
       <details>
         <summary>Technical details</summary>
         <p>

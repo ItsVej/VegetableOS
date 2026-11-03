@@ -1,0 +1,490 @@
+{
+  "grammar_sha256": "82e128e7890a5c83ec30e1950de5ddafd68775cfc03de7cfe5d6ee95c143c191",
+  "verbs": {
+    "adoption-fence": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "adoption-sign": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "bootstrap": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "adoption-mint": {
+      "writes": ["/var/lib/vegetableos/adoption-mints.jsonl"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "templates": {
+      "writes": ["/run/vegetableos/operation.lock"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "start-work-status": {
+      "writes": ["/run/vegetableos/operation.lock"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "bot-status": {
+      "writes": ["/run/vegetableos/operation.lock"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "paused-tasks": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-model-route": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-thaw": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-clear-pause": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-template": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-workspace": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "request-bot": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "model-login": {
+      "writes": ["/run/vegetableos/operation.lock", "/run/vegetableos"],
+      "services": ["start vegetableos-model-login.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "panic": {
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos", "/run/vegetableos"],
+      "services": ["stop veg-broker.service (fallback)"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/panic": {
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos", "/run/vegetableos"],
+      "services": ["stop veg-broker.service (fallback)"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/thaw": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos",
+        "/run/vegetableos"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/clear-pause": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos",
+        "/run/vegetableos"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/template-edit": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos",
+        "/run/vegetableos"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/workspace-create": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite"
+      ],
+      "services": ["reload sshd.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/model-route": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/etc/vegetableos/broker/config.json",
+        "/etc/vegetableos/broker/.staged"
+      ],
+      "services": ["daemon-reload", "start cliproxyapi.service", "start/restart veg-broker.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/restore": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/run/incus",
+        "/run/lock/lvm",
+        "/run/lvm"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/change-set": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos/changes",
+        "/etc/vegetableos/egress/workspaces"
+      ],
+      "services": ["reload sshd.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/egress": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/run/vegetableos",
+        "/etc/vegetableos/egress/workspaces"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/publish": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/run/vegetableos"
+      ],
+      "services": [
+        "publisher paths: generated root-validated ReadWritePaths under /var/lib (control.rs tests)"
+      ],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/nodes": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/status": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/ledger_query": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/list_tasks": {
+      "writes": ["/run/vegetableos/operation.lock"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/start_task": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>"
+      ],
+      "services": ["reload sshd.service (start only)"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/stop_task": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>"
+      ],
+      "services": ["reload sshd.service (start only)"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/checkpoint": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>"
+      ],
+      "services": ["reload sshd.service (start only)"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/propose_change": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos/changes"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/install_recipe": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos/changes"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/add_skill": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos/changes"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "update-check": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "update-status": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "update-prepare": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos/update.json"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "update-consume": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos/update.json"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "update-apply": {
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/update.json"],
+      "services": ["start --no-block vegetableos-update-apply.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "update-stage": {
+      "writes": [],
+      "services": ["start vegetableos-update-stage.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "update-undo": {
+      "writes": [],
+      "services": ["start vegetableos-update-undo.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "update-packages": {
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "update-packages-all": {
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-start": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>",
+        "/run/vegetableos/workspace.lock",
+        "/run/vegetableos",
+        "/var/lib/vegetableos"
+      ],
+      "services": ["reload sshd.service (start only)"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-stop": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>",
+        "/run/vegetableos/workspace.lock",
+        "/run/vegetableos",
+        "/var/lib/vegetableos"
+      ],
+      "services": ["reload sshd.service (start only)"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    }
+  },
+  "boot_only": {
+    "entrypoints": ["incus-boot", "incus-fence"],
+    "kernel_modules": ["br_netfilter", "nf_conntrack_bridge"],
+    "sysctl_writes": [
+      "net.bridge.bridge-nf-call-iptables=1",
+      "net.bridge.bridge-nf-call-ip6tables=1",
+      "net.ipv4.conf.default.forwarding=0",
+      "net.ipv4.conf.vegbr-{ws,op,bot,ci}.forwarding=0"
+    ]
+  },
+  "sandbox_audit": {
+    "kernel_modules": "Boot only; runtime network setup checks loaded modules.",
+    "kernel_tunables": "Boot only; runtime checks bridge hooks and per-interface forwarding.",
+    "control_groups": "No direct cgroup writes; VM limits go through the Incus Unix API.",
+    "namespaces": "No direct namespace creation; Incus owns guest isolation.",
+    "clock_hostname_kernel_logs": "No writes in closed node-control verbs.",
+    "network": "nftables uses allowed netlink; Incus uses the allowed Unix socket.",
+    "services": "Service operations are delegated to systemd; writable paths remain bounded per verb."
+  }
+}

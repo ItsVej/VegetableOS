@@ -26,3 +26,8 @@ enable vegetableos-fleet-agent.service
 enable vegetableos-adoption-config.service
 enable vegetableos-adoption-config.timer
 enable vegetableos-activation.path
+
+# Only the gated route restorer is enabled; services remain owner opt-in.
+enable vegetableos-model-route.service
+disable veg-broker.service
+disable cliproxyapi.service

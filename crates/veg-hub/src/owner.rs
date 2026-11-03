@@ -277,7 +277,7 @@ async fn fetch_keys(config: &OwnerAccess) -> Result<(Vec<Value>, u64), Failure> 
 fn cookie(token: &str) -> String {
     format!("{COOKIE}={token}; Path=/; Max-Age={TTL}; Secure; HttpOnly; SameSite=Strict")
 }
-fn session_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
     let mut matches = headers
         .get("cookie")?
         .to_str()

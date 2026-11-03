@@ -1,8 +1,10 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
 import { Gauge, NodeMetrics } from "@/routes/monitoring/-metrics";
 import { relativeTime } from "./records";
+import { WorkspaceAction } from "./workspace-action";
+import type { Setup } from "./start-work";
 import { Icon } from "./shell";
 import { type Machine, VegIcon } from "./vegetables";
 
@@ -152,6 +154,7 @@ export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; wel
                 Array.isArray(seen.data) ? (seen.data.find((n) => n.node === selected)?.last_seen ?? 0) : 0
               }
             >
+              <Workspaces key={selected} node={selected} />
               <MachineWork node={selected} />
             </NodeMetrics>
           </aside>
@@ -223,7 +226,13 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
   useEffect(() => {
     if (metrics.data?.alerts?.some((a) => location.hash === `#alert-${a.id}`)) onAlert();
   }, [metrics.data, onAlert]);
-  const count = Array.isArray(metrics.data?.workspaces) ? metrics.data.workspaces.length : undefined;
+  const workspaces = useQuery({
+    queryKey: ["start-work", node],
+    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<Setup>,
+    retry: false,
+    refetchInterval: 30000,
+  });
+  const count = Array.isArray(workspaces.data?.workspaces) ? workspaces.data.workspaces.length : undefined;
   const taskCount = Array.isArray(tasks.data)
     ? tasks.data.find((n) => n.node === node)?.items?.length
     : undefined;
@@ -256,25 +265,125 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
 
 function FleetCounts({ nodes }: { nodes: string[] }) {
   const tasks = useTasks();
-  const metrics = useQueries({
+  const listings = useQueries({
     queries: nodes.map((node) => ({
-      queryKey: ["metrics", node],
+      queryKey: ["start-work", node],
       queryFn: () =>
-        request("GET", `/owner/nodes/${encodeURIComponent(node)}/metrics`) as Promise<{
-          workspaces: string[];
+        request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<{
+          workspaces: Setup["workspaces"];
         }>,
       retry: false,
     })),
   });
-  const workspaces = metrics.every((m) => Array.isArray(m.data?.workspaces))
-    ? metrics.reduce((n, m) => n + (m.data?.workspaces.length ?? 0), 0)
+  const workspaces = listings.every((m) => Array.isArray(m.data?.workspaces))
+    ? listings.reduce((n, m) => n + (m.data?.workspaces?.length ?? 0), 0)
     : undefined;
   const rows = Array.isArray(tasks.data) ? tasks.data : [];
   return (
     <span>
-      {workspaces !== undefined && `${workspaces} workspaces · `}
+      {workspaces !== undefined && `${workspaces} ${workspaces === 1 ? "workspace" : "workspaces"} · `}
       {tasks.isSuccess &&
         `${rows.reduce((n, r) => n + (r.items?.length ?? 0), 0)} ${rows.reduce((n, r) => n + (r.items?.length ?? 0), 0) === 1 ? "task" : "tasks"}`}
     </span>
+  );
+}
+
+export function Workspaces({ node }: { node: string }) {
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState("");
+  const status = useQuery({
+    queryKey: ["start-work", node],
+    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<Setup>,
+    retry: false,
+    refetchInterval: 30000,
+  });
+  const data = status.data;
+  async function start(template: string) {
+    setBusy(true);
+    setMessage("");
+    try {
+      await request(
+        "POST",
+        `/owner/nodes/${encodeURIComponent(node)}/templates/${encodeURIComponent(template)}/start`,
+      );
+      setMessage("Task started within its approved template limits.");
+      await client.invalidateQueries({ queryKey: ["start-work", node] });
+      await client.invalidateQueries({ queryKey: ["tasks"] });
+    } catch {
+      setMessage("Task could not start. Check this machine and its approved template, then try again.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="machine-work workspace-list" aria-label="Workspaces" key={node}>
+      <h3>Workspaces</h3>
+      {status.isPending && <p role="status">Checking workspaces…</p>}
+      {(status.error || (data && !Array.isArray(data.workspaces))) && (
+        <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
+      )}
+      {Array.isArray(data?.workspaces) &&
+        (data.workspaces.length ? (
+          <ul>
+            {data.workspaces.map((workspace) => (
+              <li key={workspace.name}>
+                <h4>{workspace.name}</h4>
+                <p>{workspace.state || "Unknown state"}</p>
+                <WorkspaceAction node={node} name={workspace.name} state={workspace.state} />
+                <dl>
+                  {[
+                    ["Disk", workspace.size],
+                    ["CPUs", workspace.cpus],
+                    ["Memory", workspace.memory],
+                    ["Template", workspace.template],
+                  ].map(([label, value]) => (
+                    <div key={label}>
+                      <dt>{label}</dt>
+                      <dd>{value ?? "Unavailable"}</dd>
+                    </div>
+                  ))}
+                  <div>
+                    <dt>Created</dt>
+                    <dd>
+                      {workspace.created_at ? (
+                        <time dateTime={workspace.created_at}>
+                          {new Date(workspace.created_at).toLocaleString()}
+                        </time>
+                      ) : (
+                        "Unavailable"
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+                {Object.entries(data.templates ?? {})
+                  .filter(([, template]) => template.workspace === workspace.name)
+                  .map(([name]) => (
+                    <button type="button" key={name} disabled={busy} onClick={() => void start(name)}>
+                      Start {name}
+                    </button>
+                  ))}
+                <details>
+                  <summary>Open in T3 Code</summary>
+                  <ol>
+                    <li>
+                      On your computer, run <code>veg workspace ssh-config {workspace.name}</code>.
+                    </li>
+                    <li>Add the output to ~/.ssh/config.</li>
+                    <li>
+                      Select <code>veg-workspace-{workspace.name}</code> in T3 Code SSH mode.
+                    </li>
+                  </ol>
+                </details>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No workspaces on this machine yet.</p>
+        ))}
+      {message && <p role="status">{message}</p>}
+      <p className="muted">Snapshot and deletion are not available here yet.</p>
+      <a href="/settings/#templates">Manage approved task templates</a>
+    </section>
   );
 }

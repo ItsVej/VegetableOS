@@ -10,7 +10,7 @@ fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let config = Config::load(Path::new(
         args.get(1)
-            .map_or("/etc/vegetableos/broker.json", String::as_str),
+            .map_or("/etc/vegetableos/broker/config.json", String::as_str),
     ))?;
     let listen = config.listen;
     let socket = config.state_dir.join("control.sock");
@@ -281,6 +281,7 @@ mod tests {
         os::unix::{fs::MetadataExt, net::UnixStream},
         time::Duration,
     };
+    use veg_common::DEFAULT_MODEL;
     fn broker(dir: &Path) -> proxy::Shared {
         let m = dir.metadata().unwrap();
         let c = Config::test(
@@ -344,7 +345,7 @@ mod tests {
     fn control_socket_issues_and_revokes_by_scope_and_hash() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let b = broker(dir.path());
-        b.lock().unwrap().config.models.push("gpt-6.1-sol".into());
+        b.lock().unwrap().config.models.push(DEFAULT_MODEL.into());
         let path = dir.path().join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();

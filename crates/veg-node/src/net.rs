@@ -377,21 +377,61 @@ fn check_bridge() -> Result<(), String> {
     }
     // all.forwarding may be enabled for unrelated operator networks. The
     // bridge's per-interface switch must remain off regardless of that value.
-    let forwarding = std::fs::read_to_string("/proc/sys/net/ipv4/conf/vegbr-ws/forwarding")
-        .map_err(|e| e.to_string())?;
-    if forwarding.trim() != "0" {
-        return Err("bridge IPv4 forwarding must be off".into());
+    check_forwarding(std::path::Path::new(
+        "/proc/sys/net/ipv4/conf/vegbr-ws/forwarding",
+    ))?;
+    Ok(())
+}
+const BRIDGE_NOT_READY: &str = "Bridge filtering is not ready; restart the machine";
+fn bridge_filtering() -> Result<(), String> {
+    bridge_filtering_with(&mut crate::workspace::command)
+}
+fn bridge_filtering_with(
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    for module in ["br_netfilter", "nf_conntrack_bridge"] {
+        run(
+            "/usr/bin/test",
+            &["-d", &format!("/sys/module/{module}")],
+            None,
+        )
+        .map_err(|_| BRIDGE_NOT_READY.to_owned())?;
+    }
+    for setting in ["bridge-nf-call-iptables", "bridge-nf-call-ip6tables"] {
+        let value = run(
+            "/usr/bin/cat",
+            &[&format!("/proc/sys/net/bridge/{setting}")],
+            None,
+        )
+        .map_err(|_| BRIDGE_NOT_READY.to_owned())?;
+        if value.trim() != "1" {
+            return Err(BRIDGE_NOT_READY.into());
+        }
     }
     Ok(())
 }
-fn bridge_filtering() -> Result<(), String> {
-    for setting in ["bridge-nf-call-iptables", "bridge-nf-call-ip6tables"] {
-        let value = std::fs::read_to_string(format!("/proc/sys/net/bridge/{setting}"))
-            .map_err(|e| format!("bridge netfilter {setting}: {e}"))?;
-        if value.trim() != "1" {
-            return Err(format!(
-                "bridge netfilter {setting} must be 1 for Incus spoofing filters"
-            ));
+// Only the unsandboxed boot fence may load modules or write kernel tunables.
+fn boot_kernel_with(
+    exists: &impl Fn(&str) -> bool,
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    for module in ["br_netfilter", "nf_conntrack_bridge"] {
+        run("/usr/sbin/modprobe", &[module], None)?;
+    }
+    for setting in [
+        "net.bridge.bridge-nf-call-iptables=1",
+        "net.bridge.bridge-nf-call-ip6tables=1",
+        "net.ipv4.conf.default.forwarding=0",
+    ] {
+        run("/usr/sbin/sysctl", &["-w", setting], None)?;
+    }
+    for bridge in ["vegbr-ws", "vegbr-op", "vegbr-bot", "vegbr-ci"] {
+        if exists(&format!("/proc/sys/net/ipv4/conf/{bridge}")) {
+            run(
+                "/usr/sbin/sysctl",
+                &["-w", &format!("net.ipv4.conf.{bridge}.forwarding=0")],
+                None,
+            )?;
         }
     }
     Ok(())
@@ -405,14 +445,10 @@ pub fn check() -> Result<(), String> {
         &crate::t3_access::addresses()?,
     )
 }
-fn disable_forwarding(path: &std::path::Path) -> Result<(), String> {
-    std::fs::write(path, "0").map_err(|e| e.to_string())?;
-    if std::fs::read_to_string(path)
-        .map_err(|e| e.to_string())?
-        .trim()
-        != "0"
-    {
-        return Err("bridge IPv4 forwarding must be off".into());
+fn check_forwarding(path: &std::path::Path) -> Result<(), String> {
+    let value = std::fs::read_to_string(path).map_err(|_| BRIDGE_NOT_READY.to_owned())?;
+    if value.trim() != "0" {
+        return Err(BRIDGE_NOT_READY.into());
     }
     Ok(())
 }
@@ -420,8 +456,6 @@ fn disable_forwarding(path: &std::path::Path) -> Result<(), String> {
 fn install_workspace_fence(addresses: &[String]) -> Result<(), String> {
     // Incus requires bridge netfilter for the per-NIC IPv4/IPv6 spoofing guard.
     // This runs on the node, never in the CLI or on the development bench.
-    crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
-    crate::workspace::command("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
     bridge_filtering()?;
     // Replacement resets egress_sources: the cap counts new connections since
     // this ensure(), not older connections still alive across replacement.
@@ -465,8 +499,7 @@ fn incus_fence_with(
     filtering: impl FnOnce() -> Result<(), String>,
     mut operator_objects: impl FnMut() -> Result<Vec<Value>, String>,
 ) -> Result<(), String> {
-    run("/usr/sbin/modprobe", &["br_netfilter"], None)?;
-    run("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
+    boot_kernel_with(&|path| std::path::Path::new(path).exists(), run)?;
     filtering()?;
     // Evaluate operator approvals only after the workspace fence is validated.
     for table in [TABLE, "veg_operator", "veg_ci", "veg_bot"] {
@@ -560,7 +593,7 @@ mod boot_tests {
             let mut live = json!({});
             let result = super::incus_boot_with(
                 &mut |program, args, input| {
-                    if program.ends_with("modprobe") {
+                    if program.ends_with("modprobe") || program.ends_with("sysctl") {
                         return Ok(String::new());
                     }
                     if program.ends_with("systemctl") {
@@ -645,7 +678,7 @@ pub fn ensure() -> Result<(), String> {
             false,
         )?;
     }
-    disable_forwarding(std::path::Path::new(
+    check_forwarding(std::path::Path::new(
         "/proc/sys/net/ipv4/conf/vegbr-ws/forwarding",
     ))?;
     check()
@@ -660,8 +693,6 @@ pub fn ensure_operator() -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
         Err(e) => return Err(e.to_string()),
     }
-    crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
-    crate::workspace::command("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
     bridge_filtering()?;
     let mut commands = Vec::new();
     for family in ["bridge", "inet", "arp"] {
@@ -688,7 +719,7 @@ pub fn ensure_operator() -> Result<(), String> {
             false,
         )?;
     }
-    disable_forwarding(std::path::Path::new(
+    check_forwarding(std::path::Path::new(
         "/proc/sys/net/ipv4/conf/vegbr-op/forwarding",
     ))?;
     validate_operator()?;
@@ -722,13 +753,9 @@ fn validate_operator() -> Result<(), String> {
     {
         return Err("conflicting operator bridge configuration".into());
     }
-    if std::fs::read_to_string("/proc/sys/net/ipv4/conf/vegbr-op/forwarding")
-        .map_err(|e| e.to_string())?
-        .trim()
-        != "0"
-    {
-        return Err("operator bridge IPv4 forwarding must be off".into());
-    }
+    check_forwarding(std::path::Path::new(
+        "/proc/sys/net/ipv4/conf/vegbr-op/forwarding",
+    ))?;
     let addresses: Value = serde_json::from_str(&crate::workspace::command(
         "/usr/sbin/ip",
         &["-json", "address", "show", "dev", "vegbr-op"],
@@ -946,8 +973,6 @@ fn scoped_ingress(
     result
 }
 pub(crate) fn ensure_bot(ports: &std::collections::BTreeSet<u16>) -> Result<(), String> {
-    crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
-    crate::workspace::command("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
     bridge_filtering()?;
     let mut commands = Vec::new();
     for family in ["bridge", "inet", "arp"] {
@@ -970,7 +995,7 @@ pub(crate) fn ensure_bot(ports: &std::collections::BTreeSet<u16>) -> Result<(), 
             false,
         )?;
     }
-    disable_forwarding(std::path::Path::new(
+    check_forwarding(std::path::Path::new(
         "/proc/sys/net/ipv4/conf/vegbr-bot/forwarding",
     ))?;
     check_bot(ports)
@@ -997,13 +1022,9 @@ pub(crate) fn check_bot(ports: &std::collections::BTreeSet<u16>) -> Result<(), S
     {
         return Err("conflicting bot bridge configuration".into());
     }
-    if std::fs::read_to_string("/proc/sys/net/ipv4/conf/vegbr-bot/forwarding")
-        .map_err(|e| e.to_string())?
-        .trim()
-        != "0"
-    {
-        return Err("bot forwarding must be off".into());
-    }
+    check_forwarding(std::path::Path::new(
+        "/proc/sys/net/ipv4/conf/vegbr-bot/forwarding",
+    ))?;
     let addresses: Value = serde_json::from_str(&crate::workspace::command(
         "/usr/sbin/ip",
         &["-json", "address", "show", "dev", "vegbr-bot"],
@@ -1259,13 +1280,14 @@ mod tests {
         assert!(validate(&live).is_err());
     }
     #[test]
-    fn forwarding_is_disabled_even_if_inherited_on() {
+    fn runtime_forwarding_check_never_repairs_inherited_value() {
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), "1\n").unwrap();
-        disable_forwarding(file.path()).unwrap();
-        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "0");
-        disable_forwarding(file.path()).unwrap();
-        assert!(disable_forwarding(&file.path().join("missing")).is_err());
+        assert_eq!(check_forwarding(file.path()).unwrap_err(), BRIDGE_NOT_READY);
+        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "1\n");
+        std::fs::write(file.path(), "0").unwrap();
+        check_forwarding(file.path()).unwrap();
+        assert!(check_forwarding(&file.path().join("missing")).is_err());
     }
     #[test]
     fn only_host_tcp_and_gateway_arp_are_exceptions() {
@@ -1498,8 +1520,6 @@ mod bot_tests {
 /// Runner network uses the same audited L2/L3 fence, with no SSH exception.
 /// The host runner lifecycle must call this before attaching a guest.
 pub fn ensure_runner() -> Result<(), String> {
-    crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
-    crate::workspace::command("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
     bridge_filtering()?;
     let mut commands = Vec::new();
     for family in ["bridge", "inet", "arp"] {
@@ -1540,7 +1560,7 @@ pub fn ensure_runner() -> Result<(), String> {
     {
         return Err("conflicting runner bridge configuration".into());
     }
-    disable_forwarding(std::path::Path::new(
+    check_forwarding(std::path::Path::new(
         "/proc/sys/net/ipv4/conf/vegbr-ci/forwarding",
     ))?;
     let addresses: Value = serde_json::from_str(&crate::workspace::command(
@@ -1672,6 +1692,86 @@ mod adoption_tests {
                     assert!(expr.iter().any(|e| e["match"]["right"]==json!({"set":[veg_common::egress::PROXY_PORT,veg_common::egress::BROKER_PORT]})));
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod kernel_readiness_tests {
+    use super::*;
+    #[test]
+    fn runtime_checks_are_read_only_and_fail_closed_at_each_missing_prerequisite() {
+        for failure in 0..=4 {
+            let mut calls = 0;
+            let result = bridge_filtering_with(&mut |program, args, input| {
+                assert!(input.is_none());
+                assert!(matches!(program, "/usr/bin/test" | "/usr/bin/cat"));
+                calls += 1;
+                if calls == failure {
+                    return Err("sandbox or missing prerequisite".into());
+                }
+                Ok(if args[0] == "-d" { "" } else { "1\n" }.into())
+            });
+            if failure == 0 {
+                assert!(result.is_ok());
+                assert_eq!(calls, 4);
+            } else {
+                assert_eq!(result.unwrap_err(), BRIDGE_NOT_READY);
+                assert_eq!(calls, failure);
+            }
+        }
+        assert_eq!(
+            bridge_filtering_with(&mut |_, _, _| Ok("0".into())).unwrap_err(),
+            BRIDGE_NOT_READY
+        );
+    }
+    #[test]
+    fn boot_stops_at_every_failed_kernel_write() {
+        for failure in 1..=9 {
+            let mut calls = 0;
+            let result = boot_kernel_with(&|_| true, &mut |_, _, _| {
+                calls += 1;
+                if calls == failure {
+                    Err("write failed".into())
+                } else {
+                    Ok(String::new())
+                }
+            });
+            assert_eq!(result.unwrap_err(), "write failed");
+            assert_eq!(calls, failure);
+        }
+        let mut calls = 0;
+        boot_kernel_with(&|_| false, &mut |_, _, _| {
+            calls += 1;
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(calls, 5);
+    }
+    #[test]
+    fn boot_runner_loads_modules_and_sets_required_sysctls() {
+        let mut calls = Vec::new();
+        boot_kernel_with(&|_| true, &mut |p, a, _| {
+            calls.push((p.to_owned(), a.join(" ")));
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(calls[0].1, "br_netfilter");
+        assert_eq!(calls[1].1, "nf_conntrack_bridge");
+        for setting in [
+            "net.bridge.bridge-nf-call-iptables=1",
+            "net.bridge.bridge-nf-call-ip6tables=1",
+            "net.ipv4.conf.default.forwarding=0",
+            "net.ipv4.conf.vegbr-ws.forwarding=0",
+            "net.ipv4.conf.vegbr-op.forwarding=0",
+            "net.ipv4.conf.vegbr-bot.forwarding=0",
+            "net.ipv4.conf.vegbr-ci.forwarding=0",
+        ] {
+            assert!(
+                calls
+                    .iter()
+                    .any(|(p, a)| p == "/usr/sbin/sysctl" && a == &format!("-w {setting}"))
+            );
         }
     }
 }

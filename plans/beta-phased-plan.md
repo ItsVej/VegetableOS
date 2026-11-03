@@ -2287,7 +2287,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
 
 Stack: `vob-p9-soak`  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t8-gate`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t12-start-work` -> `vob/p9/t13-gate`
 
 - [ ] #VOBP9T1 Add the itest suite `drills-all`, which automates:
   - disk-full;
@@ -2358,7 +2358,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T3; `code-review`; whether the data supports the §6 "Use" criteria).
   - Commit: `#VOBP9T3: Record soak summary`
 
-- #VOBP9T4 Retired (never used). The Phase 9 gate is #VOBP9T10.
+- #VOBP9T4 Retired (never used). The Phase 9 gate is #VOBP9T13.
 
 - [ ] #VOBP9T5 Redesign Canopy. Implement the approved owner-dashboard mockup in `apps/ui`, with Today, Approvals, Garden, Assistant and Settings routes. Preserve all API and passkey security paths.
   - Exit: every existing feature remains reachable; responsive light/dark UI and sign-in-only state match the mockup.
@@ -2377,7 +2377,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T5; `code-review`; feature reachability, accessibility and unchanged signing paths).
   - Commit: `#VOBP9T5: Redesign Canopy`
 
-- #VOBP9T6 Retired (never used). The Phase 9 gate is #VOBP9T10.
+- #VOBP9T6 Retired (never used). The Phase 9 gate is #VOBP9T13.
 
 - [ ] #VOBP9T7 Add fleet updates. Implement decision 54: signed digest-only OS updates,
   node-verified batch approval, rolling apply with hub last, checkpointed workspace packages,
@@ -2405,7 +2405,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
     self-update and per-node package failure reporting. Hardware-only checks remain
     explicitly listed in `docs/updates.md`.
 
-- #VOBP9T8 Retired (never used). The Phase 9 gate is #VOBP9T10.
+- #VOBP9T8 Retired (never used). The Phase 9 gate is #VOBP9T13.
 
 - [ ] #VOBP9T9 Owner user and operator shell. Depends on #VOBP9T7.
   - Evidence: config, firstboot, SSH policy and migration hermetic tests; local `mise run check`. Installed boot and migration remain bench checks.
@@ -2420,6 +2420,8 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
       ```
   - Opus review: pending parent review; no review was run by this implementation child.
   - Commit: `#VOBP9T9: Add the owner user and operator shell`
+
+- #VOBP9T10 Retired (never used). The Phase 9 gate is #VOBP9T13.
 
 - [ ] #VOBP9T11 Start Incus at boot behind the fence and keep monitoring alive. Depends on #VOBP9T9. Found on the first real hub install: after a reboot nothing started Incus (disabled by design), so monitoring failed and the hub reported itself offline.
   - Evidence: boot unit ordering and refusal-before-start tests; monitoring host-only samples with unknown workspaces; hub rollup does not mark the node offline or raise missing-workspace alerts; local `mise run check`. Live boot under SELinux remains a bench check.
@@ -2437,7 +2439,36 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T11; `code-review`, `security-review`; fence-before-daemon ordering and no new start path for VMs).
   - Commit: `#VOBP9T11: Start Incus at boot behind the fence and fix machine alert copy`
 
-- [ ] #VOBP9T10 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9.
+- [ ] #VOBP9T12 Start work from Canopy. Depends on #VOBP9T11.
+  - Exit: Today has a live checklist; owners connect ChatGPT, connect GitHub,
+    create appropriately sized workspaces, open T3 Code and start owner templates.
+    Every widening operation retains node-verified passkey approval.
+  - Evidence: endpoint/authentication/control grammar tests, UI state tests,
+    `mise run check`, desktop and mobile screenshots; real-hub checks recorded separately.
+  - PR: parent `vob/p9/t9-owner-user`, before the gate.
+    - **What:** Canopy as the place to start work (decision 56).
+    - **Changed:** owner API, closed node control, workspace defaults, UI and docs.
+    - **Not changed:** fleet MCP authority or guest credentials. The route model is the shared `DEFAULT_MODEL` (`gpt-6.1-sol` since 2026-11-03); a stale installed model shows **Update ChatGPT**, applied through the same passkey-approved model-route operation.
+    - **Risks:** root-control scope, secret output and resource admission.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        C[Canopy checklist] --> H[Owner session API] --> N[Closed node control]
+        N --> P[Passkey verification] --> W[Workspace creation]
+        N --> T[Existing owner template start]
+      ```
+  - Implemented: session-scoped in-memory browser device login, polling/cancel and
+    separate exact-config/previous-digest node-passkey route opt-in; independent
+    setup statuses, responsive numbered checklist and collapsed completion.
+    GitHub manifest provisioning and live T3 detection remain deferred.
+    See `docs/start-work.md`; live-hub acceptance remains a deployment check.
+  - Round 1 fixes: closed approval grammar, bounded asynchronous login, narrow broker
+    config writes, plain approval summaries and inline three-step setup with optional
+    T3/GitHub; running tasks are not described as completed work. Re-review pending.
+  - Opus review: pending parent re-review after round 1 fixes.
+  - Commit: `#VOBP9T12: Start work from Canopy`
+
+- [ ] #VOBP9T13 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11 and #VOBP9T12.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -2451,10 +2482,10 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P9 T1..T3, T5, T7 and T9] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
+        S[P9 T1..T3, T5, T7, T9, T11 and T12] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
       ```
-  - Opus review: OPUS(#VOBP9T10; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP9T10: Record independent Phase 9 review`
+  - Opus review: OPUS(#VOBP9T13; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP9T13: Record independent Phase 9 review`
 
 ## Phase 10: Vej report, exit evidence, next step (week 10)
 

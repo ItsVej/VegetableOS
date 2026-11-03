@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Home } from "./home";
 
 afterEach(() => {
@@ -229,6 +229,280 @@ it("keeps selection by ID across refreshes, ignores a stale hash, and clears a r
   client.setQueryData(["approvals"], [three, one]);
   await waitFor(() => expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull());
   history.replaceState(null, "", "/");
+});
+
+it.each(["workspace-create", "model-route", "template-edit", "thaw"])(
+  "expired %s cannot approve and can be dismissed or prepared again",
+  async (kind) => {
+    const operation = {
+      kind,
+      node: "node-a",
+      target: "demo",
+      parameters: {
+        workspace: JSON.stringify({ name: "demo", template: "test", size_gib: 64, vcpu: 4, memory_gib: 8 }),
+        template: JSON.stringify({ workspace: "demo" }),
+      },
+      id: Array(32).fill(3),
+      expires: 1,
+    };
+    const fetcher = vi.fn(async (_url, options) => ({
+      ok: true,
+      json: async () =>
+        options?.method === "POST"
+          ? {}
+          : [{ node: "node-a", canonical: { operation, digest: "ab".repeat(32) } }],
+    }));
+    vi.stubGlobal("fetch", fetcher);
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Home area="approvals" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /Expired/ }));
+    expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+    if (kind === "thaw") expect(screen.queryByRole("button", { name: "Create again" })).toBeNull();
+    else {
+      fireEvent.click(screen.getByRole("button", { name: "Create again" }));
+      await waitFor(() =>
+        expect(fetcher.mock.calls.some(([, options]) => options?.method === "POST")).toBe(true),
+      );
+      const [url, options] = fetcher.mock.calls.find(([, options]) => options?.method === "POST")!;
+      expect(url).toBe(
+        `/owner/nodes/node-a/${kind === "workspace-create" ? "workspaces" : kind === "model-route" ? "model-route" : "templates/demo"}`,
+      );
+      expect(options?.body ?? "").not.toContain("assertion");
+      return;
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("heading", { name: "Expired" })).toBeNull();
+  },
+);
+
+it("counts down live requests and removes Approve at expiry without a refetch", () => {
+  vi.useFakeTimers();
+  try {
+    const operation = {
+      kind: "thaw",
+      node: "node-a",
+      target: "node",
+      parameters: { epoch: "ab".repeat(32) },
+      id: Array(32).fill(4),
+      expires: Math.floor(Date.now() / 1000) + 10,
+    };
+    const rows = [{ node: "node-a", canonical: { operation, digest: "ab".repeat(32) } }];
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+    client.setQueryData(["approvals"], rows);
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+    render(
+      <QueryClientProvider client={client}>
+        <Home area="approvals" />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: /\d+:\d{2} left/ }));
+    expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeVisible();
+    act(() => {
+      vi.advanceTimersByTime(11000);
+    });
+    expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Expired" })).toBeVisible();
+    cleanup();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each([false, true])("keeps a signing/delivered card through expiry (delivered=%s)", async (delivered) => {
+  const { webcrypto } = await import("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  const { hex, operationDigest } = await import("@/lib/approval");
+  const passkey = await import("@/lib/passkey");
+  const operation = {
+    kind: "thaw",
+    node: "node-a",
+    target: "node",
+    parameters: { epoch: "ab".repeat(32) },
+    id: Array(32).fill(9),
+    expires: Math.floor(Date.now() / 1000) + 10,
+  };
+  const canonical = { operation, digest: hex(await operationDigest(operation)) };
+  let finishSign!: (value: Awaited<ReturnType<typeof passkey.signOperation>>) => void;
+  const sign = vi.spyOn(passkey, "signOperation").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishSign = resolve;
+      }),
+  );
+  const assertion = {
+    id: "AQ",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AQ", authenticatorData: "AQ", signature: "AQ", userHandle: null },
+  } as Awaited<ReturnType<typeof passkey.signOperation>>;
+  const rows = [{ node: "node-a", canonical }];
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(["approvals"], rows);
+  // A stale queue response keeps the delivered card until the server removes it.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url, options) => ({
+      ok: true,
+      json: async () => (options.method === "POST" ? { applied: true } : rows),
+    })),
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <Home area="approvals" />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /\d+:\d{2} left/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  await waitFor(() => expect(sign).toHaveBeenCalled());
+  vi.useFakeTimers();
+  try {
+    act(() => {
+      vi.advanceTimersByTime(9000);
+    });
+    if (delivered)
+      await act(async () => {
+        finishSign(assertion);
+      });
+    act(() => {
+      vi.advanceTimersByTime(2000);
+      client.setQueryData(["approvals"], [{ ...rows[0], expired: true }]);
+    });
+    expect(screen.queryByRole("heading", { name: "Expired" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create again" })).toBeNull();
+    if (!delivered)
+      await act(async () => {
+        finishSign(assertion);
+      });
+    expect(screen.getAllByText(/Approval delivered/).length).toBeGreaterThan(0);
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.queryByRole("heading", { name: "Expired" })).toBeNull();
+    cleanup();
+  } finally {
+    vi.useRealTimers();
+    sign.mockRestore();
+  }
+});
+
+it("keeps a submit error visible when the transport rejects after expiry", async () => {
+  const { webcrypto } = await import("node:crypto");
+  vi.stubGlobal("crypto", webcrypto);
+  const { hex, operationDigest } = await import("@/lib/approval");
+  const passkey = await import("@/lib/passkey");
+  const operation = {
+    kind: "workspace-create",
+    node: "node-a",
+    target: "workspace",
+    parameters: {
+      workspace: JSON.stringify({
+        name: "workspace",
+        size_gib: 16,
+        vcpu: 2,
+        memory_gib: 4,
+        template: "base",
+      }),
+    },
+    id: Array(32).fill(9),
+    expires: Math.floor(Date.now() / 1000) + 10,
+  };
+  const canonical = { operation, digest: hex(await operationDigest(operation)) };
+  let finishSign!: (value: Awaited<ReturnType<typeof passkey.signOperation>>) => void;
+  const sign = vi.spyOn(passkey, "signOperation").mockImplementation(
+    () =>
+      new Promise((resolve) => {
+        finishSign = resolve;
+      }),
+  );
+  const assertion = {
+    id: "AQ",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AQ", authenticatorData: "AQ", signature: "AQ", userHandle: null },
+  } as Awaited<ReturnType<typeof passkey.signOperation>>;
+  let failSubmit!: () => void;
+  const rows = [{ node: "node-a", canonical }];
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(["approvals"], rows);
+  // A stale queue response keeps the delivered card until the server removes it.
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url, options) => {
+      if (options.method === "POST")
+        return new Promise((resolve) => {
+          failSubmit = () =>
+            resolve({ ok: false, status: 502, json: async () => ({ error: "private proxy diagnostic" }) });
+        });
+      return { ok: true, json: async () => rows };
+    }),
+  );
+  render(
+    <QueryClientProvider client={client}>
+      <Home area="approvals" />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(screen.getByRole("button", { name: /\d+:\d{2} left/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  await waitFor(() => expect(sign).toHaveBeenCalled());
+  vi.useFakeTimers();
+  try {
+    await act(async () => {
+      finishSign(assertion);
+    });
+    expect(failSubmit).toBeTypeOf("function");
+    act(() => {
+      vi.advanceTimersByTime(11000);
+      client.setQueryData(["approvals"], [{ ...rows[0], expired: true }]);
+    });
+    await act(async () => {
+      failSubmit();
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("The machine did not confirm the result");
+    expect(screen.queryByRole("heading", { name: "Expired" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Create again" })).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(2000);
+    });
+    expect(screen.getByRole("alert")).toHaveTextContent("The machine did not confirm the result");
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    cleanup();
+  } finally {
+    vi.useRealTimers();
+    sign.mockRestore();
+  }
+});
+
+it.each([true, false])("uses server expiry and handles missing expiry (expired=%s)", (expired) => {
+  const operation = {
+    kind: "thaw",
+    node: "node-a",
+    target: "node",
+    parameters: {},
+    id: Array(32).fill(8),
+    ...(expired ? { expires: Math.floor(Date.now() / 1000) + 300 } : {}),
+  };
+  const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+  client.setQueryData(
+    ["approvals"],
+    [{ expired, node: "node-a", canonical: { operation, digest: "ab".repeat(32) } }],
+  );
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  render(
+    <QueryClientProvider client={client}>
+      <Home area="approvals" />
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByText(/Infinity/)).toBeNull();
+  if (expired) {
+    fireEvent.click(screen.getByRole("button", { name: /Expired/ }));
+    expect(screen.getByRole("heading", { name: "Expired" })).toBeVisible();
+  } else expect(screen.getByText("Pending")).toBeVisible();
 });
 
 it("formats approval expiry compactly without negative time", async () => {

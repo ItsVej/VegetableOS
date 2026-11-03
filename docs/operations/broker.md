@@ -1,6 +1,6 @@
 # Host model broker
 
-`veg-broker [config-path]` defaults to `/etc/vegetableos/broker.json`. The
+`veg-broker [config-path]` defaults to `/etc/vegetableos/broker/config.json`. The
 configuration, optional upstream credential file, and ancestors must be root-owned,
 private and free of symlinks (files 0600, ancestors not writable by group/other).
 State lives in a root:root 0700 directory, never mounted into a workspace. There
@@ -19,7 +19,7 @@ The bridge address cannot be unspecified, multicast, broadcast or loopback.
 The host must configure that address to the guest bridge, never the LAN.
 Broker state is confined to `/var/lib/vegetableos/broker`; workspace markers
 are read-only. Private read-only temporary filesystems hide all other fleet state
-and configuration, including files created after startup. Only snapshots, broker.json
+and configuration, including files created after startup. Only snapshots, broker/config.json
 and `/var/lib/vegetableos/cliproxyapi/broker-key` are bound read-only;
 `StateDirectory=` binds broker state writable. `PrivatePIDs=yes` also hides host/adapter processes and their `/proc` roots and
 memory from the broker. The CLIProxyAPI auth directory must
@@ -31,7 +31,54 @@ An explicitly configured future remote upstream also requires a reviewed systemd
 network policy change. Root owns policy; changing limits is a node passkey change
 set in the later owner API, never a task-token operation.
 
-Example configuration (contains no secret):
+## Canopy opt-in and bootstrap defaults
+
+On a fresh install, Canopy's Review ChatGPT settings creates the complete broker
+configuration after device login and a separate node-verified passkey approval.
+No hand-written config is required. The operation binds previous state **absent**
+with a domain-separated digest; a config appearing before apply is refused.
+The node rebuilds the exact config before consuming approval. Crossing a UTC day
+before approval requires preparing again, so the initial epoch is today's UTC day.
+An existing config keeps all quotas, paths and other non-route settings; only
+route, upstream, credential reference, model allowlist and price change.
+Legacy `/etc/vegetableos/broker.json` must be migrated first, never reset.
+
+The bootstrap adopts the documented example's limits as the decision-56 setup
+defaults: **1,000,000 tokens and 100 requests per task; 10,000,000 tokens and
+1,000 requests per UTC day across all tasks**. Dollar limits and subscription
+price are zero. Per request, maximum input and output are each 131,072 tokens;
+default requested output is 8,192. Subscription admission reserves the full input
+plus output maximum (262,144 tokens) even for a smaller requested output, because
+the adapter strips the upstream output cap. These bounds cover the configured
+`gpt-6.1-sol` route; review bounds before changing the model allowlist.
+Header readers per peer are 4, maximum workspaces 16, concurrency per workspace 4,
+and upstream total timeout 1,800 seconds (the broker's existing default).
+
+State and workspace paths are `/var/lib/vegetableos/broker` and
+`/var/lib/vegetableos/snapshots`. The listener is `10.231.0.1:8444`, with
+`guest_bridge_address` `10.231.0.1`, matching `vegbr-ws` and the nft fence's exact
+broker endpoint. It never binds the LAN or a wildcard address. The unchanged
+containment check must pass before approval is consumed; guests still reach only
+the broker and allowlisting proxy, never the loopback adapter at port 8317.
+Upstream is `http://127.0.0.1:8317`, credential reference is
+`/var/lib/vegetableos/cliproxyapi/broker-key`, models are `["gpt-6.1-sol"]`, and
+route is `subscription`. Credentials remain host-only.
+
+Approval shows limits plainly and the exact config under Technical details.
+Apply stages root:root 0600 in the tmpfiles-created root:root 0700 broker directory,
+validates policy and upstream, rechecks drift, consumes the passkey, atomically
+installs and fsyncs file/directory, then runs daemon-reload, adapter start, broker
+start and broker restart. Explicit start re-evaluates the unit's
+`ConditionPathExists` after creation. No service is enabled for future boots.
+
+To change limits later, use the node-verified owner change-set flow; there is no
+limit editor in this Canopy opt-in and fleet MCP cannot raise quotas. Local root
+maintenance can edit the root-private config and restart `veg-broker.service`;
+retain `epoch_day` and accounting state so spend is never reset. Re-running
+Review ChatGPT settings preserves those limits.
+
+Example configuration (contains no secret; bootstrap replaces the paused route
+fields below and sets `epoch_day` to today):
 
 ```json
 {

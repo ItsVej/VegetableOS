@@ -2852,6 +2852,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "tracing-subscriber",
+ "veg-broker",
  "veg-common",
  "veg-publisher",
  "zeroize",

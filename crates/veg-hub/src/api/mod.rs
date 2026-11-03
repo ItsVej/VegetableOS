@@ -19,7 +19,16 @@ use tokio::sync::Mutex;
 mod updates;
 
 pub const ROUTES: &[(&str, &str)] = &[
+    ("get", "/owner/nodes/{node}/model-login"),
+    ("post", "/owner/nodes/{node}/model-login"),
+    ("post", "/owner/nodes/{node}/model-login/cancel"),
+    ("post", "/owner/nodes/{node}/model-route"),
     ("get", "/owner/status"),
+    ("get", "/owner/nodes/{node}/start-work"),
+    ("post", "/owner/nodes/{node}/workspaces"),
+    ("post", "/owner/nodes/{node}/templates/{name}/start"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/stop"),
     ("get", "/owner/updates"),
     ("post", "/owner/updates"),
     ("post", "/owner/updates/packages"),
@@ -61,6 +70,15 @@ fn routes(inbox: Shared) -> Router {
     // ROUTES is also the router's source of truth: undocumented routes cannot be mounted.
     for (method, path) in ROUTES {
         let handler = match (*method, *path) {
+            ("get", "/owner/nodes/{node}/model-login") => get(model_login_poll),
+            ("post", "/owner/nodes/{node}/model-login") => post(model_login_start),
+            ("post", "/owner/nodes/{node}/model-login/cancel") => post(model_login_cancel),
+            ("post", "/owner/nodes/{node}/model-route") => post(model_route),
+            ("get", "/owner/nodes/{node}/start-work") => get(start_work),
+            ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
+            ("post", "/owner/nodes/{node}/templates/{name}/start") => post(start_template),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/stop") => post(stop_workspace),
             ("get", "/owner/updates") => get(updates::plan),
             ("post", "/owner/updates") => post(updates::prepare),
             ("post", "/owner/updates/packages") => post(updates::packages),
@@ -102,7 +120,12 @@ fn routes(inbox: Shared) -> Router {
                 if !authz::permitted(Listener::Owner, &Principal::Owner, route) {
                     return StatusCode::FORBIDDEN.into_response();
                 }
-                next.run(request).await
+                let mut response = next.run(request).await;
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("no-store"),
+                );
+                response
             },
         ))
         .with_state(inbox)
@@ -226,7 +249,9 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         ("GET", "/owner/status") => Route::OwnerStatus,
         (
             "GET",
-            "/owner/updates"
+            "/owner/nodes/{node}/model-login"
+            | "/owner/nodes/{node}/start-work"
+            | "/owner/updates"
             | "/owner/approvals"
             | "/owner/nodes"
             | "/owner/ledgers"
@@ -243,7 +268,14 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         ("POST", "/owner/approvals") => Route::RelayAssertion,
         (
             "POST",
-            "/owner/updates"
+            "/owner/nodes/{node}/model-login"
+            | "/owner/nodes/{node}/model-login/cancel"
+            | "/owner/nodes/{node}/model-route"
+            | "/owner/nodes/{node}/workspaces"
+            | "/owner/nodes/{node}/templates/{name}/start"
+            | "/owner/nodes/{node}/workspaces/{name}/start"
+            | "/owner/nodes/{node}/workspaces/{name}/stop"
+            | "/owner/updates"
             | "/owner/updates/packages"
             | "/owner/nodes/{node}/bot"
             | "/owner/nodes/{node}/templates/{name}"
@@ -254,9 +286,21 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         _ => Route::Unknown,
     }
 }
+#[cfg(test)]
+tokio::task_local! { static LOCAL_PATHS: (std::path::PathBuf, std::path::PathBuf); }
+fn local_paths() -> (std::path::PathBuf, std::path::PathBuf) {
+    #[cfg(test)]
+    if let Ok(paths) = LOCAL_PATHS.try_with(Clone::clone) {
+        return paths;
+    }
+    (
+        "/var/lib/vegetableos-hub-public/identity.json".into(),
+        "/run/vegetableos/node-control.sock".into(),
+    )
+}
 /// P4T1 enrolls only the local node. Never derive SSH destinations from request data.
 pub(crate) async fn node(inbox: Shared, node: String, args: Vec<String>) -> Result<Value> {
-    let local = std::fs::read("/var/lib/vegetableos-hub-public/identity.json")
+    let local = std::fs::read(local_paths().0)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
     if local.as_ref().and_then(|v| v["node_id"].as_str()) != Some(node.as_str()) {
@@ -266,20 +310,17 @@ pub(crate) async fn node(inbox: Shared, node: String, args: Vec<String>) -> Resu
 }
 // Local-only control transport, also used before the first owner is registered.
 pub(crate) async fn local_node(node: String, args: Vec<String>) -> Result<Value> {
+    let (identity_path, socket_path) = local_paths();
     tokio::task::spawn_blocking(move || {
-        let identity: Value = serde_json::from_slice(
-            &std::fs::read("/var/lib/vegetableos-hub-public/identity.json").map_err(error)?,
-        )
-        .map_err(error)?;
+        let identity: Value =
+            serde_json::from_slice(&std::fs::read(identity_path).map_err(error)?).map_err(error)?;
         if identity["node_id"] != node {
             return Err((
                 StatusCode::SERVICE_UNAVAILABLE,
                 "no enrolled transport for node".into(),
             ));
         }
-        let mut socket =
-            std::os::unix::net::UnixStream::connect("/run/vegetableos/node-control.sock")
-                .map_err(error)?;
+        let mut socket = std::os::unix::net::UnixStream::connect(socket_path).map_err(error)?;
         socket
             .set_read_timeout(Some(std::time::Duration::from_secs(
                 NODE_COMMAND_RUNTIME_SECS,
@@ -355,7 +396,7 @@ async fn approvals(State(s): State<Shared>) -> Json<Value> {
         inbox
             .requests
             .iter()
-            .map(|(node, body)| json!({"node":node,"canonical":body}))
+            .map(|(node, body)| json!({"node":node,"canonical":body,"expired":body["operation"]["expires"].as_i64().is_none_or(|e| e <= crate::rollup::now())}))
             .collect::<Vec<_>>()
     ))
 }
@@ -369,6 +410,15 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
     let canonical = json!({"operation":a.operation,"assertion":a.assertion});
     let op = &a.operation;
     updates::prune(&mut *s.lock().await);
+    if op.expires <= u64::try_from(crate::rollup::now()).unwrap_or(0) {
+        return Err((
+            StatusCode::CONFLICT,
+            veg_common::validation::approval_message(
+                &op.kind,
+                "operation expired or expiry exceeds fifteen minutes",
+            ),
+        ));
+    }
     if !s
         .lock()
         .await
@@ -391,7 +441,21 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
         op.node.clone(),
         vec!["apply".into(), canonical.to_string()],
     )
-    .await?;
+    .await
+    .map_err(|(status, message)| {
+        if status == StatusCode::CONFLICT {
+            (
+                status,
+                veg_common::validation::approval_message(&op.kind, &message),
+            )
+        } else {
+            (
+                status,
+                "The machine did not confirm the result. Check its state before trying again."
+                    .into(),
+            )
+        }
+    })?;
     s.lock()
         .await
         .requests
@@ -399,8 +463,26 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
     Ok(result)
 }
 async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value> {
-    let pending = node(s.clone(), node_id.clone(), args).await?;
+    let workspace = args.first().is_some_and(|a| a == "prepare-workspace");
+    let pending = node(s.clone(), node_id.clone(), args)
+        .await
+        .map_err(|(status, message)| {
+            if workspace {
+                (
+                    status,
+                    veg_common::validation::workspace_prepare_message(&message).to_owned(),
+                )
+            } else {
+                (status, message)
+            }
+        })?;
     let mut inbox = s.lock().await;
+    // Re-preparation must not fill the bounded inbox with expired requests.
+    inbox.requests.retain(|(_, body)| {
+        body["operation"]["expires"]
+            .as_i64()
+            .is_some_and(|e| e > crate::rollup::now())
+    });
     if inbox.requests.len() >= 128 {
         return Err((StatusCode::TOO_MANY_REQUESTS, "queue full".into()));
     }
@@ -810,6 +892,102 @@ mod multinode_remediation {
         .unwrap()
     }
     #[tokio::test]
+    async fn local_workspace_prepare_preserves_closed_messages_and_creates_no_approval() {
+        for message in [
+            "versioned template is not imported",
+            "The workspace template is not installed on this machine yet.",
+            "The configured model broker is unreachable. Start veg-broker.service before continuing.",
+            "The model broker configuration is malformed or unreadable. Repair it before continuing.",
+            "Move /etc/vegetableos/broker.json to /etc/vegetableos/broker/config.json before continuing.",
+            "Frost is active on this machine. Use your passkey to thaw it before creating a workspace.",
+            "private /internal/path token=secret",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let identity = dir.path().join("identity.json");
+            let socket = dir.path().join("node.sock");
+            std::fs::write(&identity, json!({"node_id":"local"}).to_string()).unwrap();
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let server = std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                let (mut stream, _) = loop {
+                    match listener.accept() {
+                        Ok(connection) => break connection,
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                && std::time::Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        Err(e) => panic!("local control transport not reached: {e}"),
+                    }
+                };
+                let mut bytes = Vec::new();
+                stream.read_to_end(&mut bytes).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&bytes).unwrap()[0],
+                    "prepare-workspace"
+                );
+                stream
+                    .write_all(json!({"error":message}).to_string().as_bytes())
+                    .unwrap();
+            });
+            let state: Shared = Arc::default();
+            let result = LOCAL_PATHS
+                .scope(
+                    (identity, socket),
+                    create_workspace(State(state.clone()), Path("local".into()), Json(json!({}))),
+                )
+                .await;
+            server.join().unwrap();
+            let (status, body) = result.unwrap_err();
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(
+                body,
+                veg_common::validation::workspace_prepare_message(message)
+            );
+            assert!(state.lock().await.requests.is_empty());
+        }
+    }
+    #[tokio::test]
+    async fn workspace_prepare_preserves_safe_refusals_and_redacts_diagnostics() {
+        for message in [
+            "A workspace with this name already exists. Choose another name.",
+            "This machine cannot provide the requested CPU or memory.",
+            "Workspace storage is unavailable. Check this machine's storage pool and try again.",
+            "There is not enough safe storage capacity for this workspace. Free space or choose a smaller size.",
+            "Frost is active on this machine. Use your passkey to thaw it before creating a workspace.",
+            "The configured model broker is unreachable. Start veg-broker.service before continuing.",
+            "The model broker configuration is malformed or unreadable. Repair it before continuing.",
+            "Move /etc/vegetableos/broker.json to /etc/vegetableos/broker/config.json before continuing.",
+            "private /internal/path token=secret",
+        ] {
+            let s: Shared = Arc::default();
+            s.lock()
+                .await
+                .relay
+                .seen
+                .insert("remote".into(), crate::rollup::now());
+            let state = s.clone();
+            let task = tokio::spawn(async move {
+                create_workspace(State(state), Path("remote".into()), Json(json!({}))).await
+            });
+            let cmd = next(&s, "remote").await;
+            crate::aggregate::exchange(
+                &mut *s.lock().await,
+                "remote",
+                &json!({"id":cmd["id"],"result":{"error":message}}),
+            );
+            let (status, body) = task.await.unwrap().unwrap_err();
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(
+                body,
+                veg_common::validation::workspace_prepare_message(message)
+            );
+            assert!(s.lock().await.requests.is_empty());
+        }
+    }
+    #[tokio::test]
     async fn multinode_panic_does_not_wait_for_stale_online_peer() {
         let s: Shared = Arc::default();
         for n in ["a-stale", "z-live"] {
@@ -854,66 +1032,70 @@ mod multinode_remediation {
     }
     #[tokio::test]
     async fn multinode_prepare_approve_forwards_and_verifier_refuses() {
-        let s: Shared = Arc::default();
-        let n = "remote";
-        s.lock()
-            .await
-            .relay
-            .seen
-            .insert(n.into(), crate::rollup::now());
-        let operation = veg_common::authz::Operation {
-            kind: "thaw".into(),
-            node: n.into(),
-            target: "node".into(),
-            parameters: std::collections::BTreeMap::default(),
-            id: [9; 32],
-            expires: u64::MAX,
-        };
-        let state = s.clone();
-        let task =
-            tokio::spawn(
-                async move { prepare(state, n.into(), vec!["prepare-thaw".into()]).await },
+        for kind in ["thaw", "model-route", "workspace-create"] {
+            let s: Shared = Arc::default();
+            let n = "remote";
+            s.lock()
+                .await
+                .relay
+                .seen
+                .insert(n.into(), crate::rollup::now());
+            let operation = veg_common::authz::Operation {
+                kind: kind.into(),
+                node: n.into(),
+                target: "node".into(),
+                parameters: std::collections::BTreeMap::default(),
+                id: [9; 32],
+                expires: u64::MAX,
+            };
+            let state = s.clone();
+            let task = tokio::spawn(async move {
+                prepare(state, n.into(), vec![format!("prepare-{kind}")]).await
+            });
+            let cmd = next(&s, n).await;
+            assert_eq!(cmd["args"], json!([format!("prepare-{kind}")]));
+            assert!(crate::aggregate::exchange(&mut *s.lock().await, n, &Value::Null).is_null());
+            crate::aggregate::exchange(
+                &mut *s.lock().await,
+                n,
+                &json!({"id":cmd["id"],"result":{"operation":operation}}),
             );
-        let cmd = next(&s, n).await;
-        assert_eq!(cmd["args"], json!(["prepare-thaw"]));
-        assert!(crate::aggregate::exchange(&mut *s.lock().await, n, &Value::Null).is_null());
-        crate::aggregate::exchange(
-            &mut *s.lock().await,
-            n,
-            &json!({"id":cmd["id"],"result":{"operation":operation}}),
-        );
-        let _ = task.await.unwrap().unwrap();
-        let state = s.clone();
-        let expected = operation.clone();
-        let task = tokio::spawn(async move {
-            approve(
-                State(state),
-                Json(Approval {
-                    operation: expected,
-                    assertion: json!({}),
-                }),
-            )
-            .await
-        });
-        let cmd = next(&s, n).await;
-        assert_eq!(cmd["args"][0], "apply");
-        let forwarded: Value = serde_json::from_str(cmd["args"][1].as_str().unwrap()).unwrap();
-        assert_eq!(forwarded, json!({"operation":operation,"assertion":{}}));
-        // Exercise the same deterministic verifier used by node control.
-        let dir = tempfile::tempdir().unwrap();
-        let mut verifier =
-            veg_common::authz::Store::open(&dir.path().join("authorization"), n).unwrap();
-        let assertion = serde_json::from_value(json!({
+            let _ = task.await.unwrap().unwrap();
+            let state = s.clone();
+            let expected = operation.clone();
+            let task = tokio::spawn(async move {
+                approve(
+                    State(state),
+                    Json(Approval {
+                        operation: expected,
+                        assertion: json!({}),
+                    }),
+                )
+                .await
+            });
+            let cmd = next(&s, n).await;
+            assert_eq!(cmd["args"][0], "apply");
+            let forwarded: Value = serde_json::from_str(cmd["args"][1].as_str().unwrap()).unwrap();
+            assert_eq!(forwarded, json!({"operation":operation,"assertion":{}}));
+            // Exercise the same deterministic verifier used by node control.
+            let dir = tempfile::tempdir().unwrap();
+            let mut verifier =
+                veg_common::authz::Store::open(&dir.path().join("authorization"), n).unwrap();
+            let assertion = serde_json::from_value(json!({
             "id":"AQID", "rawId":[1,2,3], "type":"public-key",
             "response":{"clientDataJSON":[1], "authenticatorData":[1], "signature":[1]}, "extensions":{}
         })).unwrap();
-        assert!(verifier.consume(&operation, &assertion).is_err());
-        crate::aggregate::exchange(
-            &mut *s.lock().await,
-            n,
-            &json!({"id":cmd["id"],"result":{"error":"verifier refused"}}),
-        );
-        assert_eq!(task.await.unwrap().unwrap_err().1, "node refused operation");
+            assert!(verifier.consume(&operation, &assertion).is_err());
+            crate::aggregate::exchange(
+                &mut *s.lock().await,
+                n,
+                &json!({"id":cmd["id"],"result":{"error":"verifier refused"}}),
+            );
+            assert_eq!(
+                task.await.unwrap().unwrap_err().1,
+                veg_common::validation::approval_message(kind, "verifier refused")
+            );
+        }
     }
 }
 
@@ -923,5 +1105,421 @@ mod runtime_budget {
     fn local_panic_unit_outlives_the_workspace_lock_wait() {
         // panic_node waits up to 60 s for the workspace lock before freezing or force-stopping.
         const _: () = assert!(super::NODE_COMMAND_RUNTIME_SECS >= 60 + 120);
+    }
+}
+
+async fn start_work(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    node(s, n, vec!["start-work-status".into()]).await
+}
+async fn create_workspace(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    // Root performs the closed typed validation and all resource admission.
+    prepare(s, n, vec!["prepare-workspace".into(), v.to_string()]).await
+}
+async fn start_template(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+) -> Result<Value> {
+    if !veg_common::validation::valid_dns(&name, false)
+        || name.contains('.')
+        || name.len() > 40
+        || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+    {
+        return Err(error("invalid template name"));
+    }
+    node(s, n, vec!["fleet".into(), "start_task".into(), name]).await
+}
+
+#[cfg(test)]
+mod start_work_tests {
+    use super::*;
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+    #[tokio::test]
+    async fn owner_template_start_uses_only_existing_closed_grammar() {
+        let inbox: Shared = Arc::default();
+        inbox
+            .lock()
+            .await
+            .relay
+            .seen
+            .insert("a".into(), crate::rollup::now());
+        let app = router_session(inbox.clone(), "/unused".into(), 0);
+        let call = tokio::spawn(async move {
+            app.oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/owner/nodes/a/templates/coding/start")
+                    .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        });
+        let command = loop {
+            let mut i = inbox.lock().await;
+            let c = crate::aggregate::exchange(&mut i, "a", &json!({}));
+            if !c.is_null() {
+                break c;
+            }
+            drop(i);
+            tokio::task::yield_now().await;
+        };
+        assert_eq!(command["args"], json!(["fleet", "start_task", "coding"]));
+        crate::aggregate::exchange(
+            &mut *inbox.lock().await,
+            "a",
+            &json!({"id":command["id"],"result":{"status":"started","template":"coding","task":"demo"}}),
+        );
+        let response = call.await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), 16384).await.unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&bytes).unwrap(),
+            json!({"status":"started","template":"coding","task":"demo"})
+        );
+    }
+}
+
+async fn login_action(
+    s: Shared,
+    n: String,
+    headers: axum::http::HeaderMap,
+    action: &str,
+) -> Result<Value> {
+    let token =
+        crate::owner::session_token(&headers).ok_or_else(|| error("owner session required"))?;
+    let owner = veg_common::identity::digest_hex(token.as_bytes());
+    let value = node(s, n, vec!["model-login".into(), action.into(), owner]).await?;
+    if value.0.get("error").is_some() {
+        return Err(error("login busy or unavailable"));
+    }
+    Ok(value)
+}
+async fn model_login_poll(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    login_action(s, n, headers, "poll").await
+}
+async fn model_login_start(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    login_action(s, n, headers, "start").await
+}
+async fn model_login_cancel(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    login_action(s, n, headers, "cancel").await
+}
+async fn model_route(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    prepare(s, n, vec!["prepare-model-route".into()]).await
+}
+#[cfg(test)]
+mod login_transport_tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    #[tokio::test]
+    async fn login_is_session_scoped_ephemeral_and_not_cached() {
+        let inbox: Shared = Arc::default();
+        inbox
+            .lock()
+            .await
+            .relay
+            .seen
+            .insert("a".into(), crate::rollup::now());
+        let app = router_session(inbox.clone(), "/unused".into(), 0);
+        let task = tokio::spawn(async move {
+            app.oneshot(
+                Request::builder()
+                    .uri("/owner/nodes/a/model-login")
+                    .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        });
+        let command = loop {
+            let mut i = inbox.lock().await;
+            let c = crate::aggregate::exchange(&mut i, "a", &json!({}));
+            if !c.is_null() {
+                break c;
+            }
+            drop(i);
+            tokio::task::yield_now().await;
+        };
+        assert_eq!(
+            command["args"],
+            json!([
+                "model-login",
+                "poll",
+                veg_common::identity::digest_hex("ab".repeat(32).as_bytes())
+            ])
+        );
+        crate::aggregate::exchange(
+            &mut *inbox.lock().await,
+            "a",
+            &json!({"id":command["id"],"result":{"state":"waiting","code":"SYNTHETIC-CODE"}}),
+        );
+        let response = task.await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let i = inbox.lock().await;
+        assert!(i.requests.is_empty());
+        assert!(i.telemetry.is_empty());
+        assert!(i.relay.pending.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod approval_expiry_tests {
+    use super::*;
+    #[tokio::test]
+    async fn local_apply_diagnostics_are_closed_before_reaching_the_browser() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let identity = dir.path().join("identity.json");
+        let socket = dir.path().join("node.sock");
+        std::fs::write(&identity, r#"{"node_id":"local"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let state: Shared = Arc::default();
+        let operation = veg_common::authz::Operation {
+            kind: "workspace-create".into(),
+            node: "local".into(),
+            target: "demo".into(),
+            parameters: std::collections::BTreeMap::default(),
+            id: [2; 32],
+            expires: u64::try_from(crate::rollup::now()).unwrap() + 300,
+        };
+        state
+            .lock()
+            .await
+            .requests
+            .push(("local".into(), json!({"operation":operation})));
+        let server = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()[0], "apply");
+            stream
+                .write_all(br#"{"error":"private /etc/secret token=hidden"}"#)
+                .await
+                .unwrap();
+        };
+        let client = LOCAL_PATHS.scope(
+            (identity, socket),
+            approve(
+                State(state),
+                Json(Approval {
+                    operation,
+                    assertion: json!({}),
+                }),
+            ),
+        );
+        let ((), result) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+        let (status, message) = result.unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(message.starts_with("The workspace could not be created:"));
+        assert!(!message.contains("secret"));
+        assert!(!message.contains("hidden"));
+    }
+    #[tokio::test]
+    async fn marks_expired_inbox_items_and_refuses_before_transport() {
+        let state: Shared = Arc::default();
+        let mut operation = veg_common::authz::Operation {
+            kind: "workspace-create".into(),
+            node: "local".into(),
+            target: "demo".into(),
+            parameters: std::collections::BTreeMap::default(),
+            id: [1; 32],
+            expires: 1,
+        };
+        state
+            .lock()
+            .await
+            .requests
+            .push(("local".into(), json!({"operation": operation})));
+        operation.expires = u64::try_from(crate::rollup::now()).unwrap() + 300;
+        state
+            .lock()
+            .await
+            .requests
+            .push(("local".into(), json!({"operation": operation})));
+        let rows = approvals(State(state.clone())).await.0;
+        assert_eq!(rows[0]["expired"], true);
+        assert_eq!(rows[1]["expired"], false);
+        operation.expires = 1;
+        let (status, message) = approve(
+            State(state),
+            Json(Approval {
+                operation,
+                assertion: json!({}),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(message.contains("approval expired"));
+    }
+}
+
+async fn start_workspace(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+) -> Result<Value> {
+    workspace_action(s, n, name, "start").await
+}
+async fn stop_workspace(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+) -> Result<Value> {
+    workspace_action(s, n, name, "stop").await
+}
+async fn workspace_action(s: Shared, n: String, name: String, action: &str) -> Result<Value> {
+    if !veg_common::validation::valid_dns(&name, false)
+        || name.contains('.')
+        || name.len() > 40
+        || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+    {
+        return Err(error("invalid workspace name"));
+    }
+    let value = node(s, n, vec![format!("workspace-{action}"), name])
+        .await
+        .map_err(|(code, _)| {
+            (
+                code,
+                "Workspace result unknown. Refresh its state before trying again.".into(),
+            )
+        })?;
+    workspace_result(value)
+}
+fn workspace_result(value: Json<Value>) -> Result<Value> {
+    let (code, message) = match value["status"].as_str() {
+        Some("ok") => return Ok(value),
+        Some("busy") => (
+            StatusCode::CONFLICT,
+            "This machine is busy with another workspace operation. Try again shortly.",
+        ),
+        Some("not_found") => (
+            StatusCode::NOT_FOUND,
+            "Workspace not found. Refresh the workspace list.",
+        ),
+        Some("already_running") => (StatusCode::CONFLICT, "This workspace is already running."),
+        _ => (
+            StatusCode::CONFLICT,
+            "Workspace operation refused. Check this machine and its approved workspace configuration.",
+        ),
+    };
+    Err((code, message.into()))
+}
+
+#[cfg(test)]
+mod workspace_lifecycle_tests {
+    use super::*;
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn owner_workspace_actions_relay_closed_results() {
+        for action in ["start", "stop"] {
+            for (status, expected) in [
+                ("ok", 200),
+                ("busy", 409),
+                ("not_found", 404),
+                ("already_running", 409),
+                ("private secret", 409),
+            ] {
+                let inbox: Shared = Arc::default();
+                inbox
+                    .lock()
+                    .await
+                    .relay
+                    .seen
+                    .insert("a".into(), crate::rollup::now());
+                let app = router_session(inbox.clone(), "/unused".into(), 0);
+                let uri = format!("/owner/nodes/a/workspaces/demo/{action}");
+                let call = tokio::spawn(async move {
+                    app.oneshot(
+                        Request::builder()
+                            .method("POST")
+                            .uri(uri)
+                            .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                });
+                let command = loop {
+                    let mut i = inbox.lock().await;
+                    let c = crate::aggregate::exchange(&mut i, "a", &json!({}));
+                    if !c.is_null() {
+                        break c;
+                    }
+                    drop(i);
+                    tokio::task::yield_now().await;
+                };
+                assert_eq!(
+                    command["args"],
+                    json!([format!("workspace-{action}"), "demo"])
+                );
+                crate::aggregate::exchange(
+                    &mut *inbox.lock().await,
+                    "a",
+                    &json!({"id":command["id"],"result":{"status":status,"workspace":"demo"}}),
+                );
+                let response = call.await.unwrap();
+                assert_eq!(response.status().as_u16(), expected);
+                let body = to_bytes(response.into_body(), 16384).await.unwrap();
+                assert!(!String::from_utf8_lossy(&body).contains("secret"));
+            }
+        }
+    }
+    #[tokio::test]
+    async fn workspace_actions_require_owner_session_and_strict_names() {
+        for action in ["start", "stop"] {
+            let app = router_session(Arc::default(), "/unused".into(), 0);
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/owner/nodes/a/workspaces/demo/{action}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            for name in ["Demo", "demo-", "a.b"] {
+                assert_eq!(
+                    workspace_action(Arc::default(), "a".into(), name.into(), action)
+                        .await
+                        .unwrap_err()
+                        .0,
+                    StatusCode::BAD_REQUEST
+                );
+            }
+        }
     }
 }

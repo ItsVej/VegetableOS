@@ -1,3 +1,5 @@
+import { useState } from "react";
+import { StartWork } from "./start-work";
 import { UpdateNotice } from "./updates";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -19,6 +21,7 @@ type Measurements = {
   }[];
 };
 export function Today() {
+  const [nextSetup, setNextSetup] = useState("");
   const machineName = useMachineNames();
   const fleet = useQuery({
     queryKey: ["nodes"],
@@ -93,8 +96,9 @@ export function Today() {
             {fleetPaused
               ? "Hub reports agents stopped."
               : alerts.length + paused.length + pending > 0
-                ? `${alerts.length + paused.length + pending} things need you.`
+                ? `${alerts.length + paused.length + pending} ${alerts.length + paused.length + pending === 1 ? "thing needs" : "things need"} you.`
                 : "Everything's growing."}
+            {nextSetup && ` Next: ${nextSetup}.`}
           </strong>
           {machines.isSuccess && (
             <p>
@@ -113,6 +117,7 @@ export function Today() {
           )}
         </div>
       </div>
+      <StartWork onNext={setNextSetup} />
       <div className="today-columns">
         <div>
           <section className="needs-section" aria-labelledby="needs-title">

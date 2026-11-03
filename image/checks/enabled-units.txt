@@ -56,6 +56,7 @@ vegetableos-fleet-agent.service
 vegetableos-hub.service
 vegetableos-incus-boot.service
 vegetableos-ledger-export.timer
+vegetableos-model-route.service
 vegetableos-monitoring.timer
 vegetableos-snapshots.timer
 vegetableos-update-health.service

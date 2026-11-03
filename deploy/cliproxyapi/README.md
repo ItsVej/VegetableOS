@@ -62,6 +62,11 @@ Tmpfiles creates both adapter directories root:root 0700 before service startup.
 The mandatory key bind intentionally refuses broker startup before owner login; it injects and redacts only the local
 proxy client key. Its ledger contains route decisions/reservations, never keys
 or provider output. Embedded catalogs avoid background catalog downloads.
+CLIProxyAPI writes per-request error logs, including request headers (with the
+`Authorization` key) and bodies, under `WRITABLE_PATH`, or otherwise into the
+token store, where they also fail the boot check. The container sets
+`WRITABLE_PATH=/tmp` on its read-only root (`--read-only-tmpfs=false`), so error
+logs are never persisted; image checks pin all three settings.
 
 ## Owner device login on the hub
 
@@ -94,7 +99,7 @@ justify the v8 layout and empty-secret management disablement. JSON is used as
 valid YAML to make deterministic template verification possible with host jq.
 
 After successful login, edit the existing root:root 0600 broker configuration
-`/etc/vegetableos/broker.json` locally, retaining all quota and workspace settings:
+`/etc/vegetableos/broker/config.json` locally, retaining all quota and workspace settings:
 
 ```json
 {

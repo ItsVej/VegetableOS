@@ -33,7 +33,7 @@ pub fn openai_model(model: &str) -> bool {
 mod tests {
     #[test]
     fn model_allowlist() {
-        for name in ["gpt-5-codex", "gpt-test", "o1", "o3", "o3-mini", "o4-mini"] {
+        for name in ["gpt-6.1-sol", "gpt-test", "o1", "o3", "o3-mini", "o4-mini"] {
             assert!(super::openai_model(name));
         }
         for name in [

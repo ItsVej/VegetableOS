@@ -40,7 +40,7 @@ def broker(request):
     # Root host control channel, same protocol as veg-node task_token.rs.
     # Neither request/response nor socket/JSON errors may reach diagnostics.
     try:
-        config = json.loads(Path('/etc/vegetableos/broker.json').read_text())
+        config = json.loads(Path('/etc/vegetableos/broker/config.json').read_text())
         with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
             connection.settimeout(120)
             connection.connect(str(Path(config['state_dir']) / 'control.sock'))

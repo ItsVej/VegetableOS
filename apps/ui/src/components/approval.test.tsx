@@ -194,7 +194,8 @@ it("shows raw expiry, local time and a refreshing remaining-minute count", async
     act(() => vi.advanceTimersByTime(60000));
     expect(expiry).toHaveTextContent("4.0 minutes remaining");
     act(() => vi.advanceTimersByTime(300000));
-    expect(expiry).toHaveTextContent("0.0 minutes remaining");
+    expect(screen.getByRole("status")).toHaveTextContent("Expired");
+    expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
     unmount();
   } finally {
     vi.useRealTimers();
@@ -475,4 +476,108 @@ it("flags unusual OS update node and target", async () => {
   expect(container.querySelector(".deletion-warning")).toHaveTextContent(
     "Unusual OS update node or target: unexpected-node / unexpected-target",
   );
+});
+
+it.each(["workspace-create", "model-route", "model-route-create"])(
+  "explains %s in plain language with exact technical details",
+  async (kind) => {
+    const workspace = JSON.stringify({
+      name: "shop",
+      size_gib: 64,
+      vcpu: 4,
+      memory_gib: 8,
+      template: "ubuntu-26.04-v1",
+    });
+    const operation = {
+      ...op,
+      kind: kind === "model-route-create" ? "model-route" : kind,
+      target: kind === "workspace-create" ? "shop" : "node",
+      parameters:
+        kind === "workspace-create"
+          ? { workspace }
+          : {
+              broker_config:
+                '{"route":"subscription","task_limit":{"tokens":1000000,"requests":100},"day_limit":{"tokens":10000000,"requests":1000},"max_input_tokens":131072,"max_output_tokens":131072}',
+              previous_digest: "a".repeat(64),
+              ...(kind === "model-route-create" ? { previous_state: "absent" } : {}),
+            },
+    };
+    const value = { operation, digest: hex(await operationDigest(operation)) };
+    render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} machineDisplayName="Carrot" />);
+    expect(
+      screen.getByRole("heading", {
+        name: kind === "workspace-create" ? "Create workspace shop" : "Connect ChatGPT on Carrot",
+      }),
+    ).toBeVisible();
+    if (kind === "workspace-create") {
+      expect(
+        screen.getByText(
+          "Create workspace shop: 64 GiB disk, 4 CPU cores, 8 GiB memory, template ubuntu-26.04-v1",
+        ),
+      ).toBeVisible();
+      expect(screen.getAllByText("shop")[0]).toBeVisible();
+    } else {
+      expect(screen.getByText(/Turn on ChatGPT for agents/)).toBeVisible();
+      expect(screen.getByText(/Per task: 1,000,000 tokens, 100 requests/)).toHaveTextContent(
+        "Per UTC day (all tasks): 10,000,000 tokens, 1,000 requests",
+      );
+      expect(screen.getByText(/Per task:/)).toHaveTextContent(
+        "131,072 input tokens and 131,072 output tokens",
+      );
+      if (kind === "model-route-create")
+        expect(
+          screen.getByText("Turn on ChatGPT for agents: creates the model broker with these limits"),
+        ).toBeVisible();
+      else expect(screen.getByText(/Existing quotas stay in place/)).toBeVisible();
+    }
+    const details = screen.getByText("Technical details").closest("details");
+    if (kind === "workspace-create") {
+      expect(details?.textContent).toContain("Parameter: workspace.size_gib");
+      expect(details?.textContent).not.toContain(workspace);
+    } else if ("broker_config" in operation.parameters)
+      expect(details?.textContent).toContain(operation.parameters.broker_config);
+  },
+);
+
+it.each([
+  ["{", "Invalid broker configuration"],
+  ["null", "Invalid broker limits"],
+  ['{"task_limit":{"tokens":-1}}', "Invalid broker limits"],
+  ['{"task_limit":{"tokens":"100"}}', "Invalid broker limits"],
+])("refuses invalid broker config %s before signing", async (broker_config, message) => {
+  const operation = { ...op, kind: "model-route", parameters: { broker_config } };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+});
+
+it("shows u64 broker limits exactly from canonical digits", async () => {
+  const broker_config =
+    '{"task_limit":{"tokens":18446744073709551615,"requests":9007199254740993},"day_limit":{"tokens":18446744073709551614,"requests":9007199254740995},"max_input_tokens":9007199254740997,"max_output_tokens":9007199254740999}';
+  const operation = { ...op, kind: "model-route", parameters: { broker_config } };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  const limits = screen.getByText(/Per task:/);
+  for (const exact of [
+    "18,446,744,073,709,551,615",
+    "9,007,199,254,740,993",
+    "18,446,744,073,709,551,614",
+    "9,007,199,254,740,995",
+    "9,007,199,254,740,997",
+    "9,007,199,254,740,999",
+  ])
+    expect(limits).toHaveTextContent(exact);
+  expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeVisible();
+  expect(screen.getByText("Technical details").closest("details")?.textContent).toContain(broker_config);
 });
