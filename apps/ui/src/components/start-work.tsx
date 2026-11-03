@@ -1,4 +1,5 @@
 import { WorkspaceAction } from "./workspace-action";
+import { GitHubConnect } from "./github-connect";
 import { AssistantSetupAction } from "./assistant-setup";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
@@ -26,7 +27,11 @@ export type Setup = {
   templates: Record<string, { workspace: string }>;
   workspace_status?: Step;
   chatgpt: Step;
-  github: Step;
+  github: Step & {
+    connection?: string;
+    install_url?: string;
+    installations?: { id: number; repositories: { name: string; default_branch: string }[] }[];
+  };
   t3: Step;
 };
 export function setupProgress(data: Setup) {
@@ -184,12 +189,16 @@ export function StartWork({
 }) {
   const client = useQueryClient();
   const [selected, setSelected] = useState("");
-  const [step, setStep] = useState("");
+  const [step, setStep] = useState(
+    ["github_callback", "github_installed"].some((key) => new URLSearchParams(location.search).has(key))
+      ? "Connect GitHub"
+      : "",
+  );
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const machines = useQuery({
     queryKey: ["nodes"],
-    queryFn: () => request("GET", "/owner/nodes") as Promise<{ node: string; name: string }[]>,
+    queryFn: () => request("GET", "/owner/nodes") as Promise<{ node: string; name: string; role?: string }[]>,
     retry: false,
   });
   const nodes = Array.isArray(machines.data) ? machines.data : [];
@@ -213,7 +222,7 @@ export function StartWork({
   });
   const index = Math.max(
     0,
-    nodes.findIndex((n) => n.node === selected),
+    nodes.findIndex((n) => (selected ? n.node === selected : n.role === "hub")),
   );
   const node = nodes[index]?.node;
   const raw = status[index]?.data;
@@ -412,18 +421,7 @@ export function StartWork({
                   autoStart
                 />
               )}
-            {step === "Connect GitHub" && (
-              <>
-                <ol>
-                  <li>Create a GitHub App.</li>
-                  <li>Install it on the repositories you choose.</li>
-                  <li>Run the setup on the machine.</li>
-                </ol>
-                <a href="https://github.com/ItsVej/VegetableOS/blob/master/crates/veg-publisher/README.md">
-                  Publisher setup guide
-                </a>
-              </>
-            )}
+            {step === "Connect GitHub" && node && <GitHubConnect node={node} status={data.github} />}
             {step === "Open in T3 Code" &&
               ((data.workspaces?.length ?? 0) ? (
                 <>

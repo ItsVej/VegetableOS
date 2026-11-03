@@ -1,5 +1,6 @@
 //! Host-only staging and deterministic publication. Ledger records are not authority.
 #![allow(clippy::missing_errors_doc)]
+pub mod connect;
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -552,20 +553,19 @@ pub fn private_file(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
-/// Mint a short-lived App JWT using the host OpenSSL tool, then exchange it.
-/// Neither key, JWT, token nor HTTP response errors are emitted in diagnostics.
-pub fn installation_token(c: &Config) -> Result<String, String> {
+/// Sign on the host using the existing publisher RS256 implementation.
+pub fn app_jwt(app_id: u64, key: &Path) -> Result<String, String> {
     let t = now()?;
     let header = URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#);
     let claims = URL_SAFE_NO_PAD.encode(
-        json!({"iat":t.saturating_sub(60),"exp":t+540,"iss":c.app_id.to_string()}).to_string(),
+        json!({"iat":t.saturating_sub(60),"exp":t+540,"iss":app_id.to_string()}).to_string(),
     );
     let signed = format!("{header}.{claims}");
     let mut child = Command::new("openssl")
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .args(["dgst", "-sha256", "-sign"])
-        .arg(&c.key)
+        .arg(key)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -581,7 +581,12 @@ pub fn installation_token(c: &Config) -> Result<String, String> {
     if !out.status.success() {
         return Err("JWT signing failed".into());
     }
-    let jwt = format!("{signed}.{}", URL_SAFE_NO_PAD.encode(out.stdout));
+    Ok(format!("{signed}.{}", URL_SAFE_NO_PAD.encode(out.stdout)))
+}
+/// Mint a short-lived App JWT using the host OpenSSL tool, then exchange it.
+/// Neither key, JWT, token nor HTTP response errors are emitted in diagnostics.
+pub fn installation_token(c: &Config) -> Result<String, String> {
+    let jwt = app_jwt(c.app_id, &c.key)?;
     let agent = ureq::Agent::config_builder()
         .max_redirects(0)
         .proxy(None)

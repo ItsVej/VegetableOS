@@ -10,6 +10,7 @@ mod dashboard_console;
 mod export;
 mod fleet_mcp;
 mod garm;
+mod github;
 mod incus;
 mod init;
 mod metrics;

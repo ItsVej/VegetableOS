@@ -716,6 +716,7 @@ fn apply(a: Approval) -> Result<Value, String> {
     }
     match op.kind.as_str() {
         "thaw" if op.target == "node" => thaw(op, a.assertion),
+        "github-connect" => crate::github::apply(op, || consume(op, a.assertion)),
         "model-route" => {
             crate::start_work::require_model_route(op, &crate::start_work::model_route()?)?;
             allow_operations()?;
@@ -869,6 +870,14 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             r#"{"workspace":"assistant","recipe":"opencode-operator","skill":null}"#,
         );
     }
+    if matches!(args, [action] if action == "start-work-status") {
+        return crate::start_work::status();
+    }
+    if let [action, body] = args
+        && action == "github-connect"
+    {
+        return crate::github::request(body);
+    }
     let _lock = ws::operation_lock()?;
     let value=match args {
         [action] if action=="bot-status"=>veg_node::bot::status(&root())?,
@@ -880,11 +889,11 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             veg_node::bot::request(&root(),body,owner["rp"].as_str().ok_or("owner RP missing")?,&domains)?
         },
         [action,verb,owner] if action=="model-login"=>crate::model_login::request(verb,owner)?,
+        [action] if action=="prepare-github-connect"=>pending(&store()?.issue("github-connect","node",crate::github::parameters()?,300).map_err(|e|e.to_string())?),
         [action] if action=="prepare-model-route"=>{
             crate::start_work::check_model()?;
             pending(&store()?.issue("model-route","node",crate::start_work::model_route()?,300).map_err(|e|e.to_string())?)
         },
-        [action] if action=="start-work-status"=>crate::start_work::status()?,
         [action,body] if action=="prepare-workspace"=> {
             let prepared = (|| -> Result<Value, String> {
                 let request: crate::start_work::Create=serde_json::from_str(body).map_err(|_| "invalid workspace request")?;
@@ -2050,6 +2059,13 @@ mod tests {
     #[test]
     fn apply_relays_publish_binding_and_approval() {
         relay_apply("publish");
+    }
+    #[test]
+    fn start_work_poll_does_not_take_operation_lock() {
+        let _fixture = Fixture::new();
+        let _lock = ws::operation_lock().unwrap();
+        let result = dispatch(&["start-work-status".into()]);
+        assert!(result.is_ok(), "{result:?}");
     }
     #[test]
     fn paused_tasks_does_not_take_operation_lock() {

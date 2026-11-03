@@ -132,15 +132,9 @@ pub(crate) fn status() -> Result<Value, String> {
     // keep polling side-effect free and revalidate the store in prepare/apply instead.
     let signed_in = std::path::Path::new("/var/lib/vegetableos/cliproxyapi/ready").is_file();
     let template_status = crate::workspace::template_fingerprint();
-    let publisher_ready = fs::read_dir("/etc/vegetableos/publisher").is_ok_and(|entries| {
-        entries.flatten().any(|e| {
-            e.path().extension().is_some_and(|x| x == "json")
-                && veg_publisher::private_file(&e.path()).is_ok()
-        })
-    });
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"templates":crate::panic::read_templates().unwrap_or_default(),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":{"state":if publisher_ready {"done"} else {"unavailable"},"reason":"Needs a one-time setup on the machine."},"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"On your computer, run veg workspace ssh-config NAME; add the output to ~/.ssh/config, then select veg-workspace-NAME in T3 Code SSH mode. The hub is a jump host only. Never use T3 Connect or account tokens in a guest."}}),
+        json!({"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"templates":crate::panic::read_templates().unwrap_or_default(),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"On your computer, run veg workspace ssh-config NAME; add the output to ~/.ssh/config, then select veg-workspace-NAME in T3 Code SSH mode. The hub is a jump host only. Never use T3 Connect or account tokens in a guest."}}),
     )
 }
 fn workspace_listing(

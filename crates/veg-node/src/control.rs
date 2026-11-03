@@ -175,6 +175,7 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "templates"
                 | "start-work-status"
                 | "prepare-model-route"
+                | "prepare-github-connect"
                 | "assistant-status"
                 | "prepare-assistant"
                 | "prepare-thaw"
@@ -186,6 +187,7 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "update-undo"
                 | "update-status"
         ),
+        [verb, body] if verb == "github-connect" => body.len() < 4096 && object(body),
         [verb, body] if verb == "adoption-mint" => {
             serde_json::from_str::<veg_common::adoption_control::Mint>(body)
                 .is_ok_and(|r| r.valid())
@@ -243,6 +245,7 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                             | "change-set"
                             | "workspace-create"
                             | "model-route"
+                            | "github-connect"
                     )
             })
         }
@@ -305,6 +308,8 @@ const LOCAL_ONLY: &[&str] = &[
     "adoption-fence",
     "adoption-mint",
     "adoption-sign",
+    "github-connect",
+    "prepare-github-connect",
 ];
 pub(crate) fn dispatch_relay(args: &[String]) -> Result<Value, String> {
     if args

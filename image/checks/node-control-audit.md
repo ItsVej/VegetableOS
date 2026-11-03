@@ -9,7 +9,7 @@ also contains transient approval and binding files. Every dispatch through
 
 Audited implementations: control, panic, start_work, workspace, t3_access,
 snapshot, changes_runtime, changes_vm, fleet_mcp, updates, model_login,
-approve and approval_actions. The script test pins the closed grammar, requires
+approve, approval_actions and github. The script test pins the closed grammar, requires
 all its verbs to be represented, and checks path-component containment against
 ReadWritePaths. Changing the grammar requires re-auditing the manifest. This is a
 static effects contract, not syscall tracing; implementation changes still need
@@ -92,3 +92,26 @@ The root-only renewal entry point takes the same workspace lock, verifies the
 approved broker config digest and operator fence/expanded contract, then replaces
 the existing scoped capability over Incus stdin. It cannot change model quotas,
 providers or the approved route. Only proven model digest or operator contract drift revokes and disables chat, while holding the operation lock. Busy locks and transient failures retry; tokens rotate only within two hours of expiry, and the previous hash is revoked after delivery.
+
+## GitHub connection
+
+`github-connect` and `prepare-github-connect` are local-hub-only verbs. The new
+bounded writable mount `/etc/vegetableos/github` holds session state, pending
+conversion credentials and installed App files; it does not expose `/etc` or the
+rest of VegetableOS configuration. Conversion consumes state before network I/O.
+`apply/github-connect` consumes the node-verified assertion before installation.
+Explicit owner refresh performs read-only GitHub queries plus short-lived installation token
+creation/revocation under a dedicated GitHub file lock. Workspace polling reads only local
+state and the root-only redacted timestamped inventory cache, without either operation lock.
+Pending keys live in a 0700 subdirectory. Prepare and refresh remove expired bundles, and
+starting a new flow removes the old bundle. Its 10m tmpfiles age only applies when
+`systemd-tmpfiles-clean.timer` runs (15 minutes after boot, then daily), so an abandoned,
+never-approved key can remain root-only for up to about a day; it is unusable until installed.
+An install interrupted between its two renames (lone key identical to the pending bundle)
+shows "needs approval" and keeps its bundle past the approval window, so a fresh passkey
+approval finishes it. The pending directory's 10m tmpfiles age still applies: the first clean
+runs about 15 minutes after boot (then daily), so after a crash and reboot the owner has about
+15 minutes to approve; once the bundle is removed, status fails closed as "broken" and needs
+owner recovery on the hub.
+Both installed files are staged before assertion consumption and renames.
+No discovery runs during polling; nothing reaches guest storage or network listeners.

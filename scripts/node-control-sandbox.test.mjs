@@ -175,3 +175,12 @@ test("root-only operator import upgrades the verified tunnel outside node-contro
   assert(!owner.includes("MCP_AUD"));
   assert(owner.includes('"{{UI_AUD}}"'));
 });
+
+test("GitHub writable directory is provisioned and checked", () => {
+  const line = "d /etc/vegetableos/github 0700 root root - -";
+  assert(read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").split("\n").includes(line));
+  assert(read("image/checks/units.sh").includes(`grep -qxF '${line}'`));
+  const pending = "d /etc/vegetableos/github/pending 0700 root root 10m -";
+  assert(read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").split("\n").includes(pending));
+  assert(read("image/checks/units.sh").includes(`grep -qxF '${pending}'`));
+});

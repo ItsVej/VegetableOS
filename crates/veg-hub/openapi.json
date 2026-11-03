@@ -789,6 +789,134 @@
         "summary": "POST /owner/nodes/{node}/bot"
       }
     },
+    "/owner/nodes/{node}/github-connect": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": ["start", "convert", "prepare", "status"],
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "organization": {
+                    "maxLength": 39,
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  }
+                },
+                "required": ["action"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public manifest form, canonical pending operation, or redacted connection status. Never contains App credentials or tokens.",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Pending"
+                    },
+                    {
+                      "properties": {
+                        "action": {
+                          "type": "string"
+                        },
+                        "manifest": {
+                          "additionalProperties": true,
+                          "type": "object"
+                        }
+                      },
+                      "required": ["action", "manifest"],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": true,
+                      "properties": {
+                        "connection": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["state", "connection", "reason"],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/github-connect"
+      }
+    },
     "/owner/nodes/{node}/metrics": {
       "get": {
         "parameters": [

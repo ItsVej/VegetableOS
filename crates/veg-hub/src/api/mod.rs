@@ -23,6 +23,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/model-login"),
     ("post", "/owner/nodes/{node}/model-login/cancel"),
     ("post", "/owner/nodes/{node}/model-route"),
+    ("post", "/owner/nodes/{node}/github-connect"),
     ("post", "/owner/nodes/{node}/assistant-setup"),
     ("get", "/owner/nodes/{node}/assistant-setup"),
     ("get", "/owner/status"),
@@ -76,6 +77,7 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/model-login") => post(model_login_start),
             ("post", "/owner/nodes/{node}/model-login/cancel") => post(model_login_cancel),
             ("post", "/owner/nodes/{node}/model-route") => post(model_route),
+            ("post", "/owner/nodes/{node}/github-connect") => post(github_connect),
             ("post", "/owner/nodes/{node}/assistant-setup") => post(assistant_setup),
             ("get", "/owner/nodes/{node}/assistant-setup") => get(assistant_status),
             ("get", "/owner/nodes/{node}/start-work") => get(start_work),
@@ -279,6 +281,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/model-login/cancel"
             | "/owner/nodes/{node}/model-route"
+            | "/owner/nodes/{node}/github-connect"
             | "/owner/nodes/{node}/assistant-setup"
             | "/owner/nodes/{node}/workspaces"
             | "/owner/nodes/{node}/templates/{name}/start"
@@ -1267,6 +1270,53 @@ mod assistant_credential_tests {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitHubConnect {
+    action: String,
+    #[serde(default)]
+    organization: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    code: String,
+}
+async fn github_connect(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<GitHubConnect>,
+) -> Result<Value> {
+    // Credentials belong only to the local hub, never a remote fleet node.
+    let local: Value = serde_json::from_slice(
+        &std::fs::read(local_paths().0).map_err(|_| error("hub unavailable"))?,
+    )
+    .map_err(|_| error("hub unavailable"))?;
+    if local["node_id"] != n {
+        return Err(error("Connect GitHub on the hub"));
+    }
+    let token =
+        crate::owner::session_token(&headers).ok_or_else(|| error("owner session required"))?;
+    let owner = veg_common::identity::digest_hex(token.as_bytes());
+    if body.action == "prepare" {
+        return prepare(s, n, vec!["prepare-github-connect".into()]).await;
+    }
+    let input = json!({"action":body.action,"organization":body.organization,"state":body.state,"code":body.code,"owner":owner});
+    let value = local_node(n, vec!["github-connect".into(), input.to_string()]).await?;
+    if body.action == "convert" {
+        return prepare(
+            s,
+            local["node_id"]
+                .as_str()
+                .ok_or_else(|| error("hub unavailable"))?
+                .into(),
+            vec!["prepare-github-connect".into()],
+        )
+        .await;
+    }
+    Ok(value)
+}
+
 async fn model_route(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
     prepare(s, n, vec!["prepare-model-route".into()]).await
 }
@@ -1564,5 +1614,52 @@ mod workspace_lifecycle_tests {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod github_route_tests {
+    use super::*;
+    #[tokio::test]
+    async fn github_is_hub_only_session_bound_and_convert_prepares_approval() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let d = tempfile::tempdir().unwrap();
+        let identity = d.path().join("identity.json");
+        let socket = d.path().join("node.sock");
+        std::fs::write(&identity, r#"{"node_id":"local"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let state: Shared = Arc::default();
+        let body = || GitHubConnect {
+            action: "convert".into(),
+            organization: String::new(),
+            state: "state".into(),
+            code: "code".into(),
+        };
+        LOCAL_PATHS.scope((identity, socket), async {
+            assert!(github_connect(State(state.clone()),Path("remote".into()),axum::http::HeaderMap::new(),Json(body())).await.is_err());
+            assert!(github_connect(State(state.clone()),Path("local".into()),axum::http::HeaderMap::new(),Json(body())).await.is_err());
+            let server = async {
+                for verb in ["github-connect","prepare-github-connect"] {
+                    let (mut stream,_) = listener.accept().await.unwrap();
+                    let mut bytes=Vec::new();
+                    stream.read_to_end(&mut bytes).await.unwrap();
+                    let input: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(input[0],verb);
+                    if verb == "github-connect" {
+                        let body: Value = serde_json::from_str(input[1].as_str().unwrap()).unwrap();
+                        assert_eq!(body["action"],"convert");
+                        assert_eq!(body["owner"],veg_common::identity::digest_hex(b"session"));
+                    }
+                    let response = if verb == "github-connect" { json!({"status":"needs approval"}) }
+                        else { json!({"operation":veg_common::authz::Operation { kind:"github-connect".into(),node:"local".into(),target:"node".into(), parameters:std::collections::BTreeMap::new(),id:[0;32],expires:u64::try_from(crate::rollup::now()).unwrap()+300 }}) };
+                    stream.write_all(json!({"result":response}).to_string().as_bytes()).await.unwrap();
+                }
+            };
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert("cookie","__Host-veg-owner=session".parse().unwrap());
+            let client = github_connect(State(state),Path("local".into()),headers,Json(body()));
+            let ((),result) = tokio::time::timeout(std::time::Duration::from_secs(3), async { tokio::join!(server,client) }).await.unwrap();
+            assert!(result.is_ok(),"{result:?}");
+        }).await;
     }
 }

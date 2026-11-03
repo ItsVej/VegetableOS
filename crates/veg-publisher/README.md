@@ -64,7 +64,7 @@ The receive process never opens the key. Configuration fields:
   "api_base": "https://api.github.com",
   "app_id": 1,
   "installation_id": 1,
-  "key": "/etc/vegetableos/publisher-app.pem"
+  "key": "/etc/vegetableos/github/publisher-app.pem"
 }
 ```
 
@@ -199,3 +199,16 @@ creating a canonical pending operation. It must never list an untrusted observat
 as an approval. Only the node-verified passkey over that canonical operation can
 authorise publishing. The publisher's independent staging and binding checks remain
 mandatory.
+
+Canopy installs the signing key at `/etc/vegetableos/github/publisher-app.pem` and
+public App metadata at `/etc/vegetableos/github/publisher-app.json` (root:root 0600,
+directory 0700). Hosts using the old `/etc/vegetableos/publisher-app.pem` runbook
+must migrate on the hub before using Canopy: move the key to the new location,
+create metadata with `id`, `slug`, and
+`permissions: {"contents":"write","metadata":"read"}`, and update publisher configuration.
+Do not create a second App. Canopy detects the legacy key and shows migration guidance.
+
+The App deliberately lacks the `workflows` permission. GitHub rejects pushes
+touching `.github/workflows`. Refresh GitHub status explicitly after installation;
+polling uses only the local redacted inventory and shows its age. A failed refresh
+retains the last inventory and does not prove the credential is broken.

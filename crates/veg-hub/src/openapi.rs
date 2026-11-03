@@ -106,6 +106,9 @@ fn extend_paths(spec: &mut Value) {
         spec["paths"][&path]["post"]["responses"]["409"]["description"] =
             json!("Closed owner-safe message: busy, already running, or refused");
     }
+    let github = &mut spec["paths"]["/owner/nodes/{node}/github-connect"]["post"];
+    github["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["start","convert","prepare","status"]},"organization":{"type":"string","maxLength":39},"state":{"type":"string"},"code":{"type":"string"}}}}}});
+    github["responses"]["200"]["content"]["application/json"]["schema"] = json!({"description":"Public manifest form, canonical pending operation, or redacted connection status. Never contains App credentials or tokens.","oneOf":[{"$ref":"#/components/schemas/Pending"},{"type":"object","required":["action","manifest"],"properties":{"action":{"type":"string"},"manifest":{"type":"object","additionalProperties":true}}},{"type":"object","required":["state","connection","reason"],"additionalProperties":true,"properties":{"state":{"type":"string"},"connection":{"type":"string"},"reason":{"type":"string"}}}]});
     let path = "/owner/nodes/{node}/workspaces";
     spec["paths"][path]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["name","template","size_gib","vcpu","memory_gib"],"properties":{"name":{"type":"string","pattern":"^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$"},"template":{"type":"string"},"size_gib":{"type":"integer","minimum":1,"maximum":1024},"vcpu":{"type":"integer","minimum":1,"maximum":64},"memory_gib":{"type":"integer","minimum":1,"maximum":256}}}}}});
     spec["paths"][path]["post"]["responses"]["200"]["content"]["application/json"]["schema"] =

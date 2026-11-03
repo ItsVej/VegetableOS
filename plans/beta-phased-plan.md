@@ -2519,7 +2519,13 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Validate mocked Cloudflare rotation, secret transport/scrubbing, import validation and bearer scope; run the full local gate.
   - Depends on #VOBP9T48. Commit: `#VOBP9T49: Provision the Assistant's Access identity during Cloudflare setup`.
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48 and #VOBP9T49.
+- [ ] #VOBP9T50 Connect GitHub from Canopy. Depends on #VOBP9T12 and #VOBP4T2–#VOBP4T3.
+  - Create the App through a session-bound manifest callback; convert and stage secrets on the hub only. Node-verified passkey approval binds the exact credential digest before installation.
+  - Discover installations and repositories with host-signed App JWTs. Fail closed on broken keys, missing permissions and incomplete inventories.
+  - Workspace repository provisioning remains explicitly unavailable in Canopy; preserve the publisher runbook and all repository/publication passkey guards.
+  - Commit: `#VOBP9T50: Connect GitHub from Canopy`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49 and #VOBP9T50.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

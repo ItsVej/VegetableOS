@@ -76,13 +76,39 @@ Done means configured route plus active adapter; it is **not subscription health
 See [adapter instructions](../deploy/cliproxyapi/README.md).
 Workspace storage/listing failure is reported independently of connection status.
 
-GitHub guides the existing [publisher provisioning](../crates/veg-publisher/README.md):
-create/install an App, provision host-only App key, App/installation IDs,
-per-workspace staging/publication repositories and root-owned configuration,
-then daemon-reload the control generator. Repository and publication binding
-retain their node passkey rules. Status detects root-private publisher config
-presence only; it does not prove installation health. Manifest conversion,
-callback state/CSRF protection and automatic provisioning are deferred.
+GitHub creates a private App using the browser's manifest POST flow. The callback
+returns to the pinned Canopy origin. The hub requires its verified Access identity
+and owner session; the root control endpoint consumes a random, single-use,
+ten-minute state bound to that session before converting the code server-side.
+The root host stages credentials under `/etc/vegetableos/github` (0700); each file
+is root:root 0600 with non-writable root-owned ancestors. The passkey operation
+binds the staged bytes, expiry, App ID and slug. Approval installs
+`publisher-app.pem` and `publisher-app.json` there; neither credentials nor
+installation tokens reach Canopy or a guest. An installation interrupted between the two
+renames shows needs approval; a fresh passkey approval completes it while the pending bundle
+is still valid. If that bundle has expired, owner recovery is required. Existing App files are
+never silently replaced.
+
+After approval, install the App on selected repositories and refresh. Host-signed
+App JWTs discover installations and repository default branches. Missing keys,
+permissions and API failures fail closed. Discovery pages through up to 100 pages of 100
+entries; inventories above 10,000 installations or 10,000 repositories per installation fail
+closed. Suspended installations and installations with different permissions are listed with a note. Canopy intentionally
+never claims GitHub is ready until workspace binding is implemented. It shows
+not connected, needs approval, app created (needs install), or installed (needs
+repository), with an unavailable state for failures.
+
+Automatic workspace binding is deferred. Follow the existing
+[publisher provisioning](../crates/veg-publisher/README.md), using the key path
+above: per-workspace staging/publication repositories, configurations, quota,
+repository rulesets and daemon-reload are still mandatory. Repository and
+publication binding retain their node passkey rules. No receiver is enabled by
+App connection. Webhooks are inactive: this flow discovers through the API and
+needs no webhook delivery or extra webhook permissions.
+
+Protocol reference: [GitHub App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest).
+Live protocol behavior remains unverified; implementation and validation used
+local mocks only, with network access prohibited for this task.
 
 T3 guidance uses `veg workspace ssh-config NAME` on the owner's computer and
 T3 SSH mode targeting `veg-workspace-NAME`. That command resolves the allocated

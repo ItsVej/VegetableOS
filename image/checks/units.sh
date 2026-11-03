@@ -300,4 +300,8 @@ for setting in 'Description=Restore the owner-approved ChatGPT model route' 'Con
 done
 [ "$(state vegetableos-model-route.service)" = enabled ] || { echo "model-route missing enabled state"; fail=1; }
 
+# node-control's ReadWritePaths names /etc/vegetableos/github without "-": it must exist.
+grep -qxF 'd /etc/vegetableos/github 0700 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || { echo "tmpfiles missing GitHub directory"; fail=1; }
+grep -qxF 'd /etc/vegetableos/github/pending 0700 root root 10m -' /usr/lib/tmpfiles.d/vegetableos.conf || { echo "tmpfiles missing GitHub pending cleanup"; fail=1; }
+
 exit "$fail"
