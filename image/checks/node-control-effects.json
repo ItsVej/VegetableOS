@@ -513,5 +513,25 @@
     "clock_hostname_kernel_logs": "No writes in closed node-control verbs.",
     "network": "nftables uses allowed netlink; Incus uses the allowed Unix socket.",
     "services": "Service operations are delegated to systemd; writable paths remain bounded per verb."
+  },
+  "root_only": {
+    "operator-access/import": {
+      "entrypoint": "sudo -n veg-node operator-access import -> veg-hub mcp operator-import; firstboot uses operator-import-file",
+      "writes": [
+        "/etc/vegetableos/fleet-mcp.json",
+        "/etc/vegetableos/operator-fleet.json",
+        "/var/lib/vegetableos-hub-public/fleet-mcp.json",
+        "/var/lib/vegetableos-hub/fleet-mcp",
+        "/etc/cloudflared/config.yml",
+        "/etc/cloudflared/ACCESS-POLICY-VERIFIED",
+        "temporary files in the same directories"
+      ],
+      "services": [
+        "try-restart vegetableos-cloudflared.service",
+        "try-restart vegetableos-hub.service",
+        "try-restart veg-operator-proxy@fleet.service"
+      ],
+      "labels": "restorecon -RF /etc/cloudflared"
+    }
   }
 }

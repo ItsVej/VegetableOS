@@ -328,8 +328,11 @@ fn ssh_only_tunnel_can_be_reinitialized_with_commented_owner_service() {
     let config_path = dir.path().join("config.yml");
     let id = "11111111-1111-4111-8111-111111111111";
     let original = render_tunnel(id, "ssh.example.invalid", "veg-test", AUD);
-    assert!(original.contains("# Use service http://127.0.0.1:9080"));
-    fs::write(&config_path, &original).unwrap();
+    fs::write(
+        &config_path,
+        format!("{original}# Use service http://127.0.0.1:9080\n"),
+    )
+    .unwrap();
     assert_eq!(
         installed_tunnel(
             id,
@@ -375,6 +378,19 @@ fn init_preserves_owner_ingress_and_matches_firstboot_renderer() {
         assert!(!rendered.contains("{{"));
         fs::write(&config_path, rendered).unwrap();
     }
+    fs::write(dir.path().join("fleet-mcp.json"), serde_json::to_vec(&serde_json::json!({"access": veg_common::install_config::OwnerAccess { audience: "b".repeat(64), ..owner.clone() }})).unwrap()).unwrap();
+    let rendered = installed_tunnel(
+        id,
+        "ssh.example.invalid",
+        "veg-test",
+        AUD,
+        &owner_path,
+        &config_path,
+    )
+    .unwrap();
+    assert!(rendered.contains("path: ^/mcp(/.*)?$"));
+    assert!(rendered.contains(&"b".repeat(64)));
+    fs::write(&config_path, &rendered).unwrap();
     fs::remove_file(owner_path).unwrap();
     assert!(
         installed_tunnel(
@@ -388,7 +404,7 @@ fn init_preserves_owner_ingress_and_matches_firstboot_renderer() {
         .unwrap_err()
         .contains("refusing to drop")
     );
-    assert_eq!(fs::read_to_string(config_path).unwrap(), firstboot);
+    assert_eq!(fs::read_to_string(config_path).unwrap(), rendered);
 }
 
 #[test]

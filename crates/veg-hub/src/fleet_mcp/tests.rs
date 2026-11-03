@@ -24,7 +24,15 @@ fn inventory_and_arguments_are_closed() {
         ]
     );
     for tool in inventory()["tools"].as_array().unwrap() {
-        assert_eq!(tool["inputSchema"]["required"][0], "node");
+        if tool["name"] == "nodes" {
+            assert_eq!(tool["inputSchema"]["required"], json!([]));
+        } else {
+            assert_eq!(tool["inputSchema"]["required"][0], "node");
+        }
+        assert_eq!(
+            tool["inputSchema"]["properties"]["node"]["description"],
+            "Node id from the `nodes` tool"
+        );
         assert_eq!(tool["inputSchema"]["additionalProperties"], false);
     }
     for name in [
@@ -71,13 +79,12 @@ async fn signed_access_and_bearer_matrix_revocation_limits_and_ledger() {
         json!({"kid":"test","kty":"RSA","n":B64.encode(rsa.n().to_vec()),"e":B64.encode(rsa.e().to_vec())}),
     ];
     let key = PKey::from_rsa(rsa).unwrap();
-    let sign = |service: bool| {
+    let sign_aud = |service: bool, aud: Value| {
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_secs();
-        let mut claims =
-            json!({"aud":["b".repeat(64)],"iss":"https://test.cloudflareaccess.com","exp":now+300});
+        let mut claims = json!({"aud":aud,"iss":"https://test.cloudflareaccess.com","exp":now+300});
         if service {
             claims["common_name"] = json!("client.access");
         } else {
@@ -95,8 +102,10 @@ async fn signed_access_and_bearer_matrix_revocation_limits_and_ledger() {
             B64.encode(signer.sign_oneshot_to_vec(message.as_bytes()).unwrap())
         )
     };
-    let service = sign(true);
-    let owner = sign(false);
+    // Cloudflare service-token JWTs carry `aud` as one string; browser sign-ins use an array.
+    let service = sign_aud(true, json!("b".repeat(64)));
+    let service_array = sign_aud(true, json!(["b".repeat(64)]));
+    let owner = sign_aud(false, json!(["b".repeat(64)]));
     let app = router(Arc::new(App {
         auth: crate::owner::test_service(keys.clone(), true).await,
         service_identity: "client.access".into(),
@@ -108,13 +117,23 @@ async fn signed_access_and_bearer_matrix_revocation_limits_and_ledger() {
         panic_gate: Mutex::new(()),
     }));
     for (jwt, bearer, cookie, expected) in [
-        (&service[..], &token[..], false, 200),
-        (&owner, &token, false, 403),
-        (&service, "", false, 403),
-        ("", &token, false, 403),
-        (&service, &token, true, 403),
-        (&service, &service, false, 403),
-        (&owner, &owner, false, 403),
+        (&service[..], &token[..], None, 200),
+        // Cloudflare forwards its own Access cookie through the tunnel.
+        (&service, &token, Some("CF_Authorization=forwarded"), 200),
+        (
+            &service,
+            &token,
+            Some("CF_Authorization=a; __Host-veg-owner=b"),
+            403,
+        ),
+        (&service, &token, Some("cf_authorization=lowercase"), 403),
+        (&service_array, &token, None, 200),
+        (&owner, &token, None, 403),
+        (&service, "", None, 403),
+        ("", &token, None, 403),
+        (&service, &token, Some("__Host-veg-owner=anything"), 403),
+        (&service, &service, None, 403),
+        (&owner, &owner, None, 403),
     ] {
         let mut request = Request::builder()
             .method("POST")
@@ -122,8 +141,8 @@ async fn signed_access_and_bearer_matrix_revocation_limits_and_ledger() {
             .header("content-type", "application/json")
             .header("cf-access-jwt-assertion", jwt)
             .header("authorization", format!("Bearer {bearer}"));
-        if cookie {
-            request = request.header("cookie", "__Host-veg-owner=anything");
+        if let Some(cookie) = cookie {
+            request = request.header("cookie", cookie);
         }
         let response = app
             .clone()
@@ -153,7 +172,8 @@ async fn signed_access_and_bearer_matrix_revocation_limits_and_ledger() {
             .oneshot(
                 Request::builder()
                     .uri("/owner/status")
-                    .header("cf-access-jwt-assertion", &service)
+                    // Array `aud`: reaches the identity-kind check, not just the aud-form check.
+                    .header("cf-access-jwt-assertion", &service_array)
                     .body(axum::body::Body::empty())
                     .unwrap()
             )
@@ -210,14 +230,16 @@ async fn signed_access_and_bearer_matrix_revocation_limits_and_ledger() {
         ),
     )
     .unwrap();
-    assert_eq!(ledger.records_for_actor("fleet-mcp").unwrap().len(), 2);
+    // The matrix has three accepted service calls (string `aud`, forwarded Access cookie, array `aud`).
+    assert_eq!(ledger.records_for_actor("fleet-mcp").unwrap().len(), 4);
     assert!(
         !std::fs::read(dir.path().join("clients.sqlite"))
             .unwrap()
             .windows(token.len())
             .any(|w| w == token.as_bytes())
     );
-    for _ in 0..59 {
+    // The three accepted matrix calls already used three of the 60 per-minute requests.
+    for _ in 0..57 {
         tokens::budget(dir.path(), "codex", false, 42).unwrap();
     }
     assert_eq!(
@@ -693,4 +715,207 @@ async fn bench_fleet_audit_after_export() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(result["result"]["isError"], false);
     assert_ne!(result["result"]["auditFailed"], true);
+}
+
+#[test]
+fn operator_bearer_rotation_is_dedicated_and_scope_is_closed() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let other = tokens::issue(dir.path(), "other").unwrap();
+    let first = tokens::rotate_operator(dir.path()).unwrap();
+    assert_eq!(tokens::authorize(dir.path(), &first).unwrap(), "operator");
+    let second = tokens::rotate_operator(dir.path()).unwrap();
+    assert!(tokens::authorize(dir.path(), &first).is_err());
+    assert_eq!(tokens::authorize(dir.path(), &second).unwrap(), "operator");
+    assert_eq!(tokens::authorize(dir.path(), &other).unwrap(), "other");
+    assert!(OPERATOR_TOOLS.iter().all(|tool| TOOLS.contains(tool)));
+    for denied in [
+        "panic",
+        "approve",
+        "restore",
+        "thaw",
+        "raise_budget",
+        "edit_policy",
+        "future_tool",
+    ] {
+        assert!(!OPERATOR_TOOLS.contains(&denied));
+    }
+}
+
+#[tokio::test]
+async fn operator_rpc_scope_rejects_panic_and_unknown_and_filters_inventory() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let app = Arc::new(App {
+        auth: crate::owner::test_service(vec![], true).await,
+        service_identity: "client.access".into(),
+        inbox: Arc::new(Mutex::new(crate::nodeapi::Inbox::default())),
+        root: dir.path().into(),
+        minute: Box::new(|| Ok(42)),
+        gate: Mutex::new(()),
+        panic_gate: Mutex::new(()),
+        relay: Box::new(|_, _| Box::pin(async { panic!("operator must not dispatch") })),
+    });
+    for body in [
+        request("panic", json!({"node":"local"})),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+            "name":"panic","arguments":{"node":"local"},"_meta":{"progressToken":7}
+        }}),
+        request("future_tool", json!({})),
+        json!({"jsonrpc":"2.0","id":1,"method":"tools/list"}),
+    ] {
+        let response = rpc(
+            State(app.clone()),
+            axum::Extension("operator".into()),
+            Json(serde_json::from_value(body.clone()).unwrap()),
+        )
+        .await
+        .unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 100_000)
+            .await
+            .unwrap();
+        let value: Value = serde_json::from_slice(&bytes).unwrap();
+        if body["method"] == "tools/list" {
+            let names: Vec<_> = value["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap())
+                .collect();
+            assert_eq!(names.len(), OPERATOR_TOOLS.len());
+            assert!(names.iter().all(|n| OPERATOR_TOOLS.contains(n)));
+        } else {
+            assert_eq!(value["error"]["code"], -32602);
+        }
+    }
+}
+#[test]
+fn tools_call_params_accept_mcp_meta_and_missing_arguments_only() {
+    // Missing arguments retain the real audit label; status still fails argument validation.
+    // Only nodes can dispatch without arguments. MCP _meta does not change either outcome.
+    let call: Call =
+        serde_json::from_value(json!({"name":"status","_meta":{"progressToken":7}})).unwrap();
+    assert_eq!(call.name, "status");
+    assert_eq!(call.arguments, json!({}));
+    assert!(command(&call.name, call.arguments).is_err());
+    let call: Call = serde_json::from_value(json!({"name":"nodes","arguments":{"x":1}})).unwrap();
+    assert_eq!(call.arguments, json!({"x":1}));
+    assert!(serde_json::from_value::<Call>(json!({"name":"status","extra":true})).is_err());
+}
+
+async fn operator_call(app: Arc<App>, body: Value) -> Value {
+    let response = rpc(
+        State(app),
+        axum::Extension("operator".into()),
+        Json(serde_json::from_value(body).unwrap()),
+    )
+    .await
+    .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), 100_000)
+        .await
+        .unwrap();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+#[allow(clippy::too_many_lines)] // Discovery, scope, dispatch and admission share one RPC fixture.
+async fn operator_discovers_nodes_then_dispatches_with_meta_and_keeps_admission() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+    let identity = dir.path().join("identity.json");
+    std::fs::write(
+        &identity,
+        json!({"node_id":"hub-id","name":"Carrot","secret":"not public"}).to_string(),
+    )
+    .unwrap();
+    let now = crate::rollup::now();
+    let store = crate::rollup::Store::open(&dir.path().join("monitoring.sqlite")).unwrap();
+    store.register("node-a", now).unwrap();
+    let mut inbox = crate::nodeapi::Inbox {
+        monitoring: Some(Arc::new(std::sync::Mutex::new(store))),
+        ..Default::default()
+    };
+    inbox.relay.seen.insert("node-a".into(), now);
+    inbox.relay.seen.insert("node-offline".into(), now - 120);
+    let relayed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let calls = relayed.clone();
+    let app = Arc::new(App {
+        auth: crate::owner::test_service(vec![], true).await,
+        service_identity: "client.access".into(),
+        inbox: Arc::new(Mutex::new(inbox)),
+        root: dir.path().into(),
+        minute: Box::new(|| Ok(42)),
+        gate: Mutex::new(()),
+        panic_gate: Mutex::new(()),
+        relay: Box::new(move |node, args| {
+            calls.lock().unwrap().push((node, args));
+            Box::pin(async { Ok(Json(json!({"ok":true}))) })
+        }),
+    });
+    crate::api::LOCAL_PATHS.scope((identity, dir.path().join("unused.sock")), async {
+        let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"nodes"}});
+        let result = operator_call(app.clone(), body.clone()).await;
+        assert_eq!(result["result"]["isError"], false);
+        let rows: Value = serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+        assert_eq!(rows, json!([
+            {"node":"hub-id","name":"Carrot","role":"hub","state":"Ready"},
+            {"node":"node-a","name":"node-a","role":"node","state":"Ready","last_seen":now},
+            {"node":"node-offline","name":"node-offline","role":"node","state":"Offline","last_seen":now-120}
+        ]));
+        assert!(relayed.lock().unwrap().is_empty());
+        for name in ["nodes", "status", "list_tasks", "metrics"] {
+            let mut request = request(name, json!({"node":rows[1]["node"]}));
+            request["params"]["_meta"] = json!({"progressToken":7});
+            let result = operator_call(app.clone(), request).await;
+            assert_eq!(result["result"]["isError"], false, "{name}: {result}");
+            if name == "metrics" {
+                let metrics: Value = serde_json::from_str(result["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+                assert_eq!(metrics["node"], rows[1]["node"]);
+            }
+        }
+        assert_eq!(*relayed.lock().unwrap(), vec![
+            ("node-a".into(), vec!["fleet".into(), "nodes".into()]),
+            ("node-a".into(), vec!["fleet".into(), "status".into()]),
+            ("node-a".into(), vec!["fleet".into(), "list_tasks".into()]),
+        ]);
+        let ledger = Ledger::open_owned(&dir.path().join("ledger.sqlite"),
+            (rustix::process::geteuid().as_raw(), rustix::process::getegid().as_raw())).unwrap();
+        let records = ledger.records_for_actor("fleet-mcp").unwrap();
+        assert_eq!(records.len(), 10); // Every call, including discovery, has pre/post audits.
+        assert!(serde_json::to_string(&records).unwrap().contains("post.nodes"));
+        drop(ledger);
+        for _ in 5..60 { tokens::budget(dir.path(), "operator", false, 42).unwrap(); }
+        assert_eq!(rpc(State(app.clone()), axum::Extension("operator".into()),
+            Json(serde_json::from_value(body).unwrap())).await.unwrap_err(), StatusCode::TOO_MANY_REQUESTS);
+    }).await;
+    for arguments in [
+        json!({"node":null}),
+        json!({"node":""}),
+        json!({"extra":true}),
+    ] {
+        assert!(command("nodes", arguments).is_err());
+    }
+}
+
+#[test]
+fn discovery_filters_pending_nodes_and_reports_overflow_without_dispatch() {
+    let mut rows = json!([
+        {"node":"ready","state":"Ready"},
+        {"node":"offline","state":"Offline"},
+        {"node":"pending","state":"Awaiting approval"},
+        {"node":"unknown"}
+    ]);
+    retain_adopted_nodes(&mut rows);
+    assert_eq!(
+        rows,
+        json!([
+            {"node":"ready","state":"Ready"},
+            {"node":"offline","state":"Offline"}
+        ])
+    );
+    assert_eq!(
+        overflow_message(true),
+        "Fleet discovery response exceeded 64 KiB. No node operation was dispatched."
+    );
+    assert!(overflow_message(false).contains("operation was dispatched"));
 }

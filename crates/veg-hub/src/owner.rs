@@ -27,9 +27,17 @@ pub struct Identity {
     sub: String,
     email: String,
 }
+/// RFC 7519 allows `aud` as one string or an array. Cloudflare Access sends an array for
+/// browser sign-ins and a single string for service tokens (observed on the live hub).
+#[derive(Deserialize, PartialEq)]
+#[serde(untagged)]
+enum Audience {
+    One(String),
+    Many(Vec<String>),
+}
 #[derive(Deserialize)]
 struct Claims {
-    aud: Vec<String>,
+    aud: Audience,
     iss: String,
     exp: u64,
     #[serde(default)]
@@ -126,7 +134,13 @@ fn verify_kind(
         .map_err(|_| denied)?;
     let claims: Claims =
         serde_json::from_slice(&B64.decode(parts[1]).map_err(|_| denied)?).map_err(|_| denied)?;
-    if claims.aud != [c.audience.clone()]
+    // Exactly one matching audience. Owner tokens keep the array-only form; service tokens
+    // may also use Cloudflare's single-string form.
+    let audience = match &claims.aud {
+        Audience::Many(values) => values == std::slice::from_ref(&c.audience),
+        Audience::One(value) => service.is_some() && *value == c.audience,
+    };
+    if !audience
         || claims.iss != issuer(c)
         || claims.exp.saturating_add(30) <= time
         || claims.nbf > time.saturating_add(60)

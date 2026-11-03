@@ -2,6 +2,9 @@
 use serde_json::{Value, json};
 use std::{fs, io::Write, path::Path};
 use veg_node::recipe::{Bridge, Runtime};
+pub(crate) const OPERATOR_INSTANCE: &str = "op-operator";
+pub(crate) const BOT_INSTANCE: &str = "bot-rakazo";
+pub(crate) const RUNTIME_INSTANCES: [&str; 2] = [OPERATOR_INSTANCE, BOT_INSTANCE];
 const PROFILES: &str = "/var/lib/vegetableos/runtime-profiles";
 fn profiles() -> std::path::PathBuf {
     #[cfg(test)]
@@ -43,8 +46,8 @@ pub(crate) fn workspace_profile(project: &str) -> Result<Option<Runtime>, String
 }
 pub(crate) fn instance(project: &str, runtime: Option<&Runtime>) -> String {
     match runtime.map(|r| r.bridge) {
-        Some(Bridge::Operator) => "op-operator".into(),
-        Some(Bridge::Bot) => "bot-rakazo".into(),
+        Some(Bridge::Operator) => OPERATOR_INSTANCE.into(),
+        Some(Bridge::Bot) => BOT_INSTANCE.into(),
         _ => format!("ws-{project}"),
     }
 }

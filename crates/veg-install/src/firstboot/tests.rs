@@ -579,3 +579,124 @@ fn bootstrap_config_is_written_privately() {
     assert_eq!(written.hash, bootstrap.hash);
     assert_eq!(written.expires, bootstrap.expires);
 }
+
+fn operator_identity_config() -> String {
+    let text = format!(
+        "{CONFIG}\n[cloudflare.operator_access]\naccess_client_id = 'synthetic.access'\naccess_client_secret = '{}'\n[cloudflare.operator_access.access]\nhostname = 'vegos.example.com'\nteam = 'test'\naudience = '{}'\nemail = 'owner@example.com'\n",
+        "b".repeat(64),
+        "a".repeat(64)
+    );
+    let cloudflare = include_str!("../../../veg-common/tests/fixtures/fleet-v2.toml")
+        .split_once("[hub]")
+        .unwrap()
+        .1;
+    let text = text.replace(
+        "[cloudflare.operator_access]",
+        &format!("[cloudflare]{cloudflare}\n[cloudflare.operator_access]"),
+    );
+    let text = format!(
+        "{}\n[cloudflare.owner_access]\nhostname='vegos.example.com'\nteam='test'\naudience='{}'\nemail='owner@example.com'\n",
+        text.replace("fake-t18-team", "test"),
+        "d".repeat(64)
+    );
+    let mut input = InstallConfig::parse(&text).unwrap();
+    let cf = input.cloudflare.as_mut().unwrap();
+    cf.access_verification = Some(veg_common::install_config::AccessVerification {
+        config_sha256: veg_common::tunnel::digest(veg_common::tunnel::from_hub(cf).as_bytes()),
+        verified_at: 1,
+        owner_policy: true,
+        ui_redirect: true,
+        ssh_redirect: true,
+    });
+    let text = format!(
+        "{text}\n[cloudflare.access_verification]\nconfig_sha256='{}'\nverified_at=1\nowner_policy=true\nui_redirect=true\nssh_redirect=true\n",
+        cf.access_verification.as_ref().unwrap().config_sha256
+    );
+    text
+}
+#[test]
+fn operator_identity_is_consumed_without_secret_command_arguments() {
+    let text = operator_identity_config();
+    for verified in [true, false] {
+        let text = if verified {
+            text.clone()
+        } else {
+            text.split("[cloudflare.access_verification]")
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        let dir = prepare(&text);
+        let mut ssh_requeued = false;
+        let mut tunnel_enabled = false;
+        let mut imported = false;
+        let mut initialized = false;
+        consume(dir.path(), |cmd, args| {
+            assert!(!args.join(" ").contains(&"b".repeat(64)));
+            if cmd == "veg-node" {
+                let owner: veg_common::install_config::OwnerAccess = serde_json::from_slice(
+                    &fs::read(dir.path().join("etc/vegetableos/owner-access.json")).unwrap(),
+                )
+                .unwrap();
+                let mcp = veg_common::tunnel::installed_mcp(
+                    &dir.path().join("etc/vegetableos/fleet-mcp.json"),
+                    Some(&owner),
+                )
+                .unwrap();
+                assert_eq!(mcp, Some("a".repeat(64)));
+                let input = InstallConfig::parse(&text).unwrap();
+                fs::write(
+                    dir.path().join("etc/cloudflared/config.yml"),
+                    veg_common::tunnel::from_hub(input.cloudflare.as_ref().unwrap()),
+                )
+                .unwrap();
+                initialized = true;
+            }
+            if cmd == "veg-hub" && args == ["mcp", "operator-import-file"] {
+                assert!(initialized);
+                assert_eq!(
+                    dir.path()
+                        .join("etc/cloudflared/ACCESS-POLICY-VERIFIED")
+                        .exists(),
+                    verified
+                );
+
+                let transport = dir
+                    .path()
+                    .join("etc/vegetableos/operator-access.pending.json");
+                assert_eq!(
+                    fs::metadata(&transport).unwrap().permissions().mode() & 0o777,
+                    0o600
+                );
+                assert!(
+                    veg_common::operator_access::Identity::parse(
+                        &fs::read_to_string(transport).unwrap()
+                    )
+                    .is_ok()
+                );
+                imported = true;
+            }
+            if cmd == "systemctl" && args == ["--no-block", "start", "sshd.service"] {
+                ssh_requeued = true;
+            }
+            if cmd == "systemctl" && args == ["enable", "vegetableos-cloudflared.service"] {
+                tunnel_enabled = true;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(imported);
+        assert!(ssh_requeued);
+        assert_eq!(tunnel_enabled, verified);
+        assert_eq!(
+            fs::read_to_string(dir.path().join(RESULT)).unwrap().trim(),
+            "ok"
+        );
+        assert!(
+            !dir.path()
+                .join("etc/vegetableos/operator-access.pending.json")
+                .exists()
+        );
+        assert!(!dir.path().join(PENDING).exists());
+    }
+}

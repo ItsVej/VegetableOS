@@ -190,12 +190,15 @@ fn installed_tunnel(
     {
         return Err("refusing to drop existing owner ingress without owner-access.json".into());
     }
-    Ok(veg_common::tunnel::render(
+    let mcp_path = owner_path.with_file_name("fleet-mcp.json");
+    let mcp = veg_common::tunnel::installed_mcp(&mcp_path, owner.as_ref())?;
+    Ok(veg_common::tunnel::render_with_mcp(
         id,
         hostname,
         team,
         aud,
         owner.as_ref(),
+        mcp.as_deref(),
     ))
 }
 
@@ -578,6 +581,7 @@ fn bootstrap(options: &Options) -> Result<()> {
     ];
     if let Some((id, host, team, aud)) = &options.tunnel {
         safe_path(Path::new("/etc/vegetableos/owner-access.json"))?;
+        safe_path(Path::new("/etc/vegetableos/fleet-mcp.json"))?;
         safe_path(Path::new("/etc/cloudflared/config.yml"))?;
         files.push((
             PathBuf::from("/etc/cloudflared/config.yml"),

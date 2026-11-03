@@ -139,10 +139,10 @@ revoked after delivery. Busy locks, broker/Incus startup and panic containment
 retry without revoking the working capability. Proven model or operator-contract
 drift fails closed. Model changes require preparing setup again.
 
-The smallest remaining owner prerequisite is provisioning the existing dedicated
-fleet MCP and Cloudflare Access identity in root-0600
-`/etc/vegetableos/operator-fleet.json` (step 4 above). The node cannot mint
-Cloudflare tokens. Setup refuses before approval when this is missing. The
+Setup also needs the dedicated fleet MCP and Cloudflare Access identity in
+root-0600 `/etc/vegetableos/operator-fleet.json`. Owner-side Cloudflare setup
+provides it (see below); the node cannot mint Cloudflare tokens. Setup refuses
+before approval when it is missing. The
 isolated ProBook live API/isolation acceptance remains a release gate; runtime
 checks validate the exact fence and API contract, without claiming a live bench run.
 
@@ -150,3 +150,52 @@ Setup acceptance also probes the actual fleet MCP initialization and a bounded
 16-output-token Codex request through the guest capability and host proxies. A
 refusal keeps chat ingress disabled. This request uses the approved task/day
 budgets; it does not certify future subscription availability.
+
+### Assistant access identity
+
+New installs receive the identity automatically from owner-side Cloudflare setup,
+including inline `veg iso personalize`. The service token is dedicated to the
+operator, valid for one year, and accepted only by the Access application for
+`https://<ui-hostname>/mcp`; the UI and SSH applications remain owner-only. Setup
+requests the additional account permission **Access: Service Tokens — Edit**.
+The [service token API](https://developers.cloudflare.com/api/resources/zero_trust/subresources/access/subresources/service_tokens/methods/create/)
+requires Service Tokens Write; no API Tokens Edit permission is needed.
+
+For an existing hub, on the owner's computer run:
+
+```sh
+veg cloudflare setup --operator-access
+```
+
+Enter the existing fleet ID, domain, hostnames and owner email when prompted
+(the fleet ID can be read from the existing `hub.toml`). The existing
+`veg-hub-<fleet-id>` SSH alias must work as the owner with passwordless sudo.
+Setup uses the same hidden, short-lived Cloudflare API-token input and sends
+only the resulting identity through SSH stdin to
+`sudo -n veg-node operator-access import`. Revoke the setup API token afterward.
+No tunnel or DNS rotation occurs in this mode; no hub block is written.
+
+Rerunning rotates the service-token secret in place and replaces the local
+operator bearer, revoking its predecessor. The bearer has the fleet MCP's
+closed read/task/checkpoint/change-proposal operations, excluding fleet panic;
+it cannot approve, restore, thaw, edit policy or raise budgets. Both credentials
+stay on the hub. The importer binds the identity to the installed owner
+hostname, team and email, writes `/etc/vegetableos/operator-fleet.json` as root
+with mode 0600. It also renders the exact UI hostname's `/mcp` and `/mcp/...`
+ingress before the owner UI rule, with only the MCP AUD. It requires the current
+tunnel config and acknowledgement to match a known renderer output (including
+the legacy config without MCP); edits cause refusal without tunnel-file changes.
+It replaces both tunnel files atomically as root, mode 0600, runs `restorecon`,
+and try-restarts cloudflared, hub and fleet proxy. Re-importing the same AUD is
+idempotent; a new AUD replaces the MCP rule. Later node init preserves it from
+public `/etc/vegetableos/fleet-mcp.json` Access inputs. New installs stage those
+inputs before init; the owner-verified digest includes the MCP rule.
+Failed cloud or SSH delivery is recovered by rerunning the same command; the
+previous service-token secret is no longer usable after rotation.
+
+Ordinary setup reruns preserve an existing Assistant identity; use
+`veg cloudflare setup --operator-access` to rotate and deliver it to an installed hub.
+Rotation also refreshes expiry, and setup requires at least 30 days of validity
+from the token read-back. The importer replaces the fleet MCP service identity
+and audience, including values previously set by `veg-hub mcp configure`;
+only one fleet MCP service identity is supported.

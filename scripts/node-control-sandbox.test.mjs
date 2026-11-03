@@ -151,3 +151,27 @@ test("Assistant cannot write unrelated configuration or unit files", () => {
     assert(read(`image/rootfs/usr/lib/systemd/system/${name}`));
   }
 });
+
+test("root-only operator import upgrades the verified tunnel outside node-control", () => {
+  const effects = audit.root_only["operator-access/import"];
+  for (const path of ["/etc/cloudflared/config.yml", "/etc/cloudflared/ACCESS-POLICY-VERIFIED"])
+    assert(effects.writes.includes(path));
+  assert(effects.services.includes("try-restart vegetableos-cloudflared.service"));
+  assert(
+    !unit
+      .match(/^ReadWritePaths=(.*)$/m)[1]
+      .split(" ")
+      .includes("/etc/cloudflared"),
+  );
+  const main = read("crates/veg-node/src/main.rs");
+  assert(main.includes('["operator-access", "import"]'));
+  assert(main.includes('.args(["mcp", "operator-import"])'));
+  const template = read("deploy/cloudflared/fleet.yml");
+  const mcp = template.split("  # BEGIN MCP\n")[1].split("  # END MCP\n")[0];
+  const owner = template.split("  # BEGIN OWNER\n")[1].split("  # END OWNER\n")[0];
+  assert(template.indexOf("BEGIN MCP") < template.indexOf("BEGIN OWNER"));
+  assert(mcp.includes("path: ^/mcp(/.*)?$"));
+  assert(mcp.includes('"{{MCP_AUD}}"'));
+  assert(!owner.includes("MCP_AUD"));
+  assert(owner.includes('"{{UI_AUD}}"'));
+});

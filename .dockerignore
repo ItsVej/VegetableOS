@@ -11,6 +11,8 @@ crates/*/*
 !crates/**/Cargo.toml
 !crates/**/src/
 !crates/**/src/**
+# Production include_str! sources outside src/.
+!crates/veg-node/assistant-check.py
 !xtask/
 xtask/*
 !xtask/Cargo.toml

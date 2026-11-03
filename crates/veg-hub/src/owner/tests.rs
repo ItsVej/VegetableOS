@@ -48,6 +48,26 @@ fn jwt_security_checks() {
     let mut missing = good.clone();
     missing.as_object_mut().unwrap().remove("sub");
     assert!(verify(&sign(&missing), &keys, &c, 100).is_err());
+    // Service tokens: Cloudflare's single-string `aud` (live format) and the array form pass;
+    // a wrong string, two, empty or non-string audiences, or another service name never do.
+    let service =
+        json!({"iss":issuer(&c),"exp":200,"nbf":90,"common_name":"client.access","sub":""});
+    for (aud, ok) in [
+        (json!(c.audience), true),
+        (json!([c.audience]), true),
+        (json!("wrong"), false),
+        (json!([c.audience, "other"]), false),
+        (json!([]), false),
+        (json!(7), false),
+    ] {
+        let mut claims = service.clone();
+        claims["aud"] = aud.clone();
+        let result = verify_kind(&sign(&claims), &keys, &c, 100, Some("client.access"));
+        assert_eq!(result.is_ok(), ok, "{aud}");
+    }
+    let mut other = service.clone();
+    other["aud"] = json!(c.audience);
+    assert!(verify_kind(&sign(&other), &keys, &c, 100, Some("other.access")).is_err());
     for (field, value, accepted) in [
         ("exp", json!(71), true),
         ("exp", json!(70), false),

@@ -2507,11 +2507,19 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
 - [ ] #VOBP9T48 Set up the Assistant from Canopy. Depends on #VOBP6T1–#VOBP6T3 and #VOBP9T12.
   - One node-verified change-set approval installs the pinned operator, checks its API and fence, generates a host-only root-0600 password, enables the channel and reloads the hub credential with a delayed restart. Today and Assistant poll closed setup states; repeat approval repairs partial installs.
   - Keep the recipe's broker task-token path and the single ChatGPT route model (`veg_common::DEFAULT_MODEL`, `gpt-6.1-sol` since 2026-11-03; `gpt-5-codex` was retired from the subscription). #VOBP9T20 must formalise this as the **first-party OpenCode on Codex** grant; this task does not implement decision 57's route model.
-  - The existing fleet MCP/Cloudflare Access service identity must be provisioned by the owner on the hub. A node cannot mint that Cloudflare token. Live containment acceptance remains a bench gate.
+  - The fleet MCP/Cloudflare Access service identity comes from owner-side Cloudflare setup (#VOBP9T49); a node cannot mint that Cloudflare token. Live containment acceptance remains a bench gate.
   - Evidence: exact signed binding/drift, password mode and non-disclosure, service/reload and UI state tests; `mise run check`. Real hub acceptance remains required.
   - Commit: `#VOBP9T48: Set up the Assistant from Canopy`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16 and #VOBP9T48.
+- [ ] #VOBP9T49 Provision the Assistant's Access identity during Cloudflare setup.
+  - Owner-machine setup and inline personalisation reconcile a dedicated operator service token and a path-scoped `/mcp` Access application. UI and SSH retain owner-only policies.
+  - Carry the identity only in the private hub block; hub firstboot consumes it and creates the root-owned 0600 operator recipe config and a dedicated fleet MCP bearer.
+  - Existing hubs: `veg cloudflare setup --operator-access` sends the identity through SSH stdin to the root-only importer. No Cloudflare API credentials reach the hub or guest.
+  - The tunnel gets a separate owner-verified `/mcp` ingress rule bound only to the MCP app AUD. Fleet MCP accepts Cloudflare's service-token JWT form (`aud` as one string) and its forwarded `CF_Authorization` cookie, and still refuses any other cookie and any `Origin` (both observed on the live hub).
+  - Validate mocked Cloudflare rotation, secret transport/scrubbing, import validation and bearer scope; run the full local gate.
+  - Depends on #VOBP9T48. Commit: `#VOBP9T49: Provision the Assistant's Access identity during Cloudflare setup`.
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48 and #VOBP9T49.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

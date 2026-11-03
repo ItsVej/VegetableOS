@@ -154,3 +154,12 @@ pub(super) fn denied(root: &Path, identity: &str, now: i64) -> Result<Option<Str
     tx.commit().map_err(fail)?;
     Ok(detail)
 }
+
+// Only this fixed first-party identity may be rotated; the closed TOOLS surface
+// except panic is its full scope, with no owner session, approval or arbitrary command authority.
+pub(super) fn rotate_operator(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    let c = open(root)?;
+    let token = veg_common::identity::random_hex(32)?;
+    c.execute("INSERT INTO clients(name,hash) VALUES ('operator',?1) ON CONFLICT(name) DO UPDATE SET hash=?1,revoked=0", [veg_common::identity::digest_hex(token.as_bytes())])?;
+    Ok(token.to_string())
+}

@@ -500,10 +500,14 @@ impl<'a, 'b> Transaction<'a, 'b> {
         for (kind, host) in [("ui", &options.ui), ("ssh", &options.ssh)] {
             let name = format!("vegetableos-{}-{kind}", options.fleet);
             let app = unique(&apps, |v| v["name"] == name)?;
-            if apps
-                .iter()
-                .any(|v| v["name"] != name && app_covers(v, host))
-            {
+            if apps.iter().any(|v| {
+                v["name"] != name
+                    && app_covers(v, host)
+                    && !(kind == "ui"
+                        && v["name"] == format!("vegetableos-{}-mcp", options.fleet)
+                        && v["domain"] == format!("{host}/mcp")
+                        && v["type"] == "self_hosted")
+            }) {
                 return Err("hostname is owned by another Access application".into());
             }
             let app = app
@@ -697,6 +701,7 @@ impl<'a, 'b> Transaction<'a, 'b> {
         // The current media schema consumes SSH only. The UI AUD is verified above;
         // UI origin provisioning belongs to its later task, not to node changes here.
         let hub = Cloudflare {
+            operator_access: None,
             owner_bootstrap: None,
             tunnel_id: tunnel_id.into(),
             credentials_json: credentials.as_str().to_owned().into(),
@@ -1099,14 +1104,17 @@ fn policy_matches(actual: &Value, expected: &Value) -> bool {
         .as_object()
         .is_some_and(|map| map.iter().all(|(key, value)| actual[key] == *value))
 }
-fn unique(values: &[Value], predicate: impl Fn(&Value) -> bool) -> Result<Option<Value>, String> {
+pub(super) fn unique(
+    values: &[Value],
+    predicate: impl Fn(&Value) -> bool,
+) -> Result<Option<Value>, String> {
     let found: Vec<_> = values.iter().filter(|v| predicate(v)).collect();
     if found.len() > 1 {
         return Err("duplicate managed resources; refusing ambiguous update".into());
     }
     Ok(found.first().map(|v| (*v).clone()))
 }
-fn id(value: &Value) -> Result<&str, String> {
+pub(super) fn id(value: &Value) -> Result<&str, String> {
     value["id"]
         .as_str()
         .filter(|s| {

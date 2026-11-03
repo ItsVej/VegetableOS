@@ -128,6 +128,16 @@ pub(crate) fn preflight_config(text: &str, fleet: bool) -> Result<(), String> {
 fn maximum_hub_block(key: &str) -> Result<String, String> {
     use veg_common::install_config::{AccessVerification, Cloudflare, OwnerAccess};
     let cloudflare = Cloudflare {
+        operator_access: Some(veg_common::operator_access::Identity {
+            access: OwnerAccess {
+                hostname: "x".repeat(253),
+                team: "x".repeat(63),
+                audience: "0".repeat(64),
+                email: "\u{7f}".repeat(254),
+            },
+            access_client_id: "x".repeat(256).into(),
+            access_client_secret: "\"".repeat(512).into(),
+        }),
         tunnel_id: "0".repeat(36),
         credentials_json: format!(
             r#"{{"AccountTag":"{}","TunnelID":"{}","TunnelSecret":"{}"}}"#,

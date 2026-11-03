@@ -134,6 +134,10 @@ export function AssistantSetup() {
       <AssistantSetupAction />
       <a href="/approvals">Approvals</a>
       <p>
+        If setup reports a missing fleet identity, run <code>veg cloudflare setup --operator-access</code> on
+        your computer, then set up again.
+      </p>
+      <p>
         <a href="https://github.com/ItsVej/VegetableOS/blob/master/recipes/opencode-operator/README.md">
           Operator installation guide
         </a>

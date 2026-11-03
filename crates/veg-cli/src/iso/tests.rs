@@ -785,3 +785,27 @@ fn config_at_limit_fails_before_setup_adds_hub_and_bootstrap() {
         .unwrap();
     assert!(error.contains("exceeds 1 MiB"), "{error}");
 }
+
+#[test]
+fn maximum_hub_block_reserves_escaped_assistant_identity() {
+    for key in ["hub", "cloudflare"] {
+        let block = maximum_hub_block(key).unwrap();
+        let parsed: toml::Value = toml::from_str(&block).unwrap();
+        let identity = &parsed[key]["operator_access"];
+        assert_eq!(
+            identity["access_client_secret"].as_str().unwrap(),
+            "\"".repeat(512)
+        );
+        assert_eq!(identity["access_client_id"].as_str().unwrap().len(), 256);
+        assert_eq!(
+            identity["access"]["email"].as_str().unwrap(),
+            "\u{7f}".repeat(254)
+        );
+        let mut without = parsed.clone();
+        without[key]
+            .as_table_mut()
+            .unwrap()
+            .remove("operator_access");
+        assert!(block.len() > toml::to_string(&without).unwrap().len() + 2000);
+    }
+}

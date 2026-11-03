@@ -42,31 +42,27 @@ veg-hub mcp issue workstation-claude
 veg-hub mcp issue workstation-t3
 ```
 
-Configure creates `/etc/vegetableos/fleet-mcp.json` once, using the owner Access
-configuration's hostname and team with the separate MCP AUD. Restart
-`vegetableos-hub.service` after configuring. Configure the cloudflared `/mcp`
-path route **before** the owner catch-all route, using the same loopback origin
-`http://127.0.0.1:9080` but the MCP application's AUD in `originRequest.access`.
-For example, in `/etc/cloudflared/config.yml` before the existing owner rule:
+For the Assistant, run `veg cloudflare setup --operator-access` on the owner's
+computer. It provisions the separate Service Auth application and delivers the
+host-only identity through `sudo -n veg-node operator-access import`. New hub
+blocks include this identity in the verified tunnel digest. Firstboot stages
+public MCP Access inputs before init and imports credentials after digest verification.
 
-```yaml
-- hostname: vegos.lodekennes.com
-  path: ^/mcp$
-  service: http://127.0.0.1:9080
-  originRequest:
-    access:
-      required: true
-      teamName: YOUR_ACCESS_TEAM
-      audTag:
-        - YOUR_MCP_APPLICATION_AUD
-```
+The root importer renders an exact-hostname rule before the UI rule with
+`path: ^/mcp(/.*)?$`, origin `http://127.0.0.1:9080`, the same Access team,
+and only the MCP application's AUD. The UI rule retains only its owner AUD.
+It upgrades only a byte-exact known renderer output whose current config and
+`ACCESS-POLICY-VERIFIED` agree, including the original template without MCP.
+Edited acknowledgements are refused without changing either tunnel file; reconcile
+and verify them using the [Access runbook](access.md) before retrying.
+Re-import is idempotent for the same AUD; rotation replaces the previous MCP AUD.
+Both tunnel files are atomically replaced as root, mode 0600, relabelled with
+`restorecon`, then the active tunnel, hub and fleet proxy are restarted.
+Keep the listener loopback-only; never publish a node port or guest route.
 
-After checking the path-specific Access policy, acknowledge the exact changed
-configuration and restart the tunnel using the [Access runbook](access.md).
-The existing `ACCESS-POLICY-VERIFIED` file must match; an old acknowledgement
-will intentionally prevent tunnel startup. Keep the listener loopback-only. Do not publish a node port or a guest route.
-The generic shipped tunnel template documents this opt-in route; automatic
-Cloudflare application provisioning remains an operator setup step.
+Manual `veg-hub mcp configure` creates only the hub authentication configuration;
+it does not acknowledge a tunnel policy. Manual clients still require the separate
+path-specific Access policy and exact-config acknowledgement in the Access runbook.
 
 `configure` writes root-only configuration. When invoked as root, `issue` and
 `revoke` re-execute through `/usr/sbin/runuser -u veg-hub`, so the first store
@@ -197,3 +193,9 @@ Provisioning or token-check/delivery failure on a repeat start goes through
 `finish_start`: the node revokes the binding and stops the VM, failing closed.
 Stop and cleanup failures are reported explicitly. Restored-token recovery maps
 retain their existing failure/retry semantics.
+
+
+Hubs that imported an Assistant identity before the MCP ingress route existed must
+run `veg cloudflare setup --operator-access` (or the root identity importer)
+before rerunning `veg-node init --hub`. Init otherwise renders a changed tunnel
+configuration and turns the tunnel off until the new configuration is acknowledged.

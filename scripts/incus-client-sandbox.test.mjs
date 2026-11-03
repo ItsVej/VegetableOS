@@ -7,7 +7,10 @@ const environment = "Environment=INCUS_CONF=/usr/share/vegetableos/incus-client"
 
 function needsConfig(unit, script) {
   // Any of these leaves /root/.config unwritable for the Incus client.
-  if (!/^(ProtectHome=(yes|true|read-only|tmpfs)|ProtectSystem=strict)$/m.test(unit)) return false;
+  if (
+    !/^\s*(ProtectHome\s*=\s*(yes|true|on|1|y|t|read-only|tmpfs)|ProtectSystem\s*=\s*strict)\s*$/im.test(unit)
+  )
+    return false;
   return [...unit.matchAll(/^ExecStart(?:Pre|Post)?=(.+)$/gm)].some(([, command]) => {
     if (/^[-+!:@]*\/usr\/bin\/veg-node(?:\s|$)/.test(command)) return false;
     return (
@@ -51,4 +54,19 @@ test("sandbox audit catches direct and script callers, exempting veg-node", () =
   assert(needsConfig(unit, () => 'run("/usr/bin/incus")'));
   assert(needsConfig("ProtectHome=yes\nExecStart=/usr/bin/incus list\n", () => ""));
   assert(!needsConfig("ProtectHome=yes\nExecStart=/usr/bin/veg-node operator-check\n", () => ""));
+  for (const setting of [
+    "ProtectHome=true",
+    "ProtectHome = on",
+    "ProtectHome=1",
+    "ProtectHome=Yes",
+    "ProtectHome=read-only",
+    "ProtectHome=tmpfs",
+    "ProtectSystem=strict",
+  ])
+    assert(
+      needsConfig(`${setting}\nExecStart=/usr/bin/incus list\n`, () => ""),
+      setting,
+    );
+  for (const setting of ["ProtectHome=no", "ProtectSystem=full", ""])
+    assert(!needsConfig(`${setting}\nExecStart=/usr/bin/incus list\n`, () => ""), setting);
 });

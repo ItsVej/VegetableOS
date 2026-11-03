@@ -14,17 +14,19 @@ Choose the non-root owner username during personalisation. Host SSH uses that
 account and privileged commands use `sudo`; `--hub-user` can override the
 standalone setup default. Existing nodes use the [owner migration runbook](../owner-user.md).
 
-The token needs these five rows, scoped to the selected account and zone:
+The token needs these six rows, scoped to the selected account and zone:
 
 - Account: Cloudflare Tunnel Edit.
 - Account: Access: Apps and Policies Edit.
 - Account: Access: Organizations, Identity Providers, and Groups Edit.
+- Account: Access: Service Tokens Edit (for the Assistant's identity).
 - Zone: DNS Edit.
 - Zone: Zone Read.
 
 The [documented token keys](https://developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template/)
-are `access` and `access_acct`, both `edit`. Tunnel's `argotunnel` key remains
-unverified: check the five rows in the dashboard and add any missing row manually.
+are `access` and `access_acct`, both `edit`. Tunnel's undocumented `argotunnel` key
+was observed to pre-fill on 2026-11-03. Access: Service Tokens has no short key and is
+never pre-filled: add that row manually, then check all six rows in the dashboard.
 Set token expiry to tomorrow; setup accepts 15 minutes to 48 hours remaining.
 Never pass the token in argv or environment. Automation uses `--non-interactive`
 and one token line on stdin. Revoke it after setup, including failed runs.

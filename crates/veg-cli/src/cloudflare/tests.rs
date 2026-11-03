@@ -55,6 +55,8 @@ struct State {
     forbidden: String,
     verify: Option<Value>,
     secrets: Vec<String>,
+    stale_refresh: bool,
+    bad_mcp_readback: bool,
 }
 struct Mock {
     base: String,
@@ -146,6 +148,9 @@ fn expiry(seconds: u64) -> String {
     )
 }
 fn shaped(mut value: Value, path: &str, s: &State) -> Value {
+    if s.bad_mcp_readback && value["name"] == format!("vegetableos-{FLEET}-mcp") {
+        value["domain"] = "wrong.invalid/mcp".into();
+    }
     if s.shape == 0 {
         if path.contains("/apps/")
             && !path.contains("/policies/")
@@ -474,6 +479,32 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
                     Value::Array(values)
                 }
             }
+            "POST" if path.ends_with("/refresh") => {
+                let expired = s.stale_refresh;
+                let value = s
+                    .objects
+                    .get_mut(path.strip_suffix("/refresh").unwrap())
+                    .unwrap();
+                if !expired {
+                    value["expires_at"] = expiry(now() + 365 * 86400).into();
+                }
+                value.clone()
+            }
+            "POST" if path.ends_with("/service_tokens") || path.ends_with("/rotate") => {
+                s.serial += 1;
+                let token_path = if path.ends_with("/rotate") {
+                    path.strip_suffix("/rotate").unwrap().to_owned()
+                } else {
+                    format!("{path}/operator-token")
+                };
+                let expires = s.objects.get(&token_path).map_or_else(
+                    || expiry(now() + 365 * 86400),
+                    |v| v["expires_at"].as_str().unwrap().to_owned(),
+                );
+                let value = json!({"expires_at":expires, "id":"operator-token", "name":format!("vegetableos-{FLEET}-operator"), "client_id":"synthetic.access", "client_secret":format!("{:064x}", s.serial)});
+                s.objects.insert(token_path, value.clone());
+                value
+            }
             "POST" => {
                 s.serial += 1;
                 let id = if path.ends_with("/cfd_tunnel") {
@@ -488,7 +519,16 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
                 }
                 value["id"] = id.clone().into();
                 if path.ends_with("/apps") {
-                    value["aud"] = "a".repeat(64).into();
+                    value["aud"] = if value["domain"]
+                        .as_str()
+                        .is_some_and(|d| d.ends_with("/mcp"))
+                    {
+                        "b"
+                    } else {
+                        "a"
+                    }
+                    .repeat(64)
+                    .into();
                 }
                 if s.drop_mfa {
                     value.as_object_mut().unwrap().remove("mfa_config");
@@ -530,7 +570,16 @@ fn respond(mut stream: TcpStream, state: &Mutex<State>, prefix: &str) {
                 let mut value = body.clone();
                 value["id"] = path.rsplit('/').next().unwrap().into();
                 if path.contains("/apps/") && !path.contains("/policies/") {
-                    value["aud"] = "a".repeat(64).into();
+                    value["aud"] = if value["domain"]
+                        .as_str()
+                        .is_some_and(|d| d.ends_with("/mcp"))
+                    {
+                        "b"
+                    } else {
+                        "a"
+                    }
+                    .repeat(64)
+                    .into();
                 }
                 if path.contains("/apps/") && !path.contains("/policies/") {
                     store_inline(&mut s, path, &mut value);
@@ -599,6 +648,7 @@ fn permissions_template_and_input_boundaries() {
     for value in [
         "Cloudflare Tunnel",
         "Access: Apps and Policies",
+        "Access: Service Tokens",
         "Access: Organizations, Identity Providers, and Groups",
         "Specific zone",
         "48 hours",
@@ -3217,6 +3267,241 @@ fn owner_default_is_nonroot_and_valid() {
     let name = veg_common::install_config::default_owner_username();
     assert_ne!(name, "root");
     assert!(veg_common::install_config::valid_owner_username(&name));
+}
+
+#[test]
+fn operator_service_token_rotates_in_place_and_only_admits_mcp() {
+    let dir = test_directory();
+    let mock = Mock::new();
+    let o = options_at(dir.path());
+    perform(&mock, &o).unwrap();
+    let before = mock.objects();
+    let first = operator::provision(&mock.api(), &o).unwrap();
+    let object_count = mock.objects().len();
+    let second = operator::provision(&mock.api(), &o).unwrap();
+    assert_eq!(
+        first.access_client_id.expose(),
+        second.access_client_id.expose()
+    );
+    assert_ne!(
+        first.access_client_secret.expose(),
+        second.access_client_secret.expose()
+    );
+    let after = mock.objects();
+    assert_eq!(after.len(), object_count);
+    for (key, value) in before {
+        assert_eq!(after[&key], value);
+    }
+    assert_eq!(
+        after
+            .values()
+            .filter(|v| v["name"] == format!("vegetableos-{FLEET}-operator"))
+            .count(),
+        1
+    );
+    let app = after
+        .values()
+        .find(|v| v["name"] == format!("vegetableos-{FLEET}-mcp"))
+        .unwrap();
+    assert_eq!(app["domain"], format!("{}/mcp", o.ui));
+    assert!(
+        !mock
+            .state
+            .lock()
+            .unwrap()
+            .trace
+            .join("\n")
+            .contains(second.access_client_secret.expose())
+    );
+    let mut block = files::read_block(&o.hub).unwrap();
+    attach_operator(&mut block.cloudflare, second);
+    let rendered = veg_common::tunnel::from_hub(&block.cloudflare);
+    assert!(rendered.contains("path: ^/mcp(/.*)?$"));
+    assert!(veg_common::tunnel::verified(&block.cloudflare, rendered.as_bytes()).is_ok());
+    let text = toml::to_string(&block).unwrap();
+    assert!(
+        files::parse_block(&o.hub, text.as_bytes())
+            .unwrap_or_else(|_| panic!("block parse"))
+            .cloudflare
+            .operator_access
+            .is_some()
+    );
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+#[test]
+fn operator_rotation_refreshes_expiry_and_rejects_stale_readback() {
+    for stale in [false, true] {
+        let dir = test_directory();
+        let mock = Mock::new();
+        let o = options_at(dir.path());
+        perform(&mock, &o).unwrap();
+        operator::provision(&mock.api(), &o).unwrap();
+        let key = format!("/accounts/{ACCOUNT}/access/service_tokens/operator-token");
+        {
+            let mut s = mock.state.lock().unwrap();
+            s.objects.get_mut(&key).unwrap()["expires_at"] = expiry(now() - 86400).into();
+            s.stale_refresh = stale;
+        }
+        let result = operator::provision(&mock.api(), &o);
+        if stale {
+            assert!(result.unwrap_err().contains("less than 30 days"));
+        } else {
+            result.unwrap();
+            assert!(
+                expiry_seconds(mock.objects()[&key]["expires_at"].as_str().unwrap()).unwrap()
+                    > i64::try_from(now()).unwrap() + 30 * 86400
+            );
+        }
+        assert!(mock.trace().iter().any(|r| r.contains("/refresh")));
+    }
+}
+
+#[test]
+fn normal_setup_preserves_existing_operator_and_checks_permission_before_mutation() {
+    let dir = test_directory();
+    let mock = Mock::new();
+    let mut o = options_at(dir.path());
+    assert!(operator::setup_needed(&mock.api(), &o).unwrap());
+    assert!(mock.objects().is_empty());
+    mock.state.lock().unwrap().forbidden = "service_tokens".into();
+    assert!(!operator::setup_needed(&mock.api(), &o).unwrap());
+    assert!(mock.objects().is_empty());
+    mock.state.lock().unwrap().forbidden.clear();
+    // Personalize reruns with --force; a missing identity is still provisioned.
+    o.force = true;
+    assert!(operator::setup_needed(&mock.api(), &o).unwrap());
+    o.force = false;
+    perform(&mock, &o).unwrap();
+    operator::provision(&mock.api(), &o).unwrap();
+    let before = mock.objects();
+    for force in [false, true] {
+        o.force = force;
+        assert!(!operator::setup_needed(&mock.api(), &o).unwrap());
+        assert_eq!(before, mock.objects());
+    }
+}
+
+#[test]
+fn operator_rejects_unmanaged_policies_missing_token_and_readback_mismatch() {
+    for fault in ["extra", "reusable", "mismatched", "deleted", "readback"] {
+        let dir = test_directory();
+        let mock = Mock::new();
+        let o = options_at(dir.path());
+        perform(&mock, &o).unwrap();
+        if fault == "readback" {
+            mock.state.lock().unwrap().bad_mcp_readback = true;
+            assert!(
+                operator::provision(&mock.api(), &o)
+                    .unwrap_err()
+                    .contains("read-back mismatch")
+            );
+            continue;
+        }
+        operator::provision(&mock.api(), &o).unwrap();
+        {
+            let mut s = mock.state.lock().unwrap();
+            if fault == "deleted" {
+                s.objects.retain(|k, _| !k.contains("/service_tokens/"));
+            } else {
+                let app = s
+                    .objects
+                    .values_mut()
+                    .find(|v| v["name"] == format!("vegetableos-{FLEET}-mcp"))
+                    .unwrap();
+                match fault {
+                    "extra" => app["policies"]
+                        .as_array_mut()
+                        .unwrap()
+                        .push(json!({"name":"extra"})),
+                    "reusable" => app["policies"][0]["reusable"] = true.into(),
+                    _ => app["policies"][0]["include"] = json!([]),
+                }
+                if fault == "reusable" || fault == "mismatched" {
+                    for value in s
+                        .objects
+                        .values_mut()
+                        .filter(|v| v["name"] == "VegetableOS operator")
+                    {
+                        if fault == "reusable" {
+                            value["reusable"] = true.into();
+                        } else {
+                            value["include"] = json!([]);
+                        }
+                    }
+                }
+            }
+        }
+        let before = mock.objects();
+        let error = operator::provision(&mock.api(), &o).unwrap_err();
+        if fault == "deleted" {
+            assert!(error.contains(&format!(
+                "delete Access application vegetableos-{FLEET}-mcp"
+            )));
+        }
+        assert_eq!(before, mock.objects());
+    }
+}
+
+#[test]
+fn operator_delivery_uses_fixed_ssh_argv_and_private_stdin() {
+    let dir = test_directory();
+    let mock = Mock::new();
+    let o = options_at(dir.path());
+    perform(&mock, &o).unwrap();
+    let identity = operator::provision(&mock.api(), &o).unwrap();
+    let argv = dir.path().join("argv");
+    let input = dir.path().join("stdin");
+    // A local shell substitutes for SSH; no connection is made.
+    let mut command = std::process::Command::new("sh");
+    command
+        .args([
+            "-c",
+            "printf '%s\\n' \"$@\" > \"$ARGV\"; cat > \"$INPUT\"",
+            "fake-ssh",
+        ])
+        .env("ARGV", &argv)
+        .env("INPUT", &input);
+    deliver_operator(&o, &identity, &mut command).unwrap();
+    assert_eq!(
+        fs::read_to_string(argv).unwrap(),
+        format!("veg-hub-{FLEET}\nsudo\n-n\nveg-node\noperator-access\nimport\n")
+    );
+    let received =
+        veg_common::operator_access::Identity::parse(&fs::read_to_string(input).unwrap()).unwrap();
+    assert_eq!(
+        received.access_client_secret.expose(),
+        identity.access_client_secret.expose()
+    );
+    let mut command = std::process::Command::new("false");
+    let error = deliver_operator(&o, &identity, &mut command).unwrap_err();
+    assert!(error.contains("no working Assistant identity"));
+    assert!(error.contains("veg cloudflare setup --operator-access"));
+}
+
+#[test]
+fn operator_probe_checks_ssh_and_sudo_before_rotation() {
+    let dir = test_directory();
+    let o = options_at(dir.path());
+    let argv = dir.path().join("argv");
+    let mut command = std::process::Command::new("sh");
+    command
+        .args(["-c", "printf '%s\\n' \"$@\" > \"$ARGV\"", "fake-ssh"])
+        .env("ARGV", &argv);
+    probe_hub(&o, &mut command).unwrap();
+    assert_eq!(
+        fs::read_to_string(argv).unwrap(),
+        format!("veg-hub-{FLEET}\nsudo\n-n\ntrue\n")
+    );
+    let error = probe_hub(&o, &mut std::process::Command::new("false")).unwrap_err();
+    assert!(error.contains("Nothing was changed"));
+    assert!(error.contains(&format!("cloudflared access login https://{}", o.ssh)));
 }
 
 #[test]

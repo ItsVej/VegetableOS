@@ -1,6 +1,7 @@
 //! Owner-machine Cloudflare provisioning. No OAuth, account certificate or guest changes.
 mod api;
 pub(crate) mod files;
+mod operator;
 mod organization;
 mod provision;
 use std::{
@@ -18,14 +19,16 @@ const ORG: &str = "Account  Access: Organizations, Identity Providers, and Group
 const DNS: &str = "Zone     DNS — Edit";
 const ZONE: &str = "Zone     Zone — Read";
 // Verified 2026-11-02: https://developers.cloudflare.com/fundamentals/api/how-to/account-owned-token-template/
-// access/edit and access_acct/edit; argotunnel remains a manual fallback (below).
-// argotunnel (Account Cloudflare Tunnel Edit) is not in the documented key list; the dashboard
-// silently drops unknown keys, so the steps still list that row for the owner to check.
-// Minimum: tunnel, DNS, zone lookup, apps/policies, and IdP creation/team lookup.
+// access/edit and access_acct/edit.
+// argotunnel (Account Cloudflare Tunnel Edit) is not in the documented key list but was
+// observed to pre-fill on 2026-11-03; the steps still list that row for the owner to check.
+// Service Tokens Write has no documented user-template short key: add that row
+// manually. Do not invent a key the dashboard silently drops.
+// Minimum: tunnel, DNS, zone lookup, apps/policies, IdP/team and service tokens.
 pub const TEMPLATE: &str = "https://dash.cloudflare.com/profile/api-tokens?name=VegetableOS%20setup&permissionGroupKeys=%5B%7B%22key%22%3A%22argotunnel%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22dns%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22access%22%2C%22type%22%3A%22edit%22%7D%2C%7B%22key%22%3A%22access_acct%22%2C%22type%22%3A%22edit%22%7D%5D";
 pub const REVOKE: &str = "https://dash.cloudflare.com/profile/api-tokens";
 pub(crate) const SUCCESS: &str = "Cloudflare set up; hub.toml written";
-const USAGE: &str = "usage: veg cloudflare setup [--plain] [--non-interactive] [--force] [--restart] [--zone DOMAIN] [--fleet-id UUID] [--ui-hostname FQDN] [--ssh-hostname FQDN] [--owner-email EMAIL] [--hub-user NAME] [--hub-out FILE] [--ssh-config FILE] (token: hidden prompt or one line on stdin; never argv/env)";
+const USAGE: &str = "usage: veg cloudflare setup [--operator-access] [--plain] [--non-interactive] [--force] [--restart] [--zone DOMAIN] [--fleet-id UUID] [--ui-hostname FQDN] [--ssh-hostname FQDN] [--owner-email EMAIL] [--hub-user NAME] [--hub-out FILE] [--ssh-config FILE] (token: hidden prompt or one line on stdin; never argv/env)";
 struct Options {
     zone: String,
     fleet: String,
@@ -46,7 +49,7 @@ fn parent(path: &Path) -> &Path {
 }
 fn permissions(o: &Options) -> String {
     format!(
-        "1. Open the link printed below this box. It pre-fills the token name\n   and the five permission rows.\n2. Under Permissions, check the rows match this list exactly. Add\n   any missing row with \"+ Add more\" and remove any other row.\n   Account  Cloudflare Tunnel — Edit\n   Account  Access: Apps and Policies — Edit\n   Account  Access: Organizations, Identity Providers, and Groups — Edit\n   Zone     DNS — Edit\n   Zone     Zone — Read\n3. Under Account Resources, choose the account for {}.\n4. Under Zone Resources, choose \"Specific zone\" and {}.\n5. Under TTL, set the end date to tomorrow. Setup accepts a token\n   with 15 minutes to 48 hours left.\n6. Continue to summary, then Create Token, then copy it.\n\nPaste it below. It is held in memory only and never written to disk.\nSetup then creates in your account: one tunnel, two DNS records and\ntwo Access applications that admit only {} with an\nemailed one-time code. WARNING: enabling this login method also permits\nemail-code sign-in on existing Access apps without restricted login methods.\nRestrict those apps before continuing.",
+        "1. Open the link printed below this box. It pre-fills the token name\n   and supported permission rows. Add Access: Service Tokens — Edit.\n2. Under Permissions, check the rows match this list exactly. Add\n   any missing row with \"+ Add more\" and remove any other row.\n   Account  Cloudflare Tunnel — Edit\n   Account  Access: Apps and Policies — Edit\n   Account  Access: Organizations, Identity Providers, and Groups — Edit\n   Account  Access: Service Tokens — Edit\n   Zone     DNS — Edit\n   Zone     Zone — Read\n3. Under Account Resources, choose the account for {}.\n4. Under Zone Resources, choose \"Specific zone\" and {}.\n5. Under TTL, set the end date to tomorrow. Setup accepts a token\n   with 15 minutes to 48 hours left.\n6. Continue to summary, then Create Token, then copy it.\n\nPaste it below. It is held in memory only and never written to disk.\nSetup then creates in your account: one tunnel, two DNS records and\ntwo Access applications that admit only {} with an\nemailed one-time code. WARNING: enabling this login method also permits\nemail-code sign-in on existing Access apps without restricted login methods.\nRestrict those apps before continuing.",
         o.zone, o.zone, o.email
     )
 }
@@ -211,7 +214,7 @@ fn options(args: &[String], interactive: bool) -> Result<Options, String> {
     let mut iter = args.iter().filter(|s| {
         !matches!(
             s.as_str(),
-            "--plain" | "--non-interactive" | "--force" | "--restart"
+            "--plain" | "--non-interactive" | "--force" | "--restart" | "--operator-access"
         )
     });
     while let Some(flag) = iter.next() {
@@ -236,6 +239,7 @@ fn options(args: &[String], interactive: bool) -> Result<Options, String> {
             return Err(USAGE.into());
         }
     }
+    let operator_mode = args.iter().any(|s| s == "--operator-access");
     let force = args.iter().any(|s| s == "--force");
     let path_ok = |s: &str| !s.is_empty() && !s.chars().any(char::is_control);
     let hub: PathBuf = match values.remove("--hub-out") {
@@ -251,8 +255,19 @@ fn options(args: &[String], interactive: bool) -> Result<Options, String> {
         None => "hub.toml".into(),
     }
     .into();
-    let hub_checked = check_hub_output(&hub, force, values.get("--fleet-id").map(String::as_str))?;
-    let resume = files::resume_state(&files::resume_output(&hub)?)?;
+    let hub_checked = if operator_mode {
+        HubOutput {
+            fleet: files::read_block(&hub).ok().map(|b| b.fleet_id),
+            ..HubOutput::default()
+        }
+    } else {
+        check_hub_output(&hub, force, values.get("--fleet-id").map(String::as_str))?
+    };
+    let resume = if operator_mode {
+        None
+    } else {
+        files::resume_state(&files::resume_output(&hub)?)?
+    };
     let saved_fleet = resume.as_ref().map(|state| state.fleet().to_owned());
     let existing = &hub_checked.fleet.as_ref().or(saved_fleet.as_ref()).cloned();
     let replacing = force && hub_checked.exists;
@@ -273,7 +288,7 @@ fn options(args: &[String], interactive: bool) -> Result<Options, String> {
     }
     let fleet_default = match existing {
         Some(id) => id.clone(),
-        None if interactive && !replacing => new_fleet_id()?,
+        None if interactive && !replacing && !operator_mode => new_fleet_id()?,
         None => String::new(),
     };
     let mut field = |flag: &str,
@@ -714,6 +729,10 @@ pub fn run(args: &[String]) -> Result<(), String> {
             );
             cliclack::intro("VegetableOS · Cloudflare setup").map_err(|_| "terminal failed")?;
         }
+        if args.iter().any(|s| s == "--operator-access") {
+            token_prompted = true;
+            return operator_existing(&args[1..], interactive);
+        }
         run_setup(&args[1..], interactive, &mut token_prompted)
     })();
     if let Err(error) = &result {
@@ -845,6 +864,15 @@ fn run_setup(args: &[String], interactive: bool, token_prompted: &mut bool) -> R
         );
         #[cfg(not(test))]
         let api = api::Api::new(&token);
+        // Report an inactive token clearly before the read-only permission probe.
+        verify(&api)?;
+        let operator_needed = operator::setup_needed(&api, &o)?;
+        let previous_operator = o
+            .hub_checked
+            .bytes
+            .as_ref()
+            .and_then(|bytes| files::parse_block(&o.hub, bytes).ok())
+            .is_some_and(|block| block.cloudflare.operator_access.is_some());
         let plain = !interactive
             || args.iter().any(|s| s == "--plain")
             || std::env::var("VEG_PLAIN").as_deref() == Ok("1");
@@ -865,10 +893,25 @@ fn run_setup(args: &[String], interactive: bool, token_prompted: &mut bool) -> R
             },
             result.is_err(),
         );
-        result
+        result?;
+        if !operator_needed {
+            if previous_operator {
+                // Keeping the old secret could write a rotated (revoked) one; never rotate implicitly.
+                eprintln!(
+                    "The new hub block has no Assistant identity; run `veg cloudflare setup --operator-access` (this rotates it)"
+                );
+            }
+            return Ok(());
+        }
+        let mut block = files::read_block(&o.hub)?;
+        attach_operator(&mut block.cloudflare, operator::provision(&api, &o)?);
+        let text = Zeroizing::new(toml::to_string(&block).map_err(|_| "cannot encode hub block")?);
+        let mut output = files::Output::prepare_private(&o.hub, true)?;
+        output.stage(text.as_bytes())?;
+        output.publish()?;
+        Ok(())
     })();
     result?;
-    files::read_block(&o.hub)?;
     note(
         interactive,
         "Verified",
@@ -945,4 +988,101 @@ pub(crate) fn inline(fleet: Option<&str>, extra: &[String]) -> Result<files::Hub
     let block = files::read_block(output)?;
     INLINE_BLOCK.with(|p| *p.borrow_mut() = Some(block.source.clone()));
     Ok(block)
+}
+
+fn operator_existing(args: &[String], interactive: bool) -> Result<(), String> {
+    let o = options(args, interactive)?;
+    note(interactive, "Create the setup token", &permissions(&o))?;
+    println!("{TEMPLATE}");
+    let token = if interactive {
+        Zeroizing::new(
+            cliclack::password("Cloudflare API token (hidden)")
+                .interact()
+                .map_err(|_| "cancelled")?,
+        )
+    } else {
+        let mut s = Zeroizing::new(String::new());
+        std::io::stdin()
+            .lock()
+            .take(4097)
+            .read_line(&mut s)
+            .map_err(|_| "cannot read token")?;
+        while s.ends_with(['\n', '\r']) {
+            s.pop();
+        }
+        s
+    };
+    if token.is_empty() || token.len() > 4096 || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        return Err("invalid token".into());
+    }
+    let api = api::Api::new(&token);
+    verify(&api)?;
+    // Prove the SSH route before rotating: rotation revokes the previous secret.
+    probe_hub(&o, &mut std::process::Command::new("ssh"))?;
+    let identity = operator::provision(&api, &o)?;
+    deliver_operator(&o, &identity, &mut std::process::Command::new("ssh"))?;
+    println!("Assistant access installed. Revoke the setup API token: {REVOKE}");
+    Ok(())
+}
+
+/// Check the owner's hub SSH route (Cloudflare Access sign-in plus passwordless sudo).
+/// SSH and cloudflared errors stay visible; nothing secret is sent.
+fn probe_hub(o: &Options, command: &mut std::process::Command) -> Result<(), String> {
+    let alias = format!("veg-hub-{}", o.fleet);
+    let ok = command
+        .args([alias.as_str(), "sudo", "-n", "true"])
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success());
+    if ok {
+        return Ok(());
+    }
+    Err(format!(
+        "Cannot reach the hub as {alias} with passwordless sudo. Nothing was changed.\nSign in to Cloudflare Access once with: cloudflared access login https://{}\nThen check that `ssh {alias} sudo -n true` works, and rerun.",
+        o.ssh
+    ))
+}
+fn deliver_operator(
+    o: &Options,
+    identity: &veg_common::operator_access::Identity,
+    command: &mut std::process::Command,
+) -> Result<(), String> {
+    use std::io::Write;
+    let failed = "Hub delivery failed after the Assistant's Access secret was rotated, so the hub has no working Assistant identity. Fix the error shown above, then rerun veg cloudflare setup --operator-access.";
+    let body =
+        Zeroizing::new(serde_json::to_vec(&identity).map_err(|_| "identity encoding failed")?);
+    let mut child = command
+        .args([
+            &format!("veg-hub-{}", o.fleet),
+            "sudo",
+            "-n",
+            "veg-node",
+            "operator-access",
+            "import",
+        ])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        // SSH, cloudflared and importer errors are static and secret-free.
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .map_err(|_| failed)?;
+    let sent = child.stdin.take().ok_or(failed)?.write_all(&body);
+    let status = child.wait().map_err(|_| failed)?;
+    if sent.is_err() || !status.success() {
+        return Err(failed.into());
+    }
+    Ok(())
+}
+
+// Provisioning happens after UI/SSH verification: bind the final MCP route too.
+fn attach_operator(
+    block: &mut veg_common::install_config::Cloudflare,
+    identity: veg_common::operator_access::Identity,
+) {
+    block.operator_access = Some(identity);
+    let digest = veg_common::tunnel::digest(veg_common::tunnel::from_hub(block).as_bytes());
+    if let Some(record) = &mut block.access_verification {
+        record.config_sha256 = digest;
+    }
 }

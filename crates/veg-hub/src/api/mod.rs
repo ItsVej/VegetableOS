@@ -176,6 +176,8 @@ mod hub_name_tests {
 async fn nodes(State(s): State<Shared>) -> Result<Value> {
     fleet_nodes(&s).await
 }
+
+// Shared owner/API discovery: only public identity, adoption state and heartbeat data.
 pub(crate) async fn fleet_nodes(s: &Shared) -> Result<Value> {
     let inbox = s.lock().await;
     let mut rows = std::collections::BTreeMap::new();
@@ -186,11 +188,11 @@ pub(crate) async fn fleet_nodes(s: &Shared) -> Result<Value> {
             let id = format!("node-{}", &machine.fingerprint[..58]);
             rows.insert(
                 id.clone(),
-                json!({"node":id,"name":machine.name,"state":if enrolled.contains(&id) && !matches!(machine.state.as_str(), "Ready" | "Offline") { "Offline" } else { machine.state.as_str() }}),
+                json!({"node":id,"name":machine.name,"role":"node","state":if enrolled.contains(&id) && !matches!(machine.state.as_str(), "Ready" | "Offline") { "Offline" } else { machine.state.as_str() }}),
             );
         }
     }
-    if let Ok(bytes) = std::fs::read("/var/lib/vegetableos-hub-public/identity.json")
+    if let Ok(bytes) = std::fs::read(local_paths().0)
         && let Ok(identity) = serde_json::from_slice::<Value>(&bytes)
         && let Some(id) = identity["node_id"].as_str()
     {
@@ -204,7 +206,8 @@ pub(crate) async fn fleet_nodes(s: &Shared) -> Result<Value> {
     for (id, seen) in &inbox.relay.seen {
         let row = rows
             .entry(id.clone())
-            .or_insert_with(|| json!({"node":id,"name":id}));
+            .or_insert_with(|| json!({"node":id,"name":id,"role":"node"}));
+        row["last_seen"] = json!(seen);
         row["state"] = json!(if crate::rollup::now().saturating_sub(*seen) >= 120 {
             "Offline"
         } else {
@@ -293,7 +296,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
     }
 }
 #[cfg(test)]
-tokio::task_local! { static LOCAL_PATHS: (std::path::PathBuf, std::path::PathBuf); }
+tokio::task_local! { pub(crate) static LOCAL_PATHS: (std::path::PathBuf, std::path::PathBuf); }
 fn local_paths() -> (std::path::PathBuf, std::path::PathBuf) {
     #[cfg(test)]
     if let Ok(paths) = LOCAL_PATHS.try_with(Clone::clone) {

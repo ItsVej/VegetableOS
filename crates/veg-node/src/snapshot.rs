@@ -1039,11 +1039,20 @@ fn tick() -> Result<(), String> {
         let Some(project) = instance["expanded_config"]["user.vegetableos.project"].as_str() else {
             continue;
         };
-        // Runtime VMs (op-operator, bot) carry a project tag but are not workspaces.
-        if !is_workspace_instance(instance, project) {
+        // Fixed runtime names from changes_vm::instance are not workspaces.
+        if instance["name"]
+            .as_str()
+            .is_some_and(|name| crate::changes_vm::RUNTIME_INSTANCES.contains(&name))
+        {
             continue;
         }
         let result = (|| {
+            if !is_workspace_instance(instance, project) {
+                return Err(format!(
+                    "unexpected project-tagged instance {}",
+                    instance["name"].as_str().unwrap_or("(unnamed)")
+                ));
+            }
             ws::validate_name(project)?;
             let instance = tick_instance(project)?;
             // Restore recovery always takes precedence over capture recovery.
@@ -1182,14 +1191,6 @@ pub(crate) fn latest_tenant(project: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn snapshot_tick_skips_runtime_vms_that_share_a_project_tag() {
-        let workspace = serde_json::json!({"name":"ws-assistant"});
-        let operator = serde_json::json!({"name":"op-operator"});
-        assert!(is_workspace_instance(&workspace, "assistant"));
-        assert!(!is_workspace_instance(&operator, "assistant"));
-        assert!(!is_workspace_instance(&serde_json::json!({}), "assistant"));
-    }
     use super::*;
     struct Journal(PathBuf);
     impl Journal {
@@ -1211,6 +1212,29 @@ mod tests {
         fn drop(&mut self) {
             TEST_ROOT.with(|r| *r.borrow_mut() = None);
             fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+    #[test]
+    fn snapshot_tick_skips_only_known_runtime_vms_and_reports_strays() {
+        let journal = Journal::new();
+        for name in ["op-operator", "bot-rakazo", "stray-assistant"] {
+            TICK_INSTANCE.with(|v| {
+                *v.borrow_mut() = Some(json!({
+                    "name":name,"status_code":103,
+                    "expanded_config":{"user.vegetableos.project":"assistant"}
+                }));
+            });
+            let result = tick();
+            TICK_INSTANCE.with(|v| *v.borrow_mut() = None);
+            if name == "stray-assistant" {
+                assert_eq!(
+                    result.unwrap_err(),
+                    "one or more workspace snapshot ticks failed"
+                );
+            } else {
+                result.unwrap();
+            }
+            assert_eq!(fs::read_dir(&journal.0).unwrap().count(), 0);
         }
     }
     #[test]

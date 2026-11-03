@@ -15,8 +15,9 @@ restart after ten seconds so systemd reloads
 its `LoadCredential` snapshot after the approval response. No secret is shown or
 sent to the browser or guest. Re-running repairs a partial installation.
 
-The existing operator fleet/Access service identity must already be provisioned
-on the host. Live T1 API/containment acceptance is still a bench requirement.
+The operator fleet/Access service identity must already be on the host. Owner-side
+Cloudflare setup provides it; for an installed hub run
+`veg cloudflare setup --operator-access`. Live T1 API/containment acceptance is still a bench requirement.
 See [start work](../../../docs/start-work.md#assistant-setup) for states and recovery.
 
 The channel binds host `127.0.0.1:4097`, authenticates the hub with Basic auth,

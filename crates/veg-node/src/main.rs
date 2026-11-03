@@ -49,6 +49,8 @@ fn main() -> std::process::ExitCode {
         && verb == "update-worker"
     {
         updates::worker(action)
+    } else if args == ["operator-access", "import"] {
+        operator_access_import()
     } else if args == ["activate"] {
         veg_node::activation::run()
     } else if args == ["fleet-agent"] {
@@ -150,5 +152,18 @@ fn owner_command(args: &[String]) -> Result<(), String> {
         }
     } else {
         Err("owner-user requires root".into())
+    }
+}
+
+fn operator_access_import() -> Result<(), String> {
+    // The hub importer independently verifies root and hub role before reading stdin.
+    let status = std::process::Command::new("/usr/bin/veg-hub")
+        .args(["mcp", "operator-import"])
+        .status()
+        .map_err(|_| "operator import failed")?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err("operator import failed".into())
     }
 }

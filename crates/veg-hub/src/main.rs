@@ -57,7 +57,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().nth(1).as_deref() == Some("mcp") && rustix::process::geteuid().is_root() {
         let args: Vec<_> = std::env::args().skip(2).collect();
-        if args.first().is_some_and(|v| v == "configure") {
+        if args.first().is_some_and(|v| {
+            matches!(
+                v.as_str(),
+                "configure" | "operator-import" | "operator-import-file"
+            )
+        }) {
             return fleet_mcp::cli(&args);
         }
         let status = std::process::Command::new("/usr/sbin/runuser")

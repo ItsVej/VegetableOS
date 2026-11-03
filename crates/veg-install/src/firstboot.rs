@@ -86,6 +86,10 @@ fn cleanup_staging(root: &Path) -> std::io::Result<()> {
         no_symlink_ancestors(&pending)?;
         remove_stale(&pending)?;
     }
+    let identity = root.join("etc/vegetableos/operator-access.pending.json");
+    no_symlink_ancestors(&identity)?;
+    remove_stale(&identity)?;
+    remove_stale(&identity.with_extension("pending"))?;
     let password = root.join("run/vegetableos/owner-password");
     no_symlink_ancestors(&password)?;
     remove_stale(&password)?;
@@ -258,6 +262,15 @@ fn apply(
                 &serde_json::to_string(bootstrap).map_err(|_| "bootstrap encoding")?,
             )?;
         }
+        // Public Access inputs precede init; credentials remain in the private transport.
+        if let Some(identity) = c
+            .cloudflare
+            .as_ref()
+            .and_then(|cf| cf.operator_access.as_ref())
+        {
+            identity.validate().map_err(|_| "operator-access")?;
+            write(root, "etc/vegetableos/fleet-mcp.json", &serde_json::to_string(&serde_json::json!({"access": identity.access, "service_identity": identity.access_client_id.expose()})).map_err(|_| "operator-access")?)?;
+        }
         run("veg-node", &args).map_err(|_| "hub-init")?;
         if let Some(cf) = &c.cloudflare {
             let bytes = fs::read(root.join("etc/cloudflared/config.yml")).unwrap_or_default();
@@ -290,6 +303,20 @@ fn apply(
                     )?;
                 }
             }
+        }
+        if let Some(identity) = c
+            .cloudflare
+            .as_ref()
+            .and_then(|cf| cf.operator_access.as_ref())
+        {
+            identity.validate().map_err(|_| "operator-access")?;
+            let text =
+                Zeroizing::new(serde_json::to_string(identity).map_err(|_| "operator-access")?);
+            let relative = "etc/vegetableos/operator-access.pending.json";
+            write(root, relative, &text)?;
+            let imported = run("veg-hub", &["mcp", "operator-import-file"]);
+            fs::remove_file(root.join(relative)).map_err(|_| "cleanup")?;
+            imported.map_err(|_| "operator-access")?;
         }
         // init stops SSH while changing policy. Requeue it without waiting on
         // this service's Before=sshd ordering; the result gate opens after commit.
