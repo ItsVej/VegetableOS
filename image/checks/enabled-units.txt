@@ -59,4 +59,6 @@ vegetableos-ledger-export.timer
 vegetableos-model-route.service
 vegetableos-monitoring.timer
 vegetableos-snapshots.timer
+vegetableos-t3-dns.service
+vegetableos-t3-edge.service
 vegetableos-update-health.service

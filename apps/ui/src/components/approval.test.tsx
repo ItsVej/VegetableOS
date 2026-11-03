@@ -582,6 +582,37 @@ it("shows u64 broker limits exactly from canonical digits", async () => {
   expect(screen.getByText("Technical details").closest("details")?.textContent).toContain(broker_config);
 });
 
+it.each([true, false])("explains T3 Connect approval before signing (%s)", async (enabled) => {
+  const operation = { ...op, kind: "t3-connect", target: "demo", parameters: { enabled: String(enabled) } };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByText(new RegExp(`${enabled ? "Enable" : "Disable"} T3 Connect for demo`)),
+  ).toHaveTextContent("Approval stops the workspace; start it again");
+  if (enabled) {
+    for (const text of [
+      "clerk.t3.codes",
+      "relay.t3.codes",
+      "github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "api.github.com",
+      "registry.npmjs.org",
+      "t3.codes",
+      "198.41.192.0/24",
+      "198.41.200.0/24",
+      "10.231.0.1:5354",
+    ])
+      expect(screen.getByText(/Opens clerk/)).toHaveTextContent(text);
+    expect(screen.getByText(/Any process in this workspace/)).toBeVisible();
+  } else expect(screen.getByText(/This removes the T3 Connect network exceptions/)).toBeVisible();
+});
+
 it("repository binding describes host staging without blanket publication authority", async () => {
   const operation = {
     ...op,

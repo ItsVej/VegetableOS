@@ -321,6 +321,7 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
     if let Some(result) = crate::panic::effect("t3-provision", serde_json::json!(project)) {
         return result.map(|_| ());
     }
+    crate::t3_connect::provision(project)?;
     if !is_hub() {
         return Ok(());
     }

@@ -4,6 +4,7 @@ set -eu
 export LC_ALL=C
 here=$(dirname "$0")
 fail=0
+. "$here/t3-units.sh"
 s=$(systemctl is-enabled veg-publisher@.service 2>/dev/null || true)
 [ "$s" = disabled ] || { echo 'veg-publisher must remain disabled until provisioned'; fail=1; }
 publisher=/usr/lib/systemd/system/veg-publisher@.service

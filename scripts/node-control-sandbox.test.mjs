@@ -53,11 +53,13 @@ test("closed grammar changes require updating the per-verb effects audit", () =>
   const source = read("crates/veg-node/src/control.rs");
   const grammar = source.slice(source.indexOf("pub(crate) fn validate"), source.indexOf("fn peer("));
   assert.equal(createHash("sha256").update(grammar).digest("hex"), audit.grammar_sha256);
-  const quoted = (text) => [...text.matchAll(/"([a-z][a-z_-]*)"/g)].map((m) => m[1]);
+  const quoted = (text) => [...text.matchAll(/"([a-z][a-z0-9_-]*)"/g)].map((m) => m[1]);
   const expected = new Set();
   const single = grammar.slice(grammar.indexOf("[verb]"), grammar.indexOf("[verb, body]"));
   for (const verb of quoted(single)) expected.add(verb);
-  for (const [, verb] of grammar.slice(0, grammar.indexOf("[fleet, verb]")).matchAll(/verb == "([a-z_-]+)"/g))
+  for (const [, verb] of grammar
+    .slice(0, grammar.indexOf("[fleet, verb]"))
+    .matchAll(/verb == "([a-z0-9_-]+)"/g))
     expected.add(verb);
   const apply = grammar.slice(
     grammar.indexOf("a.operation.kind.as_str()"),
@@ -68,7 +70,7 @@ test("closed grammar changes require updating the per-verb effects audit", () =>
   const fleet = grammar.slice(grammar.indexOf("[fleet, verb]"));
   for (const [, list] of fleet.matchAll(/matches!\(\s*verb.as_str\(\),([^)]*)\)/g))
     for (const verb of quoted(list)) expected.add(`fleet/${verb}`);
-  for (const [, verb] of fleet.matchAll(/verb == "([a-z_-]+)"/g)) expected.add(`fleet/${verb}`);
+  for (const [, verb] of fleet.matchAll(/verb == "([a-z0-9_-]+)"/g)) expected.add(`fleet/${verb}`);
   assert.deepEqual(Object.keys(audit.verbs).sort(), [...expected].sort());
 });
 
@@ -191,4 +193,24 @@ test("GitHub writable directory is provisioned and checked", () => {
   const pending = "d /etc/vegetableos/github/pending 0700 root root 10m -";
   assert(read("image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf").split("\n").includes(pending));
   assert(read("image/checks/units.sh").includes(`grep -qxF '${pending}'`));
+});
+
+test("Containerfile explicit enables are covered by the exact image unit baseline", () => {
+  const container = read("image/Containerfile").replace(/\\\n/g, " ");
+  const enabled = [...container.matchAll(/systemctl enable ([^;&]+)/g)]
+    .flatMap((m) => m[1].trim().split(/\s+/))
+    .sort();
+  const baseline = new Set(read("image/checks/enabled-units.txt").trim().split("\n"));
+  // Fedora also enables distro units by preset; compare the full explicit list,
+  // and require exact equality for the VegetableOS-owned subset.
+  for (const name of enabled) assert(baseline.has(name), name);
+  assert.deepEqual(
+    enabled.filter((n) => n.startsWith("vegetableos-")),
+    [...baseline].filter((n) => n.startsWith("vegetableos-")).sort(),
+  );
+});
+test("image T3 sandbox checks run against repository units", () => {
+  execFileSync("sh", ["-ec", 'fail=0; . image/checks/t3-units.sh; exit "$fail"'], {
+    env: { ...process.env, T3_UNIT_ROOT: "deploy/smokescreen" },
+  });
 });

@@ -96,6 +96,19 @@ const imageCrates = () => {
   return crates;
 };
 
+// Sources of every non --from COPY/ADD in image/Containerfile, normalized without trailing "/".
+const copySources = () => {
+  const text = read("image/Containerfile").replace(/\\\n/g, " ");
+  const sources = [];
+  for (const line of text.split("\n")) {
+    const copy = line.match(/^\s*(?:COPY|ADD)\s+(.*)$/);
+    if (!copy || /--from=/.test(copy[1])) continue;
+    const words = copy[1].split(/\s+/).filter((word) => word && !word.startsWith("--"));
+    for (const source of words.slice(0, -1)) sources.push(normalize(source).replace(/\/+$/, ""));
+  }
+  return sources;
+};
+
 test("production include_str!/include_bytes! sources are in the build context", () => {
   const crates = imageCrates();
   assert(crates.has("veg-node") && crates.has("veg-common"));
@@ -107,8 +120,15 @@ test("production include_str!/include_bytes! sources are in the build context", 
       /^#\[cfg\(test\)\]\n(?:#\[[^\n]*\n)*(?:mod [^\n]+\{\n[\s\S]*?^\}|[^\n]*\n)/gm,
       "",
     );
-    for (const [, path] of production.matchAll(/include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)/g))
-      assertContext(join(dirname(file), path), `${file}: ${path}`);
+    for (const [, path] of production.matchAll(/include_(?:str|bytes)!\(\s*"([^"]+)"\s*\)/g)) {
+      const resolved = normalize(join(dirname(file), path));
+      assertContext(resolved, `${file}: ${path}`);
+      // The .dockerignore allow-list is not enough: a build stage must COPY the file too.
+      assert(
+        copySources().some((source) => resolved === source || resolved.startsWith(`${source}/`)),
+        `${file}: ${path} is not copied into any Containerfile build stage`,
+      );
+    }
   }
 });
 

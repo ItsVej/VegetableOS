@@ -249,6 +249,31 @@ export function ApprovalScreen({
                                       : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
             </p>
           )}
+          {op.kind === "t3-connect" && (
+            <div>
+              <p>
+                {op.parameters.enabled === "true" ? "Enable" : "Disable"} T3 Connect for{" "}
+                {visibleText(op.target, true)}. Approval stops the workspace; start it again to continue.
+              </p>
+              {op.parameters.enabled === "true" ? (
+                <>
+                  <p>
+                    Opens clerk.t3.codes and relay.t3.codes on HTTPS 443; for one hour opens github.com,
+                    release-assets.githubusercontent.com, objects.githubusercontent.com, api.github.com,
+                    registry.npmjs.org and t3.codes. Opens TCP 7844 to 198.41.192.0/24 and 198.41.200.0/24,
+                    plus restricted argotunnel discovery DNS at 10.231.0.1:5354.
+                  </p>
+                  <p>
+                    Any process in this workspace can run cloudflared with an attacker tunnel token over TCP
+                    7844, opening a bidirectional internet channel and effectively ending egress-allowlist
+                    protection for this workspace.
+                  </p>
+                </>
+              ) : (
+                <p>This removes the T3 Connect network exceptions. Revoke the T3 login separately.</p>
+              )}
+            </div>
+          )}
           {modelLimits && (
             <p>
               Per task: {modelLimits.task_limit.tokens.toLocaleString("en-US")} tokens,{" "}

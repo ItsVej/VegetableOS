@@ -28,6 +28,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/nodes/{node}/assistant-setup"),
     ("get", "/owner/status"),
     ("get", "/owner/nodes/{node}/start-work"),
+    ("post", "/owner/nodes/{node}/t3-connect"),
     ("post", "/owner/nodes/{node}/workspaces"),
     ("post", "/owner/nodes/{node}/templates/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
@@ -81,6 +82,7 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/assistant-setup") => post(assistant_setup),
             ("get", "/owner/nodes/{node}/assistant-setup") => get(assistant_status),
             ("get", "/owner/nodes/{node}/start-work") => get(start_work),
+            ("post", "/owner/nodes/{node}/t3-connect") => post(t3_connect),
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
             ("post", "/owner/nodes/{node}/templates/{name}/start") => post(start_template),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
@@ -283,6 +285,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/model-route"
             | "/owner/nodes/{node}/github-connect"
             | "/owner/nodes/{node}/assistant-setup"
+            | "/owner/nodes/{node}/t3-connect"
             | "/owner/nodes/{node}/workspaces"
             | "/owner/nodes/{node}/templates/{name}/start"
             | "/owner/nodes/{node}/workspaces/{name}/start"
@@ -1671,4 +1674,12 @@ mod github_route_tests {
             assert!(result.is_ok(),"{result:?}");
         }).await;
     }
+}
+
+async fn t3_connect(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    prepare(s, n, vec!["prepare-t3-connect".into(), v.to_string()]).await
 }

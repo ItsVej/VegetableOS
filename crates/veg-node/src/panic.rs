@@ -742,6 +742,7 @@ fn apply(a: Approval) -> Result<Value, String> {
             request.create()
         }
         "change-set" => crate::changes_runtime::apply(op, a.assertion),
+        "t3-connect" => crate::t3_connect::apply(op, a.assertion),
         "egress" | "publish" => {
             allow_operations()?;
             crate::approve::relay(op, &a.assertion)?;
@@ -898,6 +899,7 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             crate::start_work::check_model()?;
             pending(&store()?.issue("model-route","node",crate::start_work::model_route()?,300).map_err(|e|e.to_string())?)
         },
+        [action,body] if action=="prepare-t3-connect"=>crate::t3_connect::prepare(body)?,
         [action,body] if action=="prepare-workspace"=> {
             let prepared = (|| -> Result<Value, String> {
                 let request: crate::start_work::Create=serde_json::from_str(body).map_err(|_| "invalid workspace request")?;

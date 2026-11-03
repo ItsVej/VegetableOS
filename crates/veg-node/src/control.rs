@@ -228,6 +228,9 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 && matches!(force.as_str(), "true" | "false")
         }
         [verb, action, owner] if verb == "model-login" => crate::model_login::valid(action, owner),
+        [verb, body] if verb == "prepare-t3-connect" => {
+            serde_json::from_str::<crate::t3_connect::Request>(body).is_ok()
+        }
         [verb, body] if verb == "prepare-workspace" => {
             serde_json::from_str::<crate::start_work::Create>(body).is_ok_and(|r| r.valid())
         }
@@ -250,6 +253,7 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                             | "restore"
                             | "clear-pause"
                             | "change-set"
+                            | "t3-connect"
                             | "workspace-create"
                             | "model-route"
                             | "github-connect"

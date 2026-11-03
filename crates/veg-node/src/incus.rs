@@ -4,6 +4,11 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, process::Command};
 
+#[cfg(test)]
+type TestApi = Box<dyn FnMut(&str, &str) -> Result<Option<serde_json::Value>, String>>;
+#[cfg(test)]
+thread_local! { pub(crate) static TEST_API: std::cell::RefCell<Option<TestApi>> = const { std::cell::RefCell::new(None) }; }
+
 const SOCKET: &str = "/run/incus/unix.socket";
 
 #[derive(Debug, Deserialize)]
@@ -129,6 +134,10 @@ pub fn api(
     body: Option<&serde_json::Value>,
     missing_ok: bool,
 ) -> Result<Option<serde_json::Value>, String> {
+    #[cfg(test)]
+    if let Some(result) = TEST_API.with(|f| f.borrow_mut().as_mut().map(|f| f(method, path))) {
+        return result;
+    }
     let bytes = raw(method, path, body)?;
     let response: Response = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if response.kind != "async" {

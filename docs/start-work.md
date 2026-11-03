@@ -115,8 +115,8 @@ local mocks only, with network access prohibited for this task.
 T3 guidance uses `veg workspace ssh-config NAME` on the owner's computer and
 T3 SSH mode targeting `veg-workspace-NAME`. That command resolves the allocated
 address and emits `ProxyJump veg-jump@veg-hub-<fleet-id>`, user ubuntu, port 22,
-with agent forwarding disabled. T3 account/cloud tokens and T3 Connect remain
-forbidden in guests. A workspace existing means connection is available to try;
+with agent forwarding disabled. Decision 58 also permits per-workspace T3 Connect after
+node-verified passkey approval; all other guest credentials remain forbidden. A workspace existing means connection is available to try;
 Canopy does not claim a T3 session is open. Exact address display and connection
 health detection remain follow-ups. See [workspaces](workspaces.md).
 
@@ -192,3 +192,28 @@ Setup acceptance also probes the actual fleet MCP initialization and a bounded
 16-output-token Codex request through the guest capability and host proxies. A
 refusal keeps chat ingress disabled. This request uses the approved task/day
 budgets; it does not certify future subscription availability.
+
+## Connect a workspace to T3 mobile
+
+In the machine workspace list select **Enable T3 Connect**, then review and sign in Approvals.
+Approval stops that workspace; start it again using its approved task template. SSH or T3 Code
+into the workspace as ubuntu, install T3 if needed (`curl -fsSL https://t3.codes/install.sh | sh`),
+run `t3 connect login --headless`, approve the browser device code, then run `t3 up --connect`.
+Download access expires after one hour. To renew it in Canopy, disable then enable
+T3 Connect, approving each operation; both approvals stop the workspace. VegetableOS configures proxy
+and background-service environment without writing credentials.
+
+Use a dedicated T3 account for the fleet: the OAuth/refresh token lives in this guest. A compromised
+guest can list account environments/devices, unlink or untunnel them and link attacker environments
+visible in your apps. The reading of the upstream T3 source on 2026-11-03 is that it cannot
+drive other environments; this was not independently verified. Enablement opens exact T3 proxy
+hosts, restricted argotunnel discovery DNS and source-bound TCP 7844 to Cloudflare edge prefixes.
+
+Any process in this workspace can run cloudflared with an attacker's tunnel token over TCP 7844,
+opening a bidirectional internet channel and effectively ending egress-allowlist protection for
+this workspace. The T3 hosts work with any account, not only the owner's. The one-hour install
+window opens write-capable services (`github.com`, `api.github.com`, `registry.npmjs.org`) usable
+with guest-supplied credentials. VegetableOS still supplies no such credentials.
+Select **Disable T3 Connect** and approve to stop the workspace and remove these exceptions.
+Revoke the T3 login separately in your account. See [the runbook](runbooks/t3-code.md) for exact
+hosts, network rules, DNS design, source references and live verification requirements.

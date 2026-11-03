@@ -306,6 +306,18 @@ export function Workspaces({ node }: { node: string }) {
     refetchInterval: 30000,
   });
   const data = status.data;
+  async function connect(workspace: string, enabled: boolean) {
+    setBusy(true);
+    try {
+      await request("POST", `/owner/nodes/${encodeURIComponent(node)}/t3-connect`, { workspace, enabled });
+      await client.invalidateQueries({ queryKey: ["approvals"] });
+      setMessage("Review T3 Connect in Approvals. Approval stops this workspace; start it again afterwards.");
+    } catch {
+      setMessage("T3 Connect could not be prepared. No approval was granted.");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function start(template: string) {
     setBusy(true);
     setMessage("");
@@ -386,6 +398,51 @@ export function Workspaces({ node }: { node: string }) {
                       Start {name}
                     </button>
                   ))}
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void connect(workspace.name, !workspace.t3_connect)}
+                >
+                  {workspace.t3_connect ? "Disable T3 Connect" : "Enable T3 Connect"}
+                </button>
+                <a href="/approvals">Review in Approvals</a>
+                <p>
+                  Any process in this workspace can run cloudflared with an attacker tunnel token over TCP
+                  7844, opening a bidirectional internet channel and effectively ending egress-allowlist
+                  protection for this workspace.
+                </p>
+                <p>
+                  The T3 hosts are not bound to your account. During the one-hour install window, github.com,
+                  api.github.com and registry.npmjs.org accept writes with guest-supplied credentials.
+                </p>
+                <details>
+                  <summary>T3 Connect setup and risks</summary>
+                  <p>
+                    Use a dedicated T3 account for the fleet. A compromised workspace can list devices and
+                    environments, unlink or untunnel them, and link attacker environments to your apps. It
+                    cannot drive other environments according to the upstream T3 source reading on 2026-11-03;
+                    this was not independently verified.
+                  </p>
+                  <p>After passkey approval, start the workspace again, then:</p>
+                  <ol>
+                    <li>SSH or T3 Code into the workspace.</li>
+                    <li>
+                      Install T3 if needed: <code>curl -fsSL https://t3.codes/install.sh | sh</code> (download
+                      access expires after one hour).
+                    </li>
+                    <li>
+                      Run <code>t3 connect login --headless</code> and approve the device code in your
+                      browser.
+                    </li>
+                    <li>
+                      Run <code>t3 up --connect</code> to start the background service.
+                    </li>
+                  </ol>
+                  <p>
+                    Disable with the button and approve with your passkey. This removes the T3 Connect network
+                    exceptions; revoke the T3 login separately in your T3 account.
+                  </p>
+                </details>
                 <details>
                   <summary>Open in T3 Code</summary>
                   <ol>

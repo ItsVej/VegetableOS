@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "fcd0ab5577a612a406b0adc1ccee60c3df7ebd09e19bf31fa67c517b503ada52",
+  "grammar_sha256": "33552f9ee62ab086e675bd4358f42ac026a92a24e589f34590d65b2b7bbe77fd",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -575,6 +575,22 @@
         "veg-publisher-init@<workspace>.service",
         "daemon-reload"
       ],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-t3-connect": {
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/t3-connect": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization",
+        "/etc/vegetableos/egress/workspaces/t3-connect"
+      ],
+      "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     }

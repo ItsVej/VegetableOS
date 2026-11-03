@@ -64,3 +64,12 @@ depends = ["fmt:check", "lint", "typecheck", "test", "build", "deny", "licenses:
 [tasks.pre-commit]
 description = "Fast pre-commit gate"
 depends = ["fmt:check", "lint"]
+
+[tasks."test:netns"]
+description = "Bench-only isolated kernel packet test"
+env = { VEG_REQUIRE_NETNS = "1" }
+run = "cargo test -p veg-node --locked connect_rules_round_trip -- --nocapture"
+
+[tasks."check:bench"]
+description = "Full gate including required bench packet validation"
+depends = ["check", "test:netns"]

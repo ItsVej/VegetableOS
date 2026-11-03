@@ -47,8 +47,8 @@ no credentials or private sources were used.
 
 [Decision 51](../../research/council/beta-conclusion.md) permits only the credential
 created by `t3 auth pairing create` for the server on the same guest's loopback
-interface, reached through the owner's SSH tunnel via the hub. T3 Connect,
-T3 account/cloud tokens and all other credentials stay forbidden in guests.
+interface, reached through the owner's SSH tunnel via the hub. Decision 58 separately permits
+T3 Connect OAuth only after per-workspace approval; all other guest credentials remain forbidden.
 The parent decision for this implementation is explicit: VegetableOS does **not**
 ship, bake into the template, pin or redistribute the T3 runtime. The owner's own
 T3 Code desktop installs it into `~/.t3/runtime` in their workspace, through the
@@ -213,3 +213,100 @@ its listener is loopback-only, and verify no runtime/agent runs on either host.
 Record Access, host-key verification, SSH launch, reconnect and broker model use
 on a real owner workstation. The plan remains unticked pending this bench/desktop
 evidence and independent review.
+
+## T3 Connect opt-in (decision 58)
+
+In Canopy, open the machine's workspace list and select **Enable T3 Connect**.
+Review the canonical operation in Approvals and approve with your passkey. The node checks
+its pinned key, digest, single use and expiry; a hub session cannot enable it. Approval stops
+the workspace to close existing connections. Start it again using its approved task template.
+Then SSH or T3 Code into it as `ubuntu`:
+
+```sh
+curl -fsSL https://t3.codes/install.sh | sh
+t3 connect login --headless
+t3 up --connect
+```
+
+Approve the device code in your browser. T3 starts its background service. VegetableOS writes
+only `~/.t3/service.env`, idempotently through Incus on every start, with `NODE_USE_ENV_PROXY=1`,
+`HTTPS_PROXY` and `HTTP_PROXY` set to `http://10.231.0.1:4750`,
+`NO_PROXY=localhost,127.0.0.1,::1`, `T3CODE_TELEMETRY_ENABLED=false` and
+`TUNNEL_TRANSPORT_PROTOCOL=http2`. No credentials are supplied by VegetableOS.
+
+**Use a dedicated T3 account for the fleet.** The founder accepts T3's OAuth and refresh token
+(scopes `openid profile email offline_access`) at
+`~/.t3/userdata/secrets/cloud-cli-oauth-token.bin` in each opted-in guest. According to the
+[T3 source](https://github.com/pingdotgg/t3code), compromise permits listing account environments
+and devices, unlinking or untunnelling other environments, and linking attacker environments
+visible in the owner's apps. The reading of the upstream T3 source on 2026-11-03 is that it cannot drive other environments; this was not independently verified. All model, GitHub, SSH,
+other cloud and production credentials remain forbidden.
+
+Any process in this workspace can run cloudflared with an attacker tunnel token over TCP 7844, opening a bidirectional internet channel and effectively ending egress-allowlist protection for this workspace. The T3 hosts are not bound to the owner’s account. The one-hour install window opens write-capable services (`github.com`, `api.github.com`, `registry.npmjs.org`) usable with guest-supplied credentials. VegetableOS still supplies no such credentials.
+
+The workspace-specific grant is root-owned at
+`/etc/vegetableos/egress/workspaces/t3-connect/NAME.json`, separate from ordinary expiring
+workspace grants so revocation preserves unrelated policy. The proxy adds exactly
+`clerk.t3.codes` and `relay.t3.codes` on CONNECT 443 while enabled. For one hour after approval
+it also adds `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`,
+`api.github.com`, `registry.npmjs.org` and `t3.codes`. To renew installation access in Canopy, disable then enable T3 Connect and approve each
+operation. This takes two passkey approvals, and each stops the workspace.
+T3 fetch needs Node's env-proxy switch, including in the background service. The relay uses
+ordinary HTTPS; no websocket exception is needed. The specified cloudflared candidate is
+[2026.10.4 linux-amd64](https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-linux-amd64).
+VegetableOS does not download or redistribute it.
+
+cloudflared bypasses HTTP proxies. Only the approved workspace IPv4 source to
+`198.41.192.0/24` and `198.41.200.0/24`, TCP destination port 7844, is DNAT'd in inet
+prerouting to `10.231.0.1:7844`. The bounded host TCP relay checks the source's current
+grant and Linux `SO_ORIGINAL_DST`, then opens a host socket to that exact edge address.
+TLS stays end to end. Established replies use conntrack's reverse DNAT; there is no
+masquerading or bridge/inet forwarding exception. Direct connections to the relay's host
+address fail its original-destination check and the nft original-destination match.
+No UDP 7844 or IPv6 is opened. The relay rechecks revocation during each connection.
+
+Incus `ipv4.routing=false`, per-interface `forwarding=0`, bridge addresses and all
+non-T3 fence rules remain unchanged. Kernel IP forwarding requires the ingress forwarding
+flag even after nft accept; local DNAT terminates in INPUT and avoids that requirement.
+Bridge prerouting admits the original edge tuple before br_netfilter's inet prerouting;
+bridge input admits the original edge tuple as well as the translated, source-bound tuple
+with an approved conntrack original destination. Inet input/output admit only the translated tuple. The host relay's outbound socket does not traverse guest forwarding.
+Boot reconstructs approved rules from root-owned reservations before Incus starts.
+Existing workspaces require no bridge migration, including those without any T3 grant.
+
+Semantics references (not fetched during this offline implementation):
+[Linux IP sysctls](https://docs.kernel.org/networking/ip-sysctl.html),
+[nftables NAT](https://wiki.nftables.org/wiki-nftables/index.php/Performing_Network_Address_Translation_(NAT)),
+[Incus bridge settings](https://linuxcontainers.org/incus/docs/main/reference/network_bridge/).
+
+Guests otherwise have no DNS. A bounded host UDP listener at `10.231.0.1:5354` accepts only
+approved source addresses, and only SRV `_v2-origintunneld._tcp.argotunnel.com` and A
+`region1.v2.argotunnel.com` / `region2.v2.argotunnel.com`. It forwards those requests to the
+node's `127.0.0.53` resolver. Guest systemd-resolved routes `~argotunnel.com` to this listener;
+there is no general DNS grant, TCP fallback, arbitrary subdomain or AAAA resolution. The guest
+gets routes only for the two edge IPv4 prefixes through `10.231.0.1`. This avoids relying on
+an unverified cloudflared `--edge` override. DNS failure remains fail closed.
+
+Network references: [Cloudflare tunnel firewall requirements](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-with-firewall/),
+[cloudflared run parameters](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/configure-tunnels/tunnel-run-parameters/),
+and [systemd-resolved DNS routing and port syntax](https://www.freedesktop.org/software/systemd/man/latest/resolved.conf.html).
+The requirements and prefixes above were supplied from source inspection with this task. This
+implementation was performed offline: current published lists, upstream code and live DNS /
+cloudflared behavior were **not independently fetched or verified**. Confirm them on the bench
+before release. T3's raw TCP self-check can reach these edges; its HTTPS tunnel-hostname check
+may warn because the relay deployment's hostname is unknown and is not wildcard-allowed.
+Request a separate exact-host passkey grant if that check is needed; `--publish-only` cannot
+serve mobile clients.
+
+To disable, select **Disable T3 Connect** and approve with your passkey. Its dedicated proxy
+grant and firewall/DNS exceptions are removed first, then a bounded stop with forced fallback is attempted, and the next start removes
+service.env, routes and resolver configuration. Existing ordinary grants remain unchanged.
+Revocation does not delete the owner-managed T3 token or undo account changes; unlink/revoke
+the login in the T3 account separately. A failed stop is reported after revocation; it does not restore the network exceptions.
+
+The relay and resolver units use `SystemCallFilter=@system-service`; the relay requires
+`getsockopt(SO_ORIGINAL_DST)`, which is included in that syscall group. Live systemd
+sandbox execution still requires bench verification; Python unit tests do not prove it.
+
+The ProBook bench gate is `mise run check:bench`; its `test:netns` task sets `VEG_REQUIRE_NETNS=1`, so missing
+isolated nft support fails rather than skipping the packet-path checks.

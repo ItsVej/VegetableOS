@@ -751,6 +751,7 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
                 println!("WORKSPACE-UNCHANGED: {project} already absent");
             }
             crate::changes_runtime::forget(project)?;
+            crate::t3_connect::forget(project)?;
             // Reservations are permanent tombstones: holes break linear probing.
             crate::t3_access::sync()?;
             crate::net::ensure()?;
@@ -1604,4 +1605,35 @@ fn owner_lifecycle_reports_busy_without_touching_incus() {
     }
     drop(held);
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[test]
+fn workspace_delete_actually_forgets_t3_grant() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let grants = root.path().join("t3-connect");
+    fs::create_dir(&grants).unwrap();
+    fs::write(grants.join("demo.json"), "{}").unwrap();
+    fs::write(grants.join("demo.provisioned"), "provisioned").unwrap();
+    crate::incus::TEST_API.with(|f| {
+        *f.borrow_mut() = Some(Box::new(|method, _| {
+            assert_eq!(method, "GET");
+            Ok(None)
+        }));
+    });
+    crate::panic::EFFECT.with(|e| {
+        *e.borrow_mut() = Some(Box::new(|name, _| {
+            assert_eq!(name, "workspace-command");
+            Err("stop test after cleanup".into())
+        }));
+    });
+    // Stop at the first fence command after the real delete cleanup runs.
+    let _ = lifecycle("delete", "demo");
+    assert!(!grants.join("demo.json").exists());
+    assert!(!grants.join("demo.provisioned").exists());
+    crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);
+    crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

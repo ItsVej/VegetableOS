@@ -1,0 +1,31 @@
+[Unit]
+Description=Approved workspace argotunnel DNS only
+After=network.target
+StartLimitIntervalSec=0
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 /usr/libexec/vegetableos-t3-dns
+Restart=on-failure
+RestartSec=2
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET
+CapabilityBoundingSet=
+IPAddressDeny=any
+IPAddressAllow=localhost
+IPAddressAllow=10.231.0.0/16
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallFilter=@system-service
+MemoryMax=64M
+TasksMax=16
+[Install]
+WantedBy=multi-user.target

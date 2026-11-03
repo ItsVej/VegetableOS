@@ -28,12 +28,12 @@ class PolicyTests(unittest.TestCase):
             (policies / 'workspaces').mkdir()
             (policies / 'workspaces' / 'alpha.json').write_text(json.dumps({'example.com': 200}))
             with patch.object(guard, 'POLICIES', policies), patch.object(guard.time, 'time', return_value=100):
-                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, []), ['example.com'])
-                self.assertEqual(guard.workspace_policy({'workspace':'beta'}, []), [])
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['example.com'])
+                self.assertEqual(guard.workspace_policy({'workspace':'beta'}, [], '10.231.1.3'), [])
             with patch.object(guard, 'POLICIES', policies), patch.object(guard.time, 'time', return_value=200):
-                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, []), [])
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), [])
             with self.assertRaises(ValueError):
-                guard.workspace_policy({'workspace':'../alpha'}, [])
+                guard.workspace_policy({'workspace':'../alpha'}, [], '10.231.1.2')
 
     def test_all_dns_answers_checked_and_connection_pinned(self):
         self.assertEqual(guard.checked_addresses(['93.184.216.34']), ['93.184.216.34'])
@@ -121,3 +121,24 @@ class PolicyTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class T3ConnectTests(unittest.TestCase):
+    def test_connect_exact_hosts_install_expiry_and_removal(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            connect = root / 'workspaces' / 't3-connect'
+            connect.mkdir(parents=True)
+            grant = connect / 'alpha.json'
+            grant.write_text(json.dumps({'address':'10.231.1.2','install_until':200}))
+            with patch.object(guard, 'POLICIES', root), patch.object(guard.time, 'time', return_value=100):
+                self.assertEqual(set(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')), {'clerk.t3.codes','relay.t3.codes','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','api.github.com','registry.npmjs.org','t3.codes'})
+                self.assertEqual(guard.workspace_policy({'workspace':'beta'}, [], '10.231.1.3'), [])
+            with patch.object(guard, 'POLICIES', root), patch.object(guard.time, 'time', return_value=200):
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['clerk.t3.codes','relay.t3.codes'])
+                with self.assertRaises(ValueError):
+                    guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.3')
+                grant.write_text(json.dumps({'address':'10.231.1.2','install_until':'forever'}))
+                with self.assertRaises(ValueError):
+                    guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')
+                grant.unlink()
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), [])

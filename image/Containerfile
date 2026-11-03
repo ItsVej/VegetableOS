@@ -26,6 +26,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends perl make \
 # Separate invocations keep veg-node's authz feature out of veg-hub.
 RUN CARGO_INCREMENTAL=0 cargo build --locked --release -p veg-hub
 COPY templates/ubuntu-26.04/t3-provision.sh templates/ubuntu-26.04/t3-provision.sh
+COPY templates/ubuntu-26.04/t3-connect.sh templates/ubuntu-26.04/t3-connect.sh
+COPY templates/ubuntu-26.04/t3-service.env templates/ubuntu-26.04/t3-service.env
 COPY recipes/rakazo/manifest.json recipes/rakazo/manifest.json
 COPY recipes/opencode-operator/ recipes/opencode-operator/
 COPY image/rootfs/usr/ image/rootfs/usr/
@@ -146,6 +148,10 @@ COPY image/systemd/veg-publisher@.service /usr/lib/systemd/system/veg-publisher@
 COPY --from=node /src/target/release/veg-hub /usr/bin/veg-hub
 COPY --from=ui /src/apps/ui/dist/ /usr/share/vegetableos/ui/
 COPY deploy/cloudflared/fleet.yml /usr/share/vegetableos/cloudflared-fleet.yml
+COPY deploy/smokescreen/t3-edge.py /usr/libexec/vegetableos-t3-edge
+COPY deploy/smokescreen/vegetableos-t3-edge.service /usr/lib/systemd/system/
+COPY deploy/smokescreen/t3-dns.py /usr/libexec/vegetableos-t3-dns
+COPY deploy/smokescreen/vegetableos-t3-dns.service /usr/lib/systemd/system/
 COPY deploy/smokescreen/guard.py /usr/libexec/vegetableos-egress-guard
 COPY deploy/smokescreen/vegetableos-smokescreen.service deploy/smokescreen/vegetableos-egress.service /usr/lib/systemd/system/
 COPY deploy/smokescreen/ubuntu-26.04-3.0.0.json /etc/vegetableos/egress/
@@ -170,7 +176,7 @@ RUN set -eu; \
     systemctl enable vegetableos-model-route.service vegetableos-incus-boot.service vegetableos-update-health.service vegetableos-adoption.service vegetableos-adoption-config.service vegetableos-adoption-config.timer \
         vegetableos-activation.service vegetableos-activation.path vegetableos-fleet-agent.service \
         vegetableos-ledger-export.timer vegetableos-monitoring.timer vegetableos-hub.service vegetableos-facts.service vegetableos-facts.timer vegetableos-snapshots.timer \
-        vegetableos-console.service vegetableos-console.timer vegetableos-egress.service; \
+        vegetableos-console.service vegetableos-console.timer vegetableos-egress.service vegetableos-t3-dns.service vegetableos-t3-edge.service; \
     sh /tmp/checks/boot.sh; \
     sh /tmp/checks/units.sh; \
     sh /tmp/checks/cliproxyapi.sh; \

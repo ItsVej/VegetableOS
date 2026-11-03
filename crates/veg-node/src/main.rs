@@ -24,6 +24,7 @@ mod repository_storage;
 mod snapshot;
 mod start_work;
 mod t3_access;
+mod t3_connect;
 mod task_token;
 mod telemetry;
 mod template;

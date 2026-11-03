@@ -17,6 +17,7 @@ export type Setup = {
     | {
         name: string;
         repository_binding?: { state: string; repository?: string; reason?: string };
+        t3_connect?: boolean;
         state: string;
         size?: string | null;
         cpus?: string | null;

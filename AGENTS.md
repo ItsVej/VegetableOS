@@ -11,13 +11,13 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
 2. **No credential ever enters a guest VM.** That covers model, GitHub, SSH, cloud and production credentials.
    The broker injects credentials on the host. The one exception is GitHub's short-lived job token on CI runners:
    `contents: read` plus only the PR comment/review permissions, no `contents: write`, no OIDC, and
-   `persist-credentials: false` (beta-conclusion row 17).
+   `persist-credentials: false` (beta-conclusion row 17). Decision 58 adds the explicit T3 Connect OAuth exception.
 3. **Anything that widens the envelope needs the owner's passkey.** The node itself verifies the WebAuthn
    assertion: pinned key, exact `rpIdHash`, exact origin, operation digest, single-use, expiry. Bearer tokens,
    Access sessions and the fleet MCP can never approve.
 4. **Guests reach only the broker and the allowlisting proxy.** They cannot reach the LAN, the hub's node API, the
    Cloudflare tunnel, other VMs or host ports. The one exception is Incus's own per-VM vsock channel, with its guest API
-   off (decision 44).
+   off (decision 44). Decision 58 adds approved per-workspace TCP 7844 to the Cloudflare edge and restricted discovery DNS.
 5. **Restore covers the local disk only.** Never claim it undoes pushes, messages or spend.
 6. **The garden vocabulary is for UI and docs only.** Code, APIs, MCP tool names and AGENTS.md use plain
    words (workspace, snapshot, ledger).
@@ -55,10 +55,11 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   (decision 46) with `wipe = true`. Joining the fleet always
   ends in a node-verified passkey approval (batch approval is allowed, decision 40). Cloudflare setup runs only in
   `veg iso personalize` (inline) or `veg cloudflare setup` on the owner's computer.
-- **T3 Code** (decisions 37, 42 and 51) connects to workspace VMs through the hub jump host, never to node hosts;
-  install media never carry T3 Code credentials and T3 Connect never runs in a guest. Only SSH-mode pairing
-  state authenticating the owner to the same guest's loopback T3 server is allowed there (decision 51);
-  T3 account/cloud tokens and all model, GitHub, SSH, cloud and production credentials remain forbidden.
+- **T3 Code** (decisions 37, 42, 51 and 58): SSH mode uses the hub jump host and guest-local
+  loopback pairing. Decision 58 permits T3 Connect only in opted-in workspaces after node-verified
+  passkey approval. The founder accepts the guest-local T3 account OAuth/refresh token and its
+  account environment-management risk; use a dedicated T3 account for the fleet. Install media never
+  carry T3 credentials. All other guest model, GitHub, SSH, cloud and production credentials remain forbidden.
 
 ## Layout
 

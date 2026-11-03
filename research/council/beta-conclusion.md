@@ -472,6 +472,23 @@ All of the following must hold.
     fleet MCP cannot reach these verbs. This extends
     decision 4 and row 15 to allow explicit owner template selection in Canopy.
 
+58. **T3 Connect inside approved workspaces (2026-11-03, founder choice).** This overrides decisions
+   37, 42 and 51 for T3 Connect only. The founder accepts that the T3 account OAuth token with refresh
+   token, scopes `openid profile email offline_access`, stored by T3 at
+   `~/.t3/userdata/secrets/cloud-cli-oauth-token.bin`, lives in each opted-in workspace. Per the
+   [T3 source](https://github.com/pingdotgg/t3code), a compromised workspace can list the account's
+   environments and devices, unlink or untunnel other environments, and link attacker environments
+   that appear in the owner's apps. The reading of the upstream T3 source on 2026-11-03 is that it cannot drive other environments; this was not independently verified. Recommended mitigation:
+   **a dedicated T3 account for the fleet**. All other guest credentials remain forbidden: model,
+   GitHub, SSH, cloud and production; invariant 2 stays in force for them. Enabling T3 Connect widens
+   that workspace's network envelope and requires node-verified passkey approval (invariant 3).
+   Only the exact login/relay HTTPS hosts, time-limited download hosts, TCP 7844 to documented
+   Cloudflare edge prefixes and restricted discovery DNS are exceptions to invariant 4. Disabling
+   removes those exceptions. VegetableOS provisions no credentials; the owner logs in themselves.
+   See [the runbook](../../docs/runbooks/t3-code.md) for source references and offline verification limits.
+
+   Any process in this workspace can run cloudflared with an attacker tunnel token over TCP 7844, opening a bidirectional internet channel and effectively ending egress-allowlist protection for this workspace. The T3 hosts are not bound to the owner’s account. The one-hour install window opens write-capable services (`github.com`, `api.github.com`, `registry.npmjs.org`) usable with guest-supplied credentials. VegetableOS still supplies no such credentials.
+
 ## Post-beta queue
 
 1. Kubernetes `agent-sandbox` SandboxTemplates

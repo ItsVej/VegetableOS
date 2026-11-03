@@ -2534,7 +2534,15 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Evidence required: loopback discovery, operation drift, provisioning modes/owners/configuration, unexpected-state refusal, service lifecycle, status and UI; full local gate and live first-publish acceptance.
   - Commit: `#VOBP9T52: Bind a GitHub repository to a workspace`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50 and #VOBP9T52.
+- [ ] #VOBP9T51 Allow T3 Connect in approved workspaces. Depends on #VOBP4T2, #VOBP4T9 and #VOBP9T12.
+  - Decision 58 permits owner-managed T3 OAuth in individually approved workspaces; recommend a dedicated fleet account and display the account-management risk.
+  - Node passkey approval binds workspace address, previous grant, exact hosts, install expiry, firewall and guest environment. Stop before applying or removing access.
+  - Exact source-bound IPv4 TCP 7844 Cloudflare edge exceptions, restricted argotunnel DNS and per-workspace proxy policy; all other fences remain fail closed.
+  - Provision service.env through Incus on start; Canopy requests approval and explains owner login and disable steps.
+  - Evidence: binding/drift, firewall/removal, DNS, proxy, provisioning and UI tests; full local gate. Live cloudflared acceptance remains a bench gate.
+  - Commit: `#VOBP9T51: Allow T3 Connect in approved workspaces`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51 and #VOBP9T52.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
