@@ -175,6 +175,8 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "templates"
                 | "start-work-status"
                 | "prepare-model-route"
+                | "assistant-status"
+                | "prepare-assistant"
                 | "prepare-thaw"
                 | "paused-tasks"
                 | "bot-status"

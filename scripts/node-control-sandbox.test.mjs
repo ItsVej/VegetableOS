@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import { createHash } from "node:crypto";
 import assert from "node:assert/strict";
@@ -129,4 +130,24 @@ test("kernel modules and sysctl writes are boot-only effects", () => {
     assert(!withoutReads.includes("/proc/sys"), `${file}: unreviewed kernel path access`);
   }
   assert(source.includes("fn check_forwarding("));
+});
+
+test("image units.sh control assertions run against repository units", () => {
+  execFileSync("sh", ["-ec", 'fail=0; . image/checks/control-unit.sh; exit "$fail"'], {
+    env: { ...process.env, UNIT_ROOT: "image/rootfs/usr/lib/systemd/system" },
+  });
+});
+test("Assistant cannot write unrelated configuration or unit files", () => {
+  const roots = unit.match(/^ReadWritePaths=(.*)$/m)[1].split(" ");
+  assert(!roots.includes("/etc/vegetableos"));
+  assert(!roots.includes("/etc/systemd/system"));
+  assert(roots.includes("/etc/vegetableos/assistant"));
+  for (const name of [
+    "veg-operator-chat-channel.service",
+    "veg-operator-proxy@.service",
+    "veg-assistant-renew.service",
+    "veg-assistant-renew.timer",
+  ]) {
+    assert(read(`image/rootfs/usr/lib/systemd/system/${name}`));
+  }
 });

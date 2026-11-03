@@ -860,6 +860,15 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?;
         return Ok(value);
     }
+    if matches!(args, [action] if action == "assistant-status") {
+        return crate::assistant::status();
+    }
+    if matches!(args, [action] if action == "prepare-assistant") {
+        return crate::changes_runtime::request(
+            "install_recipe",
+            r#"{"workspace":"assistant","recipe":"opencode-operator","skill":null}"#,
+        );
+    }
     let _lock = ws::operation_lock()?;
     let value=match args {
         [action] if action=="bot-status"=>veg_node::bot::status(&root())?,
@@ -1374,7 +1383,7 @@ mod tests {
             let dir = capture_root.join("snapshots/alpha");
             fs::write(dir.join("frozen-by-capture"), "crash-1-0").unwrap();
             fs::write(dir.join("crash-1-0.json"), r#"{"snapshot":{"name":"crash-1-0","kind":"crash","created":1},"ready":false,"mutation_started":false}"#).unwrap();
-            crate::snapshot::TICK_INSTANCE.with(|v|*v.borrow_mut()=Some(json!({"status_code":110,"expanded_config":{"user.vegetableos.project":"alpha"}})));
+            crate::snapshot::TICK_INSTANCE.with(|v|*v.borrow_mut()=Some(json!({"name":"ws-alpha","status_code":110,"expanded_config":{"user.vegetableos.project":"alpha"}})));
             EFFECT.with(|f| {
                 *f.borrow_mut() = Some(Box::new(move |action, _| {
                     if matches!(action, "panic_status" | "drop-status") {

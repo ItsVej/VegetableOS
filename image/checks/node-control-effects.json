@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "82e128e7890a5c83ec30e1950de5ddafd68775cfc03de7cfe5d6ee95c143c191",
+  "grammar_sha256": "2a688e8df2e01dd3bd59590efcce838063646885fbd11300ecf39779a91ced5c",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -229,9 +229,19 @@
         "/var/lib/vegetableos/authorization/owner.sqlite3",
         "/var/lib/vegetableos/ledger.sqlite",
         "/var/lib/vegetableos/changes",
-        "/etc/vegetableos/egress/workspaces"
+        "/etc/vegetableos/egress/workspaces",
+        "/var/lib/vegetableos/assistant",
+        "/etc/vegetableos/assistant",
+        "/etc/systemd/system/multi-user.target.wants",
+        "/etc/systemd/system/timers.target.wants"
       ],
-      "services": ["reload sshd.service"],
+      "services": [
+        "reload sshd.service",
+        "daemon-reload",
+        "enable/start operator proxies and chat channel",
+        "enable/start veg-assistant-renew.timer",
+        "delayed restart vegetableos-hub.service"
+      ],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -425,6 +435,23 @@
     },
     "update-packages-all": {
       "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "assistant-status": {
+      "writes": [],
+      "services": ["is-active operator host services"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-assistant": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/assistant/recipe",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos/ledger.sqlite"
+      ],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []

@@ -24,10 +24,11 @@ pub(crate) fn import(directory: &Path) -> Result<(), String> {
     }
     import_with(directory, Path::new("/var/tmp"), |args| {
         // Image imports can take minutes; the generic command runner's 30s limit is too short.
-        let status = std::process::Command::new("/usr/bin/timeout")
+        let mut command = std::process::Command::new("/usr/bin/timeout");
+        command.env_clear();
+        let status = crate::workspace::incus_environment(&mut command)
             .args(["--signal=KILL", "600", "/usr/bin/incus"])
             .args(args)
-            .env_clear()
             .env("PATH", "/usr/sbin:/usr/bin")
             .stdin(std::process::Stdio::null())
             .status()

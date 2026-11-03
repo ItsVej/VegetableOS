@@ -23,6 +23,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/model-login"),
     ("post", "/owner/nodes/{node}/model-login/cancel"),
     ("post", "/owner/nodes/{node}/model-route"),
+    ("post", "/owner/nodes/{node}/assistant-setup"),
+    ("get", "/owner/nodes/{node}/assistant-setup"),
     ("get", "/owner/status"),
     ("get", "/owner/nodes/{node}/start-work"),
     ("post", "/owner/nodes/{node}/workspaces"),
@@ -74,6 +76,8 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/model-login") => post(model_login_start),
             ("post", "/owner/nodes/{node}/model-login/cancel") => post(model_login_cancel),
             ("post", "/owner/nodes/{node}/model-route") => post(model_route),
+            ("post", "/owner/nodes/{node}/assistant-setup") => post(assistant_setup),
+            ("get", "/owner/nodes/{node}/assistant-setup") => get(assistant_status),
             ("get", "/owner/nodes/{node}/start-work") => get(start_work),
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
             ("post", "/owner/nodes/{node}/templates/{name}/start") => post(start_template),
@@ -251,6 +255,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             "GET",
             "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/start-work"
+            | "/owner/nodes/{node}/assistant-setup"
             | "/owner/updates"
             | "/owner/approvals"
             | "/owner/nodes"
@@ -271,6 +276,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/model-login/cancel"
             | "/owner/nodes/{node}/model-route"
+            | "/owner/nodes/{node}/assistant-setup"
             | "/owner/nodes/{node}/workspaces"
             | "/owner/nodes/{node}/templates/{name}/start"
             | "/owner/nodes/{node}/workspaces/{name}/start"
@@ -1224,6 +1230,40 @@ async fn model_login_cancel(
 ) -> Result<Value> {
     login_action(s, n, headers, "cancel").await
 }
+async fn assistant_setup(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    prepare(s, n, vec!["prepare-assistant".into()]).await
+}
+async fn assistant_status(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    let Json(mut value) = node(s, n, vec!["assistant-status".into()]).await?;
+    credential_gate(&mut value, crate::opencode_proxy::credential_ready());
+    Ok(Json(value))
+}
+fn credential_gate(value: &mut Value, ready: bool) {
+    if value["state"] == "ready" && !ready {
+        // Node readiness requires accepted setup. Credential loading after that
+        // point is recovery. Permit owner repair after a bounded credential wait.
+        let repair_allowed = value["setup_age_seconds"].as_u64().unwrap_or(0) >= 1800;
+        *value = json!({"role":"hub","state":"setting up","reason":"loading hub credential; retrying","repair_allowed":repair_allowed});
+    }
+}
+#[cfg(test)]
+mod assistant_credential_tests {
+    use super::*;
+    #[test]
+    fn accepted_credential_recovery_allows_bounded_repair() {
+        for (age, expected) in [(0, false), (1799, false), (1800, true), (86400, true)] {
+            let mut value = json!({"role":"hub","state":"ready","setup_age_seconds":age});
+            credential_gate(&mut value, false);
+            assert_eq!(value["state"], "setting up");
+            assert_eq!(value["repair_allowed"], expected);
+            assert_eq!(value["role"], "hub");
+        }
+        let mut value = json!({"state":"ready","setup_age_seconds":901});
+        credential_gate(&mut value, true);
+        assert_eq!(value["state"], "ready");
+    }
+}
+
 async fn model_route(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
     prepare(s, n, vec!["prepare-model-route".into()]).await
 }

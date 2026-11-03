@@ -2,8 +2,7 @@
 
 This recipe installs upstream OpenCode in one persistent Ubuntu 26.04 template
 VM, `op-operator`. Port 4096 and credential types classify it
-`requires_change_set`. It cannot use `free_payload`. Nothing here approves an
-install. P6T2 owns the node-verified passkey executor; P6T3 owns chat ingress.
+`requires_change_set`. It cannot use `free_payload`. Canopy can prepare this install; only the node-verified passkey approves it. P6T2 owns the node-verified passkey executor; P6T3 owns chat ingress.
 There is no fleet MCP install or approval bypass.
 
 ## Contract for the approved-change-set executor
@@ -48,7 +47,7 @@ values into the diff, ledger, instance metadata or logs.
    `access_client_id` and `access_client_secret`. These are the dedicated
    per-client fleet MCP identity and Access service token from P5T1, never an
    owner approval credential. Only the host loads them using `LoadCredential`.
-   `/etc/vegetableos/operator-model.json` contains only `kind=model` and
+   `/etc/vegetableos/assistant/model.json` contains only `kind=model` and
    `upstream=http://10.231.0.1:8444`. Start proxies only after fence validation.
    They bind exactly `10.232.0.1:4750` and `10.232.0.1:8444`; refuse other peers,
    paths and redirects. Model forwarding accepts only `POST /v1/responses` and
@@ -124,3 +123,30 @@ counter to increase and verifies a correct-source connection still succeeds. Log
 `target/itest/operator/pool-devvm/`; the harness removes disposable disks after
 shutdown. Packet capture and reserved-MAC escape coverage still belong to the
 ProBook containment gate. No live pass is claimed by a dry run.
+
+## Canopy setup
+
+Use **Set up the Assistant** after turning on ChatGPT. The node stages the pinned
+recipe in its private cache, binds host channel artifacts, credential references,
+model config digest, services and reload action to the canonical change set, and
+performs the setup after one passkey approval. No manual chat password or channel
+installation is needed. The operator now uses `openai/gpt-6.1-sol` for both main
+and helper models, through the existing broker task capability and Codex route.
+Capability renewal runs every five minutes and after boot, revalidating the approved config
+and operator isolation. Tokens rotate only within two hours of their 24-hour
+expiry (or after revocation or loss of the guest runtime token), with the previous token
+revoked after delivery. Busy locks, broker/Incus startup and panic containment
+retry without revoking the working capability. Proven model or operator-contract
+drift fails closed. Model changes require preparing setup again.
+
+The smallest remaining owner prerequisite is provisioning the existing dedicated
+fleet MCP and Cloudflare Access identity in root-0600
+`/etc/vegetableos/operator-fleet.json` (step 4 above). The node cannot mint
+Cloudflare tokens. Setup refuses before approval when this is missing. The
+isolated ProBook live API/isolation acceptance remains a release gate; runtime
+checks validate the exact fence and API contract, without claiming a live bench run.
+
+Setup acceptance also probes the actual fleet MCP initialization and a bounded
+16-output-token Codex request through the guest capability and host proxies. A
+refusal keeps chat ingress disabled. This request uses the approved task/day
+budgets; it does not certify future subscription availability.

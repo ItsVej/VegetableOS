@@ -847,6 +847,10 @@ impl Broker {
         Ok(replacements)
     }
     fn binding(&self, token: &str, workspace: &str, task: &str) -> Result<()> {
+        self.binding_hash(&hash(token), workspace, task)
+    }
+    /// Read-only host control check; a hash never authenticates a guest request.
+    pub fn binding_hash(&self, digest: &str, workspace: &str, task: &str) -> Result<()> {
         if self.panic_status()? {
             return Err("node panic active".into());
         }
@@ -856,7 +860,7 @@ impl Broker {
         if !id(workspace) || !id(task) {
             return Err("invalid scope".into());
         }
-        let b = self.tokens.get(&hash(token)).ok_or("revoked")?;
+        let b = self.tokens.get(digest).ok_or("revoked")?;
         if b.workspace != workspace || b.task != task || b.expires <= now() {
             return Err("revoked".into());
         }
@@ -1153,7 +1157,11 @@ mod review_tests {
         let c = Config::test(dir.path(), ZERO);
         let mut b = Broker::open_owned(c.clone(), (m.uid(), m.gid())).unwrap();
         let token = b.issue("ws", "task", 60).unwrap();
+        let digest = hash(&token);
+        assert!(b.binding_hash(&digest, "ws", "task").is_ok());
+        assert!(b.binding_hash(&digest, "other", "task").is_err());
         b.set_panic(true).unwrap();
+        assert!(b.binding_hash(&digest, "ws", "task").is_err());
         assert!(b.authenticate(&token).is_err());
         assert!(b.issue("ws", "task", 60).is_err());
         drop(b);
@@ -1163,7 +1171,9 @@ mod review_tests {
         b.set_panic(false).unwrap();
         assert!(!b.panic_status().unwrap());
         assert!(b.authenticate(&token).is_err());
-        assert!(b.issue("ws", "task", 60).is_ok());
+        assert!(b.binding_hash(&digest, "ws", "task").is_err());
+        let fresh = b.issue("ws", "task", 60).unwrap();
+        assert!(b.binding_hash(&hash(&fresh), "ws", "task").is_ok());
     }
     #[test]
     fn workspace_capacity_counts_distinct_live_bindings() {

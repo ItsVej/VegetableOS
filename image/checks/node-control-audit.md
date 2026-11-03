@@ -73,3 +73,22 @@ filter, private network or D-Bus denial blocks systemctl. NoNewPrivileges does
 not prevent root from asking PID 1 to reload/start a separate service. The script
 pins these structural requirements. Real PID 1/SELinux sandbox execution is an
 installed-image check; it was not run on the development host.
+
+## Assistant setup (#VOBP9T48)
+
+`assistant-status` reads root-owned progress and checks fixed service state without
+acquiring the workspace operation lock, so an installation does not block polls.
+`prepare-assistant` downloads only the built-in repository-digest-pinned recipe
+into `/var/lib/vegetableos/assistant/recipe`, then issues the existing change-set
+operation. It does not start a VM, bind credentials or enable a service.
+`apply/change-set` generates the password and model JSON only in the root-0700
+`/etc/vegetableos/assistant` directory (0600 files). Scripts and the four disabled
+units ship under immutable `/usr`. Only the multi-user.target.wants and
+timers.target.wants directories are writable for service enablement; unrelated
+configuration and unit files remain read-only. Scripts/status/cache are separate.
+PID 1 installs the delayed hub restart timer outside the request unit; this is
+necessary because LoadCredential snapshots cannot be refreshed with daemon-reload.
+The root-only renewal entry point takes the same workspace lock, verifies the
+approved broker config digest and operator fence/expanded contract, then replaces
+the existing scoped capability over Incus stdin. It cannot change model quotas,
+providers or the approved route. Only proven model digest or operator contract drift revokes and disables chat, while holding the operation lock. Busy locks and transient failures retry; tokens rotate only within two hours of expiry, and the previous hash is revoked after delivery.

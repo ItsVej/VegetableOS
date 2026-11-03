@@ -48,8 +48,27 @@ fn state(workspace: &str) -> Result<Vec<u8>, String> {
 }
 fn prepare(request: &Request, expiry: Option<u64>) -> Result<Prepared, String> {
     crate::workspace::validate_name(&request.workspace)?;
-    let catalog: Catalog =
-        serde_json::from_slice(&read(Path::new(CATALOG))?).map_err(|e| e.to_string())?;
+    let mut catalog: Catalog = match read(Path::new(CATALOG)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+        Err(_)
+            if request.recipe.as_deref() == Some("opencode-operator")
+                && !Path::new(CATALOG).exists() =>
+        {
+            Catalog {
+                recipes: std::collections::BTreeMap::default(),
+                skills: std::collections::BTreeMap::default(),
+            }
+        }
+        Err(error) => return Err(error),
+    };
+    if request.recipe.as_deref() == Some("opencode-operator")
+        && !catalog.recipes.contains_key("opencode-operator")
+    {
+        catalog.recipes.insert(
+            "opencode-operator".into(),
+            crate::assistant::catalog_entry()?,
+        );
+    }
     // Every entry and parent must be root-controlled, including artifact directories.
     for entry in catalog.recipes.values().chain(catalog.skills.values()) {
         crate::init::safe_path(&entry.path)?;
@@ -216,7 +235,9 @@ fn supported(p: &Prepared) -> Result<(), String> {
             "Rakazo application adapter incomplete: no approval consumed or VM started".into(),
         );
     }
-    if p.diff.credential_types.contains("broker-task-token") {
+    if p.diff.credential_types.contains("broker-task-token")
+        && p.diff.recipe.as_deref() != Some("opencode-operator")
+    {
         return Err("broker-task-token delivery deferred to #VOBP6T5; approval unconsumed".into());
     }
     if p.diff
@@ -232,11 +253,17 @@ fn supported(p: &Prepared) -> Result<(), String> {
             "non-workspace egress identity deferred to #VOBP6T5; approval unconsumed".into(),
         );
     }
+    if p.diff.recipe.as_deref() == Some("opencode-operator") && p.diff.workspace != "assistant" {
+        return Err("operator recipe requires the assistant identity".into());
+    }
     let operator = p.diff.recipe.as_deref() == Some("opencode-operator")
         && p.diff
             .runtime
             .as_ref()
             .is_some_and(|r| r.bridge == veg_node::recipe::Bridge::Operator);
+    if p.diff.recipe.as_deref() == Some("opencode-operator") && !operator {
+        return Err("operator recipe requires the operator runtime".into());
+    }
     if p.diff
         .runtime
         .as_ref()
@@ -291,7 +318,12 @@ fn execute(request: &Request, p: &Prepared) -> Result<(), String> {
 }
 fn execute_with_rate(request: &Request, p: &Prepared, free: bool) -> Result<(), String> {
     admit(request, p, free)?;
-    if !needs_changes(p, &state(&request.workspace)?)? {
+    if p.diff.recipe.as_deref() == Some("opencode-operator") {
+        crate::assistant::progress("installing")?;
+    }
+    if p.diff.recipe.as_deref() != Some("opencode-operator")
+        && !needs_changes(p, &state(&request.workspace)?)?
+    {
         if p.diff.runtime.is_none()
             || crate::changes_vm::running(&request.workspace, p.diff.runtime.as_ref())?
         {
@@ -333,6 +365,9 @@ fn finish_execution(
     profile_written: bool,
 ) -> Result<(), String> {
     if let Err(error) = result {
+        if p.diff.recipe.as_deref() == Some("opencode-operator") {
+            let _ = crate::assistant::failed();
+        }
         let stopped = crate::changes_vm::stop(workspace, p.diff.runtime.as_ref());
         let cleaned =
             crate::changes_vm::cleanup(workspace, p.diff.runtime.as_ref(), profile_written);
@@ -381,6 +416,7 @@ fn execute_inner(
             &instance,
             "--",
             "/usr/bin/mkdir",
+            "-p",
             "-m",
             "0700",
             "--",
@@ -393,6 +429,11 @@ fn execute_inner(
             && !installed
         {
             for (name, bytes) in recipe.approved_payload() {
+                if p.diff.recipe.as_deref() == Some("opencode-operator")
+                    && name.starts_with("host-proxy.")
+                {
+                    continue;
+                }
                 push(&instance, &format!("{stage}/{name}"), bytes)?;
             }
             crate::workspace::command(
@@ -423,6 +464,14 @@ fn execute_inner(
             for (pin, bytes) in &p.skills {
                 push(&instance, &format!("/etc/vegetableos/skills/{pin}"), bytes)?;
             }
+        }
+        if p.diff.recipe.as_deref() == Some("opencode-operator") {
+            crate::assistant::activate(
+                p.recipe
+                    .as_ref()
+                    .ok_or("missing operator recipe")?
+                    .approved_payload(),
+            )?;
         }
         grant_egress(workspace, p)?;
         let root = &root();
@@ -465,7 +514,11 @@ fn execute_inner(
         None,
     )
     .map(|_| ());
-    result.and(cleanup)
+    result.and(cleanup)?;
+    if p.diff.recipe.as_deref() == Some("opencode-operator") {
+        crate::assistant::reload_hub()?;
+    }
+    Ok(())
 }
 fn needs_changes(p: &Prepared, previous: &[u8]) -> Result<bool, String> {
     let key = serde_json::to_string(&json!([p.diff.recipe_digest, p.diff.runtime]))
@@ -613,6 +666,22 @@ fn policy_lock() -> Result<fs::File, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn assistant_supported_rules_are_closed() {
+        let mut p = Prepared { diff: serde_json::from_value(json!({"workspace":"assistant","recipe":"opencode-operator","recipe_digest":null,"egress":[],"ports":[4096],"runtime":{"vcpu":4,"memory_gib":8,"disk_gib":32,"bridge":"operator","reserved_address":"10.232.0.2","ingress_ports":[4096],"guest_docker_override":false},"egress_expires_utc":null,"credential_types":["broker-task-token","fleet-mcp-client","cloudflare-access-service-token","operator-ui-basic-auth"],"skills":[],"mcp":["fleet"],"previous":""})).unwrap(), recipe:None, skills:std::collections::BTreeMap::new(), free:false };
+        assert!(supported(&p).is_ok());
+        p.diff.workspace = "other".into();
+        assert!(supported(&p).unwrap_err().contains("assistant identity"));
+        p.diff.workspace = "assistant".into();
+        p.diff.runtime.as_mut().unwrap().bridge = veg_node::recipe::Bridge::Workspace;
+        assert!(supported(&p).unwrap_err().contains("operator runtime"));
+        p.diff.runtime.as_mut().unwrap().bridge = veg_node::recipe::Bridge::Operator;
+        p.diff.mcp.insert("other".into());
+        assert!(supported(&p).is_err());
+        p.diff.mcp.remove("other");
+        p.diff.credential_types.insert("other".into());
+        assert!(supported(&p).is_err());
+    }
     #[test]
     fn egress_is_bounded_stable_and_never_extends_active_grants() {
         assert_eq!(egress_expiry(100, None).unwrap(), 3700);

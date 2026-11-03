@@ -813,10 +813,22 @@ pub fn start_operator() -> Result<(), String> {
     let vm = crate::incus::api("GET", "/instances/op-operator", None, false)?
         .ok_or("operator VM missing")?;
     operator_contract(&vm)?;
+    if vm["status_code"] == 103 {
+        return Ok(());
+    }
     crate::workspace::command("/usr/bin/incus", &["start", "op-operator"], None)?;
     Ok(())
 }
 
+/// Transport failure is retryable; only a fetched VM can prove contract drift.
+pub(crate) fn assistant_contract_valid() -> Result<bool, String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("assistant-contract", Value::Null) {
+        return result.map(|v| v == true);
+    }
+    let vm = crate::incus::api("GET", "/instances/op-operator", None, false)?;
+    Ok(vm.is_some_and(|vm| operator_contract(&vm).is_ok()))
+}
 fn operator_contract(vm: &Value) -> Result<(), String> {
     let config = &vm["expanded_config"];
     let keys = config.as_object().ok_or("operator config missing")?;

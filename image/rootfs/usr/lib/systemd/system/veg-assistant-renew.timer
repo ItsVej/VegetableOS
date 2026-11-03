@@ -1,0 +1,7 @@
+[Unit]
+Description=Keep the approved Assistant available
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=5min
+[Install]
+WantedBy=timers.target

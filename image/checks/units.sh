@@ -187,9 +187,7 @@ getent passwd veg-hub >/dev/null || fail=1
 for setting in 'ListenStream=/run/vegetableos/node-control.sock' 'SocketMode=0600' 'SocketUser=veg-hub' 'Accept=yes' 'MaxConnections=16'; do
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-node-control.socket || fail=1
 done
-for setting in 'User=root' 'StandardInput=socket' 'ReadOnlyPaths=/etc/ssh/sshd_config -/etc/ssh/sshd_config.d -/etc/ssh/vegetableos-owner.keys -/etc/ssh/vegetableos-jump.keys -/etc/ssh/ssh_host_rsa_key -/etc/ssh/ssh_host_ecdsa_key -/etc/ssh/ssh_host_ed25519_key' 'ExecStart=/usr/bin/veg-node control socket' 'StandardOutput=journal' 'PrivateTmp=yes' 'ReadWritePaths=/etc/ssh /etc/vegetableos/broker /etc/vegetableos/egress/workspaces /var/lib/vegetableos /var/lib/vegetableos-egress /run/vegetableos /run/incus /run/lock/lvm -/run/lvm'; do
-  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-node-control@.service || fail=1
-done
+. "$here/control-unit.sh"
 [ -x /usr/lib/systemd/system-generators/vegetableos-node-control ] || fail=1
 # P4T10: only a systemd-created socket crosses activation, never hub pipe FDs.
 # Validate expected SELinux policy labels, including the runtime socket path.
@@ -254,8 +252,12 @@ for needle in owner-test-jwks 127.0.0.1:19090; do
   fi
 done
 
+# Assistant units are shipped but never enabled in the generic image.
+for unit in veg-operator-chat-channel.service veg-operator-proxy@.service veg-assistant-renew.service veg-assistant-renew.timer; do
+  case "$(state "$unit")" in disabled|static) ;; *) echo "Assistant unit unexpectedly enabled: $unit"; fail=1 ;; esac
+done
 # Chat uses a systemd credential owned by the service user.
-for setting in 'User=veg-hub' 'LoadCredential=operator-chat-password:/etc/vegetableos/operator-chat-password' 'SetCredential=operator-chat-password:unset' 'InaccessiblePaths=-/run/dbus'; do
+for setting in 'User=veg-hub' 'LoadCredential=operator-chat-password:/etc/vegetableos/assistant/password' 'SetCredential=operator-chat-password:unset' 'InaccessiblePaths=-/run/dbus'; do
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-hub.service || fail=1
 done
 

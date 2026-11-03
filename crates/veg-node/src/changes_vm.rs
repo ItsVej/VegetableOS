@@ -141,7 +141,7 @@ pub(crate) fn binding(project: &str, runtime: &Runtime) -> Result<Value, String>
     }
     Ok(
         json!({"instance":instance(project, Some(runtime)),"template":crate::workspace::TEMPLATE,"fingerprint":fingerprint,
-        "current":current,"connector":match runtime.bridge {Bridge::Operator => "10.232.0.1", Bridge::Bot | Bridge::Workspace => "10.231.0.1"}}),
+        "current":current,"assistant":if runtime.bridge == Bridge::Operator {Some(crate::assistant::binding()?)} else {None},"connector":match runtime.bridge {Bridge::Operator => "10.232.0.1", Bridge::Bot | Bridge::Workspace => "10.231.0.1"}}),
     )
 }
 fn spec(project: &str, runtime: &Runtime, binding: &Value) -> Value {
@@ -311,25 +311,37 @@ pub(crate) fn provision(
         },
         _ => return Err("runtime VM must be stopped or running".into()),
     }
-    // The pinned image is credential-free. Configure over Incus vsock, never cloud-init.
     let address = runtime.reserved_address.ok_or("missing reserved address")?;
-    let script = format!(
-        "set -eu; mkdir -p /etc/netplan /etc/cloud/cloud.cfg.d; printf 'network:\n  config: disabled\n' > /etc/cloud/cloud.cfg.d/99-vegetableos-network.cfg; rm -f /etc/netplan/50-cloud-init.yaml; printf 'network:\n  version: 2\n  ethernets:\n    veg:\n      match:\n        name: e*\n      dhcp4: false\n      dhcp6: false\n      accept-ra: false\n      link-local: []\n      addresses: [{address}/30]\n' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply"
-    );
-    for _ in 0..120 {
-        if crate::workspace::command(
+    provision_network(&name, &runtime_network_script(address), 120)
+}
+/// Static network over Incus vsock (the pinned image is credential-free; never cloud-init).
+/// Runtime VMs have no cloud-init seed and no /workspace disk, so cloud-init, the workspace
+/// volume unit, lxd-agent and networkd-wait-online would hold boot before dbus and logind
+/// start and graceful shutdown would time out. `--now` also cancels their jobs in the current
+/// boot, not only from the next one.
+fn runtime_network_script(address: std::net::Ipv4Addr) -> String {
+    format!(
+        "set -eu; mkdir -p /etc/netplan /etc/cloud/cloud.cfg.d; printf 'network:\n  config: disabled\n' > /etc/cloud/cloud.cfg.d/99-vegetableos-network.cfg; rm -f /etc/netplan/50-cloud-init.yaml; printf 'network:\n  version: 2\n  ethernets:\n    veg:\n      match:\n        name: e*\n      dhcp4: false\n      dhcp6: false\n      accept-ra: false\n      link-local: []\n      addresses: [{address}/30]\n' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply; touch /etc/cloud/cloud-init.disabled; systemctl disable --now veg-workspace-volume.service 2>/dev/null || true; systemctl mask --now lxd-agent.service systemd-networkd-wait-online.service"
+    )
+}
+fn provision_network(name: &str, script: &str, attempts: usize) -> Result<(), String> {
+    for attempt in 0..attempts {
+        if crate::workspace::command_status(
             "/usr/bin/incus",
-            &["exec", &name, "--", "/bin/sh", "-ec", &script],
+            &["exec", name, "--", "/bin/sh", "-ec", script],
             None,
         )
         .is_ok()
         {
             return Ok(());
         }
-        std::thread::sleep(std::time::Duration::from_secs(1));
+        if attempt + 1 < attempts {
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
     }
     Err("runtime static network provisioning failed".into())
 }
+
 pub(crate) fn stop(project: &str, runtime: Option<&Runtime>) -> Result<(), String> {
     #[cfg(test)]
     if let Some(result) = crate::panic::effect("changes-stop", json!(instance(project, runtime))) {
@@ -389,6 +401,29 @@ pub(crate) fn write_workspace_profile(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn assistant_apply_binding_drift_is_refused_by_admit_and_provision() {
+        let runtime: Runtime = serde_json::from_value(json!({"vcpu":4,"memory_gib":8,"disk_gib":32,
+            "bridge":"operator","reserved_address":"10.232.0.2","ingress_ports":[4096],"guest_docker_override":false})).unwrap();
+        crate::panic::EFFECT.with(|e| {
+            *e.borrow_mut() = Some(Box::new(|name, _| {
+                assert_eq!(name, "changes-binding");
+                Ok(json!({"assistant":{"broker_config_sha256":"changed"}}))
+            }));
+        });
+        let signed = json!({"assistant":{"broker_config_sha256":"approved"}});
+        assert_eq!(
+            admit("assistant", Some(&runtime), Some(&signed)).unwrap_err(),
+            "provisioning binding drifted"
+        );
+        let mut written = false;
+        assert_eq!(
+            provision("assistant", Some(&runtime), Some(&signed), &mut written).unwrap_err(),
+            "provisioning binding drifted"
+        );
+        assert!(!written);
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+    }
     #[test]
     fn coding_profile_has_new_limits_and_cannot_overwrite_existing() {
         let dir = tempfile::tempdir().unwrap();
@@ -474,5 +509,57 @@ mod tests {
             plan["expanded_devices"]["eth0"]["ipv4.address"],
             veg_common::egress::workspace_address("demo")
         );
+    }
+}
+
+#[cfg(test)]
+mod network_command_tests {
+    #[test]
+    fn netplan_warnings_accept_only_successful_exit() {
+        for success in [true, false] {
+            crate::panic::EFFECT.with(|r| *r.borrow_mut() = Some(Box::new(move |name, args| {
+                assert_eq!(name, "workspace-command");
+                assert_eq!(args[1][0], "exec");
+                Ok(serde_json::json!({"success":success,"stderr":"Falling back to a hard restart"}))
+            })));
+            let result = super::provision_network("op-operator", "netplan apply", 1);
+            crate::panic::EFFECT.with(|r| *r.borrow_mut() = None);
+            assert_eq!(result.is_ok(), success);
+        }
+    }
+}
+
+#[cfg(test)]
+mod runtime_boot_tests {
+    #[test]
+    fn runtime_provisioning_disables_units_that_block_boot_and_shutdown() {
+        let script = super::runtime_network_script("10.232.0.2".parse().unwrap());
+        assert!(script.starts_with("set -eu;"));
+        assert!(script.contains("addresses: [10.232.0.2/30]"));
+        // The units are switched off after the network is applied, and in the current boot.
+        let applied = script.find("netplan apply;").unwrap();
+        for needle in [
+            "touch /etc/cloud/cloud-init.disabled;",
+            "systemctl disable --now veg-workspace-volume.service 2>/dev/null || true;",
+            "systemctl mask --now lxd-agent.service systemd-networkd-wait-online.service",
+        ] {
+            let at = script
+                .find(needle)
+                .unwrap_or_else(|| panic!("missing: {needle}"));
+            assert!(at > applied, "{needle} must follow netplan apply");
+        }
+        // provision_network sends exactly that script to the guest shell.
+        let sent = std::rc::Rc::new(std::cell::RefCell::new(String::new()));
+        let seen = sent.clone();
+        crate::panic::EFFECT.with(|r| {
+            *r.borrow_mut() = Some(Box::new(move |_, args| {
+                *seen.borrow_mut() = args[1][5].as_str().unwrap().to_owned();
+                Ok(serde_json::json!({"success":true,"stderr":"Created symlink"}))
+            }));
+        });
+        let result = super::provision_network("op-operator", &script, 1);
+        crate::panic::EFFECT.with(|r| *r.borrow_mut() = None);
+        assert!(result.is_ok());
+        assert_eq!(*sent.borrow(), script);
     }
 }

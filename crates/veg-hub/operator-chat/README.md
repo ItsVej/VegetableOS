@@ -5,15 +5,19 @@ agent channel to reach only `op-operator` guest loopback port 4096. No guest NIC
 listener, mount or vsock listener is added. Python 3 is in the operator template.
 The operator must be on the hub host; no remote node ingress is created.
 
-After the approved operator installation and T1 live API/isolation acceptance,
-stage `channel.py` at `/usr/local/libexec/veg-operator-chat-channel` and
-`channel.service` as `veg-operator-chat-channel.service`, root-owned and not
-writable by others. Provision a random ASCII password (32–256 characters) in
-root-owned mode-0600 `/etc/vegetableos/operator-chat-password`. Never put it in
-guest configuration, environment, argv, transcripts or a change-set diff. The
-hub reads this file; systemd injects it into the channel via `LoadCredential`.
-Enabling the service belongs to the approved installation, after containment
-acceptance. P6T3 does not automatically enable it.
+Canopy's **Set up the Assistant** action prepares the pinned operator recipe as
+one node-verified change set. After approval the node installs and validates the
+VM, generates a CSPRNG password at `/etc/vegetableos/assistant/password`
+(root, 0600), enables the image-shipped channel after acceptance. Scripts and disabled units
+ship under immutable `/usr`; private status/cache live in
+`/var/lib/vegetableos/assistant`. As the final apply step, the node queues a hub
+restart after ten seconds so systemd reloads
+its `LoadCredential` snapshot after the approval response. No secret is shown or
+sent to the browser or guest. Re-running repairs a partial installation.
+
+The existing operator fleet/Access service identity must already be provisioned
+on the host. Live T1 API/containment acceptance is still a bench requirement.
+See [start work](../../../docs/start-work.md#assistant-setup) for states and recovery.
 
 The channel binds host `127.0.0.1:4097`, authenticates the hub with Basic auth,
 then discards that header. Only fixed method/path arguments and text-only JSON
@@ -66,3 +70,8 @@ uses `Stream.tick("10 seconds")` with `Stream.drop(1)` for `server.heartbeat`,
 not a 30-second heartbeat. Verified against the tagged source during round 1
 remediation. The 90-second guest read timeout leaves ample heartbeat margin;
 the independent 240-second lifetime and 4 MiB cap intentionally rotate streams.
+
+Setup acceptance also probes the actual fleet MCP initialization and a bounded
+16-output-token Codex request through the guest capability and host proxies. A
+refusal keeps chat ingress disabled. This request uses the approved task/day
+budgets; it does not certify future subscription availability.

@@ -1029,6 +1029,9 @@ fn tick_instance(project: &str) -> Result<Value, String> {
     }
     ws::checked_instance(project)
 }
+fn is_workspace_instance(instance: &Value, project: &str) -> bool {
+    instance["name"].as_str() == Some(format!("ws-{project}").as_str())
+}
 fn tick() -> Result<(), String> {
     let instances = tick_instances()?;
     let mut failed = false;
@@ -1036,6 +1039,10 @@ fn tick() -> Result<(), String> {
         let Some(project) = instance["expanded_config"]["user.vegetableos.project"].as_str() else {
             continue;
         };
+        // Runtime VMs (op-operator, bot) carry a project tag but are not workspaces.
+        if !is_workspace_instance(instance, project) {
+            continue;
+        }
         let result = (|| {
             ws::validate_name(project)?;
             let instance = tick_instance(project)?;
@@ -1175,6 +1182,14 @@ pub(crate) fn latest_tenant(project: &str) -> Result<Value, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn snapshot_tick_skips_runtime_vms_that_share_a_project_tag() {
+        let workspace = serde_json::json!({"name":"ws-assistant"});
+        let operator = serde_json::json!({"name":"op-operator"});
+        assert!(is_workspace_instance(&workspace, "assistant"));
+        assert!(!is_workspace_instance(&operator, "assistant"));
+        assert!(!is_workspace_instance(&serde_json::json!({}), "assistant"));
+    }
     use super::*;
     struct Journal(PathBuf);
     impl Journal {

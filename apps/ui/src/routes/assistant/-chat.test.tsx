@@ -1,7 +1,12 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render as renderRaw, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { Chat, mergeHistory, statusMessage, Transcript } from "./-chat";
 import { type Part, readEvents, updateParts, visibleText } from "./-stream";
+
+function render(ui: React.ReactNode) {
+  return renderRaw(<QueryClientProvider client={new QueryClient()}>{ui}</QueryClientProvider>);
+}
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -494,7 +499,7 @@ test.each([503, 502])(
     );
     render(<Chat />);
     expect(await screen.findByRole("heading", { name: "Set up the Assistant" })).toBeVisible();
-    expect(screen.getByText("/etc/vegetableos/operator-chat-password")).toBeVisible();
+    expect(screen.getByText("Assistant setup status unavailable. Check again.")).toBeVisible();
     expect(screen.getByRole("link", { name: "Approvals" })).toHaveAttribute("href", "/approvals");
     expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
   },

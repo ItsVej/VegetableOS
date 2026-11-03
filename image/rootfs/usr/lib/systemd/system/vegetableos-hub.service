@@ -16,7 +16,7 @@ User=veg-hub
 Group=veg-hub
 StateDirectory=vegetableos-hub
 StateDirectoryMode=0700
-LoadCredential=operator-chat-password:/etc/vegetableos/operator-chat-password
+LoadCredential=operator-chat-password:/etc/vegetableos/assistant/password
 # Until the owner creates the chat password, a short placeholder keeps the hub up; the relay
 # refuses anything under 32 characters. systemd 259 rejects an empty SetCredential value.
 SetCredential=operator-chat-password:unset

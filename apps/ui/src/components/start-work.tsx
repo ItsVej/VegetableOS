@@ -1,4 +1,5 @@
 import { WorkspaceAction } from "./workspace-action";
+import { AssistantSetupAction } from "./assistant-setup";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
@@ -288,6 +289,12 @@ export function StartWork({
                 ? "Workspace details"
                 : step}
           </h3>
+          {!compact && data?.chatgpt.state === "done" && (
+            <div className="card">
+              <h3>Also: Set up the Assistant</h3>
+              <AssistantSetupAction />
+            </div>
+          )}
           {compact && (
             <button
               type="button"

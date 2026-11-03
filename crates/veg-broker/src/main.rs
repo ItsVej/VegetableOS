@@ -74,6 +74,14 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                         .is_ok_and(|scope| scope == (workspace.into(), task.into()))
                         .to_string())
                 }
+                Some("binding_hash_live") => Ok(b
+                    .binding_hash(
+                        v["hash"].as_str().ok_or("hash")?,
+                        v["workspace"].as_str().ok_or("workspace")?,
+                        v["task"].as_str().ok_or("task")?,
+                    )
+                    .is_ok()
+                    .to_string()),
                 Some("revoke") => {
                     if let Some(token) = v["token"].as_str() {
                         b.revoke(token)?;
@@ -351,7 +359,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         std::thread::scope(|s| {
-            s.spawn(|| control_loop(&listener, &b, 14));
+            s.spawn(|| control_loop(&listener, &b, 17));
             let command = |v: serde_json::Value| {
                 let mut socket = UnixStream::connect(&path).unwrap();
                 writeln!(socket, "{v}").unwrap();
@@ -383,6 +391,15 @@ mod tests {
                 .unwrap()
                 .to_owned();
             assert!(b.lock().unwrap().authenticate(&t).is_ok());
+            let digest = veg_common::identity::digest_hex(t.as_bytes());
+            for (workspace, expected) in [("ws", "true"), ("other", "false")] {
+                assert_eq!(
+                    command(
+                        serde_json::json!({"command":"binding_hash_live","workspace":workspace,"task":"task","hash":digest})
+                    )["result"],
+                    expected
+                );
+            }
             assert_eq!(
                 command(
                     serde_json::json!({"command":"binding_live","workspace":"ws","task":"task","token":t})
@@ -414,6 +431,12 @@ mod tests {
             assert_eq!(
                 command(
                     serde_json::json!({"command":"binding_live","workspace":"ws","task":"task","token":t})
+                )["result"],
+                "false"
+            );
+            assert_eq!(
+                command(
+                    serde_json::json!({"command":"binding_hash_live","workspace":"ws","task":"task","hash":digest})
                 )["result"],
                 "false"
             );

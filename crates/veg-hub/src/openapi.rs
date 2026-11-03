@@ -126,6 +126,9 @@ fn extend_paths(spec: &mut Value) {
     }
     spec["paths"]["/owner/nodes/{node}/model-route"]["post"]["responses"]["200"]["content"]["application/json"]
         ["schema"] = json!({"$ref":"#/components/schemas/Pending"});
+    spec["paths"]["/owner/nodes/{node}/assistant-setup"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["role","state","reason"],"properties":{"role":{"enum":["hub","node"]},"state":{"enum":["not set up","setting up","ready","failed"]},"reason":{"type":"string"},"repair_allowed":{"type":"boolean"},"setup_age_seconds":{"type":"integer","minimum":0}}}}});
+    spec["paths"]["/owner/nodes/{node}/assistant-setup"]["post"]["responses"]["200"]["content"] =
+        json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
     push_paths(spec);
     bot_paths(spec);
 }

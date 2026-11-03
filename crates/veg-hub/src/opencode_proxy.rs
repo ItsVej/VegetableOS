@@ -134,8 +134,78 @@ fn chat_uses_service_credential() {
     assert_eq!(state.secret_owner, rustix::process::geteuid().as_raw());
     assert_ne!(
         credential_path(None),
-        std::path::Path::new("/etc/vegetableos/operator-chat-password")
+        std::path::Path::new("/etc/vegetableos/assistant/password")
     );
+}
+/// systemd 259 provides `LoadCredential` files as root-owned with an ACL for the service user
+/// (`user::r--`, `user:veg-hub:r--`, `group::---`, `mask::r--`, `other::---`), which reads as
+/// mode 0440 because the ACL mask sits in the group bits. Accept that, or a self-owned file;
+/// refuse other access, any group or mask write bit, symlinks and non-files.
+fn private_credential(meta: &std::fs::Metadata, uid: u32) -> bool {
+    credential_shape(meta.is_file(), meta.uid(), meta.mode(), uid)
+}
+fn credential_shape(is_file: bool, owner: u32, mode: u32, uid: u32) -> bool {
+    is_file && (owner == uid || owner == 0) && mode & 0o027 == 0
+}
+#[test]
+fn credential_shape_accepts_systemd_root_acl_file_only() {
+    // systemd 259 on the live hub: root-owned, ACL user:veg-hub:r--, mask r-- (reads as 0440).
+    assert!(credential_shape(true, 0, 0o100_440, 971));
+    assert!(credential_shape(true, 971, 0o100_600, 971));
+    for (is_file, owner, mode) in [
+        (true, 1000, 0o100_440),
+        (true, 0, 0o100_460),
+        (true, 0, 0o100_444),
+        (true, 0, 0o100_442),
+        (false, 0, 0o040_550),
+    ] {
+        assert!(
+            !credential_shape(is_file, owner, mode, 971),
+            "{owner} {mode:o}"
+        );
+    }
+}
+pub(crate) fn credential_ready() -> bool {
+    password_ready(
+        &credential_path(std::env::var_os("CREDENTIALS_DIRECTORY")),
+        rustix::process::geteuid().as_raw(),
+    )
+}
+fn password_ready(path: &std::path::Path, uid: u32) -> bool {
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return false;
+    };
+    if !private_credential(&meta, uid) {
+        return false;
+    }
+    std::fs::read_to_string(path)
+        .is_ok_and(|p| (32..=256).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_graphic()))
+}
+#[test]
+fn credential_status_rereads_the_hub_mount_and_refuses_placeholder_or_unsafe_file() {
+    use std::os::unix::fs::PermissionsExt;
+    let d = tempfile::tempdir().unwrap();
+    let p = d.path().join("credential");
+    let uid = std::fs::metadata(d.path()).unwrap().uid();
+    std::fs::write(&p, b"unset").unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert!(!password_ready(&p, uid));
+    std::fs::write(&p, "a".repeat(64)).unwrap();
+    assert!(password_ready(&p, uid));
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!password_ready(&p, uid));
+    // systemd's shape: ACL mask r-- in the group bits (0440) is accepted.
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o440)).unwrap();
+    assert!(password_ready(&p, uid));
+    for unsafe_mode in [0o460, 0o404, 0o442] {
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(unsafe_mode)).unwrap();
+        assert!(!password_ready(&p, uid), "{unsafe_mode:o}");
+    }
+    // A symlink is refused even when its target is a valid credential.
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let link = d.path().join("link");
+    std::os::unix::fs::symlink(&p, &link).unwrap();
+    assert!(!password_ready(&link, uid));
 }
 pub fn router() -> Router {
     configured_router(RelayState::new(
@@ -185,7 +255,7 @@ fn upstream(
     // Same host-only password as the loopback Incus channel. Never enters the guest.
     let secret_path = &state.secret_path;
     let meta = std::fs::symlink_metadata(secret_path)?;
-    if !meta.is_file() || meta.uid() != state.secret_owner || meta.mode() & 0o077 != 0 {
+    if !private_credential(&meta, state.secret_owner) {
         return Err(std::io::Error::other("unsafe chat password"));
     }
     let password = std::fs::read_to_string(secret_path)?;

@@ -1,0 +1,31 @@
+[Unit]
+Description=Owner assistant host loopback channel
+After=incus.service vegetableos-incus-boot.service
+Requires=incus.service
+
+# Retry process failures without exhausting the start limit during recovery.
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=root
+Environment=INCUS_CONF=/usr/share/vegetableos/incus-client
+# "+": the check uses netlink (ip/nft), which this sandbox's RestrictAddressFamilies blocks.
+# An unavailable current-boot fence skips startup without marking the unit failed.
+# assistant-renew starts the adapters again after provisioning and validating it.
+ExecCondition=+/usr/bin/veg-node operator-check
+ExecStart=/usr/bin/python3 /usr/libexec/veg-operator-chat-channel
+LoadCredential=password:/etc/vegetableos/assistant/password
+Restart=on-failure
+RestartSec=15s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+IPAddressDeny=any
+IPAddressAllow=localhost
+
+[Install]
+WantedBy=multi-user.target

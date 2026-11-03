@@ -133,3 +133,34 @@ and status never claims subscription health. Canopy checks the existing approval
 for a model-route operation on the selected node and links to Approvals. Turning
 on ChatGPT prepares that operation without starting another device login;
 “Sign in again” remains available.
+
+## Assistant setup
+
+After turning on ChatGPT, Today offers **Also: Set up the Assistant**. The same
+setup action is available on Assistant. Prepare it, review the canonical node
+change set in Approvals and approve once with your passkey. Setup reports
+installing, starting, checking API/isolation and loading the hub credential.
+Check again polls node state; ready opens chat. Failed or interrupted installs
+can be prepared and approved again to repair them.
+
+The node host-fetches the repository-pinned operator recipe, retains its existing
+broker task-token path and uses `gpt-6.1-sol`, matching Canopy's enabled route.
+It generates the chat password privately on the host with mode 0600, installs
+and enables host services, and schedules the hub restart as the final apply step with a ten-second delay to allow
+the approval relay to finish. systemd LoadCredential is a start-time snapshot;
+`daemon-reload` alone cannot refresh it. A five-minute/boot timer renews the scoped
+capability only while the exact approved broker config remains unchanged.
+A route change requires preparing Assistant setup again. Subscription failure
+still pauses models; there is no alternate model/provider fallback.
+
+The existing operator fleet MCP and Cloudflare Access service identity remains
+a prerequisite: provision root-0600 `/etc/vegetableos/operator-fleet.json` as
+specified in the [operator guide](../recipes/opencode-operator/README.md).
+The node cannot mint a Cloudflare service token. No password handling or service
+enablement is left to the owner. Live ProBook containment acceptance remains
+required before production use; automated fence/API checks do not replace it.
+
+Setup acceptance also probes the actual fleet MCP initialization and a bounded
+16-output-token Codex request through the guest capability and host proxies. A
+refusal keeps chat ingress disabled. This request uses the approved task/day
+budgets; it does not certify future subscription availability.

@@ -1,6 +1,7 @@
 //! Node bootstrap and (in later tasks) workspace management.
 mod admission;
 mod approve;
+mod assistant;
 mod bootstrap;
 mod changes_runtime;
 mod changes_vm;
@@ -34,6 +35,8 @@ fn main() -> std::process::ExitCode {
         .is_some_and(|v| v == "owner-user" || v == "owner-ssh-policy")
     {
         owner_command(&args)
+    } else if args == ["assistant-renew"] {
+        assistant::renew_locked()
     } else if args == ["model-login-server"] {
         model_login::serve()
     } else if args == ["dashboard-console"] {

@@ -40,11 +40,18 @@ pub(crate) fn runtime_directory() -> Result<std::path::PathBuf, String> {
     Ok(dir.into())
 }
 
+/// Sandboxed root services cannot write `/root/.config` (`ProtectHome`), and the Incus
+/// client would otherwise try to create it. The image ships this read-only config.
+pub(crate) const INCUS_CONF: (&str, &str) = ("INCUS_CONF", "/usr/share/vegetableos/incus-client");
+pub(crate) fn incus_environment(command: &mut std::process::Command) -> &mut std::process::Command {
+    command.env(INCUS_CONF.0, INCUS_CONF.1)
+}
 pub fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<String, String> {
     command_inner(program, args, input, false)
 }
 
-// nft may emit warnings on a successful query. Exit status determines failure.
+// Use only when exit status is authoritative and successful stderr warnings are harmless.
+// Keep command() for parsed probes or commands whose diagnostics must fail closed.
 pub(crate) fn command_status(
     program: &str,
     args: &[&str],
@@ -63,7 +70,19 @@ fn command_inner(
         io::Write,
         process::{Command, Stdio},
     };
-    let mut child = Command::new("/usr/bin/timeout")
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("workspace-command", json!([program, args])) {
+        let v = result?;
+        return command_output(
+            program,
+            v["success"] == true,
+            v["stdout"].as_str().unwrap_or_default().as_bytes(),
+            v["stderr"].as_str().unwrap_or_default().as_bytes(),
+            allow_stderr,
+        );
+    }
+    let mut command = Command::new("/usr/bin/timeout");
+    let mut child = incus_environment(&mut command)
         .args(["--signal=KILL", "30", program])
         .args(args)
         .env("LC_ALL", "C")
@@ -85,14 +104,36 @@ fn command_inner(
             .map_err(|e| e.to_string())?;
     }
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() || (!allow_stderr && !output.stderr.is_empty()) {
+    if !output.status.success() {
+        // Keep the real exit status in diagnostics (no secrets: stderr only).
         return Err(format!(
             "{program} failed ({}): {}",
             output.status,
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    command_output(
+        program,
+        output.status.success(),
+        &output.stdout,
+        &output.stderr,
+        allow_stderr,
+    )
+}
+pub(crate) fn command_output(
+    program: &str,
+    success: bool,
+    stdout: &[u8],
+    stderr: &[u8],
+    allow_stderr: bool,
+) -> Result<String, String> {
+    if !success || (!allow_stderr && !stderr.is_empty()) {
+        return Err(format!(
+            "{program} failed (success={success}): {}",
+            String::from_utf8_lossy(stderr)
+        ));
+    }
+    String::from_utf8(stdout.to_vec()).map_err(|e| e.to_string())
 }
 
 use serde_json::{Value, json};
@@ -979,6 +1020,20 @@ fn apply_profile(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn commands_use_the_read_only_incus_client_config() {
+        let out = command("/usr/bin/env", &[], None).unwrap();
+        assert!(
+            out.lines()
+                .any(|l| l == "INCUS_CONF=/usr/share/vegetableos/incus-client")
+        );
+        let shipped = fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../image/rootfs/usr/share/vegetableos/incus-client/config.yml"
+        ))
+        .unwrap();
+        assert!(shipped.lines().any(|l| l == "default-remote: local"));
+    }
     #[test]
     fn fleet_update_root_refresh_preserves_data_and_snapshots() {
         let mut calls = Vec::new();

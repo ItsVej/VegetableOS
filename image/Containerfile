@@ -27,6 +27,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends perl make \
 RUN CARGO_INCREMENTAL=0 cargo build --locked --release -p veg-hub
 COPY templates/ubuntu-26.04/t3-provision.sh templates/ubuntu-26.04/t3-provision.sh
 COPY recipes/rakazo/manifest.json recipes/rakazo/manifest.json
+COPY recipes/opencode-operator/ recipes/opencode-operator/
+COPY image/rootfs/usr/ image/rootfs/usr/
 # veg-publisher embeds the workflow policy at compile time.
 COPY policy/workflows.json policy/workflows.json
 RUN CARGO_INCREMENTAL=0 cargo build --locked --release -p veg-node -p veg-broker -p veg-publisher

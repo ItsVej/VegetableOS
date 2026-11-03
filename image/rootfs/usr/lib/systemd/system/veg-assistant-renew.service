@@ -1,0 +1,6 @@
+[Unit]
+Description=Refresh approved Assistant capability
+After=incus.service veg-broker.service
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/veg-node assistant-renew

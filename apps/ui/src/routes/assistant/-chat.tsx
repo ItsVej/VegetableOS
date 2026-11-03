@@ -1,3 +1,4 @@
+import { AssistantSetupAction } from "@/components/assistant-setup";
 import { Icon } from "@/components/shell";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -130,23 +131,8 @@ export function AssistantSetup() {
       <p role="status">
         {unavailable} Chat needs an OpenCode operator VM on the hub and a host-only chat password.
       </p>
-      <ol>
-        <li>
-          Install the <code>opencode-operator</code> recipe as an approved change set. Review the exact
-          installation and approve it with your passkey in <a href="/approvals">Approvals</a>.
-        </li>
-        <li>Complete the operator API and isolation checks before enabling chat ingress.</li>
-        <li>
-          On the hub, provision a random ASCII password (32–256 characters) at{" "}
-          <code>/etc/vegetableos/operator-chat-password</code>, owned by root with mode 0600. Keep it on the
-          host.
-        </li>
-        <li>
-          Install and enable <code>veg-operator-chat-channel.service</code> as part of the approved setup,
-          then restart <code>vegetableos-hub.service</code> to load the password. If already installed, check
-          that the operator and channel services are running.
-        </li>
-      </ol>
+      <AssistantSetupAction />
+      <a href="/approvals">Approvals</a>
       <p>
         <a href="https://github.com/ItsVej/VegetableOS/blob/master/recipes/opencode-operator/README.md">
           Operator installation guide
@@ -156,9 +142,6 @@ export function AssistantSetup() {
           Chat channel and password guide
         </a>
       </p>
-      <button type="button" onClick={() => window.location.reload()}>
-        Check again
-      </button>
     </main>
   );
 }

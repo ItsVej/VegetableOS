@@ -34,18 +34,14 @@ recipes/*
 !recipes/rakazo/
 recipes/rakazo/*
 !recipes/rakazo/manifest.json
+!recipes/opencode-operator/
+recipes/opencode-operator/__pycache__
 !releases/
 releases/*
 !releases/keys.json
 !policy/
 policy/*
 !policy/workflows.json
-
-# Personal answers, ISOs and private staging files must never enter a generic
-# image context, even from an otherwise allowed source/rootfs directory.
-**/vegos.toml
-**/*.iso
-**/.tmp*
 
 # Public PWA source and pinned workspace metadata for the static build stage.
 !package.json
@@ -64,6 +60,13 @@ apps/ui/dist
 apps/ui/.env
 apps/ui/.env.*
 apps/ui/**/node_modules
+
+# Personal answers, ISOs and private staging files must never enter a generic
+# image context, even from an otherwise allowed source/rootfs directory.
+# Keep this block last: the last matching rule wins.
+**/vegos.toml
+**/*.iso
+**/.tmp*
 
 !templates/runner/
 templates/runner/*
