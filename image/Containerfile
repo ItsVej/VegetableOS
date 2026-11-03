@@ -109,6 +109,8 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     && systemctl mask NetworkManager-wait-online.service systemd-homed.service systemd-homed-activate.service \
     # Row 3: no automatic OS updates; upgrades are passkey change sets.
     && systemctl mask bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service \
+    # Always-on appliance: nothing may put a node to sleep (lid, keys, idle or tools).
+    && systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target \
     && rm -rf /boot/* /var/log/* /var/cache/* /var/lib/dnf /tmp/* \
     # Docker bind-mounts resolv.conf at /run/systemd/resolve during builds; keep only that directory
     # and the container marker, remove everything else in /run.

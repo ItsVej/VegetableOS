@@ -147,6 +147,10 @@ unit; a changed UUID/hostname also invalidates an earlier acknowledgement.
 `image/checks/units.sh` runs during the build. It fails the build if any of these hold:
 
 - the bootc auto-update units, NetworkManager wait-online or homed services are not explicitly masked (row 3: updates are passkey change sets only);
+- sleep, suspend, hibernate, hybrid-sleep or suspend-then-hibernate targets are not masked;
+- the merged logind lid, suspend, hibernate and idle keys are not `ignore`;
+- the merged sleep configuration does not set all four `Allow*` keys to `no`;
+- serial-getty lacks the exact UART `ExecCondition` guard;
 - an Incus unit is in any state other than `disabled`, `masked`, `not-found` or `indirect` (not enabled
   itself; `incus.service` is started explicitly by the fenced boot gate);
 - the full set of enabled unit files differs from `image/checks/enabled-units.txt`, the reviewed Fedora base

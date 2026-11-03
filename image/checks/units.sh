@@ -16,9 +16,27 @@ state() { systemctl is-enabled "$1" 2>/dev/null || true; }
 
 # Updates are passkey change sets. Network readiness and home-area management
 # must not gate a headless local-disk boot. These units stay explicitly masked.
-for unit in bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service NetworkManager-wait-online.service systemd-homed.service systemd-homed-activate.service; do
+for unit in bootc-fetch-apply-updates.timer bootc-fetch-apply-updates.service NetworkManager-wait-online.service systemd-homed.service systemd-homed-activate.service \
+  sleep.target suspend.target hibernate.target hybrid-sleep.target suspend-then-hibernate.target; do
   s=$(state "$unit")
   [ "$s" = masked ] || { echo "unit $unit must be masked, is '${s:-<empty>}'"; fail=1; }
+done
+
+# Serial login prompts run only on a detected UART (laptops register a typeless ttyS0).
+grep -qxF 'ExecCondition=/usr/bin/sh -c '"'"'test "$$(cat /sys/class/tty/%I/type 2>/dev/null)" != 0'"'"'' \
+  /usr/lib/systemd/system/serial-getty@.service.d/50-vegetableos-real-uart.conf || { echo 'serial getty UART guard missing'; fail=1; }
+
+# Always-on: the lid, sleep keys and idle never suspend a node.
+# Check the merged configuration logind reads, so a later drop-in cannot silently override a key.
+merged=$(systemd-analyze cat-config systemd/logind.conf)
+for key in HandleLidSwitch HandleLidSwitchExternalPower HandleLidSwitchDocked HandleSuspendKey HandleSuspendKeyLongPress HandleHibernateKey HandleHibernateKeyLongPress IdleAction; do
+  value=$(printf '%s\n' "$merged" | sed -n "s/^[[:space:]]*$key[[:space:]]*=[[:space:]]*//p" | tail -n 1)
+  [ "$value" = ignore ] || { echo "logind $key must be ignore, is '${value:-<unset>}'"; fail=1; }
+done
+sleepconf=$(systemd-analyze cat-config systemd/sleep.conf)
+for key in AllowSuspend AllowHibernation AllowSuspendThenHibernate AllowHybridSleep; do
+  value=$(printf '%s\n' "$sleepconf" | sed -n "s/^[[:space:]]*$key[[:space:]]*=[[:space:]]*//p" | tail -n 1)
+  [ "$value" = no ] || { echo "sleep $key must be no, is '${value:-<unset>}'"; fail=1; }
 done
 
 # Configured by later tasks; must not start by themselves yet. Allow-list of acceptable states.
