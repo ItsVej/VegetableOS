@@ -721,6 +721,7 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
             terminate(project, &instance)
         }
         "delete" => {
+            crate::repository_binding::delete_allowed(project)?;
             let exists = get_instance(project)?.is_some();
             if exists {
                 let instance = checked_instance(project)?;

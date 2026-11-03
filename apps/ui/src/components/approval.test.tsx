@@ -581,3 +581,27 @@ it("shows u64 broker limits exactly from canonical digits", async () => {
   expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeVisible();
   expect(screen.getByText("Technical details").closest("details")?.textContent).toContain(broker_config);
 });
+
+it("repository binding describes host staging without blanket publication authority", async () => {
+  const operation = {
+    ...op,
+    kind: "repository-bind",
+    target: "demo",
+    parameters: {
+      repository: "owner/repo",
+      repository_id: "42",
+      installation_id: "9",
+      default_branch: "main",
+    },
+  };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(
+    await screen.findByText(/Enables host staging after quota and configuration validation/),
+  ).toHaveTextContent("this does not approve every push");
+});

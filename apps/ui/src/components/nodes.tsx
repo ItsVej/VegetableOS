@@ -1,3 +1,5 @@
+import { useMachines } from "@/lib/machines";
+import { RepositoryBinding } from "./repository-binding";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
@@ -292,6 +294,8 @@ function FleetCounts({ nodes }: { nodes: string[] }) {
 }
 
 export function Workspaces({ node }: { node: string }) {
+  const machines = useMachines();
+  const isHub = machines.data?.some((m) => m.node === node && m.role === "hub") === true;
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -322,6 +326,13 @@ export function Workspaces({ node }: { node: string }) {
   return (
     <section className="machine-work workspace-list" aria-label="Workspaces" key={node}>
       <h3>Workspaces</h3>
+      {isHub &&
+        data?.orphan_repository_bindings?.map((binding) => (
+          <div key={binding.name}>
+            <p>Missing workspace: {binding.name}. Unbind its repository before recovering retained state.</p>
+            <RepositoryBinding node={node} workspace={binding.name} status={binding} />
+          </div>
+        ))}
       {status.isPending && <p role="status">Checking workspaces…</p>}
       {(status.error || (data && !Array.isArray(data.workspaces))) && (
         <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
@@ -333,6 +344,15 @@ export function Workspaces({ node }: { node: string }) {
               <li key={workspace.name}>
                 <h4>{workspace.name}</h4>
                 <p>{workspace.state || "Unknown state"}</p>
+                {isHub ? (
+                  <RepositoryBinding
+                    node={node}
+                    workspace={workspace.name}
+                    status={workspace.repository_binding}
+                  />
+                ) : (
+                  <p>Repository binding is available only on the hub.</p>
+                )}
                 <WorkspaceAction node={node} name={workspace.name} state={workspace.state} />
                 <dl>
                   {[

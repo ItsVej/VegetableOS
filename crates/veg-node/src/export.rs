@@ -63,7 +63,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         || {
             authoritative_ledgers(
                 &FIXED_SOURCES.map(PathBuf::from),
-                Path::new("/etc/vegetableos/publisher"),
+                Path::new("/etc/vegetableos/publisher-receivers"),
                 crate::init::safe_path,
             )
         },

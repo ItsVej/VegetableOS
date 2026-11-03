@@ -133,35 +133,32 @@ pub fn discover(base: &str, id: u64, key: &std::path::Path) -> Result<Value, Str
             .as_str()
             .ok_or("invalid GitHub token")?
             .to_owned();
-        let repositories =
-            (|| -> Result<Value, String> {
-                let mut repositories = Vec::new();
-                for page in 1..=MAX_PAGES {
-                    let value = agent()
-                        .get(format!(
-                            "{base}/installation/repositories?per_page=100&page={page}"
-                        ))
-                        .header("Authorization", &format!("Bearer {token}"))
-                        .header("User-Agent", "VegetableOS-publisher")
-                        .call()
-                        .map_err(|_| "GitHub repository refresh failed; retry later")?
-                        .body_mut()
-                        .read_to_string()
-                        .map_err(|_| "invalid GitHub repositories")?;
-                    let value: Value =
-                        serde_json::from_str(&value).map_err(|_| "invalid repositories")?;
-                    let batch = value["repositories"]
-                        .as_array()
-                        .ok_or("invalid repositories")?;
-                    repositories.extend(batch.iter().map(
-                        |r| json!({"name":r["full_name"],"default_branch":r["default_branch"]}),
-                    ));
-                    if batch.len() < 100 {
-                        return Ok(json!(repositories));
-                    }
+        let repositories = (|| -> Result<Value, String> {
+            let mut repositories = Vec::new();
+            for page in 1..=MAX_PAGES {
+                let value = agent()
+                    .get(format!(
+                        "{base}/installation/repositories?per_page=100&page={page}"
+                    ))
+                    .header("Authorization", &format!("Bearer {token}"))
+                    .header("User-Agent", "VegetableOS-publisher")
+                    .call()
+                    .map_err(|_| "GitHub repository refresh failed; retry later")?
+                    .body_mut()
+                    .read_to_string()
+                    .map_err(|_| "invalid GitHub repositories")?;
+                let value: Value =
+                    serde_json::from_str(&value).map_err(|_| "invalid repositories")?;
+                let batch = value["repositories"]
+                    .as_array()
+                    .ok_or("invalid repositories")?;
+                repositories.extend(batch.iter().map(|r| json!({"id":r["id"],"name":r["full_name"],"default_branch":r["default_branch"]})));
+                if batch.len() < 100 {
+                    return Ok(json!(repositories));
                 }
-                Err("GitHub inventory exceeds 10000 repositories per installation".into())
-            })();
+            }
+            Err("GitHub inventory exceeds 10000 repositories per installation".into())
+        })();
         let _ = agent()
             .delete(format!("{base}/installation/token"))
             .header("Authorization", &format!("Bearer {token}"))

@@ -603,10 +603,12 @@ export interface paths {
         content: {
           "application/json": {
             /** @enum {string} */
-            action: "start" | "convert" | "prepare" | "status";
+            action: "start" | "convert" | "prepare" | "status" | "bind" | "unbind";
             code?: string;
             organization?: string;
+            repository?: string;
             state?: string;
+            workspace?: string;
           };
         };
       };

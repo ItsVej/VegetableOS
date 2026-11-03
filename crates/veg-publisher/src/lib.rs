@@ -1,6 +1,8 @@
 //! Host-only staging and deterministic publication. Ledger records are not authority.
 #![allow(clippy::missing_errors_doc)]
 pub mod connect;
+pub mod provision;
+pub mod repository_binding;
 use base64::{
     Engine,
     engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
@@ -34,6 +36,8 @@ pub const ZERO: &str = "0000000000000000000000000000000000000000";
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[serde(default)]
+    pub storage_device: Option<PathBuf>,
     pub node: String,
     pub task: String,
     pub workspace: String,

@@ -59,7 +59,7 @@ The authoritative inventory is `authoritative_ledgers()` in
 | `/var/lib/vegetableos/ledger.sqlite` | Node approvals, egress grants, break-glass restore decisions, root publication decisions/bindings |
 | `/var/lib/vegetableos/broker/ledger.sqlite` | Broker spend, reservations, model and tenant decisions, guest egress requests |
 | `/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite` | Hub fleet-MCP allow/deny audit |
-| Each `ledger` path in root-owned `/etc/vegetableos/publisher/*.json` | Per-workspace host Git receiver decisions; normally `/var/lib/private/vegetableos-publisher-<workspace>/ledger/events.sqlite` |
+| Each `ledger` path in root-owned `/etc/vegetableos/publisher-receivers/*.json` | Per-workspace host Git receiver decisions; normally `/var/lib/private/vegetableos-publisher-<workspace>/ledger/events.sqlite` |
 
 Publication approval enforces the node ledger path, so it is read once. Receiver
 configs must be installed at the service's config path; retain them and their

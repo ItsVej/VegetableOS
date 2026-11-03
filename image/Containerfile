@@ -85,7 +85,7 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
       qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
       qemu-device-display-virtio-vga qemu-device-usb-redirect \
       tmux btop ripgrep fd-find bat eza fish fastfetch fzf zoxide atuin sudo shadow-utils \
-      git-core openssl lvm2 nftables podman openssh-server jq pciutils dracut-live systemd-boot-unsigned audit \
+      git-core openssl lvm2 e2fsprogs nftables podman openssh-server jq pciutils dracut-live systemd-boot-unsigned audit \
       NetworkManager-wifi wpa_supplicant wireless-regdb \
       iwlwifi-mvm-firmware iwlwifi-dvm-firmware atheros-firmware realtek-firmware mt7xxx-firmware brcmfmac-firmware \
       /mnt/cloudflared/cloudflared-2026.10.5-1.x86_64.rpm \
@@ -141,6 +141,7 @@ COPY --from=installer /src/target/release/veg-install /usr/libexec/vegetableos-f
 COPY --from=node /src/target/release/veg-node /usr/bin/veg-node
 COPY --from=node /src/target/release/veg-broker /usr/bin/veg-broker
 COPY --from=node /src/target/release/veg-publisher /usr/bin/veg-publisher
+COPY image/systemd/veg-publisher-init@.service /usr/lib/systemd/system/veg-publisher-init@.service
 COPY image/systemd/veg-publisher@.service /usr/lib/systemd/system/veg-publisher@.service
 COPY --from=node /src/target/release/veg-hub /usr/bin/veg-hub
 COPY --from=ui /src/apps/ui/dist/ /usr/share/vegetableos/ui/

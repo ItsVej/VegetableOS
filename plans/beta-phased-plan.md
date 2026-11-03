@@ -2525,7 +2525,16 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Workspace repository provisioning remains explicitly unavailable in Canopy; preserve the publisher runbook and all repository/publication passkey guards.
   - Commit: `#VOBP9T50: Connect GitHub from Canopy`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49 and #VOBP9T50.
+- [ ] #VOBP9T52 Bind a GitHub repository to a workspace. Depends on #VOBP9T50 and #VOBP3T5.
+  - Prepare a canonical node passkey operation from fresh App discovery, binding repository and installation IDs, default branch, workspace and exact receiver/publication configuration digests. Re-discover before consumption and refuse drift.
+  - Provision receiver state inside its DynamicUser namespace, separate public receiver and root-private publication configs, real ledger paths, locks and root-owned publication repositories. Preserve every publisher guard; enable only after quota and configuration validation and daemon-reload.
+  - Unbind with an exact-operation passkey, disable the receiver and preserve repositories and ledgers. Rebinding to a different repository requires a new explicit approval.
+  - Report per-workspace readiness only after configuration validation and receiver enablement. Document the host-mediated Git bundle staging fallback and guarded publication; direct guest transport and a Canopy publish button remain separate work.
+  - Implementation status: owner-only node prepare/apply, fresh-discovery drift refusal, separate configs, namespace provisioning, bounded-filesystem validation, lifecycle, unbind, readiness and Canopy controls are implemented. Live first-publish acceptance remains for the parent on the hub; this entry stays open until that evidence is recorded.
+  - Evidence required: loopback discovery, operation drift, provisioning modes/owners/configuration, unexpected-state refusal, service lifecycle, status and UI; full local gate and live first-publish acceptance.
+  - Commit: `#VOBP9T52: Bind a GitHub repository to a workspace`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50 and #VOBP9T52.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

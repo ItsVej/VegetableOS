@@ -102,8 +102,8 @@ export function GitHubConnect({ node, status }: { node: string; status: Status }
             )),
           )}
           <p>
-            Repository binding is not yet available in Canopy. Follow the host publisher runbook, including
-            repository rulesets and passkey rules.
+            Connect a repository from a workspace on the hub. Review its binding in Approvals and use your
+            passkey. Repository rulesets and publication guards still apply.
           </p>
         </>
       ) : (

@@ -1,3 +1,9 @@
+# Retained receiver ledgers are outside disposable workspace fixtures.
+publisher_lvs=$(lvs --noheadings -o lv_name,lv_tags 2>/dev/null) || exit 1
+if printf '%s' "$publisher_lvs" | grep -Eq 'veg-publisher-|vegetableos[.]publisher'; then
+  echo 'REFUSED: retained publisher storage; export and manually remove it first' >&2
+  exit 1
+fi
 # Only the disposable dev VM's shared pool is exhausted, never the bench disk.
 incus exec ws-beta -- sh -ec 'echo peer-proof > /workspace/drill-peer; sync; sha256sum /workspace/drill-peer' > /run/drill-peer-before
 incus exec ws-alpha -- sh -ec 'echo local-proof > /workspace/drill-local; sync; sha256sum /workspace/drill-local' > /run/drill-local-before

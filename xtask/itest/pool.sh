@@ -48,6 +48,12 @@ if veg-node pool ensure --device "$device" >/run/pool-refusal.log 2>&1; then exi
 grep -q 'conflicting existing Incus pool' /run/pool-refusal.log
 incus storage show workspaces > /run/conflicting-after
 diff -u /run/conflicting-before /run/conflicting-after
+# Retained receiver ledgers are outside disposable workspace fixtures.
+publisher_lvs=$(lvs --noheadings -o lv_name,lv_tags 2>/dev/null) || exit 1
+if printf '%s' "$publisher_lvs" | grep -Eq 'veg-publisher-|vegetableos[.]publisher'; then
+  echo 'REFUSED: retained publisher storage; export and manually remove it first' >&2
+  exit 1
+fi
 incus storage delete workspaces
 echo 'POOL-CONFIG-CONFLICT PASS'
 # Leave the candidate blank: an LVM signature on it would fail validate_blank

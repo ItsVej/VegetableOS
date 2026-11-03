@@ -123,6 +123,7 @@ impl Fixture {
         let m = fs::metadata(&root).unwrap();
         let ledger = Ledger::open_owned(&path, (m.uid(), m.gid())).unwrap();
         let c = Config {
+            storage_device: None,
             node: "node".into(),
             task: "demo".into(),
             workspace: "ws-demo".into(),

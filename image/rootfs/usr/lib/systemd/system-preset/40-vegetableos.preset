@@ -35,3 +35,5 @@ disable cliproxyapi.service
 # Owner-approved Assistant setup enables these explicitly.
 disable veg-operator-*
 disable veg-assistant-renew.*
+
+disable veg-publisher-init@.service

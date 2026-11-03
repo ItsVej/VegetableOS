@@ -1280,6 +1280,10 @@ struct GitHubConnect {
     state: String,
     #[serde(default)]
     code: String,
+    #[serde(default)]
+    workspace: String,
+    #[serde(default)]
+    repository: String,
 }
 async fn github_connect(
     State(s): State<Shared>,
@@ -1298,6 +1302,9 @@ async fn github_connect(
     let token =
         crate::owner::session_token(&headers).ok_or_else(|| error("owner session required"))?;
     let owner = veg_common::identity::digest_hex(token.as_bytes());
+    if matches!(body.action.as_str(), "bind" | "unbind") {
+        return prepare(s,n,vec!["prepare-repository-binding".into(),json!({"workspace":body.workspace,"repository":body.repository,"enabled":body.action=="bind"}).to_string()]).await;
+    }
     if body.action == "prepare" {
         return prepare(s, n, vec!["prepare-github-connect".into()]).await;
     }
@@ -1634,6 +1641,8 @@ mod github_route_tests {
             organization: String::new(),
             state: "state".into(),
             code: "code".into(),
+            workspace: String::new(),
+            repository: String::new(),
         };
         LOCAL_PATHS.scope((identity, socket), async {
             assert!(github_connect(State(state.clone()),Path("remote".into()),axum::http::HeaderMap::new(),Json(body())).await.is_err());

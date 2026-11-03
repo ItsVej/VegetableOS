@@ -6,7 +6,7 @@ import { test } from "node:test";
 const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), "utf8");
 const audit = JSON.parse(read("image/checks/node-control-effects.json"));
 const unit = read("image/rootfs/usr/lib/systemd/system/vegetableos-node-control@.service");
-test("every audited control write is inside a bounded writable mount", () => {
+test("audited filesystem writes are bounded and block-device access is explicit", () => {
   const roots = unit
     .match(/^ReadWritePaths=(.*)$/m)[1]
     .split(" ")
@@ -20,12 +20,20 @@ test("every audited control write is inside a bounded writable mount", () => {
     "ReadOnlyPaths=/etc/ssh/sshd_config -/etc/ssh/sshd_config.d -/etc/ssh/vegetableos-owner.keys -/etc/ssh/vegetableos-jump.keys -/etc/ssh/ssh_host_rsa_key -/etc/ssh/ssh_host_ecdsa_key -/etc/ssh/ssh_host_ed25519_key",
   );
   for (const [verb, effects] of Object.entries(audit.verbs)) {
-    for (const path of effects.writes)
+    for (const path of effects.writes) {
+      if (path.startsWith("/dev/")) {
+        assert.equal(verb, "apply/repository-bind");
+        assert(["/dev/mapper/control", "/dev/veg-workspaces/veg-publisher-<workspace>"].includes(path));
+        assert(effects.devices.length > 0);
+        assert(unit.includes("PrivateDevices=no"));
+        continue;
+      }
       assert(
         roots.some((r) => path === r || path.startsWith(`${r}/`)) &&
           !readonly.some((r) => path === r || path.startsWith(`${r}/`)),
         `${verb}: ${path}`,
       );
+    }
   }
   assert(!roots.includes("/etc"));
   assert(!roots.includes("/var/lib"));

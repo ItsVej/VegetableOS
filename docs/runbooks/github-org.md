@@ -210,6 +210,20 @@ API references: [Actions permissions](https://docs.github.com/en/rest/actions/pe
 [repository rulesets](https://docs.github.com/en/rest/repos/rules),
 [PR comments and accepted permissions](https://docs.github.com/en/rest/issues/comments#create-an-issue-comment).
 
+## Workspace receiver storage and recovery
+
+Binding a hub workspace now provisions its tagged 4 GiB receiver LV automatically;
+the owner only prepares the operation and approves with a passkey. No guest receives
+a key or device. A hub without a workspace pool retains the manual bounded-volume
+fallback. Unbind requires its own passkey and precedes workspace deletion; receiver
+volumes and ledgers remain retained. Missing workspace bindings remain visible.
+
+For exact interruption recovery, manual removal, same-name workspace refusal and
+migration of hand-provisioned receivers, follow
+[the publisher recovery and upgrade procedure](../../crates/veg-publisher/README.md#interrupted-binding-recovery-root-on-the-hub).
+Do not retry formatting an existing LV, remove a pool containing receiver storage,
+or use local restore to claim reversal of GitHub pushes.
+
 The single-job JIT registration config enters the runner guest, including
 `.credentials_rsaparams`; a job can read it until the VM is destroyed. VM
 destruction destroys this registration state. Host App/PAT credentials never

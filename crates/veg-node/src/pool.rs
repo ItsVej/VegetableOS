@@ -458,7 +458,18 @@ fn usage() -> Result<(f64, f64), String> {
             "thin-pool metadata is smaller than the required 1 GiB reserve allocation".into(),
         );
     }
-    let metrics = (parse(&pool.data_percent)?, parse(&pool.metadata_percent)?);
+    // Reserve the full receiver ceilings, conservatively in addition to allocated extents.
+    let reserve: f64 = volumes
+        .iter()
+        .filter(|v| v.lv_name.trim().starts_with("veg-publisher-"))
+        .map(|v| parse(&v.lv_size))
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .sum();
+    let metrics = (
+        parse(&pool.data_percent)? + reserve / parse(&pool.lv_size)? * 100.0,
+        parse(&pool.metadata_percent)?,
+    );
     admission::evaluate(metrics.0, metrics.1)?;
     Ok(metrics)
 }
@@ -620,7 +631,23 @@ fn headroom_admit(data_bytes: f64) -> Result<(), String> {
         n("metadata_percent")?,
         data_size,
         meta_size,
-        data_bytes,
+        data_bytes
+            + rows
+                .iter()
+                .filter(|v| {
+                    v["lv_name"]
+                        .as_str()
+                        .is_some_and(|s| s.trim().starts_with("veg-publisher-"))
+                })
+                .map(|v| {
+                    v["lv_size"]
+                        .as_str()
+                        .ok_or("missing receiver size")
+                        .and_then(|s| s.trim().parse::<f64>().map_err(|_| "invalid receiver size"))
+                })
+                .collect::<Result<Vec<_>, _>>()?
+                .iter()
+                .sum::<f64>(),
         row["chunk_size"]
             .as_str()
             .filter(|s| !s.trim().is_empty())
@@ -886,4 +913,9 @@ mod discovery_tests {
         d.blockdevices[0].children.push(duplicate);
         assert!(reserved(&d.blockdevices).is_err());
     }
+}
+
+/// Full receiver ceiling is admitted before creating any node-owned LV.
+pub(crate) fn publisher_admit() -> Result<(), String> {
+    headroom_admit(4.0 * 1024.0 * 1024.0 * 1024.0)
 }

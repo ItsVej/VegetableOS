@@ -171,7 +171,7 @@ pub fn release(
             "pv_name,vg_name,vg_uuid",
         ],
     )?;
-    let groups = contained_groups(&json, &physical)?;
+    let groups = preserve_publishers(&json, &physical, &mut run)?;
     for (uuid, name) in &groups {
         log(&format!("Found target volume group {name} (uuid={uuid})"));
     }
@@ -527,4 +527,41 @@ mod tests {
         }
         assert!(!wipe_authorised(None)); // veg.disk or generic blank selection
     }
+}
+
+fn publisher_absent(report: &str) -> Result<(), String> {
+    if report.contains("vegetableos.publisher")
+        || report
+            .split_whitespace()
+            .any(|s| s.starts_with("veg-publisher-"))
+    {
+        return Err("retained publisher storage: export ledgers and remove receiver volumes manually before reinstall".into());
+    }
+    Ok(())
+}
+#[cfg(test)]
+mod publisher_tests {
+    #[test]
+    fn retained_receiver_blocks_reinstall_even_if_inactive() {
+        assert!(super::publisher_absent("veg-publisher-demo vegetableos.publisher").is_err());
+        assert!(super::publisher_absent("renamed vegetableos.publisher").is_err());
+        assert!(super::publisher_absent("veg-publisher-demo").is_err());
+        assert!(super::publisher_absent("custom_ws-demo").is_ok());
+    }
+}
+
+// Even wipe authority cannot discard a retained receiver ledger.
+fn preserve_publishers(
+    json: &str,
+    physical: &BTreeSet<String>,
+    run: &mut impl FnMut(&str, &[&str]) -> Result<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    let groups = contained_groups(json, physical)?;
+    for name in groups.values() {
+        publisher_absent(&run(
+            "lvs",
+            &["--noheadings", "--options", "lv_name,lv_tags", name],
+        )?)?;
+    }
+    Ok(groups)
 }

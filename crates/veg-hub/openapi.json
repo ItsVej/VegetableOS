@@ -808,7 +808,7 @@
                 "additionalProperties": false,
                 "properties": {
                   "action": {
-                    "enum": ["start", "convert", "prepare", "status"],
+                    "enum": ["start", "convert", "prepare", "status", "bind", "unbind"],
                     "type": "string"
                   },
                   "code": {
@@ -818,7 +818,13 @@
                     "maxLength": 39,
                     "type": "string"
                   },
+                  "repository": {
+                    "type": "string"
+                  },
                   "state": {
+                    "type": "string"
+                  },
+                  "workspace": {
                     "type": "string"
                   }
                 },

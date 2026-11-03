@@ -334,6 +334,20 @@ fn installed(d: &Path) -> Result<Value, String> {
     openssl::rsa::Rsa::private_key_from_pem(&pem).map_err(|_| "invalid App signing key")?;
     Ok(c)
 }
+pub(crate) fn inventory() -> Result<(u64, Value), String> {
+    let _lock = lock()?;
+    let d = Path::new(DIRECTORY);
+    let c = installed(d)?;
+    let id = c["id"].as_u64().ok_or("invalid App")?;
+    Ok((
+        id,
+        veg_publisher::connect::discover(
+            "https://api.github.com",
+            id,
+            &d.join("publisher-app.pem"),
+        )?,
+    ))
+}
 fn refresh(d: &Path) -> Result<Value, String> {
     let _ = parameters_at(d);
     if let Ok(c) = installed(d) {
@@ -413,7 +427,7 @@ fn cached_status(c: &Value, cache: &Value) -> Value {
 fn connected_status(c: &Value, rows: &Value) -> Result<Value, String> {
     let installed = !rows.as_array().ok_or("invalid installations")?.is_empty();
     Ok(
-        json!({"state":"in progress","connection":if installed {"installed"}else{"app created"},"reason":if installed {"Repository binding is not yet available in Canopy. Use the guarded host publisher runbook."}else{"Install the App on selected repositories, then refresh."},"install_url":format!("https://github.com/apps/{}/installations/new",c["slug"].as_str().ok_or("invalid slug")?),"installations":rows}),
+        json!({"state":"in progress","connection":if installed {"installed"}else{"app created"},"reason":if installed {"Connect a repository from a workspace on this hub. Binding is separate from guarded publication."}else{"Install the App on selected repositories, then refresh."},"install_url":format!("https://github.com/apps/{}/installations/new",c["slug"].as_str().ok_or("invalid slug")?),"installations":rows}),
     )
 }
 #[cfg(test)]
@@ -504,7 +518,7 @@ mod status_tests {
             installed["reason"]
                 .as_str()
                 .unwrap()
-                .contains("not yet available")
+                .contains("guarded publication")
         );
         assert!(connected_status(&c, &Value::Null).is_err());
     }

@@ -14,6 +14,9 @@ pub(crate) fn generate(output: &std::path::Path) -> Result<(), String> {
     if !rustix::process::geteuid().is_root() {
         return Err("generator requires root".into());
     }
+    if let Err(error) = crate::repository_storage::generate(output) {
+        eprintln!("receiver mounts unavailable: {error}");
+    }
     generate_independent(
         output,
         &generate_adoption_socket(output),
@@ -187,6 +190,10 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "update-undo"
                 | "update-status"
         ),
+        [verb, body] if verb == "prepare-repository-binding" => {
+            serde_json::from_str::<crate::repository_binding::Request>(body)
+                .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
+        }
         [verb, body] if verb == "github-connect" => body.len() < 4096 && object(body),
         [verb, body] if verb == "adoption-mint" => {
             serde_json::from_str::<veg_common::adoption_control::Mint>(body)
@@ -246,6 +253,8 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                             | "workspace-create"
                             | "model-route"
                             | "github-connect"
+                            | "repository-bind"
+                            | "repository-unbind"
                     )
             })
         }
@@ -310,6 +319,7 @@ const LOCAL_ONLY: &[&str] = &[
     "adoption-sign",
     "github-connect",
     "prepare-github-connect",
+    "prepare-repository-binding",
 ];
 pub(crate) fn dispatch_relay(args: &[String]) -> Result<Value, String> {
     if args

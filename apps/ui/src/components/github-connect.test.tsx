@@ -55,7 +55,7 @@ it("offers passkey approval before installation", () => {
   );
   expect(screen.queryByRole("button", { name: "Create GitHub App" })).toBeNull();
 });
-it("keeps repository binding explicitly deferred", () => {
+it("directs installed repositories to workspace binding with passkey approval", () => {
   render(
     <QueryClientProvider client={new QueryClient()}>
       <GitHubConnect
@@ -70,7 +70,7 @@ it("keeps repository binding explicitly deferred", () => {
     </QueryClientProvider>,
   );
   expect(screen.getByText(/owner\/repo/)).toBeVisible();
-  expect(screen.getByText(/Repository binding is not yet available/)).toBeVisible();
+  expect(screen.getByText(/Connect a repository from a workspace on the hub/)).toBeVisible();
 });
 
 it("does not offer to overwrite a broken installed App", () => {

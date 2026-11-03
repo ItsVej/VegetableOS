@@ -9,12 +9,14 @@ import { Icon } from "./shell";
 type State = "not started" | "in progress" | "done" | "unavailable";
 type Step = { state: State; reason: string; approval_pending?: boolean; update_required?: boolean };
 export type Setup = {
+  orphan_repository_bindings?: { name: string; state: string; repository?: string; reason?: string }[];
   template: string;
   defaults: { size_gib: number; vcpu: number; memory_gib: number };
   capacity: { size_gib: number; vcpu: number; memory_gib: number };
   workspaces:
     | {
         name: string;
+        repository_binding?: { state: string; repository?: string; reason?: string };
         state: string;
         size?: string | null;
         cpus?: string | null;

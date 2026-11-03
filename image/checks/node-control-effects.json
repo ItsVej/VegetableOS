@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "45f6e4cec7488a497f9973a82074035c7f3f049a0446d56c07b7ed66865ca722",
+  "grammar_sha256": "fcd0ab5577a612a406b0adc1ccee60c3df7ebd09e19bf31fa67c517b503ada52",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -521,6 +521,62 @@
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
+    },
+    "prepare-repository-binding": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/etc/vegetableos/github/operation.lock"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/repository-bind": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/etc/vegetableos/github",
+        "/etc/vegetableos/publisher",
+        "/etc/vegetableos/publisher-receivers",
+        "/var/lib/vegetableos/publisher",
+        "/etc/systemd/system/multi-user.target.wants",
+        "/dev/mapper/control",
+        "/dev/veg-workspaces/veg-publisher-<workspace>",
+        "/run/lock/lvm",
+        "/run/lvm",
+        "/var/lib/private/vegetableos-publisher-<workspace>"
+      ],
+      "services": [
+        "veg-publisher@<workspace>.service",
+        "veg-publisher-init@<workspace>.service",
+        "daemon-reload",
+        "generate/start receiver exact-LV mount"
+      ],
+      "kernel_modules": [],
+      "sysctl_writes": [],
+      "devices": [
+        "validated workspaces pool PV (LVM metadata)",
+        "node-owned receiver LV (mkfs only after create)"
+      ]
+    },
+    "apply/repository-unbind": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/etc/vegetableos/github",
+        "/etc/vegetableos/publisher",
+        "/etc/vegetableos/publisher-receivers",
+        "/var/lib/vegetableos/publisher",
+        "/etc/systemd/system/multi-user.target.wants"
+      ],
+      "services": [
+        "veg-publisher@<workspace>.service",
+        "veg-publisher-init@<workspace>.service",
+        "daemon-reload"
+      ],
+      "kernel_modules": [],
+      "sysctl_writes": []
     }
   },
   "boot_only": {
@@ -540,7 +596,8 @@
     "namespaces": "No direct namespace creation; Incus owns guest isolation.",
     "clock_hostname_kernel_logs": "No writes in closed node-control verbs.",
     "network": "nftables uses allowed netlink; Incus uses the allowed Unix socket.",
-    "services": "Service operations are delegated to systemd; writable paths remain bounded per verb."
+    "services": "Service operations are delegated to systemd; writable paths remain bounded per verb.",
+    "receiver_storage": "Node-owned tagged thin LV; mkfs only after create in this apply; persistent UUID mount via systemd generator. Host devices remain visible to root control; fixed grammar and validated pool select targets, no devices enter guests."
   },
   "root_only": {
     "operator-access/import": {

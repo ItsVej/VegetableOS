@@ -134,8 +134,22 @@ pub(crate) fn status() -> Result<Value, String> {
     let template_status = crate::workspace::template_fingerprint();
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"templates":crate::panic::read_templates().unwrap_or_default(),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"On your computer, run veg workspace ssh-config NAME; add the output to ~/.ssh/config, then select veg-workspace-NAME in T3 Code SSH mode. The hub is a jump host only. Never use T3 Connect or account tokens in a guest."}}),
+        json!({"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"templates":crate::panic::read_templates().unwrap_or_default(),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"On your computer, run veg workspace ssh-config NAME; add the output to ~/.ssh/config, then select veg-workspace-NAME in T3 Code SSH mode. The hub is a jump host only. Never use T3 Connect or account tokens in a guest."}}),
     )
+}
+fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {
+    workspaces.map(|rows| {
+        crate::repository_binding::orphans(
+            &rows
+                .iter()
+                .filter_map(|r| r["name"].as_str().map(str::to_owned))
+                .collect::<Vec<_>>(),
+        )
+    })
+}
+#[test]
+fn unavailable_listing_has_no_orphan_claims() {
+    assert_eq!(json!(orphan_repository_bindings(None)), Value::Null);
 }
 fn workspace_listing(
     instances: Result<Option<Value>, String>,
@@ -166,6 +180,7 @@ fn list_workspaces(
     instances: &Value,
     volume: &mut impl FnMut(&str) -> Result<Option<Value>, String>,
 ) -> Result<Vec<Value>, String> {
+    let services = crate::repository_binding::services();
     Ok(instances
         .as_array()
         .ok_or("invalid workspace listing")?
@@ -177,7 +192,7 @@ fn list_workspaces(
             }
             let config = &v["expanded_config"];
             let disk = volume(name).ok().flatten();
-            Some(json!({"name":name,"state":v["status"],
+            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"name":name,"state":v["status"],
             "size":disk.as_ref().map(|d| &d["config"]["size"]),
             "cpus":config["limits.cpu"],"memory":config["limits.memory"],
             "template":config["user.vegetableos.template"],"created_at":v["created_at"]}))
@@ -784,7 +799,7 @@ fn listing_includes_incomplete_stopped_workspaces_with_runtime_limits() {
     assert_eq!(rows.len(), 2);
     assert_eq!(
         rows[0],
-        json!({"name":"test","state":"Stopped","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
+        json!({"repository_binding":{"state":"not connected"},"name":"test","state":"Stopped","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
     );
     assert_eq!(rows[1]["name"], "partial");
     assert!(rows[1]["size"].is_null());

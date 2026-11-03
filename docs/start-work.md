@@ -94,16 +94,18 @@ App JWTs discover installations and repository default branches. Missing keys,
 permissions and API failures fail closed. Discovery pages through up to 100 pages of 100
 entries; inventories above 10,000 installations or 10,000 repositories per installation fail
 closed. Suspended installations and installations with different permissions are listed with a note. Canopy intentionally
-never claims GitHub is ready until workspace binding is implemented. It shows
+reports App installation separately from workspace repository readiness. It shows
 not connected, needs approval, app created (needs install), or installed (needs
 repository), with an unavailable state for failures.
 
-Automatic workspace binding is deferred. Follow the existing
-[publisher provisioning](../crates/veg-publisher/README.md), using the key path
-above: per-workspace staging/publication repositories, configurations, quota,
-repository rulesets and daemon-reload are still mandatory. Repository and
-publication binding retain their node passkey rules. No receiver is enabled by
-App connection. Webhooks are inactive: this flow discovers through the API and
+Connect a repository from its hub workspace row, then review the repository, installation,
+branch, configuration and storage parameters in Approvals. The owner approves with a
+passkey. A hub with a workspace pool provisions its own bounded receiver volume;
+manual storage remains supported on hubs without a pool. See
+[publisher provisioning](../crates/veg-publisher/README.md). Unbind also needs an exact
+passkey approval and must precede workspace deletion. Binding does not grant blanket
+publication authority.
+App connection alone never enables a receiver. Webhooks are inactive: this flow discovers through the API and
 needs no webhook delivery or extra webhook permissions.
 
 Protocol reference: [GitHub App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest).
