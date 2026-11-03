@@ -525,9 +525,18 @@ fn automatic_pool_requires_installer_identity_and_propagates_refusal() {
         Ok(())
     })
     .unwrap();
-    assert_eq!(calls.len(), 3);
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0], "veg-node incus-fence");
+    assert_eq!(calls[1], "systemctl start incus.service");
     assert!(
-        calls[1].ends_with("--device /dev/disk/by-partuuid/00000000-0000-4000-8000-000000000001")
+        calls[2].ends_with("--device /dev/disk/by-partuuid/00000000-0000-4000-8000-000000000001")
+    );
+    assert!(
+        automatic_pool(dir.path(), |cmd, args| {
+            assert_eq!((cmd, args), ("veg-node", ["incus-fence"].as_slice()));
+            Err("invalid fence")
+        })
+        .is_err()
     );
     let mut admitted = false;
     assert!(

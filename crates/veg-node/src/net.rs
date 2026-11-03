@@ -416,7 +416,8 @@ fn disable_forwarding(path: &std::path::Path) -> Result<(), String> {
     }
     Ok(())
 }
-pub fn ensure() -> Result<(), String> {
+// No Incus API calls: this gate must run before the daemon can start a VM.
+fn install_workspace_fence(addresses: &[String]) -> Result<(), String> {
     // Incus requires bridge netfilter for the per-NIC IPv4/IPv6 spoofing guard.
     // This runs on the node, never in the CLI or on the development bench.
     crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
@@ -432,16 +433,210 @@ pub fn ensure() -> Result<(), String> {
         commands.push(json!({"add":{"table":{"family":family,"name":TABLE}}}));
         commands.push(json!({"delete":{"table":{"family":family,"name":TABLE}}}));
     }
-    commands.extend(
-        objects_at(&crate::t3_access::addresses()?)
-            .into_iter()
-            .map(|o| json!({"add":o})),
-    );
+    commands.extend(objects_at(addresses).into_iter().map(|o| json!({"add":o})));
     crate::workspace::command(
         "/usr/sbin/nft",
         &["-j", "-f", "-"],
         Some(&json!({"nftables":commands}).to_string()),
     )?;
+    let live: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "list", "ruleset"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    validate_at(&live, addresses)
+}
+
+/// Install every guest-class fence before Incus can recover any instance.
+pub fn incus_fence() -> Result<(), String> {
+    if crate::init::effective_uid()?.trim() != "0" {
+        return Err("Incus boot fence requires root".into());
+    }
+    incus_fence_with(
+        &mut crate::workspace::command,
+        bridge_filtering,
+        approved_operator_objects,
+    )
+}
+
+fn incus_fence_with(
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+    filtering: impl FnOnce() -> Result<(), String>,
+    mut operator_objects: impl FnMut() -> Result<Vec<Value>, String>,
+) -> Result<(), String> {
+    run("/usr/sbin/modprobe", &["br_netfilter"], None)?;
+    run("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
+    filtering()?;
+    // Evaluate operator approvals only after the workspace fence is validated.
+    for table in [TABLE, "veg_operator", "veg_ci", "veg_bot"] {
+        let objects = match table {
+            TABLE => objects_at(&[]),
+            "veg_operator" => operator_objects()?,
+            "veg_ci" => runner_objects(),
+            _ => bot_objects(&std::collections::BTreeSet::new()),
+        };
+        let mut commands = Vec::new();
+        for family in ["bridge", "inet", "arp"] {
+            commands.push(json!({"add":{"table":{"family":family,"name":table}}}));
+            commands.push(json!({"delete":{"table":{"family":family,"name":table}}}));
+        }
+        commands.extend(objects.iter().map(|o| json!({"add":o})));
+        run(
+            "/usr/sbin/nft",
+            &["-j", "-f", "-"],
+            Some(&json!({"nftables":commands}).to_string()),
+        )?;
+        let live: Value =
+            serde_json::from_str(&run("/usr/sbin/nft", &["-j", "list", "ruleset"], None)?)
+                .map_err(|e| e.to_string())?;
+        validate_fence(&live, objects, table)?;
+    }
+    Ok(())
+}
+
+pub fn incus_boot() -> Result<(), String> {
+    let pool = std::path::Path::new("/var/lib/incus/storage-pools/workspaces");
+    crate::init::safe_path(pool)?;
+    if !pool.is_dir() {
+        return Err("Incus boot refused: workspace pool is not configured".into());
+    }
+    if crate::init::effective_uid()?.trim() != "0" {
+        return Err("Incus boot fence requires root".into());
+    }
+    incus_boot_with(
+        &mut crate::workspace::command,
+        bridge_filtering,
+        approved_operator_objects,
+        ensure,
+    )
+}
+
+fn incus_boot_with(
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+    filtering: impl FnOnce() -> Result<(), String>,
+    operator_objects: impl FnMut() -> Result<Vec<Value>, String>,
+    ensure_network: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    incus_fence_with(run, filtering, operator_objects)
+        .map_err(|e| format!("INCUS START REFUSED: fence validation failed: {e}"))?;
+    run("/usr/bin/systemctl", &["start", "incus.service"], None)?;
+    ensure_network()
+}
+
+#[cfg(test)]
+mod boot_tests {
+    #[test]
+    fn boot_unit_orders_the_fenced_gate_before_every_incus_consumer() {
+        let unit = include_str!(
+            "../../../image/rootfs/usr/lib/systemd/system/vegetableos-incus-boot.service"
+        );
+        assert!(unit.contains("ExecStart=/usr/bin/veg-node incus-boot\n"));
+        assert!(
+            unit.contains("ConditionPathIsDirectory=/var/lib/incus/storage-pools/workspaces\n")
+        );
+        let before = unit
+            .lines()
+            .find_map(|line| line.strip_prefix("Before="))
+            .unwrap();
+        for consumer in [
+            "vegetableos-monitoring.service",
+            "vegetableos-snapshots.service",
+            "veg-broker.service",
+            "vegetableos-update-apply.service",
+            "vegetableos-update-health.service",
+        ] {
+            assert!(before.split_whitespace().any(|name| name == consumer));
+        }
+    }
+    #[test]
+    fn boot_validates_every_fence_before_start_and_ensure() {
+        use serde_json::{Value, json};
+        use std::cell::RefCell;
+        // Fail each install, invalid live rules, and each ruleset read.
+        for failure in 0..=12 {
+            let events = RefCell::new(Vec::new());
+            let mut step = 0;
+            let mut live = json!({});
+            let result = super::incus_boot_with(
+                &mut |program, args, input| {
+                    if program.ends_with("modprobe") {
+                        return Ok(String::new());
+                    }
+                    if program.ends_with("systemctl") {
+                        assert_eq!(args, ["start", "incus.service"]);
+                        events.borrow_mut().push("start".to_string());
+                        return Ok(String::new());
+                    }
+                    step += 1;
+                    if args == ["-j", "-f", "-"] {
+                        let batch: Value = serde_json::from_str(input.unwrap()).unwrap();
+                        let table = batch["nftables"][0]["add"]["table"]["name"]
+                            .as_str()
+                            .unwrap();
+                        events.borrow_mut().push(format!("install {table}"));
+                        if step == failure {
+                            return Err("install failed".into());
+                        }
+                        let objects: Vec<_> = batch["nftables"].as_array().unwrap()[6..]
+                            .iter()
+                            .map(|v| v["add"].clone())
+                            .collect();
+                        live = json!({"nftables":objects});
+                    } else {
+                        events.borrow_mut().push("validate".into());
+                        if failure > 8 && step == (failure - 8) * 2 {
+                            return Err("ruleset read failed".into());
+                        }
+                        if step == failure {
+                            return Ok(json!({"nftables":[]}).to_string());
+                        }
+                    }
+                    Ok(live.to_string())
+                },
+                || Ok(()),
+                || Ok(super::operator_objects()),
+                || {
+                    events.borrow_mut().push("ensure".into());
+                    Ok(())
+                },
+            );
+            let events = events.into_inner();
+            if failure == 0 {
+                result.unwrap();
+                assert_eq!(
+                    events,
+                    [
+                        "install veg_workspace",
+                        "validate",
+                        "install veg_operator",
+                        "validate",
+                        "install veg_ci",
+                        "validate",
+                        "install veg_bot",
+                        "validate",
+                        "start",
+                        "ensure"
+                    ]
+                );
+            } else {
+                assert!(result.is_err());
+                assert!(!events.iter().any(|e| e == "start" || e == "ensure"));
+                assert_eq!(
+                    step,
+                    if failure > 8 {
+                        (failure - 8) * 2
+                    } else {
+                        failure
+                    }
+                );
+            }
+        }
+    }
+}
+
+pub fn ensure() -> Result<(), String> {
+    install_workspace_fence(&crate::t3_access::addresses()?)?;
     if crate::incus::api("GET", "/networks/vegbr-ws", None, true)?.is_none() {
         crate::incus::api(
             "POST",

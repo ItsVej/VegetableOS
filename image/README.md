@@ -148,7 +148,7 @@ unit; a changed UUID/hostname also invalidates an earlier acknowledgement.
 
 - the bootc auto-update units, NetworkManager wait-online or homed services are not explicitly masked (row 3: updates are passkey change sets only);
 - an Incus unit is in any state other than `disabled`, `masked`, `not-found` or `indirect` (not enabled
-  itself; `incus.service` is only reachable through its disabled socket);
+  itself; `incus.service` is started explicitly by the fenced boot gate);
 - the full set of enabled unit files differs from `image/checks/enabled-units.txt`, the reviewed Fedora base
   defaults after the headless audit, plus SSH, audit and systemd-boot updates. A package preset that enables something new fails until that list is updated in a
   reviewed diff.
@@ -792,5 +792,14 @@ completions at `/usr/share/fish/completions`. VegetableOS completions are static
 these CLIs use manual argument parsing rather than clap.
 
 Atuin settings were checked against [the v18.12.1 example config](https://github.com/atuinsh/atuin/blob/v18.12.1/crates/atuin-client/config.toml) and its settings loader (`ATUIN_CONFIG_DIR`).
+
+### Incus reboot gate
+
+`vegetableos-incus-boot.service` is explicitly enabled, while Incus's service and
+socket remain disabled. On configured workspace pools it installs and validates
+the workspace, operator, runner and bot fences before starting Incus. It runs
+before monitoring, snapshots, broker and update apply/health. Fence failures are
+logged to journal and console and prevent the start. First-boot pool creation
+uses the same pre-daemon fence gate. VM autostart remains disabled.
 
 Reinstall live boots disable automatic storage activation with `rd.lvm=0 rd.md=0 rd.dm=0 rd.luks=0 rd.auto=0 noresume systemd.gpt_auto=0`. Storage release refuses unproved RAID/encryption dependencies before mutation. A command failure after release begins can leave target swap disabled; it cannot erase another disk.

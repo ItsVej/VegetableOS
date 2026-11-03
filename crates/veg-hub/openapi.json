@@ -655,6 +655,57 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "active_alerts": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": ["integer", "null"]
+                          },
+                          "last_seen": {
+                            "description": "Last reporting time at the start of an active outage.",
+                            "type": ["integer", "null"]
+                          },
+                          "metrics": {
+                            "additionalProperties": {
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "type": "object"
+                          },
+                          "node": {
+                            "type": "string"
+                          },
+                          "observed_at": {
+                            "description": "Start time; null for legacy active alerts whose history has expired.",
+                            "type": ["integer", "null"]
+                          },
+                          "rule": {
+                            "enum": [
+                              "pool",
+                              "memory_pressure",
+                              "spend_near_ceiling",
+                              "stuck_vm",
+                              "node_offline"
+                            ],
+                            "type": "string"
+                          },
+                          "workspace": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "node",
+                          "workspace",
+                          "rule",
+                          "observed_at",
+                          "metrics",
+                          "last_seen"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "alerts": {
                       "items": {
                         "properties": {
@@ -729,7 +780,15 @@
                       "type": "array"
                     }
                   },
-                  "required": ["node", "workspace", "trust", "points", "workspaces", "alerts"],
+                  "required": [
+                    "node",
+                    "workspace",
+                    "trust",
+                    "points",
+                    "workspaces",
+                    "alerts",
+                    "active_alerts"
+                  ],
                   "type": "object"
                 }
               }
@@ -1248,6 +1307,57 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "active_alerts": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": ["integer", "null"]
+                          },
+                          "last_seen": {
+                            "description": "Last reporting time at the start of an active outage.",
+                            "type": ["integer", "null"]
+                          },
+                          "metrics": {
+                            "additionalProperties": {
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "type": "object"
+                          },
+                          "node": {
+                            "type": "string"
+                          },
+                          "observed_at": {
+                            "description": "Start time; null for legacy active alerts whose history has expired.",
+                            "type": ["integer", "null"]
+                          },
+                          "rule": {
+                            "enum": [
+                              "pool",
+                              "memory_pressure",
+                              "spend_near_ceiling",
+                              "stuck_vm",
+                              "node_offline"
+                            ],
+                            "type": "string"
+                          },
+                          "workspace": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "node",
+                          "workspace",
+                          "rule",
+                          "observed_at",
+                          "metrics",
+                          "last_seen"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
                     "alerts": {
                       "items": {
                         "properties": {
@@ -1322,7 +1432,15 @@
                       "type": "array"
                     }
                   },
-                  "required": ["node", "workspace", "trust", "points", "workspaces", "alerts"],
+                  "required": [
+                    "node",
+                    "workspace",
+                    "trust",
+                    "points",
+                    "workspaces",
+                    "alerts",
+                    "active_alerts"
+                  ],
                   "type": "object"
                 }
               }

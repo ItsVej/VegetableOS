@@ -470,6 +470,20 @@ export interface paths {
           };
           content: {
             "application/json": {
+              active_alerts: {
+                id: number | null;
+                /** @description Last reporting time at the start of an active outage. */
+                last_seen: number | null;
+                metrics: {
+                  [key: string]: number;
+                };
+                node: string;
+                /** @description Start time; null for legacy active alerts whose history has expired. */
+                observed_at: number | null;
+                /** @enum {string} */
+                rule: "pool" | "memory_pressure" | "spend_near_ceiling" | "stuck_vm" | "node_offline";
+                workspace: string;
+              }[];
               alerts: {
                 id: number;
                 node: string;
@@ -1048,6 +1062,20 @@ export interface paths {
           };
           content: {
             "application/json": {
+              active_alerts: {
+                id: number | null;
+                /** @description Last reporting time at the start of an active outage. */
+                last_seen: number | null;
+                metrics: {
+                  [key: string]: number;
+                };
+                node: string;
+                /** @description Start time; null for legacy active alerts whose history has expired. */
+                observed_at: number | null;
+                /** @enum {string} */
+                rule: "pool" | "memory_pressure" | "spend_near_ceiling" | "stuck_vm" | "node_offline";
+                workspace: string;
+              }[];
               alerts: {
                 id: number;
                 node: string;

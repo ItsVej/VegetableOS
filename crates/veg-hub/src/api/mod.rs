@@ -107,6 +107,45 @@ fn routes(inbox: Shared) -> Router {
         ))
         .with_state(inbox)
 }
+fn hub_name<'a>(
+    id: &'a str,
+    adopted: Option<&'a str>,
+    identity: Option<&'a str>,
+    hostname: &'a str,
+) -> &'a str {
+    [adopted, identity, Some(hostname)]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty())
+        .unwrap_or(id)
+}
+
+fn hub_row(id: &str, adopted: Option<&str>, identity: Option<&str>, hostname: &str) -> Value {
+    json!({"node":id,"name":hub_name(id, adopted, identity, hostname),"role":"hub","state":"Ready"})
+}
+
+#[cfg(test)]
+mod hub_name_tests {
+    use super::*;
+    #[test]
+    fn fallback_skips_each_blank_candidate_and_keeps_role_separate() {
+        for (adopted, identity, hostname, expected) in [
+            (Some("Carrot"), Some("Broccoli"), "host", "Carrot"),
+            (Some("  "), Some("Broccoli"), "host", "Broccoli"),
+            (None, Some("Broccoli"), "host", "Broccoli"),
+            (Some(""), Some("  "), "host\n", "host"),
+            (None, None, "host", "host"),
+            (Some(" "), Some(""), " \n", "node-id"),
+        ] {
+            assert_eq!(hub_name("node-id", adopted, identity, hostname), expected);
+            let row = hub_row("node-id", adopted, identity, hostname);
+            assert_eq!(row["name"], expected);
+            assert_eq!(row["role"], "hub");
+        }
+    }
+}
+
 async fn nodes(State(s): State<Shared>) -> Result<Value> {
     fleet_nodes(&s).await
 }
@@ -129,21 +168,10 @@ pub(crate) async fn fleet_nodes(s: &Shared) -> Result<Value> {
         && let Some(id) = identity["node_id"].as_str()
     {
         let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
-        let name = rows
-            .get(id)
-            .and_then(|r| r["name"].as_str())
-            .or_else(|| identity["name"].as_str())
-            .filter(|name| !name.trim().is_empty())
-            .unwrap_or_else(|| {
-                if hostname.trim().is_empty() {
-                    id
-                } else {
-                    hostname.trim()
-                }
-            });
+        let adopted = rows.get(id).and_then(|r| r["name"].as_str());
         rows.insert(
             id.into(),
-            json!({"node":id,"name":name,"role":"hub","state":"Ready"}),
+            hub_row(id, adopted, identity["name"].as_str(), &hostname),
         );
     }
     for (id, seen) in &inbox.relay.seen {

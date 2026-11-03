@@ -419,6 +419,7 @@ pub fn automatic_pool(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<
             return Err("pool: invalid installer partition marker; use manual commands");
         }
         let device = format!("/dev/disk/by-partuuid/{id}");
+        run("veg-node", &["incus-fence"]).map_err(|_| "pool: Incus fence validation failed")?;
         run("systemctl", &["start", "incus.service"]).map_err(|_| "pool: Incus failed to start")?;
         run("veg-node", &["pool", "ensure", "--device", &device]).map_err(
             |_| "pool: ensure refused or failed; inspect storage before manual recovery",

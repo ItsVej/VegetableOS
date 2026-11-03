@@ -1,0 +1,19 @@
+[Unit]
+Description=Start Incus only behind validated guest fences
+ConditionKernelCommandLine=!veg.install
+ConditionPathIsDirectory=/var/lib/incus/storage-pools/workspaces
+After=vegetableos-firstboot.service vegetableos-auto-pool.service
+Before=vegetableos-monitoring.service vegetableos-snapshots.service veg-broker.service vegetableos-update-apply.service vegetableos-update-health.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/veg-node incus-boot
+RemainAfterExit=yes
+TimeoutStartSec=120
+StandardOutput=journal+console
+StandardError=journal+console
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

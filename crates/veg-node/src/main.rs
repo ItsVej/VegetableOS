@@ -76,6 +76,10 @@ fn main() -> std::process::ExitCode {
         net::start_operator()
     } else if args == ["runner-network"] {
         net::ensure_runner()
+    } else if args == ["incus-boot"] {
+        net::incus_boot()
+    } else if args == ["incus-fence"] {
+        net::incus_fence()
     } else if args == ["monitoring"] {
         monitoring::run()
     } else if args == ["tenant-socket"] {

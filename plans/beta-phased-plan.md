@@ -2421,6 +2421,22 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: pending parent review; no review was run by this implementation child.
   - Commit: `#VOBP9T9: Add the owner user and operator shell`
 
+- [ ] #VOBP9T11 Start Incus at boot behind the fence and keep monitoring alive. Depends on #VOBP9T9. Found on the first real hub install: after a reboot nothing started Incus (disabled by design), so monitoring failed and the hub reported itself offline.
+  - Evidence: boot unit ordering and refusal-before-start tests; monitoring host-only samples with unknown workspaces; hub rollup does not mark the node offline or raise missing-workspace alerts; local `mise run check`. Live boot under SELinux remains a bench check.
+  - PR: fenced Incus boot start and resilient monitoring.
+    - **Changed:** `vegetableos-incus-boot.service`, `veg-node incus-fence` and boot start, firstboot pool gate, node monitoring, hub rollup tests, image checks and docs.
+    - **Not changed:** `incus.service` and `incus.socket` stay disabled; VMs never autostart; start admission and policy are unchanged.
+    - **Risks:** fence ordering before the daemon; boot ordering of dependent units.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        B[Boot] --> F[Install and validate nft fences] -->|valid| I[Start incus.service] --> N[Ensure workspace bridge]
+        F -->|invalid| X[Incus stays stopped, logged]
+        I --> M[Monitoring, snapshots, broker, updates]
+      ```
+  - Opus review: OPUS(#VOBP9T11; `code-review`, `security-review`; fence-before-daemon ordering and no new start path for VMs).
+  - Commit: `#VOBP9T11: Start Incus at boot behind the fence and fix machine alert copy`
+
 - [ ] #VOBP9T10 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9.
   - Review:
     - Inspect the full stack and the drill evidence.

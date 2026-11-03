@@ -280,6 +280,21 @@ pub(crate) fn collect() -> Result<Sample, String> {
     if let Ok(Some(percent)) = spend() {
         host.insert("spend_percent".into(), percent);
     }
+    let workspaces = optional_workspaces(workspace_metrics());
+    let sample = Sample { host, workspaces };
+    sample.validate()?;
+    Ok(sample)
+}
+fn optional_workspaces(
+    result: Result<BTreeMap<String, Metrics>, String>,
+) -> BTreeMap<String, Metrics> {
+    result.unwrap_or_else(|error| {
+        eprintln!("veg-node monitoring: workspace measurements unknown: {error}");
+        BTreeMap::new()
+    })
+}
+// An empty map means unknown workspace measurements, never missing guest metrics.
+fn workspace_metrics() -> Result<BTreeMap<String, Metrics>, String> {
     let parsed = crate::incus::metrics().and_then(|text| openmetrics(&text));
     let scrape_ok = parsed.is_ok();
     let mut workspaces = parsed.unwrap_or_default();
@@ -305,10 +320,9 @@ pub(crate) fn collect() -> Result<Sample, String> {
             },
         );
     }
-    let sample = Sample { host, workspaces };
-    sample.validate()?;
-    Ok(sample)
+    Ok(workspaces)
 }
+
 // Root-only broker control socket exposes a read-only quota summary, including reservations.
 fn spend() -> Result<Option<f64>, String> {
     let path = "/etc/vegetableos/broker.json";
@@ -389,6 +403,17 @@ pub(crate) fn run() -> Result<(), String> {
 #[allow(clippy::float_cmp)] // Fixtures use exactly representable values.
 mod tests {
     use super::*;
+    #[test]
+    fn incus_failure_preserves_host_sample_without_missing_workspace_signals() {
+        let host = [("cpu_percent".into(), 12.0)].into();
+        let sample = Sample {
+            host,
+            workspaces: optional_workspaces(Err("socket unreachable".into())),
+        };
+        sample.validate().unwrap();
+        assert_eq!(sample.host["cpu_percent"], 12.0);
+        assert!(sample.workspaces.is_empty());
+    }
     #[test]
     fn broker_timeout_is_bounded_and_optional() {
         use std::io::Write;

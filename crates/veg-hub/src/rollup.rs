@@ -75,6 +75,10 @@ impl Store {
             CREATE TABLE IF NOT EXISTS offline(node TEXT PRIMARY KEY);
             CREATE TABLE IF NOT EXISTS active(node TEXT NOT NULL,workspace TEXT NOT NULL,rule TEXT NOT NULL,PRIMARY KEY(node,workspace,rule));
             CREATE TABLE IF NOT EXISTS missing(node TEXT NOT NULL,workspace TEXT NOT NULL,since INTEGER NOT NULL,PRIMARY KEY(node,workspace));").map_err(|e|e.to_string())?;
+        // Existing active rows may predate retained history. Preserve unknown start
+        // times and measurements rather than claiming a later sample caused them.
+        db.execute_batch("CREATE TABLE IF NOT EXISTS active_details(node TEXT,workspace TEXT,rule TEXT,id INTEGER,observed INTEGER,metrics TEXT NOT NULL,PRIMARY KEY(node,workspace,rule));
+            INSERT OR IGNORE INTO active_details SELECT a.node,a.workspace,a.rule,h.id,h.observed,'{}' FROM active a LEFT JOIN alerts h ON h.id=(SELECT max(id) FROM alerts WHERE node=a.node AND workspace=a.workspace AND rule=a.rule);").map_err(|e| e.to_string())?;
         Ok(Self {
             db,
             started_at: now(),
@@ -204,7 +208,7 @@ impl Store {
                 }
             }
         }
-        transitions(&tx, node, &current, now)?;
+        transitions(&tx, node, &current, now, &sample)?;
         tx.commit().map_err(|e| e.to_string())?;
         self.maintain(now)
     }
@@ -288,8 +292,39 @@ impl Store {
             .filter(|a| workspace.is_none_or(|w| a.workspace.is_empty() || a.workspace == w))
             .collect();
         Ok(
-            json!({"node":node,"workspace":workspace,"trust":"untrusted","workspaces":workspaces,"points":result,"alerts":notifications}),
+            json!({"node":node,"workspace":workspace,"trust":"untrusted","workspaces":workspaces,"points":result,"alerts":notifications,"active_alerts":self.active_alerts(node, workspace)?}),
         )
+    }
+    /// Current state, independent of the bounded transition history. Offline
+    /// `last_seen` is stable until recovery removes the offline row.
+    fn active_alerts(&self, node: &str, workspace: Option<&str>) -> Result<Vec<Value>, String> {
+        let mut stmt = self.db.prepare("SELECT d.id,d.workspace,d.rule,d.observed,d.metrics,NULL FROM active_details d JOIN active a USING(node,workspace,rule) WHERE d.node=?1
+            UNION ALL SELECT (SELECT max(id) FROM alerts WHERE node=o.node AND rule='node_offline'),'', 'node_offline', (SELECT max(observed) FROM alerts WHERE node=o.node AND rule='node_offline'),'{}',n.last_seen FROM offline o JOIN nodes n USING(node) WHERE o.node=?1").map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([node], |r| {
+                Ok((
+                    r.get::<_, Option<i64>>(0)?,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, Option<i64>>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, Option<i64>>(5)?,
+                ))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut result = Vec::new();
+        for row in rows {
+            let (id, w, rule, observed, metrics, last_seen) = row.map_err(|e| e.to_string())?;
+            if workspace.is_none_or(|wanted| w.is_empty() || w == wanted) {
+                let metrics: Value = if workspace.is_some() && w.is_empty() {
+                    json!({}) // Workspace projection never exposes host measurements.
+                } else {
+                    serde_json::from_str(&metrics).map_err(|e| e.to_string())?
+                };
+                result.push(json!({"id":id,"node":node,"workspace":w,"rule":rule,"observed_at":observed,"metrics":metrics,"last_seen":last_seen}));
+            }
+        }
+        Ok(result)
     }
     /// Push hook: bounded persisted events after a delivery cursor, with fixed rule names.
     pub fn notifications(&self, node: &str, after: i64) -> Result<Vec<Notification>, String> {
@@ -382,6 +417,7 @@ fn transitions(
     node: &str,
     current: &[(String, &str)],
     now: i64,
+    sample: &Sample,
 ) -> Result<(), String> {
     let mut stmt = db
         .prepare("SELECT workspace,rule FROM active WHERE node=?")
@@ -397,6 +433,11 @@ fn transitions(
     for (workspace, rule) in &previous {
         if !current.iter().any(|(w, r)| w == workspace && r == rule) {
             record(db, node, workspace, &format!("{rule}_recovered"), now)?;
+            db.execute(
+                "DELETE FROM active_details WHERE node=? AND workspace=? AND rule=?",
+                params![node, workspace, rule],
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
     db.execute("DELETE FROM active WHERE node=?", [node])
@@ -404,6 +445,12 @@ fn transitions(
     for (workspace, rule) in current {
         if !previous.iter().any(|(w, r)| w == workspace && r == rule) {
             record(db, node, workspace, rule, now)?;
+            let metrics = if workspace.is_empty() {
+                Some(&sample.host)
+            } else {
+                sample.workspaces.get(workspace)
+            };
+            db.execute("INSERT OR REPLACE INTO active_details VALUES(?,?,?,(SELECT max(id) FROM alerts),?,?)",params![node,workspace,rule,now,serde_json::to_string(&metrics.cloned().unwrap_or_default()).map_err(|e|e.to_string())?]).map_err(|e|e.to_string())?;
         }
         db.execute(
             "INSERT INTO active VALUES(?,?,?)",
@@ -414,7 +461,7 @@ fn transitions(
     Ok(())
 }
 fn age_nodes(db: &Connection, now: i64) -> Result<(), String> {
-    for table in ["missing", "offline", "active"] {
+    for table in ["missing", "offline", "active", "active_details"] {
         db.execute(
             &format!(
                 "DELETE FROM {table} WHERE node IN (SELECT node FROM nodes WHERE last_seen<=?)"
@@ -461,6 +508,102 @@ pub fn now() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn active_state_excludes_recovery_and_preserves_firing_values() {
+        let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let mut sample = Sample {
+            host: [
+                ("pool_data_percent".into(), 87.0),
+                ("memory_psi".into(), 12.0),
+                ("spend_percent".into(), 95.0),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        sample
+            .workspaces
+            .insert("vm".into(), [("metrics_missing".into(), 1.0)].into());
+        for t in [1000, 1100, 1200, 1300] {
+            db.ingest("node", &sample, t).unwrap();
+        }
+        let active = db.query("node", None).unwrap()["active_alerts"].clone();
+        assert_eq!(active.as_array().unwrap().len(), 4);
+        let pool = active
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["rule"] == "pool")
+            .unwrap();
+        assert_eq!(pool["observed_at"], 1000);
+        assert_eq!(pool["metrics"]["pool_data_percent"], 87.0);
+        sample.host.insert("pool_data_percent".into(), 99.0);
+        db.ingest("node", &sample, 1301).unwrap();
+        assert_eq!(db.query("node", None).unwrap()["active_alerts"], active);
+        db.maintain(1481).unwrap();
+        let offline = db
+            .active_alerts("node", None)
+            .unwrap()
+            .into_iter()
+            .find(|a| a["rule"] == "node_offline")
+            .unwrap();
+        assert_eq!(offline["last_seen"], 1301);
+        assert_eq!(offline["observed_at"], 1481);
+        db.ingest("node", &Sample::default(), 1482).unwrap();
+        assert!(
+            db.query("node", None).unwrap()["active_alerts"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let history = db.notifications("node", 0).unwrap();
+        for rule in [
+            "node_recovered",
+            "pool_recovered",
+            "memory_pressure_recovered",
+            "spend_near_ceiling_recovered",
+            "stuck_vm_recovered",
+        ] {
+            assert!(history.iter().any(|a| a.rule == rule));
+        }
+    }
+    #[test]
+    fn active_details_survive_history_retention_and_database_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monitoring.sqlite");
+        let mut db = Store::open(&path).unwrap();
+        let mut sample = Sample::default();
+        sample.host.insert("pool_data_percent".into(), 87.0);
+        db.ingest("node", &sample, 1000).unwrap();
+        let active = db.active_alerts("node", None).unwrap();
+        sample.host.insert("pool_data_percent".into(), 99.0);
+        // Keep the node registered, while the original event ages out.
+        db.ingest("node", &sample, RETENTION).unwrap();
+        db.ingest("node", &sample, RETENTION + 1001).unwrap();
+        assert!(db.notifications("node", 0).unwrap().is_empty());
+        drop(db);
+        let db = Store::open(&path).unwrap();
+        assert_eq!(db.active_alerts("node", None).unwrap(), active);
+        assert_eq!(
+            db.active_alerts("node", Some("vm")).unwrap()[0]["metrics"],
+            json!({})
+        );
+    }
+
+    #[test]
+    fn legacy_active_rows_have_no_invented_measurements() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("monitoring.sqlite");
+        let mut db = Store::open(&path).unwrap();
+        let mut sample = Sample::default();
+        sample.host.insert("pool_data_percent".into(), 87.0);
+        db.ingest("node", &sample, 1000).unwrap();
+        db.db.execute_batch("DROP TABLE active_details").unwrap();
+        drop(db);
+        let db = Store::open(&path).unwrap();
+        let active = db.active_alerts("node", None).unwrap();
+        assert_eq!(active[0]["observed_at"], 1000);
+        assert_eq!(active[0]["metrics"], json!({}));
+    }
     #[tokio::test]
     async fn push_selection_failure_does_not_reject_saved_sample() {
         use std::sync::{Arc, Mutex};
@@ -494,6 +637,27 @@ mod tests {
             1
         );
         assert_eq!(push.failure_count_for_test(), 1);
+    }
+    #[test]
+    fn unknown_workspaces_do_not_make_the_host_offline_or_raise_missing_alerts() {
+        let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let mut sample = Sample::default();
+        sample
+            .workspaces
+            .insert("vm".into(), [("metrics_missing".into(), 1.0)].into());
+        db.ingest("node", &sample, 1000).unwrap();
+        sample.workspaces.clear();
+        sample.host.insert("cpu_percent".into(), 12.0);
+        for now in [1100, 1200, 1300, 1400] {
+            db.ingest("node", &sample, now).unwrap();
+            assert!(db.notifications("node", 0).unwrap().is_empty());
+        }
+        // A new missing observation must start a fresh timer.
+        sample
+            .workspaces
+            .insert("vm".into(), [("metrics_missing".into(), 1.0)].into());
+        db.ingest("node", &sample, 1401).unwrap();
+        assert!(db.notifications("node", 0).unwrap().is_empty());
     }
     #[test]
     fn rollups_pruning_and_liveness() {

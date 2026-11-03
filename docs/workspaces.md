@@ -413,7 +413,7 @@ Clean pairs require a stopped VM and expire after seven days. Crash pairs
 expire after 24 hours. The enabled `vegetableos-snapshots.timer` invokes the
 root-only oneshot `vegetableos-snapshots.service` every 30 minutes. It captures
 running workspaces and prunes stopped ones too; a missing local Incus socket
-skips the service without enabling Incus at boot. Capture freezes the VM across
+skips the service if the fenced Incus boot gate did not start the daemon. Capture freezes the VM across
 both snapshot operations, then resumes it even if either operation fails.
 `SNAPSHOT-PAUSE` measures the freeze request through completion of resume,
 including both storage operations. Crash snapshots contain disk state, not RAM
@@ -523,3 +523,15 @@ its original reservation policy. Pool admission charges thin metadata at 64 byte
 per requested chunk plus 32 MiB headroom, using the real LVM chunk size when
 available or a conservative 64 KiB fallback. At 1 TiB this charges over 1 GiB of
 metadata with 64 KiB chunks.
+
+## Incus after reboot
+
+The enabled root oneshot `vegetableos-incus-boot.service` runs only when the
+workspace pool directory exists. `veg-node incus-boot` installs and validates
+all guest-class nftables fences without contacting Incus, then explicitly starts
+its disabled service. A failed fence check refuses the start and logs to journal
+and console. First-boot pool creation also installs these fences before Incus.
+No workspace is automatically resumed: `boot.autostart=false` remains mandatory,
+and explicit VM starts retain their bridge, fence, policy and snapshot checks.
+The bot fence starts without public ingress; its normal lifecycle restores only
+approved ingress. This boot gate grants no new task or owner authorization.
