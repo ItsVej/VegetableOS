@@ -211,6 +211,10 @@ export function alertTitle(machine: string, rule: string, metrics: Record<string
   switch (rule) {
     case "node_offline":
       return `${machine} stopped reporting`;
+    case "on_battery":
+      return `${machine} is running on battery${Number.isFinite(metrics.battery_percent) ? ` (${Math.round(metrics.battery_percent ?? 0)}%)` : ""}`;
+    case "battery_low":
+      return `${machine}’s battery is low${Number.isFinite(metrics.battery_percent) ? ` (${Math.round(metrics.battery_percent ?? 0)}%)` : ""}`;
     case "memory_pressure":
       return `${machine} is short on memory`;
     case "pool": {
@@ -232,6 +236,10 @@ export function alertBody(rule: string, workspace = "", lastSeen?: number) {
   switch (rule) {
     case "node_offline":
       return `${lastSeen !== undefined && Number.isFinite(lastSeen) ? `Last seen ${new Date(lastSeen * 1000).toLocaleString()}.` : "Last seen time is unavailable."} Check the machine’s power and network connection.`;
+    case "on_battery":
+      return "Check the charger. Some laptops charge only from their own power adapter.";
+    case "battery_low":
+      return "This machine will switch off when the battery runs out. Plug in its own charger.";
     case "memory_pressure":
       return "Memory pressure is high. Check running tasks and available memory.";
     case "pool":

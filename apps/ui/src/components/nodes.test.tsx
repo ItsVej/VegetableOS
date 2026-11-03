@@ -36,6 +36,36 @@ it("shows each machine's display name, identity and offline state", async () => 
   expect(opener).toHaveFocus();
 });
 
+it.each([true, false])("shows battery percentage only on a laptop (%s)", async (laptop) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url === "/owner/nodes"
+          ? [{ node: "node-one", name: "Carrot", state: "Ready" }]
+          : url.endsWith("/metrics") && url !== "/owner/metrics"
+            ? { points: [{ observed_at: 1, metrics: laptop ? { battery_percent: 17 } : {} }], workspaces: [] }
+            : [],
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Nodes />
+    </QueryClientProvider>,
+  );
+  await screen.findByRole("heading", { name: "Carrot" });
+  await screen.findByText("CPU (%): unavailable");
+  if (laptop) {
+    const meter = await screen.findByRole("meter", { name: "Battery (%)" });
+    expect(meter).toHaveValue(17);
+    expect(meter).toHaveAttribute("low", "20");
+    expect(meter).toHaveAttribute("high", "25");
+    expect(meter).toHaveAttribute("optimum", "100");
+    expect(meter.closest(".metric-card")).toHaveClass("attention");
+  } else expect(screen.queryByRole("meter", { name: "Battery (%)" })).not.toBeInTheDocument();
+});
+
 it("lists stopped and incomplete workspaces and starts only a matching approved template", async () => {
   const fetch = vi.fn(async (url: string) => ({
     ok: true,

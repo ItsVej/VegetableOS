@@ -242,6 +242,9 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
         <>
           <Gauge name="cpu_percent" points={metrics.data.points} />
           <Gauge name="memory_percent" points={metrics.data.points} />
+          {metrics.data.points.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
+            <Gauge name="battery_percent" points={metrics.data.points} />
+          )}
           {metrics.data.points.some((p) => Number.isFinite(p.metrics.pool_data_percent)) && (
             <Gauge name="pool_data_percent" points={metrics.data.points} />
           )}

@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub type Metrics = BTreeMap<String, f64>;
 pub const KEYS: &[&str] = &[
+    "battery_percent",
+    "on_battery",
     "cpu_percent",
     "cpu_seconds",
     "memory_percent",
@@ -51,6 +53,7 @@ impl Sample {
     }
     /// # Errors
     /// Refuses unbounded cardinality, unknown names and invalid numbers.
+    #[allow(clippy::float_cmp)] // on_battery is an exact binary wire value.
     pub fn validate(&self) -> Result<(), &'static str> {
         if self.workspaces.len() > 32
             || self
@@ -63,6 +66,7 @@ impl Sample {
         for metrics in std::iter::once(&self.host).chain(self.workspaces.values()) {
             for (key, value) in metrics {
                 if !KEYS.contains(&key.as_str())
+                    || (key == "on_battery" && *value != 0.0 && *value != 1.0)
                     || !value.is_finite()
                     || *value < 0.0
                     || *value > 1e20
@@ -79,6 +83,21 @@ impl Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn battery_host_metrics_are_validated() {
+        let mut sample = Sample {
+            host: [("battery_percent".into(), 20.0), ("on_battery".into(), 1.0)].into(),
+            ..Default::default()
+        };
+        sample.validate().unwrap();
+        for invalid in [0.5, 2.0] {
+            sample.host.insert("on_battery".into(), invalid);
+            assert!(sample.validate().is_err());
+        }
+        sample.host.insert("on_battery".into(), 0.0);
+        sample.host.insert("battery_percent".into(), 100.01);
+        assert!(sample.validate().is_err());
+    }
     #[test]
     fn boundary_validation() {
         let mut s = Sample::default();

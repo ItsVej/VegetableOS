@@ -211,6 +211,80 @@ fn cpu() -> Result<(f64, f64), String> {
     }
     Ok((values.iter().sum(), values[3] + values[4]))
 }
+/// Optional sysfs counters; missing or malformed files never fail host collection.
+fn battery_metrics(root: &std::path::Path) -> Metrics {
+    let mut metrics = Metrics::new();
+    let Ok(entries) = fs::read_dir(root) else {
+        return metrics;
+    };
+    let mut batteries = Vec::new();
+    let mut online = false;
+    let mut supply_present = false;
+    let mut supply_unknown = false;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let text = |name: &str| {
+            fs::read_to_string(path.join(name))
+                .ok()
+                .map(|s| s.trim().to_owned())
+        };
+        let kind = text("type");
+        if kind.as_deref() == Some("Battery")
+            && entry.file_name().to_string_lossy().starts_with("BAT")
+        {
+            if text("present").as_deref() == Some("0") {
+                continue;
+            }
+            batteries.push((text("capacity"), text("status")));
+        } else if kind
+            .as_deref()
+            .is_some_and(|k| k == "Mains" || k.starts_with("USB"))
+        {
+            supply_present = true;
+            match text("online").as_deref() {
+                Some("1") => online = true,
+                Some("0") => {}
+                _ => supply_unknown = true,
+            }
+        }
+    }
+    if batteries.is_empty() {
+        return metrics;
+    }
+    // Use the lowest reported battery level on machines with multiple batteries.
+    if let Some(percent) = batteries
+        .iter()
+        .filter_map(|(capacity, _)| {
+            capacity
+                .as_ref()?
+                .parse::<f64>()
+                .ok()
+                .filter(|v| v.is_finite() && (0.0..=100.0).contains(v))
+        })
+        .reduce(f64::min)
+    {
+        metrics.insert("battery_percent".into(), percent);
+    }
+    if batteries
+        .iter()
+        .any(|(_, s)| s.as_deref() == Some("Discharging"))
+    {
+        metrics.insert("on_battery".into(), 1.0);
+    } else if batteries
+        .iter()
+        .any(|(_, s)| s.as_deref() == Some("Charging"))
+    {
+        metrics.insert("on_battery".into(), 0.0);
+    } else if supply_present
+        && !supply_unknown
+        && batteries
+            .iter()
+            .all(|(_, s)| matches!(s.as_deref(), Some("Charging" | "Full" | "Not charging")))
+    {
+        metrics.insert("on_battery".into(), if online { 0.0 } else { 1.0 });
+    }
+    metrics
+}
 #[allow(clippy::cast_precision_loss)] // Advisory byte percentages tolerate floating-point rounding.
 pub(crate) fn collect() -> Result<Sample, String> {
     let mut host = Metrics::new();
@@ -280,6 +354,9 @@ pub(crate) fn collect() -> Result<Sample, String> {
     if let Ok(Some(percent)) = spend() {
         host.insert("spend_percent".into(), percent);
     }
+    host.extend(battery_metrics(std::path::Path::new(
+        "/sys/class/power_supply",
+    )));
     let workspaces = optional_workspaces(workspace_metrics());
     let sample = Sample { host, workspaces };
     sample.validate()?;
@@ -461,5 +538,72 @@ mod tests {
             openmetrics(&fixture.replace(" 3\n", " NaN\n")).unwrap()["vm"]["cpu_seconds"],
             2.0
         );
+    }
+}
+
+#[cfg(test)]
+mod battery_tests {
+    use super::*;
+    #[test]
+    fn battery_status_without_supply_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let bat = dir.path().join("BAT0");
+        fs::create_dir(&bat).unwrap();
+        fs::write(bat.join("type"), "Battery").unwrap();
+        for status in ["Charging", "Full", "Not charging"] {
+            fs::write(bat.join("status"), status).unwrap();
+            let metrics = battery_metrics(dir.path());
+            assert_eq!(
+                metrics.get("on_battery"),
+                if status == "Charging" {
+                    Some(&0.0)
+                } else {
+                    None
+                }
+            );
+        }
+    }
+    #[test]
+    fn sysfs_fixtures() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let write = |device: &str, key: &str, value: &str| {
+            fs::create_dir_all(root.join(device)).unwrap();
+            fs::write(root.join(device).join(key), value).unwrap();
+        };
+        write("AC", "type", "Mains\n");
+        write("AC", "online", "1\n");
+        assert!(battery_metrics(root).is_empty());
+        write("BAT0", "type", "Battery\n");
+        write("BAT0", "capacity", "1\n");
+        write("BAT0", "status", "Charging\n");
+        assert_eq!(
+            battery_metrics(root),
+            [("battery_percent".into(), 1.0), ("on_battery".into(), 0.0)].into()
+        );
+        write("BAT0", "status", "Discharging");
+        assert_eq!(battery_metrics(root).get("on_battery"), Some(&1.0));
+        fs::remove_file(root.join("BAT0/status")).unwrap();
+        assert!(!battery_metrics(root).contains_key("on_battery"));
+        write("BAT0", "status", "Discharging");
+        write("AC", "online", "0");
+        assert_eq!(battery_metrics(root).get("on_battery"), Some(&1.0));
+        write("ucsi-source", "type", "USB_PD");
+        write("ucsi-source", "online", "1");
+        assert_eq!(battery_metrics(root).get("on_battery"), Some(&1.0));
+        write("BAT0", "status", "Charging");
+        assert_eq!(battery_metrics(root).get("on_battery"), Some(&0.0));
+        fs::remove_file(root.join("ucsi-source/online")).unwrap();
+        assert_eq!(battery_metrics(root).get("on_battery"), Some(&0.0));
+        write("ucsi-source", "online", "0");
+        fs::remove_file(root.join("BAT0/capacity")).unwrap();
+        fs::remove_file(root.join("BAT0/status")).unwrap();
+        assert!(battery_metrics(root).is_empty());
+        for invalid in ["NaN", "-1", "101", "invalid"] {
+            write("BAT0", "capacity", invalid);
+            assert!(!battery_metrics(root).contains_key("battery_percent"));
+        }
+        write("BAT0", "present", "0");
+        assert!(battery_metrics(root).is_empty());
     }
 }

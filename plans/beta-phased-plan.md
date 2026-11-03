@@ -2287,7 +2287,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
 
 Stack: `vob-p9-soak`  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t15-gate`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t17-gate`
 
 - [ ] #VOBP9T1 Add the itest suite `drills-all`, which automates:
   - disk-full;
@@ -2358,7 +2358,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T3; `code-review`; whether the data supports the §6 "Use" criteria).
   - Commit: `#VOBP9T3: Record soak summary`
 
-- #VOBP9T4 Retired (never used). The Phase 9 gate is #VOBP9T15.
+- #VOBP9T4 Retired (never used). The Phase 9 gate is #VOBP9T17.
 
 - [ ] #VOBP9T5 Redesign Canopy. Implement the approved owner-dashboard mockup in `apps/ui`, with Today, Approvals, Garden, Assistant and Settings routes. Preserve all API and passkey security paths.
   - Exit: every existing feature remains reachable; responsive light/dark UI and sign-in-only state match the mockup.
@@ -2377,7 +2377,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T5; `code-review`; feature reachability, accessibility and unchanged signing paths).
   - Commit: `#VOBP9T5: Redesign Canopy`
 
-- #VOBP9T6 Retired (never used). The Phase 9 gate is #VOBP9T15.
+- #VOBP9T6 Retired (never used). The Phase 9 gate is #VOBP9T17.
 
 - [ ] #VOBP9T7 Add fleet updates. Implement decision 54: signed digest-only OS updates,
   node-verified batch approval, rolling apply with hub last, checkpointed workspace packages,
@@ -2405,7 +2405,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
     self-update and per-node package failure reporting. Hardware-only checks remain
     explicitly listed in `docs/updates.md`.
 
-- #VOBP9T8 Retired (never used). The Phase 9 gate is #VOBP9T15.
+- #VOBP9T8 Retired (never used). The Phase 9 gate is #VOBP9T17.
 
 - [ ] #VOBP9T9 Owner user and operator shell. Depends on #VOBP9T7.
   - Evidence: config, firstboot, SSH policy and migration hermetic tests; local `mise run check`. Installed boot and migration remain bench checks.
@@ -2421,7 +2421,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: pending parent review; no review was run by this implementation child.
   - Commit: `#VOBP9T9: Add the owner user and operator shell`
 
-- #VOBP9T10 Retired (never used). The Phase 9 gate is #VOBP9T15.
+- #VOBP9T10 Retired (never used). The Phase 9 gate is #VOBP9T17.
 
 - [ ] #VOBP9T11 Start Incus at boot behind the fence and keep monitoring alive. Depends on #VOBP9T9. Found on the first real hub install: after a reboot nothing started Incus (disabled by design), so monitoring failed and the hub reported itself offline.
   - Evidence: boot unit ordering and refusal-before-start tests; monitoring host-only samples with unknown workspaces; hub rollup does not mark the node offline or raise missing-workspace alerts; local `mise run check`. Live boot under SELinux remains a bench check.
@@ -2468,7 +2468,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: pending parent re-review after round 1 fixes.
   - Commit: `#VOBP9T12: Start work from Canopy`
 
-- #VOBP9T13 Retired (never used). The Phase 9 gate is #VOBP9T15.
+- #VOBP9T13 Retired (never used). The Phase 9 gate is #VOBP9T17.
 
 - [ ] #VOBP9T14 Keep nodes awake. Depends on #VOBP9T12. Nodes are always-on appliances, often spare laptops with the lid closed; Fedora's default suspends on lid close, which took the first real hub offline. The same PR stops the serial login prompt from restarting every few seconds on laptops without a UART.
   - Evidence: image checks read the merged logind and sleep configuration (`systemd-analyze cat-config`) for all eight `Handle*`/`IdleAction` keys and the four `Allow*=no` keys, require the masked sleep targets and the serial-getty UART guard; on the real hub the guard skipped a typeless ttyS0 with result `exec-condition` and no restarts; local `mise run check`. A lid-close test on the real hub remains a live check.
@@ -2487,7 +2487,24 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T14; `code-review`; no path left that suspends a node).
   - Commit: `#VOBP9T14: Keep nodes awake`
 
-- [ ] #VOBP9T15 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12 and #VOBP9T14.
+- #VOBP9T15 Retired (never used). The Phase 9 gate is #VOBP9T17.
+
+- [ ] #VOBP9T16 Warn when a node runs on battery. Depends on #VOBP9T14.
+  - Evidence: fixture sysfs parsing, inclusive alert thresholds, firing values and recovery, push payloads and UI copy tests; local `mise run check`. Live charger and phone push checks remain required.
+  - PR: advisory battery monitoring.
+    - **Changed:** node sysfs collection, monitoring metric allowlist, hub battery alerts and push routing, Canopy alert copy and machine battery percentage, monitoring docs.
+    - **Not changed:** control operations and power policy.
+    - **Risks:** unavailable sysfs readings retain active battery alerts. Discharging warns even with an online charger; low-charge recovery uses hysteresis (above 25% if fired on battery, above 15% if fired and still charging).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[Host power supply sysfs] --> M[Optional battery metrics] --> R[Hub advisory rules]
+        R --> A[Active alerts and recovery] --> U[Canopy and push]
+      ```
+  - Opus review: OPUS(#VOBP9T16; `code-review`; battery readings and alerts remain advisory).
+  - Commit: `#VOBP9T16: Warn when a node runs on battery`
+
+- [ ] #VOBP9T17 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -2501,10 +2518,10 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P9 T1..T3, T5, T7, T9, T11, T12 and T14] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
+        S[P9 T1..T3, T5, T7, T9, T11, T12, T14 and T16] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
       ```
-  - Opus review: OPUS(#VOBP9T15; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP9T15: Record independent Phase 9 review`
+  - Opus review: OPUS(#VOBP9T17; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP9T17: Record independent Phase 9 review`
 
 ## Phase 10: Vej report, exit evidence, next step (week 10)
 

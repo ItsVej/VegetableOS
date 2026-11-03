@@ -15,6 +15,17 @@ pub fn rules(sample: &Sample) -> Vec<(String, &'static str)> {
     if at("spend_percent", 90.0) {
         alerts.push((String::new(), "spend_near_ceiling"));
     }
+    let on_battery = sample.host.get("on_battery") == Some(&1.0);
+    if on_battery {
+        alerts.push((String::new(), "on_battery"));
+    }
+    if sample
+        .host
+        .get("battery_percent")
+        .is_some_and(|v| *v <= if on_battery { 20.0 } else { 10.0 })
+    {
+        alerts.push((String::new(), "battery_low"));
+    }
     alerts
 }
 /// Monitoring persists transition IDs; Web Push and the owner UI share these IDs.
@@ -43,5 +54,33 @@ mod tests {
             s.host.insert(key.into(), threshold);
             assert_eq!(rules(&s)[0].1, rule);
         }
+    }
+}
+
+#[cfg(test)]
+mod battery_tests {
+    use super::*;
+    #[test]
+    fn inclusive_battery_thresholds() {
+        for (power, percent, low) in [
+            (1.0, 20.01, false),
+            (1.0, 20.0, true),
+            (0.0, 10.01, false),
+            (0.0, 10.0, true),
+            (0.0, 1.0, true),
+        ] {
+            let sample = Sample {
+                host: [
+                    ("on_battery".into(), power),
+                    ("battery_percent".into(), percent),
+                ]
+                .into(),
+                ..Default::default()
+            };
+            let alerts = rules(&sample);
+            assert_eq!(alerts.iter().any(|(_, r)| *r == "on_battery"), power > 0.0);
+            assert_eq!(alerts.iter().any(|(_, r)| *r == "battery_low"), low);
+        }
+        assert!(rules(&Sample::default()).is_empty());
     }
 }

@@ -124,3 +124,10 @@ it("scrolls to a notification alert after delayed measurements load", async () =
     history.replaceState(null, "", "/");
   }
 });
+
+it.each([5, 20, 20.01, 100])("marks battery attention only at or below 20 percent (%s)", (percent) => {
+  const { container } = render(
+    <Gauge name="battery_percent" points={[{ observed_at: 1, metrics: { battery_percent: percent } }]} />,
+  );
+  expect(container.querySelector(".metric-card")?.classList.contains("attention")).toBe(percent <= 20);
+});

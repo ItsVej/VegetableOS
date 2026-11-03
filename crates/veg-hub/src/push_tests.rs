@@ -111,6 +111,8 @@ fn endpoints_payloads_urgency_and_digest() {
     for kind in [
         AlertKind::Pool,
         AlertKind::Memory,
+        AlertKind::OnBattery,
+        AlertKind::BatteryLow,
         AlertKind::Offline,
         AlertKind::Stuck,
         AlertKind::Spend,

@@ -481,7 +481,14 @@ export interface paths {
                 /** @description Start time; null for legacy active alerts whose history has expired. */
                 observed_at: number | null;
                 /** @enum {string} */
-                rule: "pool" | "memory_pressure" | "spend_near_ceiling" | "stuck_vm" | "node_offline";
+                rule:
+                  | "on_battery"
+                  | "battery_low"
+                  | "pool"
+                  | "memory_pressure"
+                  | "spend_near_ceiling"
+                  | "stuck_vm"
+                  | "node_offline";
                 workspace: string;
               }[];
               alerts: {
@@ -490,6 +497,10 @@ export interface paths {
                 observed_at: number;
                 /** @enum {string} */
                 rule:
+                  | "on_battery"
+                  | "battery_low"
+                  | "on_battery_recovered"
+                  | "battery_low_recovered"
                   | "pool"
                   | "memory_pressure"
                   | "spend_near_ceiling"
@@ -1777,7 +1788,14 @@ export interface paths {
                 /** @description Start time; null for legacy active alerts whose history has expired. */
                 observed_at: number | null;
                 /** @enum {string} */
-                rule: "pool" | "memory_pressure" | "spend_near_ceiling" | "stuck_vm" | "node_offline";
+                rule:
+                  | "on_battery"
+                  | "battery_low"
+                  | "pool"
+                  | "memory_pressure"
+                  | "spend_near_ceiling"
+                  | "stuck_vm"
+                  | "node_offline";
                 workspace: string;
               }[];
               alerts: {
@@ -1786,6 +1804,10 @@ export interface paths {
                 observed_at: number;
                 /** @enum {string} */
                 rule:
+                  | "on_battery"
+                  | "battery_low"
+                  | "on_battery_recovered"
+                  | "battery_low_recovered"
                   | "pool"
                   | "memory_pressure"
                   | "spend_near_ceiling"

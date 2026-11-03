@@ -57,3 +57,32 @@ credentials, validates the exact node argument, and reads `Store::query` through
 `rollup::run`. Fleet clients have fleet read scope; workspace selectors and extra
 arguments are rejected. The monitoring query performs no writes or approvals;
 MCP admission and audit state still update separately.
+
+## Battery monitoring — #VOBP9T16
+
+Laptop hosts read `/sys/class/power_supply`: BAT* devices of type `Battery`
+provide `battery_percent` from `capacity` (0–100). With multiple batteries the
+lowest available percentage is used. An explicitly absent battery is skipped.
+`on_battery` is 1 whenever a battery reports `Discharging`, even with an online
+Mains or USB supply (a weak charger can fail to keep up). For Charging, Full
+or Not charging, it is 0 with an online supply and 1 without one. Missing status or supply online
+files omit this metric when the power source cannot be determined. Missing or
+malformed capacity omits the percentage. Desktops emit neither key. These fixed
+keys use the existing bounded sample and validation rules; no device names enter
+telemetry. Wattage is not collected.
+
+The advisory `on_battery` rule fires at 1. `battery_low` fires at or below 20%
+while on battery, or at or below 10% regardless of charger state: a weak charger
+can still allow discharge. Both use the existing active-alert firing measurements,
+one-time transitions, `on_battery_recovered` / `battery_low_recovered` events and
+immediate generic Web Push notifications. Missing power-state or capacity readings
+retain existing battery alerts rather than announcing recovery. Explicit
+`on_battery=0` recovers that alert. A low alert fired on battery recovers only
+above 25%, even after plugging in; one fired while charging recovers above 15%
+while charging, or above 25% if now on battery. This prevents plugging in at
+11–20% from clearing an alert fired on battery. They never invoke controls.
+
+Live checks: compare the host sysfs readings to Canopy's Machines/Garden battery
+percentage; unplug and reconnect the laptop's own charger and a USB-C PD supply.
+Confirm the battery alert and recovery, and phone push delivery. Use synthetic
+samples for low-charge thresholds rather than deliberately draining the hub.

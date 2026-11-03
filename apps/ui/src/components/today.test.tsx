@@ -1,6 +1,8 @@
 import { alertBody, alertTitle } from "./today";
 
 it.each([
+  ["on_battery", "Carrot is running on battery (20%)", /Check the charger.*own power adapter/],
+  ["battery_low", "Carrot’s battery is low (20%)", /switch off.*battery runs out.*own charger/],
   ["node_offline", "Carrot stopped reporting", /Last seen.*power and network/s],
   ["memory_pressure", "Carrot is short on memory", /Memory pressure.*running tasks/],
   ["pool", "Carrot’s workspace disk is 87% full", /storage.*metadata.*snapshot/],
@@ -11,9 +13,14 @@ it.each([
   ],
   ["stuck_vm", "Task in ws-build on Carrot may be stuck", /task in workspace ‘ws-build’.*five minutes/],
 ])("explains %s with specific title and action", (rule, title, body) => {
-  expect(alertTitle("Carrot", rule, { pool_data_percent: 82, pool_metadata_percent: 87 }, "ws-build")).toBe(
-    title,
-  );
+  expect(
+    alertTitle(
+      "Carrot",
+      rule,
+      { pool_data_percent: 82, pool_metadata_percent: 87, battery_percent: 20 },
+      "ws-build",
+    ),
+  ).toBe(title);
   expect(alertBody(rule, "ws-build", 1700000000)).toMatch(body);
 });
 
@@ -43,6 +50,8 @@ afterEach(() => {
 it("renders and counts only active alerts, using the outage's original last-seen time", async () => {
   const started = 1700000000;
   const recoveries = [
+    "on_battery_recovered",
+    "battery_low_recovered",
     "node_recovered",
     "pool_recovered",
     "memory_pressure_recovered",

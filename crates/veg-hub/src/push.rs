@@ -44,6 +44,8 @@ fn decode(s: &str) -> Result<Vec<u8>> {
 pub enum AlertKind {
     Pool,
     Memory,
+    OnBattery,
+    BatteryLow,
     Offline,
     Stuck,
     Spend,

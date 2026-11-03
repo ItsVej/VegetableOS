@@ -51,6 +51,8 @@ pub async fn run<T: Send + 'static>(
                 use crate::push::AlertKind;
                 let kind = match rule.trim_end_matches("_recovered") {
                     "pool" => AlertKind::Pool,
+                    "on_battery" => AlertKind::OnBattery,
+                    "battery_low" => AlertKind::BatteryLow,
                     "memory_pressure" => AlertKind::Memory,
                     "spend_near_ceiling" => AlertKind::Spend,
                     "stuck_vm" => AlertKind::Stuck,
@@ -77,7 +79,8 @@ impl Store {
             CREATE TABLE IF NOT EXISTS missing(node TEXT NOT NULL,workspace TEXT NOT NULL,since INTEGER NOT NULL,PRIMARY KEY(node,workspace));").map_err(|e|e.to_string())?;
         // Existing active rows may predate retained history. Preserve unknown start
         // times and measurements rather than claiming a later sample caused them.
-        db.execute_batch("CREATE TABLE IF NOT EXISTS active_details(node TEXT,workspace TEXT,rule TEXT,id INTEGER,observed INTEGER,metrics TEXT NOT NULL,PRIMARY KEY(node,workspace,rule));
+        db.execute_batch("CREATE TABLE IF NOT EXISTS power_recovery(node TEXT PRIMARY KEY, samples INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS active_details(node TEXT,workspace TEXT,rule TEXT,id INTEGER,observed INTEGER,metrics TEXT NOT NULL,PRIMARY KEY(node,workspace,rule));
             INSERT OR IGNORE INTO active_details SELECT a.node,a.workspace,a.rule,h.id,h.observed,'{}' FROM active a LEFT JOIN alerts h ON h.id=(SELECT max(id) FROM alerts WHERE node=a.node AND workspace=a.workspace AND rule=a.rule);").map_err(|e| e.to_string())?;
         Ok(Self {
             db,
@@ -430,6 +433,55 @@ fn transitions(
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| e.to_string())?;
     drop(stmt);
+    // Three consecutive external-power readings prevent charger flapping from
+    // producing a fire/recovery push on every telemetry sample. Missing data resets.
+    if sample.host.get("on_battery") == Some(&0.0) {
+        db.execute("INSERT INTO power_recovery VALUES (?,1) ON CONFLICT(node) DO UPDATE SET samples=MIN(samples+1,3)", [node]).map_err(|e| e.to_string())?;
+    } else {
+        db.execute("DELETE FROM power_recovery WHERE node=?", [node])
+            .map_err(|e| e.to_string())?;
+    }
+    let power_samples: i64 = db
+        .query_row(
+            "SELECT samples FROM power_recovery WHERE node=?",
+            [node],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?
+        .unwrap_or(0);
+    let mut current = current.to_vec();
+    for (workspace, rule) in &previous {
+        if !workspace.is_empty() {
+            continue;
+        }
+        let retain = match rule.as_str() {
+            "on_battery" => power_samples < 3,
+            "battery_low" => {
+                let firing: String = db.query_row(
+                    "SELECT metrics FROM active_details WHERE node=? AND workspace='' AND rule='battery_low'",
+                    [node], |r| r.get(0),
+                ).map_err(|e| e.to_string())?;
+                let firing: Value = serde_json::from_str(&firing).map_err(|e| e.to_string())?;
+                // An alert fired while discharging keeps its recovery threshold after plugging in.
+                let threshold =
+                    if firing["on_battery"] == 1.0 || sample.host.get("on_battery") == Some(&1.0) {
+                        25.0
+                    } else {
+                        15.0
+                    };
+                !sample.host.contains_key("on_battery")
+                    || sample
+                        .host
+                        .get("battery_percent")
+                        .is_none_or(|v| *v <= threshold)
+            }
+            _ => false,
+        };
+        if retain && !current.iter().any(|(w, r)| w == workspace && r == rule) {
+            current.push((workspace.clone(), rule.as_str()));
+        }
+    }
     for (workspace, rule) in &previous {
         if !current.iter().any(|(w, r)| w == workspace && r == rule) {
             record(db, node, workspace, &format!("{rule}_recovered"), now)?;
@@ -442,7 +494,7 @@ fn transitions(
     }
     db.execute("DELETE FROM active WHERE node=?", [node])
         .map_err(|e| e.to_string())?;
-    for (workspace, rule) in current {
+    for (workspace, rule) in &current {
         if !previous.iter().any(|(w, r)| w == workspace && r == rule) {
             record(db, node, workspace, rule, now)?;
             let metrics = if workspace.is_empty() {
@@ -513,6 +565,8 @@ mod tests {
         let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
         let mut sample = Sample {
             host: [
+                ("on_battery".into(), 1.0),
+                ("battery_percent".into(), 20.0),
                 ("pool_data_percent".into(), 87.0),
                 ("memory_psi".into(), 12.0),
                 ("spend_percent".into(), 95.0),
@@ -527,7 +581,7 @@ mod tests {
             db.ingest("node", &sample, t).unwrap();
         }
         let active = db.query("node", None).unwrap()["active_alerts"].clone();
-        assert_eq!(active.as_array().unwrap().len(), 4);
+        assert_eq!(active.as_array().unwrap().len(), 6);
         let pool = active
             .as_array()
             .unwrap()
@@ -548,7 +602,21 @@ mod tests {
             .unwrap();
         assert_eq!(offline["last_seen"], 1301);
         assert_eq!(offline["observed_at"], 1481);
-        db.ingest("node", &Sample::default(), 1482).unwrap();
+        db.ingest(
+            "node",
+            &Sample {
+                host: [("on_battery".into(), 0.0), ("battery_percent".into(), 26.0)].into(),
+                ..Default::default()
+            },
+            1482,
+        )
+        .unwrap();
+        let charging = Sample {
+            host: [("on_battery".into(), 0.0), ("battery_percent".into(), 26.0)].into(),
+            ..Default::default()
+        };
+        db.ingest("node", &charging, 1483).unwrap();
+        db.ingest("node", &charging, 1484).unwrap();
         assert!(
             db.query("node", None).unwrap()["active_alerts"]
                 .as_array()
@@ -557,6 +625,8 @@ mod tests {
         );
         let history = db.notifications("node", 0).unwrap();
         for rule in [
+            "on_battery_recovered",
+            "battery_low_recovered",
             "node_recovered",
             "pool_recovered",
             "memory_pressure_recovered",
@@ -842,5 +912,127 @@ mod restart_push_tests {
             2
         );
         assert!(later.iter().any(|(_, rule)| rule == "node_recovered"));
+    }
+}
+
+#[cfg(test)]
+mod battery_tests {
+    use super::*;
+    #[test]
+    fn flapping_charger_produces_one_push_until_stable_recovery() {
+        let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
+        for (i, power) in [1.0, 0.0, 1.0, 0.0, 1.0, 0.0].into_iter().enumerate() {
+            let sample = Sample {
+                host: [("on_battery".into(), power)].into(),
+                ..Default::default()
+            };
+            db.ingest("node", &sample, 1000 + i64::try_from(i).unwrap())
+                .unwrap();
+        }
+        assert_eq!(db.active_alerts("node", None).unwrap().len(), 1);
+        assert_eq!(db.push_events(0).unwrap().len(), 1);
+    }
+    #[test]
+    fn battery_hysteresis_and_missing_readings() {
+        for (firing_power, firing_percent, recovery) in [(1.0, 20.0, 25.0), (0.0, 10.0, 15.0)] {
+            let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
+            let mut sample = Sample {
+                host: [
+                    ("on_battery".into(), firing_power),
+                    ("battery_percent".into(), firing_percent),
+                ]
+                .into(),
+                ..Default::default()
+            };
+            db.ingest("node", &sample, 1000).unwrap();
+            let initial = db.query("node", None).unwrap()["active_alerts"].clone();
+            db.ingest("node", &Sample::default(), 1001).unwrap();
+            assert_eq!(db.query("node", None).unwrap()["active_alerts"], initial);
+            sample.host.remove("on_battery");
+            sample.host.insert("battery_percent".into(), 100.0);
+            db.ingest("node", &sample, 1002).unwrap();
+            assert_eq!(db.query("node", None).unwrap()["active_alerts"], initial);
+            sample.host.insert("on_battery".into(), 0.0);
+            sample.host.insert("battery_percent".into(), recovery);
+            db.ingest("node", &sample, 1003).unwrap();
+            db.ingest("node", &sample, 1004).unwrap();
+            for (offset, percent) in [11.0, 15.0, recovery].into_iter().enumerate() {
+                sample.host.insert("battery_percent".into(), percent);
+                db.ingest("node", &sample, 1005 + i64::try_from(offset).unwrap())
+                    .unwrap();
+                let active = db.query("node", None).unwrap()["active_alerts"].clone();
+                assert_eq!(active.as_array().unwrap().len(), 1);
+                assert_eq!(active[0]["rule"], "battery_low");
+            }
+            sample
+                .host
+                .insert("battery_percent".into(), recovery + 0.01);
+            db.ingest("node", &sample, 1010).unwrap();
+            assert!(
+                db.query("node", None).unwrap()["active_alerts"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        // Charging alerts also need the higher recovery boundary after unplugging.
+        let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let mut sample = Sample {
+            host: [("on_battery".into(), 0.0), ("battery_percent".into(), 10.0)].into(),
+            ..Default::default()
+        };
+        db.ingest("node", &sample, 1000).unwrap();
+        sample.host.insert("on_battery".into(), 1.0);
+        for (offset, percent) in [20.0, 25.0, 25.01].into_iter().enumerate() {
+            sample.host.insert("battery_percent".into(), percent);
+            db.ingest("node", &sample, 1001 + i64::try_from(offset).unwrap())
+                .unwrap();
+            let active = db.query("node", None).unwrap()["active_alerts"].clone();
+            assert_eq!(
+                active
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|a| a["rule"] == "battery_low"),
+                percent <= 25.0
+            );
+        }
+    }
+    #[test]
+    fn battery_firing_values_recovery_and_push_events() {
+        let mut db = Store::open(std::path::Path::new(":memory:")).unwrap();
+        let mut sample = Sample {
+            host: [("on_battery".into(), 1.0), ("battery_percent".into(), 20.0)].into(),
+            ..Default::default()
+        };
+        db.ingest("node", &sample, 1000).unwrap();
+        let active = db.query("node", None).unwrap()["active_alerts"].clone();
+        assert_eq!(active.as_array().unwrap().len(), 2);
+        for alert in active.as_array().unwrap() {
+            assert_eq!(alert["metrics"]["battery_percent"], 20.0);
+        }
+        sample.host.insert("battery_percent".into(), 19.0);
+        db.ingest("node", &sample, 1001).unwrap();
+        assert_eq!(db.query("node", None).unwrap()["active_alerts"], active);
+        sample.host.insert("on_battery".into(), 0.0);
+        sample.host.insert("battery_percent".into(), 26.0);
+        db.ingest("node", &sample, 1002).unwrap();
+        db.ingest("node", &sample, 1003).unwrap();
+        db.ingest("node", &sample, 1004).unwrap();
+        assert!(
+            db.query("node", None).unwrap()["active_alerts"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        let events = db.push_events(0).unwrap();
+        for rule in [
+            "on_battery",
+            "battery_low",
+            "on_battery_recovered",
+            "battery_low_recovered",
+        ] {
+            assert_eq!(events.iter().filter(|(_, r)| r == rule).count(), 1);
+        }
     }
 }

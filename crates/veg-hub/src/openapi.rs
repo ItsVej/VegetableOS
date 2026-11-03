@@ -75,11 +75,11 @@ pub fn spec() -> Value {
         "node":{"type":"string"},"workspace":{"type":["string","null"]},"trust":{"const":"untrusted"},
         "workspaces":{"type":"array","maxItems":32,"items":{"type":"string"}},
         "points":{"type":"array","maxItems":2016,"items":{"type":"object","required":["observed_at","metrics"],"properties":{"observed_at":{"type":"integer"},"metrics":metrics}}},
-        "alerts":{"type":"array","maxItems":256,"items":{"type":"object","required":["id","node","workspace","rule","observed_at"],"properties":{"id":{"type":"integer"},"node":{"type":"string"},"workspace":{"type":"string"},"rule":{"type":"string","enum":["pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline","node_recovered","pool_recovered","memory_pressure_recovered","spend_near_ceiling_recovered","stuck_vm_recovered"]},"observed_at":{"type":"integer"}}}}
+        "alerts":{"type":"array","maxItems":256,"items":{"type":"object","required":["id","node","workspace","rule","observed_at"],"properties":{"id":{"type":"integer"},"node":{"type":"string"},"workspace":{"type":"string"},"rule":{"type":"string","enum":["on_battery","battery_low","on_battery_recovered","battery_low_recovered","pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline","node_recovered","pool_recovered","memory_pressure_recovered","spend_near_ceiling_recovered","stuck_vm_recovered"]},"observed_at":{"type":"integer"}}}}
     }});
     series["properties"]["active_alerts"] = json!({"type":"array","items":{"type":"object","required":["id","node","workspace","rule","observed_at","metrics","last_seen"],"properties":{
         "id":{"type":["integer","null"]},"node":{"type":"string"},"workspace":{"type":"string"},
-        "rule":{"type":"string","enum":["pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline"]},
+        "rule":{"type":"string","enum":["on_battery","battery_low","pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline"]},
         "observed_at":{"type":["integer","null"],"description":"Start time; null for legacy active alerts whose history has expired."},
         "metrics":metrics,"last_seen":{"type":["integer","null"],"description":"Last reporting time at the start of an active outage."}
     }}});

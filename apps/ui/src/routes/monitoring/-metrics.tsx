@@ -11,6 +11,8 @@ type Series = {
 };
 const labels: Record<string, string> = {
   cpu_percent: "CPU (%)",
+  battery_percent: "Battery (%)",
+  on_battery: "Running on battery",
   memory_percent: "Memory (%)",
   memory_psi: "Memory pressure (%)",
   cpu_psi: "CPU pressure (%)",
@@ -37,13 +39,16 @@ export function Gauge({ name, points }: { name: string; points: Point[] }) {
   const max = Math.max(...values);
   const percentage = name.endsWith("percent") || name.endsWith("psi");
   const scale = percentage ? 100 : Math.max(1, max);
-  const threshold = name.startsWith("pool_")
-    ? 80
-    : name === "memory_psi"
-      ? 10
-      : name === "spend_percent"
-        ? 90
-        : undefined;
+  const battery = name === "battery_percent";
+  const threshold = battery
+    ? 20
+    : name.startsWith("pool_")
+      ? 80
+      : name === "memory_psi"
+        ? 10
+        : name === "spend_percent"
+          ? 90
+          : undefined;
   const rounded = (value: number) => value.toLocaleString(undefined, { maximumFractionDigits: 2 });
   const plotted = values
     .map((v, i) => `${(i / Math.max(1, values.length - 1)) * 200},${40 - (v / scale) * 38}`)
@@ -51,13 +56,14 @@ export function Gauge({ name, points }: { name: string; points: Point[] }) {
   return (
     <div
       data-metric={name}
-      className={`metric-card${threshold !== undefined && last >= threshold ? " attention" : ""}`}
+      className={`metric-card${threshold !== undefined && (battery ? last <= threshold : last >= threshold) ? " attention" : ""}`}
     >
       <p>
         {(
           {
             cpu_percent: "CPU",
             memory_percent: "Memory",
+            battery_percent: "Battery",
             pool_data_percent: "Disk",
             disk_percent: "Disk",
           } as Record<string, string>
@@ -80,9 +86,9 @@ export function Gauge({ name, points }: { name: string; points: Point[] }) {
           aria-label={labels[name]}
           min={0}
           max={100}
-          low={threshold === undefined ? undefined : 0}
-          high={threshold}
-          optimum={threshold === undefined ? undefined : 0}
+          low={battery ? 20 : threshold === undefined ? undefined : 0}
+          high={battery ? 25 : threshold}
+          optimum={battery ? 100 : threshold === undefined ? undefined : 0}
           value={last}
         >
           {last}%
