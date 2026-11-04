@@ -2549,7 +2549,13 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Test identity drift, stop/delete ordering, panic/restore barriers, owner-only routing, closed diagnostics, confirmation and partial-machine failure. Run the full local gate; no image build.
   - Commit: `#VOBP9T53: Add a workspaces overview and delete in Canopy`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52 and #VOBP9T53.
+- [ ] #VOBP9T54 Manage fleet skills and AGENTS.md from Canopy. Depends on #VOBP9T12 and #VOBP4T3.
+  - Decision 59: owner-session settings manage exact Git commit skill pins and fleet instructions without a passkey; fleet MCP and Assistant cannot mutate them.
+  - Host fetch validates HTTPS repositories, bounded skill trees and SKILL.md; nodes sync running workspaces and refresh all CLI locations on start.
+  - Tests: hostile URLs/trees, pinning, owner-only routes, MCP exclusion, delivery/removal and Canopy flows; full local gate.
+  - Commit: `#VOBP9T54: Manage fleet skills and AGENTS.md from Canopy`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53 and #VOBP9T54.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

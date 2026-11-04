@@ -13,6 +13,7 @@ mod garm;
 mod github;
 mod incus;
 mod init;
+mod instructions;
 mod metrics;
 mod model_login;
 mod monitoring;
@@ -33,6 +34,7 @@ mod vsock;
 mod workspace;
 mod workspace_delete;
 
+#[allow(clippy::too_many_lines)] // Keep the closed CLI dispatch together.
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
     let result = if args
@@ -105,6 +107,8 @@ fn main() -> std::process::ExitCode {
         export::run(&args[1..])
     } else if args.first().is_some_and(|s| s == "approve") {
         approve::run(&args[1..])
+    } else if args == ["instructions-stdin"] {
+        instructions::from_stdin().map(|v| println!("{v}"))
     } else if args.first().is_some_and(|s| s == "control") {
         if args == ["control", "socket"] {
             control::serve()

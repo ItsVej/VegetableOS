@@ -87,6 +87,9 @@ fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, Str
     )?;
     write!(stream,"POST /nodes/{}/{route} HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",tls.node_id,body.len()).map_err(|e|e.to_string())?;
     stream.write_all(&body).map_err(|e| e.to_string())?;
+    receive(&mut stream)
+}
+fn receive(stream: &mut impl Read) -> Result<serde_json::Value, String> {
     let mut header = Vec::new();
     while !header.ends_with(b"\r\n\r\n") {
         let mut byte = [0];
@@ -101,6 +104,14 @@ fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, Str
     if header.starts_with(b"HTTP/1.1 204 ") {
         return Ok(serde_json::Value::Null);
     }
+    // Only deterministic body rejections drop a reply; retrying them loops forever.
+    // Anything else (403 during re-adoption, 408, 429, 5xx) keeps it for retry.
+    if [400, 413, 415, 422]
+        .iter()
+        .any(|code| header.starts_with(format!("HTTP/1.1 {code} ").as_bytes()))
+    {
+        return Err("hub rejected control reply (4xx)".into());
+    }
     if !header.starts_with(b"HTTP/1.1 200 ") {
         return Err("hub refused node request".into());
     }
@@ -112,7 +123,7 @@ fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, Str
                 .filter(|(k, _)| k.eq_ignore_ascii_case("content-length"))
                 .and_then(|(_, v)| v.trim().parse::<usize>().ok())
         })
-        .filter(|n| *n <= 16384)
+        .filter(|n| *n <= 1024 * 1024)
         .ok_or("unbounded hub response")?;
     let mut bytes = vec![0; size];
     stream
@@ -214,6 +225,16 @@ impl Agent {
         }
         expire_device_reply(&mut self.reply);
         let delivery = send(&self.reply);
+        if delivery
+            .as_ref()
+            .is_err_and(|e| e == "hub rejected control reply (4xx)")
+        {
+            eprintln!(
+                "warning: dropping control reply {} rejected by hub (4xx)",
+                self.reply["id"].as_str().unwrap_or("unknown")
+            );
+            self.reply = serde_json::Value::Null;
+        }
         // A device code is never retained for retry after a failed delivery.
         if self.reply["result"].get("code").is_some() {
             self.reply["result"] = serde_json::json!({"state":"expired"});
@@ -267,6 +288,33 @@ fn execute(args: Vec<String>) -> serde_json::Value {
     // `control socket` and `control generate` are host setup entry points, never relay verbs.
     if relay_refused(&args) {
         return serde_json::json!({"error":"control verb is local only"});
+    }
+    if let [verb, body] = args.as_slice()
+        && verb == "instructions-sync"
+    {
+        // Configurations exceed Linux's per-argument limit: pass bounded data on stdin.
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        let output = (|| {
+            let mut child = Command::new("/usr/bin/timeout")
+                .args([
+                    "--signal=KILL",
+                    "880s",
+                    "/usr/bin/veg-node",
+                    "instructions-stdin",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?;
+            child
+                .stdin
+                .take()
+                .ok_or_else(|| std::io::Error::other("stdin missing"))?
+                .write_all(body.as_bytes())?;
+            child.wait_with_output()
+        })();
+        return command_result(output);
     }
     // Fixed executable and argv; stderr never enters the transport.
     command_result(
@@ -336,6 +384,34 @@ fn completions() -> Vec<serde_json::Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn rejected_reply_is_dropped_but_transient_failure_is_retained() {
+        assert_eq!(
+            receive(&mut &b"HTTP/1.1 413 Payload Too Large\r\n\r\n"[..]).unwrap_err(),
+            "hub rejected control reply (4xx)"
+        );
+        for transient in [
+            "403 Forbidden",
+            "408 Request Timeout",
+            "429 Too Many Requests",
+        ] {
+            let response = format!("HTTP/1.1 {transient}\r\n\r\n");
+            assert_eq!(
+                receive(&mut response.as_bytes()).unwrap_err(),
+                "hub refused node request"
+            );
+        }
+        let mut agent = Agent::with_runner(|_| serde_json::Value::Null);
+        agent.reply = serde_json::json!({"id":"large","result":{"error":"x".repeat(20000)}});
+        agent.poll(|_| Err("hub unavailable".into()));
+        assert_eq!(agent.reply["id"], "large");
+        agent.poll(|_| Err("hub rejected control reply (4xx)".into()));
+        assert!(agent.reply.is_null());
+        agent.poll(|reply| {
+            assert!(reply.is_null());
+            Ok(serde_json::Value::Null)
+        });
+    }
     #[test]
     fn cache_reuses_authenticated_hub_and_falls_back() {
         let cache = Mutex::new(None);

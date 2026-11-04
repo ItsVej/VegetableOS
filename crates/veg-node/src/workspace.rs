@@ -625,6 +625,44 @@ fn create(project: &str, size: u64) -> Result<(), String> {
     }
     result
 }
+/// Wait for the Incus agent and the workspace disk before any guest configuration.
+/// Only workspace VMs use this path; runtime instances have no workspace disk.
+pub(crate) fn wait_guest_ready(project: &str) -> Result<(), String> {
+    validate_name(project)?;
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("wait-guest-ready", json!(project)) {
+        return result.map(|_| ());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    for _ in 0..60 {
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        if command_status(
+            "/usr/bin/timeout",
+            &[
+                "--signal=KILL",
+                "2",
+                "/usr/bin/incus",
+                "exec",
+                &format!("ws-{project}"),
+                "--",
+                "/usr/bin/mountpoint",
+                "-q",
+                "/workspace",
+            ],
+            None,
+        )
+        .is_ok()
+        {
+            return Ok(());
+        }
+        #[cfg(not(test))]
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Err("workspace agent or disk not ready after 60 seconds".into())
+}
+
 fn finish_start(project: &str, result: Result<(), String>) -> Result<(), String> {
     if let Err(error) = result {
         let cleanup = crate::task_token::failed_start(project);
@@ -644,6 +682,8 @@ fn provision_start(project: &str, running: bool) -> Result<(), String> {
         register_network(project, true)?;
         configure_network(project)?;
         crate::t3_access::provision(project)?;
+        wait_guest_ready(project)?;
+        crate::instructions::provision(project)?;
         replaced = crate::task_token::start(project, running)?;
         Ok(())
     })();
@@ -1232,6 +1272,56 @@ mod tests {
     }
 
     #[test]
+    fn instructions_start_wait_deliver_token_order_and_failure_cleanup() {
+        use std::{cell::RefCell, rc::Rc};
+        for fail in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+            fs::write(
+                dir.path().join("instructions.json"),
+                serde_json::to_vec(&veg_common::instructions::Config::default()).unwrap(),
+            )
+            .unwrap();
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let recorded = calls.clone();
+            crate::panic::EFFECT.with(|e| {
+                *e.borrow_mut() = Some(Box::new(move |name, value| {
+                    recorded.borrow_mut().push(name.to_owned());
+                    if name == "panic_status" {
+                        return Ok(json!("clear"));
+                    }
+                    if name == "workspace-command" {
+                        return Ok(
+                            json!({"success":!fail,"stdout":"{}","stderr":"hostile guest error"}),
+                        );
+                    }
+                    Ok(if value["command"] == "issue" {
+                        json!("issued-token")
+                    } else {
+                        json!("ok")
+                    })
+                }));
+            });
+            state("demo", "start").unwrap();
+            let result = provision_start("demo", false);
+            assert_eq!(result.is_err(), fail, "{result:?}");
+            let calls = calls.borrow();
+            let pos = |name| calls.iter().position(|s| s == name).unwrap();
+            assert!(pos("start") < pos("wait-guest-ready"));
+            assert!(pos("wait-guest-ready") < pos("workspace-command"));
+            if fail {
+                assert!(pos("workspace-command") < pos("stop"));
+            } else {
+                assert!(pos("workspace-command") < pos("token-guest"));
+            }
+            crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+            crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        }
+    }
+
+    #[test]
     fn repeat_start_refreshes_network_and_t3_and_keeps_or_replaces_binding() {
         use std::{cell::RefCell, rc::Rc};
         for live in [true, false] {
@@ -1281,7 +1371,8 @@ mod tests {
             assert_eq!(calls[0].0, "register_network");
             assert_eq!(calls[1].0, "configure_network");
             assert_eq!(calls[2].0, "t3-provision");
-            assert_eq!(calls[3].1["command"], "binding_live");
+            assert_eq!(calls[3].0, "wait-guest-ready");
+            assert_eq!(calls[4].1["command"], "binding_live");
             assert_eq!(
                 calls
                     .iter()

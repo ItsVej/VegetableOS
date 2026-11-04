@@ -67,6 +67,74 @@
         },
         "type": "array"
       },
+      "InstructionEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "maxLength": 65536,
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "commit": {
+                  "pattern": "^[a-f0-9]{40}$",
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "name": {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "subpath": {
+                  "type": "string"
+                }
+              },
+              "required": ["name", "repo", "subpath", "commit", "enabled"],
+              "type": "object"
+            },
+            "maxItems": 16,
+            "type": "array"
+          }
+        },
+        "required": ["agents", "skills"],
+        "type": "object"
+      },
+      "Instructions": {
+        "properties": {
+          "agents": {
+            "type": "string"
+          },
+          "machines": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "store_error": {
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["agents", "skills", "machines", "revision"],
+        "type": "object"
+      },
       "OpenAPI": {
         "properties": {
           "components": {
@@ -355,6 +423,98 @@
           }
         ],
         "summary": "GET /owner/completions"
+      }
+    },
+    "/owner/instructions": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instructions"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/instructions"
+      },
+      "post": {
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstructionEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instructions"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/instructions"
       }
     },
     "/owner/ledgers": {

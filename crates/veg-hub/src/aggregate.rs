@@ -97,6 +97,12 @@ pub fn exchange(i: &mut Inbox, node: &str, reply: &Value) -> Value {
     }
     // Remove before delivery: a lost response is never automatically replayed.
     // The sender remains until reply/timeout so a duplicate poll cannot re-execute.
+    let idle = !i
+        .relay
+        .pending
+        .values()
+        .any(|(n, a, s)| n == node && !a.is_empty() && !s.is_closed());
+    let instructions = crate::instructions::exchange(i, node, reply, idle);
     let command = i
         .relay
         .pending
@@ -104,7 +110,7 @@ pub fn exchange(i: &mut Inbox, node: &str, reply: &Value) -> Value {
         .filter(|(_, (n, a, s))| n == node && !a.is_empty() && !s.is_closed())
         .min_by_key(|(id, (_, a, _))| (a.first().is_none_or(|a| a != "panic"), **id));
     command.map_or(
-        Value::Null,
+        instructions,
         |(id, (_, args, _))| json!({"id":id,"args":std::mem::take(args)}),
     )
 }

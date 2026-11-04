@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "e6ffd2f6fa0e76d02d4489aeac3d414a91f0d651047dead03f710a112221a17a",
+  "grammar_sha256": "5f34a4ebfac106de0acc36b5d41e35aa1921901e0bdeccf3b7d362efb2a69944",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -618,6 +618,16 @@
         "/etc/vegetableos/egress/workspaces/t3-connect"
       ],
       "services": ["reload sshd.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "instructions-sync": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/instructions.json",
+        "/var/lib/vegetableos/.tmp<random>"
+      ],
+      "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     }

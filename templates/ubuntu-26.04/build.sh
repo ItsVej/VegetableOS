@@ -171,6 +171,7 @@ BASE_PACKAGES
 mkdir -p root/usr/share/vegetableos
 cp /definition/tools.json /definition/updater-pattern.txt /definition/THIRD_PARTY_NOTICES.md root/usr/share/vegetableos/
 python3 /definition/agents-md.py /work/root /toolkit.md
+chroot root install -d -o ubuntu -g ubuntu /home/ubuntu/.agents /home/ubuntu/.agents/skills /home/ubuntu/.codex /home/ubuntu/.codex/skills
 chroot root chown -R ubuntu:ubuntu /home/ubuntu/.codex /home/ubuntu/.config/opencode /home/ubuntu/.mcp.json
 umount root/dev root/proc root/sys
 umount root

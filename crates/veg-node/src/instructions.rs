@@ -1,0 +1,181 @@
+//! Root control only; never exposed to the fleet MCP or a tenant.
+use serde_json::{Value, json};
+use std::{fs, io::Write, os::unix::fs::PermissionsExt, path::PathBuf};
+use veg_common::instructions::Config;
+pub(crate) fn from_stdin() -> Result<Value, String> {
+    use std::io::Read;
+    let mut body = String::new();
+    std::io::stdin()
+        .take(1_048_577)
+        .read_to_string(&mut body)
+        .map_err(|e| e.to_string())?;
+    if body.len() > 1_048_576 {
+        return Err("instructions too large".into());
+    }
+    crate::control::dispatch_relay(&["instructions-sync".into(), body])
+}
+fn path() -> PathBuf {
+    #[cfg(test)]
+    if let Some(root) = crate::panic::test_root() {
+        return root.join("instructions.json");
+    }
+    "/var/lib/vegetableos/instructions.json".into()
+}
+fn safe_store_path(path: &std::path::Path) -> Result<(), String> {
+    #[cfg(test)]
+    if crate::panic::test_root().is_some_and(|root| path.starts_with(root)) {
+        return Ok(());
+    }
+    crate::init::safe_path(path)
+}
+fn load() -> Result<Option<Config>, String> {
+    let path = path();
+    safe_store_path(&path)?;
+    match fs::read(path) {
+        Ok(bytes) => {
+            let config: Config = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            config.validate()?;
+            Ok(Some(config))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+pub(crate) fn provision(project: &str) -> Result<(), String> {
+    if let Some(config) = load()? {
+        let warning = deliver(project, &config)?;
+        if !warning.is_empty() {
+            eprintln!("instructions: {warning}");
+        }
+    }
+    Ok(())
+}
+fn deliver(project: &str, config: &Config) -> Result<String, String> {
+    config.validate()?;
+    crate::workspace::validate_name(project)?;
+    let output = crate::workspace::command_status(
+        "/usr/bin/incus",
+        &[
+            "exec",
+            &format!("ws-{project}"),
+            "--",
+            "/usr/bin/python3",
+            "-c",
+            include_str!("../../../templates/ubuntu-26.04/fleet-instructions.py"),
+        ],
+        Some(&serde_json::to_string(config).map_err(|e| e.to_string())?),
+    )
+    .map_err(|_| "guest instructions delivery failed".to_owned())?;
+    let warnings = serde_json::from_str::<Value>(&output).ok();
+    Ok(
+        if warnings
+            .as_ref()
+            .and_then(|v| v["warnings"].as_array())
+            .is_some_and(|a| !a.is_empty())
+        {
+            "home or workspace links unavailable; canonical instructions installed".into()
+        } else {
+            String::new()
+        },
+    )
+}
+fn bounded_errors(errors: &[String]) -> String {
+    // Closed diagnostics only; sanitize and bound defensively at the transport boundary.
+    let mut result = String::new();
+    for error in errors {
+        if !result.is_empty() {
+            result.push_str("; ");
+        }
+        result.extend(
+            error
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_graphic() || c == ' ' {
+                        c
+                    } else {
+                        '?'
+                    }
+                })
+                .take(512),
+        );
+        result.truncate(result.len().min(4096));
+        if result.len() == 4096 {
+            break;
+        }
+    }
+    result
+}
+pub(crate) fn sync(body: &str) -> Result<Value, String> {
+    let config: Config = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    config.validate()?;
+    let path = path();
+    safe_store_path(&path)?;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("missing parent")?)
+        .map_err(|e| e.to_string())?;
+    temp.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|e| e.to_string())?;
+    temp.write_all(body.as_bytes()).map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    let parent = path.parent().ok_or("missing parent")?.to_owned();
+    temp.persist(path).map_err(|e| e.to_string())?;
+    fs::File::open(parent)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| e.to_string())?;
+    let mut errors = Vec::new();
+    let mut warnings = false;
+    for (project, _) in crate::workspace::allocations()? {
+        // Runtime allocations have different instance names and no workspace disk.
+        if crate::workspace::get_instance(&project)?.is_some_and(|v| v["status_code"] == 103) {
+            match deliver(&project, &config) {
+                Ok(warning) => warnings |= !warning.is_empty(),
+                Err(_) => errors.push(format!("{project}: guest instructions delivery failed")),
+            }
+        }
+    }
+    if errors.is_empty() {
+        Ok(
+            json!({"revision":config.revision(),"status": if warnings { "synced with warnings: home or workspace links unavailable" } else { "synced; stopped workspaces apply on start" }}),
+        )
+    } else {
+        Ok(json!({"error":bounded_errors(&errors),"status":"retrying"}))
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    #[test]
+    fn errors_are_sanitized_and_bounded_and_stderr_is_closed() {
+        assert_eq!(bounded_errors(&["é\n".repeat(1000)]).len(), 512);
+        assert_eq!(bounded_errors(&vec!["x".repeat(1000); 100]).len(), 4096);
+        crate::panic::EFFECT.with(|e| {
+            *e.borrow_mut() = Some(Box::new(|_, _| {
+                Ok(json!({"success":false,"stderr":"guest-secret".repeat(10000)}))
+            }));
+        });
+        assert_eq!(
+            deliver("demo", &Config::default()).unwrap_err(),
+            "guest instructions delivery failed"
+        );
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+    }
+    #[test]
+    fn delivery_uses_fixed_python_and_shared_warning_tolerant_runner() {
+        crate::panic::EFFECT.with(|e| {
+            *e.borrow_mut() = Some(Box::new(|name, value| {
+                assert_eq!(name, "workspace-command");
+                assert_eq!(value[0], "/usr/bin/incus");
+                assert_eq!(value[1][0], "exec");
+                assert_eq!(value[1][1], "ws-demo");
+                assert_eq!(value[1][3], "/usr/bin/python3");
+                assert!(value[1][5].as_str().unwrap().contains("O_NOFOLLOW"));
+                Ok(json!({"success":true,"stdout":"installed","stderr":"harmless warning"}))
+            }));
+        });
+        deliver("demo", &Config::default()).unwrap();
+        assert!(deliver("../bad", &Config::default()).is_err());
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+    }
+}

@@ -885,6 +885,7 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     }
     let _lock = ws::operation_lock()?;
     let value=match args {
+        [action,body] if action=="instructions-sync"=>crate::instructions::sync(body)?,
         [action] if action=="bot-status"=>veg_node::bot::status(&root())?,
         [action,body] if action=="request-bot"=>{
             let owner = serde_json::to_value(crate::approve::enrolled_store()?.export_owner().map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;

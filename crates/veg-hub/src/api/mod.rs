@@ -19,6 +19,8 @@ use tokio::sync::Mutex;
 mod updates;
 
 pub const ROUTES: &[(&str, &str)] = &[
+    ("get", "/owner/instructions"),
+    ("post", "/owner/instructions"),
     ("get", "/owner/nodes/{node}/model-login"),
     ("post", "/owner/nodes/{node}/model-login"),
     ("post", "/owner/nodes/{node}/model-login/cancel"),
@@ -75,6 +77,10 @@ fn routes(inbox: Shared) -> Router {
     // ROUTES is also the router's source of truth: undocumented routes cannot be mounted.
     for (method, path) in ROUTES {
         let handler = match (*method, *path) {
+            ("get", "/owner/instructions") => get(crate::instructions::read),
+            ("post", "/owner/instructions") => {
+                post(crate::instructions::edit).layer(DefaultBodyLimit::max(1024 * 1024))
+            }
             ("get", "/owner/nodes/{node}/model-login") => get(model_login_poll),
             ("post", "/owner/nodes/{node}/model-login") => post(model_login_start),
             ("post", "/owner/nodes/{node}/model-login/cancel") => post(model_login_cancel),
@@ -262,7 +268,8 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         ("GET", "/owner/status") => Route::OwnerStatus,
         (
             "GET",
-            "/owner/nodes/{node}/model-login"
+            "/owner/instructions"
+            | "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/start-work"
             | "/owner/nodes/{node}/assistant-setup"
             | "/owner/updates"
@@ -282,7 +289,8 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         ("POST", "/owner/approvals") => Route::RelayAssertion,
         (
             "POST",
-            "/owner/nodes/{node}/model-login"
+            "/owner/instructions"
+            | "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/model-login/cancel"
             | "/owner/nodes/{node}/model-route"
             | "/owner/nodes/{node}/github-connect"

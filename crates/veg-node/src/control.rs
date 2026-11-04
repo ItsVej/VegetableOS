@@ -194,6 +194,11 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             serde_json::from_str::<crate::repository_binding::Request>(body)
                 .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
         }
+        [verb, body] if verb == "instructions-sync" => {
+            body.len() < 1024 * 1024
+                && serde_json::from_str::<veg_common::instructions::Config>(body)
+                    .is_ok_and(|c| c.validate().is_ok())
+        }
         [verb, body] if verb == "github-connect" => body.len() < 4096 && object(body),
         [verb, body] if verb == "adoption-mint" => {
             serde_json::from_str::<veg_common::adoption_control::Mint>(body)

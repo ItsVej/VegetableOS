@@ -1,4 +1,5 @@
 import { saveCredentialId } from "@/lib/passkey";
+import { Instructions } from "./instructions";
 import { StartWork } from "./start-work";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
@@ -255,6 +256,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
             <h2>Passkey</h2>
             <p>Every approval needs your passkey. Your machines verify it themselves.</p>
           </section>
+          <Instructions />
           <Updates />
           <Notifications />
           <Bot />

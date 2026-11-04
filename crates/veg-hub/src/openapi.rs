@@ -33,6 +33,9 @@ pub fn spec() -> Value {
         }
     });
     let schemas = &mut spec["components"]["schemas"];
+    let skill = json!({"type":"object","additionalProperties":false,"required":["name","repo","subpath","commit","enabled"],"properties":{"name":{"type":"string","maxLength":64},"repo":{"type":"string"},"subpath":{"type":"string"},"commit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"enabled":{"type":"boolean"}}});
+    schemas["InstructionEdit"] = json!({"type":"object","additionalProperties":false,"required":["agents","skills"],"properties":{"agents":{"type":"string","maxLength":65536},"skills":{"type":"array","maxItems":16,"items":skill}}});
+    schemas["Instructions"] = json!({"type":"object","required":["agents","skills","machines","revision"],"properties":{"agents":{"type":"string"},"skills":{"type":"array","items":{"type":"object","additionalProperties":true}},"machines":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"revision":{"type":"string"},"store_error":{"type":["string","null"]}}});
     schemas["Template"] = json!({"type":"object","additionalProperties":true,"description":"Owner-defined JSON task template; the entire object is passkey-bound"});
     schemas["Assertion"] = json!({"type":"object","required":["id","rawId","type","response"],"properties":{"id":{"type":"string"},"rawId":{"type":"string"},"type":{"type":"string","const":"public-key"},"response":{"type":"object","required":["clientDataJSON","authenticatorData","signature"],"properties":{"clientDataJSON":{"type":"string"},"authenticatorData":{"type":"string"},"signature":{"type":"string"},"userHandle":{"type":["string","null"]}}},"extensions":{"type":"object","additionalProperties":true}}});
     schemas["Approval"]["properties"]["assertion"] =
@@ -46,6 +49,9 @@ pub fn spec() -> Value {
     for (method, path) in crate::api::ROUTES {
         let op = &mut spec["paths"][*path][*method];
         let schema = response_schema(method, path);
+        if *method == "post" && *path == "/owner/instructions" {
+            op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/InstructionEdit"}}}});
+        }
         let local_read = *method == "get" && !path.contains("{node}");
         let mut responses = json!({"200":{"description":"Success","content":{"application/json":{"schema":schema}}},"403":{"description":"Owner session required"}});
         if !local_read {
@@ -143,6 +149,7 @@ fn extend_paths(spec: &mut Value) {
 }
 fn response_schema(method: &str, path: &str) -> Value {
     match (method, path) {
+        (_, "/owner/instructions") => json!({"$ref":"#/components/schemas/Instructions"}),
         ("get", "/owner/nodes" | "/owner/ledgers") => {
             json!({"type":"array","items":{"type":"object","additionalProperties":true}})
         }

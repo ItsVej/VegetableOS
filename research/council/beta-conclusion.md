@@ -489,6 +489,14 @@ All of the following must hold.
 
    Any process in this workspace can run cloudflared with an attacker tunnel token over TCP 7844, opening a bidirectional internet channel and effectively ending egress-allowlist protection for this workspace. The T3 hosts are not bound to the owner’s account. The one-hour install window opens write-capable services (`github.com`, `api.github.com`, `registry.npmjs.org`) usable with guest-supplied credentials. VegetableOS still supplies no such credentials.
 
+59. **Fleet skills and instructions from Canopy (2026-11-04, founder choice).** Skills come from
+    owner-added Git repositories pinned to exact commits. The owner manages skills and one
+    fleet-wide AGENTS.md from their signed-in Canopy session without a passkey. The hub fetches
+    host-side and distributes them to every workspace on every adopted node, preserving built-in
+    guidance. Neither the fleet MCP nor the Assistant, a guest or the tenant MCP can change them.
+    This extends decision 4 only for these owner-session settings; it grants no policy or network
+    envelope expansion. See [the runbook](../../docs/runbooks/skills-instructions.md).
+
 ## Post-beta queue
 
 1. Kubernetes `agent-sandbox` SandboxTemplates

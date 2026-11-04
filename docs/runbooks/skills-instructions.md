@@ -1,0 +1,83 @@
+# Fleet skills and instructions
+
+In Canopy Settings, **Skills & instructions** is available only to the signed-in
+owner. Enter an HTTPS GitHub repository URL, optional relative subdirectory, and
+an exact lowercase 40-character commit SHA. Add the skill and save. To update,
+replace its commit and save explicitly; branches never float. Disable or remove
+entries and save to remove their managed links from workspaces.
+
+The UTF-8 fleet AGENTS.md is limited to 64 KiB. The hub stores the complete
+configuration and fetched contents atomically, mode 0600, under
+`/var/lib/vegetableos-hub/instructions.json`, owned by its service user. GitHub's
+commit/tree APIs bind the selected tree to the exact commit; every selected tree and downloaded
+blob is independently checked against its Git SHA-1 object digest. The commit
+metadata remains trusted over authenticated GitHub TLS. No repository code,
+hooks, Git subprocesses, submodules, LFS smudge filters or executables run.
+Repository URLs accept only `github.com` and `codeload.github.com`; transport uses
+only `api.github.com`, refuses all redirects and sends no credentials.
+
+There are at most 16 skills, 128 files per skill, 32 KiB per file, 128 KiB per
+fetched skill and 192 KiB of total configuration content. Paths are restricted to
+safe printable relative components (including spaces and `+` within skill files).
+Source subdirectories cannot contain leading-dot components. Symlinks, submodules, traversal, binary/non-UTF-8
+content, LFS pointer files, `.git` and `.gitmodules` are rejected. SKILL.md must
+have YAML frontmatter with nonempty string name and description. Executable
+mode is ignored: installed files are regular 0644 files.
+
+Each adopted node receives the durable revision over the existing certificate
+bound polling relay. Offline nodes catch up on reconnect; errors retry with
+exponential backoff from 30 seconds to 30 minutes, including the local hub node. The
+combined hub/node receives it through the local owner control socket. The node
+stores `/var/lib/vegetableos/instructions.json` mode 0600, refreshes every running
+workspace, and reapplies on each start (including repeated starts). Stopped
+workspaces apply on start. A failed start delivery fails the start. A lost reply
+can replay this idempotent operation. The UI reports acknowledgement of the
+whole configuration per machine; each skill shares that revision/status.
+
+The template's `/usr/share/vegetableos/AGENTS.md` is always the fixed header.
+Fleet text is appended under **Owner fleet instructions**. The composed file is
+root-owned 0644 at `/etc/vegetableos/fleet-instructions/AGENTS.md`, linked from
+`/workspace/AGENTS.md` and `/workspace/CLAUDE.md`. Skills use the dedicated
+`fleet-<folder-name>` namespace under `/etc/vegetableos/skills/`, with CLI links
+only when that CLI's `/usr/local/bin` executable exists:
+
+| CLI | Global instructions | Skills | Documentation reference |
+| --- | --- | --- | --- |
+| Codex | `/home/ubuntu/.codex/AGENTS.md` | `/home/ubuntu/.agents/skills/` and compatibility `/home/ubuntu/.codex/skills/` | [Instructions](https://developers.openai.com/codex/guides/agents-md), [skills](https://developers.openai.com/codex/skills) |
+| Claude Code (if installed) | `/home/ubuntu/.claude/CLAUDE.md` | `/home/ubuntu/.claude/skills/` | [Memory](https://code.claude.com/docs/en/memory), [skills](https://code.claude.com/docs/en/skills) |
+| OpenCode (if installed) | `/home/ubuntu/.config/opencode/AGENTS.md` | `/home/ubuntu/.config/opencode/skills/` | [Rules](https://opencode.ai/docs/rules/), [skills](https://opencode.ai/docs/skills/) |
+
+These upstream locations are **unverified against current upstream documentation**:
+implementation was offline under a no-network constraint. They are explicit
+compatibility targets, tested as filesystem destinations, not a claim of live
+CLI discovery. The checked-in template installs Codex; it does not add Claude
+or change model routing. Verify discovery with actual pinned CLIs before release.
+
+Canonical files/directories are root-owned and not writable by ubuntu. Home and
+workspace directories remain writable, so an agent can replace a link for its
+current session; every start restores it. Delivery traverses paths with directory
+descriptors and `O_NOFOLLOW` to refuse guest symlink redirection. This guidance
+is not a security boundary and grants no envelope expansion. Fleet MCP,
+Assistant, guests and tenant MCP have no configuration mutation route; existing
+`add_skill` remains a catalog proposal subject to its existing approval path.
+
+No live GitHub requests, VM provisioning, image builds or fleet tests were run
+for this implementation. Local fixtures exercise delivery and hostile paths.
+
+Non-link entries at managed link destinations are moved beside the destination as
+`.veg-displaced-<timestamp>-<name>`. Inspect these copies to recover local guidance.
+Home/workspace link failures produce bounded warnings; canonical `/etc` failures
+refuse delivery. Managed files are replaced on each sync; this is intentional.
+
+Starts wait up to about 60 seconds for the Incus agent and mounted workspace disk
+before guest configuration and token delivery. Runtime VMs do not use this path.
+GitHub fetches walk to the selected directory first, then visit only its subtree;
+there are at most 128 subtree directories. Canopy refreshes configuration once a minute.
+GitHub allows 60 unauthenticated API requests an hour per IP address. A new skill
+costs about one request for its commit, one per directory from the repository root
+down to it, one per subtree directory and one per file, so a deeply nested skill, or several new skills saved together, can reach that
+limit. Canopy then shows GitHub's refusal; save again after the hour resets. Skills
+already fetched at the same commit are reused and cost no requests.
+After a delivery failure a machine retries with growing delays, up to 30 minutes.
+A newly saved revision skips the earlier revision's backoff and is sent once any
+in-flight delivery finishes.

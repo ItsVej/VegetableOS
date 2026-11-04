@@ -6,6 +6,7 @@ mod api;
 mod authz;
 mod bootstrap;
 mod fleet_mcp;
+mod instructions;
 mod nodeapi;
 mod openapi;
 mod opencode_proxy;
@@ -126,6 +127,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut interval = tokio::time::interval(Duration::from_secs(60));
         loop {
             interval.tick().await;
+            instructions::sync_local(&maintenance).await;
             if let Err(error) =
                 rollup::run(&maintenance, |store| store.maintain(rollup::now())).await
             {
