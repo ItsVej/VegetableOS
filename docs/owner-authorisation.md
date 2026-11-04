@@ -4,7 +4,7 @@ The node owns `/var/lib/vegetableos/authorization` (0700). Its
 `owner.sqlite3` (0600) holds the pinned credential public key and credential ID,
 exact PWA RP ID and origin, registration state, signature counter and consumed
 operation IDs. It stays outside workspace snapshots. Never delete or restore
-this database to recover a workspace: that would reset replay protection.
+this database to recover ownership or a workspace: that would reset replay protection.
 
 ## Bootstrap and rotation
 
@@ -24,20 +24,38 @@ Import refuses an existing pin; it cannot reset counters or replay state.
 with atomic passkey verification and operation consumption before pinning.
 The export includes the credential counter/backup metadata along with its key.
 
-Only a trusted local root operator may start/finish bootstrap registration:
+### Trusted bootstrap registration & console recovery
+
+Only a trusted operator may start and finish bootstrap passkey registration.
+
+#### Option A: From your preparation computer via SSH
+If you have SSH access to the machine with your owner SSH key:
+```sh
+# Generate registration options from the hub (refuses to overwrite existing files):
+veg owner register-start <rpId> <origin> [--out options.json]
+# Import options.json into the VegetableOS PWA ("Lost setup code? -> Recover via local root console"), create passkey, then submit registration.json:
+veg owner register-finish registration.json
+```
+If 120 seconds elapse or an error occurs, specify a fresh `--out` destination or remove the stale options file, as `register-start` refuses to overwrite existing files to protect in-flight ceremonies.
+
+#### Option B: Directly at the physical console
+If network SSH is unavailable or the setup code was lost/expired:
+> [!NOTE]
+> Physical console sign-in requires that an optional console password was configured during media preparation. Root password login is disabled by default (decision 55); if the console password was skipped during media preparation, the `owner` account has no password and physical monitor/keyboard login is locked, making Option A (SSH with your owner key) the sole local recovery route.
 
 ```sh
-veg-node approve register-start vegos.lodekennes.com https://vegos.lodekennes.com --first-node
+# On the hub machine directly as root:
+veg-node approve register-start <rpId> <origin> --first-node > options.json
+# Import options.json into the PWA recovery form, create passkey, and run:
 veg-node approve register-finish registration.json
 ```
 
-On an unpinned node, `register-start` requires `--first-node`; otherwise it refuses
-and points to `pin-owner` for additional nodes. The first command returns WebAuthn
-creation options. The browser registration response goes into `registration.json`;
-registration state stays on the node and expires after 120 seconds. UP and UV are mandatory. The RP must match the exact
-HTTPS origin hostname. The initial registration is trusted local bootstrap,
-not a remotely accessible first-writer-wins endpoint. P4T3 must not expose these
-commands as unauthenticated hub routes.
+> [!IMPORTANT]
+> **Distinction between First-Node Bootstrap and Lost Passkeys**:
+> - **First-Node Setup**: On an unpinned node, `register-start` requires `--first-node`; it generates new WebAuthn options for bootstrapping the fleet owner.
+> - **Lost Already-Pinned Passkey**: If the fleet owner has already been pinned and the passkey is lost, `register-finish` will refuse replacement without an assertion from the existing credential. Try a synced copy or backup of that same pinned passkey. Workspace snapshots cannot recover ownership, and the authorization database must never be deleted or rolled back: its counters and consumed operation IDs protect against replay. If no usable copy of the pinned credential remains, this fleet has no supported in-place passkey replacement. Reprovisioning requires a separately prepared verified installer and a deliberate backup/data-migration plan; it may erase local data and does not undo pushes, messages or spend. Do not assume the already-consumed fleet stick can provision a new hub.
+
+The registration options expire after 120 seconds. UP (User Presence) and UV (User Verification) are strictly mandatory. The RP ID must match the exact HTTPS origin hostname. The initial registration is trusted local bootstrap, not a remotely accessible first-writer-wins endpoint.
 
 After initial pinning, `registration_finish` refuses replacement without an
 assertion from the currently pinned credential. `rotation_operation` verifies
@@ -346,10 +364,14 @@ never unreadable or invalid. Set it only in disposable development VMs.
 Media-installed hubs offer **Set up your passkey** in Canopy: after Access login,
 enter the single-use code shown at personalise and register the key. The root node
 verifies the stick-carried domain-separated hash (14-day expiry), rate-limits and
-atomically pins the first credential. No owner session is issued. Lost or expired
-codes use the trusted root-console flow above; additional nodes still import the
-same public pin. The code is burned at ceremony start; an interrupted ceremony
-also requires console recovery. Five failed/issued attempts persist across reboots.
+atomically pins the first credential. No owner session is issued. A valid code can
+replace an interrupted ceremony; only the latest ceremony is active and must finish
+within 120 seconds. The code is closed once an owner passkey is pinned. Failed code
+attempts increment the persistent 5-attempt lockout budget across reboots; valid
+ceremony starts do not consume attempts. If cancelled or interrupted, the ceremony
+can safely be retried with the same code. If the code is lost, expired, or locked
+after 5 failed attempts, use the trusted root-console flow above. Additional nodes
+still import the same public pin.
 
 Publisher provisioning must run `systemctl daemon-reload` after installing or
 changing root-owned `/etc/vegetableos/publisher/*.json`. The node-control systemd

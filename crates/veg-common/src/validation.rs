@@ -123,6 +123,28 @@ fn validate_key_material(key: &ssh_key::public::KeyData) -> Result<(), String> {
     }
 }
 
+/// Extract algorithm and SHA-256 fingerprint from a valid OpenSSH public key.
+/// Any arbitrary comment is stripped; returns `(algorithm, "SHA256:...")`.
+/// # Errors
+/// Rejects malformed keys, invalid key material or unsupported algorithms.
+pub fn public_key_fingerprint(text: &str) -> Result<(String, String), String> {
+    let text = text.strip_suffix('\n').unwrap_or(text);
+    let text = text.strip_suffix('\r').unwrap_or(text);
+    if text.len() > 16384
+        || text.contains(['\r', '\n'])
+        || text.chars().any(|c| c.is_control() && c != '\t')
+    {
+        return Err("expected exactly one OpenSSH public key".into());
+    }
+    let key =
+        ssh_key::PublicKey::from_openssh(text).map_err(|_| "invalid OpenSSH public key body")?;
+    validate_key_material(key.key_data())?;
+    Ok((
+        key.algorithm().to_string(),
+        key.fingerprint(ssh_key::HashAlg::Sha256).to_string(),
+    ))
+}
+
 /// GitHub usernames: 1–39 ASCII letters/digits or single interior hyphens.
 #[must_use]
 pub fn valid_github(s: &str) -> bool {
@@ -436,4 +458,16 @@ fn workspace_collision_message_is_closed_and_names_the_machine_list() {
         bridge
     );
     assert!(!approval_message("workspace-create", &format!("{bridge}: secret")).contains("secret"));
+}
+
+#[test]
+fn test_public_key_fingerprint_valid_and_comment_stripped() {
+    let ed25519 = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIG5xL5b2y0J3kP3dK5Y8c2x4jL7vP9q0w1e2r3t4y5u6 arbitrary-owner@comment";
+    let (alg, fp) = public_key_fingerprint(ed25519).unwrap();
+    assert_eq!(alg, "ssh-ed25519");
+    assert_eq!(fp, "SHA256:GlMpqb6RV15mFZ9wJ44nzGiXG/YCzjdCvDmvLRxPfs8");
+    assert!(!fp.contains("arbitrary-owner@comment"));
+
+    // Malformed key rejected
+    assert!(public_key_fingerprint("not a key").is_err());
 }

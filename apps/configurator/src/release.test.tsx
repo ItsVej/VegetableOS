@@ -57,9 +57,11 @@ it.each([
       }
     } as unknown as typeof FormData,
   );
-  fireEvent.click(screen.getByLabelText(/I understand the stick/));
-  fireEvent.submit(container.querySelector("form") as HTMLFormElement);
+  fireEvent.click(screen.getByRole("button", { name: "Verify release files" }));
   if (name === "good") {
+    await screen.findByText(/verified \(/);
+    fireEvent.click(screen.getByLabelText(/I understand the stick/));
+    fireEvent.submit(container.querySelector("form") as HTMLFormElement);
     fireEvent.click(await screen.findByRole("button", { name: "Save validated personal ISO locally" }));
     await screen.findByText("Personal ISO saved and verified. Config cleared.");
     expect(media.personalize).toHaveBeenCalledOnce();

@@ -2604,7 +2604,15 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - PR: `vob/p9/t57-plain-canopy` (stacks on `vob/p9/t59-release-key`).
   - Commit: `#VOBP9T57: Make Canopy usable for non-technical owners`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T59 and #VOBP9T60.
+- [ ] #VOBP9T58 Guide owners through the install. Depends on #VOBP9T57.
+  - Explain prerequisites and guide local installer preparation, boot, dashboard and passkey handoff in plain language.
+  - Block unavailable browser preparation before collecting settings; production release-key pinning remains a founder decision with no verification bypass.
+  - Preserve generic secret-free release media, local personalisation, explicit disk erasure consent and node-verified joining.
+  - Evidence: install behaviour tests, full local gate and mobile/desktop configurator screenshots with independent UX reviews.
+  - PR: `vob/p9/t58-guided-install` (stacks on `vob/p9/t57-plain-canopy`).
+  - Commit: `#VOBP9T58: Guide owners through the install`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59 and #VOBP9T60.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

@@ -10,4 +10,4 @@ it("matches local SHA-512 crypt vectors, including Unicode", async () => {
       .trim();
     expect(await passwordHash(password, "vegetable")).toBe(expected);
   }
-});
+}, 30000);

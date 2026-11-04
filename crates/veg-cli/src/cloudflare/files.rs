@@ -151,7 +151,7 @@ pub(super) fn ssh(
     }
     Ok((new, diff))
 }
-pub(super) struct Output {
+pub(crate) struct Output {
     path: PathBuf,
     original: Option<Zeroizing<Vec<u8>>>,
     mode: u32,

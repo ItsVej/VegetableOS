@@ -138,11 +138,44 @@ Edit, Organizations/Identity Providers/Groups Edit (OTP creation and team read),
 DNS Edit and Zone Read. No account settings or launcher-only permissions are
 needed. Scope it to the selected account and zone and revoke it after setup.
 
+## Workspace remote access & supported desktop clients
+
+Workspaces run inside isolated virtual machines on your hardware. They are operated using supported desktop clients (such as T3 Code or terminal OpenSSH) from your preparation computer, not inside the mobile browser window.
+
+### SSH configuration
+To configure access to a workspace on your preparation computer:
+```bash
+# Safe automatic configuration (appends or updates Host veg-workspace-<name> in ~/.ssh/config):
+veg workspace ssh-config <workspace-name> --install
+
+# Connect via standard SSH:
+ssh veg-workspace-<workspace-name>
+
+# To remove configuration when finished:
+veg workspace ssh-config <workspace-name> --uninstall
+```
+
+Strict host key checking is always enforced; the tooling will never set `StrictHostKeyChecking=no` or `/dev/null` known hosts.
+
+### Official T3 Code documentation
+- [T3 Code Installation Guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md)
+- [T3 Code Remote Access Guide](https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md)
+- [T3 Code Release v0.1.6](https://github.com/pingdotgg/t3code/releases/tag/v0.1.6)
+
+### Device roles: Phone vs Preparation Computer
+- **Phones / Mobile Devices**: Supported for the Canopy Progressive Web App (PWA). Use your phone to create workspaces, monitor hardware and build metrics, and cryptographically sign passkey approvals.
+- **Preparation Computer**: A supported desktop computer (Linux or macOS) with OpenSSH and T3 Code installed, used for interactive coding sessions and terminal access to workspace environments.
+
+
 ## Root-console recovery fallback
 
 If the setup code is lost, expired or locked, register the first passkey from the
-hub's root console instead: follow [console registration](../owner-authorisation.md)
-(`veg-node approve register-start … --first-node`, then `register-finish`).
+hub's console instead: follow [console registration](../owner-authorisation.md)
+(`veg-node approve register-start <rpId> <origin> --first-node > options.json` from the physical console if an optional console password was configured, or `veg owner register-start <rpId> <origin>` via SSH using your owner key if password was skipped; then
+import into the PWA recovery bridge on the origin, create the passkey, and return
+`registration.json` to `veg-node approve register-finish registration.json` or `veg owner register-finish registration.json`).
+
+Note that direct physical console login requires that a console password was configured during media preparation. Root password login is disabled by default (decision 55); if the console password was skipped during personalisation, the `owner` account has no password and physical monitor/keyboard login is locked, leaving SSH with the owner key as the sole local recovery mechanism.
 
 The bootstrap hash and expiry live in root-only
 `/var/lib/vegetableos/owner-bootstrap.json` (0600). The bootstrap service
@@ -153,14 +186,18 @@ The bootstrap code is shown once at personalise, never saved as plaintext.
 The root node approval process checks its hash and expiry; the Access-protected
 hub route only relays requests and grants no session. It consumes the code when
 the owner pin commits. A correct code can replace an interrupted ceremony; only
-the latest ceremony is live and must finish within 120 seconds. Five total attempts
+the latest ceremony is live and must finish within 120 seconds. Only incorrect
+code attempts increment the persistent 5-attempt lockout budget across reboots;
+valid ceremony starts do not consume attempts. If cancelled or interrupted,
+the ceremony can be retried with the same code. Five incorrect attempts
 lock the path until console recovery (deliberately stricter than a timed window);
-reboot alone cannot reset attempts. If lost, expired or locked, use
+reboot alone cannot reset attempts. If lost, expired or locked, use the PWA's
+"Lost code? -> Use root console recovery" bridge and
 [console registration](../owner-authorisation.md). A pinned owner permanently
 closes this path. Bearer and fleet MCP credentials cannot use it.
 
 An attacker who compromises only the owner's email inbox can pass Access OTP
-and exhaust the five first-registration code attempts. This denies automatic
+and exhaust the five incorrect code attempts. This denies automatic
 setup but grants no owner authority: the attacker still lacks the setup code
 and passkey. Decision 53 accepts this lockout denial of service; use the root
 console registration fallback to recover. Rebooting does not reset attempts.

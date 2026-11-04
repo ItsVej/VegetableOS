@@ -2,6 +2,7 @@
 mod cloudflare;
 mod fat;
 mod iso;
+mod owner;
 mod restore;
 mod update;
 mod workspace;
@@ -32,6 +33,11 @@ fn main() {
         }
     } else if args.first().map(String::as_str) == Some("workspace") {
         if let Err(e) = workspace::run(&args[1..]) {
+            eprintln!("veg: {e}");
+            std::process::exit(1);
+        }
+    } else if args.first().map(String::as_str) == Some("owner") {
+        if let Err(e) = owner::run(&args[1..]) {
             eprintln!("veg: {e}");
             std::process::exit(1);
         }

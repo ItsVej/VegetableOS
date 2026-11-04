@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import keys from "../../../fixtures/releases/keys.json";
 import { App } from "./app";
 
 vi.mock("./release", async (importOriginal) => ({
@@ -13,7 +14,9 @@ vi.mock("@vegetableos/install-config/media", () => ({
 }));
 afterEach(() => vi.restoreAllMocks());
 async function prepare() {
-  const { container } = render(<App />);
+  const { container } = render(
+    <App releaseKeys={keys} initialVerifiedRelease={{ version: "v-test", isoName: "generic.iso" }} />,
+  );
   const data = new FormData();
   data.set("config", new File(["fake config"], "config.toml"));
   data.set("manifest", new File(["fixture"], "manifest.json"));
