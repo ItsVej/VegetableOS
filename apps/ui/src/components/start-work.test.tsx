@@ -19,7 +19,7 @@ it("shows each state with its reason and an explicit action", () => {
   expect(screen.getAllByText("Optional")).toHaveLength(2);
   expect(screen.getByText("In progress")).toBeVisible();
   expect(screen.getByText("Needs setup")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Set up in Settings" })).toHaveAttribute("href", "/settings");
+  expect(screen.getByRole("button", { name: "Set up template" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
   expect(action).toHaveBeenCalledWith("New workspace");
 });
@@ -541,4 +541,199 @@ it("lists every workspace in the T3 step, not only the first", async () => {
   expect(screen.getByRole("button", { name: "Stop workspace alpha" })).toBeEnabled();
   expect(screen.getByRole("button", { name: "Start workspace beta" })).toBeEnabled();
   vi.unstubAllGlobals();
+});
+
+it("guides first-template creation on the first-work path", async () => {
+  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === "POST") {
+      return { ok: true, json: async () => ({ status: "prepared" }) };
+    }
+    return {
+      ok: true,
+      json: async () =>
+        url === "/owner/nodes"
+          ? [{ node: "one", name: "Carrot", state: "Ready" }]
+          : url.endsWith("/start-work")
+            ? {
+                ...setup,
+                templates: {},
+                workspaces: [{ name: "alpha", state: "Running" }],
+              }
+            : [],
+    };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StartWork />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Set up template" }));
+    expect(screen.getByText(/Tasks run inside an existing workspace VM/)).toBeVisible();
+    expect(screen.getByLabelText("Machine")).toHaveValue("one");
+    expect(screen.getByLabelText("Workspace")).toHaveValue("alpha");
+    fireEvent.change(screen.getByLabelText("Template name"), { target: { value: "coding" } });
+    fireEvent.click(screen.getByRole("button", { name: "Prepare task template" }));
+    expect(await screen.findByRole("link", { name: "Review in Approvals" })).toHaveAttribute(
+      "href",
+      "/approvals",
+    );
+    expect(fetcher).toHaveBeenCalledWith(
+      "/owner/nodes/one/templates/coding",
+      expect.objectContaining({
+        method: "POST",
+        body: JSON.stringify({ workspace: "alpha" }),
+      }),
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("clarifies external client connection and provides SSH copy tools", async () => {
+  const customSetup: Setup = {
+    ...setup,
+    workspaces: [{ name: "demo", state: "Running" }],
+    templates: { coding: { workspace: "demo" } },
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/owner/nodes")
+        return new Response(JSON.stringify([{ node: "hub", name: "Hub", state: "Ready" }]));
+      if (path === "/owner/approvals") return new Response(JSON.stringify([]));
+      return new Response(JSON.stringify(customSetup));
+    }),
+  );
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StartWork />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
+    expect(screen.getByText(/Workspaces run in isolated virtual machines on your hardware/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
+    expect(screen.getByText(/veg workspace ssh-config demo --install/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Copy SSH config snippet" })).toBeNull();
+    expect(screen.queryByText(/ssh-proxy|accept-new/)).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("validates template name with canonical rules and aria-invalid in start-work", async () => {
+  const customSetup: Setup = {
+    ...setup,
+    workspaces: [{ name: "demo", state: "Running" }],
+    templates: {},
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/owner/nodes")
+        return new Response(JSON.stringify([{ node: "hub", name: "Hub", state: "Ready" }]));
+      if (path === "/owner/approvals") return new Response(JSON.stringify([]));
+      return new Response(JSON.stringify(customSetup));
+    }),
+  );
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StartWork />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Set up template" }));
+    const input = screen.getByLabelText("Template name");
+    expect(input).toBeVisible();
+    expect(screen.getByText(/1–40 characters: starts with a lowercase letter/)).toBeVisible();
+
+    // Leading digit
+    fireEvent.change(input, { target: { value: "1task" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText("Template name must start with a lowercase letter (a–z), not a digit."),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Cannot prepare: Template name must start with a lowercase letter/),
+    ).toBeVisible();
+
+    // Trailing hyphen
+    fireEvent.change(input, { target: { value: "task-" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText("Template name must end with a lowercase letter or digit (cannot end with a hyphen)."),
+    ).toBeVisible();
+
+    // Uppercase
+    fireEvent.change(input, { target: { value: "Task" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(
+      screen.getByText("Template name must be lowercase (uppercase letters are not allowed)."),
+    ).toBeVisible();
+
+    // Whitespace
+    fireEvent.change(input, { target: { value: "task 1" } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("Template name cannot contain spaces or whitespace.")).toBeVisible();
+
+    // Over 40
+    fireEvent.change(input, { target: { value: "a".repeat(41) } });
+    expect(input).toHaveAttribute("aria-invalid", "true");
+    expect(screen.getByText("Template name cannot exceed 40 characters (currently 41).")).toBeVisible();
+
+    // Valid
+    fireEvent.change(input, { target: { value: "task-1" } });
+    expect(input).toHaveAttribute("aria-invalid", "false");
+    expect(document.getElementById("start-task-template-error")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("discloses supported desktop client requirement before task investment and links official docs", async () => {
+  const customSetup: Setup = {
+    ...setup,
+    workspaces: [{ name: "demo", state: "Running" }],
+    templates: {},
+  };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path === "/owner/nodes")
+        return new Response(JSON.stringify([{ node: "hub", name: "Hub", state: "Ready" }]));
+      if (path === "/owner/approvals") return new Response(JSON.stringify([]));
+      return new Response(JSON.stringify(customSetup));
+    }),
+  );
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        \n <StartWork />
+      </QueryClientProvider>,
+    );
+
+    // Notice at checklist level
+    expect(await screen.findByText("Supported desktop client required for interactive work")).toBeVisible();
+    expect(screen.getByText(/On phones: You can create workspaces/i)).toBeVisible();
+
+    // Open T3 Code step and inspect official links
+    fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
+    expect(screen.getByText("Official T3 Code Documentation:")).toBeVisible();
+    expect(screen.getByRole("link", { name: "T3 Code Install Guide" })).toHaveAttribute(
+      "href",
+      "https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md",
+    );
+    expect(screen.getByRole("link", { name: "T3 Code Remote Access Guide" })).toHaveAttribute(
+      "href",
+      "https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md",
+    );
+    expect(screen.getByRole("link", { name: "T3 Code Release v0.1.6" })).toHaveAttribute(
+      "href",
+      "https://github.com/pingdotgg/t3code/releases/tag/v0.1.6",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

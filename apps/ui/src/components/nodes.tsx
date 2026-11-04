@@ -1,16 +1,18 @@
-import { RepositoryBinding } from "./repository-binding";
-import { useMachines } from "@/lib/machines";
-import { WorkspaceAccess } from "./workspace-access";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
+import { useMachines } from "@/lib/machines";
 import { Gauge, NodeMetrics } from "@/routes/monitoring/-metrics";
 import { relativeTime } from "./records";
-import { WorkspaceDelete } from "./workspace-delete";
-import { WorkspaceAction } from "./workspace-action";
-import type { Setup } from "./start-work";
+import { RepositoryBinding } from "./repository-binding";
 import { Icon } from "./shell";
+import type { Setup } from "./start-work";
+import { Button } from "./ui/button";
 import { type Machine, VegIcon } from "./vegetables";
+import { WorkspaceAccess } from "./workspace-access";
+import { WorkspaceAction } from "./workspace-action";
+import { WorkspaceDelete } from "./workspace-delete";
+import { DesktopConnectionGuide } from "./desktop-connection-guide";
 
 export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; welcome?: ReactNode }) {
   const [selected, setSelected] = useState(() =>
@@ -338,7 +340,6 @@ export function Workspaces({
   return (
     <section className="machine-work workspace-list" aria-labelledby={headingId} key={node}>
       <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
-      <WorkspaceAccess key={node} node={node} />
       {isHub &&
         data?.orphan_repository_bindings?.map((binding) => (
           <div key={binding.name}>
@@ -387,22 +388,24 @@ export function Workspaces({
                   <p>Repository binding is available only on the hub.</p>
                 )}
                 <p>T3 Connect: {workspace.t3_connect ? "Enabled" : "Disabled"}</p>
-                <WorkspaceAction node={node} name={workspace.name} state={workspace.state} />
-                <dl>
+                <div className="workspace-action-row my-2">
+                  <WorkspaceAction node={node} name={workspace.name} state={workspace.state} />
+                </div>
+                <dl className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-2 text-sm my-3 p-3 bg-muted/20 rounded-md">
                   {[
                     ["Disk", workspace.size],
                     ["CPUs", workspace.cpus],
                     ["Memory", workspace.memory],
                     ["Template", workspace.template],
                   ].map(([label, value]) => (
-                    <div key={label}>
-                      <dt>{label}</dt>
-                      <dd>{value ?? "Unavailable"}</dd>
+                    <div key={label} className="flex flex-col">
+                      <dt className="text-xs text-muted-foreground font-medium">{label}</dt>
+                      <dd className="font-mono text-sm">{value ?? "Unavailable"}</dd>
                     </div>
                   ))}
-                  <div>
-                    <dt>Created</dt>
-                    <dd>
+                  <div className="flex flex-col">
+                    <dt className="text-xs text-muted-foreground font-medium">Created</dt>
+                    <dd className="text-sm">
                       {workspace.created_at ? (
                         <time dateTime={workspace.created_at}>
                           {new Date(workspace.created_at).toLocaleString()}
@@ -413,30 +416,44 @@ export function Workspaces({
                     </dd>
                   </div>
                 </dl>
-                {Object.entries(data.templates ?? {})
-                  .filter(([, template]) => template.workspace === workspace.name)
-                  .map(([name]) => (
-                    <button type="button" key={name} disabled={busy} onClick={() => void start(name)}>
-                      Start {name}
-                    </button>
-                  ))}
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void connect(workspace.name, !workspace.t3_connect)}
-                >
-                  {workspace.t3_connect ? "Disable T3 Connect" : "Enable T3 Connect"}
-                </button>
-                <a href="/approvals">Review in Approvals</a>
-                <p>
-                  Any process in this workspace can run cloudflared with an attacker tunnel token over TCP
-                  7844, opening a bidirectional internet channel and effectively ending egress-allowlist
-                  protection for this workspace.
-                </p>
-                <p>
-                  The T3 hosts are not bound to your account. During the one-hour install window, github.com,
-                  api.github.com and registry.npmjs.org accept writes with guest-supplied credentials.
-                </p>
+                <div className="workspace-controls flex flex-col gap-3 my-3">
+                  {Object.entries(data.templates ?? {})
+                    .filter(([, template]) => template.workspace === workspace.name)
+                    .map(([name]) => (
+                      <div key={name} className="workspace-start-row">
+                        <Button type="button" disabled={busy} onClick={() => void start(name)}>
+                          Start {name}
+                        </Button>
+                      </div>
+                    ))}
+                  <div className="workspace-t3-row flex items-center gap-3">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => void connect(workspace.name, !workspace.t3_connect)}
+                    >
+                      {workspace.t3_connect ? "Disable T3 Connect" : "Enable T3 Connect"}
+                    </Button>
+                    <a className="text-sm underline" href="/approvals">
+                      Review in Approvals
+                    </a>
+                  </div>
+                </div>
+                {(workspace.t3_connect || message.includes("T3 Connect")) && (
+                  <>
+                    <p className="t3-warning">
+                      Any process in this workspace can run cloudflared with an attacker tunnel token over TCP
+                      7844, opening a bidirectional internet channel and effectively ending egress-allowlist
+                      protection for this workspace.
+                    </p>
+                    <p>
+                      The T3 hosts are not bound to your account. During the one-hour install window,
+                      github.com, api.github.com and registry.npmjs.org accept writes with guest-supplied
+                      credentials.
+                    </p>
+                  </>
+                )}
                 <details>
                   <summary>T3 Connect setup and risks</summary>
                   <p>
@@ -466,33 +483,21 @@ export function Workspaces({
                   </p>
                 </details>
                 <details>
-                  <summary>Open in T3 Code</summary>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(`veg workspace ssh-config ${workspace.name}`).then(
-                        () => setMessage("SSH setup command copied."),
-                        () => setMessage("Copy the command shown below."),
-                      );
-                    }}
-                  >
-                    Copy SSH setup for {workspace.name}
-                  </button>
-                  <ol>
-                    <li>
-                      On your computer, run <code>veg workspace ssh-config {workspace.name}</code>.
-                    </li>
-                    <li>Add the output to ~/.ssh/config.</li>
-                    <li>
-                      Select <code>veg-workspace-{workspace.name}</code> in T3 Code SSH mode.
-                    </li>
-                  </ol>
+                  <summary>
+                    <span>Open in T3 Code</span> · Setup instructions
+                  </summary>
+                  <DesktopConnectionGuide workspaceName={workspace.name} />
                 </details>
-                {workspace.delete_blocked_reason === null ? (
-                  <WorkspaceDelete node={node} name={workspace.name} />
-                ) : (
-                  <p>{workspace.delete_blocked_reason ?? "Deletion unavailable: update this machine."}</p>
-                )}
+                <div className="danger-zone workspace-danger-zone mt-4 p-4 rounded-lg border border-danger/40 bg-danger/5 dark:bg-danger/10">
+                  <h4 className="text-sm font-semibold text-danger mb-2">Danger zone</h4>
+                  {workspace.delete_blocked_reason === null ? (
+                    <WorkspaceDelete node={node} name={workspace.name} />
+                  ) : (
+                    <p className="text-sm text-muted-foreground">
+                      {workspace.delete_blocked_reason ?? "Deletion unavailable: update this machine."}
+                    </p>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
@@ -500,6 +505,10 @@ export function Workspaces({
           <p>No workspaces on this machine yet.</p>
         ))}
       {message && <p role="status">{message}</p>}
+      <details className="advanced-permissions">
+        <summary>Advanced · Workspace command permissions</summary>
+        <WorkspaceAccess key={node} node={node} />
+      </details>
       <a href="/settings/#templates">Manage approved task templates</a>
     </section>
   );

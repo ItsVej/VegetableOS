@@ -279,7 +279,11 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             })
         }
         [verb, name, body] if verb == "prepare-template" => {
-            crate::workspace::validate_name(name).is_ok() && object(body)
+            crate::workspace::validate_name(name).is_ok()
+                && serde_json::from_str::<Value>(body)
+                    .map_err(|_| ())
+                    .and_then(|v| crate::fleet_mcp::resolve_template(v).map_err(|_| ()))
+                    .is_ok()
         }
         // Existing fleet MCP uses this same relay. It has no approve/restore/thaw verb.
         [fleet, verb] if fleet == "fleet" => {
@@ -653,7 +657,7 @@ mod tests {
             vec!["prepare-thaw"],
             vec!["paused-tasks"],
             vec!["bot-status"],
-            vec!["prepare-template", "build", "{}"],
+            vec!["prepare-template", "build", r#"{"workspace":"ws-build"}"#],
             vec!["request-bot", "{}"],
             vec!["fleet", "panic"],
             vec!["prepare-clear-pause", "task"],
@@ -685,6 +689,12 @@ mod tests {
             vec!["panic", "extra"],
             vec!["fleet", "restore"],
             vec!["prepare-template", "../x", "{}"],
+            vec!["prepare-template", "build", "{}"],
+            vec![
+                "prepare-template",
+                "build",
+                r#"{"workspace":"ws-build","extra":1}"#,
+            ],
             vec!["prepare-template", "build", "[]"],
             vec!["apply", "{}"],
             vec!["approve", "pin-owner", "{}"],

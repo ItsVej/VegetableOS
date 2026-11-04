@@ -1,6 +1,8 @@
 import { useRef, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ApiError, request } from "@/lib/api";
+import { Button } from "./ui/button";
+
 export function WorkspaceDelete({ node, name }: { node: string; name: string }) {
   const [open, setOpen] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -41,9 +43,10 @@ export function WorkspaceDelete({ node, name }: { node: string; name: string }) 
   }
   return (
     <div className="workspace-delete">
-      <button
+      <Button
         ref={opener}
         type="button"
+        variant="danger"
         aria-expanded={open}
         onClick={() => {
           setOpen(!open);
@@ -51,15 +54,15 @@ export function WorkspaceDelete({ node, name }: { node: string; name: string }) 
         }}
       >
         Delete {name}
-      </button>
+      </Button>
       {open && (
-        <fieldset>
-          <legend>Confirm permanent deletion of {name}</legend>
-          <p>
+        <fieldset className="delete-confirm-box mt-3 p-4 border border-danger/40 bg-danger/5 dark:bg-danger/10 rounded-lg">
+          <legend className="font-semibold text-danger">Confirm permanent deletion of {name}</legend>
+          <p className="my-2 text-sm text-foreground">
             Permanently deletes this VM, its /workspace disk and all snapshots. This cannot be undone. Restore
             cannot bring it back. Pushed code, sent messages and spend are not affected.
           </p>
-          <label>
+          <label className="block my-2 text-sm font-medium">
             Type {name} to confirm{" "}
             <input
               ref={input}
@@ -70,17 +73,27 @@ export function WorkspaceDelete({ node, name }: { node: string; name: string }) 
               disabled={busy}
               onChange={(e) => setTyped(e.target.value)}
               autoComplete="off"
+              className="mt-1 block w-full rounded border px-3 py-1.5 bg-background text-foreground"
             />
           </label>
           {typed !== name && typed.toLowerCase() === name.toLowerCase() && (
-            <p>Workspace names are case-sensitive. Type {name} exactly.</p>
+            <p className="text-danger text-sm font-medium">
+              Workspace names are case-sensitive. Type {name} exactly.
+            </p>
           )}
-          <button type="button" disabled={typed !== name || busy} onClick={() => void prepare()}>
-            Prepare permanent deletion
-          </button>
-          <button type="button" disabled={busy} onClick={close}>
-            Cancel deletion
-          </button>
+          <div className="delete-actions flex flex-wrap gap-3 mt-4">
+            <Button
+              type="button"
+              variant="danger"
+              disabled={typed !== name || busy}
+              onClick={() => void prepare()}
+            >
+              {busy ? "Preparing…" : "Prepare permanent deletion"}
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={close}>
+              Cancel deletion
+            </Button>
+          </div>
         </fieldset>
       )}
       <p className="empty:m-0 empty:p-0" role="alert">

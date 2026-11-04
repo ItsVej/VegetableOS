@@ -109,7 +109,7 @@ it("offers root-console registration without a session", async () => {
   expect(fallback.closest("details")).not.toHaveAttribute("open");
   fireEvent.click(fallback);
   expect(screen.getByRole("button", { name: "Register passkey" })).toBeVisible();
-  fireEvent.change(screen.getByLabelText("Pinned public credential ID (base64url)"), {
+  fireEvent.change(screen.getByLabelText("Public credential ID (the hub must still verify Step 4)"), {
     target: { value: "AQID" },
   });
   expect(localStorage.getItem("veg-public-credential-id")).toBe("AQID");
@@ -159,4 +159,23 @@ it("keeps six mobile labels on one line at narrow widths", async () => {
   expect(mobile).toContain("font-size: 10px");
   expect(mobile).toMatch(/\.nav-full-label\s*\{\s*display: none/);
   expect(mobile).toMatch(/\.nav-short-label\s*\{\s*display: inline/);
+});
+
+it("hands off focus to main-content on ordinary route change and browser back", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  const router = mount("/assistant");
+  await screen.findByRole("heading", { name: "Assistant" });
+
+  const main = document.getElementById("main-content");
+  expect(main).not.toBeNull();
+
+  // Navigate to settings via Main nav
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByText("Settings"));
+  await screen.findByRole("heading", { name: "Settings" });
+  expect(document.activeElement).toBe(main);
+
+  // Navigate Back
+  router.history.back();
+  await screen.findByRole("heading", { name: "Assistant" });
+  expect(document.activeElement).toBe(main);
 });

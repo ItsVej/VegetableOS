@@ -561,8 +561,29 @@ async fn template(
     Path((n, name)): Path<(String, String)>,
     Json(v): Json<Value>,
 ) -> Result<Value> {
-    if !v.is_object() {
-        return Err(error("template must be an object"));
+    if !veg_common::validation::valid_dns(&name, false)
+        || name.contains('.')
+        || name.len() > 40
+        || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+    {
+        return Err(error("invalid template name"));
+    }
+    let obj = v
+        .as_object()
+        .ok_or_else(|| error("template must be an object"))?;
+    if obj.len() != 1 {
+        return Err(error("template must contain only the workspace field"));
+    }
+    let ws = obj
+        .get("workspace")
+        .and_then(|w| w.as_str())
+        .ok_or_else(|| error("template must specify a workspace"))?;
+    if !veg_common::validation::valid_dns(ws, false)
+        || ws.contains('.')
+        || ws.len() > 40
+        || !ws.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+    {
+        return Err(error("invalid workspace name"));
     }
     prepare(s, n, vec!["prepare-template".into(), name, v.to_string()]).await
 }
@@ -1193,6 +1214,27 @@ mod start_work_tests {
         http::Request,
     };
     use tower::ServiceExt;
+    #[tokio::test]
+    async fn invalid_templates_are_refused_before_relay() {
+        for (name, body) in [
+            ("coding", json!({})),
+            ("coding", json!({"workspace":"ws-code", "command":"whoami"})),
+            ("coding", json!({"workspace":"../escape"})),
+            ("coding", json!({"workspace":null})),
+            ("Bad Name", json!({"workspace":"ws-code"})),
+            ("coding", json!([])),
+        ] {
+            assert!(
+                template(
+                    State(Arc::default()),
+                    Path(("node-a".into(), name.into())),
+                    Json(body)
+                )
+                .await
+                .is_err()
+            );
+        }
+    }
     #[tokio::test]
     async fn owner_template_start_uses_only_existing_closed_grammar() {
         let inbox: Shared = Arc::default();

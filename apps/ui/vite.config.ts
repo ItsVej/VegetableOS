@@ -7,6 +7,8 @@ export default defineConfig({
   resolve: { alias: { "@": new URL("./src", import.meta.url).pathname } },
   plugins: [tanstackRouter({ target: "react", autoCodeSplitting: true }), react(), tailwindcss()],
   test: {
+    // Keep parallel workspace suites within the local gate CPU budget.
+    maxWorkers: 4,
     environment: "jsdom",
     globals: true,
     setupFiles: ["./src/test-setup.ts"],

@@ -2295,7 +2295,7 @@ Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-rou
 
 Stack: `vob-p5-p9-integrated` (Phase 9 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install`
 
 Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2, T3, T6; Phase 7 T1, T2, T3, T5; Phase 8 T1, T2, T3; and the Phase 9 sequence above. **Plan deviation:** #VOBP6T4 (Vej shadow scoring) is delivered in the Phase 9 stack after #VOBP9T55 because it depends on Phase 9 hub code; #VOBP9T2 follows it. Phase gates record final squashed SHAs separately. P5T11, P5T12, P6T5, P7T4, P8T4 and P9T3 remain outstanding with their task-specific live-evidence requirements.
 
@@ -2597,7 +2597,14 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: required before the Phase 9 gate.
   - Commit: `#VOBP9T60: Allow release ISOs up to 4 GiB`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T59 and #VOBP9T60.
+- [ ] #VOBP9T57 Make Canopy usable for non-technical owners. Depends on #VOBP9T60.
+  - Improve first-task setup, approvals, workspace navigation, connections, feedback and accessibility through independent UX review rounds.
+  - Preserve node-verified passkeys, exact-name deletion, signed parameters and local-disk-only restore scope.
+  - Evidence: full local gate, behaviour tests, comparable mobile/desktop screenshots and two independent Sol UX reviews per round.
+  - PR: `vob/p9/t57-plain-canopy` (stacks on `vob/p9/t59-release-key`).
+  - Commit: `#VOBP9T57: Make Canopy usable for non-technical owners`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T59 and #VOBP9T60.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

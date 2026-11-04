@@ -23,6 +23,7 @@
   --color-input: var(--input);
   --color-border: var(--border);
   --color-destructive: var(--destructive);
+  --color-danger: var(--danger);
   --color-accent-foreground: var(--accent-foreground);
   --color-accent: var(--accent);
   --color-muted-foreground: var(--muted-foreground);
@@ -51,7 +52,7 @@
   --card: #ffffff;
   --card-2: #f5f5f4;
   --border: #e7e5e4;
-  --border-strong: #d6d3d1;
+  --border-strong: #78716c;
   --text: #1c1917;
   --text-2: #57534e;
   --text-3: #78716c;
@@ -68,6 +69,7 @@
   --panic-soft: #eaf1f6;
   --panic-text: #2b5a78;
   --danger: #b91c1c;
+  --danger-action: #b91c1c;
   --danger-soft: #fbeaea;
   --ring: #1f4d3a;
   --shadow: 0 1px 2px rgba(28, 25, 23, 0.04), 0 8px 24px -12px rgba(28, 25, 23, 0.12);
@@ -91,7 +93,7 @@
   --card: #1c1b19;
   --card-2: #232220;
   --border: #2e2c29;
-  --border-strong: #3b3835;
+  --border-strong: #6b6661;
   --text: #f5f5f4;
   --text-2: #b5aea7;
   --text-3: #8f8780;
@@ -250,7 +252,7 @@ code,
     --card: #1c1b19;
     --card-2: #232220;
     --border: #2e2c29;
-    --border-strong: #3b3835;
+    --border-strong: #6b6661;
     --text: #f5f5f4;
     --text-2: #b5aea7;
     --text-3: #8f8780;
@@ -291,6 +293,22 @@ code,
 }
 body {
   background: var(--bg);
+}
+.skip-link {
+  position: absolute;
+  top: -999px;
+  left: 1rem;
+  background: var(--card);
+  color: var(--primary-text);
+  padding: 8px 16px;
+  border-radius: var(--radius);
+  z-index: 1000;
+  text-decoration: none;
+  font-weight: 600;
+  border: 1px solid var(--border);
+}
+.skip-link:focus {
+  top: 1rem;
 }
 .app-shell {
   display: grid;
@@ -558,7 +576,7 @@ dd {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
   gap: 16px;
 }
-.node-grid li {
+.node-grid > li {
   border: 1px solid var(--border);
   background: var(--card);
   border-radius: 12px;
@@ -820,6 +838,10 @@ button[data-variant="outline"] {
   color: var(--text);
   border: 1px solid var(--border);
 }
+button[data-variant="danger"] {
+  background: var(--danger-action);
+  color: white;
+}
 button[data-variant="destructive"] {
   background: var(--destructive);
   color: white;
@@ -840,7 +862,7 @@ button[data-variant="destructive"] {
   color: var(--text-2);
   font-size: 13px;
 }
-.node-grid li {
+.node-grid > li {
   position: relative;
 }
 .node-grid > li > .ic {
@@ -1484,7 +1506,7 @@ meter::-moz-meter-bar {
   padding-bottom: 16px;
   border-bottom: 1px solid var(--border);
 }
-.workspace-list li {
+.workspace-list > li {
   padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 8px;
@@ -2631,7 +2653,7 @@ input[type="checkbox"] {
   line-height: 44px;
 }
 
-.workspace-list li {
+.workspace-list > li {
   min-width: 0;
   overflow-wrap: anywhere;
   margin-block: 16px;
@@ -2666,7 +2688,7 @@ input[type="checkbox"] {
   padding: 0;
   list-style: none;
 }
-.workspaces-overview .workspace-list li {
+.workspaces-overview .workspace-list > li {
   background: var(--card);
   border: 1px solid var(--border);
   border-radius: 16px;
@@ -2702,5 +2724,66 @@ input[type="checkbox"] {
     font-size: 10px;
     letter-spacing: 0;
     text-align: center;
+    min-height: 48px;
   }
+}
+
+.connections-overview {
+  margin-block: 1rem;
+}
+.connections-list {
+  list-style: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+.connections-list > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 1rem;
+  padding: 0.75rem 1rem;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.connection-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.template-builder {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+  margin-block: 1rem;
+}
+
+/* Recovery shares the sign-in card, but its commands need room to wrap. */
+.auth-card:has(.console-recovery) {
+  max-width: 760px;
+}
+.console-recovery {
+  text-align: left;
+  min-width: 0;
+}
+.console-recovery .recovery-command {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.console-recovery .recovery-command code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.console-recovery button {
+  width: auto;
+  margin-top: 4px;
+  justify-self: start;
+}
+.auth-card .console-recovery [role="alert"] {
+  color: var(--danger);
 }

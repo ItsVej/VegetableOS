@@ -1,8 +1,7 @@
-import { accessWarning, type AccessPair, workspaceReach } from "./workspace-access";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import type { Pending } from "@/lib/api";
+import type { Operation, Pending } from "@/lib/api";
 import {
   hex,
   operationDigest,
@@ -12,8 +11,35 @@ import {
   visibleText,
 } from "@/lib/approval";
 import { saveCredentialId, signOperation } from "@/lib/passkey";
+import {
+  clearUnknownOutcomeAdvisory,
+  getUnknownOutcomeAdvisory,
+  recordUnknownOutcomeAdvisory,
+} from "@/lib/unknown-advisory";
 import { Icon } from "./shell";
 import { approvalTitle, VegIcon } from "./vegetables";
+import { type AccessPair, accessWarning, workspaceReach } from "./workspace-access";
+
+export function affectedResourceLink(op: Operation): { href: string; label: string } {
+  if (
+    op.kind === "workspace-delete" ||
+    op.kind === "workspace-create" ||
+    op.kind === "workspace-access" ||
+    op.kind === "restore" ||
+    op.kind === "snapshot" ||
+    op.kind === "checkpoint" ||
+    op.kind === "clear-pause" ||
+    op.kind === "egress" ||
+    op.kind === "publish"
+  ) {
+    const ws = op.parameters?.workspace || op.target;
+    return { href: "/workspaces", label: ws ? `Verify workspace ${ws}` : "Verify workspace" };
+  }
+  if (op.kind === "template-edit") {
+    return { href: "/settings#templates", label: "Verify templates in Settings" };
+  }
+  return { href: "/machines", label: `Verify machine ${op.node || "state"}` };
+}
 export function ApprovalScreen({
   pending,
   credentialId,
@@ -22,7 +48,9 @@ export function ApprovalScreen({
   machineNames,
   onBusyChange,
   onDismiss,
+  readOnly = false,
 }: {
+  readOnly?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onDismiss?: () => void;
   machineDisplayName?: string;
@@ -55,18 +83,51 @@ export function ApprovalScreen({
       active = false;
     };
   }, [pending.operation]);
+  const opIdHex = Array.isArray(pending.operation?.id)
+    ? pending.operation.id.map((b) => b.toString(16).padStart(2, "0")).join("")
+    : "";
+  const [initialAdvisory] = useState(() =>
+    getUnknownOutcomeAdvisory(opIdHex, pending.digest, pending.operation?.node ?? ""),
+  );
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(false);
+  const [outcomeUnknown, setOutcomeUnknown] = useState(
+    Boolean(initialAdvisory.advisory) || initialAdvisory.corrupt,
+  );
+  const [acknowledged, setAcknowledged] = useState(Boolean(initialAdvisory.advisory?.acknowledgedAt));
+  const [storageCorrupt, setStorageCorrupt] = useState(initialAdvisory.corrupt);
+  const [submitError, setSubmitError] = useState(
+    initialAdvisory.corrupt
+      ? "Browser advisory storage is corrupt for this operation. Signing is suppressed for safety until verified on the machine."
+      : "",
+  );
+  const [storageUnavailableWarning, setStorageUnavailableWarning] = useState(
+    !initialAdvisory.storageAvailable,
+  );
   useEffect(() => {
-    onBusyChange?.(busy || Boolean(error));
-  }, [busy, error, onBusyChange]);
+    const adv = getUnknownOutcomeAdvisory(opIdHex, pending.digest, pending.operation?.node ?? "");
+    if (adv.advisory || adv.corrupt) {
+      setOutcomeUnknown(true);
+      setAcknowledged(Boolean(adv.advisory?.acknowledgedAt));
+      setStorageCorrupt(adv.corrupt);
+      setSubmitError(
+        adv.corrupt
+          ? "Browser advisory storage is corrupt for this operation. Signing is suppressed for safety until verified on the machine."
+          : "",
+      );
+    }
+  }, [opIdHex, pending.digest, pending.operation?.node]);
+  useEffect(() => {
+    onBusyChange?.(busy || Boolean(error) || outcomeUnknown);
+  }, [busy, error, outcomeUnknown, onBusyChange]);
   try {
     validateOperation(pending.operation);
   } catch {
     return <p role="alert">Invalid operation. Refusing to sign.</p>;
   }
   const op = pending.operation;
+  const expired = readOnly || op.expires * 1000 <= now;
   let accessPairs: AccessPair[] | undefined;
   if (op.kind === "workspace-access") {
     try {
@@ -177,31 +238,61 @@ export function ApprovalScreen({
   const hidden =
     [op.kind, op.node, op.target, ...Object.keys(op.parameters)].some((v) => visibleText(v, true) !== v) ||
     Object.values(op.parameters).some((v) => visibleText(v) !== v);
+  const affected = affectedResourceLink(op);
   async function approve() {
+    if (expired) return;
     setBusy(true);
     setError("");
+    setOutcomeUnknown(false);
+    setSubmitError("");
+    let assertion: Awaited<ReturnType<typeof signOperation>>;
     try {
       if (op.kind === "rotate-owner" && (!op.parameters.rp_id || !op.parameters.origin))
         throw new Error("New owner RP ID and origin are required");
       await verifiedChallenge(pending);
-      const assertion = await signOperation(pending, credentialId);
+      assertion = await signOperation(pending, credentialId);
+    } catch (e) {
+      setError(String(e));
+      setBusy(false);
+      return;
+    }
+    // Persist before dispatch: a reload while the request is in flight is also uncertain.
+    const saved = recordUnknownOutcomeAdvisory({
+      opId: opIdHex,
+      digest: pending.digest,
+      destination: op.node,
+      recordedAt: Date.now(),
+    });
+    if (!saved.persisted) setStorageUnavailableWarning(true);
+    try {
       await submit(assertion);
       // The node verified this exact passkey; remember it for later approvals.
       saveCredentialId(assertion.id);
+      clearUnknownOutcomeAdvisory(opIdHex, pending.digest, op.node);
       setDone(true);
     } catch (e) {
-      setError(String(e));
+      const errStr = String(e);
+      setOutcomeUnknown(true);
+      setSubmitError(errStr);
     } finally {
       setBusy(false);
     }
   }
-  if (!busy && !done && !error && op.expires * 1000 <= now)
-    return <p role="status">Expired. Create this request again from Approvals.</p>;
   return (
     <Card>
       <CardHeader>
-        <span className="state-pill">Needs your passkey</span>
-        <p className="muted">Expires in {Math.max(0, Math.ceil((op.expires - now / 1000) / 60))} min</p>
+        <span className="state-pill">
+          {outcomeUnknown
+            ? "Result unconfirmed"
+            : done
+              ? "Approval delivered"
+              : expired
+                ? "Expired"
+                : "Needs your passkey"}
+        </span>
+        {!outcomeUnknown && !done && !expired && (
+          <p className="muted">Expires in {Math.max(0, Math.ceil((op.expires - now / 1000) / 60))} min</p>
+        )}
         <h2>{approvalTitle(op, machineName(op.node))}</h2>
       </CardHeader>
       <CardContent>
@@ -291,7 +382,11 @@ export function ApprovalScreen({
               </p>
               <p>
                 Size: {visibleText(op.parameters.size ?? "Unavailable", true)} · Created:{" "}
-                {visibleText(op.parameters.created_at ?? "Unavailable", true)}
+                {op.parameters.created_at
+                  ? Number.isFinite(Date.parse(op.parameters.created_at))
+                    ? new Date(op.parameters.created_at).toLocaleString()
+                    : visibleText(op.parameters.created_at, true)
+                  : "Unavailable"}
               </p>
             </div>
           )}
@@ -419,10 +514,12 @@ export function ApprovalScreen({
               <dd>
                 <CopyRow value={visibleText(op.target, true)} label="Copy target" />
               </dd>
-              {(create
-                ? Object.entries(create).map(([k, v]) => [`workspace.${k}`, String(v)] as const)
-                : sortedParameters(op)
-              ).map(([k, v]) => (
+              {[
+                ...sortedParameters(op),
+                ...(create
+                  ? Object.entries(create).map(([k, v]) => [`workspace.${k}`, String(v)] as const)
+                  : []),
+              ].map(([k, v]) => (
                 <div key={k}>
                   <dt>Parameter: {visibleText(k, true)}</dt>
                   <dd>
@@ -454,7 +551,6 @@ export function ApprovalScreen({
           <CopyRow
             value={JSON.stringify({ operation: op, digest: computed || pending.digest }, null, 2)}
             label="Copy canonical JSON"
-            showValue={!create}
             pretty
           />
         </details>
@@ -470,11 +566,113 @@ export function ApprovalScreen({
             </dl>
           </section>
         )}
-        <div className="approval-actions">
-          <Button onClick={approve} disabled={busy || done}>
-            <Icon name="key" /> {busy ? "Checking and signing…" : "Approve with passkey"}
-          </Button>
-        </div>
+        {outcomeUnknown && (
+          <div
+            role="alert"
+            className="outcome-unknown-banner mt-3 p-3 rounded-lg border border-amber-500/40 bg-amber-500/10"
+          >
+            <h4 className="font-semibold text-base mb-1">OUTCOME UNKNOWN</h4>
+            <p className="text-sm">
+              The request was signed with your passkey, but we could not confirm the result. It may have
+              reached the machine and already changed its state.
+            </p>
+            <p className="text-sm my-1">
+              Verify the affected workspace or machine state directly before taking further action. Do not
+              replay or re-sign this request.
+            </p>
+            {op.expires * 1000 <= now && (
+              <p className="text-xs font-semibold text-amber-700 dark:text-amber-300 my-1">
+                Notice: The request signing window has expired. The outcome remains uncertain.
+              </p>
+            )}
+            {storageCorrupt && (
+              <p className="text-xs text-amber-700 dark:text-amber-300 font-semibold my-1">
+                Advisory storage is corrupt for this operation. Signing is suppressed for safety until
+                verified on the machine.
+              </p>
+            )}
+            <p className="text-sm my-1">
+              {op.kind === "workspace-delete"
+                ? `On ${machineName(op.node)}, check whether ${visibleText(op.target)} is still listed in Workspaces. If it is absent, do not prepare another deletion. If it is still present, refresh its state before deciding whether to prepare a new request.`
+                : "Open the affected resource and check whether the requested change took effect on the selected machine. If it did not, prepare a new request there after checking its current state."}
+            </p>
+            {acknowledged && (
+              <p role="status" className="text-sm my-1">
+                You marked this as checked. Canopy has not verified the result. This signed request will not
+                be offered for approval again.
+              </p>
+            )}
+            <div className="actions flex items-center gap-3 mt-2 flex-wrap">
+              <a href={affected.href} className="verify-resource-link text-sm underline font-medium">
+                {affected.label} &rarr;
+              </a>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={acknowledged}
+                onClick={() => {
+                  const existing = getUnknownOutcomeAdvisory(opIdHex, pending.digest, op.node).advisory;
+                  const result = recordUnknownOutcomeAdvisory({
+                    opId: opIdHex,
+                    digest: pending.digest,
+                    destination: op.node,
+                    recordedAt: existing?.recordedAt ?? Date.now(),
+                    acknowledgedAt: Date.now(),
+                  });
+                  setAcknowledged(true);
+                  setStorageCorrupt(false);
+                  if (!result.persisted) setStorageUnavailableWarning(true);
+                }}
+              >
+                I checked the machine’s state
+              </Button>
+              {onDismiss && (
+                <Button variant="outline" size="sm" onClick={onDismiss}>
+                  Dismiss
+                </Button>
+              )}
+            </div>
+            {storageUnavailableWarning && (
+              <p className="text-xs text-amber-700 dark:text-amber-300 mt-2">
+                Storage unavailable: this warning cannot be saved across browser reloads. Verify machine state
+                before leaving this page.
+              </p>
+            )}
+            {submitError && (
+              <details className="delivery-diagnostics mt-2">
+                <summary className="text-xs text-muted-foreground cursor-pointer">
+                  Technical diagnostics
+                </summary>
+                <pre className="text-xs overflow-x-auto p-2 bg-muted/40 rounded mt-1">{submitError}</pre>
+              </details>
+            )}
+          </div>
+        )}
+        {expired && !outcomeUnknown && (
+          <div role="status">
+            <p>
+              This request expired. Check the current state before preparing a fresh request; this request
+              cannot be signed again.
+            </p>
+            <a href={affected.href}>{affected.label}</a>
+          </div>
+        )}
+        {!outcomeUnknown && !expired && (
+          <div className="approval-actions">
+            <Button
+              variant={op.kind === "workspace-delete" ? "danger" : "default"}
+              onClick={approve}
+              disabled={busy || done}
+            >
+              <Icon name="key" />{" "}
+              {busy
+                ? "Checking and signing…"
+                : op.kind === "workspace-delete"
+                  ? "Permanently delete with passkey"
+                  : "Approve with passkey"}
+            </Button>
+          </div>
+        )}
         <p className="verify-note">
           {op.kind === "os-update"
             ? "Every selected machine checks your passkey itself."
@@ -653,6 +851,7 @@ function ChangeParameters({
   const summarised: Record<string, string[]> = {
     publish: ["repo", "branch", "expected_head", "new_head"],
     egress: ["host", "port", "expiry"],
+    "workspace-delete": ["size", "created_at", "identity", "disk_identity"],
   };
   Object.entries(parameters).forEach(([key, raw]) => {
     if (kind === "thaw" && key === "epoch") return;

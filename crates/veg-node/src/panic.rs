@@ -791,24 +791,27 @@ fn apply(a: Approval) -> Result<Value, String> {
             broker_request(&json!({"command":"clear_pause","operation":op,"node_relayed":true}))?;
             Ok(json!({"status":"applied"}))
         }
-        "template-edit" => {
-            allow_operations()?;
-            ws::validate_name(&op.target)?;
-            if op.parameters.len() != 1 {
-                return Err("invalid template parameters".into());
-            }
-            let template: Value =
-                serde_json::from_str(op.parameters.get("template").ok_or("missing template")?)
-                    .map_err(|e| e.to_string())?;
-            consume(op, a.assertion)?;
-            let p = root().join("task-templates.json");
-            let mut templates = read_templates()?;
-            templates.insert(op.target.clone(), template);
-            save(&p, &json!(templates))?;
-            Ok(json!({"status":"updated"}))
-        }
+        "template-edit" => apply_template_edit(op, a.assertion),
         _ => Err("unsupported operation; no authorization consumed".into()),
     }
+}
+fn apply_template_edit(op: &Operation, assertion: Value) -> Result<Value, String> {
+    allow_operations()?;
+    ws::validate_name(&op.target)?;
+    if op.parameters.len() != 1 {
+        return Err("invalid template parameters".into());
+    }
+    let template: Value =
+        serde_json::from_str(op.parameters.get("template").ok_or("missing template")?)
+            .map_err(|e| e.to_string())?;
+    let ws_name = crate::fleet_mcp::resolve_template(template.clone())?;
+    ws::checked_refresh_instance(&ws_name)?;
+    consume(op, assertion)?;
+    let p = root().join("task-templates.json");
+    let mut templates = read_templates()?;
+    templates.insert(op.target.clone(), template);
+    save(&p, &json!(templates))?;
+    Ok(json!({"status":"updated"}))
 }
 fn prepare_clear_pause(task: &str) -> Result<Value, String> {
     allow_operations()?;
@@ -924,8 +927,10 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         }
         [action,name,template] if action=="prepare-template"=> {
             ws::validate_name(name)?;
-            let template:Value=serde_json::from_str(template).map_err(|e|e.to_string())?;
-            pending(&store()?.issue("template-edit",name,BTreeMap::from([("template".into(),template.to_string())]),300).map_err(|e|e.to_string())?)
+            let template_val: Value = serde_json::from_str(template).map_err(|e| e.to_string())?;
+            let ws_name = crate::fleet_mcp::resolve_template(template_val.clone())?;
+            ws::checked_refresh_instance(&ws_name)?;
+            pending(&store()?.issue("template-edit",name,BTreeMap::from([("template".into(),template_val.to_string())]),300).map_err(|e|e.to_string())?)
         }
         [action,body] if action=="apply"=> {
             let approval: Approval = serde_json::from_str(body).map_err(|_| "Invalid approval request")?;
@@ -2352,13 +2357,218 @@ mod tests {
                 Ok(Value::Null)
             }));
         });
+        let instance = ws::desired("ws-build");
+        let ws_exists = std::rc::Rc::new(std::cell::Cell::new(true));
+        let incus_fails = std::rc::Rc::new(std::cell::Cell::new(false));
+        let exists_flag = ws_exists.clone();
+        let fails_flag = incus_fails.clone();
+        let current_instance = instance.clone();
+        crate::incus::TEST_API.with(|api| {
+            *api.borrow_mut() = Some(Box::new(move |method, path| {
+                assert_eq!(method, "GET");
+                if fails_flag.get() {
+                    return Err("Incus connection failure".into());
+                }
+                if !exists_flag.get() {
+                    return Ok(None);
+                }
+                if path == "/instances/ws-ws-build" {
+                    Ok(Some(current_instance.clone()))
+                } else if path.starts_with("/storage-pools/workspaces/volumes/custom/ws-ws-build") {
+                    Ok(Some(json!({
+                        "name": "ws-ws-build",
+                        "type": "custom",
+                        "content_type": "block",
+                        "config": crate::workspace::volume_config("ws-build")
+                    })))
+                } else {
+                    Ok(None)
+                }
+            }));
+        });
+
+        // Extra or malformed fields are rejected before consume/apply
+        let mut invalid = approval("x");
+        invalid.operation.kind = "template-edit".into();
+        invalid.operation.target = "build".into();
+        invalid.operation.parameters =
+            BTreeMap::from([("template".into(), "{\"command\":\"test\"}".into())]);
+        assert!(apply(invalid).is_err());
+
+        // Nonexistent workspace is rejected before consume/apply
+        ws_exists.set(false);
         let mut a = approval("x");
         a.operation.kind = "template-edit".into();
         a.operation.target = "build".into();
         a.operation.parameters =
-            BTreeMap::from([("template".into(), "{\"command\":\"test\"}".into())]);
+            BTreeMap::from([("template".into(), "{\"workspace\":\"ws-build\"}".into())]);
+        let err = apply(a.clone()).unwrap_err();
+        assert!(err.contains("workspace does not exist"));
+
+        // Unavailable Incus listing fails closed before consume/apply
+        incus_fails.set(true);
+        let err = apply(a.clone()).unwrap_err();
+        assert!(err.contains("Incus connection failure"));
+        incus_fails.set(false);
+
+        // Valid existing workspace succeeds and writes template
+        ws_exists.set(true);
         apply(a).unwrap();
-        assert_eq!(read_templates().unwrap()["build"]["command"], "test");
+        assert_eq!(read_templates().unwrap()["build"]["workspace"], "ws-build");
         assert!(fixture.0.path().join("task-templates.json").exists());
+
+        crate::incus::TEST_API.with(|api| *api.borrow_mut() = None);
+    }
+
+    #[test]
+    fn template_prepare_validates_existence_and_schema() {
+        let _fixture = Fixture::new();
+        let instance = ws::desired("ws-build");
+        let ws_exists = std::rc::Rc::new(std::cell::Cell::new(true));
+        let incus_fails = std::rc::Rc::new(std::cell::Cell::new(false));
+        let exists_flag = ws_exists.clone();
+        let fails_flag = incus_fails.clone();
+        let current_instance = instance.clone();
+        crate::incus::TEST_API.with(|api| {
+            *api.borrow_mut() = Some(Box::new(move |method, path| {
+                assert_eq!(method, "GET");
+                if fails_flag.get() {
+                    return Err("Incus connection failure".into());
+                }
+                if !exists_flag.get() {
+                    return Ok(None);
+                }
+                if path == "/instances/ws-ws-build" {
+                    Ok(Some(current_instance.clone()))
+                } else if path.starts_with("/storage-pools/workspaces/volumes/custom/ws-ws-build") {
+                    Ok(Some(json!({
+                        "name": "ws-ws-build",
+                        "type": "custom",
+                        "content_type": "block",
+                        "config": crate::workspace::volume_config("ws-build")
+                    })))
+                } else {
+                    Ok(None)
+                }
+            }));
+        });
+
+        // 1. Invalid template name fails
+        let err = dispatch(&[
+            "prepare-template".into(),
+            "INVALID_NAME!".into(),
+            "{\"workspace\":\"ws-build\"}".into(),
+        ])
+        .unwrap_err();
+        assert!(err.contains("project must be") || err.contains("invalid"));
+
+        // 2. Extra/malformed fields fail
+        let err = dispatch(&[
+            "prepare-template".into(),
+            "build".into(),
+            "{\"workspace\":\"ws-build\",\"extra\":true}".into(),
+        ])
+        .unwrap_err();
+        assert!(err.contains("unsupported task template") || err.contains("invalid"));
+
+        // 3. Nonexistent workspace fails
+        ws_exists.set(false);
+        let err = dispatch(&[
+            "prepare-template".into(),
+            "build".into(),
+            "{\"workspace\":\"ws-build\"}".into(),
+        ])
+        .unwrap_err();
+        assert!(err.contains("workspace does not exist"));
+
+        // 4. Unavailable Incus listing fails closed
+        incus_fails.set(true);
+        let err = dispatch(&[
+            "prepare-template".into(),
+            "build".into(),
+            "{\"workspace\":\"ws-build\"}".into(),
+        ])
+        .unwrap_err();
+        assert!(err.contains("Incus connection failure"));
+        incus_fails.set(false);
+
+        // 5. Existing workspace succeeds and produces pending template-edit approval
+        ws_exists.set(true);
+        let pending = dispatch(&[
+            "prepare-template".into(),
+            "build".into(),
+            "{\"workspace\":\"ws-build\"}".into(),
+        ])
+        .unwrap();
+        assert_eq!(pending["operation"]["kind"], "template-edit");
+        assert_eq!(pending["operation"]["target"], "build");
+
+        crate::incus::TEST_API.with(|api| *api.borrow_mut() = None);
+    }
+
+    #[test]
+    fn template_deleted_between_prepare_and_apply_fails_closed_without_consuming() {
+        let _fixture = Fixture::new();
+        let consume_called = std::rc::Rc::new(std::cell::Cell::new(false));
+        let consume_flag = consume_called.clone();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |action, _| {
+                if action == "consume" {
+                    consume_flag.set(true);
+                }
+                Ok(Value::Null)
+            }));
+        });
+        let instance = ws::desired("ws-build");
+        let ws_exists = std::rc::Rc::new(std::cell::Cell::new(true));
+        let exists_flag = ws_exists.clone();
+        let current_instance = instance.clone();
+        crate::incus::TEST_API.with(|api| {
+            *api.borrow_mut() = Some(Box::new(move |method, path| {
+                assert_eq!(method, "GET");
+                if !exists_flag.get() {
+                    return Ok(None);
+                }
+                if path == "/instances/ws-ws-build" {
+                    Ok(Some(current_instance.clone()))
+                } else if path.starts_with("/storage-pools/workspaces/volumes/custom/ws-ws-build") {
+                    Ok(Some(json!({
+                        "name": "ws-ws-build",
+                        "type": "custom",
+                        "content_type": "block",
+                        "config": crate::workspace::volume_config("ws-build")
+                    })))
+                } else {
+                    Ok(None)
+                }
+            }));
+        });
+
+        // 1. Prepare succeeds while workspace exists
+        let pending = dispatch(&[
+            "prepare-template".into(),
+            "build".into(),
+            "{\"workspace\":\"ws-build\"}".into(),
+        ])
+        .unwrap();
+        assert_eq!(pending["operation"]["kind"], "template-edit");
+
+        // 2. Workspace deleted before apply
+        ws_exists.set(false);
+
+        let mut a = approval("x");
+        a.operation.kind = "template-edit".into();
+        a.operation.target = "build".into();
+        a.operation.parameters =
+            BTreeMap::from([("template".into(), "{\"workspace\":\"ws-build\"}".into())]);
+
+        let err = apply(a).unwrap_err();
+        assert!(err.contains("workspace does not exist"));
+        assert!(
+            !consume_called.get(),
+            "authorization must not be consumed when workspace was deleted"
+        );
+
+        crate::incus::TEST_API.with(|api| *api.borrow_mut() = None);
     }
 }

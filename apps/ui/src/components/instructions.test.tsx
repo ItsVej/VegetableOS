@@ -144,3 +144,70 @@ it("opens an empty editor with a warning when the saved configuration is invalid
   await screen.findByText("Saved. Offline machines sync when they reconnect.");
   expect(screen.queryByRole("alert")).toBeNull();
 });
+
+it("shows inline constraint explanation and specific disabled reasons for skill inputs", async () => {
+  const fetch = vi.fn(async () => ({
+    ok: true,
+    json: async () => ({
+      agents: "guide",
+      revision: "rev-1",
+      skills: [
+        {
+          name: "existing",
+          repo: "https://github.com/a/b",
+          subpath: "",
+          commit: "a".repeat(40),
+          enabled: true,
+        },
+      ],
+      machines: {},
+    }),
+  }));
+  vi.stubGlobal("fetch", fetch);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Instructions />
+    </QueryClientProvider>,
+  );
+  expect(
+    await screen.findByText(/Must be an exact 40-character lowercase hexadecimal Git commit hash/),
+  ).toBeVisible();
+  const folderInput = screen.getByLabelText("Folder name");
+  const repoInput = screen.getByLabelText("Repository URL");
+  const commitInput = screen.getByLabelText("Commit SHA");
+
+  // Initial state: missing folder name
+  expect(screen.getByText("Enter a folder name.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Add skill" })).toBeDisabled();
+
+  // Duplicate folder name
+  fireEvent.change(folderInput, { target: { value: "existing" } });
+  expect(screen.getByText('Skill "existing" already exists in the list.')).toBeVisible();
+
+  // Valid folder, missing repo
+  fireEvent.change(folderInput, { target: { value: "my-skill" } });
+  expect(screen.getByText("Enter a repository URL.")).toBeVisible();
+
+  // Valid repo, missing commit
+  fireEvent.change(repoInput, { target: { value: "https://github.com/foo/bar" } });
+  expect(screen.getByText("Enter an exact 40-character lowercase hexadecimal commit SHA.")).toBeVisible();
+
+  // Uppercase hex in commit
+  fireEvent.change(commitInput, { target: { value: "A".repeat(40) } });
+  expect(screen.getByText("Commit SHA must use lowercase letters (a–f).")).toBeVisible();
+  expect(commitInput).toHaveAttribute("aria-invalid", "true");
+
+  // Short commit
+  fireEvent.change(commitInput, { target: { value: "abcdef" } });
+  expect(screen.getByText(/Commit SHA must be exactly 40 characters/)).toBeVisible();
+
+  // Non-hex / branch name
+  fireEvent.change(commitInput, { target: { value: `main${"0".repeat(36)}` } });
+  expect(screen.getByText(/Commit SHA must contain only hexadecimal characters/)).toBeVisible();
+
+  // Existing skill with invalid commit shows alert
+  fireEvent.change(screen.getByLabelText("Commit for existing"), { target: { value: "main" } });
+  expect(
+    screen.getByText("Must be an exact 40-character lowercase hex SHA. Branches or tags are not accepted."),
+  ).toBeVisible();
+});

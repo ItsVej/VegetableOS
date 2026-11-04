@@ -1,0 +1,74 @@
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { DesktopConnectionGuide } from "./desktop-connection-guide";
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("DesktopConnectionGuide", () => {
+  it("renders workspace connection guidance with exact workspace name and host alias", () => {
+    render(<DesktopConnectionGuide workspaceName="alpha-project" />);
+
+    expect(screen.getByText("veg workspace ssh-config alpha-project --install")).toBeInTheDocument();
+    expect(screen.getByText("veg-workspace-alpha-project")).toBeInTheDocument();
+    expect(
+      screen.getByText(/Successful CLI output means the configuration was safely installed/i),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText(/list files and summarize this workspace without changing files/i),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "T3 Code Install Guide" })).toHaveAttribute(
+      "href",
+      "https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md",
+    );
+    expect(screen.getByRole("link", { name: "T3 Code Remote Access Guide" })).toHaveAttribute(
+      "href",
+      "https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md",
+    );
+    expect(screen.getByRole("link", { name: "T3 Code Release v0.1.6" })).toHaveAttribute(
+      "href",
+      "https://github.com/pingdotgg/t3code/releases/tag/v0.1.6",
+    );
+  });
+
+  it("does not confuse hub and guest identity or copy malformed names into a shell command", () => {
+    const { unmount } = render(<DesktopConnectionGuide workspaceName="website" />);
+    expect(screen.getByText(/The hub fingerprint does not verify it/)).toBeVisible();
+    unmount();
+    render(<DesktopConnectionGuide workspaceName="website; touch unsafe" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("cannot be used in a setup command");
+    expect(screen.queryByRole("button", { name: "Copy command" })).toBeNull();
+  });
+
+  it("handles clipboard copying with truthful status feedback", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+
+    render(<DesktopConnectionGuide workspaceName="my-box" />);
+
+    const copyBtn = screen.getByRole("button", { name: "Copy command" });
+    fireEvent.click(copyBtn);
+
+    expect(writeText).toHaveBeenCalledWith("veg workspace ssh-config my-box --install");
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
+    });
+  });
+
+  it("handles clipboard copy failure truthfully without false success", async () => {
+    const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+
+    render(<DesktopConnectionGuide workspaceName="my-box" />);
+
+    const copyBtn = screen.getByRole("button", { name: "Copy command" });
+    fireEvent.click(copyBtn);
+
+    expect(
+      await screen.findByText("Could not copy automatically. Select the text to copy manually."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy command" })).toBeInTheDocument();
+  });
+});

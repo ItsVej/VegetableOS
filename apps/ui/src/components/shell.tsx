@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
-import { type Ref, useEffect, useState } from "react";
+import { type Ref, useEffect, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
 import { saveCredentialId, signIn } from "@/lib/passkey";
 import { Authentication } from "./authentication";
@@ -139,6 +139,31 @@ function ShellContent() {
     retry: false,
     refetchInterval: 30000,
   });
+
+  const isInitial = useRef(true);
+  const prevPathname = useRef(pathname);
+
+  useEffect(() => {
+    if (isInitial.current) {
+      isInitial.current = false;
+      prevPathname.current = pathname;
+      return;
+    }
+    if (prevPathname.current === pathname) {
+      return;
+    }
+    prevPathname.current = pathname;
+
+    if (window.location.hash) {
+      return;
+    }
+
+    const main = document.getElementById("main-content");
+    if (main) {
+      main.focus();
+    }
+  }, [pathname]);
+
   useEffect(() => {
     if (location.pathname !== "/") return;
     if (/^#approvals(?:-title|-[a-f0-9]{64})?$/.test(location.hash))
@@ -160,7 +185,7 @@ function ShellContent() {
             <>
               <span className="nav-full-label">{label}</span>
               <span className="nav-short-label" aria-hidden="true">
-                Spaces
+                {label}
               </span>
             </>
           ) : (
@@ -173,6 +198,9 @@ function ShellContent() {
   );
   return (
     <div className="app-shell">
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <aside className="sidebar">
         <div className="brand">
           <div className="brand-mark">
@@ -196,7 +224,7 @@ function ShellContent() {
         <strong>Canopy</strong>
         <Panic compact run={() => api.post("/owner/panic")} />
       </div>
-      <div className="page">
+      <div id="main-content" className="page" tabIndex={-1}>
         {session.error && (
           <p role="status" className="connection-banner">
             Can’t reach your garden. Try again shortly.

@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "3f29c6b51fd0607edbf58d8e944717c1d9d77ffc86c70f25047e6a087e894d32",
+  "grammar_sha256": "dbd001229d8a5be77e704084cdadd9fe7d74ea745431cc8c4ff0b19caacc953a",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -87,7 +87,8 @@
       ],
       "services": [],
       "kernel_modules": [],
-      "sysctl_writes": []
+      "sysctl_writes": [],
+      "validation": "Closed workspace-only template schema and workspace name are validated before issuing a pending approval; no new effects."
     },
     "prepare-workspace": {
       "writes": [
@@ -162,7 +163,8 @@
       ],
       "services": [],
       "kernel_modules": [],
-      "sysctl_writes": []
+      "sysctl_writes": [],
+      "validation": "Closed workspace-only template schema is revalidated before approval consumption and persistence; no new effects."
     },
     "apply/workspace-create": {
       "writes": [

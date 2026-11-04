@@ -1,8 +1,10 @@
-import { ApiError, request } from "@/lib/api";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, request } from "@/lib/api";
 import { checkOrigin, createOwnerCredential, credentialJSON, signIn } from "@/lib/passkey";
+import { ConsoleRegistration } from "./console-registration";
 import { Notifications } from "./notifications";
 import { Button } from "./ui/button";
+
 // Registration is node-verified; sign-in runs a separate passkey assertion.
 export function Authentication({
   credentialId,
@@ -22,6 +24,8 @@ export function Authentication({
   const [registered, setRegistered] = useState(false);
   const [attempts, setAttempts] = useState<number>();
   const [recovery, setRecovery] = useState(false);
+  const [unavailable, setUnavailable] = useState(false);
+  const [showRecoveryBridge, setShowRecoveryBridge] = useState(false);
   const refreshGeneration = useRef(0);
   const refreshAttempts = useCallback(async () => {
     // A newer refresh, or unmounting, supersedes this one's retry loop.
@@ -50,14 +54,23 @@ export function Authentication({
       });
       if (!current()) return;
       setError((current) => (current.includes("still starting") ? "" : current));
+      setUnavailable(false);
       setAttempts(status.attempts_left);
       setRecovery(status.expired === true || status.attempts_left === 0);
       return status.attempts_left;
     } catch (e) {
       if (!current()) return;
-      // A 403 is definitive; a 503 reaches here only after the startup window.
-      if (e instanceof ApiError && (e.status === 403 || e.status === 503)) setRecovery(true);
-      else setError("Couldn't reach your garden — try again");
+      // 403 is definitive; a 503 reaches here only after the startup window.
+      if (e instanceof ApiError && e.status === 403) {
+        setRecovery(true);
+        setUnavailable(false);
+      } else if (e instanceof ApiError && e.status === 503) {
+        setUnavailable(true);
+        setRecovery(false);
+        setError("");
+      } else {
+        setError("Couldn't reach your garden — try again");
+      }
     }
   }, []);
   useEffect(() => {
@@ -83,6 +96,7 @@ export function Authentication({
     setResult("");
     setBusy(true);
     let starting = false;
+    let started = false;
     try {
       checkOrigin();
       const canonical = code.toLowerCase().replace(/[^0-9a-f]/g, "");
@@ -102,17 +116,49 @@ export function Authentication({
         };
       };
       starting = false;
-      const credential = await createOwnerCredential(options.publicKey);
+      started = true;
+      let credential: Awaited<ReturnType<typeof createOwnerCredential>>;
+      try {
+        credential = await createOwnerCredential(options.publicKey);
+      } catch {
+        setError(
+          "Passkey creation was cancelled or interrupted. Your setup code was not used up — choose Create your passkey to try again.",
+        );
+        return;
+      }
       const response = credentialJSON(credential);
-      await request("POST", "/auth/bootstrap", { action: "finish", credential: response });
+      try {
+        await request("POST", "/auth/bootstrap", { action: "finish", credential: response });
+      } catch {
+        try {
+          const status = (await request("GET", "/auth/status")) as { owner: boolean };
+          if (status.owner) {
+            setRegistered(true);
+            setCode("");
+            setError("Your passkey may already be registered. Choose Sign in to check.");
+            return;
+          }
+          await refreshAttempts();
+          setError(
+            "Registration did not finish. If your setup code is still valid, choose Create your passkey to try again.",
+          );
+        } catch {
+          setError(
+            "We could not confirm whether your passkey was registered. Reconnect to your garden before trying again.",
+          );
+        }
+        return;
+      }
       setRegistered(true);
       setCode("");
       setResult("Your passkey is ready.");
       setCredentialId(response.id);
       await login();
     } catch (e) {
-      if (!starting) {
-        setError("Passkey wasn't created — try again");
+      if (started) {
+        setError("Passkey setup could not finish. Check your connection before trying again.");
+      } else if (!starting) {
+        setError("Couldn't start passkey setup — try again");
       } else if (!(e instanceof ApiError) || e.status >= 500 || e.status === 408 || e.status === 429) {
         setError("Couldn't reach your garden — try again");
       } else {
@@ -129,18 +175,63 @@ export function Authentication({
       <section aria-label="Passkey">
         <Notifications />
         <label htmlFor="credential-id">Pinned public credential ID (base64url)</label>
+        <p id="credential-id-help" className="muted">
+          Your active passkey credential identifier verified directly by your machines.
+        </p>
         <input
           id="credential-id"
           value={credentialId}
           onChange={(e) => setCredentialId(e.target.value)}
           autoComplete="off"
+          aria-describedby="credential-id-help"
         />
+        <div className="actions">
+          <Button disabled={busy} onClick={login}>
+            Sign in
+          </Button>
+        </div>
+        {error && <p role="alert">{error}</p>}
       </section>
     );
   return (
-    <section aria-labelledby="auth-title">
-      <h1 id="auth-title">Welcome to your garden</h1>
-      <p>Enter your setup code, then create a passkey with Touch ID or your password manager.</p>
+    <section aria-label="Passkey setup" className="auth-flow">
+      <h1>Welcome to your garden</h1>
+      <p className="welcome-intro muted">Create your passkey to securely manage your computers.</p>
+      <details id="bootstrap-code-provenance" className="provenance-disclosure my-2 text-sm text-muted">
+        <summary>Where do I find my setup code?</summary>
+        <p className="mt-1">
+          Your setup code was generated when you ran <code>veg iso personalize --fleet</code> on your personal
+          computer. It was shown once at the end of installer preparation; look for your saved copy. This
+          single-use code expires after 14 days and completes when your passkey is saved. If registration is
+          cancelled or interrupted before finishing, you can try again with the same code; only the latest
+          ceremony can finish. Your passkey stays securely on your device or chosen password manager. Your hub
+          verifies your passkey; the assistant cannot approve changes.
+        </p>
+      </details>
+      <details className="lost-code-disclosure my-2 text-sm text-muted">
+        <summary>Lost code?</summary>
+        <p className="mt-1">
+          If you did not save your setup code or it was lost, you can recover access locally from the hub root
+          console. Follow the{" "}
+          <a
+            href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/access.md#root-console-recovery-fallback"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            console fallback runbook
+          </a>
+          . Recovery commands and secrets are never displayed or reset remotely over the network.
+        </p>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          className="mt-2"
+          onClick={() => setShowRecoveryBridge((v) => !v)}
+        >
+          {showRecoveryBridge ? "Hide root console recovery" : "Use root console recovery on this device"}
+        </Button>
+      </details>
       {!registered && (
         <>
           <label htmlFor="bootstrap-code">Setup code</label>
@@ -154,11 +245,20 @@ export function Authentication({
             className="font-mono tracking-wide"
             value={code}
             onChange={(e) => setCode(e.target.value)}
+            aria-invalid={!!error || recovery}
+            aria-describedby={`bootstrap-code-provenance${error || recovery || unavailable ? " bootstrap-code-error" : ""}`}
           />
           {attempts !== undefined && <p>{attemptsLeft(attempts)}</p>}
-          <Button disabled={busy || !code || recovery} onClick={register}>
-            Create your passkey
-          </Button>
+          <div className="flex gap-2 items-center my-2">
+            <Button disabled={busy || !code || recovery || unavailable} onClick={register}>
+              Create your passkey
+            </Button>
+            {unavailable && (
+              <Button type="button" variant="outline" disabled={busy} onClick={() => void refreshAttempts()}>
+                Check again
+              </Button>
+            )}
+          </div>
         </>
       )}
       {registered && (
@@ -166,18 +266,34 @@ export function Authentication({
           Sign in
         </Button>
       )}
-      {!registered && recovery ? (
-        <p role="alert">
-          Automatic setup is unavailable. You can continue using the{" "}
-          <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/access.md#root-console-recovery-fallback">
-            root-console recovery guide
-          </a>
-          .
+      {!registered && unavailable && !recovery ? (
+        <p role="status" id="bootstrap-code-error">
+          Your garden is still starting up or temporarily unreachable. Check your hub connection, then check
+          again.
         </p>
+      ) : !registered && recovery ? (
+        <div role="alert" id="bootstrap-code-error" className="space-y-2">
+          <p>
+            Automatic setup is unavailable or the code has expired. Recovery requires trusted local access to
+            the hub. Follow the{" "}
+            <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/access.md#root-console-recovery-fallback">
+              root-console recovery guide
+            </a>
+            .
+          </p>
+          <Button type="button" variant="outline" size="sm" onClick={() => setShowRecoveryBridge(true)}>
+            Open root console recovery
+          </Button>
+        </div>
       ) : error ? (
-        <p role="alert">{error}</p>
+        <p role="alert" id="bootstrap-code-error">
+          {error}
+        </p>
       ) : null}
       {result && <p role="status">{result}</p>}
+      {showRecoveryBridge && (
+        <ConsoleRegistration credentialId={credentialId} setCredentialId={setCredentialId} />
+      )}
     </section>
   );
 }

@@ -11,6 +11,34 @@ type Configuration = {
   store_error?: string | null;
 };
 const emptySkill = (): Skill => ({ name: "", repo: "", subpath: "", commit: "", enabled: true });
+
+export function getAddSkillDisabledReason(
+  skill: { name: string; repo: string; commit: string },
+  existingNames: string[],
+): string | null {
+  const trimmedName = skill.name.trim();
+  if (!trimmedName) return "Enter a folder name.";
+  if (!/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(skill.name)) {
+    return "Folder name must be 1–64 characters (alphanumeric, dashes, underscores, dots, starting without a dot).";
+  }
+  if (existingNames.includes(skill.name)) {
+    return `Skill "${skill.name}" already exists in the list.`;
+  }
+  if (!skill.repo.trim()) return "Enter a repository URL.";
+  const trimmedCommit = skill.commit.trim();
+  if (!trimmedCommit) return "Enter an exact 40-character lowercase hexadecimal commit SHA.";
+  if (/[A-F]/.test(skill.commit)) {
+    return "Commit SHA must use lowercase letters (a–f).";
+  }
+  if (skill.commit.length !== 40) {
+    return `Commit SHA must be exactly 40 characters (currently ${skill.commit.length}). Branch or tag names are not accepted.`;
+  }
+  if (!/^[a-f0-9]{40}$/.test(skill.commit)) {
+    return "Commit SHA must contain only hexadecimal characters (0–9, a–f). Branch or tag names are not accepted.";
+  }
+  return null;
+}
+
 export function Instructions() {
   const client = useQueryClient();
   const query = useQuery({
@@ -61,25 +89,28 @@ export function Instructions() {
   }
   return (
     <section aria-labelledby="instructions-title">
-      <h2 id="instructions-title">Skills &amp; instructions</h2>
+      <h2 id="instructions-title">Agent instructions &amp; skills</h2>
       <p>
-        Applies to every workspace. Built-in VegetableOS guidance stays included. Your signed-in session can
-        save these changes without another passkey approval.
+        Applies to every workspace across your machines. Built-in VegetableOS guidance stays included. Vej
+        provides advisory shadow-scoring and guidance only; models never authorize changes to permissions.
+        Your machines enforce permissions and verify your passkey for changes that grant more access. Your
+        signed-in session can save these instructions without another passkey approval.
       </p>
       {query.isError && <p role="alert">Could not load skills and instructions.</p>}
       {query.data?.store_error && <p role="alert">{query.data.store_error}</p>}
       {config && (
         <fieldset disabled={saving}>
-          <legend>Fleet skills and instructions</legend>
+          <legend>Agent instructions and skills</legend>
           <label>
-            Fleet AGENTS.md
+            Agent instructions (Fleet AGENTS.md)
             <textarea
+              aria-label="Fleet AGENTS.md"
               value={config.agents}
               onChange={(e) => setDraft({ agents: e.target.value, skills: config.skills })}
             />
           </label>
           <details open>
-            <summary>Fleet instructions preview</summary>
+            <summary>Agent instructions preview</summary>
             <pre className="whitespace-pre-wrap">{config.agents}</pre>
           </details>
           <ul>
@@ -94,6 +125,7 @@ export function Instructions() {
                   <input
                     value={row.commit}
                     pattern="[a-f0-9]{40}"
+                    aria-invalid={!/^[a-f0-9]{40}$/.test(row.commit)}
                     onChange={(e) =>
                       setDraft({
                         agents: config.agents,
@@ -104,6 +136,11 @@ export function Instructions() {
                     }
                   />
                 </label>
+                {!/^[a-f0-9]{40}$/.test(row.commit) && (
+                  <p role="alert" className="text-xs text-danger">
+                    Must be an exact 40-character lowercase hex SHA. Branches or tags are not accepted.
+                  </p>
+                )}
                 <label>
                   <input
                     type="checkbox"
@@ -153,23 +190,43 @@ export function Instructions() {
             </label>
             <label>
               Commit SHA
-              <input value={skill.commit} onChange={(e) => setSkill({ ...skill, commit: e.target.value })} />
+              <input
+                value={skill.commit}
+                aria-describedby="commit-sha-constraint"
+                aria-invalid={Boolean(skill.commit && !/^[a-f0-9]{40}$/.test(skill.commit))}
+                onChange={(e) => setSkill({ ...skill, commit: e.target.value })}
+              />
             </label>
-            <Button
-              variant="outline"
-              disabled={
-                !/^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$/.test(skill.name) ||
-                !skill.repo ||
-                !/^[a-f0-9]{40}$/.test(skill.commit) ||
-                config.skills.some((s) => s.name === skill.name)
-              }
-              onClick={() => {
-                setDraft({ agents: config.agents, skills: [...config.skills, skill] });
-                setSkill(emptySkill());
-              }}
-            >
-              Add skill
-            </Button>
+            <p id="commit-sha-constraint" className="text-xs text-muted-foreground my-1">
+              Must be an exact 40-character lowercase hexadecimal Git commit hash (SHA-1). Branch names (e.g.
+              main) and tags are unresolved and not accepted.
+            </p>
+            {(() => {
+              const disabledReason = getAddSkillDisabledReason(
+                skill,
+                config.skills.map((s) => s.name),
+              );
+              return (
+                <div className="my-2">
+                  <Button
+                    variant="outline"
+                    disabled={Boolean(disabledReason)}
+                    aria-describedby={disabledReason ? "add-skill-disabled-reason" : undefined}
+                    onClick={() => {
+                      setDraft({ agents: config.agents, skills: [...config.skills, skill] });
+                      setSkill(emptySkill());
+                    }}
+                  >
+                    Add skill
+                  </Button>
+                  {disabledReason && (
+                    <p id="add-skill-disabled-reason" className="text-xs text-muted-foreground mt-1">
+                      {disabledReason}
+                    </p>
+                  )}
+                </div>
+              );
+            })()}
           </div>
           <Button onClick={save}>Save skills and instructions</Button>
         </fieldset>

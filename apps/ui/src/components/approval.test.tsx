@@ -23,6 +23,7 @@ async function pending(): Promise<Pending> {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 it("renders canonical fields and hostile strings inert", async () => {
   const value = await pending();
@@ -194,7 +195,8 @@ it("shows raw expiry, local time and a refreshing remaining-minute count", async
     act(() => vi.advanceTimersByTime(60000));
     expect(expiry).toHaveTextContent("4.0 minutes remaining");
     act(() => vi.advanceTimersByTime(300000));
-    expect(screen.getByRole("status")).toHaveTextContent("Expired");
+    expect(screen.getByRole("status")).toHaveTextContent("This request expired");
+    expect(screen.getByRole("link", { name: "Verify machine node-a" })).toHaveAttribute("href", "/machines");
     expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
     unmount();
   } finally {
@@ -478,6 +480,180 @@ it("flags unusual OS update node and target", async () => {
   );
 });
 
+it("handles transport loss after dispatch as OUTCOME UNKNOWN and forbids re-signing", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  const submit = vi.fn().mockRejectedValue(new Error("Network timeout after dispatch"));
+  const value = await pending();
+  const onDismiss = vi.fn();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} onDismiss={onDismiss} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(screen.getByText(/It may have reached the machine and already changed its state/)).toBeVisible();
+  expect(screen.getByRole("link", { name: /Verify machine/ })).toBeVisible();
+  fireEvent.click(screen.getByText("Technical diagnostics"));
+  expect(screen.getByText(/Network timeout after dispatch/)).toBeVisible();
+  // No repeat signing button offered
+  expect(screen.queryByRole("button", { name: /Approve with passkey/ })).toBeNull();
+  // Dismiss is available
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(onDismiss).toHaveBeenCalledOnce();
+});
+
+it("permits retry when signing is cancelled BEFORE dispatch without claiming outcome unknown", async () => {
+  const passkey = await import("@/lib/passkey");
+  const sign = vi
+    .spyOn(passkey, "signOperation")
+    .mockRejectedValueOnce(new Error("User cancelled passkey dialog"));
+  const submit = vi.fn();
+  const value = await pending();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  await waitFor(() => expect(sign).toHaveBeenCalledOnce());
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("User cancelled passkey dialog");
+  expect(screen.queryByText("OUTCOME UNKNOWN")).toBeNull();
+  // Re-sign button remains available
+  expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeEnabled();
+});
+
+it("persists outcome unknown advisory across remount/reload and reconciles explicitly", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  const submit = vi.fn().mockRejectedValue(new Error("Response connection reset by peer"));
+  const value = await pending();
+  const { unmount } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  const verifyLink = screen.getByRole("link", { name: /Verify machine/ });
+  expect(verifyLink).toBeVisible();
+
+  // Simulate navigating away / remounting with the same surviving queued request
+  unmount();
+  const freshSubmit = vi.fn();
+  const second = render(<ApprovalScreen pending={value} credentialId="AQ" submit={freshSubmit} />);
+
+  // Should immediately mount in OUTCOME UNKNOWN state; signing button is suppressed
+  expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(screen.queryByRole("button", { name: /Approve with passkey/ })).toBeNull();
+  expect(JSON.stringify(window.localStorage)).not.toContain("Response connection reset by peer");
+
+  // Owner acknowledgement never claims node verification or restores the signed request.
+  expect(screen.getByText("Result unconfirmed")).toBeVisible();
+  expect(screen.queryByText("Needs your passkey")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "I checked the machine’s state" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Canopy has not verified the result");
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+  expect(freshSubmit).not.toHaveBeenCalled();
+  second.unmount();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={freshSubmit} />);
+  expect(screen.getByRole("status")).toHaveTextContent("You marked this as checked");
+  expect(screen.getByRole("button", { name: "I checked the machine’s state" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+});
+
+it("saves the advisory before dispatch so reload during an in-flight request cannot invite re-signing", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  const submit = vi.fn(() => new Promise(() => {}));
+  const value = await pending();
+  const { unmount } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  unmount();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+  const entries = Object.keys(localStorage).filter((key) => key.startsWith("veg-unknown-outcome:"));
+  expect(entries).toHaveLength(1);
+  expect(Object.keys(JSON.parse(localStorage.getItem(entries[0] ?? "") ?? "{}"))).toEqual([
+    "opId",
+    "digest",
+    "destination",
+    "recordedAt",
+  ]);
+});
+
+it("does not poison unrelated or new operations when an operation has an unknown outcome", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  const submitFail = vi.fn().mockRejectedValue(new Error("Timeout"));
+  const op1 = await pending();
+  const { unmount } = render(<ApprovalScreen pending={op1} credentialId="AQ" submit={submitFail} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  unmount();
+
+  // Now render an unrelated/new operation
+  const op2Raw = { ...op, id: Array(32).fill(2) };
+  const op2 = { operation: op2Raw, digest: hex(await operationDigest(op2Raw)) };
+  render(<ApprovalScreen pending={op2} credentialId="AQ" submit={vi.fn()} />);
+
+  // op2 must NOT be poisoned by op1's advisory
+  expect(screen.queryByText("OUTCOME UNKNOWN")).toBeNull();
+  expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeEnabled();
+});
+
+it("reports storage unavailability truthfully without claiming false persistence guarantee", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("QuotaExceededError or security policy forbids storage");
+  });
+  const submit = vi.fn().mockRejectedValue(new Error("Lost connection"));
+  const value = await pending();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(
+    screen.getByText(/Storage unavailable: this warning cannot be saved across browser reloads/),
+  ).toBeVisible();
+});
+
+it("handles corrupt storage safely by suppressing re-signing until verified", async () => {
+  const value = await pending();
+  const opIdHex = value.operation.id.map((b) => b.toString(16).padStart(2, "0")).join("");
+  window.localStorage.setItem(
+    `veg-unknown-outcome:${opIdHex}:${value.digest}:${value.operation.node}`,
+    "corrupt-json{",
+  );
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(screen.getByText(/Advisory storage is corrupt for this operation/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Approve with passkey/ })).toBeNull();
+});
+
 it.each(["workspace-create", "model-route", "model-route-create"])(
   "explains %s in plain language with exact technical details",
   async (kind) => {
@@ -494,7 +670,7 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
       target: kind === "workspace-create" ? "shop" : "node",
       parameters:
         kind === "workspace-create"
-          ? { workspace }
+          ? { workspace, extra_signed_parameter: "Inspect this value too" }
           : {
               broker_config:
                 '{"route":"subscription","task_limit":{"tokens":1000000,"requests":100},"day_limit":{"tokens":10000000,"requests":1000},"max_input_tokens":131072,"max_output_tokens":131072}',
@@ -533,7 +709,9 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
     const details = screen.getByText("Technical details").closest("details");
     if (kind === "workspace-create") {
       expect(details?.textContent).toContain("Parameter: workspace.size_gib");
-      expect(details?.textContent).not.toContain(workspace);
+      expect(details?.textContent).toContain(workspace);
+      expect(details?.textContent).toContain("Parameter: extra_signed_parameter");
+      expect(details?.textContent).toContain("Inspect this value too");
     } else if ("broker_config" in operation.parameters)
       expect(details?.textContent).toContain(operation.parameters.broker_config);
   },
@@ -634,7 +812,12 @@ it("explains irreversible workspace deletion and the local disk boundary", async
   ).toBeVisible();
   expect(screen.getByText(/Permanently deletes workspace/)).toHaveClass("deletion-warning");
   expect(screen.queryByText("workspace-delete: demo")).not.toBeInTheDocument();
-  expect(screen.getByText(/Size: 64GiB · Created: 2026-01-01/)).toBeVisible();
+  expect(
+    screen.getByText(
+      new RegExp(`Size: 64GiB · Created: ${new Date("2026-01-01T00:00:00Z").toLocaleString()}`),
+    ),
+  ).toBeVisible();
+  expect(screen.getByText("2026-01-01T00:00:00Z")).toBeInTheDocument();
 });
 
 it("spells out directed standing workspace permission and revocation", async () => {

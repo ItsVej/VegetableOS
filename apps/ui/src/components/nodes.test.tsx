@@ -107,7 +107,7 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
   expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
   expect(screen.queryByRole("button", { name: "Start other" })).not.toBeInTheDocument();
   fireEvent.click(screen.getAllByText("Open in T3 Code")[0]!);
-  expect(screen.getByText("veg workspace ssh-config test")).toBeVisible();
+  expect(screen.getByText("veg workspace ssh-config test --install")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Start coding" }));
   expect(await screen.findByText("Task started within its approved template limits.")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
@@ -288,7 +288,7 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
   expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
   expect(screen.queryByRole("button", { name: "Start other" })).not.toBeInTheDocument();
   fireEvent.click(screen.getAllByText("Open in T3 Code")[0]!);
-  expect(screen.getByText("veg workspace ssh-config test")).toBeVisible();
+  expect(screen.getByText("veg workspace ssh-config test --install")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Start coding" }));
   expect(await screen.findByText("Task started within its approved template limits.")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(

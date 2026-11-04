@@ -308,7 +308,7 @@ pub(crate) fn size_gib(text: &str) -> Result<u64, String> {
     Ok(size)
 }
 #[cfg(test)]
-fn volume_config(project: &str) -> Value {
+pub(crate) fn volume_config(project: &str) -> Value {
     volume_config_size(project, DEFAULT_SIZE_GIB)
 }
 fn volume_config_size(project: &str, size: u64) -> Value {

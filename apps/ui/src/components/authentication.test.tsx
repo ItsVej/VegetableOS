@@ -37,7 +37,9 @@ it.each(["cancelled", "failed"])("keeps the code when WebAuthn is %s", async (fa
     }),
   );
   expect(screen.getByLabelText("Setup code")).toHaveValue("DEAD-BEEF-0123-4567-89AB-CDEF-0123-4567");
-  expect(await screen.findByRole("alert")).toHaveTextContent("Passkey wasn't created — try again");
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Passkey creation was cancelled or interrupted. Your setup code was not used up — choose Create your passkey to try again.",
+  );
   fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
 });
@@ -236,7 +238,7 @@ it("a single 502 is retried once and then shows the attempts left", async () => 
   expect(fetch).toHaveBeenCalledTimes(2);
 });
 
-it("503 bootstrap status retries for 60 seconds before offering recovery", async () => {
+it("sustained 503 status shows startup unavailable with Check again and rechecks when healthy", async () => {
   vi.useFakeTimers();
   const fetch = vi.fn().mockResolvedValue({ ok: false, status: 503 });
   vi.stubGlobal("fetch", fetch);
@@ -246,7 +248,45 @@ it("503 bootstrap status retries for 60 seconds before offering recovery", async
   expect(screen.queryByRole("link", { name: "root-console recovery guide" })).toBeNull();
   expect(fetch.mock.calls.length).toBeGreaterThan(2);
   await act(() => vi.advanceTimersByTimeAsync(1));
-  expect(screen.getByRole("link", { name: "root-console recovery guide" })).toBeInTheDocument();
+  // Does NOT misclassify as expired code or show recovery alert
+  expect(screen.queryByText(/Automatic setup is unavailable or the code has expired/)).toBeNull();
+  expect(screen.queryByRole("link", { name: "root-console recovery guide" })).toBeNull();
+  // Instead, shows startup unavailable and Check again button
+  expect(screen.getByText(/still starting up or temporarily unreachable/)).toBeInTheDocument();
+  // Service unavailable is a transport/server status, not an invalid code input
+  expect(screen.getByLabelText("Setup code")).toHaveAttribute("aria-invalid", "false");
+  const checkAgain = screen.getByRole("button", { name: "Check again" });
+  expect(checkAgain).toBeVisible();
+
+  // Recheck when healthy
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ attempts_left: 5 }) });
+  fireEvent.click(checkAgain);
+  await act(async () => {
+    await vi.runAllTimersAsync();
+  });
+  expect(screen.getByText("5 attempts left")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  expect(screen.queryByText(/temporarily unreachable/)).toBeNull();
+});
+
+it("confirmed expired or 0 attempts definitively offers root-console recovery without check again", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ expired: true, attempts_left: 0 }),
+    }),
+  );
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Automatic setup is unavailable or the code has expired",
+  );
+  expect(screen.getByRole("link", { name: "root-console recovery guide" })).toHaveAttribute(
+    "href",
+    "https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/access.md#root-console-recovery-fallback",
+  );
+  expect(screen.queryByRole("button", { name: "Check again" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Create your passkey" })).toBeDisabled();
 });
 
 it("bootstrap recovers after a prolonged startup within the retry window", async () => {
@@ -259,4 +299,35 @@ it("bootstrap recovers after a prolonged startup within the retry window", async
   await act(() => vi.advanceTimersByTimeAsync(8_000));
   expect(screen.getByText("5 attempts left")).toBeInTheDocument();
   expect(screen.queryByText(/still starting|Automatic setup is unavailable/)).toBeNull();
+});
+
+it("checks owner status after a lost registration response instead of promising a retry", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "createOwnerCredential").mockResolvedValue({} as PublicKeyCredential);
+  vi.spyOn(passkey, "credentialJSON").mockReturnValue({
+    id: "AQ",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AQ", attestationObject: "AQ", transports: [] },
+  });
+  vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/auth/status") return { ok: true, json: async () => ({ owner: true, signed_in: false }) };
+      const action = JSON.parse(String(init?.body)).action;
+      if (action === "finish") throw new Error("response lost");
+      return { ok: true, json: async () => (action === "status" ? { attempts_left: 5 } : { publicKey: {} }) };
+    }),
+  );
+  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  fireEvent.change(screen.getByLabelText("Setup code"), {
+    target: { value: "0123456789abcdef0123456789abcdef" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));
+  expect(await screen.findByRole("button", { name: "Sign in" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Create your passkey" })).toBeNull();
+  expect(screen.getByRole("alert")).toHaveTextContent("may already be registered");
+  vi.restoreAllMocks();
 });

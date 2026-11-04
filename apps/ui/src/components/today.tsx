@@ -6,12 +6,13 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { api, request } from "@/lib/api";
 import { Nodes } from "./nodes";
-import { ActivityList } from "./records";
+import { ActivityList, relativeTime } from "./records";
 import { Icon } from "./shell";
 import { approvalTitle, useMachineNames } from "./vegetables";
 
 type Node = { node: string; last_seen: number };
 type Measurements = {
+  points?: { observed_at?: number; metrics?: Record<string, number> }[];
   active_alerts?: {
     id: number | null;
     rule: string;
@@ -81,117 +82,293 @@ export function Today() {
   const paused = pauses.flatMap((p, i) =>
     (Array.isArray(p.data) ? p.data : []).map((task) => ({ task, node: nodes[i]?.node ?? "" })),
   );
+  const isChecking =
+    machines.isPending ||
+    queue.isPending ||
+    fleet.isPending ||
+    measurements.some((m) => m.isPending) ||
+    pauses.some((p) => p.isPending);
+  const nowSec = Date.now() / 1000;
+  const knownNodes = Array.isArray(fleet.data) ? fleet.data : [];
+  const joiningNodes = knownNodes.filter((k) => /^(joining|adopting|discovered)$/i.test(k.state));
+  const actionableNonReadyNodes = knownNodes.filter(
+    (k) => !/^ready$/i.test(k.state) && !/^(joining|adopting|discovered)$/i.test(k.state),
+  );
+
+  const missingCoverage =
+    knownNodes.length > 0 &&
+    (nodes.length === 0 || knownNodes.some((k) => !nodes.some((m) => m.node === k.node)));
+
+  const hasStaleTelemetry =
+    nodes.length > 0 &&
+    nodes.some(
+      (n) => typeof n.last_seen !== "number" || !Number.isFinite(n.last_seen) || nowSec - n.last_seen > 180,
+    );
+
+  const staleOrMissingNodes = knownNodes.filter((k) => {
+    const nodeSeen = nodes.find((n) => n.node === k.node);
+    if (!nodeSeen || typeof nodeSeen.last_seen !== "number" || !Number.isFinite(nodeSeen.last_seen)) {
+      return true;
+    }
+    return nowSec - nodeSeen.last_seen > 180;
+  });
+
+  const hasMissingAlerts = measurements.some(
+    (m) => m.isSuccess && (!m.data || !Array.isArray(m.data.active_alerts)),
+  );
+
+  const isUnavailable = machines.isError || queue.isError;
+  const isPartial =
+    !isUnavailable &&
+    (fleet.isError ||
+      measurements.some((m) => m.isError) ||
+      pauses.some((p) => p.isError) ||
+      missingCoverage ||
+      hasStaleTelemetry ||
+      hasMissingAlerts ||
+      tasks.isError);
+
+  const latestObservedSec = Math.max(
+    0,
+    ...nodes.map((n) => (typeof n.last_seen === "number" && Number.isFinite(n.last_seen) ? n.last_seen : 0)),
+    ...measurements.flatMap((m) =>
+      (m.data?.active_alerts ?? []).map((a) => a.observed_at || a.last_seen || 0),
+    ),
+  );
+  const lastObservedTime =
+    latestObservedSec > 0
+      ? new Date(latestObservedSec * 1000).toLocaleTimeString([], {
+          hour: "2-digit",
+          minute: "2-digit",
+        })
+      : null;
+
+  const validatedHealthyCount = nodes.filter((n, i) => {
+    const isRecent =
+      typeof n.last_seen === "number" && Number.isFinite(n.last_seen) && nowSec - n.last_seen < 180;
+    const isReady =
+      Array.isArray(fleet.data) && fleet.data.some((m) => m.node === n.node && /^ready$/i.test(m.state));
+    const m = measurements[i];
+    const hasZeroAlerts =
+      m?.isSuccess && Array.isArray(m.data?.active_alerts) && m.data.active_alerts.length === 0;
+    const p = pauses[i];
+    const hasZeroPauses = p?.isSuccess && Array.isArray(p.data) && p.data.length === 0;
+    return isRecent && isReady && hasZeroAlerts && hasZeroPauses;
+  }).length;
+
+  const readyRecentCount = nodes.filter((n) => {
+    const isRecent =
+      typeof n.last_seen === "number" && Number.isFinite(n.last_seen) && nowSec - n.last_seen < 180;
+    const isReady =
+      Array.isArray(fleet.data) && fleet.data.some((m) => m.node === n.node && /^ready$/i.test(m.state));
+    return isRecent && isReady;
+  }).length;
+
+  const unalertedActionableNodes = actionableNonReadyNodes.filter(
+    (k) => !alerts.some((a) => a.node === k.node),
+  );
+  const totalNeeds = alerts.length + paused.length + pending + unalertedActionableNodes.length;
+
   return (
     <>
       <header>
         <h1>Good {hour < 12 ? "morning" : hour < 18 ? "afternoon" : "evening"}.</h1>
       </header>
       <div className="status-sentence">
-        <span className="status-dot" aria-hidden="true" />
+        <span
+          className={`status-dot ${isUnavailable ? "status-dot-error" : isPartial || actionableNonReadyNodes.length > 0 ? "status-dot-warning" : ""}`}
+          aria-hidden="true"
+        />
         <div>
           <strong>
-            {fleetPaused
-              ? "Hub reports agents stopped."
-              : alerts.length + paused.length + pending > 0
-                ? `${alerts.length + paused.length + pending} ${alerts.length + paused.length + pending === 1 ? "thing needs" : "things need"} you.`
-                : "Everything's growing."}
-            {nextSetup && ` Next: ${nextSetup}.`}
+            <span>
+              {fleetPaused
+                ? "Hub reports agents stopped."
+                : isChecking
+                  ? "Checking your garden…"
+                  : isUnavailable
+                    ? "Garden health unavailable."
+                    : totalNeeds > 0
+                      ? `${totalNeeds} ${totalNeeds === 1 ? "thing needs" : "things need"} you${isPartial ? " (partial health data)" : ""}.`
+                      : actionableNonReadyNodes.length > 0
+                        ? `${actionableNonReadyNodes.length} ${actionableNonReadyNodes.length === 1 ? "machine needs" : "machines need"} attention.`
+                        : joiningNodes.length > 0
+                          ? `${joiningNodes.length} ${joiningNodes.length === 1 ? "machine joining" : "machines joining"}.`
+                          : isPartial
+                            ? "Garden health partially unavailable."
+                            : validatedHealthyCount === 0 && knownNodes.length > 0
+                              ? "No machines healthy."
+                              : "Everything's growing."}
+            </span>
+            {nextSetup && <span> Next: {nextSetup}.</span>}
           </strong>
-          {machines.isSuccess && (
+          {lastObservedTime && !isChecking && (
+            <p className="last-checked muted">Telemetry observed at {lastObservedTime}</p>
+          )}
+          {staleOrMissingNodes.length > 0 && !isChecking && (
+            <ul className="stale-nodes-list muted text-sm my-1 space-y-0.5">
+              {staleOrMissingNodes.map((k) => {
+                const nodeSeen = nodes.find((n) => n.node === k.node);
+                const isMissing =
+                  !nodeSeen || typeof nodeSeen.last_seen !== "number" || !Number.isFinite(nodeSeen.last_seen);
+                return (
+                  <li key={k.node}>
+                    {machineName(k.node)}:{" "}
+                    {isMissing
+                      ? "missing telemetry"
+                      : `telemetry last seen ${relativeTime(nodeSeen.last_seen)}`}
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {isUnavailable && (
+            <p role="alert">Unable to load monitoring data. Check hub connection and try again.</p>
+          )}
+          {isPartial && (
+            <p role="status">Some machine telemetry could not be loaded. Showing available data.</p>
+          )}
+          {machines.isSuccess && !isUnavailable && (
             <p>
-              {
-                nodes.filter(
-                  (n) =>
-                    Date.now() / 1000 - n.last_seen < 180 &&
-                    Array.isArray(fleet.data) &&
-                    fleet.data.some((m) => m.node === n.node && /^ready$/i.test(m.state)),
-                ).length
-              }{" "}
-              machines healthy
-              {Array.isArray(tasks.data) &&
-                ` · ${tasks.data.reduce((sum, row) => sum + (row.items?.length ?? 0), 0)} task${tasks.data.reduce((sum, row) => sum + (row.items?.length ?? 0), 0) === 1 ? "" : "s"}`}
+              {isPartial ? (
+                <span>
+                  {readyRecentCount}{" "}
+                  {readyRecentCount === 1 ? "machine ready / recent" : "machines ready / recent"}
+                </span>
+              ) : validatedHealthyCount > 0 ? (
+                <span>
+                  {validatedHealthyCount}{" "}
+                  {validatedHealthyCount === 1 ? "machine healthy" : "machines healthy"}
+                </span>
+              ) : null}
+              {joiningNodes.length > 0 && (
+                <span>
+                  {(isPartial || validatedHealthyCount > 0) && " · "}
+                  {joiningNodes.length} joining
+                </span>
+              )}
+              {actionableNonReadyNodes.length > 0 && (
+                <span className="text-danger">
+                  {(isPartial || validatedHealthyCount > 0 || joiningNodes.length > 0) && " · "}
+                  {actionableNonReadyNodes.length} unavailable
+                </span>
+              )}
+              {tasks.isSuccess && Array.isArray(tasks.data) && (
+                <span>
+                  {(isPartial ||
+                    validatedHealthyCount > 0 ||
+                    joiningNodes.length > 0 ||
+                    actionableNonReadyNodes.length > 0) &&
+                    " · "}
+                  {tasks.data.reduce((sum, row) => sum + (row.items?.length ?? 0), 0)} task
+                  {tasks.data.reduce((sum, row) => sum + (row.items?.length ?? 0), 0) === 1 ? "" : "s"}
+                </span>
+              )}
+              {tasks.isError && <span className="muted"> · task count unavailable</span>}
+            </p>
+          )}
+          {tasks.isError && (
+            <p role="status" className="muted">
+              Unable to load task counts from the hub.
             </p>
           )}
         </div>
       </div>
+      <section className="needs-section" aria-labelledby="needs-title">
+        <div className="section-heading">
+          <h2 id="needs-title">Needs you</h2>
+          <span className="muted">Most urgent first</span>
+        </div>
+        <ul className="needs-list card">
+          <UpdateNotice />
+          {Array.isArray(queue.data) &&
+            queue.data.map((row) => (
+              <li key={JSON.stringify(row)}>
+                <Link to="/approvals">
+                  <span className="need-icon approve">
+                    <Icon name="approvals" />
+                  </span>
+                  <div>
+                    <strong>
+                      {row?.canonical?.operation
+                        ? approvalTitle(
+                            row.canonical.operation,
+                            machineName(row?.canonical?.operation?.node ?? ""),
+                          )
+                        : "Review this change"}
+                    </strong>
+                    <p>Review what will change before approving.</p>
+                    <small>
+                      Approval · {machineName(row?.canonical?.operation?.node ?? "")} · Needs your passkey
+                    </small>
+                  </div>
+                  <span className="need-action primary">Review</span>
+                </Link>
+              </li>
+            ))}
+          {unalertedActionableNodes.map((k) => (
+            <li key={`unready-${k.node}`}>
+              <Link to="/machines" hash={`machine-${encodeURIComponent(k.node)}`}>
+                <span className="need-icon">
+                  <Icon name="drive" />
+                </span>
+                <div>
+                  <strong>
+                    {machineName(k.node)} is {k.state.toLowerCase()}
+                  </strong>
+                  <p>Check power and network connection for {machineName(k.node)}.</p>
+                  <small>Unavailable machine · {machineName(k.node)}</small>
+                </div>
+                <span className="need-action">Open {machineName(k.node)}</span>
+              </Link>
+            </li>
+          ))}
+          {alerts.map((a) => (
+            <li key={`${a.node}-${a.workspace}-${a.rule}`}>
+              <Link
+                to="/machines"
+                hash={a.id === null ? `machine-${encodeURIComponent(a.node)}` : `alert-${a.id}`}
+              >
+                <span className="need-icon">
+                  <Icon name="drive" />
+                </span>
+                <div>
+                  <strong>{alertTitle(machineName(a.node), a.rule, a.metrics, a.workspace)}</strong>
+                  <p>{alertBody(a.rule, a.workspace, a.lastSeen)}</p>
+                  <small>
+                    Alert · {machineName(a.node)}
+                    {a.workspace ? ` · workspace ‘${a.workspace}’` : ""}
+                  </small>
+                </div>
+                <span className="need-action">Open {machineName(a.node)}</span>
+              </Link>
+            </li>
+          ))}
+          {paused.map((p) => (
+            <li key={`${p.node}-${p.task}`}>
+              <Link to="/machines" hash={`machine-${encodeURIComponent(p.node)}`}>
+                <span className="need-icon">
+                  <Icon name="pause" />
+                </span>
+                <div>
+                  <strong>{p.task} is paused</strong>
+                  <p>Resuming needs your passkey. Existing quotas still apply.</p>
+                  <small>Paused task · {machineName(p.node)}</small>
+                </div>
+                <span className="need-action">Resume</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+        {queue.isPending && <p role="status">Checking for changes…</p>}
+        {[queue, machines, ...measurements, ...pauses].some((q) => q.error) && (
+          <p role="status">Reconnect to the hub to check for more updates.</p>
+        )}
+        {!totalNeeds && !queue.isPending && <p>No items to show.</p>}
+      </section>
       <StartWork onNext={setNextSetup} />
       <div className="today-columns">
         <div>
-          <section className="needs-section" aria-labelledby="needs-title">
-            <div className="section-heading">
-              <h2 id="needs-title">Needs you</h2>
-              <span className="muted">Most urgent first</span>
-            </div>
-            <ul className="needs-list card">
-              <UpdateNotice />
-              {Array.isArray(queue.data) &&
-                queue.data.map((row) => (
-                  <li key={JSON.stringify(row)}>
-                    <Link to="/approvals">
-                      <span className="need-icon approve">
-                        <Icon name="approvals" />
-                      </span>
-                      <div>
-                        <strong>
-                          {row?.canonical?.operation
-                            ? approvalTitle(
-                                row.canonical.operation,
-                                machineName(row?.canonical?.operation?.node ?? ""),
-                              )
-                            : "Review this change"}
-                        </strong>
-                        <p>Review what will change before approving.</p>
-                        <small>
-                          Approval · {machineName(row?.canonical?.operation?.node ?? "")} · Needs your passkey
-                        </small>
-                      </div>
-                      <span className="need-action primary">Review</span>
-                    </Link>
-                  </li>
-                ))}
-              {alerts.map((a) => (
-                <li key={`${a.node}-${a.workspace}-${a.rule}`}>
-                  <Link
-                    to="/machines"
-                    hash={a.id === null ? `machine-${encodeURIComponent(a.node)}` : `alert-${a.id}`}
-                  >
-                    <span className="need-icon">
-                      <Icon name="drive" />
-                    </span>
-                    <div>
-                      <strong>{alertTitle(machineName(a.node), a.rule, a.metrics, a.workspace)}</strong>
-                      <p>{alertBody(a.rule, a.workspace, a.lastSeen)}</p>
-                      <small>
-                        Alert · {machineName(a.node)}
-                        {a.workspace ? ` · workspace ‘${a.workspace}’` : ""}
-                      </small>
-                    </div>
-                    <span className="need-action">Open {machineName(a.node)}</span>
-                  </Link>
-                </li>
-              ))}
-              {paused.map((p) => (
-                <li key={`${p.node}-${p.task}`}>
-                  <Link to="/machines" hash={`machine-${encodeURIComponent(p.node)}`}>
-                    <span className="need-icon">
-                      <Icon name="pause" />
-                    </span>
-                    <div>
-                      <strong>{p.task} is paused</strong>
-                      <p>Resuming needs your passkey. Existing quotas still apply.</p>
-                      <small>Paused task · {machineName(p.node)}</small>
-                    </div>
-                    <span className="need-action">Resume</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-            {queue.isPending && <p role="status">Checking for changes…</p>}
-            {[queue, machines, ...measurements, ...pauses].some((q) => q.error) && (
-              <p role="status">Reconnect to the hub to check for more updates.</p>
-            )}
-            {!pending && !alerts.length && !paused.length && !queue.isPending && <p>No items to show.</p>}
-          </section>
           <Nodes />
           <a className="welcome-card" href="/machines/#welcome-machine">
             <Icon name="plus" /> Welcome a machine{" "}

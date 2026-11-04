@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { ApiError, request } from "@/lib/api";
+import { Button } from "./ui/button";
 
 export function WorkspaceAction({ node, name, state }: { node: string; name: string; state?: string }) {
   const client = useQueryClient();
@@ -25,7 +26,7 @@ export function WorkspaceAction({ node, name, state }: { node: string; name: str
       setMessage(
         error instanceof ApiError && error.status < 500
           ? error.message
-          : "Workspace result unknown: it may still be starting. Refresh in a minute before trying again.",
+          : `Workspace result unknown: it may still be ${action === "start" ? "starting" : "stopping"}. Refresh in a minute before trying again.`,
       );
     } finally {
       await client.invalidateQueries({ queryKey: ["start-work", node] });
@@ -35,15 +36,17 @@ export function WorkspaceAction({ node, name, state }: { node: string; name: str
   }
   return (
     <>
-      <button
+      <Button
         type="button"
+        variant="outline"
+        size="sm"
         aria-label={`${busy ? (action === "start" ? "Starting" : "Stopping") : action === "start" ? "Start" : "Stop"} workspace ${name}`}
         aria-busy={busy}
         disabled={busy || !["Running", "Stopped"].includes(state ?? "")}
         onClick={() => void run()}
       >
         {busy ? (action === "start" ? "Starting…" : "Stopping…") : action === "start" ? "Start" : "Stop"}
-      </button>
+      </Button>
       <p className="empty:m-0 empty:p-0" role="alert">
         {failed ? message : ""}
       </p>

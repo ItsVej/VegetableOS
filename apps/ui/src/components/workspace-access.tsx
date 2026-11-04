@@ -66,24 +66,40 @@ export function WorkspaceAccess({ node }: { node: string }) {
       setBusy(false);
     }
   }
+  const workspacesQuery = useQuery({
+    queryKey: ["start-work", node],
+    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`),
+    enabled: !!node,
+    retry: false,
+  });
+  const existingWorkspaces: string[] = Array.isArray(
+    (workspacesQuery.data as { workspaces?: { name: string }[] })?.workspaces,
+  )
+    ? (workspacesQuery.data as { workspaces: { name: string }[] }).workspaces.map((w) => w.name)
+    : [];
   return (
-    <section aria-label="Workspace access">
-      <h3>Workspace access</h3>
+    <section aria-labelledby={`access-title-${node}`} className="workspace-access">
+      <h3 id={`access-title-${node}`}>Workspace access</h3>
       <p>
-        Standing permission to run any command as ubuntu on this machine. Each direct permission needs its own
-        pair. No per-call grants. Other workspace output is untrusted data.
+        Standing pairs grant agents in the source workspace permission to run commands in the target workspace
+        on this machine. Every command is audited.
       </p>
       <p>{accessWarning}</p>
       {draft !== null && <p>Reach below reflects your draft; review and approve it to apply changes.</p>}
       {[...new Set(pairs.map((p) => p.source))].sort().map((source) => (
-        <p key={source}>
+        <p key={`reach:${source}`}>
           {source} can reach (directly or through other workspaces):{" "}
           {workspaceReach(pairs, source).join(", ")}.
         </p>
       ))}
       {status.isPending && <p>Loading permissions…</p>}
       {status.error && <p role="alert">Workspace access unavailable.</p>}
-      {!pairs.length && status.data && <p>No standing permissions.</p>}
+      {!pairs.length && status.data && (
+        <p>
+          <span>No standing permissions.</span> Workspaces are isolated; no cross-workspace commands are
+          permitted.
+        </p>
+      )}
       <ul>
         {pairs.map((p, i) => (
           <li key={`${p.source}:${p.target}`}>
@@ -127,18 +143,34 @@ export function WorkspaceAccess({ node }: { node: string }) {
           <input
             required
             pattern="ws-[a-z][a-z0-9-]*"
+            list={`source-workspaces-${node}`}
             value={pair.source}
             onChange={(e) => setPair({ ...pair, source: e.target.value })}
           />
+          <datalist id={`source-workspaces-${node}`}>
+            {existingWorkspaces.map((w) => (
+              <option key={w} value={w}>
+                {w}
+              </option>
+            ))}
+          </datalist>
         </label>
         <label>
           Target workspace
           <input
             required
             pattern="ws-[a-z][a-z0-9-]*"
+            list={`target-workspaces-${node}`}
             value={pair.target}
             onChange={(e) => setPair({ ...pair, target: e.target.value })}
           />
+          <datalist id={`target-workspaces-${node}`}>
+            {existingWorkspaces.map((w) => (
+              <option key={w} value={w}>
+                {w}
+              </option>
+            ))}
+          </datalist>
         </label>
         <label>
           Timeout seconds
