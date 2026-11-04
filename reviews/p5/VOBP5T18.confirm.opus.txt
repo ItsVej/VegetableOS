@@ -1,0 +1,36 @@
+CLEAN REVIEW
+
+This is a confirmation review of `f2d5f86` (#VOBP5T18, 14 files, +856/−19). I found no Critical, High or Medium findings, so nothing blocks the merge.
+
+**Process caveats:**
+- I couldn't read the archive files: access to `~/.t3/vob-review-archive/VOBP5T18.final.opus.txt` and `VOBP5.gate.opus.txt` was denied. I checked the fixes against the list in your prompt instead.
+- I loaded both skills, but I did the review myself in one pass rather than through their parallel sub-agents. Nothing was built or run, and the S20 bench run is still pending, as the plan entry says.
+
+### Prior findings, re-checked
+
+| Finding | Status | Evidence |
+|---|---|---|
+| Cross-disk LVM/md/LUKS/btrfs/zfs/bcache/drbd refusal on every erase path | Fixed | `release()` runs on every install path, including attended and `veg.disk` (`main.rs:~432`). It always calls `pvs`, and `contained_groups` refuses a volume group that spans another disk or is missing a physical volume (`release.rs:66-80`), even when the group is inactive. `wipefs` signature refusal covers every partition and the whole disk (`release.rs:178-199`). |
+| No mutation before refusal | Fixed | Every refusal (mounted, spanning group, signatures, in use, unknown holder, outside slave) comes before the first `swapoff` (`release.rs:236`). Tests cover this, including a runner that panics on any mutating command. |
+| Swap handling only on the target | Fixed | `allow_swap` removes `[SWAP]` only from disks that match the target. The rule and serial targets need a wipe-authorised match, and the largest-disk target needs one that isn't a known exclusion. It works on a cloned candidate list, so the caller's snapshot is unchanged (`lib.rs:378-401`). Swap on `veg.disk`, blank and rule-without-wipe targets is still refused, which the tests confirm. `swapoff` only touches swap partitions held by the target; swap files and zram are left alone (`release.rs:140-156`). |
+| S20 swap assertion | Fixed | `reinstall-live.sh` records the resolved device mapper path. `suite-pool.sh` checks that exact path in the installer's `swapoff` log line and that `swapoff /dev/zram` never appears. |
+| Fleet-unit installer assertions moved to #VOBP8T3 | Done | The commit contains no fleet-unit assertions. |
+
+**#VOBP5T16 findings:** this commit doesn't touch `veg-cli`, `veg-hub` or the configurator. So those fixes can't regress here, and I didn't re-verify them in this pass.
+
+**Intermediate-state hazards:** none found.
+- Everything the suite relies on already exists at this commit: `s9-config.toml` (created by `prepare-personal.sh` before the suite starts), `/work/veg-cli`, `creds` and `efiboot.img`.
+- The PASS-count checkpoints (13, 21 and 26) add up once the three S20 scenarios are counted, since `suite-pool.sh` runs first.
+- `--dry-run` is handled in `installer::run` before the ISO path is checked.
+- The live-only settings in `lvm.conf`, `mdadm.conf` and the masked units stay in the live root. `pool-inspect.sh` and `reinstall-reboot.sh` confirm they don't reach the installed system.
+- Nothing refers to later tasks.
+
+**Security:** I found no injection, authorisation or data-exposure issues. Every command takes fixed arguments plus kernel-supplied device paths, and paths containing escapes are refused.
+
+### Low notes (optional)
+
+1. **`crates/veg-install/src/release.rs:162-176`:** the spanning check trusts `pvs` to report every physical volume. If LVM can't see one (a filter, a devices file, or a duplicate physical volume), an inactive volume group that spans another disk would be wiped without being refused. Two cheap hardenings:
+   - Refuse any partition where `wipefs` reports `LVM2_member` but `pvs` has no row for it.
+   - Run `pvs` with `--devicesfile ""`.
+2. **`release.rs:189-193`:** the match is exact, so the multi-device filesystem `bcachefs` is not refused. Fedora's kernel doesn't ship bcachefs, so the risk today is negligible.
+3. **UX:** any btrfs signature is refused, including single-disk btrfs, which is Fedora Workstation's default. Reinstalling over such a disk, possibly the ProBook bench at week 8, will stop with "cannot be proved contained" and no way forward. The safe behaviour is fine, but the error message or `image/README.md` should name the manual step: `wipefs -a` on that disk after checking it.

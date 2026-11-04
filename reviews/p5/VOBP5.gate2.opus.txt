@@ -1,0 +1,105 @@
+Three parallel sub-reviews are still running: fleet MCP and task tokens; catalog and Rakazo; monitoring, push, export, Cloudflare and T14. I've finished T16, T18, the live-evidence inventory and the per-commit dependency checks myself. I'll integrate the results and give the verdict when they report back.
+
+One of the three sub-reviews is back: monitoring, push, export, Cloudflare and T14. It found no blocking issues and three Lows. Still waiting on the fleet MCP and token review and on the catalog and Rakazo review.
+
+Confirmed: `configure.py` passes sibling hostnames under the same registrable domain. The node's request path does run a public-suffix-list check (`bot.rs`), and nothing reaches publication before Phase 6, so this is a Phase 6 carry-over, not a blocker. Waiting on the fleet MCP and task-token review.
+
+# Phase 5 gate (#VOBP5T19): independent Opus review
+
+**Verdict: NOT APPROVED, for a process reason only.** The code has no blocking findings: nothing Critical or High, and no invariant is broken. But three task commits (T14, T16, T18) have no clean Opus review committed in the repo, and I could not confirm one anywhere else. Once those three records are committed showing a CLEAN REVIEW, this becomes **APPROVED-PENDING-LIVE-EVIDENCE** with no further code review needed.
+
+**Scope.** I reviewed `6aaf06d..f2d5f86` (13 commits) on `restack/p9-final6`, without building or running anything. The plan and the `reviews/p5/` records are the same at HEAD `044d8c6` and at the stack tip. I reviewed T16, T18 and the intermediate-state hazards myself. Three read-only Opus sub-reviewers covered T1+T8, T2+T3, and T4/T5/T6/T7/T9/T10/T14. I re-read their two most important findings in the code myself.
+
+**I could not read the previous gate output.** `/home/lode/.t3/vob-review-archive/` is outside this session's sandbox, so I could not open `VOBP5.gate.opus.txt` or the `VOBP5T14/T16/T18.final.opus.txt` files. I checked the previous gate's findings only through the fixes named in the T16 and T18 commit messages:
+- **T16:** refuse implicit live tunnel replacement, keep setup attempts across restarts, expose bootstrap recovery. I checked attempt persistence and recovery in `veg-common/src/authz/mod.rs` (`bootstrap_start`) and `veg-node/src/bootstrap.rs`.
+- **T18:** harden target selection and release, and prove the observed swap device. I checked these in `veg-install/src/release.rs` and `reinstall-live.sh`.
+
+## Findings by severity
+
+No Critical or High findings.
+
+**Medium (none block; each needs an owner)**
+
+| # | Where | What fails | Status |
+|---|---|---|---|
+| M1 | `image/rootfs/usr/lib/systemd/system/vegetableos-hub.service` (`User=root`, `ReadWritePaths=/var/lib/vegetableos`) | The hub, now exposed to the internet through the fleet MCP, runs as uid 0. It can write the pinned passkey store (`/var/lib/vegetableos/authorization`) and `task-templates.json`. Since T8 it can also read plaintext live task tokens (`delivered-binding.json`, `broker-tokens.json`). So "the node verifies, the hub only relays" (`veg-node/src/bootstrap.rs` header comment) is a code convention, not a privilege boundary. A bug in the hub could get around invariant 3 and the template-only rule. | Older than this phase, made worse by T8. Raise it as a hardening task (a non-root hub plus a narrow root helper). I confirmed the unit myself. |
+| M2 | `recipes/rakazo/configure.py:38-43` | `validate` only checks whether one hostname sits under another. A sibling under the same registrable domain passes, e.g. `bot.example.org` with owner `fleet.example.org` and RP `example.org`. That puts the bot on the same site as the owner. The proper public-suffix check exists only on the node request path (`veg-node/src/bot.rs`, around lines 119-141). | I confirmed it myself. Nothing publishes until the Phase 6 executor exists. Phase 6 must re-run the node's domain check, with the RP, right before prepare and publish. |
+| M3 | `deploy/cloudflared/guest.yml:16-23`, `recipes/rakazo/publish.py` | The WAF and rate-limit rules required on the Access-bypassed origin are comments. Nothing creates them or checks they exist. | Must block publication in Phase 6. |
+| M4 (plausible) | `recipes/rakazo/publish.py:36-45` | The sign-up refusal probe tests only `POST /api/auth/sign-up/email`. OIDC or social sign-in may create accounts implicitly. | Prove it can't, or add a probe, before publication. |
+
+**Low**
+
+- **L1** `crates/veg-hub/src/fleet_mcp/mod.rs:131-136`: `Call` rejects unknown fields and requires `arguments`. MCP clients that send `params._meta` (allowed by the spec) or leave out `arguments` get `-32602`. I confirmed the struct myself. This will likely fail the pending live `IT fleet-mcp` test with Claude Code or Codex. Fix: accept `_meta` and default `arguments`.
+- **L2** `veg-node/src/panic.rs` (contain/thaw): panic revokes at the broker but leaves `/run/veg-task-token` in the guest. `codex-launch.py` and `veg-guest/src/mcp.rs` prefer an inherited `VEG_TASK_TOKEN`. It still fails closed, and the behaviour is documented in `docs/runbooks/task-token-panic.md`, but it departs from the plan's "panic removes the guest copy". Nothing tests thaw-then-redeliver.
+- **L3** `recipes/rakazo/start.cjs:86-94` and `runtime.py:21`: the broker task token, `DATABASE_URL` and the auth secret sit in the api/worker environment, and `MCP_ALLOW_PRIVATE_ENDPOINT=true`. An injected agent could read them, or reach the broker and proxy directly. The cost is bounded by broker spend limits and nftables. The disclosure should also name `exp.host` as an outbound exfiltration channel.
+- **L4** `veg-node/src/bot.rs:169-174`: the manifest digest is computed from the same `include_bytes!` bytes it checks, and egress and ports are hard-coded rather than read from the manifest. A unit test currently holds them equal.
+- **L5** `veg-node/src/t3_access.rs` (`provision`, T14): guest-controlled `systemctl show` text appears in an error the owner sees.
+- **L6** `crates/veg-hub/src/push.rs:301-360`: the subscription lock is held across network sends, up to about 320 s with 32 slow endpoints. Availability only.
+- **L7** `fleet_mcp` `ledger_query`: one row over 64 KiB blocks paging at that cursor.
+- **L8** Plan text is stale:
+  - #VOBP5T14 says "PR: parent `vob/p5/t12-dogfood`", but T12 is not in the stack (the stack order has t10 → t14).
+  - #VOBP5T18 still says "self-contained; restack pending" and "Opus review: pending parent review".
+  - The T14 commit message still says the gate moves "to task 15".
+  - The T18 commit message defers the fleet-unit assertions to P8T3.
+
+**Checked and clean:**
+- T14's JWKS override is debug-build only: release builds leave it out, and in a debug build it also needs a root-owned marker file on QEMU.
+- The credential-scanner exceptions are pinned to exact path and SHA-256.
+- No itest assertion got weaker; the owner-plane and containment checks got stronger.
+- Push payloads carry no secrets. The VAPID key is 0600. Push endpoints are limited to an allowlist of known push-service hosts, with no redirects.
+- Monitoring parsing is bounded. The ledger export is 0600 and keeps trust labels per row.
+- A T7 upgrade patches only the template key and re-runs full validation.
+- The T10 resume file is 0600, and resume re-checks everything before use.
+- T1's capability set is closed. The bearer is compared by digest. Template-only start allows no injection.
+- T8 token delivery is via stdin push, 0600, never in argv or config. Restore leaves no window for an old token. `clear_pause` binds the pause ID into the passkey operation digest.
+- T2: digest check without TOCTOU, path traversal blocked, egress, ports and credentials all force a change set. No upstream Rakazo source is vendored (decision 52).
+- T16 bootstrap:
+  - the setup code is 128 bits and stored hash-only, with a domain tag and HMAC compare
+  - 5 attempts, kept across restarts; expiry is re-checked at the node for finish too
+  - `/auth/bootstrap` sits behind the Access middleware
+  - the tunnel turns on only for a config whose bytes match the verified digest
+  - Cloudflare changes only add the email-code provider
+- T18 storage release:
+  - refuses spanning or missing PVs, mounts, unknown device-mapper holders, and RAID, LUKS, btrfs or ZFS signatures, all before changing anything
+  - only explicit config targets authorise a wipe
+  - the live media turns off LVM, MD and generator activation
+
+## Per-task table
+
+| Task | Commit | Committed Opus review | Code status | Live or bench evidence still outstanding |
+|---|---|---|---|---|
+| T1 fleet MCP | f92f564 | CLEAN (`VOBP5-stack-r2`, T1 section) | L1, L7 | `IT fleet-mcp` with Claude Code and Codex from the workstation (likely needs L1 fixed first) |
+| T2 catalog | 12e6a56 | CLEAN (round 2) | L4 | `IT recipe codex` on a fresh VM, with the egress allowlist unchanged |
+| T3 Rakazo | 213b090 | CLEAN (round 3) | M2, M3, M4, L3 | All of `reviews/p5/rakazo.md` is PENDING: `IT recipe rakazo`, two-agent delegation set up from the dashboard, QR phone pairing, egress capture, phone sign-in, sign-up refused. The Phase 6 executor is needed first. |
+| T4 monitoring | e748ab6 | CLEAN (confirm) | clean | `IT metrics`: rollups and synthetic alert triggers |
+| T5 Web Push | ce45d7c | CLEAN (round 4) | L6 | Real phone receives a push, plus a payload inspection record |
+| T6 bench 2/3 | 1d9ab8d | CLEAN (round 2 + flakes round 3) | clean | Done (`VOBP5T6.bench.txt`) |
+| T7 size/upgrade | 7c3af53 | CLEAN (round 3) | clean | `IT workspace` and `IT restore` with a non-default size, across a template bump, on the bench |
+| T8 tokens | f531f7e | CLEAN (round 6 + insertion round 3) | L2 (and M1) | `IT guest-mcp` and `IT restore` on the bench |
+| T9 export | c3960e3 | CLEAN (round 4) | clean | `systemd-analyze verify` on the timer; a bench export with spend and publish rows |
+| T10 CF resume | fd8b125 | CLEAN (round 6) | clean | The founder's live setup on 2026-11-01 is claimed in the plan; no artifact for it is in the repo |
+| T14 bench 4 | 67e48a5 | **Missing**: only `VOBP5T14.bench.txt` | L5 | RUN5 recorded as passing twice: closed |
+| T16 auto setup | 4ebba94 | **Missing**: only `VOBP5T16-handoff.md`, which is the implementer's own notes | clean (M1 context) | Live: personalised stick → hub → dashboard reached with email code, setup code and passkey |
+| T18 storage | f2d5f86 | **Missing**, and the plan still says "pending" | clean | S20-reinstall-existing-pool on the bench |
+
+**Plan tasks not in the stack:**
+- **T11 Codex go-live:** `reviews/p3/codex-live.md` still says "NOT RUN". It needs containment-2 to pass on the dev VM and on `veg-xps-01` (with a LAN-host port probe), `veg-model-login`, the GitHub App on a test repo, one PR through the publisher, `IT template` 3.2.0, the stubbed drill test, and a sanitised export.
+- **T12 dogfood:** `reviews/dogfood/` does not exist. It needs the first daily entry and the kill test 10 checklist.
+- **T19:** `reviews/p5/gate.md` has not been written yet; that is this gate's own record.
+- **Completion criteria not yet met:** Rakazo signed in on the guest domain, monitoring live, and dogfooding started.
+
+## Intermediate-state hazards
+
+Nothing found. Each commit that adds a dependency also updates `Cargo.lock`; for example T16 adds `zeroize` to veg-common and the lock in the same commit. T18's new code uses only dependencies veg-install already had: `serde_json`, `rustix` and dev-only `tempfile`. Task order matches feature dependencies:
+- T1's `metrics` stub comes before T4
+- T4's alerts come before T5's pushes
+- T7 comes before T8; T8's insertion record shows the T7 guard restored
+- T2's `recipes/codex` comes before T6's and T8's changes to it
+
+I am relying on your per-commit `cargo check`, `tsc` and link runs and the phase-end gates; I did not run them again.
+
+## To reach APPROVED-PENDING-LIVE-EVIDENCE
+
+1. Commit `reviews/p5/VOBP5T14.md`, `VOBP5T16.md` and `VOBP5T18.md`. Each should hold its raw final Opus output from the archive, with the SHA, the command, the skills, and a CLEAN REVIEW verdict. Then update the #VOBP5T18 plan entry.
+2. Fix the stale plan text in L8.
+3. Record M1 to M4 as Phase 6 carry-overs: M2, M3 and M4 must block Rakazo publication, and M1 should become a hub-hardening task. Fix L1 before running `IT fleet-mcp` live.
