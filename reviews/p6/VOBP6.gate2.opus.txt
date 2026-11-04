@@ -1,0 +1,103 @@
+# Phase 6 gate review (#VOBP6T7): stack f2d5f86..baa6143 on `restack/p9-final6`
+
+**Verdict: NOT APPROVED.** One Medium finding (M1) blocks approval. Fix it and the code side becomes APPROVED-PENDING-LIVE-EVIDENCE. The phase cannot be complete anyway until #VOBP6T5 and the live runs are done.
+
+This was a read-only review: I ran no builds or tests and changed nothing. I applied the code-review and security-review checks myself rather than through the skill runner. Everything below comes from reading the diff, the review records, the plan at `restack/p9-final6` and CLAUDE.md. I compared the reviewed SHAs with the current commits using `git diff`, because `range-diff` needed approval.
+
+## Findings by severity
+
+### Medium
+
+**M1. After #VOBP6T6, the documented `veg-hub mcp issue` and `revoke` commands fail.**
+- **Where:** `crates/veg-hub/src/fleet_mcp/tokens.rs:31-38`, `crates/veg-hub/src/fleet_mcp/mod.rs:408-420`, `docs/runbooks/fleet-mcp.md:36-42, 78`.
+- **What changed:** T6 moved the token store to `/var/lib/vegetableos-hub/fleet-mcp`. The parent directory is the hub's `StateDirectory=`, so it is owned by `veg-hub`.
+- **Why it fails from a root console** (which is what the runbook says to use):
+  - `tokens::open` refuses any parent directory whose owner is neither root nor the caller. `veg-hub` is neither, so it returns "unsafe fleet MCP ancestor".
+  - If the store directory doesn't exist yet, root would create it root-owned. The hub's `secure()` check would then refuse it, so the hub couldn't open its own store.
+- **Running as `veg-hub` doesn't work either:** `configure` must write `/etc/vegetableos/fleet-mcp.json`, which needs root. So `configure` has to run as root while `issue` and `revoke` have to run as `veg-hub`, and nothing documents that split.
+- **Impact:**
+  - It fails closed, so it is not an envelope widening.
+  - The bearer token the operator VM's host proxy injects for the fleet MCP can't be issued the documented way, which blocks the T1 and T3 live runs.
+  - Revoking a leaked client token by the documented route fails. Access service-token revocation still works as a mitigation.
+- **Tests:** none cover this. The owner-plane suite runs only the audit and export probes as `veg-hub` (`xtask/itest/owner-plane.sh:164-169`).
+- **Fix (any one):**
+  - Have the CLI drop to `veg-hub` for `issue` and `revoke`.
+  - Route them through the root control grammar.
+  - Document `runuser -u veg-hub -- veg-hub mcp issue|revoke`.
+  - In every case, add a test that issues and then revokes.
+
+### Low
+
+**L1. Changes from the final restack into #VOBP6T6 have no recorded Opus review.**
+- **The gap:** the T6 record's last reviewed restack SHA is `97caa65`. Comparing it with `baa6143` shows changes in four places, none covered by `reviews/p8/restack-p6-p8.md`:
+  - a new `bootstrap` verb in the control grammar and a relay to `bootstrap.sock` (`crates/veg-node/src/control.rs:143-148`, `:221-245`);
+  - `owner.rs` now reaches bootstrap through that control relay;
+  - `vegetableos-hub.service` changed `SetCredential=operator-chat-password:unset` and `InaccessiblePaths=-/run/dbus`;
+  - the matching test tweak in `opencode_proxy.rs`.
+- **My read:** the reachable surface is the same as the pre-phase path, where the hub talked to the socket directly:
+  - only `status`, `start` and `finish` are accepted;
+  - the setup code, attempt limit and expiry are still enforced in `bootstrap.rs:85-110`;
+  - the body is capped at 16 KiB;
+  - the placeholder password is under 32 characters, so the relay refuses it.
+- **Action:** `reviews/p6/gate.md` should record this drift and get an Opus confirmation.
+
+**L2. The review records name old SHAs.** The current task SHAs are `b9a0ca9`, `b901faa`, `7170d5f` and `baa6143`, but the records name the original and first-restack SHAs. I checked how far each current commit has drifted:
+- **T1:** recipe, `net.rs`, docs and the operator itest are byte-identical to `9e91a90`.
+- **T3:** the assistant routes, `opencode_proxy.rs` and `operator-chat/` are identical to `b21dd68`.
+- **T2:** the only differences from `e616342` come from the Phase 5 base (bootstrap in authz, the tighter egress validation in `recipe.rs`).
+- **T6:** the restack-p6-p8 review covers most of the drift; L1 covers the rest.
+
+The gate record has to list the current SHAs (plan #VOBP6T7 review criterion).
+
+### Info (not blocking)
+
+- **I1. The host address 10.231.0.1 is on two bridges:** `vegbr-ws` (/16) and `vegbr-bot` (/30) (`crates/veg-node/src/net.rs:334`, `:675-685`, `:769`).
+  - Separation depends on the more-specific route to .2, workspace reservations starting at 10.231.1.1, and the per-bridge fences.
+  - Unit fixtures lock the generator, but routing is still unproven live ("bot-bridge/shared-address routing acceptance" is pending in the T2 record).
+  - It only matters once Rakazo runs (T5).
+- **I2. The intermediate state at T3 fails closed.** At `7170d5f` the hub unit has no `operator-chat-password` credential. The relay falls back to `/run/credentials/absent` and returns 503 until T6. That is safe, though the chat doesn't work at that commit.
+- **I3. Chat isolation holds.**
+  - The chat has no `dangerouslySetInnerHTML` and no markdown or HTML rendering. Its only links are "Back to Canopy" and the approval-screen anchor (`-chat.tsx:272-278`).
+  - The hub relay accepts five fixed routes only. It refuses queries and caller `Authorization` headers, accepts text-only `prompt_async` bodies, and enforces limits per owner and overall.
+  - The host channel re-checks the same grammar, and the password never enters the guest.
+  - The guest's OpenCode denies every tool except `fleet_*` and routes models only through the broker.
+- **I4. The change-set boundary holds on read.**
+  - Anything that declares a runtime, ports or credentials, a non-`veg-mcp` MCP, skills, or egress that hasn't been granted needs a passkey (`recipe.rs:299-307`). Skills must be pinned by a 64-hex digest in the catalog.
+  - `authorize` compares the freshly rebuilt diff with the signed parameters inside the same transaction that consumes the approval, after the replay check (`changes.rs:191-213`, `authz/mod.rs:571-595`).
+  - Execution uses the verified bytes held in memory.
+  - The fleet MCP and the control grammar only accept selection fields that refuse unknown fields; extra fields such as `approved` or `assertion` are refused (tested).
+- **I5. Privilege separation looks right on read.**
+  - The hub runs as `veg-hub`. The authorization and TLS directories are inaccessible to it, and its leaf key arrives only through `LoadCredential`.
+  - The control socket is 0600 and owned by `veg-hub`.
+  - The grammar is closed and covered by tests, including refusing `systemctl start evil.service`.
+  - Sign-in reads the root pin copy only after checking it is root-owned and not group- or world-writable. This restores row 19 on read; only the live run can confirm it.
+
+## Per-task table
+
+| Task | Current SHA | Final Opus verdict (record) | Rounds | Live evidence still owed |
+|---|---|---|---|---|
+| #VOBP6T1 Operator VM | `b9a0ca9` | "CLEAN REVIEW apart from the live IT operator run" (round 3; reviewed `745f0b7` / `9e91a90`) | 3 | ProBook `cargo xtask itest operator` reaching OPERATOR-SUITE-COMPLETE; packet capture and reserved-MAC containment; real subscription, approval and browser acceptance |
+| #VOBP6T2 Change sets | `b901faa` | "CLEAN REVIEW apart from the live bench runs" (round 4; `827712d` / `e616342`) | 4 | ProBook `cargo xtask itest changeset` (plain recipe installs freely; ports recipe and free-form skill need a passkey; replay refused); bot-bridge routing acceptance (I1) |
+| #VOBP6T3 Assistant chat | `7170d5f` | "CLEAN REVIEW apart from the manual fleet session" (round 5; `063be67` / `b21dd68`) | 5 | A manual chat session on the isolated ProBook: real fleet MCP replies, streaming, abort and reconnect, credential refusals, separate approval flow, browser visual check. Blocked by M1 |
+| #VOBP6T6 Hub unprivileged | `baa6143` | "CLEAN REVIEW apart from the bench runs" (round 4; `7ee3f74` / `97caa65`), plus restack review CLEAN (round 3). Final-restack drift not reviewed (L1) | 4 + 3 | Image built from this tree; generator runs during a real bootc/composefs boot; publisher mounts survive reboot; idle-hub export with fleet-MCP coverage and no root-owned WAL/SHM files; `IT owner-plane` on the unprivileged hub (the P5T14 RUN5 pass predates T6, so it doesn't count); `units.sh`; generator test run as root |
+| #VOBP6T4 Vej shadow | `7dc8365` (Phase 9 stack) | **Delivered out of stack.** Documented plan deviation; it depends on Phase 9 hub code and is reviewed in the Phase 9 stack | n/a here | Its `RUST` and `IT vej-shadow` evidence and the recorded founder consent belong to that review |
+| #VOBP6T5 Rakazo / kill test 10 | not in stack | none | n/a | Rakazo installed on the reinstalled `veg-xps-01` through one passkey-approved change set (runtime, egress and guest-domain ingress all in the signed diff); broker credential and source binding; models only through the broker; skills only from the catalog; egress allowlist holds; app works through the bypass; dogfood-log data; founder sign-off in `reviews/p6/kill-test-10.md` |
+| #VOBP6T7 Gate | this review | n/a | n/a | `reviews/p6/gate.md` with current SHAs, the drift note (L1) and the T4 deviation |
+
+**(2) Opus reviews:** each of T1, T2, T3 and T6 has a recorded Opus review that ends in CLEAN apart from live runs. Every round's exact `claude -p … --model opus` command and its skills are recorded. What's missing:
+- an Opus review of the final-restack drift into T6 (L1);
+- a review against the current SHAs, or the identity checks above written into the record (L2);
+- none for T5, which hasn't been done.
+
+**(4) Intermediate states:** I found no commit that breaks on its own, based on reading the code and on your note that per-commit `cargo check`, tsc and link checks passed:
+- T3 fails closed (I2).
+- At T2 the hub was still privileged, so change-set requests went through `systemd-run`. T6 then adds `change-set` and the typed `fleet` verbs to the closed grammar.
+
+## Gate verdict
+
+**NOT APPROVED.** M1 is the only blocker.
+
+1. **To unblock:** fix M1 and add an issue-then-revoke test.
+2. **Before approval:** record L1 and L2 in `reviews/p6/gate.md` and get a short Opus confirmation of the T6 drift.
+3. **Then:** the code side becomes APPROVED-PENDING-LIVE-EVIDENCE.
+4. **Phase completion:** still needs the T1, T2, T3 and T6 live runs above, T5 with kill test 10, and the T4 evidence from the Phase 9 stack.

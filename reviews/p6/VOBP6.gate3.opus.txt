@@ -1,0 +1,19 @@
+**Phase 6 confirmation (#VOBP6T7), stack `f2d5f86..dedc4dc`: the one Medium is fixed and nothing new blocks.**
+
+I couldn't open my previous report (`VOBP6.gate2.opus.txt`) or the handoff because file access was denied. So I checked against the summary you gave, and the only Phase 6 Medium in it is P6 M1. This range holds just the four P6 commits (T1, T2, T3, T6); the P7 and P8 fixes are outside it and outside this gate.
+
+I didn't load the code-review and security-review skills. The code-review skill hands its work to sub-agents, and the fix sits in one commit, so I applied both checklists directly to the code. I didn't run any build or test; the review is from reading the code at `dedc4dc`.
+
+**P6 M1 (root console `veg-hub mcp issue`/`revoke` created root-owned state): resolved.**
+- `crates/veg-hub/src/main.rs:44-59`: as root, `mcp configure` still runs directly. It only writes the root-owned `/etc/vegetableos/fleet-mcp.json` with mode 0600, using `create_new`. Every other `mcp` subcommand re-runs as `/usr/sbin/runuser -u veg-hub -- /usr/bin/veg-hub mcp …` with fixed absolute paths, and a failure from the child process makes the command fail.
+- The re-run process passes the normal "not root, hub role" check (`main.rs:63-68`) before reaching `fleet_mcp::cli`. So `issue` and `revoke` can't touch `/var/lib/vegetableos-hub/fleet-mcp` (`fleet_mcp/mod.rs:38`) as root.
+- The hub reads a root-published copy of the config (`fleet_mcp/mod.rs:66-73`), made by `privilege.rs:37-60` with mode 0640 and owned by root:veg-hub. It rejects that copy unless it is a regular file owned by root that no group or other user can write.
+- **Docs:** `docs/runbooks/fleet-mcp.md:71-75` says what runs as root and what as veg-hub, and that the hub's state directory must exist first.
+- **Test:** `xtask/itest/owner-plane.sh:324-328` runs `issue` and `revoke` from a root console. It then checks that the store directory is `veg-hub:700` and `clients.sqlite` is `veg-hub:600`. It is a bench (VM) test, so whether it passes is live evidence.
+
+**New findings**
+- **Low:** the `dedc4dc` commit message says "Fixups folded: Original task retained; no additional code fixups." That is wrong, because the runuser code is in this commit. The record `reviews/p6/VOBP6T6.md` ends at the Round 3 handoff and never mentions the gate fix. Fixing the message and adding a short "Gate fix" note to the record would keep the history accurate. This is the same kind of issue as the P7 G-L3 fix, so treat it as a documentation fix, not a blocker.
+
+**Still open, not code findings:** the owner-plane VM suite has to pass on an image built from this commit, including the root-console probe and the idle-hub export and sidecar checks. Real bootc/composefs generator validation, the image check `units.sh`, and the founder decisions also remain.
+
+APPROVED-PENDING-LIVE-EVIDENCE
