@@ -1,0 +1,22 @@
+I re-checked the Medium from gate 3 and it's fixed. Nothing else regressed. I didn't run anything (read-only, so no `cargo test`); for passing tests I'm relying on your per-commit and full-gate results.
+
+I couldn't open the gate-3 report (`~/.t3/vob-review-archive/VOBP7.gate3.opus.txt`) because read permission was denied, so I worked from your summary of the Medium. I also skipped the code-review skill's two parallel sub-agents (standards and spec): this was a narrow confirmation of one fix, so I compared the old and new versions of the stack directly.
+
+## What changed
+- **Only #VOBP7T3 changed.** The stack runs `dedc4dc..321849d` (T1 `af92455`, T2 `58c09f7`, T3 `fa5447e`, T5 `321849d`). T1 and T2 have the same SHAs as on `restack/p9-final7`. The old T3 (`7fa7d81`) differs from the new one (`fa5447e`) in exactly five files, and the old T5 tip (`48f51ad`) differs from the new tip (`321849d`) in the same five files with the same counts. So T5 picked up nothing beyond the rebase.
+
+## The fix
+- **Workflow:** `.github/workflows/review.yml:23` now sets `REVIEW_MODEL: gpt-6.1-sol`. That one value feeds both the OpenCode provider model (`jq --arg model`) and `MODEL: fleet/${{ env.REVIEW_MODEL }}`, so nothing else can drift from it.
+- **Broker:** `crates/veg-broker/src/lib.rs:707` lets a runner token use only `veg_common::DEFAULT_MODEL`, and `crates/veg-common/src/lib.rs:49` sets that to `"gpt-6.1-sol"`. The workflow and broker now agree.
+- **New test:** `review_workflow_uses_broker_default_model` (`crates/veg-publisher/tests/publish.rs:1455`) parses `review.yml` with `serde_saphyr` and checks `jobs.review.env.REVIEW_MODEL == veg_common::DEFAULT_MODEL`. It's a real tie between the two: change either side and it fails. `serde-saphyr` and `veg-common` are already dependencies of `veg-publisher`.
+- **Pinned contract:** the string replaced in `shared_policy_rejects_unavailable_job_contexts` now matches the new line. If it had stayed stale, the replacement would have done nothing and the test would have failed, so this check stays live.
+- **Docs:** `docs/runbooks/github-org.md:189` and the `deploy/cliproxyapi/README.md` example (`"models": ["gpt-6.1-sol"]`, plus a note that the broker's models must include it) are consistent with the fix.
+- **Leftover `gpt-5` mentions** in the tree are outside this task's runner path and don't affect it: the workspace recipes (`recipes/codex`, `opencode-operator`, `rakazo`), the generic name-filter test in `crates/veg-broker/src/route.rs:36`, and the example at `docs/operations/broker.md:49`.
+
+## Non-blocking nits
+1. `reviews/p7/VOBP7T3.md:103` edits a past Opus round's "Checked and OK" text from `gpt-5-codex` to `gpt-6.1-sol`. The correction note at the end discloses it, but it rewrites what that review said at the time. It would be better to keep the original wording and rely only on the note.
+2. The #VOBP7T3 commit body still says "Fixups folded: Original task retained; no additional code fixups." That's no longer accurate now that the model fix is folded in.
+
+Still needs live evidence before this is fully approved: an actual runner review through the broker with `gpt-6.1-sol`, plus the live checks of CLI version, capability ownership, quota and revocation listed in the runbook.
+
+APPROVED-PENDING-LIVE-EVIDENCE

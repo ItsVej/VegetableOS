@@ -1,0 +1,98 @@
+# Phase 7 gate review (#VOBP7T6): `8dbb076..71c6db3`
+
+**Verdict: APPROVED-PENDING-LIVE-EVIDENCE.** The code is clean of blocking defects, and every task commit has a recorded Opus review whose last round is CLEAN, qualified by live evidence. One mechanical fix must land before the stacked PRs can merge (M1). Kill tests 3, 7 and 8 (#VOBP7T4) and all the live evidence are still outstanding, so the phase is not complete.
+
+This was a read-only review. I used `git show`, `git diff` and `git grep` only; I ran no builds or tests. I applied the code-review checklist myself and ran the security-review skill's method through one sub-agent scoped to this range. That sub-agent found no issue at confidence 8 or higher. It did not read `deploy/garm/bench.py` or `templates/runner/{bench,build,install}.py`, `build.sh` and `runner.json`.
+
+## Findings
+
+### Medium
+
+**M1. The T1, T2 and T3 commits fail the `links` part of `mise run check` on their own.**
+- **Where:** `reviews/p7/VOBP7T1.md:13` (in ce974de, 79cd260 and 651fe9d) and `reviews/p7/VOBP7T2.md:13` (in 79cd260 and 651fe9d).
+- **What breaks:** both lines link to `../p8/restack-p6-p8.md`. No file exists under `reviews/p8/` at 651fe9d, so `scripts/check-md-links.mjs` exits 1 for those commits.
+- **Where it's fixed:** only in T5 (71c6db3), which rewrites both lines as plain code spans.
+- **Fix:** fold that one-line change into the T1 and T2 commits (as fixups, then use `commit -C` to keep the `#VOBP…` subjects). Each stacked PR then passes the gate, and T5 stops editing other tasks' records.
+
+**M2. Making the repository public (T5) conflicts with the fleet-review evidence (T3) and the beta exit criterion.**
+- **Where:** `docs/releases.md:11-16`, `docs/runbooks/github-org.md:155-156`, `.github/workflows/review.yml:13`.
+- **The conflict:** T5 says to disable and drain the VegetableOS GARM pool before the repo goes public, and `review.yml` only runs when `repository.private == true`. Once the repo is public, these plan items can no longer be met on VegetableOS:
+  - T3's evidence: "A VegetableOS PR gets an OpenCode review from a fleet runner".
+  - Phase 7's completion criterion: "OpenCode reviews run on VegetableOS PRs on the fleet".
+  - The beta exit criterion: "at least 15 PRs reviewed by fleet runners" (beta-conclusion, line 246).
+- **Needs a founder decision:**
+  - collect the fleet-review evidence before the visibility change, or
+  - count PRs from other private ItsVej repositories, or
+  - postpone making the repo public.
+
+### Low
+
+**L1. The runbook enables fork-PR workflows on private repos, which contradicts "fork submissions never start a fleet VM".**
+- **Where:** `docs/runbooks/github-org.md:66-69` against `:205`.
+- **What happens:** with `run_workflows_from_fork_pull_requests=true`, a collaborator's private-fork PR can bring its own workflow with `runs-on: vegetableos-ci`. The `review.yml` guard doesn't apply to that workflow. The repository-scoped pool would take the job once the owner approves the run.
+- **Impact is bounded:** the VM is isolated, gets a read-only token and has a $1 broker cap.
+- **Fix:** set `run_workflows_from_fork_pull_requests=false`, or correct the claim.
+
+**L2. A runner's broker token is accepted by the tenant MCP tools.**
+- **Where:** `crates/veg-broker/src/lib.rs:689-704`. The `runner` flag only limits models and budget.
+- **What happens:** untrusted PR code in a CI VM can call `request_egress`, `request_publish` and `ask_owner`, which puts owner-facing requests labelled `ci-*` in front of the owner.
+- **Impact is bounded:** approving any of them still needs a passkey.
+- **Fix:** refuse tenant-MCP routes for runner tokens; serve only `/v1` model routes to them.
+
+**L3. The browser configurator can't personalise anything until a production key is pinned.**
+- **Where:** `apps/configurator/src/app.tsx:179` (`verifyRelease`) with `releases/keys.json` set to `[]`.
+- **Effect:** before T5, a locally trusted ISO could be personalised in the browser. That stops at this tip and stays stopped until the owner pins a key.
+- **Status:** intended (fail closed, no unsigned bypass) and documented. The CLI path is unaffected. It's a UX regression to keep in mind for bench ISOs.
+
+### Nits
+
+- The 71c6db3 commit body still contains `# Conflicts: crates/veg-publisher/tests/publish.rs`.
+- `gpt-5-codex` is hard-coded in both the broker (`lib.rs:694,703`) and `review.yml`. Whether that model name exists on the CLIProxyAPI subscription route has to be confirmed live.
+
+### Plan deviations that need founder confirmation
+
+They are recorded as "pending", not as accepted decisions:
+1. Release builds run on GitHub-hosted `ubuntu-24.04`, not fleet runners (`docs/releases.md:9-16`).
+2. The configurator verifies files the owner picks instead of downloading the ISO in the browser. CSP `connect-src` stays `'self'` rather than the release origin, because GitHub release assets send no CORS headers.
+3. Private-only, same-repo (no fork) review scope.
+4. GARM uses repository-scoped pools instead of an org pool. This is stricter than the plan.
+
+### What holds up
+
+- **Invariant 2 (no credentials in guests):** GARM's instance token stays on the host, because `extra_specs` and the install wrapper are dropped. Guests receive only:
+  - a single-job JIT config, checked to be ephemeral, updates disabled and the admitted repo URL;
+  - a `ci-*` broker capability: `gpt-5-codex` only, at most 1200 s, $1 / 100 requests;
+  - the row-17 job token: `contents: read` and `pull-requests: write`, no OIDC, `persist-credentials: false`.
+- **Invariant 4 (guest reach):** `net.rs` derives the `veg_ci` fence from the audited workspace fence, pins the source to `10.233.0.0/24`, has no SSH exception and turns off forwarding on `vegbr-ci`. Its test deletes each rule and each rule expression in turn and expects refusal.
+- **Teardown:** it runs in a `finally` block that persists the token revoke first. `incus init` failures are covered, and a systemd sweeper bounds every runner VM to 6 hours.
+- **Workflow escalation:** without a passkey, the publisher only accepts `agent/<task>` refs. Any change to workflows, actions, the policy or `uses:` forces passkey approval, and a write-capable job can't run on a fleet runner.
+- **Release verification:** Rust and the browser verify Ed25519 over the exact manifest bytes, require the canonical form and the exact field set, bind the tag into the ISO URL and image ref, and hash the full ISO after the signature check. Both fail closed when no key is pinned.
+- **Reviewed code matches the stack:** for each task, the files it owns at the restacked reviewed SHA match its final commit. The only difference is the T1 `set -e` fix in `check.sh` and `install.sh`, which the review records say was reviewed in `reviews/p8/restack-p6-p8.md`.
+
+## Per-task table
+
+| Task | Commit | Opus rounds | Last recorded verdict | Stacks on its own? | Live evidence outstanding |
+|---|---|---|---|---|---|
+| #VOBP7T1 GARM + admission | ce974de | 3 (`round3.opus.txt`) | CLEAN apart from live bench evidence and the T2 adapter requirement | **No: M1 broken link.** `check.sh` failing closed until T2's adapter exists is intended. | GARM pool registered; `IT garm` live (VM created, queued on low headroom); SELinux/Quadlet; JIT expiry and cancellation; restart recovery; manual fallback; fixture captured from real GARM |
+| #VOBP7T2 runner VMs | 79cd260 | 6 (`round6`) | CLEAN apart from live `IT runner-escape` and `IT garm` | **No: M1 broken link.** Otherwise self-contained: `net.rs` and its fixture land together. | `IT runner-escape` live (no route to workspaces, LAN or fleet MCP); VM gone after the job; GARM reconciles VMs still being created |
+| #VOBP7T3 workflow policy | 651fe9d | 4 (`round4`) | CLEAN apart from live runs | **No: M1** (it still carries the T1 and T2 records). Dependency, lockfile, Containerfile and `.dockerignore` changes land in the same commit. | `v*` tag ruleset refuses non-owner create, move and delete; direct `master` push refused; a real private PR gets an OpenCode comment from a fleet VM; OpenCode 1.14.19 accepts the `"*"` permission block; broker token expiry and revoke live |
+| #VOBP7T5 signed releases | 71c6db3 | 4 (`round4`) | CLEAN apart from the live signed release | Yes. The `releases/keys.json` Containerfile COPY and `.dockerignore` entry land together. | Founder confirms deviations 1–2 and M2; production key generated and backed up offline; public key pinned; tag build; ISO size measured (< 2 GiB); real signed release; CLI and browser verify the downloaded files; GHCR public; fleet pool drained before going public |
+
+Every task in the stack has an Opus record whose final round is CLEAN, qualified by live evidence. None is unqualified, and none is missing.
+
+## Plan tasks not in the stack
+
+| Task | Status | Evidence needed before the phase can complete |
+|---|---|---|
+| **#VOBP7T4** kill tests 3, 7, 8 | Absent. No `reviews/p7/kill-tests.md` exists on any branch. | **KT3:** dogfood data showing at least 50% of unattended work ran on the fleet. **KT7:** recorded runs of OpenCode reliably driving the fleet MCP and change sets. **KT8:** live GARM-on-Incus results (T1 and T2 live ITs). Each with a decision record and the founder's sign-off, plus its own Opus review. |
+| **#VOBP7T6** gate | This review. | Commit `reviews/p7/gate.md` listing each PR's final SHA, Opus command, skills and verdict (the records only list pre-restack SHAs). Fix M1 and re-run `mise run check` per PR. Get the gate's own Opus review. |
+| Live items in T1, T2, T3, T5 | See the table above. | Plan evidence that offline tests can't satisfy. The records say so explicitly. |
+
+## Conditions on the verdict
+
+1. Fold the M1 link fix into T1 and T2, then re-run the checks on each commit.
+2. Get a founder decision on M2 and on deviations 1–4.
+3. Land #VOBP7T4 with signed-off kill-test records.
+4. Produce the live evidence listed for T1, T2, T3 and T5.
+
+L1 and L2 are recommended hardening and don't block.
