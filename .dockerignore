@@ -1,6 +1,10 @@
 # Explicit allow-list: image assets, bootstrap/installer sources and tunnel templates.
 *
 !image/
+# Includes the Vej unit and its image checks.
+!image/rootfs/usr/lib/systemd/system/veg-vej.service
+!image/rootfs/usr/lib/systemd/system/vegetableos-vej-export*
+!image/rootfs/usr/lib/sysusers.d/vegetableos-vej.conf
 !Cargo.toml
 !Cargo.lock
 !rust-toolchain.toml

@@ -2758,6 +2758,7 @@ name = "veg-common"
 version = "0.0.0"
 dependencies = [
  "crc32fast",
+ "ctrlc",
  "fatfs",
  "openssl",
  "p256 0.14.0",
@@ -2869,6 +2870,19 @@ dependencies = [
  "serde-saphyr",
  "serde_json",
  "sha2",
+ "tempfile",
+ "ureq",
+ "veg-common",
+]
+
+[[package]]
+name = "veg-vej"
+version = "0.0.0"
+dependencies = [
+ "ring",
+ "rustix",
+ "serde",
+ "serde_json",
  "tempfile",
  "ureq",
  "veg-common",

@@ -13,6 +13,11 @@ for setting in 'DynamicUser=yes' 'User=veg-publisher-%i' 'ProtectProc=invisible'
 done
 [ -x /usr/libexec/veg-publisher-hooks/update ] || fail=1
 [ -x /usr/bin/veg-publisher ] || { echo 'publisher binary missing'; fail=1; }
+[ -x /usr/bin/veg-vej ] || { echo 'Vej binary missing'; fail=1; }
+vej=/usr/lib/systemd/system/veg-vej.service
+for setting in 'ExecStart=/usr/bin/veg-vej serve' 'ProtectSystem=strict' 'IPAddressDeny=any' 'CapabilityBoundingSet=' 'SystemCallFilter=@system-service' 'MemoryMax=128M' 'TasksMax=16'; do
+  grep -qxF "$setting" "$vej" || { echo "Vej missing $setting"; fail=1; }
+done
 state() { systemctl is-enabled "$1" 2>/dev/null || true; }
 
 # Updates are passkey change sets. Network readiness and home-area management
@@ -305,4 +310,26 @@ done
 grep -qxF 'd /etc/vegetableos/github 0700 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || { echo "tmpfiles missing GitHub directory"; fail=1; }
 grep -qxF 'd /etc/vegetableos/github/pending 0700 root root 10m -' /usr/lib/tmpfiles.d/vegetableos.conf || { echo "tmpfiles missing GitHub pending cleanup"; fail=1; }
 
+# Vej never sees a live source journal and runs without root.
+vej=/usr/lib/systemd/system/veg-vej.service
+for setting in 'TimeoutStopSec=2s' 'BindReadOnlyPaths=%d /etc/vegetableos/vej' 'User=veg-vej' 'PrivatePIDs=yes' 'PrivateIPC=yes' 'ProtectProc=invisible' 'RestrictNamespaces=yes' 'LoadCredential=key:/etc/vegetableos/vej/key' 'BindReadOnlyPaths=-/var/lib/vegetableos-vej-spool'; do
+  grep -qxF "$setting" "$vej" || fail=1
+done
+! grep -q 'BindReadOnlyPaths=.*ledger.sqlite' "$vej" || fail=1
+! grep -qE '^LoadCredential=(config|consent):' "$vej" || fail=1
+grep -q '^InaccessiblePaths=/etc/vegetableos/vej/key ' "$vej" || fail=1
+[ -x /usr/bin/veg-vej-export ] || fail=1
+
+exporter=/usr/lib/systemd/system/vegetableos-vej-export@.service
+for setting in 'TimeoutStopSec=2s' 'ReadOnlyPaths=-/var/lib/vegetableos' 'ReadWritePaths=/var/lib/vegetableos-vej-spool/%i' 'ExecStartPre=+/usr/bin/veg-vej-export prepare %i'; do
+  grep -qxF "$setting" "$exporter" || fail=1
+done
+for path in authorization tls hub-identity.pkcs8 cliproxyapi; do
+  grep -qF -- "-/var/lib/vegetableos/$path" "$exporter" || fail=1
+done
+for instance in node broker; do
+  base=/var/lib/vegetableos
+  [ "$instance" != broker ] || base=$base/broker
+  grep -qxF "ReadWritePaths=-$base/ledger.sqlite-shm" "/usr/lib/systemd/system/vegetableos-vej-export@$instance.service.d/journal.conf" || fail=1
+done
 exit "$fail"

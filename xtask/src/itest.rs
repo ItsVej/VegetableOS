@@ -25,6 +25,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
             }
             execute(Command::new("cargo").args(["test", "-p", "veg-hub", "fleet_mcp", "--locked"]))
         }
+        Some("vej-shadow") if args.len() == 1 => {
+            for package in ["veg-common", "veg-vej"] {
+                execute(Command::new("cargo").args(["test", "-p", package, "vej_shadow", "--all-features", "--locked", "--offline"]))?;
+            }
+            Ok(())
+        },
         Some("drills-all") => drills::run(&args[1..]),
         Some("multinode") if args.len() == 2 && args[1] == "--hermetic" => {
             execute(Command::new("cargo").args(["test", "-p", "veg-hub", "multinode", "--locked"]))?;

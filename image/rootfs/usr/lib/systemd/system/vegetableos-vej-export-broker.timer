@@ -1,0 +1,10 @@
+[Unit]
+Description=Publish filtered broker journal events every five seconds
+
+[Timer]
+OnBootSec=5s
+OnUnitInactiveSec=5s
+Unit=vegetableos-vej-export@broker.service
+
+[Install]
+WantedBy=timers.target

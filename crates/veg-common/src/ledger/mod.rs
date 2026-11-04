@@ -1,6 +1,7 @@
 //! Host-only append-only journal. Trust describes provenance, never authority.
 //! Root can change SQLite files or drop triggers: this is not tamper-proof storage.
 mod schema;
+pub mod spool;
 mod types;
 pub use types::*;
 

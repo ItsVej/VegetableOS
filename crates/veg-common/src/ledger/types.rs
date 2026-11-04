@@ -130,6 +130,16 @@ pub enum Payload {
         expires_utc: u64,
         event: SnapshotEvent,
     },
+    ScoringConsent {
+        config_digest: String,
+        active: bool,
+    },
+    ShadowObservation {
+        source: crate::scoring::Source,
+        latency_micros: u64,
+        record: crate::scoring::Observation,
+        score: crate::scoring::Score,
+    },
     VejScore {
         task: String,
         operation_digest: String,
@@ -142,12 +152,34 @@ impl Payload {
     /// Check semantic constraints as well as the closed serde field schema.
     /// # Errors
     /// Rejects invalid digests, ranges, strings or trusted/non-shadow Vej scores.
+    #[allow(clippy::too_many_lines)] // Closed payload validation stays together.
     pub fn validate(&self, trust: Trust) -> Result<(), String> {
+        if let Self::ShadowObservation {
+            record,
+            score,
+            source,
+            ..
+        } = self
+            && (trust != Trust::Untrusted
+                || !record.valid()
+                || !score.valid()
+                || source != &record.source)
+        {
+            return Err("invalid shadow observation".into());
+        }
+        if matches!(self, Self::ScoringConsent { .. }) && trust != Trust::Trusted {
+            return Err("consent must be host recorded".into());
+        }
         let digest = |s: &str, n| {
             s.len() == n
                 && s.bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         };
+        if let Self::ScoringConsent { config_digest, .. } = self
+            && !digest(config_digest, 64)
+        {
+            return Err("invalid consent digest".into());
+        }
         if let Self::Decision {
             operation_digest: Some(d),
             ..

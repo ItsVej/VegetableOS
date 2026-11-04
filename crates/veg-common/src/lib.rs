@@ -58,3 +58,7 @@ pub const DEFAULT_MODEL: &str = "gpt-6.1-sol";
 
 pub mod instructions;
 pub mod workspace_access;
+
+pub mod scoring;
+
+pub mod termination;

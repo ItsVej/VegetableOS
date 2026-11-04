@@ -73,6 +73,7 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // New closed Decision rule code, existing payload kind.
     "SELECT 1;",
     "INSERT INTO record_kinds VALUES ('tenant_request');",
+    "INSERT INTO record_kinds VALUES ('shadow_observation'),('scoring_consent');",
 ];
 
 pub(super) fn migrate(conn: &mut Connection) -> Result<(), String> {

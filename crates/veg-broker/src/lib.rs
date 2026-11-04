@@ -20,6 +20,7 @@ pub mod proxy;
 pub mod route;
 pub mod tenant;
 mod transport;
+
 pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
