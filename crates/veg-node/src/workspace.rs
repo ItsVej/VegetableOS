@@ -208,6 +208,19 @@ pub(crate) fn operation_lock_within(limit: std::time::Duration) -> Result<Operat
     }
 }
 
+/// Timer callers invoke this once per cycle, so contention emits one journal
+/// line at most. Only contention is a successful skip; filesystem errors fail.
+pub(crate) fn periodic_lock(job: &str) -> Result<Option<OperationLock>, String> {
+    match operation_lock() {
+        Ok(lock) => Ok(Some(lock)),
+        Err(error) if error == BUSY => {
+            eprintln!("veg-node: {job}: skipping this cycle: {BUSY}");
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// The one refusal that means "another operation holds the lock".
 pub(crate) const BUSY: &str = "workspace operation already running: locked";
 
@@ -1086,7 +1099,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if args.len() > 1 {
         validate_name(&args[1])?;
     }
-    let _lock = operation_lock()?;
+    let _lock = if args == ["snapshot-tick"] {
+        let Some(lock) = periodic_lock("snapshot-tick")? else {
+            return Ok(());
+        };
+        lock
+    } else {
+        operation_lock()?
+    };
     allow_command(args)?;
     if crate::snapshot::accepts(args) {
         crate::snapshot::run(args)
@@ -1916,4 +1936,23 @@ pub(crate) fn access_test_instance(project: &str) -> Value {
     value["created_at"] = json!("2026-01-01");
     value["expanded_config"]["volatile.uuid"] = json!("11111111-1111-1111-1111-111111111111");
     value
+}
+
+#[test]
+fn periodic_jobs_skip_only_contention_without_touching_incus() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let held = operation_lock().unwrap();
+    assert!(periodic_lock("test").unwrap().is_none());
+    run(&["snapshot-tick".into()]).unwrap();
+    crate::assistant::renew_locked().unwrap();
+    assert_eq!(run(&["delete".into(), "demo".into()]).unwrap_err(), BUSY);
+    drop(held);
+    assert!(periodic_lock("test").unwrap().is_some());
+    fs::remove_file(root.path().join("workspace.lock")).unwrap();
+    fs::create_dir(root.path().join("workspace.lock")).unwrap();
+    assert!(periodic_lock("test").is_err());
+    assert!(run(&["snapshot-tick".into()]).is_err());
+    assert!(crate::assistant::renew_locked().is_err());
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

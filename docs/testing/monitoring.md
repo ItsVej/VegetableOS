@@ -86,3 +86,5 @@ Live checks: compare the host sysfs readings to Canopy's Machines/Garden battery
 percentage; unplug and reconnect the laptop's own charger and a USB-C PD supply.
 Confirm the battery alert and recovery, and phone push delivery. Use synthetic
 samples for low-charge thresholds rather than deliberately draining the hub.
+
+Snapshot ticks persist `/var/lib/vegetableos/snapshots/last-successful-tick` only after all workspaces succeed. Telemetry reports `snapshot_tick_age_seconds`; `snapshots_stale` fires at two hours and recovers on a successful tick. Before any successful tick, boot uptime supplies the age, so a permanently busy operation lock is visible within two hours of boot.

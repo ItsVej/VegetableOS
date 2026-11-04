@@ -15,6 +15,9 @@ pub fn rules(sample: &Sample) -> Vec<(String, &'static str)> {
     if at("spend_percent", 90.0) {
         alerts.push((String::new(), "spend_near_ceiling"));
     }
+    if at("snapshot_tick_age_seconds", 7200.0) {
+        alerts.push((String::new(), "snapshots_stale"));
+    }
     let on_battery = sample.host.get("on_battery") == Some(&1.0);
     if on_battery {
         alerts.push((String::new(), "on_battery"));
@@ -46,6 +49,7 @@ mod tests {
             ("pool_data_percent", 80.0, "pool"),
             ("pool_metadata_percent", 80.0, "pool"),
             ("memory_psi", 10.0, "memory_pressure"),
+            ("snapshot_tick_age_seconds", 7200.0, "snapshots_stale"),
             ("spend_percent", 90.0, "spend_near_ceiling"),
         ] {
             let mut s = Sample::default();

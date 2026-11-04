@@ -288,6 +288,26 @@ fn battery_metrics(root: &std::path::Path) -> Metrics {
 #[allow(clippy::cast_precision_loss)] // Advisory byte percentages tolerate floating-point rounding.
 pub(crate) fn collect() -> Result<Sample, String> {
     let mut host = Metrics::new();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs();
+    let uptime = read("/proc/uptime")?
+        .split_whitespace()
+        .next()
+        .ok_or("missing uptime")?
+        .parse::<f64>()
+        .map_err(|e| e.to_string())?;
+    host.insert(
+        "snapshot_tick_age_seconds".into(),
+        snapshot_tick_age(
+            fs::read_to_string("/var/lib/vegetableos/snapshots/last-successful-tick")
+                .ok()
+                .as_deref(),
+            now,
+            uptime,
+        ),
+    );
     let (a, idle_a) = cpu()?;
     std::thread::sleep(std::time::Duration::from_millis(200));
     let (b, idle_b) = cpu()?;
@@ -606,4 +626,20 @@ mod battery_tests {
         write("BAT0", "present", "0");
         assert!(battery_metrics(root).is_empty());
     }
+}
+
+// A node with no successful tick gets one bound from boot, never a silent omission.
+#[allow(clippy::cast_precision_loss)]
+fn snapshot_tick_age(stamp: Option<&str>, now: u64, uptime: f64) -> f64 {
+    stamp
+        .and_then(|s| s.trim().parse::<u64>().ok())
+        .filter(|s| *s <= now)
+        .map_or(uptime, |s| now.saturating_sub(s) as f64)
+}
+#[test]
+#[allow(clippy::float_cmp)]
+fn snapshot_tick_age_tracks_missing_stale_and_successful_ticks() {
+    assert_eq!(snapshot_tick_age(None, 10000, 7201.0), 7201.0);
+    assert_eq!(snapshot_tick_age(Some("1000"), 10000, 1.0), 9000.0);
+    assert_eq!(snapshot_tick_age(Some("9990"), 10000, 1.0), 10.0);
 }

@@ -51,6 +51,7 @@ pub async fn run<T: Send + 'static>(
                 use crate::push::AlertKind;
                 let kind = match rule.trim_end_matches("_recovered") {
                     "pool" => AlertKind::Pool,
+                    "snapshots_stale" => AlertKind::SnapshotsStale,
                     "on_battery" => AlertKind::OnBattery,
                     "battery_low" => AlertKind::BatteryLow,
                     "memory_pressure" => AlertKind::Memory,

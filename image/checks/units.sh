@@ -18,6 +18,22 @@ vej=/usr/lib/systemd/system/veg-vej.service
 for setting in 'ExecStart=/usr/bin/veg-vej serve' 'ProtectSystem=strict' 'IPAddressDeny=any' 'CapabilityBoundingSet=' 'SystemCallFilter=@system-service' 'MemoryMax=128M' 'TasksMax=16'; do
   grep -qxF "$setting" "$vej" || { echo "Vej missing $setting"; fail=1; }
 done
+# Migration is enabled explicitly; every reader is ordered behind it.
+migration=/usr/lib/systemd/system/vegetableos-ledger-migrate.service
+for setting in 'DefaultDependencies=no' 'Type=oneshot' 'RemainAfterExit=yes' 'ExecStart=/usr/bin/veg-node ledger migrate' 'User=root'; do
+  grep -qxF "$setting" "$migration" || { echo "ledger migration missing $setting"; fail=1; }
+done
+[ "$(systemctl is-enabled vegetableos-ledger-migrate.service)" = enabled ] || { echo "ledger migration must be enabled"; fail=1; }
+for reader in vegetableos-node-control.socket vegetableos-node-tenant.socket vegetableos-fleet-agent.service vegetableos-ledger-export.service vegetableos-vej-export@.service; do
+  dependency=Wants
+  case "$reader" in *ledger-export.service|*vej-export@.service) dependency=Requires ;; esac
+  for setting in "$dependency=vegetableos-ledger-migrate.service" 'After=vegetableos-ledger-migrate.service'; do
+    grep -qxF "$setting" "/usr/lib/systemd/system/$reader" || { echo "$reader missing $setting"; fail=1; }
+  done
+  if [ "$dependency" = Wants ]; then
+    ! grep -q '^Requires=.*vegetableos-ledger-migrate.service' "/usr/lib/systemd/system/$reader" || { echo "$reader must not require ledger migration"; fail=1; }
+  fi
+done
 state() { systemctl is-enabled "$1" 2>/dev/null || true; }
 
 # Updates are passkey change sets. Network readiness and home-area management

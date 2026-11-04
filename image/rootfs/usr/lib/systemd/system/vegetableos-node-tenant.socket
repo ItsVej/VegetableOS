@@ -1,4 +1,6 @@
 [Unit]
+Wants=vegetableos-ledger-migrate.service
+After=vegetableos-ledger-migrate.service
 Description=Root-local tenant node operations
 
 [Socket]

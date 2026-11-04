@@ -114,6 +114,14 @@ fn export_owned(source: &Path, spool: &Path, owner: (u32, u32)) -> Result<(), St
     if !source.exists() {
         return Ok(());
     }
+    let ledger = match Ledger::open_read_only_owned(source, owner) {
+        Ok(ledger) => ledger,
+        Err(reason) if reason == super::MIGRATION_REQUIRED => {
+            eprintln!("Vej exporter: skipping cycle: {reason}");
+            return Ok(());
+        }
+        Err(reason) => return Err(reason),
+    };
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o755)
@@ -130,7 +138,6 @@ fn export_owned(source: &Path, spool: &Path, owner: (u32, u32)) -> Result<(), St
         checkpoint(&cursor, after.to_string().as_bytes())?;
     }
     prune(&paths, std::time::SystemTime::now())?;
-    let ledger = Ledger::open_read_only_owned(source, owner)?;
     loop {
         let rows = page(&ledger, after)?;
         if rows.is_empty() {
@@ -269,6 +276,61 @@ fn read_paths(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn exporter_skips_old_schema_then_exports_after_migration() {
+        let d = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let m = d.path().metadata().unwrap();
+        let owner = (m.uid(), m.gid());
+        let source = d.path().join("journal/ledger.sqlite");
+        let spool = d.path().join("spool");
+        fs::create_dir(source.parent().unwrap()).unwrap();
+        fs::set_permissions(source.parent().unwrap(), fs::Permissions::from_mode(0o700)).unwrap();
+        let conn = rusqlite::Connection::open(&source).unwrap();
+        for sql in &super::super::schema::MIGRATIONS[..6] {
+            conn.execute_batch(sql).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 6).unwrap();
+        conn.pragma_update(None, "journal_mode", "WAL").unwrap();
+        drop(conn);
+        fs::set_permissions(&source, fs::Permissions::from_mode(0o600)).unwrap();
+        export_owned(&source, &spool, owner).unwrap();
+        assert!(!spool.exists());
+        let conn = rusqlite::Connection::open(&source).unwrap();
+        assert_eq!(
+            conn.pragma_query_value::<u32, _>(None, "user_version", |r| r.get(0))
+                .unwrap(),
+            6
+        );
+        drop(conn);
+        let mut ledger = Ledger::open_owned(&source, owner).unwrap();
+        ledger
+            .append(
+                "n",
+                "test",
+                super::super::Trust::Trusted,
+                super::super::Payload::Snapshot {
+                    workspace: "w".into(),
+                    snapshot_kind: super::super::SnapshotKind::Clean,
+                    pair_name: "clean-1-0".into(),
+                    created_utc: 1,
+                    expires_utc: 2,
+                    event: super::super::SnapshotEvent::Created,
+                },
+                None,
+            )
+            .unwrap();
+        export_owned(&source, &spool, owner).unwrap();
+        assert_eq!(read_cursor(&spool.join("cursor")).unwrap(), 1);
+        ledger
+            .conn
+            .pragma_update(None, "user_version", 999)
+            .unwrap();
+        assert!(
+            export_owned(&source, &spool, owner)
+                .unwrap_err()
+                .contains("newer")
+        );
+    }
     // Run the real reader in a user/mount namespace. The parent keeps the source
     // writable, exactly as node writers do outside the exporter's sandbox.
     #[test]

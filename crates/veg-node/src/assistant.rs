@@ -408,7 +408,7 @@ fn activate_inner(_payload: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
 }
 pub(crate) fn renew_locked() -> Result<(), String> {
     // Keep the lock through failure handling: never revoke an apply's new capability.
-    let Ok(_lock) = crate::workspace::operation_lock() else {
+    let Some(_lock) = crate::workspace::periodic_lock("assistant-renew")? else {
         return Ok(());
     };
     match renew() {

@@ -281,7 +281,7 @@ fn reboot_preflight_accepts_missing_stopped_and_old_running_templates() {
     assert!(running_for_reboot(allocations(), |_| Err("invalid instance".into())).is_err());
 }
 pub(crate) fn worker(action: &str) -> Result<(), String> {
-    let _lock = ws::operation_lock()?;
+    let _lock = ws::operation_lock_within(std::time::Duration::from_secs(20))?;
     let mut record = read()?;
     let result = (|| {
         match action {
@@ -389,7 +389,7 @@ fn one_inactive_critical_unit_refuses_healthy_rollback() {
     crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
 }
 pub(crate) fn health() -> Result<(), String> {
-    let _lock = ws::operation_lock()?;
+    let _lock = ws::operation_lock_within(std::time::Duration::from_secs(20))?;
     let mut record = read()?;
     if record["pending_health"] != true {
         return Ok(());

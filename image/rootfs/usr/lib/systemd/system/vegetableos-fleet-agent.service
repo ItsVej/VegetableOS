@@ -1,4 +1,6 @@
 [Unit]
+Wants=vegetableos-ledger-migrate.service
+After=vegetableos-ledger-migrate.service
 Description=Authenticated node reports and control relay
 After=network-online.target vegetableos-activation.service
 Wants=network-online.target

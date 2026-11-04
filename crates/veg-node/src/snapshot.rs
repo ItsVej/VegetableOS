@@ -1055,7 +1055,7 @@ fn tick_instance(project: &str) -> Result<Value, String> {
     if let Some(instance) = TICK_INSTANCE.with(|v| v.borrow().clone()) {
         return Ok(instance);
     }
-    ws::checked_instance(project)
+    ws::checked_refresh_instance(project)
 }
 fn is_workspace_instance(instance: &Value, project: &str) -> bool {
     instance["name"].as_str() == Some(format!("ws-{project}").as_str())
@@ -1083,6 +1083,11 @@ fn tick() -> Result<(), String> {
             }
             ws::validate_name(project)?;
             let instance = tick_instance(project)?;
+            if instance["expanded_config"]["user.vegetableos.template"] != ws::TEMPLATE {
+                eprintln!(
+                    "SNAPSHOT-STATUS: {project}: upgrade available; run veg-node workspace upgrade {project} explicitly"
+                );
+            }
             // Restore recovery always takes precedence over capture recovery.
             if !directory(project)?.join("restore.json").exists() {
                 let frozen = instance["status_code"] == 110;
@@ -1108,7 +1113,7 @@ fn tick() -> Result<(), String> {
             prune_class(project, 8, &[], Kind::Change)?;
             prune(project, CAP, &[])?;
             if instance["status_code"] == 103 {
-                capture(project, Kind::Crash, &[])?;
+                capture_version(project, Kind::Crash, &[], true)?;
             }
             Ok::<(), String>(())
         })();
@@ -1120,7 +1125,16 @@ fn tick() -> Result<(), String> {
     if failed {
         Err("one or more workspace snapshot ticks failed".into())
     } else {
-        Ok(())
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(root())
+            .map_err(|e| e.to_string())?;
+        durable(
+            &root(),
+            "last-successful-tick",
+            clock()?.to_string().as_bytes(),
+        )
     }
 }
 pub(crate) fn accepts(args: &[String]) -> bool {
@@ -1252,6 +1266,7 @@ mod tests {
                     "expanded_config":{"user.vegetableos.project":"assistant"}
                 }));
             });
+            let before = fs::read(journal.0.join("last-successful-tick")).ok();
             let result = tick();
             TICK_INSTANCE.with(|v| *v.borrow_mut() = None);
             if name == "stray-assistant" {
@@ -1262,7 +1277,46 @@ mod tests {
             } else {
                 result.unwrap();
             }
-            assert_eq!(fs::read_dir(&journal.0).unwrap().count(), 0);
+            let after = fs::read(journal.0.join("last-successful-tick")).unwrap();
+            if name == "stray-assistant" {
+                assert_eq!(Some(after), before);
+            } else {
+                assert!(String::from_utf8(after).unwrap().parse::<u64>().unwrap() > 0);
+            }
+        }
+    }
+    #[test]
+    fn stopped_snapshot_tick_accepts_recorded_older_template_and_refuses_drift_or_newer() {
+        let _journal = Journal::new();
+        for (version, drift, accepted) in [
+            (ws::TEMPLATE, false, true),
+            ("ubuntu-26.04-3.2.0", false, true),
+            ("ubuntu-26.04-3.2.0", true, false),
+            ("ubuntu-26.04-99.0.0", false, false),
+        ] {
+            let mut instance = ws::desired("alpha");
+            instance["name"] = json!("ws-alpha");
+            instance["status_code"] = json!(102);
+            instance["expanded_config"]["user.vegetableos.template"] = json!(version);
+            if drift {
+                instance["expanded_config"]["security.secureboot"] = json!("true");
+            }
+            let listed = instance.clone();
+            incus::TEST_API.with(|api| *api.borrow_mut() = Some(Box::new(move |method, path| {
+                assert_eq!(method, "GET");
+                Ok(Some(match path {
+                    "/instances?recursion=1" => json!([listed]),
+                    "/instances/ws-alpha" => instance.clone(),
+                    _ => json!({"name":"ws-alpha", "type":"custom", "content_type":"block", "config":json!({"size":"64GiB", "user.vegetableos.project":"alpha"})}),
+                }))
+            })));
+            let result = tick();
+            incus::TEST_API.with(|api| *api.borrow_mut() = None);
+            assert_eq!(
+                result.is_ok(),
+                accepted,
+                "{version} drift={drift}: {result:?}"
+            );
         }
     }
     #[test]

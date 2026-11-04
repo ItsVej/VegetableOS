@@ -1,4 +1,6 @@
 [Unit]
+Requires=vegetableos-ledger-migrate.service
+After=vegetableos-ledger-migrate.service
 Description=Publish filtered %i journal events for Vej
 After=local-fs.target
 ConditionKernelCommandLine=!veg.install

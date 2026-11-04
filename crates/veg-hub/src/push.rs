@@ -42,6 +42,7 @@ fn decode(s: &str) -> Result<Vec<u8>> {
 // No free text can cross the notification boundary, including in titles or URLs.
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub enum AlertKind {
+    SnapshotsStale,
     Pool,
     Memory,
     OnBattery,

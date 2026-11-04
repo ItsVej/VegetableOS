@@ -1127,6 +1127,7 @@
                           },
                           "rule": {
                             "enum": [
+                              "snapshots_stale",
                               "on_battery",
                               "battery_low",
                               "pool",
@@ -1168,8 +1169,10 @@
                           },
                           "rule": {
                             "enum": [
+                              "snapshots_stale",
                               "on_battery",
                               "battery_low",
+                              "snapshots_stale_recovered",
                               "on_battery_recovered",
                               "battery_low_recovered",
                               "pool",
@@ -2956,6 +2959,7 @@
                           },
                           "rule": {
                             "enum": [
+                              "snapshots_stale",
                               "on_battery",
                               "battery_low",
                               "pool",
@@ -2997,8 +3001,10 @@
                           },
                           "rule": {
                             "enum": [
+                              "snapshots_stale",
                               "on_battery",
                               "battery_low",
+                              "snapshots_stale_recovered",
                               "on_battery_recovered",
                               "battery_low_recovered",
                               "pool",

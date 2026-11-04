@@ -817,6 +817,7 @@ export interface paths {
                 observed_at: number | null;
                 /** @enum {string} */
                 rule:
+                  | "snapshots_stale"
                   | "on_battery"
                   | "battery_low"
                   | "pool"
@@ -832,8 +833,10 @@ export interface paths {
                 observed_at: number;
                 /** @enum {string} */
                 rule:
+                  | "snapshots_stale"
                   | "on_battery"
                   | "battery_low"
+                  | "snapshots_stale_recovered"
                   | "on_battery_recovered"
                   | "battery_low_recovered"
                   | "pool"
@@ -2436,6 +2439,7 @@ export interface paths {
                 observed_at: number | null;
                 /** @enum {string} */
                 rule:
+                  | "snapshots_stale"
                   | "on_battery"
                   | "battery_low"
                   | "pool"
@@ -2451,8 +2455,10 @@ export interface paths {
                 observed_at: number;
                 /** @enum {string} */
                 rule:
+                  | "snapshots_stale"
                   | "on_battery"
                   | "battery_low"
+                  | "snapshots_stale_recovered"
                   | "on_battery_recovered"
                   | "battery_low_recovered"
                   | "pool"

@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 pub type Metrics = BTreeMap<String, f64>;
 pub const KEYS: &[&str] = &[
+    "snapshot_tick_age_seconds",
     "battery_percent",
     "on_battery",
     "cpu_percent",

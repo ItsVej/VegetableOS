@@ -15,6 +15,7 @@ mod guest_mcp;
 mod incus;
 mod init;
 mod instructions;
+mod ledger;
 mod metrics;
 mod model_login;
 mod monitoring;
@@ -105,6 +106,11 @@ fn main() -> std::process::ExitCode {
         metrics::serve()
     } else if args.first().is_some_and(|s| s == "tenant") {
         metrics::run(&args[1..])
+    } else if args == ["ledger", "migrate"] {
+        ledger::migrate(
+            std::path::Path::new(veg_common::ledger::DEFAULT_PATH),
+            (0, 0),
+        )
     } else if args.first().is_some_and(|s| s == "ledger") {
         export::run(&args[1..])
     } else if args.first().is_some_and(|s| s == "approve") {

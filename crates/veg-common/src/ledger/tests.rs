@@ -577,7 +577,12 @@ fn read_only_open_never_creates_or_migrates() {
     );
     assert!(reader.conn.execute("DELETE FROM record_kinds", []).is_err());
     db.conn.pragma_update(None, "user_version", 2).unwrap();
-    assert!(Ledger::open_mode(&path, owner(&dir), true).is_err());
+    assert_eq!(
+        Ledger::open_mode(&path, owner(&dir), true)
+            .unwrap_err()
+            .to_string(),
+        MIGRATION_REQUIRED
+    );
     assert_eq!(
         db.conn
             .pragma_query_value::<u32, _>(None, "user_version", |r| r.get(0))

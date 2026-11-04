@@ -1,6 +1,11 @@
 import { alertBody, alertTitle } from "./today";
 
 it.each([
+  [
+    "snapshots_stale",
+    "Carrot has missed routine snapshots",
+    /two hours.*running operations.*snapshot service/,
+  ],
   ["on_battery", "Carrot is running on battery (20%)", /Check the charger.*own power adapter/],
   ["battery_low", "Carrot’s battery is low (20%)", /switch off.*battery runs out.*own charger/],
   ["node_offline", "Carrot stopped reporting", /Last seen.*power and network/s],

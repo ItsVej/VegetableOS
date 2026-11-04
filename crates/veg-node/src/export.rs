@@ -348,6 +348,20 @@ mod tests {
         serde_json::from_value(row).unwrap()
     }
     #[test]
+    fn old_ledger_export_reports_migration_without_writing_source() {
+        let (_dir, path, owner) = crate::ledger::old_ledger();
+        assert_eq!(
+            read_records(&path, owner, 0).unwrap_err(),
+            veg_common::ledger::MIGRATION_REQUIRED
+        );
+        let conn = rusqlite::Connection::open(path).unwrap();
+        assert_eq!(
+            conn.pragma_query_value::<u32, _>(None, "user_version", |r| r.get(0))
+                .unwrap(),
+            6
+        );
+    }
+    #[test]
     fn export_round_trip_and_determinism() {
         let dir = tempfile::tempdir().unwrap();
         let original: Vec<Record> = serde_json::from_str(r#"[{"id":1,"timestamp_utc":86400,"node":"n","actor":"node","trust":"trusted","corrects":null,"kind":"task","payload":{"task":"t","workspace":"w","template":"rust","state":"started"}}]"#).unwrap();

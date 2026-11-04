@@ -13,8 +13,38 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+/// Closed status for readers; only a host writer may advance the schema.
+pub const MIGRATION_REQUIRED: &str =
+    "ledger not yet migrated; run sudo veg-node ledger migrate on the ledger host";
+
 pub const DEFAULT_PATH: &str = "/var/lib/vegetableos/ledger.sqlite";
 
+/// Typed open failure for boot migration policy.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OpenError {
+    NewerSchema,
+    Other(String),
+}
+impl From<String> for OpenError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+impl From<&str> for OpenError {
+    fn from(message: &str) -> Self {
+        Self::Other(message.into())
+    }
+}
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NewerSchema => {
+                f.write_str("ledger schema is newer than this binary; refusing downgrade")
+            }
+            Self::Other(message) => f.write_str(message),
+        }
+    }
+}
 #[derive(Debug)]
 pub struct Ledger {
     conn: Connection,
@@ -66,7 +96,7 @@ impl Ledger {
     /// # Errors
     /// Rejects unsafe paths, ownership, schema versions and database failures.
     pub fn open_read_only_owned(path: &Path, owner: (u32, u32)) -> Result<Self, String> {
-        Self::open_mode(path, owner, true)
+        Self::open_mode(path, owner, true).map_err(|e| e.to_string())
     }
 
     /// Open host-only state owned by an explicit uid/gid (for host integrations
@@ -74,10 +104,17 @@ impl Ledger {
     /// # Errors
     /// Rejects insecure paths, permission failures and incompatible schemas.
     pub fn open_owned(path: &Path, owner: (u32, u32)) -> Result<Self, String> {
+        Self::open_owned_typed(path, owner).map_err(|e| e.to_string())
+    }
+
+    /// Open a writer with typed schema compatibility errors.
+    /// # Errors
+    /// Refuses insecure paths, incompatible schemas and database failures.
+    pub fn open_owned_typed(path: &Path, owner: (u32, u32)) -> Result<Self, OpenError> {
         Self::open_mode(path, owner, false)
     }
 
-    fn open_mode(path: &Path, owner: (u32, u32), read_only: bool) -> Result<Self, String> {
+    fn open_mode(path: &Path, owner: (u32, u32), read_only: bool) -> Result<Self, OpenError> {
         if !path.is_absolute() {
             return Err("ledger path must be absolute".into());
         }
@@ -92,7 +129,7 @@ impl Ledger {
             match fs::DirBuilder::new().mode(0o700).create(parent) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(e.to_string().into()),
             }
         }
         secure_path(parent, owner, 0o700, true)?;
@@ -105,7 +142,7 @@ impl Ledger {
             {
                 Ok(f) => f.sync_all().map_err(|e| e.to_string())?,
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(e.to_string().into()),
             }
         }
         secure_path(path, owner, 0o600, false)?;
@@ -153,7 +190,7 @@ impl Ledger {
                 {
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(e.to_string().into()),
             }
         };
         if mode != "wal" {

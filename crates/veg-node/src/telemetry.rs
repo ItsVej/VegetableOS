@@ -370,11 +370,31 @@ fn upload_exports(
 }
 
 fn completions() -> Vec<serde_json::Value> {
-    use veg_common::ledger::{DEFAULT_PATH, Ledger, Payload, TaskState};
+    completions_from(
+        Path::new(veg_common::ledger::DEFAULT_PATH),
+        (0, 0),
+        |reason| eprintln!("telemetry completions unavailable: {reason}"),
+    )
+}
+
+fn completions_from(
+    path: &Path,
+    owner: (u32, u32),
+    mut report: impl FnMut(&str),
+) -> Vec<serde_json::Value> {
+    use veg_common::ledger::{Ledger, Payload, TaskState};
     let day = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() / 86400);
-    Ledger::open_read_only(Path::new(DEFAULT_PATH)).and_then(|l| l.records_for_day(day)).unwrap_or_default().into_iter().rev().filter_map(|r| match r.data {
+    let rows = match Ledger::open_read_only_owned(path, owner).and_then(|l| l.records_for_day(day))
+    {
+        Ok(rows) => rows,
+        Err(reason) => {
+            report(&reason);
+            return Vec::new();
+        }
+    };
+    rows.into_iter().rev().filter_map(|r| match r.data {
         Payload::Task { task, workspace, state: TaskState::Completed, .. } => Some(serde_json::json!({"task":task,"workspace":workspace,"completed_at":r.timestamp_utc})),
         _ => None,
     }).take(25).collect()
@@ -384,6 +404,19 @@ fn completions() -> Vec<serde_json::Value> {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn old_ledger_completions_are_closed_and_reported() {
+        let (_dir, path, owner) = crate::ledger::old_ledger();
+        let mut messages = Vec::new();
+        assert!(completions_from(&path, owner, |s| messages.push(s.to_owned())).is_empty());
+        assert_eq!(messages, [veg_common::ledger::MIGRATION_REQUIRED]);
+        let conn = rusqlite::Connection::open(path).unwrap();
+        assert_eq!(
+            conn.pragma_query_value::<u32, _>(None, "user_version", |r| r.get(0))
+                .unwrap(),
+            6
+        );
+    }
     #[test]
     fn rejected_reply_is_dropped_but_transient_failure_is_retained() {
         assert_eq!(

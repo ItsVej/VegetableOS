@@ -1540,9 +1540,11 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
 - Daily dogfooding has started.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p5-fleet`  
+Stack: `vob-p5-p9-integrated` (Phase 5 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 4 tip  
-PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-bench-fixes` -> `vob/p5/t7-workspace-size` -> `vob/p5/t8-token-reissue` -> `vob/p5/t9-ledger-export` -> `vob/p5/t10-cloudflare-resume` -> `vob/p5/t11-go-live` -> `vob/p5/t12-dogfood` -> `vob/p5/t14-bench4-fixes` -> `vob/p5/t16-auto-setup` -> `vob/p5/t18-release-storage` -> `vob/p5/t19-gate`
+PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-bench-fixes` -> `vob/p5/t7-workspace-size` -> `vob/p5/t8-token-reissue` -> `vob/p5/t9-ledger-export` -> `vob/p5/t10-cloudflare-resume` -> `vob/p5/t14-bench4-fixes` -> `vob/p5/t16-auto-setup` -> `vob/p5/t18-release-storage`
+
+Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-routing-week-9).
 
 - [ ] #VOBP5T1 Add the fleet MCP on the hub. Every tool takes a `node` argument. The tools are `nodes`, `status`, `list_tasks`, `start_task` (template only), `stop_task`, `checkpoint`, `ledger_query`, `metrics` (stub) and `panic`. It has no approve, budget, policy, restore or thaw capability. Clients authenticate with an Access service token plus a per-client bearer token.
   - Evidence:
@@ -1798,7 +1800,7 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
 
 - [ ] #VOBP5T14 Fix the ProBook bench run 4 findings. Fold the 19 bench commits on `83db426` and the RUN5 fixes into one task commit. Keep all security properties strict and record each corrected assertion's justification.
   - Evidence: RUN5 results in `reviews/p5/VOBP5T14.bench.txt`; `IT template`, `IT containment-2`, `IT t3-access`, `IT owner-plane`, `IT restore` and `IT containment-1` pass twice, including the ordered final rerun; `mise run check` and `mise run deny` pass, with `check` repeated on the final commit. `changeset` belongs to Phase 6 and is excluded from the Phase 5 bench list.
-  - PR: parent `vob/p5/t12-dogfood`.
+  - PR: parent `vob/p5/t10-cloudflare-resume` (T12 live dogfood is outside this stack).
     - **What:** digest-bound public-artifact scanner exceptions, PID probe isolation, framed control replies, correct adapter streaming and spend stimuli, reliable early HTTP denials, offline signed Access and passkey sessions, exact snapshot counts, and measured link-local drop attribution with independent veg-fence controls.
     - **Changed:** the inherited run-4 changes in `.dockerignore`, `image/Containerfile`, `crates/veg-node/src/**`, `xtask/**` and `templates/ubuntu-26.04/**`; the HTTP response close fix and regressions in `crates/veg-broker/{src/frontend.rs,tests/frontend.rs}`; the debug-only JWKS seam in `crates/veg-hub/src/owner.rs`; offline local gates in `mise.toml`; bench regression checks, `docs/testing/phase5-bench.md`, this plan, and the RUN5 evidence.
     - **Not changed:** release authentication, CAP64, credential policy, or Phase 6 scope.
@@ -1832,9 +1834,9 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
 
 - #VOBP5T17 retired, never used: the gate moved to #VOBP5T19 after #VOBP5T18.
 
-- [ ] #VOBP5T18 Release old storage on reinstall. Disable automatic storage assembly in live media and release only storage wholly contained on an explicitly authorised wipe target. The gate moves after this task; the parent will renumber it when restacking.
+- [ ] #VOBP5T18 Release old storage on reinstall. Disable automatic storage assembly in live media and release only storage wholly contained on an explicitly authorised wipe target. The gate is #VOBP5T19.
   - Evidence: installer scenario S20-reinstall-existing-pool passes on the bench (pending bench execution); `mise run check` and `mise run deny` pass locally.
-  - PR: parent `vob/p5/t14-bench4-fixes` (self-contained; restack pending).
+  - PR: parent `vob/p5/t16-auto-setup` (restacked in the delivery stack).
     - **What:** reinstall over an existing VegetableOS LVM thin pool without touching other disks.
     - **Changed:** live ISO builder, installer storage preflight and unit tests, installer suite S20 and dry run.
     - **Not changed:** installed system activation policy or disk selection consent.
@@ -1845,10 +1847,10 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
         D[Selected wipe target] --> P[Prove all PVs and holders local] --> R[Release swap and LVM] --> E[Exclusive probe] --> I[Reinstall and boot]
         P --> F[Refuse shared or mounted storage]
       ```
-  - Opus review: OPUS(#VOBP5T18; `code-review`, `security-review`; pending parent review).
+  - Opus review: OPUS(#VOBP5T18; `code-review`, `security-review`; confirmation review remains required; no clean verdict is claimed by this plan edit).
   - Commit: `#VOBP5T18: Release old storage on reinstall`
 
-- [ ] #VOBP5T19 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T12, #VOBP5T14 #VOBP5T16 and #VOBP5T18.
+- [ ] #VOBP5T19 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T12, #VOBP5T14, #VOBP5T16 and #VOBP5T18.
   - Review:
     - Inspect the full stack. The security focus is the fleet MCP capability set, the Rakazo bypass and domain separation, and the catalog.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1877,9 +1879,11 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
 - Kill test 10 is evaluated.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p6-assistant`  
+Stack: `vob-p5-p9-integrated` (Phase 6 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 5 tip  
-PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` -> `vob/p6/t4-vej-shadow` -> `vob/p6/t5-killtest10` -> `vob/p6/t6-hub-privilege` -> `vob/p6/t7-gate`
+PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` -> `vob/p6/t6-hub-privilege`
+
+Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-routing-week-9).
 
 - [ ] #VOBP6T1 Add the operator VM recipe in `recipes/opencode-operator/`. OpenCode Server runs on the `vegbr-op` bridge, where the host proxies only the fleet MCP and the broker's model endpoint. The **fleet MCP is pre-registered** in the operator's OpenCode configuration, so the web UI agent speaks to the OS out of the box. Verify the OpenCode server API version (the founder's "v2") and record it in `docs/decisions/opencode-api.md`.
   - Evidence:
@@ -1947,7 +1951,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Evidence:
     - `RUST` passes. Tests show that raw commands and transcripts never appear in records.
     - `IT vej-shadow` passes: scores appear in the ledger and nothing is blocked.
-  - PR: parent `vob/p6/t3-chat`.
+  - PR: parent `vob/p9/t55-workspace-exec` (delivery deferred to Phase 9).
     - **What:** Vej dataset collection.
     - **Changed:** `crates/veg-broker/src/vej/**`, `docs/decisions/vej-consent.md`.
     - **Not changed:** attention routing (P9).
@@ -1962,7 +1966,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Opus review: OPUS(#VOBP6T4; `code-review`, `security-review`, `tdd`; data minimisation, no policy influence).
   - Commit: `#VOBP6T4: Add Vej Pea shadow scoring`
 
-- [ ] #VOBP6T5 Install Rakazo through the change-set executor and evaluate **kill test 10**. #VOBP6T2 deferred Rakazo's end-to-end adapter here: Rakazo is installed on the reinstalled `veg-xps-01` by an owner-approved change set (its runtime, egress and guest-domain ingress all in the signed diff), with the broker credential and source binding the adapter needs. Then check whether Rakazo is reliable: models via the broker only, skills from the catalog only, the egress allowlist holding, and its app working through the bypass. Record the decision, keep Rakazo or switch to OpenClaw, in `reviews/p6/kill-test-10.md`.
+- [ ] #VOBP6T5 Install Rakazo through the change-set executor and evaluate **kill test 10**. Publication prerequisites carried from the P5 gate M2–M4: rerun the node’s public-suffix/registrable-domain check with the owner RP immediately before prepare and publish; create and verify the required WAF and rate-limit rules on the Access-bypassed origin; prove that every enabled sign-up path (including OIDC/social implicit account creation) refuses registration, extending the probe beyond email as needed. #VOBP6T2 deferred Rakazo's end-to-end adapter here: Rakazo is installed on the reinstalled `veg-xps-01` by an owner-approved change set (its runtime, egress and guest-domain ingress all in the signed diff), with the broker credential and source binding the adapter needs. Then check whether Rakazo is reliable: models via the broker only, skills from the catalog only, the egress allowlist holding, and its app working through the bypass. Record the decision, keep Rakazo or switch to OpenClaw, in `reviews/p6/kill-test-10.md`.
   - Evidence: `IT changeset` installs Rakazo end to end through one passkey-approved change set; a decision record with dogfood-log data and the founder's sign-off.
   - PR: parent `vob/p6/t4-vej-shadow`.
     - **What:** a pre-registered pivot check.
@@ -1981,7 +1985,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
 
 - [ ] #VOBP6T6 Run the hub unprivileged (Phase 4 gate H2). `veg-hub` runs as its own system user with no write access to `/var/lib/vegetableos/authorization`; passkey sign-in reads a read-only copy of the pinned owner credential and keeps sign counters in its own store; node control goes through a root, socket-activated `veg-node control` service with a fixed argument grammar instead of `systemd-run`. This restores beta-conclusion row 19 on the hub's own node: a compromised hub cannot forge an approval.
   - Evidence: `RUST` passes; tests show the hub user cannot open the owner store for writing or start arbitrary units, and that thaw resumes nothing before the passkey operation is consumed (Phase 4 gate L3); `IT owner-plane` passes on the bench.
-  - PR: parent `vob/p6/t5-killtest10`.
+  - PR: parent `vob/p6/t3-chat` (T5 remains outstanding).
     - **What:** a compromised hub can misrepresent but cannot approve.
     - **Changed:** `crates/veg-hub/**`, `crates/veg-node/src/control.rs`, `image/rootfs/usr/lib/systemd/system/vegetableos-{hub,node-control}*`, `docs/owner-authorisation.md`.
     - **Not changed:** what the node verifies.
@@ -1996,7 +2000,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Opus review: OPUS(#VOBP6T6; `code-review`, `security-review`; privilege separation, invariant 3).
   - Commit: `#VOBP6T6: Run the hub unprivileged`
 
-- [ ] #VOBP6T7 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP6T1–#VOBP6T6.
+- [ ] #VOBP6T7 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP6T1–#VOBP6T6. #VOBP6T4 is delivered after #VOBP9T55 in the Phase 9 stack because it depends on Phase 9 hub code; this gate must record that deviation and cannot claim Phase 6 completion before its evidence and #VOBP6T5 are complete.
   - Review:
     - Inspect the full stack. The security focus is operator isolation, the change-set boundary and Vej data minimisation.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -2024,9 +2028,11 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
 - Kill tests 3, 7 and 8 are evaluated.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p7-runners`  
+Stack: `vob-p5-p9-integrated` (Phase 7 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 6 tip  
-PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-policy` -> `vob/p7/t4-killtests` -> `vob/p7/t5-releases` -> `vob/p7/t6-gate`
+PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-policy` -> `vob/p7/t5-releases`
+
+Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-routing-week-9).
 
 - [ ] #VOBP7T1 Run GARM on the hub as a podman quadlet with the Incus provider, scoped to the `ItsVej` org and private repos only. Runner admission respects node headroom: queue the job when memory is short, and prefer the ProBook from P8.
   - Evidence:
@@ -2109,7 +2115,7 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
   - Opus review: OPUS(#VOBP7T4; `code-review`; evidence sufficiency).
   - Commit: `#VOBP7T4: Record kill tests 3, 7 and 8 evaluations`
 
-- [ ] #VOBP7T5 Publish signed releases and enable the configurator download (founder decision to make the repository public; Phase 4 gate M2). Release builds run on the fleet's own runners; the generic ISO, image digest and a manifest are signed offline with an Ed25519 release key whose public half ships in the configurator; GitHub Releases and GHCR host them. The configurator downloads the ISO from the exact release origin, verifies the manifest signature and the ISO checksum in the browser before writing, with CSP `connect-src` limited to that origin, and test vectors cover a bad signature, a wrong key and a swapped ISO.
+- [ ] #VOBP7T5 Publish signed releases and enable the configurator download (founder decision to make the repository public; Phase 4 gate M2). Implemented deviations, all **pending founder confirmation**: release builds use GitHub-hosted runners; the configurator verifies owner-selected files with `connect-src` remaining `'self'`; fleet CI is private-only with no forks. The original design called for fleet runners; the generic ISO, image digest and a manifest are signed offline with an Ed25519 release key whose public half ships in the configurator; GitHub Releases and GHCR host them. The configurator downloads the ISO from the exact release origin, verifies the manifest signature and the ISO checksum in the browser before writing, with CSP `connect-src` limited to that origin, and test vectors cover a bad signature, a wrong key and a swapped ISO.
   - Evidence: a signed release exists; configurator tests pass for the good and every bad vector; the release key's private half never touches a runner.
   - PR: parent `vob/p7/t4-killtests`.
     - **What:** owners can trust a downloaded ISO without trusting the website.
@@ -2156,9 +2162,11 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
 - Kill test 6 is evaluated.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p8-adoption`  
+Stack: `vob-p5-p9-integrated` (Phase 8 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 7 tip  
-PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinode` -> `vob/p8/t4-probook` -> `vob/p8/t5-gate`
+PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinode`
+
+Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-routing-week-9).
 
 - [ ] #VOBP8T1 Add the node side of adoption (generic ISO: console path; fleet media: join credential, decision 40):
   - fleet media: find the hub by mDNS fleet ID, authenticate it by the hub identity key pinned from the stick, prove the
@@ -2285,9 +2293,11 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
 - The soak is logged.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p9-soak`  
+Stack: `vob-p5-p9-integrated` (Phase 9 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t38-gate`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers`
+
+Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2, T3, T6; Phase 7 T1, T2, T3, T5; Phase 8 T1, T2, T3; and the Phase 9 sequence above. **Plan deviation:** #VOBP6T4 (Vej shadow scoring) is delivered in the Phase 9 stack after #VOBP9T55 because it depends on Phase 9 hub code; #VOBP9T2 follows it. Phase gates record final squashed SHAs separately. P5T11, P5T12, P6T5, P7T4, P8T4 and P9T3 remain outstanding with their task-specific live-evidence requirements.
 
 - [ ] #VOBP9T1 Add the itest suite `drills-all`, which automates:
   - disk-full;
@@ -2323,7 +2333,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Evidence:
     - `RUST` passes. A test shows authorisation paths have no dependency on Vej.
     - The comparison metrics are logged in the ledger.
-  - PR: parent `vob/p9/t1-drills`.
+  - PR: parent `vob/p6/t4-vej-shadow`.
     - **What:** Vej's active, safe role.
     - **Changed:** `crates/veg-hub/src/{push.rs,attention.rs}`.
     - **Not changed:** gating.
@@ -2562,7 +2572,16 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Evidence: policy, binding/drift, capability spoofing, limits, argv/environment, panic, audit and UI tests; full offline local gate. Live Incus acceptance remains a bench gate.
   - Commit: `#VOBP9T55: Let workspaces run commands in other workspaces through the VegetableOS MCP`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54 and #VOBP9T55.
+- [ ] #VOBP9T56 Skip busy timers and migrate the node ledger at boot. Depends on #VOBP9T2 and #VOBP6T4.
+  - Migrate the host node ledger before readers start; older ledgers remain actionable and newer schemas are refused without losing node reachability.
+  - Audit every timer and periodic node entry point; skip only lifecycle contention, log once per cycle, and preserve real failures. Update workers and boot health wait briefly for short operations.
+  - Evidence: held-lock and lock-I/O-error regression tests; timer audit and full offline local gate in the implementation handoff.
+  - Tick older-template workspaces whose recorded isolation validates; report upgrade available without failing stopped workspaces, and refuse drift or newer templates. Snapshots cover local disk only.
+  - PR: `vob/p9/t56-busy-timers` (stacks on `vob/p9/t2-attention`).
+  - Opus review: pending; independent review required before the Phase 9 gate.
+  - Commit: `#VOBP9T56: Skip busy timers and migrate the node ledger at boot`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55 and #VOBP9T56.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -2672,3 +2691,13 @@ PR order: `vob/p10/t1-vej-report` -> `vob/p10/t2-exit-evidence` -> `vob/p10/t3-n
       ```
   - Opus review: OPUS(#VOBP10T4; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP10T4: Record final independent beta review`
+
+Phase 7 gate carry-overs: kill test 8 exercises GARM through the custom host
+adapter, not the upstream Incus provider. Row 17’s exception must explicitly
+name the single-job JIT runner registration capability entering the runner
+guest and destroyed with its VM; this wording is pending founder confirmation.
+Public-repository versus private-only fleet-review evidence also needs a founder
+decision. Phase 8 gate G-L1/G-L2 remain accepted beta availability risks pending
+founder confirmation: discovery has a 32-entry unauthenticated budget, owner
+candidates can be evicted during a flood, and node-side hub candidates are
+unbounded with first TCP acceptance winning. These paths fail closed.

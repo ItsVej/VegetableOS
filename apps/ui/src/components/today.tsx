@@ -212,6 +212,8 @@ export function alertTitle(machine: string, rule: string, metrics: Record<string
       return `${machine} is running on battery${Number.isFinite(metrics.battery_percent) ? ` (${Math.round(metrics.battery_percent ?? 0)}%)` : ""}`;
     case "battery_low":
       return `${machine}’s battery is low${Number.isFinite(metrics.battery_percent) ? ` (${Math.round(metrics.battery_percent ?? 0)}%)` : ""}`;
+    case "snapshots_stale":
+      return `${machine} has missed routine snapshots`;
     case "memory_pressure":
       return `${machine} is short on memory`;
     case "pool": {
@@ -237,6 +239,8 @@ export function alertBody(rule: string, workspace = "", lastSeen?: number) {
       return "Check the charger. Some laptops charge only from their own power adapter.";
     case "battery_low":
       return "This machine will switch off when the battery runs out. Plug in its own charger.";
+    case "snapshots_stale":
+      return "No snapshot tick has succeeded for at least two hours. Check running operations and the snapshot service.";
     case "memory_pressure":
       return "Memory pressure is high. Check running tasks and available memory.";
     case "pool":
