@@ -45,6 +45,8 @@ fn inventory_and_arguments_are_closed() {
         "template_edit",
         "apply",
         "prepare-thaw",
+        "workspace-delete",
+        "prepare-workspace-delete",
     ] {
         assert!(command(name, json!({"node":"local"})).is_err());
     }

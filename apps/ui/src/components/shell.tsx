@@ -15,6 +15,7 @@ export function Icon({ name = "machines" }: { name?: string }) {
       "M12 3v2m0 14v2M3 12h2m14 0h2M5.6 5.6 7 7m10 10 1.4 1.4M5.6 18.4 7 17M17 7l1.4-1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
     approvals: "m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z m-4 9 3 3 5-6",
     machines: "M12 21v-9M12 16C3 16 3 8 3 8s9-1 9 8Zm0-4c0-9 9-9 9-9s1 9-9 9Z",
+    workspaces: "M3 4h7v6H3zM14 4h7v6h-7zM3 14h7v6H3zM14 14h7v6h-7z",
     assistant: "M21 11a8 8 0 0 1-8 8H5l-3 3V11a9 9 0 0 1 19 0Z",
     settings:
       "m9 3-1 3-3 1-2 3 2 2-1 3 3 3 3-1 2 2 3-2 1-3 3-1 1-4-3-2-1-3-4-1-2 2ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
@@ -38,6 +39,7 @@ const areas = [
   ["/", "Today", "today"],
   ["/approvals", "Approvals", "approvals"],
   ["/machines", "Garden", "machines"],
+  ["/workspaces", "Workspaces", "workspaces"],
   ["/assistant", "Assistant", "assistant"],
   ["/settings", "Settings", "settings"],
 ] as const;
@@ -146,9 +148,24 @@ function ShellContent() {
   const navigation = (
     <>
       {areas.map(([to, label, icon]) => (
-        <Link key={to} to={to} activeOptions={{ exact: to === "/" }} activeProps={{ "aria-current": "page" }}>
+        <Link
+          key={to}
+          to={to}
+          aria-label={to === "/workspaces" ? label : undefined}
+          activeOptions={{ exact: to === "/" }}
+          activeProps={{ "aria-current": "page" }}
+        >
           <Icon name={icon} />
-          {label}
+          {to === "/workspaces" ? (
+            <>
+              <span className="nav-full-label">{label}</span>
+              <span className="nav-short-label" aria-hidden="true">
+                Spaces
+              </span>
+            </>
+          ) : (
+            label
+          )}
           {to === "/approvals" && <ApprovalBadge />}
         </Link>
       ))}

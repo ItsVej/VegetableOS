@@ -36,6 +36,7 @@ export function approvalTitle(op: Pending["operation"], name: string) {
     restore: `Restore workspace ${visibleText(op.target, true)}`,
     "rotate-owner": "Replace the owner passkey",
     "change-set": "Review requested changes",
+    "workspace-delete": `Permanently delete workspace ${visibleText(op.target, true)}`,
     "workspace-create": `Create workspace ${visibleText(op.target, true)}`,
     "model-route": `Connect ChatGPT on ${name}`,
   };

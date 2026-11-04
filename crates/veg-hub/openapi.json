@@ -2136,6 +2136,89 @@
         "summary": "POST /owner/nodes/{node}/thaw"
       }
     },
+    "/owner/nodes/{node}/workspace-delete": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "workspace": {
+                    "type": "string"
+                  }
+                },
+                "required": ["workspace"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pending"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/workspace-delete"
+      }
+    },
     "/owner/nodes/{node}/workspaces": {
       "post": {
         "parameters": [

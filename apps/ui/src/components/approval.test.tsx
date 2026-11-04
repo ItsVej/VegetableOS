@@ -612,6 +612,30 @@ it.each([true, false])("explains T3 Connect approval before signing (%s)", async
     expect(screen.getByText(/Any process in this workspace/)).toBeVisible();
   } else expect(screen.getByText(/This removes the T3 Connect network exceptions/)).toBeVisible();
 });
+it("explains irreversible workspace deletion and the local disk boundary", async () => {
+  const operation = {
+    ...op,
+    kind: "workspace-delete",
+    target: "demo",
+    parameters: { size: "64GiB", created_at: "2026-01-01T00:00:00Z" },
+  };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+      machineDisplayName="Carrot"
+    />,
+  );
+  expect(
+    screen.getByText(
+      "Permanently deletes workspace demo on Carrot: its VM, its /workspace disk and all its snapshots. This cannot be undone; snapshots and restore cannot bring it back. Pushed code, sent messages and spend are not affected.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByText(/Permanently deletes workspace/)).toHaveClass("deletion-warning");
+  expect(screen.queryByText("workspace-delete: demo")).not.toBeInTheDocument();
+  expect(screen.getByText(/Size: 64GiB · Created: 2026-01-01/)).toBeVisible();
+});
 
 it("repository binding describes host staging without blanket publication authority", async () => {
   const operation = {

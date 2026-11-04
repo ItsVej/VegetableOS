@@ -31,6 +31,7 @@ mod template;
 mod updates;
 mod vsock;
 mod workspace;
+mod workspace_delete;
 
 fn main() -> std::process::ExitCode {
     let args = std::env::args().skip(1).collect::<Vec<_>>();

@@ -344,6 +344,7 @@ pub fn approval_message(kind: &str, message: &str) -> String {
     }
     let action = match kind {
         "workspace-create" => "The workspace could not be created",
+        "workspace-delete" => "The workspace could not be deleted",
         "model-route" => "The model route could not be enabled",
         "template-edit" => "The template could not be saved",
         _ => "The approved operation could not be applied",

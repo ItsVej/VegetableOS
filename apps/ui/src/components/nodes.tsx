@@ -1,10 +1,11 @@
 import { useMachines } from "@/lib/machines";
 import { RepositoryBinding } from "./repository-binding";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
 import { Gauge, NodeMetrics } from "@/routes/monitoring/-metrics";
 import { relativeTime } from "./records";
+import { WorkspaceDelete } from "./workspace-delete";
 import { WorkspaceAction } from "./workspace-action";
 import type { Setup } from "./start-work";
 import { Icon } from "./shell";
@@ -30,20 +31,7 @@ export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; wel
     queryFn: () => request("GET", "/owner/metrics") as Promise<{ node: string; last_seen: number }[]>,
     retry: false,
   });
-  const nodes = useQuery({
-    queryKey: ["nodes"],
-    queryFn: async () => {
-      const value = await request("GET", "/owner/nodes");
-      if (
-        !Array.isArray(value) ||
-        !value.every((n) => n && [n.node, n.name, n.state].every((v) => typeof v === "string"))
-      )
-        throw new Error("Machine listing unavailable");
-      return value as Machine[];
-    },
-    retry: false,
-    refetchInterval: 30000,
-  });
+  const nodes = useMachines();
   const hardware = useQuery({
     queryKey: ["adoption"],
     queryFn: () => request("GET", "/owner/adoption") as Promise<{ fingerprint: string; model: string }[]>,
@@ -293,7 +281,18 @@ function FleetCounts({ nodes }: { nodes: string[] }) {
   );
 }
 
-export function Workspaces({ node }: { node: string }) {
+export function Workspaces({
+  node,
+  machine,
+  headingLevel = 3,
+}: {
+  node: string;
+  machine?: string;
+  headingLevel?: 2 | 3;
+}) {
+  const headingId = useId();
+  const Heading = headingLevel === 2 ? "h2" : "h3";
+  const WorkspaceHeading = headingLevel === 2 ? "h3" : "h4";
   const machines = useMachines();
   const isHub = machines.data?.some((m) => m.node === node && m.role === "hub") === true;
   const client = useQueryClient();
@@ -336,8 +335,8 @@ export function Workspaces({ node }: { node: string }) {
     }
   }
   return (
-    <section className="machine-work workspace-list" aria-label="Workspaces" key={node}>
-      <h3>Workspaces</h3>
+    <section className="machine-work workspace-list" aria-labelledby={headingId} key={node}>
+      <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
       {isHub &&
         data?.orphan_repository_bindings?.map((binding) => (
           <div key={binding.name}>
@@ -354,8 +353,11 @@ export function Workspaces({ node }: { node: string }) {
           <ul>
             {data.workspaces.map((workspace) => (
               <li key={workspace.name}>
-                <h4>{workspace.name}</h4>
-                <p>{workspace.state || "Unknown state"}</p>
+                <WorkspaceHeading>{workspace.name}</WorkspaceHeading>
+                <p>
+                  {machine && `${machine} · `}
+                  {workspace.state || "Unknown state"}
+                </p>
                 {isHub ? (
                   <RepositoryBinding
                     node={node}
@@ -365,6 +367,7 @@ export function Workspaces({ node }: { node: string }) {
                 ) : (
                   <p>Repository binding is available only on the hub.</p>
                 )}
+                <p>T3 Connect: {workspace.t3_connect ? "Enabled" : "Disabled"}</p>
                 <WorkspaceAction node={node} name={workspace.name} state={workspace.state} />
                 <dl>
                   {[
@@ -445,6 +448,17 @@ export function Workspaces({ node }: { node: string }) {
                 </details>
                 <details>
                   <summary>Open in T3 Code</summary>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(`veg workspace ssh-config ${workspace.name}`).then(
+                        () => setMessage("SSH setup command copied."),
+                        () => setMessage("Copy the command shown below."),
+                      );
+                    }}
+                  >
+                    Copy SSH setup for {workspace.name}
+                  </button>
                   <ol>
                     <li>
                       On your computer, run <code>veg workspace ssh-config {workspace.name}</code>.
@@ -455,6 +469,11 @@ export function Workspaces({ node }: { node: string }) {
                     </li>
                   </ol>
                 </details>
+                {workspace.delete_blocked_reason === null ? (
+                  <WorkspaceDelete node={node} name={workspace.name} />
+                ) : (
+                  <p>{workspace.delete_blocked_reason ?? "Deletion unavailable: update this machine."}</p>
+                )}
               </li>
             ))}
           </ul>
@@ -462,7 +481,6 @@ export function Workspaces({ node }: { node: string }) {
           <p>No workspaces on this machine yet.</p>
         ))}
       {message && <p role="status">{message}</p>}
-      <p className="muted">Snapshot and deletion are not available here yet.</p>
       <a href="/settings/#templates">Manage approved task templates</a>
     </section>
   );

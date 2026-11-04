@@ -29,6 +29,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/status"),
     ("get", "/owner/nodes/{node}/start-work"),
     ("post", "/owner/nodes/{node}/t3-connect"),
+    ("post", "/owner/nodes/{node}/workspace-delete"),
     ("post", "/owner/nodes/{node}/workspaces"),
     ("post", "/owner/nodes/{node}/templates/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
@@ -83,6 +84,7 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/nodes/{node}/assistant-setup") => get(assistant_status),
             ("get", "/owner/nodes/{node}/start-work") => get(start_work),
             ("post", "/owner/nodes/{node}/t3-connect") => post(t3_connect),
+            ("post", "/owner/nodes/{node}/workspace-delete") => post(delete_workspace),
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
             ("post", "/owner/nodes/{node}/templates/{name}/start") => post(start_template),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
@@ -286,6 +288,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/github-connect"
             | "/owner/nodes/{node}/assistant-setup"
             | "/owner/nodes/{node}/t3-connect"
+            | "/owner/nodes/{node}/workspace-delete"
             | "/owner/nodes/{node}/workspaces"
             | "/owner/nodes/{node}/templates/{name}/start"
             | "/owner/nodes/{node}/workspaces/{name}/start"
@@ -478,11 +481,19 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
     Ok(result)
 }
 async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value> {
+    let deletion = args
+        .first()
+        .is_some_and(|a| a == "prepare-workspace-delete");
     let workspace = args.first().is_some_and(|a| a == "prepare-workspace");
     let pending = node(s.clone(), node_id.clone(), args)
         .await
         .map_err(|(status, message)| {
-            if workspace {
+            if deletion {
+                (
+                    status,
+                    veg_common::validation::approval_message("workspace-delete", &message),
+                )
+            } else if workspace {
                 (
                     status,
                     veg_common::validation::workspace_prepare_message(&message).to_owned(),
@@ -1682,4 +1693,101 @@ async fn t3_connect(
     Json(v): Json<Value>,
 ) -> Result<Value> {
     prepare(s, n, vec!["prepare-t3-connect".into(), v.to_string()]).await
+}
+
+async fn delete_workspace(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    prepare(s, n, vec!["prepare-workspace-delete".into(), v.to_string()]).await
+}
+
+#[cfg(test)]
+mod workspace_delete_tests {
+    use super::*;
+    use tower::ServiceExt;
+    #[tokio::test]
+    async fn delete_prepare_requires_owner_session() {
+        let response = router_session(Arc::default(), "/unused".into(), 0)
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/owner/nodes/a/workspace-delete")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(r#"{"workspace":"demo"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    #[tokio::test]
+    async fn delete_prepare_relays_only_to_owner_control_and_closes_errors() {
+        let inbox: Shared = Arc::default();
+        inbox
+            .lock()
+            .await
+            .relay
+            .seen
+            .insert("a".into(), crate::rollup::now());
+        let app = router_session(inbox.clone(), "/unused".into(), 0);
+        let call = tokio::spawn(async move {
+            app.oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/owner/nodes/a/workspace-delete")
+                    .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(r#"{"workspace":"demo"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        });
+        let command = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let mut i = inbox.lock().await;
+                let command = crate::aggregate::exchange(&mut i, "a", &json!({}));
+                if !command.is_null() {
+                    break command;
+                }
+                drop(i);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            command["args"],
+            json!(["prepare-workspace-delete", r#"{"workspace":"demo"}"#])
+        );
+        crate::aggregate::exchange(
+            &mut *inbox.lock().await,
+            "a",
+            &json!({"id":command["id"],"result":{"error":"token=secret /etc/private"}}),
+        );
+        let response = call.await.unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), 16384)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(
+            text.contains("The workspace could not be deleted"),
+            "{text}"
+        );
+        assert!(!text.contains("secret") && !text.contains("/etc/private"));
+    }
+    #[test]
+    fn delete_errors_never_expose_node_diagnostics() {
+        let safe = veg_common::validation::approval_message(
+            "workspace-delete",
+            "token=secret /etc/private",
+        );
+        assert_eq!(
+            safe,
+            "The workspace could not be deleted: the machine could not complete the operation. Check its state before creating another request."
+        );
+    }
 }

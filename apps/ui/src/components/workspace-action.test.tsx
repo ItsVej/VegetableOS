@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import { WorkspaceAction } from "./workspace-action";
 
@@ -16,7 +16,7 @@ test.each([524, 502, 503, 504, 500])("a %i response leaves the start result unkn
   view("Stopped");
   fireEvent.click(screen.getByRole("button", { name: "Start workspace kjjk" }));
   const alert = await screen.findByRole("alert");
-  expect(alert).toHaveTextContent("Workspace result unknown: it may still be starting.");
+  await waitFor(() => expect(alert).toHaveTextContent("Workspace result unknown: it may still be starting."));
   expect(alert).not.toHaveTextContent("Cloudflare");
 });
 
@@ -27,7 +27,9 @@ test("closed hub conflicts are shown as sent", async () => {
   );
   view("Stopped");
   fireEvent.click(screen.getByRole("button", { name: "Start workspace kjjk" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("This workspace is already running.");
+  await waitFor(() =>
+    expect(screen.getByRole("alert")).toHaveTextContent("This workspace is already running."),
+  );
 });
 
 test("frozen and unknown states cannot be started or stopped", () => {

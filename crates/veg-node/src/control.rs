@@ -228,6 +228,10 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 && matches!(force.as_str(), "true" | "false")
         }
         [verb, action, owner] if verb == "model-login" => crate::model_login::valid(action, owner),
+        [verb, body] if verb == "prepare-workspace-delete" => {
+            serde_json::from_str::<crate::workspace_delete::Request>(body)
+                .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
+        }
         [verb, body] if verb == "prepare-t3-connect" => {
             serde_json::from_str::<crate::t3_connect::Request>(body).is_ok()
         }
@@ -255,6 +259,7 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                             | "change-set"
                             | "t3-connect"
                             | "workspace-create"
+                            | "workspace-delete"
                             | "model-route"
                             | "github-connect"
                             | "repository-bind"
@@ -889,5 +894,29 @@ fn workspace_lifecycle_grammar_is_owner_only_and_closed() {
         assert!(validate(&[verb.into()]).is_err());
         assert!(validate(&[verb.into(), "demo".into(), "extra".into()]).is_err());
         assert!(validate(&["fleet".into(), verb.into(), "demo".into()]).is_err());
+    }
+}
+
+#[test]
+fn delete_is_only_available_as_an_owner_passkey_operation() {
+    assert!(
+        validate(&[
+            "prepare-workspace-delete".into(),
+            r#"{"workspace":"demo"}"#.into()
+        ])
+        .is_ok()
+    );
+    for args in [
+        vec!["workspace-delete", "demo"],
+        vec!["fleet", "workspace-delete", "demo"],
+        vec!["fleet", "prepare-workspace-delete", "{}"],
+    ] {
+        assert!(validate(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
+    }
+    for body in [
+        r#"{"workspace":"../demo"}"#,
+        r#"{"workspace":"demo","force":true}"#,
+    ] {
+        assert!(validate(&["prepare-workspace-delete".into(), body.into()]).is_err());
     }
 }

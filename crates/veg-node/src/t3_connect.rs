@@ -175,7 +175,7 @@ pub(crate) fn apply(op: &Operation, assertion: Value) -> Result<Value, String> {
             if instance["status_code"] == 102 {
                 Ok(())
             } else {
-                stop(&request.workspace, &mut crate::workspace::command)
+                crate::workspace::stop_bounded(&request.workspace, &mut crate::workspace::command)
             }
         },
         || {
@@ -236,16 +236,6 @@ fn apply_policy(
             (Err(update), Ok(())) => Err(update),
         }
     }
-}
-fn stop(
-    workspace: &str,
-    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
-) -> Result<(), String> {
-    let instance = format!("ws-{workspace}");
-    if run("/usr/bin/incus", &["stop", &instance, "--timeout=10"], None).is_err() {
-        run("/usr/bin/incus", &["stop", &instance, "--force"], None)?;
-    }
-    Ok(())
 }
 pub(crate) fn provision(workspace: &str) -> Result<(), String> {
     let enabled = read(workspace)?.is_some();
@@ -382,7 +372,7 @@ mod tests {
         .unwrap_err();
         let mut calls = Vec::new();
         assert!(
-            stop("demo", &mut |_, args, _| {
+            crate::workspace::stop_bounded("demo", &mut |_, args, _| {
                 calls.push(args.iter().map(ToString::to_string).collect::<Vec<_>>());
                 Err("failed".into())
             })

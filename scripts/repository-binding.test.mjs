@@ -32,7 +32,7 @@ test("receiver storage stays outside snapshots and destructive fixtures", () => 
     assert(source.indexOf("retained publisher storage") < source.indexOf("incus storage delete workspaces"));
   }
   assert(read("xtask/src/itest/drills/disk.sh").includes("retained publisher storage"));
-  for (const file of ["snapshot.rs"]) {
+  for (const file of ["snapshot.rs", "workspace_delete.rs"]) {
     assert(!/lvremove|vgremove|storage delete/.test(read(`crates/veg-node/src/${file}`)));
   }
   for (const name of ["veg-publisher@", "veg-publisher-init@"]) {

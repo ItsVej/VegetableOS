@@ -44,7 +44,12 @@ export function WorkspaceAction({ node, name, state }: { node: string; name: str
       >
         {busy ? (action === "start" ? "Starting…" : "Stopping…") : action === "start" ? "Start" : "Stop"}
       </button>
-      {message && <p role={failed ? "alert" : "status"}>{message}</p>}
+      <p className="empty:m-0 empty:p-0" role="alert">
+        {failed ? message : ""}
+      </p>
+      <p className="empty:m-0 empty:p-0" role="status">
+        {!failed ? message : ""}
+      </p>
     </>
   );
 }

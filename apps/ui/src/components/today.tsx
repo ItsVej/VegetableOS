@@ -1,3 +1,4 @@
+import { useMachines } from "@/lib/machines";
 import { useState } from "react";
 import { StartWork } from "./start-work";
 import { UpdateNotice } from "./updates";
@@ -7,7 +8,7 @@ import { api, request } from "@/lib/api";
 import { Nodes } from "./nodes";
 import { ActivityList } from "./records";
 import { Icon } from "./shell";
-import { approvalTitle, type Machine, useMachineNames } from "./vegetables";
+import { approvalTitle, useMachineNames } from "./vegetables";
 
 type Node = { node: string; last_seen: number };
 type Measurements = {
@@ -23,11 +24,7 @@ type Measurements = {
 export function Today() {
   const [nextSetup, setNextSetup] = useState("");
   const machineName = useMachineNames();
-  const fleet = useQuery({
-    queryKey: ["nodes"],
-    queryFn: () => request("GET", "/owner/nodes") as Promise<Machine[]>,
-    retry: false,
-  });
+  const fleet = useMachines();
   const fleetPaused =
     Array.isArray(fleet.data) &&
     fleet.data.length > 0 &&

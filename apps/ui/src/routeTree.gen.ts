@@ -14,6 +14,7 @@ import { Route as ApprovalsIndexRouteImport } from './routes/approvals/index'
 import { Route as AssistantIndexRouteImport } from './routes/assistant/index'
 import { Route as MachinesIndexRouteImport } from './routes/machines/index'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
+import { Route as WorkspacesIndexRouteImport } from './routes/workspaces/index'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -40,6 +41,11 @@ const SettingsIndexRoute = SettingsIndexRouteImport.update({
   path: '/settings/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WorkspacesIndexRoute = WorkspacesIndexRouteImport.update({
+  id: '/workspaces/',
+  path: '/workspaces/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -47,6 +53,7 @@ export interface FileRoutesByFullPath {
   '/assistant/': typeof AssistantIndexRoute
   '/machines/': typeof MachinesIndexRoute
   '/settings/': typeof SettingsIndexRoute
+  '/workspaces/': typeof WorkspacesIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -54,6 +61,7 @@ export interface FileRoutesByTo {
   '/assistant': typeof AssistantIndexRoute
   '/machines': typeof MachinesIndexRoute
   '/settings': typeof SettingsIndexRoute
+  '/workspaces': typeof WorkspacesIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -62,12 +70,25 @@ export interface FileRoutesById {
   '/assistant/': typeof AssistantIndexRoute
   '/machines/': typeof MachinesIndexRoute
   '/settings/': typeof SettingsIndexRoute
+  '/workspaces/': typeof WorkspacesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/approvals/' | '/assistant/' | '/machines/' | '/settings/'
+  fullPaths:
+    | '/'
+    | '/approvals/'
+    | '/assistant/'
+    | '/machines/'
+    | '/settings/'
+    | '/workspaces/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/approvals' | '/assistant' | '/machines' | '/settings'
+  to:
+    | '/'
+    | '/approvals'
+    | '/assistant'
+    | '/machines'
+    | '/settings'
+    | '/workspaces'
   id:
     | '__root__'
     | '/'
@@ -75,6 +96,7 @@ export interface FileRouteTypes {
     | '/assistant/'
     | '/machines/'
     | '/settings/'
+    | '/workspaces/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -83,6 +105,7 @@ export interface RootRouteChildren {
   AssistantIndexRoute: typeof AssistantIndexRoute
   MachinesIndexRoute: typeof MachinesIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
+  WorkspacesIndexRoute: typeof WorkspacesIndexRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -122,6 +145,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/workspaces/': {
+      id: '/workspaces/'
+      path: '/workspaces'
+      fullPath: '/workspaces/'
+      preLoaderRoute: typeof WorkspacesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -131,6 +161,7 @@ const rootRouteChildren: RootRouteChildren = {
   AssistantIndexRoute: AssistantIndexRoute,
   MachinesIndexRoute: MachinesIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,
+  WorkspacesIndexRoute: WorkspacesIndexRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

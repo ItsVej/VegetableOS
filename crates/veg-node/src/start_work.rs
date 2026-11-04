@@ -192,7 +192,14 @@ fn list_workspaces(
             }
             let config = &v["expanded_config"];
             let disk = volume(name).ok().flatten();
-            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"name":name,"t3_connect":crate::t3_connect::enabled(name),"state":v["status"],
+            let delete_blocked_reason = if let Err(reason)=crate::repository_binding::delete_allowed(name) { Some(reason) } else if v["created_at"].as_str().is_none_or(str::is_empty) {
+                Some(format!("Workspace creation record missing: inspect it on the machine before using sudo veg-node workspace delete {name}. Deletion refuses isolation mismatches."))
+            } else if crate::workspace::upgraded_instance(v, name).is_err() {
+                Some(format!("Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete {name}. Deletion refuses isolation mismatches."))
+            } else if disk.as_ref().is_none_or(|d| crate::workspace::validate_volume(d, name).is_err() || d["config"]["size"].as_str().is_none()) {
+                Some(format!("Workspace disk missing or invalid: repair or clean up on the machine with sudo veg-node workspace delete {name}."))
+            } else { None };
+            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"delete_blocked_reason":delete_blocked_reason,"name":name,"t3_connect":crate::t3_connect::enabled(name),"state":v["status"],
             "size":disk.as_ref().map(|d| &d["config"]["size"]),
             "cpus":config["limits.cpu"],"memory":config["limits.memory"],
             "template":config["user.vegetableos.template"],"created_at":v["created_at"]}))
@@ -799,10 +806,14 @@ fn listing_includes_incomplete_stopped_workspaces_with_runtime_limits() {
     assert_eq!(rows.len(), 2);
     assert_eq!(
         rows[0],
-        json!({"repository_binding":{"state":"not connected"},"name":"test","state":"Stopped","t3_connect":false,"size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
+        json!({"repository_binding":{"state":"not connected"},"delete_blocked_reason":"Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete test. Deletion refuses isolation mismatches.","name":"test","state":"Stopped","t3_connect":false,"size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
     );
     assert_eq!(rows[1]["name"], "partial");
     assert!(rows[1]["size"].is_null());
+    assert_eq!(
+        rows[1]["delete_blocked_reason"],
+        "Workspace creation record missing: inspect it on the machine before using sudo veg-node workspace delete partial. Deletion refuses isolation mismatches."
+    );
 }
 
 #[test]
@@ -883,4 +894,35 @@ fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
         )
         .is_err()
     );
+}
+
+#[test]
+fn deletion_availability_validates_instance_template_and_disk() {
+    let mut instance = crate::workspace::desired("demo");
+    instance["created_at"] = json!("2026-01-01");
+    let disk = json!({"name":"ws-demo","type":"custom","content_type":"block","config":{"size":"64GiB","user.vegetableos.project":"demo"}});
+    let rows = list_workspaces(&json!([instance]), &mut |_| Ok(Some(disk.clone()))).unwrap();
+    assert!(rows[0]["delete_blocked_reason"].is_null());
+    let mut older = crate::workspace::desired("demo");
+    older["created_at"] = json!("2026-01-01");
+    older["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.2.0");
+    let rows = list_workspaces(&json!([older]), &mut |_| Ok(Some(disk.clone()))).unwrap();
+    assert!(rows[0]["delete_blocked_reason"].is_null());
+    for missing in [true, false] {
+        let mut instance = crate::workspace::desired("demo");
+        instance["created_at"] = json!("2026-01-01");
+        if !missing {
+            instance["expanded_config"]["user.vegetableos.template"] = json!("old");
+        }
+        let rows = list_workspaces(&json!([instance]), &mut |_| {
+            Ok(if missing { None } else { Some(disk.clone()) })
+        })
+        .unwrap();
+        assert!(
+            rows[0]["delete_blocked_reason"]
+                .as_str()
+                .unwrap()
+                .contains("sudo veg-node workspace delete demo")
+        );
+    }
 }

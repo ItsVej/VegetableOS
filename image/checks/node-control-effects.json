@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "33552f9ee62ab086e675bd4358f42ac026a92a24e589f34590d65b2b7bbe77fd",
+  "grammar_sha256": "e6ffd2f6fa0e76d02d4489aeac3d414a91f0d651047dead03f710a112221a17a",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -591,6 +591,33 @@
         "/etc/vegetableos/egress/workspaces/t3-connect"
       ],
       "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-workspace-delete": {
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/workspace-delete": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>",
+        "/run/vegetableos/workspace.lock",
+        "/run/vegetableos",
+        "/var/lib/vegetableos",
+        "/var/lib/vegetableos/authorization",
+        "/etc/vegetableos/egress/workspaces/t3-connect"
+      ],
+      "services": ["reload sshd.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     }

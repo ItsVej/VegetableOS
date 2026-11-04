@@ -148,3 +148,15 @@ it("keeps the redesigned shell mounted and inert while renewing a session", asyn
   expect(screen.getByRole("navigation", { name: "Main" })).toBe(navigation);
   await waitFor(() => expect(home).not.toHaveAttribute("inert"));
 });
+
+it("keeps six mobile labels on one line at narrow widths", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync("src/index.css", "utf8");
+  expect(css).toContain("grid-template-columns: repeat(6, minmax(0, 1fr))");
+  const mobile = css.slice(css.lastIndexOf("@media (max-width: 640px)"));
+  expect(mobile).toContain("white-space: nowrap");
+  expect(mobile).toContain("overflow-wrap: normal");
+  expect(mobile).toContain("font-size: 10px");
+  expect(mobile).toMatch(/\.nav-full-label\s*\{\s*display: none/);
+  expect(mobile).toMatch(/\.nav-short-label\s*\{\s*display: inline/);
+});

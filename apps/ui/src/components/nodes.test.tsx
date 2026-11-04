@@ -75,6 +75,7 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
             workspaces: [
               {
                 name: "test",
+                delete_blocked_reason: null,
                 state: "Stopped",
                 size: "64GiB",
                 cpus: "4",
@@ -82,7 +83,12 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
                 template: "ubuntu-test",
                 created_at: "2026-11-03T10:00:00Z",
               },
-              { name: "partial", state: "Stopped" },
+              {
+                name: "partial",
+                state: "Stopped",
+                delete_blocked_reason:
+                  "Incomplete workspace: clean up on the machine with sudo veg-node workspace delete partial",
+              },
             ],
             templates: { coding: { workspace: "test" }, other: { workspace: "elsewhere" } },
           }
@@ -108,7 +114,10 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
     "/owner/nodes/node-one/templates/coding/start",
     expect.objectContaining({ method: "POST" }),
   );
-  expect(screen.queryByRole("button", { name: /delete|snapshot|stop/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /snapshot|stop/i })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Delete test" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Delete partial" })).not.toBeInTheDocument();
+  expect(screen.getByText(/Incomplete workspace: clean up/)).toBeVisible();
 });
 
 it("shows listing unavailable when Incus cannot list workspaces", async () => {
@@ -125,7 +134,7 @@ it("shows listing unavailable when Incus cannot list workspaces", async () => {
       <Workspaces node="node-one" />
     </QueryClientProvider>,
   );
-  expect(await screen.findByRole("alert")).toHaveTextContent("Workspace listing unavailable");
+  expect(await screen.findByText(/Workspace listing unavailable/)).toHaveAttribute("role", "alert");
   expect(screen.queryByText("No workspaces on this machine yet.")).not.toBeInTheDocument();
 });
 
@@ -247,6 +256,7 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
             workspaces: [
               {
                 name: "test",
+                delete_blocked_reason: null,
                 state: "Stopped",
                 size: "64GiB",
                 cpus: "4",
@@ -254,7 +264,12 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
                 template: "ubuntu-test",
                 created_at: "2026-11-03T10:00:00Z",
               },
-              { name: "partial", state: "Stopped" },
+              {
+                name: "partial",
+                state: "Stopped",
+                delete_blocked_reason:
+                  "Incomplete workspace: clean up on the machine with sudo veg-node workspace delete partial",
+              },
             ],
             templates: { coding: { workspace: "test" }, other: { workspace: "elsewhere" } },
           }
@@ -280,7 +295,10 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
     "/owner/nodes/node-one/templates/coding/start",
     expect.objectContaining({ method: "POST" }),
   );
-  expect(screen.queryByRole("button", { name: /delete|snapshot|stop/i })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /snapshot|stop/i })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Delete test" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Delete partial" })).not.toBeInTheDocument();
+  expect(screen.getByText(/Incomplete workspace: clean up/)).toBeVisible();
 });
 
 it("shows listing unavailable when Incus cannot list workspaces", async () => {
@@ -297,7 +315,7 @@ it("shows listing unavailable when Incus cannot list workspaces", async () => {
       <Workspaces node="node-one" />
     </QueryClientProvider>,
   );
-  expect(await screen.findByRole("alert")).toHaveTextContent("Workspace listing unavailable");
+  expect(await screen.findByText(/Workspace listing unavailable/)).toHaveAttribute("role", "alert");
   expect(screen.queryByText("No workspaces on this machine yet.")).not.toBeInTheDocument();
 });
 

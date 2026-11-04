@@ -132,6 +132,9 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/assistant-setup"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["role","state","reason"],"properties":{"role":{"enum":["hub","node"]},"state":{"enum":["not set up","setting up","ready","failed"]},"reason":{"type":"string"},"repair_allowed":{"type":"boolean"},"setup_age_seconds":{"type":"integer","minimum":0}}}}});
     spec["paths"]["/owner/nodes/{node}/assistant-setup"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
+    spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace"],"properties":{"workspace":{"type":"string"}}}}}});
+    spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["responses"]["200"]["content"] =
+        json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace","enabled"],"properties":{"workspace":{"type":"string"},"enabled":{"type":"boolean"}}}}}});
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});

@@ -79,6 +79,7 @@ test("exact SSH-writing verbs map every staging, backup and temporary path", () 
     "workspace-start",
     "workspace-stop",
     "apply/workspace-create",
+    "apply/workspace-delete",
     "apply/restore",
     "apply/change-set",
     "fleet/start_task",

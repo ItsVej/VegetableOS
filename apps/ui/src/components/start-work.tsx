@@ -1,3 +1,4 @@
+import { useMachines } from "@/lib/machines";
 import { WorkspaceAction } from "./workspace-action";
 import { GitHubConnect } from "./github-connect";
 import { AssistantSetupAction } from "./assistant-setup";
@@ -17,6 +18,7 @@ export type Setup = {
     | {
         name: string;
         repository_binding?: { state: string; repository?: string; reason?: string };
+        delete_blocked_reason?: string | null;
         t3_connect?: boolean;
         state: string;
         size?: string | null;
@@ -199,11 +201,7 @@ export function StartWork({
   );
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const machines = useQuery({
-    queryKey: ["nodes"],
-    queryFn: () => request("GET", "/owner/nodes") as Promise<{ node: string; name: string; role?: string }[]>,
-    retry: false,
-  });
+  const machines = useMachines();
   const nodes = Array.isArray(machines.data) ? machines.data : [];
   const status = useQueries({
     queries: nodes.map((n) => ({

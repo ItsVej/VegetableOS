@@ -46,6 +46,17 @@ pub(crate) const INCUS_CONF: (&str, &str) = ("INCUS_CONF", "/usr/share/vegetable
 pub(crate) fn incus_environment(command: &mut std::process::Command) -> &mut std::process::Command {
     command.env(INCUS_CONF.0, INCUS_CONF.1)
 }
+pub(crate) fn stop_bounded(
+    workspace: &str,
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    let instance = format!("ws-{workspace}");
+    if run("/usr/bin/incus", &["stop", &instance, "--timeout=10"], None).is_err() {
+        run("/usr/bin/incus", &["stop", &instance, "--force"], None)?;
+    }
+    Ok(())
+}
+
 pub fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<String, String> {
     command_inner(program, args, input, false)
 }
@@ -313,12 +324,24 @@ pub(crate) fn checked_update_instance(project: &str) -> Result<Value, String> {
 pub(crate) fn get_instance(project: &str) -> Result<Option<Value>, String> {
     crate::incus::api("GET", &instance_path(project), None, true)
 }
-fn get_volume(project: &str) -> Result<Option<Value>, String> {
+pub(crate) fn get_volume(project: &str) -> Result<Option<Value>, String> {
     crate::incus::api("GET", &volume_path(project), None, true)
 }
 pub(crate) fn checked_instance(project: &str) -> Result<Value, String> {
+    checked_instance_version(project, false)
+}
+// Template maintenance and deletion may accept an older canonical version. Keep all
+// isolation, disk and live tap checks, and return the original image identity.
+pub(crate) fn checked_refresh_instance(project: &str) -> Result<Value, String> {
+    checked_instance_version(project, true)
+}
+fn checked_instance_version(project: &str, allow_upgrade: bool) -> Result<Value, String> {
     let instance = get_instance(project)?.ok_or("workspace does not exist; create it first")?;
-    validate_instance(&instance, project)?;
+    if allow_upgrade {
+        upgraded_instance(&instance, project)?;
+    } else {
+        validate_instance(&instance, project)?;
+    }
     validate_volume(
         &get_volume(project)?.ok_or("workspace block volume is missing")?,
         project,
@@ -724,7 +747,7 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
             crate::repository_binding::delete_allowed(project)?;
             let exists = get_instance(project)?.is_some();
             if exists {
-                let instance = checked_instance(project)?;
+                let instance = checked_refresh_instance(project)?;
                 if instance["status_code"] != 102 {
                     return Err("stop workspace before deleting it".into());
                 }
@@ -1616,18 +1639,39 @@ fn workspace_delete_actually_forgets_t3_grant() {
     fs::create_dir(&grants).unwrap();
     fs::write(grants.join("demo.json"), "{}").unwrap();
     fs::write(grants.join("demo.provisioned"), "provisioned").unwrap();
+    let mut old = desired("demo");
+    old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.2.0");
+    old["status_code"] = json!(102);
+    let instance = std::rc::Rc::new(std::cell::RefCell::new(old));
+    let deleted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (current, removals) = (instance.clone(), deleted.clone());
     crate::incus::TEST_API.with(|f| {
-        *f.borrow_mut() = Some(Box::new(|method, _| {
+        *f.borrow_mut() = Some(Box::new(move |method, path| {
+            if method == "DELETE" {
+                removals.borrow_mut().push(path.to_owned());
+                return Ok(None);
+            }
             assert_eq!(method, "GET");
-            Ok(None)
+            Ok(Some(if path.starts_with("/instances/") {
+                current.borrow().clone()
+            } else {
+                json!({"name":"ws-demo","type":"custom","content_type":"block","used_by":[],"config":volume_config("demo")})
+            }))
         }));
     });
     crate::panic::EFFECT.with(|e| {
         *e.borrow_mut() = Some(Box::new(|name, _| {
+            if name == "broker-request" {
+                return Ok(json!("ok"));
+            }
             assert_eq!(name, "workspace-command");
             Err("stop test after cleanup".into())
         }));
     });
+    instance.borrow_mut()["expanded_config"]["security.secureboot"] = json!("true");
+    assert!(lifecycle("delete", "demo").is_err());
+    assert!(deleted.borrow().is_empty());
+    instance.borrow_mut()["expanded_config"]["security.secureboot"] = json!("false");
     // Stop at the first fence command after the real delete cleanup runs.
     let _ = lifecycle("delete", "demo");
     assert!(!grants.join("demo.json").exists());

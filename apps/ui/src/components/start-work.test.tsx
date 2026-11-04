@@ -137,7 +137,9 @@ it("shows the node workspace refusal before ChatGPT is configured", async () => 
     "fetch",
     vi.fn(async (path: string, options?: RequestInit) => {
       if (options?.method === "POST") return new Response(message, { status: 409 });
-      return new Response(JSON.stringify(path === "/owner/nodes" ? [{ node: "hub", name: "Hub" }] : setup));
+      return new Response(
+        JSON.stringify(path === "/owner/nodes" ? [{ node: "hub", name: "Hub", state: "Ready" }] : setup),
+      );
     }),
   );
   try {
@@ -162,7 +164,7 @@ it("turns on an existing sign-in without starting device login", async () => {
       new Response(
         JSON.stringify(
           path === "/owner/nodes"
-            ? [{ node: "hub", name: "Hub" }]
+            ? [{ node: "hub", name: "Hub", state: "Ready" }]
             : path === "/owner/approvals"
               ? []
               : {
@@ -211,7 +213,7 @@ it("links a pending model route on the selected node to Approvals", async () => 
       new Response(
         JSON.stringify(
           path === "/owner/nodes"
-            ? [{ node: "hub", name: "Hub" }]
+            ? [{ node: "hub", name: "Hub", state: "Ready" }]
             : path === "/owner/approvals"
               ? [{ node: "hub", canonical: { operation: { kind: "model-route" } } }]
               : { ...setup, chatgpt: { state: "in progress", reason: "Signed in" } },
@@ -357,7 +359,7 @@ it("keeps an open ChatGPT panel visible when the server reports done", async () 
         new Response(
           JSON.stringify(
             path === "/owner/nodes"
-              ? [{ node: "hub", name: "Hub" }]
+              ? [{ node: "hub", name: "Hub", state: "Ready" }]
               : path === "/owner/approvals"
                 ? []
                 : { ...setup, chatgpt: { state: "in progress", reason: "Signed in" } },
@@ -446,7 +448,7 @@ it("updates a stale route through approval without starting device login", async
       new Response(
         JSON.stringify(
           path === "/owner/nodes"
-            ? [{ node: "hub", name: "Hub" }]
+            ? [{ node: "hub", name: "Hub", state: "Ready" }]
             : path === "/owner/approvals"
               ? []
               : {
@@ -485,7 +487,7 @@ it("offers to start a stopped workspace before connecting T3 Code", async () => 
       ok: true,
       json: async () =>
         url === "/owner/nodes"
-          ? [{ node: "one", name: "Carrot" }]
+          ? [{ node: "one", name: "Carrot", state: "Ready" }]
           : url.endsWith("/start-work")
             ? {
                 ...setup,
@@ -514,7 +516,7 @@ it("lists every workspace in the T3 step, not only the first", async () => {
       ok: true,
       json: async () =>
         url === "/owner/nodes"
-          ? [{ node: "one", name: "Carrot" }]
+          ? [{ node: "one", name: "Carrot", state: "Ready" }]
           : url.endsWith("/start-work")
             ? {
                 ...setup,

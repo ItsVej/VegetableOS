@@ -2542,7 +2542,14 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Evidence: binding/drift, firewall/removal, DNS, proxy, provisioning and UI tests; full local gate. Live cloudflared acceptance remains a bench gate.
   - Commit: `#VOBP9T51: Allow T3 Connect in approved workspaces`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51 and #VOBP9T52.
+- [ ] #VOBP9T53 Add a workspaces overview and delete in Canopy. Depends on #VOBP9T12 and #VOBP9T51.
+  - List workspaces across machines with independent loading/error states, shared machine cards, lifecycle and T3 Connect actions, SSH setup and a create entry point.
+  - Require typed-name confirmation followed by a node-verified, single-use, 300-second passkey approval bound to node, workspace, Incus creation/config identity and disk configuration before stopping and permanently deleting through the existing cleanup routine.
+  - State plainly that deletion removes the VM, /workspace disk and all snapshots irreversibly; restore cannot recover it and external effects remain. Fleet MCP tools remain unchanged.
+  - Test identity drift, stop/delete ordering, panic/restore barriers, owner-only routing, closed diagnostics, confirmation and partial-machine failure. Run the full local gate; no image build.
+  - Commit: `#VOBP9T53: Add a workspaces overview and delete in Canopy`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52 and #VOBP9T53.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

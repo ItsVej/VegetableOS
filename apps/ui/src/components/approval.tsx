@@ -218,7 +218,7 @@ export function ApprovalScreen({
             (op.kind === "rotate-owner" && op.target !== "owner")) && (
             <p className="deletion-warning">Unusual target: {visibleText(op.target, true)}</p>
           )}
-          {op.kind !== "change-set" && op.kind !== "os-update" && (
+          {!["change-set", "os-update", "workspace-delete", "t3-connect"].includes(op.kind) && (
             <p>
               {create
                 ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, template ${visibleText(create.template, true)}`
@@ -248,6 +248,19 @@ export function ApprovalScreen({
                                       ? `Updates template ${visibleText(op.target, true)}`
                                       : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
             </p>
+          )}
+          {op.kind === "workspace-delete" && (
+            <div>
+              <p className="deletion-warning">
+                Permanently deletes workspace {visibleText(op.target, true)} on {machineName(op.node)}: its
+                VM, its /workspace disk and all its snapshots. This cannot be undone; snapshots and restore
+                cannot bring it back. Pushed code, sent messages and spend are not affected.
+              </p>
+              <p>
+                Size: {visibleText(op.parameters.size ?? "Unavailable", true)} · Created:{" "}
+                {visibleText(op.parameters.created_at ?? "Unavailable", true)}
+              </p>
+            </div>
           )}
           {op.kind === "t3-connect" && (
             <div>
