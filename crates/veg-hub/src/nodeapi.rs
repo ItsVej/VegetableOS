@@ -186,6 +186,7 @@ async fn submit(c: Connection, id: String, body: Bytes, request: bool) -> Status
         drop(inbox);
         if let Some(push) = push {
             tokio::task::spawn_blocking(move || {
+                push.observe_operation(&op);
                 let _ = push.notify(event);
             });
         }

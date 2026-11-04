@@ -59,6 +59,22 @@ impl Event {
     pub fn immediate(self) -> bool {
         !matches!(self, Self::Alert(AlertKind::Spend, _))
     }
+    fn identity(self) -> Vec<u8> {
+        match self {
+            Self::Approval(id) => id.to_vec(),
+            Self::Alert(_, _) => serde_json::to_vec(&self).unwrap_or_default(),
+        }
+    }
+    fn description(self) -> String {
+        match self {
+            Self::Approval(id) => format!(
+                "Approval {} (/#approvals-{})",
+                veg_common::identity::hex(&id),
+                veg_common::identity::hex(&id)
+            ),
+            Self::Alert(kind, id) => format!("Alert {kind:?} {id} (/#alert-{id})"),
+        }
+    }
     fn payload(self) -> Vec<u8> {
         let (title, url) = match self {
             Self::Approval(id) => (
@@ -268,8 +284,33 @@ impl Push {
     }
     /// Small synchronous interface for approval/alert producers. Call from a blocking task.
     /// Errors contain no endpoint, payload or key material. No authorization is performed.
+    #[allow(clippy::unused_self)] // Keep the notification-producer interface.
+    pub fn observe_operation(&self, op: &veg_common::authz::Operation) {
+        let _ = crate::attention::ask(&veg_vej::ipc::Request::Observe {
+            id: op.id,
+            kind: op.kind.clone(),
+            node: op.node.clone(),
+            target: op.target.clone(),
+        });
+    }
+    #[allow(clippy::unused_self)] // Presentation facade for the notification service.
+    pub fn order(&self, rows: &mut [(String, serde_json::Value)]) {
+        crate::attention::order(rows);
+    }
     pub fn notify(&self, event: Event) -> Result<()> {
-        if event.immediate() {
+        self.notify_at(event, Path::new(veg_vej::ipc::SOCKET))
+    }
+    fn notify_at(&self, event: Event, socket: &Path) -> Result<()> {
+        // Rules run before any scorer I/O. All IPC failures abstain.
+        let rule_now = event.immediate();
+        let chosen_now = crate::attention::route(
+            socket,
+            event.identity(),
+            event.description(),
+            rule_now,
+            matches!(event, Event::Approval(_)),
+        );
+        if chosen_now {
             self.deliver(&event.payload(), "high")
         } else {
             let mut s = self.stored.lock().map_err(|_| invalid())?;

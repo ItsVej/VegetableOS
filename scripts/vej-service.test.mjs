@@ -38,6 +38,17 @@ test("Vej has an independent bounded sandbox and no default IP egress", () => {
   assert.match(read("image/Containerfile"), /systemctl enable veg-vej\.service/);
   assert.ok(read("image/checks/enabled-units.txt").split("\n").includes("veg-vej.service"));
 });
+test("hub has no key or scoring execution and guests have no socket mount", () => {
+  for (const p of ["crates/veg-hub/src/push.rs", "crates/veg-hub/src/attention.rs"])
+    assert.doesNotMatch(
+      read(p),
+      /catch_unwind|veg_vej::(?:identifier|observe|operation|routing_config_digest)|Ledger::open/,
+    );
+  assert.match(read("crates/veg-vej/src/ipc.rs"), /from_millis\(250\)/);
+  assert.match(read("crates/veg-vej/src/ipc.rs"), /LIMIT: usize = 16384/);
+  assert.doesNotMatch(read("crates/veg-node/src/template.rs"), /vegetableos-vej|scoring.sock/);
+});
+
 test("Vej exporter writes only spool and instance journal sidecars", () => {
   const unit = read("image/rootfs/usr/lib/systemd/system/vegetableos-vej-export@.service");
   assert.match(unit, /^TimeoutStopSec=2s$/m);

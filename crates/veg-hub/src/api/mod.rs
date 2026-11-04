@@ -424,9 +424,20 @@ fn outcome_unknown() -> (StatusCode, String) {
 async fn approvals(State(s): State<Shared>) -> Json<Value> {
     let mut inbox = s.lock().await;
     updates::prune(&mut inbox);
+    let mut rows = inbox.requests.clone();
+    let push = inbox.push.clone();
+    drop(inbox);
+    if let Some(push) = push {
+        let original = rows.clone();
+        rows = tokio::task::spawn_blocking(move || {
+            push.order(&mut rows);
+            rows
+        })
+        .await
+        .unwrap_or(original);
+    }
     Json(json!(
-        inbox
-            .requests
+        rows
             .iter()
             .map(|(node, body)| json!({"node":node,"canonical":body,"expired":body["operation"]["expires"].as_i64().is_none_or(|e| e <= crate::rollup::now())}))
             .collect::<Vec<_>>()
@@ -533,6 +544,7 @@ async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value>
     drop(inbox);
     if let Some(push) = push {
         tokio::task::spawn_blocking(move || {
+            push.observe_operation(&operation);
             let _ = push.notify(crate::push::Event::Approval(operation.id));
         });
     }

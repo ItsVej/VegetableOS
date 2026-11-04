@@ -14,6 +14,7 @@ macro_rules! states {
         pub enum $name { $($variant),+ }
     };
 }
+states!(ComparisonPhase: Score, Route);
 states!(TaskState: Started, Completed, Stopped, Failed);
 states!(DecisionOutcome: Allow, Deny);
 states!(RuleCode: WithinPolicy, UsageOverrun, BudgetExceeded, InvalidRequest, TaskRevoked, ApprovalRequired, ReplayRejected, PolicyDenied, BreakGlassRestore, LegacyRecord);
@@ -130,6 +131,21 @@ pub enum Payload {
         expires_utc: u64,
         event: SnapshotEvent,
     },
+    AttentionOutcome {
+        event_digest: String,
+        owner_urgent: bool,
+        rule_missed_urgent: bool,
+        model_missed_urgent: bool,
+    },
+    AttentionComparison {
+        phase: ComparisonPhase,
+        event_digest: String,
+        description: String,
+        rule_now: bool,
+        model_now: Option<bool>,
+        chosen_now: bool,
+        rules_urgent_deferred: bool,
+    },
     ScoringConsent {
         config_digest: String,
         active: bool,
@@ -154,6 +170,21 @@ impl Payload {
     /// Rejects invalid digests, ranges, strings or trusted/non-shadow Vej scores.
     #[allow(clippy::too_many_lines)] // Closed payload validation stays together.
     pub fn validate(&self, trust: Trust) -> Result<(), String> {
+        if matches!(self, Self::AttentionComparison { .. }) && trust != Trust::Untrusted {
+            return Err("attention comparisons are untrusted observations".into());
+        }
+        if let Self::AttentionComparison {
+            rule_now,
+            model_now,
+            chosen_now,
+            rules_urgent_deferred,
+            ..
+        } = self
+            && (*chosen_now != model_now.unwrap_or(*rule_now)
+                || *rules_urgent_deferred != (*rule_now && !*chosen_now))
+        {
+            return Err("invalid attention comparison".into());
+        }
         if let Self::ShadowObservation {
             record,
             score,
@@ -167,7 +198,11 @@ impl Payload {
         {
             return Err("invalid shadow observation".into());
         }
-        if matches!(self, Self::ScoringConsent { .. }) && trust != Trust::Trusted {
+        if matches!(
+            self,
+            Self::ScoringConsent { .. } | Self::AttentionOutcome { .. }
+        ) && trust != Trust::Trusted
+        {
             return Err("consent must be host recorded".into());
         }
         let digest = |s: &str, n| {
@@ -175,10 +210,17 @@ impl Payload {
                 && s.bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         };
-        if let Self::ScoringConsent { config_digest, .. } = self
-            && !digest(config_digest, 64)
-        {
-            return Err("invalid consent digest".into());
+        match self {
+            Self::AttentionComparison { event_digest, .. }
+            | Self::AttentionOutcome { event_digest, .. }
+                if !digest(event_digest, 64) =>
+            {
+                return Err("invalid attention digest".into());
+            }
+            Self::ScoringConsent { config_digest, .. } if !digest(config_digest, 64) => {
+                return Err("invalid consent digest".into());
+            }
+            _ => {}
         }
         if let Self::Decision {
             operation_digest: Some(d),
@@ -257,6 +299,11 @@ impl Payload {
         for (key, value) in value["payload"].as_object().ok_or("invalid payload")? {
             if let Some(s) = value.as_str() {
                 let valid = match key.as_str() {
+                    "description" => {
+                        !s.is_empty()
+                            && s.len() <= 512
+                            && s.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+                    }
                     "body_hex" => true, // Validated above with a separate bounded hex grammar.
                     "repo" => repository(s),
                     "branch" => branch(s),

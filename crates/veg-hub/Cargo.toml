@@ -13,6 +13,7 @@ name = "veg-hub"
 path = "src/main.rs"
 
 [dependencies]
+veg-vej = { path = "../veg-vej" }
 veg-common = { workspace = true, features = ["authz"] }
 serde.workspace = true
 rusqlite = { version = "0.38", features = ["bundled"] }

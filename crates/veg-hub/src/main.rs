@@ -3,6 +3,7 @@ mod adopt;
 mod aggregate;
 mod alerts;
 mod api;
+mod attention;
 mod authz;
 mod bootstrap;
 mod fleet_mcp;

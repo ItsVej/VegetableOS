@@ -18,7 +18,7 @@ node/target tuple. They remain linkable pseudonyms, not anonymisation. A random 
 root-owned key is created once at `/etc/vegetableos/vej/key` with mode 0600,
 validated ancestors, no symlinks and one link. It is never transmitted; an
 unavailable or unsafe key disables scoring. The same operation digest is used
-for each canonical operation observation.
+on the initial observation and notification fallback paths.
 Parameters, raw commands, transcripts, reasoning, repository names, hostnames,
 URLs and arbitrary guest text are excluded. No request body is forwarded.
 
@@ -51,7 +51,7 @@ service's data handling:
 
 Deleting or replacing the consent marker revokes sending live: the running
 service reads the read-only directory before each send. Configuration deletion
-or replacement also invalidates the pending send immediately.
+or replacement also invalidates the pending send and cached rankings immediately.
 An already in-flight request may complete within its 200 ms budget. SIGTERM/SIGINT
 exit cleanly, with a two-second systemd stop timeout as a backstop. Keep the ledger for auditing. Any future Pea credential must be a
 host-side file only, never a guest mount, image, recipe, request or transcript.
@@ -95,6 +95,51 @@ prevents startup. Re-grant with `vej-v1` plus newline records `active: true` eve
 for the same config. Changes wholly between attempts cannot be detected. These
 are audit events, never authority. Do not replace the directory itself while the
 service runs: its bind pins that directory; replace/remove children instead.
+
+## Attention routing and kill test 5
+
+`routing: false` is the default. With consent, a configured endpoint, explicit
+routing opt-in and a valid scored response, urgency ≥5000 basis points selects
+push-now; otherwise it selects the existing morning digest (08:00 UTC). The
+independent rule result is always computed before model I/O. Abstention, timeout,
+invalid response, missing/revoked consent or ledger failure uses rules.
+
+Queue ordering sorts a **copy**, stably, by descending urgency. Every item must
+have a current answer; otherwise insertion order is preserved. Pending canonical
+operations and assertions are unchanged. Rankings expire after 60 seconds, and
+configuration/consent changes invalidate them on the next read. Notification delivery
+uses the answer already recorded for the pending operation rather than asking
+again with a generic record. Push payloads still contain no free text.
+
+Each notification writes one `attention_comparison` row with `phase: route`; scoring alone writes no
+comparison. It contains the independent `rule_now`, optional `model_now`, effective
+`chosen_now`, `rules_urgent_deferred`, keyed event digest and a **host-local**
+human-readable description with the approval/alert ID and owner-view fragment.
+Descriptions never enter the Pea request. If a notification is retried, use the
+latest row per digest for routing metrics, but require a label if **any** row for
+that digest deferred a model event or a rules-urgent event.
+
+Stop Vej and run these commands as `veg-vej` on the host to avoid creating
+SQLite sidecars with the wrong owner:
+
+```sh
+veg-vej attention-pending /var/lib/vegetableos-vej/scoring/ledger.sqlite
+veg-vej attention-label /var/lib/vegetableos-vej/scoring/ledger.sqlite EVENT_DIGEST urgent
+# Use digest instead of urgent if the owner did not want it immediately.
+```
+
+The pending command reports required, labelled, coverage and pending descriptions
+with digests. Every `rules_urgent_deferred: true` or `model_now: false` event is
+required, including model deferrals that agree with rules. A kill-test-5 conclusion
+requires 100% coverage of this queue; missing labels cannot count as successes.
+The label command rejects unknown events and duplicates and writes trusted paired
+miss indicators. Compare both miss counts on the same owner-labelled urgent set.
+Rules for approvals and non-spend alerts are always immediate; this stratum has
+zero possible rule misses. Report strata separately and do not claim improvement
+there from an incomplete sample. See [metric definitions](vej-metrics.md).
+
+No public API or node-control grammar changed. Founder consent, two weeks of data,
+200 adjudications and the actual value test remain outstanding.
 
 ## Dedicated service and local contract
 
@@ -150,7 +195,8 @@ publish overlapping observations. Idle readers track the last segment name/end
 and the highest listed segment end plus entry count. It lists names each cycle
 to detect publications even when directory timestamps alias. New segments
 invalidate the index; only segments beyond the committed cursor are read. Collection runs separately from the socket server
-and writes `/var/lib/vegetableos-vej/collection/ledger.sqlite`; socket observations stay in `scoring/ledger.sqlite`. A reader crash can replay observations from an uncheckpointed segment;
+and writes `/var/lib/vegetableos-vej/collection/ledger.sqlite`; hub observations,
+comparisons and labels stay in `scoring/ledger.sqlite`. A reader crash can replay observations from an uncheckpointed segment;
 exporter recovery does not republish already published source ranges. Neither export nor scoring can approve anything.
 
 Initialize a new installation's key explicitly as root with `veg-vej init-key`
@@ -159,12 +205,33 @@ their key: stop Vej and move the old key into `/etc/vegetableos/vej/key`, root:r
 0600, before starting. Runtime identifiers only read the credential and never
 create a replacement. Temporary key filenames use an independent random nonce.
 
+The hub reads no Vej key, config, consent or scoring ledger. Its rules run first.
+It sends one newline-delimited strict JSON request per connection to
+`/run/vegetableos-vej/scoring.sock`, with a 250 ms total client deadline and
+16384-byte frame cap. Socket directory is veg-vej:veg-hub 0750; socket is
+veg-vej:veg-hub 0660. SO_PEERCRED additionally requires the exact veg-hub UID.
+Guests have no mount or network route to it. Requests are tagged `request`:
+`observe` (id byte array, kind, node, target only), `route` (identity bytes,
+host-local description, rule_now, approval), `comparison` (the hub's effective route), or `order` (at most 100 id arrays).
+No operation parameters cross this socket. Responses tagged `response` are
+`observed`, `route` with chosen_now and optional model_now, `order` with positional probabilities, or
+`abstain`. Unknown fields, wrong variants, invalid lengths/ranges, absence, EOF,
+crash and timeout all preserve rule notification and original display order.
+Only Vej computes HMACs and contacts Pea; raw local identity and description never
+leave it. Hub and broker retain release abort/crash-and-restart semantics.
+
 When upgrading an existing consented installation, stop Vej first. The old
 `/etc/vegetableos/vej.json` and `/etc/vegetableos/vej-consent` paths no longer
 activate collection. Review and install them under the dedicated directory.
 To preserve existing pseudonym joins, the owner must move the previous
 root-owned 0600 `/etc/vegetableos/vej.key` to `/etc/vegetableos/vej/key` before starting the new unit. Do not create a new
 key for an existing dataset or transfer it into a guest.
+
+The hub sends comparison audit messages only after selecting the effective route,
+including rule fallback after timeout. These messages are nonblocking and may be
+lost during an outage; Vej never logs its unconfirmed proposed route. Approval
+Route requests never re-score: Observe supplies their canonical record once, even
+in shadow mode. Missing/stale observations fall back to rules.
 
 Exporter sandboxes keep `/var/lib/vegetableos` read-only and hide authorization,
 TLS, hub identity and proxy credentials. Instance-specific drop-ins permit writes

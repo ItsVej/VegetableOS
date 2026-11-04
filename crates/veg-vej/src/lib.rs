@@ -339,6 +339,89 @@ fn observe_input(
     }
     (score, routing)
 }
+/// Current routing consent/configuration identity, for revoking cached rankings.
+#[must_use]
+pub fn routing_config_digest() -> Option<String> {
+    if root_read(Path::new(CONSENT))?.as_slice() != b"vej-v1\n" {
+        return None;
+    }
+    let bytes = root_read(Path::new(CONFIG))?;
+    let config: Config = serde_json::from_slice(&bytes).ok()?;
+    (config.routing && config.endpoint.starts_with("https://")).then(|| digest_hex(&bytes))
+}
+
+/// Required deferrals and their host-local owner-visible identifiers. Never sent to Pea.
+/// # Errors
+/// Returns ledger access, schema or invalid-label errors.
+#[allow(clippy::cast_precision_loss)] // Coverage is a ratio; ledger row counts fit f64 in practice.
+pub fn pending_labels(path: &Path) -> Result<serde_json::Value, String> {
+    let m = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    let ledger = Ledger::open_read_only_owned(path, (m.uid(), m.gid()))?;
+    let labels = ledger.records_for_actor("attention-label")?;
+    let mut events = std::collections::BTreeMap::new();
+    for row in ledger.records_for_actor("attention")? {
+        if let Payload::AttentionComparison {
+            event_digest,
+            description,
+            model_now,
+            rules_urgent_deferred,
+            ..
+        } = row.data
+            && (rules_urgent_deferred || model_now == Some(false))
+        {
+            events.insert(event_digest, description);
+        }
+    }
+    let required = events.len();
+    for row in labels {
+        if let Payload::AttentionOutcome { event_digest, .. } = row.data {
+            events.remove(&event_digest);
+        }
+    }
+    Ok(
+        serde_json::json!({"required": required, "labelled": required-events.len(),
+        "coverage": if required == 0 { 1.0 } else { (required-events.len()) as f64 / required as f64 },
+        "pending": events.into_iter().map(|(digest, description)| serde_json::json!({"event_digest":digest,"description":description})).collect::<Vec<_>>() }),
+    )
+}
+
+/// Host-only owner adjudication. No API, approval, or execution side effects.
+/// Labels both counterfactual routes against the same owner urgency label.
+/// # Errors
+/// Returns ledger access, schema or invalid-label errors.
+pub fn label_attention(path: &Path, event: &str, urgent: bool) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+    let mut ledger = Ledger::open_owned(path, (metadata.uid(), metadata.gid()))?;
+    let rows = ledger.records_for_actor("attention")?;
+    let (rule, chosen) = rows
+        .iter()
+        .rev()
+        .find_map(|r| match &r.data {
+            Payload::AttentionComparison {
+                event_digest,
+                rule_now,
+                chosen_now,
+                ..
+            } if event_digest == event => Some((*rule_now, *chosen_now)),
+            _ => None,
+        })
+        .ok_or("unknown attention event")?;
+    if ledger.records_for_actor("attention-label")?.iter().any(|r| matches!(&r.data, Payload::AttentionOutcome { event_digest, .. } if event_digest == event)) { return Err("event already labelled".into()); }
+    ledger.append(
+        "local",
+        "attention-label",
+        Trust::Trusted,
+        Payload::AttentionOutcome {
+            event_digest: event.into(),
+            owner_urgent: urgent,
+            rule_missed_urgent: urgent && !rule,
+            model_missed_urgent: urgent && !chosen,
+        },
+        None,
+    )?;
+    Ok(())
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -428,6 +511,39 @@ mod tests {
             );
             assert_eq!(result, (Score::Abstain {}, false));
         }
+    }
+    #[test]
+    fn vej_shadow_required_labels_include_model_deferrals_agreeing_with_rules() {
+        let d = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let m = d.path().metadata().unwrap();
+        let path = d.path().join("journal/ledger.sqlite");
+        let mut ledger = Ledger::open_owned(&path, (m.uid(), m.gid())).unwrap();
+        for (id, model_now) in [("a", Some(false)), ("a", Some(true)), ("b", None)] {
+            ledger
+                .append(
+                    "local",
+                    "attention",
+                    Trust::Untrusted,
+                    Payload::AttentionComparison {
+                        phase: veg_common::ledger::ComparisonPhase::Route,
+                        event_digest: id.repeat(64),
+                        description: "Alert spend 4".into(),
+                        rule_now: false,
+                        model_now,
+                        chosen_now: model_now.unwrap_or(false),
+                        rules_urgent_deferred: false,
+                    },
+                    None,
+                )
+                .unwrap();
+        }
+        let queue = pending_labels(&path).unwrap();
+        assert_eq!(queue["required"], 1);
+        assert_eq!(queue["coverage"], 0.0);
+        assert_eq!(queue["pending"][0]["event_digest"], "a".repeat(64));
+        assert_eq!(queue["pending"][0]["description"], "Alert spend 4");
+        label_attention(&path, &"a".repeat(64), false).unwrap();
+        assert_eq!(pending_labels(&path).unwrap()["coverage"], 1.0);
     }
     #[test]
     fn vej_shadow_runtime_key_removal_never_recreates() {
@@ -570,6 +686,41 @@ mod tests {
         assert!(matches!(
             transitions[2].data,
             Payload::ScoringConsent { active: true, .. }
+        ));
+        let event = "e".repeat(64);
+        ledger
+            .append(
+                "local",
+                "attention",
+                Trust::Untrusted,
+                Payload::AttentionComparison {
+                    phase: veg_common::ledger::ComparisonPhase::Route,
+                    event_digest: event.clone(),
+                    description: "approval test".into(),
+                    rule_now: true,
+                    model_now: Some(false),
+                    chosen_now: false,
+                    rules_urgent_deferred: true,
+                },
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            pending_labels(&path).unwrap()["pending"][0]["event_digest"],
+            event
+        );
+        assert_eq!(pending_labels(&path).unwrap()["coverage"], 0.0);
+        label_attention(&path, &event, true).unwrap();
+        assert_eq!(pending_labels(&path).unwrap()["coverage"], 1.0);
+        assert!(label_attention(&path, &event, true).is_err());
+        assert!(matches!(
+            &ledger.records_for_actor("attention-label").unwrap()[0].data,
+            Payload::AttentionOutcome {
+                owner_urgent: true,
+                rule_missed_urgent: false,
+                model_missed_urgent: true,
+                ..
+            }
         ));
     }
     #[test]

@@ -1,18 +1,58 @@
-//! Unprivileged spool collection and an independent observation socket server.
+//! Unprivileged spool collection and an independent socket server.
 use crate::{
-    Action, Duration, Ledger, MetadataExt, Observation, Path, Profile, Reversibility, Source, fs,
-    identifier,
+    Action, Duration, Ledger, MetadataExt, Observation, Path, Payload, Profile, Reversibility,
+    Score, Source, Trust, fs, identifier,
     ipc::{self, Request, Response},
-    observe, operation,
+    observe, operation, routing_config_digest,
 };
 use std::{
+    collections::BTreeMap,
     os::unix::{fs::PermissionsExt, net::UnixListener},
     time::Instant,
 };
+struct Ranking {
+    probability: Option<u16>,
+    config: Option<String>,
+    time: Instant,
+}
 struct Service {
     ledger: Ledger,
+    rankings: BTreeMap<String, Ranking>,
 }
 impl Service {
+    fn score(&mut self, record: &Observation) {
+        let before = routing_config_digest();
+        let (score, routing) = observe(record, &mut self.ledger);
+        let after = routing_config_digest();
+        let probability = match score {
+            Score::Scored {
+                urgency_basis_points,
+                ..
+            } if routing && before.is_some() && before == after => Some(urgency_basis_points),
+            _ => None,
+        };
+        self.rankings
+            .retain(|_, r| r.time.elapsed() < Duration::from_secs(60));
+        if self.rankings.len() >= 1024 {
+            self.rankings.clear();
+        }
+        self.rankings.insert(
+            record.task_scope_id.clone(),
+            Ranking {
+                probability,
+                config: after,
+                time: Instant::now(),
+            },
+        );
+    }
+    fn probability(&self, key: &str) -> Option<u16> {
+        let r = self.rankings.get(key)?;
+        (r.time.elapsed() < Duration::from_secs(60)
+            && r.config.is_some()
+            && r.config == routing_config_digest())
+        .then_some(r.probability)
+        .flatten()
+    }
     fn handle(&mut self, req: Request) -> Response {
         match req {
             Request::Observe {
@@ -24,8 +64,78 @@ impl Service {
                 if kind.len() > 64 || node.len() > 256 || target.len() > 256 {
                     return Response::Abstain {};
                 }
-                let _ = observe(&operation(&kind, &node, &target, &id), &mut self.ledger);
+                self.score(&operation(&kind, &node, &target, &id));
                 Response::Observed {}
+            }
+            Request::Route {
+                identity,
+                description,
+                rule_now,
+                approval,
+            } => {
+                if identity.len() > 128 || description.len() > 512 {
+                    return Response::Abstain {};
+                }
+                let key = identifier(&identity);
+                if !approval
+                    && self
+                        .rankings
+                        .get(&key)
+                        .is_none_or(|r| r.time.elapsed() >= Duration::from_secs(60))
+                {
+                    self.score(&Observation {
+                        source: Source::Host,
+                        action: Action::Alert,
+                        reversibility: Reversibility::Notification,
+                        profile: Profile::Unknown,
+                        task_scope_id: key.clone(),
+                        target_slug: key.clone(),
+                    });
+                }
+                let model_now = self.probability(&key).map(|p| p >= 5000);
+                let chosen_now = model_now.unwrap_or(rule_now);
+                let _ = description; // Only the hub's effective decision is audited below.
+                Response::Route {
+                    chosen_now,
+                    model_now,
+                }
+            }
+            Request::Comparison {
+                identity,
+                description,
+                rule_now,
+                chosen_now,
+                model_now,
+            } => {
+                if identity.len() > 128 || description.len() > 512 {
+                    return Response::Abstain {};
+                }
+                let row = Payload::AttentionComparison {
+                    phase: veg_common::ledger::ComparisonPhase::Route,
+                    event_digest: identifier(&identity),
+                    description,
+                    rule_now,
+                    model_now,
+                    chosen_now,
+                    rules_urgent_deferred: rule_now && !chosen_now,
+                };
+                let _ = self
+                    .ledger
+                    .append("local", "attention", Trust::Untrusted, row, None);
+                Response::Observed {}
+            }
+            Request::Order { ids } => {
+                if ids.len() > ipc::MAX_ORDER {
+                    return Response::Abstain {};
+                }
+                let Some(probabilities) = ids
+                    .iter()
+                    .map(|id| self.probability(&identifier(id)))
+                    .collect()
+                else {
+                    return Response::Abstain {};
+                };
+                Response::Order { probabilities }
             }
         }
     }
@@ -40,6 +150,7 @@ pub fn serve(state: &Path, socket: &Path, hub_uid: u32) -> Result<(), String> {
     crate::check_live_inputs()?;
     let service = Service {
         ledger: owned_ledger(&state.join("scoring/ledger.sqlite"))?,
+        rankings: BTreeMap::new(),
     };
     if socket.exists() {
         fs::remove_file(socket).map_err(|e| e.to_string())?;
@@ -177,11 +288,11 @@ mod tests {
             });
             count
         });
-        let request = || Request::Observe {
-            id: [1; 32],
-            kind: "restore".into(),
-            node: "node".into(),
-            target: "workspace".into(),
+        let request = || Request::Route {
+            identity: vec![1],
+            description: String::new(),
+            rule_now: true,
+            approval: false,
         };
         let (client, stream) = UnixStream::pair().unwrap();
         sender.send((Instant::now(), stream, request())).unwrap();
@@ -204,5 +315,62 @@ mod tests {
         drop(sender);
         assert_eq!(worker.join().unwrap(), 1);
         drop(client);
+    }
+    #[test]
+    fn vej_shadow_approval_is_observed_once_and_only_confirmed_routes_are_logged() {
+        let d = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let mut service = Service {
+            ledger: owned_ledger(&d.path().join("scoring/ledger.sqlite")).unwrap(),
+            rankings: BTreeMap::new(),
+        };
+        service.handle(Request::Observe {
+            id: [3; 32],
+            kind: "publish".into(),
+            node: "node".into(),
+            target: "workspace".into(),
+        });
+        for identity in [vec![3; 32], vec![4; 32]] {
+            assert!(matches!(
+                service.handle(Request::Route {
+                    identity,
+                    description: "approval".into(),
+                    rule_now: true,
+                    approval: true
+                }),
+                Response::Route {
+                    chosen_now: true,
+                    model_now: None
+                }
+            ));
+        }
+        assert_eq!(
+            service.ledger.records_for_actor("scoring").unwrap().len(),
+            1
+        );
+        assert!(
+            service
+                .ledger
+                .records_for_actor("attention")
+                .unwrap()
+                .is_empty()
+        );
+        service.handle(Request::Comparison {
+            identity: vec![3; 32],
+            description: "approval".into(),
+            rule_now: true,
+            chosen_now: true,
+            model_now: None,
+        });
+        let rows = service.ledger.records_for_actor("attention").unwrap();
+        assert_eq!(rows.len(), 1);
+        assert!(matches!(
+            rows[0].data,
+            Payload::AttentionComparison {
+                chosen_now: true,
+                rules_urgent_deferred: false,
+                model_now: None,
+                ..
+            }
+        ));
     }
 }

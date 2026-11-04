@@ -36,6 +36,25 @@ test("passkey verification and node apply have no dependency on scoring or atten
     assert.doesNotMatch(read(path), forbidden, path);
   }
 });
+test("hub approval forwards the unchanged canonical assertion without scoring", () => {
+  const source = read("crates/veg-hub/src/api/mod.rs");
+  const approve = source.slice(
+    source.indexOf("async fn approve("),
+    source.indexOf("async fn", source.indexOf("async fn approve(") + 1),
+  );
+  assert.ok(approve.length > 100);
+  assert.doesNotMatch(approve, forbidden);
+  assert.match(approve, /vec!\["apply"\.into\(\), canonical\.to_string\(\)\]/);
+  assert.ok(source.includes("let mut rows = inbox.requests.clone()"));
+});
+test("attention module cannot invoke authorization or execution", () => {
+  assert.match(read("Cargo.toml").replace(/#.*$/gm, ""), /^panic\s*=\s*"abort"\s*$/m);
+  assert.doesNotMatch(
+    read("crates/veg-hub/src/attention.rs"),
+    /::(?:consume|consume_checked|verify_sign_in|apply)\s*\(|Command::|\.parameters/,
+  );
+});
+
 test("cargo graph isolates scoring; only notification modules import it in hub", () => {
   const metadata = JSON.parse(
     execFileSync("cargo", ["metadata", "--all-features", "--offline", "--locked", "--format-version=1"], {
@@ -78,4 +97,8 @@ test("cargo graph isolates scoring; only notification modules import it in hub",
     }
   }
   scan("crates/veg-hub/src");
+  const nodeapi = read("crates/veg-hub/src/nodeapi.rs");
+  assert.doesNotMatch(nodeapi.replace("push.observe_operation(&op);", ""), forbidden);
+  assert.equal((nodeapi.match(/observe_operation/g) ?? []).length, 1);
+  assert.match(nodeapi, /push\.observe_operation\(&op\);\s*let _ = push\.notify\(event\);/);
 });
