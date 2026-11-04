@@ -1908,6 +1908,161 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/owner/nodes/{node}/workspace-access": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/nodes/{node}/workspace-access */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              activity: {
+                [key: string]: unknown;
+              }[];
+              policy: {
+                pairs: {
+                  calls_per_minute: number;
+                  concurrency: number;
+                  output_bytes: number;
+                  source: string;
+                  target: string;
+                  timeout_seconds: number;
+                }[];
+              };
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    put?: never;
+    /** POST /owner/nodes/{node}/workspace-access */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            pairs: {
+              calls_per_minute: number;
+              concurrency: number;
+              output_bytes: number;
+              source: string;
+              target: string;
+              timeout_seconds: number;
+            }[];
+          };
+        };
+      };
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Pending"];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/owner/nodes/{node}/workspace-delete": {
     parameters: {
       query?: never;

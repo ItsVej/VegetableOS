@@ -578,15 +578,10 @@ fn grants(workspace: &str) -> Result<std::collections::BTreeMap<String, u64>, St
     }
 }
 fn granted_egress(workspace: &str) -> Result<BTreeSet<String>, String> {
-    let template = crate::workspace::get_instance(workspace)?.map_or_else(
-        || crate::workspace::TEMPLATE.into(),
-        |v| {
-            v["config"]["user.vegetableos.template"]
-                .as_str()
-                .unwrap_or("")
-                .to_owned()
-        },
-    );
+    // Match the proxy: it enforces the reservation's policy version, which a
+    // template upgrade never rewrites.
+    let template = crate::workspace::reserved_template(workspace)?
+        .unwrap_or_else(|| crate::workspace::TEMPLATE.into());
     if template.is_empty()
         || !template
             .bytes()

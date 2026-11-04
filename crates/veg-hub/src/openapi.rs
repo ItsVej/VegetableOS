@@ -101,6 +101,13 @@ pub fn spec() -> Value {
     spec
 }
 fn extend_paths(spec: &mut Value) {
+    let policy = json!({"type":"object","additionalProperties":false,"properties":{"pairs":{"type":"array","maxItems":64,"items":{"type":"object","additionalProperties":false,"properties":{"source":{"type":"string"},"target":{"type":"string"},"timeout_seconds":{"type":"integer","minimum":1,"maximum":900},"output_bytes":{"type":"integer","minimum":1,"maximum":8192},"calls_per_minute":{"type":"integer","minimum":1,"maximum":30},"concurrency":{"type":"integer","minimum":1,"maximum":1}},"required":["source","target","timeout_seconds","output_bytes","calls_per_minute","concurrency"]}}},"required":["pairs"]});
+    spec["paths"]["/owner/nodes/{node}/workspace-access"]["post"]["requestBody"] =
+        json!({"required":true,"content":{"application/json":{"schema":policy}}});
+    spec["paths"]["/owner/nodes/{node}/workspace-access"]["post"]["responses"]["200"]["content"] =
+        json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
+    spec["paths"]["/owner/nodes/{node}/workspace-access"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["policy","activity"],"properties":{"policy":policy,"activity":{"type":"array","items":{"type":"object","additionalProperties":true}}}}}});
+
     for action in ["start", "stop"] {
         let path = format!("/owner/nodes/{{node}}/workspaces/{{name}}/{action}");
         spec["paths"][&path]["post"]["description"] = json!(

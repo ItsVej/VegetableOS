@@ -1,7 +1,7 @@
 {
   "version": "1.0.0",
   "base_template": "ubuntu-26.04",
-  "base_version": "3.2.0",
+  "base_version": "3.3.0",
   "runner_version": "2.333.0",
   "url": "https://github.com/actions/runner/releases/download/v2.333.0/actions-runner-linux-x64-2.333.0.tar.gz",
   "sha256": "7ce6b3fd8f879797fcc252c2918a23e14a233413dc6e6ab8e0ba8768b5d54475",

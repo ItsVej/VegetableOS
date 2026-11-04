@@ -32,6 +32,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/nodes/{node}/start-work"),
     ("post", "/owner/nodes/{node}/t3-connect"),
     ("post", "/owner/nodes/{node}/workspace-delete"),
+    ("get", "/owner/nodes/{node}/workspace-access"),
+    ("post", "/owner/nodes/{node}/workspace-access"),
     ("post", "/owner/nodes/{node}/workspaces"),
     ("post", "/owner/nodes/{node}/templates/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
@@ -91,6 +93,8 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/nodes/{node}/start-work") => get(start_work),
             ("post", "/owner/nodes/{node}/t3-connect") => post(t3_connect),
             ("post", "/owner/nodes/{node}/workspace-delete") => post(delete_workspace),
+            ("get", "/owner/nodes/{node}/workspace-access") => get(workspace_access_status),
+            ("post", "/owner/nodes/{node}/workspace-access") => post(workspace_access),
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
             ("post", "/owner/nodes/{node}/templates/{name}/start") => post(start_template),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
@@ -278,6 +282,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/ledgers"
             | "/owner/nodes/{node}/bot"
             | "/owner/metrics"
+            | "/owner/nodes/{node}/workspace-access"
             | "/owner/nodes/{node}/metrics"
             | "/owner/nodes/{node}/workspaces/{workspace}/metrics"
             | "/owner/tasks"
@@ -297,6 +302,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/assistant-setup"
             | "/owner/nodes/{node}/t3-connect"
             | "/owner/nodes/{node}/workspace-delete"
+            | "/owner/nodes/{node}/workspace-access"
             | "/owner/nodes/{node}/workspaces"
             | "/owner/nodes/{node}/templates/{name}/start"
             | "/owner/nodes/{node}/workspaces/{name}/start"
@@ -1709,6 +1715,17 @@ async fn delete_workspace(
     Json(v): Json<Value>,
 ) -> Result<Value> {
     prepare(s, n, vec!["prepare-workspace-delete".into(), v.to_string()]).await
+}
+
+async fn workspace_access_status(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    node(s, n, vec!["workspace-access-status".into()]).await
+}
+async fn workspace_access(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    prepare(s, n, vec!["prepare-workspace-access".into(), v.to_string()]).await
 }
 
 #[cfg(test)]

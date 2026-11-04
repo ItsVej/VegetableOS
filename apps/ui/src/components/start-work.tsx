@@ -17,9 +17,10 @@ export type Setup = {
   workspaces:
     | {
         name: string;
-        repository_binding?: { state: string; repository?: string; reason?: string };
         delete_blocked_reason?: string | null;
+        repository_binding?: { state: string; repository?: string; reason?: string };
         t3_connect?: boolean;
+        mcp_delivery?: string;
         state: string;
         size?: string | null;
         cpus?: string | null;

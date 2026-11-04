@@ -51,6 +51,16 @@ impl Snapshot {
             guest_image: None,
         })
     }
+    fn for_instance(name: &str, instance: &Value) -> Result<Self, String> {
+        let mut snapshot = Self::parse(name)?;
+        snapshot.template = Some(
+            instance["expanded_config"]["user.vegetableos.template"]
+                .as_str()
+                .ok_or("missing snapshot template version")?
+                .to_owned(),
+        );
+        Ok(snapshot)
+    }
     fn order(&self) -> (u64, u32) {
         (
             self.created,
@@ -656,11 +666,22 @@ pub(crate) fn change_admit(project: &str, free: bool) -> Result<(), String> {
     }
     crate::pool::snapshot_admit()
 }
-#[allow(clippy::too_many_lines)] // Keep panic admission, retention and paired capture in one auditable sequence.
 pub(crate) fn capture(
     project: &str,
     kind: Kind,
     protected: &[&str],
+) -> Result<Option<Snapshot>, String> {
+    capture_version(project, kind, protected, false)
+}
+pub(crate) fn capture_for_refresh(project: &str, kind: Kind) -> Result<Option<Snapshot>, String> {
+    capture_version(project, kind, &[], true)
+}
+#[allow(clippy::too_many_lines)] // Keep panic admission, retention and paired capture in one auditable sequence.
+fn capture_version(
+    project: &str,
+    kind: Kind,
+    protected: &[&str],
+    allow_upgrade: bool,
 ) -> Result<Option<Snapshot>, String> {
     // Tenant captures must refuse before pruning or freezing, including when only the
     // broker revocation or nft fence survived panic. The caller holds the workspace lock.
@@ -678,7 +699,11 @@ pub(crate) fn capture(
         return Ok(None);
     }
     allow_start(project)?;
-    let instance = ws::checked_instance(project)?;
+    let instance = if allow_upgrade {
+        ws::checked_refresh_instance(project)?
+    } else {
+        ws::checked_instance(project)?
+    };
     let expected = if kind == Kind::Clean { 102 } else { 103 };
     if instance["status_code"] != expected {
         return Err("clean capture requires stopped VM; crash capture requires running VM".into());
@@ -722,7 +747,10 @@ pub(crate) fn capture(
     } else {
         "crash"
     };
-    let mut s = Snapshot::parse(&format!("{label}-{}-{}", clock()?, stamp.subsec_nanos()))?;
+    let mut s = Snapshot::for_instance(
+        &format!("{label}-{}-{}", clock()?, stamp.subsec_nanos()),
+        &instance,
+    )?;
     s.guest_image = Some(guest_image(project, &instance)?);
     if directory(project)?
         .join(format!("{}.json", s.name))
@@ -1280,6 +1308,25 @@ mod tests {
         assert_eq!(guest_image("alpha", &instance).unwrap(), original);
     }
     #[test]
+    fn refresh_checkpoint_keeps_old_config_for_upgrade_authorization() {
+        let _journal = Journal::new();
+        let mut instance = ws::desired("alpha");
+        instance["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.2.0");
+        let snapshot = Snapshot::for_instance("clean-1-0", &instance).unwrap();
+        save("alpha", &snapshot, true, true).unwrap();
+        assert_eq!(
+            rows("alpha").unwrap()[0].template.as_deref(),
+            Some("ubuntu-26.04-3.2.0")
+        );
+        authorize_upgrade_with("alpha", "ubuntu-26.04-3.2.0", |path| {
+            if path.contains("/instances/") {
+                Ok(json!({"profiles":[], "config":instance["expanded_config"], "devices":instance["expanded_devices"]}))
+            } else {
+                Ok(json!({"content_type":"block", "config":{"size":"64GiB", "user.vegetableos.project":"alpha"}}))
+            }
+        }).unwrap();
+    }
+    #[test]
     fn guest_provenance_survives_upgrade_and_is_shown_and_snapshotted() {
         let _journal = Journal::new();
         let mut instance = ws::desired("alpha");
@@ -1291,7 +1338,7 @@ mod tests {
         assert_eq!(guest_image("alpha", &upgraded).unwrap(), original);
         assert_eq!(
             image_status("alpha", &upgraded).unwrap(),
-            "guest image 3.1.0, config 3.2.0"
+            "guest image 3.1.0, config 3.3.0"
         );
         // A later upgrade must not overwrite the original host record.
         instance["expanded_config"]["image.version"] = json!("3.2.0");

@@ -1,6 +1,6 @@
 # Ephemeral CI runners
 
-This overlay derives from Ubuntu 26.04 template **3.2.0**, never from a mutable
+This overlay derives from Ubuntu 26.04 template **3.3.0**, never from a mutable
 upstream alias. GitHub Actions runner **2.333.0** is SHA-256 locked in
 `runner.json`; checksum provenance is the actions/runner v2.333.0 release asset.
 The image contains no registration, model, GitHub, cloud or SSH credentials.

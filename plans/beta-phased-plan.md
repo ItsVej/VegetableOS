@@ -2555,7 +2555,14 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Tests: hostile URLs/trees, pinning, owner-only routes, MCP exclusion, delivery/removal and Canopy flows; full local gate.
   - Commit: `#VOBP9T54: Manage fleet skills and AGENTS.md from Canopy`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53 and #VOBP9T54.
+- [ ] #VOBP9T55 Let workspaces run commands in other workspaces through the VegetableOS MCP. Depends on #VOBP4T2, #VOBP4T5 and #VOBP9T12.
+  - Decision 60: standing directed workspace pairs; one node-verified passkey binds all pairs, limits, previous policy and workspace incarnations. No per-call grants.
+  - Tenant capability establishes source; root-local node endpoint rechecks policy and live workspace state before Incus exec as ubuntu. Same node only; no network or SSH changes.
+  - Default MCP registrations, peer discovery, bounded command execution, append-only host audit, and Canopy access editor/activity.
+  - Evidence: policy, binding/drift, capability spoofing, limits, argv/environment, panic, audit and UI tests; full offline local gate. Live Incus acceptance remains a bench gate.
+  - Commit: `#VOBP9T55: Let workspaces run commands in other workspaces through the VegetableOS MCP`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54 and #VOBP9T55.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

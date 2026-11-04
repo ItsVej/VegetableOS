@@ -27,12 +27,12 @@
     {
       "name": "codex.toml",
       "url": null,
-      "sha256": "630a45bb26ed2adb7f7cb0c35e6360e085a0abb524dacbb35a94669dc43dd6e1"
+      "sha256": "fe4dabb104d22a8abd4eb2becf3eb81ceada85ec0d93994806b23ac948de4c2f"
     },
     {
       "name": "install.py",
       "url": null,
-      "sha256": "558bda3a6ecfaec944b5b3ef1b998ff18bdd764f665e658e2a6b183e7726b982"
+      "sha256": "c110eba1c0079eee9db3013f4f9c753d42ae64c920e5239d5342fd64e684fc0f"
     },
     {
       "name": "codex-0.166.0-linux-x64.tgz",
@@ -42,7 +42,7 @@
     {
       "name": "test_codex.py",
       "url": null,
-      "sha256": "91ed7c31bab4dfea28561b77ee281573ac324e8bbe88d3853036235c141f2e3b"
+      "sha256": "aaff406ab40c07b74f6eee77af551d050f0844266a279b2edff47ebced9e22e5"
     }
   ],
   "licenses": [

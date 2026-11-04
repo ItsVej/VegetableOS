@@ -307,7 +307,7 @@ it("focuses the status and shows a single approvals link after turn-on", async (
     await screen.findByRole("link", { name: "Review in Approvals" });
     expect(screen.getAllByRole("link")).toHaveLength(1);
     expect(screen.getByRole("status")).toHaveTextContent("Waiting for your approval");
-    expect(screen.getByRole("status")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveFocus());
   } finally {
     vi.unstubAllGlobals();
   }
@@ -400,7 +400,7 @@ it("keeps the approvals link after a fresh device sign-in", async () => {
     fireEvent.click(await screen.findByRole("button", { name: "Review ChatGPT settings" }));
     expect(await screen.findByRole("link", { name: "Review in Approvals" })).toBeVisible();
     expect(screen.getAllByRole("link")).toHaveLength(1);
-    expect(screen.getByRole("status")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("status")).toHaveFocus());
   } finally {
     vi.unstubAllGlobals();
   }

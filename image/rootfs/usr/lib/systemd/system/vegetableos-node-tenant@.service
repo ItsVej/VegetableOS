@@ -28,7 +28,7 @@ MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
 # LVM queries device state through udev netlink; Incus uses the local Unix socket.
 RestrictAddressFamilies=AF_UNIX AF_NETLINK
-TimeoutStartSec=150
-RuntimeMaxSec=150
+TimeoutStartSec=930
+RuntimeMaxSec=930
 MemoryMax=256M
 TasksMax=32

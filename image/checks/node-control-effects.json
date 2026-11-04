@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "5f34a4ebfac106de0acc36b5d41e35aa1921901e0bdeccf3b7d362efb2a69944",
+  "grammar_sha256": "3f29c6b51fd0607edbf58d8e944717c1d9d77ffc86c70f25047e6a087e894d32",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -176,7 +176,9 @@
         "/etc/ssh/vegetableos-jump.previous",
         "/etc/ssh/.veg-node-<pid>",
         "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/var/lib/vegetableos/ledger.sqlite"
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos/mcp-<project>.json",
+        "/var/lib/vegetableos/.tmp<random>"
       ],
       "services": ["reload sshd.service"],
       "kernel_modules": [],
@@ -209,7 +211,10 @@
         "/var/lib/vegetableos/ledger.sqlite",
         "/run/incus",
         "/run/lock/lvm",
-        "/run/lvm"
+        "/run/lvm",
+        "/etc/vegetableos/egress/workspaces/t3-connect",
+        "/var/lib/vegetableos/mcp-<project>.json",
+        "/var/lib/vegetableos/.tmp<random>"
       ],
       "services": [],
       "kernel_modules": [],
@@ -233,7 +238,9 @@
         "/var/lib/vegetableos/assistant",
         "/etc/vegetableos/assistant",
         "/etc/systemd/system/multi-user.target.wants",
-        "/etc/systemd/system/timers.target.wants"
+        "/etc/systemd/system/timers.target.wants",
+        "/var/lib/vegetableos/mcp-<project>.json",
+        "/var/lib/vegetableos/.tmp<random>"
       ],
       "services": [
         "reload sshd.service",
@@ -304,7 +311,10 @@
         "/etc/ssh/sshd_config.staged",
         "/etc/ssh/vegetableos-jump.conf",
         "/etc/ssh/vegetableos-jump.previous",
-        "/etc/ssh/.veg-node-<pid>"
+        "/etc/ssh/.veg-node-<pid>",
+        "/etc/vegetableos/egress/workspaces/t3-connect",
+        "/var/lib/vegetableos/mcp-<project>.json",
+        "/var/lib/vegetableos/.tmp<random>"
       ],
       "services": ["reload sshd.service (start only)"],
       "kernel_modules": [],
@@ -336,7 +346,10 @@
         "/etc/ssh/sshd_config.staged",
         "/etc/ssh/vegetableos-jump.conf",
         "/etc/ssh/vegetableos-jump.previous",
-        "/etc/ssh/.veg-node-<pid>"
+        "/etc/ssh/.veg-node-<pid>",
+        "/etc/vegetableos/egress/workspaces/t3-connect",
+        "/var/lib/vegetableos/mcp-<project>.json",
+        "/var/lib/vegetableos/.tmp<random>"
       ],
       "services": ["reload sshd.service (start only)"],
       "kernel_modules": [],
@@ -469,7 +482,10 @@
         "/etc/ssh/.veg-node-<pid>",
         "/run/vegetableos/workspace.lock",
         "/run/vegetableos",
-        "/var/lib/vegetableos"
+        "/var/lib/vegetableos",
+        "/etc/vegetableos/egress/workspaces/t3-connect",
+        "/var/lib/vegetableos/mcp-<project>.json",
+        "/var/lib/vegetableos/.tmp<random>"
       ],
       "services": ["reload sshd.service (start only)"],
       "kernel_modules": [],
@@ -517,6 +533,97 @@
         "/etc/vegetableos/github",
         "/var/lib/vegetableos/authorization/owner.sqlite3",
         "/var/lib/vegetableos/ledger.sqlite"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-t3-connect": {
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/t3-connect": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/authorization",
+        "/etc/vegetableos/egress/workspaces/t3-connect"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-workspace-delete": {
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/workspace-delete": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>",
+        "/run/vegetableos/workspace.lock",
+        "/run/vegetableos",
+        "/var/lib/vegetableos",
+        "/var/lib/vegetableos/authorization",
+        "/etc/vegetableos/egress/workspaces/t3-connect",
+        "/var/lib/vegetableos/workspace-access.sqlite3",
+        "/var/lib/vegetableos/workspace-access.sqlite3-wal",
+        "/var/lib/vegetableos/workspace-access.sqlite3-shm"
+      ],
+      "services": ["reload sshd.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "instructions-sync": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/instructions.json",
+        "/var/lib/vegetableos/.tmp<random>"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-access-status": {
+      "writes": [
+        "/run/vegetableos/workspace.lock",
+        "/var/lib/vegetableos/workspace-access.sqlite3",
+        "/var/lib/vegetableos/workspace-access.sqlite3-wal",
+        "/var/lib/vegetableos/workspace-access.sqlite3-shm"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-workspace-access": {
+      "writes": [
+        "/run/vegetableos/workspace.lock",
+        "/var/lib/vegetableos/workspace-access.sqlite3",
+        "/var/lib/vegetableos/authorization",
+        "/var/lib/vegetableos/workspace-access.sqlite3-wal",
+        "/var/lib/vegetableos/workspace-access.sqlite3-shm"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "apply/workspace-access": {
+      "writes": [
+        "/run/vegetableos/workspace.lock",
+        "/var/lib/vegetableos/workspace-access.sqlite3",
+        "/var/lib/vegetableos/authorization",
+        "/var/lib/vegetableos/workspace-access.sqlite3-wal",
+        "/var/lib/vegetableos/workspace-access.sqlite3-shm"
       ],
       "services": [],
       "kernel_modules": [],
@@ -575,59 +682,6 @@
         "veg-publisher-init@<workspace>.service",
         "daemon-reload"
       ],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "prepare-t3-connect": {
-      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "apply/t3-connect": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization",
-        "/etc/vegetableos/egress/workspaces/t3-connect"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "prepare-workspace-delete": {
-      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "apply/workspace-delete": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos-egress",
-        "/var/lib/vegetableos/runtime-profiles",
-        "/var/lib/vegetableos/snapshots",
-        "/etc/ssh/vegetableos-jump.staged",
-        "/etc/ssh/sshd_config.staged",
-        "/etc/ssh/vegetableos-jump.conf",
-        "/etc/ssh/vegetableos-jump.previous",
-        "/etc/ssh/.veg-node-<pid>",
-        "/run/vegetableos/workspace.lock",
-        "/run/vegetableos",
-        "/var/lib/vegetableos",
-        "/var/lib/vegetableos/authorization",
-        "/etc/vegetableos/egress/workspaces/t3-connect"
-      ],
-      "services": ["reload sshd.service"],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "instructions-sync": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/instructions.json",
-        "/var/lib/vegetableos/.tmp<random>"
-      ],
-      "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     }

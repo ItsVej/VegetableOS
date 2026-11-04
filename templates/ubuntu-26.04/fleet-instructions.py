@@ -153,5 +153,139 @@ def install(config):
     print(json.dumps({'warnings': sorted(set(warnings))}))
 
 
+
+# Start-time registration shares the no-symlink directory traversal above.
+def toml_value(value):
+    import datetime
+    if isinstance(value, dict):
+        return '{' + ', '.join(json.dumps(k) + ' = ' + toml_value(v) for k, v in value.items()) + '}'
+    if isinstance(value, list):
+        return '[' + ', '.join(toml_value(v) for v in value) + ']'
+    if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
+        return value.isoformat()
+    if isinstance(value, float):
+        return repr(value)
+    return json.dumps(value, ensure_ascii=False)
+
+
+def toml_tables(data, path=()):
+    lines = []
+    if path:
+        lines.append('[' + '.'.join(json.dumps(k) for k in path) + ']')
+    for key, value in data.items():
+        if not isinstance(value, dict):
+            lines.append(json.dumps(key) + ' = ' + toml_value(value))
+    for key, value in data.items():
+        if isinstance(value, dict):
+            lines.extend(['', *toml_tables(value, (*path, key))])
+    return lines
+
+
+def merge_mcp(text, kind):
+    import tomllib
+    data = tomllib.loads(text) if kind == 'codex' else json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError('configuration must be an object')
+    key = {'codex': 'mcp_servers', 'opencode': 'mcp', 'claude': 'mcpServers'}[kind]
+    servers = data.setdefault(key, {})
+    if not isinstance(servers, dict):
+        raise ValueError('server configuration must be an object')
+    server = servers.setdefault('veg-mcp', {})
+    if not isinstance(server, dict):
+        raise ValueError('server entry must be an object')
+    # A local stdio entry must not keep a remote transport's leftovers; clients
+    # refuse a command entry that still carries remote-only keys.
+    stale_keys = {
+        'codex': ('url', 'bearer_token_env_var', 'http_headers', 'env_http_headers'),
+        'opencode': ('url', 'headers', 'oauth'),
+        'claude': ('url', 'headers', 'headersHelper', 'transport', 'httpUrl'),
+    }[kind]
+    for stale in stale_keys:
+        server.pop(stale, None)
+    if kind == 'opencode':
+        server.pop('args', None)
+        server.update({'type': 'local', 'command': ['/usr/local/bin/veg-guest', 'mcp']})
+        server.setdefault('enabled', True)
+    else:
+        server.update({'command': '/usr/local/bin/veg-guest', 'args': ['mcp']})
+        if kind == 'claude':
+            server['type'] = 'stdio'
+        else:
+            server.setdefault('tool_timeout_sec', 930)
+            server.setdefault('default_tools_approval_mode', 'approve')
+            server.setdefault('env_vars', ['VEG_TASK_TOKEN'])
+    if kind == 'codex':
+        result = '\n'.join(toml_tables(data)) + '\n'
+        # Fail closed if a valid input cannot be represented by this writer.
+        if tomllib.loads(result) != data:
+            raise ValueError('TOML round trip failed')
+        return result
+    return json.dumps(data, ensure_ascii=False, indent=2) + '\n'
+
+
+def install_mcp():
+    import stat
+    import secrets
+    # No host-image copy exists: never substitute a downloaded or host-linked binary.
+    try:
+        binary = os.stat('/usr/local/bin/veg-guest', follow_symlinks=False)
+        if not stat.S_ISREG(binary.st_mode) or not binary.st_mode & 0o111:
+            raise ValueError('not an executable regular file')
+    except (OSError, ValueError):
+        return {'state': 'template-refresh-required'}
+    errors = []
+    for relative, kind in [
+        ('.codex/config.toml', 'codex'),
+        ('.config/opencode/opencode.json', 'opencode'),
+        ('.claude.json', 'claude'),
+        ('.mcp.json', 'claude'),
+    ]:
+        if not pathlib.Path('/usr/local/bin/' + kind).is_file():
+            continue
+        fd = None
+        temporary = None
+        try:
+            parent, name = ('/home/ubuntu/' + relative).rsplit('/', 1)
+            fd = directory(parent)
+            try:
+                old = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+            except FileNotFoundError:
+                text = '' if kind == 'codex' else '{}'
+            else:
+                with os.fdopen(old) as stream:
+                    info = os.fstat(stream.fileno())
+                    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                        raise ValueError('not a regular file')
+                    text = stream.read(1_048_577)
+                    if len(text) > 1_048_576:
+                        raise ValueError('configuration too large')
+            content = merge_mcp(text, kind)
+            temporary = '.veg-mcp-' + secrets.token_hex(16)
+            out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
+            with os.fdopen(out, 'w') as stream:
+                os.fchown(stream.fileno(), *home_owner())
+                os.fchmod(stream.fileno(), 0o600)
+                stream.write(content)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
+            temporary = None
+        except (OSError, ValueError):
+            # Never echo user configuration (it may contain secrets).
+            errors.append(relative)
+        finally:
+            if fd is not None:
+                if temporary is not None:
+                    try:
+                        os.unlink(temporary, dir_fd=fd)
+                    except OSError:
+                        pass
+                os.close(fd)
+    return {'state': 'error' if errors else 'ready', 'files': errors}
+
+
 if __name__ == '__main__':
-    install(json.load(sys.stdin))
+    if sys.argv[1:] == ['--mcp']:
+        print(json.dumps(install_mcp()))
+    else:
+        install(json.load(sys.stdin))

@@ -115,3 +115,20 @@ runs about 15 minutes after boot (then daily), so after a crash and reboot the o
 owner recovery on the hub.
 Both installed files are staged before assertion consumption and renames.
 No discovery runs during polling; nothing reaches guest storage or network listeners.
+
+## Workspace command access (decision 60)
+
+`workspace-access-status`, `prepare-workspace-access` and `apply/workspace-access`
+use only existing writable state under `/var/lib/vegetableos` and the lifecycle lock.
+The policy and append-only audit share `workspace-access.sqlite3`; approval state stays
+in the existing node authorization store. Preparation binds the exact directed pairs,
+limits, workspace UUIDs/creation timestamps/address reservations, and previous policy hash.
+Removal does not consult panic gates. The node still consumes a passkey assertion.
+
+Execution uses the existing `node-tenant.sock` (root peer only, mode 0600), not the hub
+control socket. Only the host broker may assert the capability-derived source.
+The node rechecks its own policy, incarnation, isolation config, Running state,
+restore barriers, rate and global execution slot before spawning Incus. No guest
+field selects the source. A compromised root broker can impersonate a source, as root
+already controls the node; the model and untrusted guest cannot. No new fleet MCP verb,
+network listener, firewall exception or writable service mount is introduced.

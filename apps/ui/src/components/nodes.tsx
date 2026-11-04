@@ -1,5 +1,6 @@
-import { useMachines } from "@/lib/machines";
 import { RepositoryBinding } from "./repository-binding";
+import { useMachines } from "@/lib/machines";
+import { WorkspaceAccess } from "./workspace-access";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
@@ -290,11 +291,11 @@ export function Workspaces({
   machine?: string;
   headingLevel?: 2 | 3;
 }) {
+  const machines = useMachines();
+  const isHub = machines.data?.some((m) => m.node === node && m.role === "hub") === true;
   const headingId = useId();
   const Heading = headingLevel === 2 ? "h2" : "h3";
   const WorkspaceHeading = headingLevel === 2 ? "h3" : "h4";
-  const machines = useMachines();
-  const isHub = machines.data?.some((m) => m.node === node && m.role === "hub") === true;
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
@@ -337,6 +338,7 @@ export function Workspaces({
   return (
     <section className="machine-work workspace-list" aria-labelledby={headingId} key={node}>
       <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
+      <WorkspaceAccess key={node} node={node} />
       {isHub &&
         data?.orphan_repository_bindings?.map((binding) => (
           <div key={binding.name}>
@@ -357,6 +359,23 @@ export function Workspaces({
                 <p>
                   {machine && `${machine} · `}
                   {workspace.state || "Unknown state"}
+                </p>
+                <p
+                  role={
+                    workspace.mcp_delivery === "error" ||
+                    workspace.mcp_delivery === "template-refresh-required"
+                      ? "alert"
+                      : undefined
+                  }
+                >
+                  VegetableOS MCP:{" "}
+                  {workspace.mcp_delivery === "ready"
+                    ? "Registered"
+                    : workspace.mcp_delivery === "template-refresh-required"
+                      ? "Template refresh required: veg-guest is missing or unusable."
+                      : workspace.mcp_delivery === "error"
+                        ? "Registration failed. Check CLI configuration syntax and paths, then start again. Existing settings were preserved."
+                        : "Not checked. Start this workspace to register the MCP."}
                 </p>
                 {isHub ? (
                   <RepositoryBinding

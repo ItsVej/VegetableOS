@@ -100,7 +100,8 @@ impl Broker {
         }
         let allowed: &[&str] = match r.tool.as_str() {
             "metrics" => &["workspace"],
-            "status" | "checkpoint" | "budget" => &[],
+            "status" | "checkpoint" | "budget" | "list_workspace_peers" => &[],
+            "run_in_workspace" => &["target", "command", "cwd", "timeout_seconds"],
             "request_egress" => &["host", "expires_utc"],
             "request_publish" => &["repo", "branch", "expected_head", "new_head"],
             "ask_owner" => &["message"],
@@ -124,6 +125,17 @@ impl Broker {
             "budget" => Ok(
                 json!({"task_limit":self.config.task_limit,"used":self.task_totals.get(&task).copied().unwrap_or(crate::Limits { dollars_micros:0, tokens:0, requests:0 })}),
             ),
+            "list_workspace_peers" => {
+                Ok(json!({"node_action":"workspace-peers","workspace":workspace}))
+            }
+            "run_in_workspace" => {
+                let request: veg_common::workspace_access::Run =
+                    serde_json::from_value(r.arguments).map_err(|_| "invalid workspace command")?;
+                request.validate()?;
+                Ok(
+                    json!({"node_action":format!("workspace-run {}",serde_json::to_string(&request).map_err(|_| "invalid command")?),"workspace":workspace}),
+                )
+            }
             "metrics" => Ok(json!({"node_action":"metrics","workspace":workspace})),
             "checkpoint" => Ok(json!({"node_action":"checkpoint","workspace":workspace})),
             "ask_owner" => {
@@ -192,6 +204,24 @@ pub(crate) fn node(action: &str, workspace: &str) -> Result<Value> {
     use std::io::{Read, Write};
     let request = match action {
         "identity" if workspace.is_empty() => "identity\n".into(),
+        "workspace-peers" if veg_common::validation::valid_team(workspace) => {
+            format!("workspace-peers ws-{workspace}\n")
+        }
+        action
+            if action.starts_with("workspace-run ")
+                && veg_common::validation::valid_team(workspace) =>
+        {
+            let body = action
+                .strip_prefix("workspace-run ")
+                .ok_or("invalid exec")?;
+            let r: veg_common::workspace_access::Run =
+                serde_json::from_str(body).map_err(|_| "invalid exec")?;
+            r.validate()?;
+            format!(
+                "workspace-run ws-{workspace} {}\n",
+                serde_json::to_string(&r).map_err(|_| "invalid exec")?
+            )
+        }
         "metrics" | "checkpoint" if veg_common::validation::valid_team(workspace) => {
             format!("{action} {workspace}\n")
         }
@@ -200,7 +230,7 @@ pub(crate) fn node(action: &str, workspace: &str) -> Result<Value> {
     let mut stream = std::os::unix::net::UnixStream::connect("/run/vegetableos/node-tenant.sock")
         .map_err(|_| "node unavailable")?;
     stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(120)))
+        .set_read_timeout(Some(std::time::Duration::from_secs(920)))
         .map_err(|_| "node timeout")?;
     stream
         .set_write_timeout(Some(std::time::Duration::from_secs(5)))
@@ -496,6 +526,27 @@ mod tests {
                 .into_bytes()
         };
         assert!(b.tenant("invalid", &call("status", json!({}))).is_err());
+        let command = json!({"target":"ws-beta","command":"pwd"});
+        let result = b
+            .tenant(&token, &call("run_in_workspace", command.clone()))
+            .unwrap();
+        assert_eq!(result["workspace"], "alpha");
+        assert!(
+            result["node_action"]
+                .as_str()
+                .unwrap()
+                .starts_with("workspace-run ")
+        );
+        for key in ["source", "workspace", "task"] {
+            let mut spoof = command.clone();
+            spoof[key] = json!("beta");
+            assert!(b.tenant(&token, &call("run_in_workspace", spoof)).is_err());
+        }
+        assert!(
+            b.tenant(&token, &call("list_workspace_peers", json!({})))
+                .is_ok()
+        );
+
         assert!(
             b.tenant(&token, &call("metrics", json!({"workspace":"beta"})))
                 .is_err()

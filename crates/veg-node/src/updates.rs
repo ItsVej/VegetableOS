@@ -317,7 +317,7 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                         return Ok(None);
                     };
                     if instance["status_code"] == 103 {
-                        return ws::checked_update_instance(project).map(Some);
+                        return ws::checked_refresh_instance(project).map(Some);
                     }
                     Ok(Some(instance))
                 })?;
@@ -451,20 +451,19 @@ pub(crate) fn packages(project: &str, force: bool) -> Result<Value, String> {
     let template = target
         .workspace_template
         .ok_or("signed release has no workspace template")?;
-    let instance = ws::checked_instance(project)?;
+    let instance = ws::checked_refresh_instance(project)?;
     let binding = crate::snapshot::directory(project)?.join("delivered-binding.json");
     require_idle(binding.exists(), force)?;
     ws::validate_refresh_template(&template)?;
     package_steps(
         || {
-            crate::snapshot::capture(
+            crate::snapshot::capture_for_refresh(
                 project,
                 if instance["status_code"] == 103 {
                     crate::snapshot::Kind::Change
                 } else {
                     crate::snapshot::Kind::Clean
                 },
-                &[],
             )?
             .ok_or("checkpoint unavailable")?;
             audit("workspace_checkpoint", None)

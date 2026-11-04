@@ -24,10 +24,13 @@ secrets. The catalog does not write firewall, proxy, port or credential policy.
 ## Codex
 
 The default workspace still includes Codex 0.166.0, now assembled from this
-catalog rather than an independent template recipe. The template's 3.2.0 tool
+catalog rather than an independent template recipe. The template's 3.3.0 tool
 inventory and production smokescreen policy are unchanged. The launcher and
-broker-only provider configuration, including `veg-mcp`, are byte-for-byte
-migrated from 3.2.0. Codex adds no proxy egress, ports or credential requirements;
+broker-only provider configuration are migrated from 3.2.0. Since 3.3.0 the
+recipe also installs the package's `codex-code-mode-host`, which Codex uses to
+run every tool call, and approves `veg-mcp` tools by default: the node enforces
+the owner's policy on each call, and Codex's per-call prompt cannot be answered
+by a non-interactive agent. Codex adds no proxy egress, ports or credential requirements;
 `VEG_TASK_TOKEN` remains the existing scoped host capability.
 
 `python3 recipes/stage.py target/template/cache target/template/codex-recipe`

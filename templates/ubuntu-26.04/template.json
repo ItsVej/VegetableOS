@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "version": "3.2.0",
+  "version": "3.3.0",
   "architecture": "x86_64",
   "source_date_epoch": 1793232000,
   "tools": [

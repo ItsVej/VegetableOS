@@ -36,6 +36,9 @@ remote_control = false
 skill_mcp_dependency_install = false
 
 [mcp_servers.veg-mcp]
+# The node enforces owner policy on every call; Codex never asks per call.
+default_tools_approval_mode = "approve"
+tool_timeout_sec = 930
 command = "/usr/local/bin/veg-guest"
 args = ["mcp"]
 env_vars = ["VEG_TASK_TOKEN"]

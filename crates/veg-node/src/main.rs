@@ -11,6 +11,7 @@ mod export;
 mod fleet_mcp;
 mod garm;
 mod github;
+mod guest_mcp;
 mod incus;
 mod init;
 mod instructions;
@@ -32,6 +33,7 @@ mod template;
 mod updates;
 mod vsock;
 mod workspace;
+mod workspace_access;
 mod workspace_delete;
 
 #[allow(clippy::too_many_lines)] // Keep the closed CLI dispatch together.

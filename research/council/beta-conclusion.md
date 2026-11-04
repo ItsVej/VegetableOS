@@ -496,6 +496,7 @@ All of the following must hold.
     guidance. Neither the fleet MCP nor the Assistant, a guest or the tenant MCP can change them.
     This extends decision 4 only for these owner-session settings; it grants no policy or network
     envelope expansion. See [the runbook](../../docs/runbooks/skills-instructions.md).
+60. **Workspace command access (2026-11-04, founder decision).** Agents may run commands in another workspace only through the VegetableOS tenant MCP. The owner configures standing directed permissions once; adding or widening these permissions requires node-verified passkey approval binding the exact pairs and limits. There are no per-call grants. Commands run as ubuntu in the target, so the source gets everything the target can do: its `/run/veg-task-token` (model access and budget, tenant tools, outgoing workspace permissions), its approved egress and T3 sign-in in opted-in workspaces, and its files and any credentials stored in it. Access chains: A → B plus B → C lets A reach C. Revoke every remaining path to remove reach; revocation does not undo copied tokens or external effects. Commands run as the target guest's ubuntu user through host-side Incus exec. There is never a network path or SSH keys between VMs. Every command is audited. The beta restricts pairs to the same node; cross-node execution needs a separately authenticated relay design and is not enabled.
 
 ## Post-beta queue
 

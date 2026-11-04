@@ -2,13 +2,14 @@
 # Appended to the full egress suite in its fresh disposable node/workspace.
 set -euo pipefail
 policy="/etc/vegetableos/egress/ubuntu-26.04-$version.json"
-# egress.sh restored the production 3.2.0 policy; catalog installation cannot alter it.
-[[ $version == 3.2.0 ]]
+# egress.sh restored the production 3.3.0 policy; catalog installation cannot alter it.
+[[ $version == 3.3.0 ]]
 before=$(sha256sum "$policy")
 nft_before=$(nft -s list ruleset | sha256sum)
 # Prove this is a catalog install, even when the default template includes Codex.
-incus exec ws-alpha -- rm -f /usr/local/bin/codex /usr/local/libexec/codex
+incus exec ws-alpha -- rm -f /usr/local/bin/codex /usr/local/libexec/codex /usr/local/libexec/codex-code-mode-host
 incus exec ws-alpha -- test ! -e /usr/local/bin/codex
+incus exec ws-alpha -- test ! -e /usr/local/libexec/codex-code-mode-host
 pin=$(cat /run/workspace-input/recipe.sha256)
 veg-node recipe-stage /run/workspace-input/recipe-input "$pin" /run/verified-codex
 incus file push -r /run/verified-codex ws-alpha/run/

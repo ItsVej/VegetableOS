@@ -71,6 +71,7 @@ class InstallTest(unittest.TestCase):
                 shutil.copyfile(ROOT / name, source / name)
             members = {
                 'package/vendor/linux/bin/codex': b'synthetic codex binary',
+                'package/vendor/linux/bin/codex-code-mode-host': b'synthetic code-mode host',
                 'package/LICENSE': b'archive license',
                 'package/voice/NOTICE': b'archive notice',
                 'package/voice/third-party/COPYRIGHT': b'archive copyright',
@@ -86,6 +87,7 @@ class InstallTest(unittest.TestCase):
             subprocess.run([sys.executable, str(source / 'install.py'), str(root)], check=True)
             expected = {
                 'usr/local/libexec/codex': members['package/vendor/linux/bin/codex'],
+                'usr/local/libexec/codex-code-mode-host': members['package/vendor/linux/bin/codex-code-mode-host'],
                 'usr/local/bin/codex': (ROOT / 'codex-launch.py').read_bytes(),
                 'etc/vegetableos/codex.toml': (ROOT / 'codex.toml').read_bytes(),
                 'usr/share/doc/vegetableos/codex/LICENSE': (ROOT / 'codex.LICENSE').read_bytes(),
@@ -102,10 +104,11 @@ class InstallTest(unittest.TestCase):
                 self.assertEqual(config['mcp_servers']['veg-mcp']['command'], '/usr/local/bin/veg-guest')
                 self.assertEqual(config['mcp_servers']['veg-mcp']['args'], ['mcp'])
                 self.assertEqual(config['mcp_servers']['veg-mcp']['env_vars'], ['VEG_TASK_TOKEN'])
+                self.assertEqual(config['mcp_servers']['veg-mcp']['default_tools_approval_mode'], 'approve')
             # Exact installed file set proves notices stay under doc/ and bundled runtimes stay out.
             installed = {str(p.relative_to(root)): p.read_bytes() for p in root.rglob('*') if p.is_file()}
             self.assertEqual(installed, expected)
-            for name in ('usr/local/libexec/codex', 'usr/local/bin/codex'):
+            for name in ('usr/local/libexec/codex', 'usr/local/libexec/codex-code-mode-host', 'usr/local/bin/codex'):
                 self.assertEqual((root / name).stat().st_mode & 0o777, 0o755)
 
 

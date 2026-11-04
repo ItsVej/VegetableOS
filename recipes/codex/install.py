@@ -13,6 +13,12 @@ with tarfile.open(source / 'codex-0.166.0-linux-x64.tgz') as archive:
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(archive.extractfile(binaries[0]).read())
     target.chmod(0o755)
+    # Codex runs every tool call, including MCP tools, through its code-mode host.
+    hosts = [m for m in archive if m.isfile() and Path(m.name).name == 'codex-code-mode-host']
+    assert len(hosts) == 1, 'expected exactly one Codex code-mode host'
+    target = root / 'usr/local/libexec/codex-code-mode-host'
+    target.write_bytes(archive.extractfile(hosts[0]).read())
+    target.chmod(0o755)
     for member in archive:
         name = Path(member.name)
         if member.isfile() and any(word in part.lower() for part in name.parts for word in ('license', 'licence', 'notice', 'copyright')):

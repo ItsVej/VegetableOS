@@ -1,3 +1,4 @@
+import { accessWarning, type AccessPair, workspaceReach } from "./workspace-access";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
@@ -66,6 +67,38 @@ export function ApprovalScreen({
     return <p role="alert">Invalid operation. Refusing to sign.</p>;
   }
   const op = pending.operation;
+  let accessPairs: AccessPair[] | undefined;
+  if (op.kind === "workspace-access") {
+    try {
+      accessPairs = JSON.parse(op.parameters.policy ?? "null").policy.pairs;
+      if (
+        !Array.isArray(accessPairs) ||
+        accessPairs.length > 64 ||
+        !accessPairs.every(
+          (p) =>
+            p &&
+            typeof p.source === "string" &&
+            typeof p.target === "string" &&
+            /^ws-[a-z][a-z0-9-]*$/.test(p.source) &&
+            /^ws-[a-z][a-z0-9-]*$/.test(p.target) &&
+            p.source !== p.target &&
+            Number.isInteger(p.timeout_seconds) &&
+            p.timeout_seconds >= 1 &&
+            p.timeout_seconds <= 900 &&
+            Number.isInteger(p.output_bytes) &&
+            p.output_bytes >= 1 &&
+            p.output_bytes <= 8192 &&
+            Number.isInteger(p.calls_per_minute) &&
+            p.calls_per_minute >= 1 &&
+            p.calls_per_minute <= 30 &&
+            p.concurrency === 1,
+        )
+      )
+        throw new Error();
+    } catch {
+      return <p role="alert">Invalid workspace access policy. Refusing to sign.</p>;
+    }
+  }
   let updateNodes: string[] = [];
   if (op.kind === "os-update") {
     try {
@@ -285,6 +318,36 @@ export function ApprovalScreen({
               ) : (
                 <p>This removes the T3 Connect network exceptions. Revoke the T3 login separately.</p>
               )}
+            </div>
+          )}
+          {accessPairs && (
+            <div>
+              <h3>Workspace access</h3>
+              <p>These pairs replace all standing workspace command permissions on this machine.</p>
+              <p>{accessWarning}</p>
+              {[...new Set(accessPairs.map((p) => p.source))].sort().map((source) => (
+                <p key={`reach:${source}`}>
+                  {visibleText(source, true)} can reach (directly or through other workspaces):{" "}
+                  {workspaceReach(accessPairs, source)
+                    .map((t) => visibleText(t, true))
+                    .join(", ")}
+                  .
+                </p>
+              ))}
+              {accessPairs.length ? (
+                accessPairs.map((p) => (
+                  <p key={`${p.source}:${p.target}`}>
+                    Agents in {visibleText(p.source, true)} can run any command as ubuntu in{" "}
+                    {visibleText(p.target, true)}. Up to {p.timeout_seconds} seconds, {p.output_bytes} output
+                    bytes and {p.calls_per_minute} calls per minute. No per-call grants.
+                  </p>
+                ))
+              ) : (
+                <p>Remove all workspace command permissions.</p>
+              )}
+              <p>
+                Same machine only. No network access or SSH keys between workspaces. Every command is audited.
+              </p>
             </div>
           )}
           {modelLimits && (
