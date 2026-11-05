@@ -602,3 +602,72 @@ All use `/usr/local/bin/veg-guest mcp`, which reads the existing task capability
 provisioning channel; refresh existing templates to obtain new registrations.
 
 A compromised workspace can reach every other workspace on its node. Commands run as ubuntu in the target, exposing its files, any credentials stored there, task capability, model access, tenant tools, approved egress and T3 sign-in. Stop or delete the compromised workspace and rotate copied credentials; stopping access does not undo copied tokens or external effects.
+
+## Network
+
+The built-in tenant MCP's same-node peer access remains available with all boxes
+off (decision 67). **Allow other workspaces** adds direct VM-to-VM network access;
+it does not control the broker-mediated tenant MCP path. Cross-node tenant MCP
+access stays disabled.
+
+Each workspace has three **Network** checkboxes in Canopy, all off by default:
+
+- **Allow other workspaces** permits direct IPv4 access to workspace VMs on the
+  same node. A compromised workspace could attack those VMs.
+- **Allow local network** permits IPv4 access to other private LAN hosts (RFC 1918).
+  A compromised workspace could attack your other devices.
+- **Allow internet** permits general public IPv4 outbound traffic. A compromised
+  workspace could exfiltrate data or attack public services.
+
+For a public remote MCP server configured under **Set up → MCP servers**, enable
+**Allow internet** here; saving a server never changes these permissions. Private
+LAN endpoints instead need **Allow local network**; direct peer VM endpoints need
+**Allow other workspaces**. Control-plane exclusions apply to every transport.
+The existing allowlisting proxy stays restricted. If a harness routes remote MCP
+HTTP through that proxy, add only the MCP destination to its `NO_PROXY`/`no_proxy`
+in T3 Code so it uses the allowed direct path. Preserve the existing loopback and
+broker bypass entries; never copy owner-session cookies into the workspace.
+
+Only the signed-in owner can change these settings, without another passkey
+(decision 65). The Assistant, fleet MCP, tenant MCP and guests cannot change them.
+Each request records its previous and requested settings in the host ledger before
+any policy write (`network-ABC-to-XYZ`: peer, LAN, internet bits in that order). After a confirmation, changes stop the workspace; start it again to continue. Settings
+persist across boot and are reapplied before workspace start. Candidate rules must pass `nft -c` before persistence;
+a failed installation restores the previous settings and keeps the VM stopped. Deleting a workspace
+removes its settings. IPv6 stays blocked. Public DNS resolvers (1.1.1.1 and 9.9.9.9) are configured
+only when internet access is enabled.
+
+The implementation uses direct routing with host NAT, leaving the broker and
+allowlisting proxy unchanged. A fixed service enables forwarding on the workspace
+bridge only while a grant needs it, and on host uplinks only while LAN or internet
+is enabled. VLAN and bond uplinks are supported; other guest bridges stay disabled. Host inet TCP/UDP INPUT/OUTPUT rules remain unchanged: only the
+existing exact broker, proxy and owner-initiated SSH exceptions apply. Forwarded
+TCP/UDP excludes the fixed control-plane ports everywhere, including hub/node
+APIs, bootstrap/adoption, SSH, Incus, broker admin, CLIProxyAPI management and
+cloudflared. The hub root service supplies its current addresses and pinned adoption
+bind to the node; each workspace grant excludes those addresses on every port,
+including HTTPS bootstrap/adoption. Browser input cannot set those exclusions.
+Only related ICMP routing errors for an allowed original flow may return from the
+host or an upstream router, so path-MTU discovery works. Other guest classes stay excluded. Decision 58's separately approved
+T3 Connect exception remains independent. LAN permission does not expose the
+VegetableOS host control planes.
+
+Reserve the hub's LAN address in DHCP (or use a static address). Grants pin the hub
+addresses captured when settings are saved, including the fixed adoption bind.
+Before deliberately changing a hub address, stop workspaces and refresh their
+Network settings against the new address before starting them again.
+
+The owner CLI uses the same HTTPS session API as Canopy:
+
+```sh
+export VEG_OWNER_URL=https://your-owner-domain.example
+export VEG_OWNER_NODE=your-node
+export VEG_OWNER_COOKIE_JAR=/path/to/private-browser-cookie-jar
+veg workspace network show demo
+veg workspace network allow demo internet
+veg workspace network deny demo local-network
+```
+
+Export a current signed-in browser cookie jar, including Access cookies, and keep
+it private on the owner's computer. Never copy it into a workspace. `show` includes
+the generated nftables JSON for inspection, without changing the host firewall.

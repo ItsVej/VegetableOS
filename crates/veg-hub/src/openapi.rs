@@ -140,6 +140,13 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace"],"properties":{"workspace":{"type":"string"}}}}}});
     spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
+    let network = json!({"type":"object","additionalProperties":false,"required":["other_workspaces","local_network","internet"],"properties":{"other_workspaces":{"type":"boolean"},"local_network":{"type":"boolean"},"internet":{"type":"boolean"}}});
+    spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"]["post"]["requestBody"] =
+        json!({"required":true,"content":{"application/json":{"schema":network.clone()}}});
+    for method in ["get", "post"] {
+        spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"][method]["responses"]["200"]
+            ["content"] = json!({"application/json":{"schema":{"type":"object","required":["workspace","policy"],"properties":{"workspace":{"type":"string"},"policy":network,"rules":{"type":"array","items":{"type":"object","additionalProperties":true}},"restart_required":{"type":"boolean"}}}}});
+    }
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace","enabled"],"properties":{"workspace":{"type":"string"},"enabled":{"type":"boolean"}}}}}});
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});

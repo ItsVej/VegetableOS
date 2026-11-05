@@ -552,10 +552,11 @@ fn reservation_matches(text: &str, project: &str, allow_old: bool) -> Result<boo
         && identity == json!({"workspace":project,"template":template}))
 }
 
-fn network_script(address: &str) -> String {
+fn network_script(address: &str, internet: bool) -> String {
+    let resolvers = if internet { "1.1.1.1, 9.9.9.9" } else { "" };
     // netplan apply can return before networkd assigns the static address.
     format!(
-        "set -eu; mkdir -p /etc/netplan /etc/cloud/cloud.cfg.d; printf '%s\n' 'network:' '  config: disabled' > /etc/cloud/cloud.cfg.d/99-vegetableos-network.cfg; rm -f /etc/netplan/50-cloud-init.yaml; printf '%s\n' 'network:' '  version: 2' '  ethernets:' '    veg:' '      match:' '        name: \"e*\"' '      optional: true' '      dhcp4: false' '      dhcp6: false' '      accept-ra: false' '      link-local: []' '      addresses: [{address}/16]' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply > /run/vegetableos-network.log 2>&1; ip -4 -o addr show | grep -Fq 'inet {address}/16 '"
+        "set -eu; mkdir -p /etc/netplan /etc/cloud/cloud.cfg.d; printf '%s\n' 'network:' '  config: disabled' > /etc/cloud/cloud.cfg.d/99-vegetableos-network.cfg; rm -f /etc/netplan/50-cloud-init.yaml; printf '%s\n' 'network:' '  version: 2' '  ethernets:' '    veg:' '      match:' '        name: \"e*\"' '      optional: true' '      dhcp4: false' '      dhcp6: false' '      accept-ra: false' '      link-local: []' '      addresses: [{address}/32]' '      nameservers:' '        addresses: [{resolvers}]' '      routes:' '        - to: default' '          via: 10.231.0.1' '          on-link: true' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply > /run/vegetableos-network.log 2>&1; ip -4 -o addr show | grep -Fq 'inet {address}/32 '"
     )
 }
 
@@ -568,7 +569,7 @@ fn configure_network(project: &str) -> Result<(), String> {
     // guest listener. The root-owned netplan survives guest reboot.
     // Remove cloud-init's earlier matching definition and prevent its regeneration.
     let address = network_address(project)?;
-    let script = network_script(&address);
+    let script = network_script(&address, crate::workspace_network::read(project)?.internet);
     let name = format!("ws-{project}");
     for _ in 0..120 {
         if command(
@@ -854,6 +855,7 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
             }
             crate::changes_runtime::forget(project)?;
             crate::t3_connect::forget(project)?;
+            crate::workspace_network::forget(project)?;
             // Reservations are permanent tombstones: holes break linear probing.
             crate::t3_access::sync()?;
             crate::net::ensure()?;
@@ -1327,10 +1329,10 @@ mod tests {
         for (addresses, ready) in [
             ("", false),
             ("2: eth0 inet 10.231.0.20/16 scope global eth0", false),
-            ("2: eth0 inet 10.231.0.2/16 scope global eth0", true),
+            ("2: eth0 inet 10.231.0.2/32 scope global eth0", true),
         ] {
             let dir = tempfile::tempdir().unwrap();
-            let script = network_script("10.231.0.2")
+            let script = network_script("10.231.0.2", false)
                 .replace("/etc/", &format!("{}/etc/", dir.path().display()))
                 .replace("/run/", &format!("{}/run/", dir.path().display()));
             fs::create_dir(dir.path().join("run")).unwrap();

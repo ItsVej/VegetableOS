@@ -33,6 +33,8 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/status"),
     ("get", "/owner/nodes/{node}/start-work"),
     ("post", "/owner/nodes/{node}/t3-connect"),
+    ("get", "/owner/nodes/{node}/workspaces/{name}/network"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/network"),
     ("post", "/owner/nodes/{node}/workspace-delete"),
     ("post", "/owner/nodes/{node}/workspaces"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
@@ -91,6 +93,10 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/nodes/{node}/assistant-setup") => get(assistant_status),
             ("get", "/owner/nodes/{node}/start-work") => get(start_work),
             ("post", "/owner/nodes/{node}/t3-connect") => post(t3_connect),
+            ("get", "/owner/nodes/{node}/workspaces/{name}/network") => get(workspace_network_show),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/network") => {
+                post(workspace_network_set)
+            }
             ("post", "/owner/nodes/{node}/workspace-delete") => post(delete_workspace),
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
@@ -277,6 +283,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/ledgers"
             | "/owner/nodes/{node}/bot"
             | "/owner/metrics"
+            | "/owner/nodes/{node}/workspaces/{name}/network"
             | "/owner/nodes/{node}/metrics"
             | "/owner/nodes/{node}/workspaces/{workspace}/metrics"
             | "/owner/tasks"
@@ -295,6 +302,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/github-connect"
             | "/owner/nodes/{node}/assistant-setup"
             | "/owner/nodes/{node}/t3-connect"
+            | "/owner/nodes/{node}/workspaces/{name}/network"
             | "/owner/nodes/{node}/workspace-delete"
             | "/owner/nodes/{node}/workspaces"
             | "/owner/nodes/{node}/workspaces/{name}/start"
@@ -1636,6 +1644,47 @@ mod github_route_tests {
     }
 }
 
+async fn workspace_network_show(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+) -> Result<Value> {
+    node(s, n, vec!["workspace-network-show".into(), name]).await
+}
+async fn workspace_network_set(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+    Json(policy): Json<Value>,
+) -> Result<Value> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Policy {
+        other_workspaces: bool,
+        local_network: bool,
+        internet: bool,
+    }
+    let parsed: Policy =
+        serde_json::from_value(policy.clone()).map_err(|_| error("invalid network policy"))?;
+    let policy = json!({"other_workspaces":parsed.other_workspaces,"local_network":parsed.local_network,"internet":parsed.internet});
+    let identity: Value =
+        serde_json::from_slice(&std::fs::read(local_paths().0).map_err(error)?).map_err(error)?;
+    let hub = identity["node_id"]
+        .as_str()
+        .ok_or_else(|| error("hub identity unavailable"))?;
+    let controls = local_node(hub.into(), vec!["network-control-addresses".into()]).await?;
+    let addresses = controls["addresses"]
+        .as_array()
+        .ok_or_else(|| error("hub control addresses unavailable"))?;
+    node(
+        s,
+        n,
+        vec![
+            "workspace-network-set".into(),
+            json!({"workspace":name,"policy":policy,"control_addresses":addresses}).to_string(),
+        ],
+    )
+    .await
+}
+
 async fn t3_connect(
     State(s): State<Shared>,
     Path(n): Path<String>,
@@ -1790,5 +1839,41 @@ mod models_tests {
             }
         });
         tokio::join!(server, client);
+    }
+}
+
+#[cfg(test)]
+mod workspace_network_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[tokio::test]
+    async fn network_mutation_pins_root_addresses_and_refuses_browser_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = dir.path().join("identity.json");
+        std::fs::write(&identity, r#"{"node_id":"hub"}"#).unwrap();
+        let socket = dir.path().join("control.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        LOCAL_PATHS.scope((identity,socket), async {
+            let server = async {
+                for verb in ["network-control-addresses","workspace-network-set"] {
+                    let (mut stream,_) = listener.accept().await.unwrap();
+                    let mut bytes = Vec::new();
+                    stream.read_to_end(&mut bytes).await.unwrap();
+                    let args: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(args[0],verb);
+                    if verb == "workspace-network-set" {
+                        let body: Value = serde_json::from_str(args[1].as_str().unwrap()).unwrap();
+                        assert_eq!(body["control_addresses"],json!(["192.168.1.2","93.184.216.34"]));
+                        assert_eq!(body["workspace"],"demo");
+                    }
+                    let result = if verb == "network-control-addresses" {json!({"addresses":["192.168.1.2","93.184.216.34"]})} else {json!({"policy":{"other_workspaces":false,"local_network":true,"internet":true},"restart_required":true})};
+                    stream.write_all(json!({"result":result}).to_string().as_bytes()).await.unwrap();
+                }
+            };
+            let client = workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Json(json!({"other_workspaces":false,"local_network":true,"internet":true})));
+            let ((),result) = tokio::time::timeout(std::time::Duration::from_secs(3), async {tokio::join!(server,client)}).await.unwrap();
+            assert!(result.is_ok(),"{result:?}");
+            assert!(workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Json(json!({"other_workspaces":false,"local_network":true,"internet":true,"control_addresses":[]}))).await.is_err());
+        }).await;
     }
 }

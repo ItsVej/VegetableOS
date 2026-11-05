@@ -519,6 +519,13 @@ mod tests {
             b.tenant(&token, &call("status", json!({}))).unwrap()["workspace"],
             "alpha"
         );
+        for forbidden in [
+            "workspace-network-set",
+            "workspace_network",
+            "allow_internet",
+        ] {
+            assert!(b.tenant(&token, &call(forbidden, json!({}))).is_err());
+        }
         let result = b.tenant(&token, &call("request_publish", json!({"repo":"owner/repo","branch":"agent/task","expected_head":"0".repeat(40),"new_head":"a".repeat(40)}))).unwrap();
         assert_eq!(result["state"], "pending");
         let rows = b.ledger.records_for_day(crate::now() / 86400).unwrap();

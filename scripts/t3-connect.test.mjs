@@ -45,14 +45,15 @@ test("T3 service environment is exact, idempotent and removed on disable", () =>
     assert.equal(statSync(file).ino, before.ino);
     assert.equal(statSync(file).mtimeMs, before.mtimeMs);
     assert.equal(statSync(file).mode & 0o777, 0o600);
-    assert.equal(
-      readFileSync(`${root}/routes`, "utf8"),
-      "route replace 198.41.192.0/24 via 10.231.0.1\nroute replace 198.41.200.0/24 via 10.231.0.1\n".repeat(
-        2,
-      ),
-    );
+    // The /32 guest already has an on-link default route; enabling T3 must
+    // not try to install off-link gateway routes of its own.
+    assert.throws(() => statSync(`${root}/routes`));
     run("disable");
     assert.throws(() => statSync(file));
+    assert.equal(
+      readFileSync(`${root}/routes`, "utf8"),
+      "route del 198.41.192.0/24\nroute del 198.41.200.0/24\n",
+    );
     run("disable");
   } finally {
     rmSync(root, { recursive: true, force: true });

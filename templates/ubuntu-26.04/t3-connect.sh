@@ -11,8 +11,7 @@ if [ "$1" = enable ]; then
   install -d /etc/profile.d
   { printf '%s\n' 'if [ "$(id -un)" = ubuntu ]; then' 'set -a'; cat "$file"; printf '%s\n' 'set +a' 'fi'; } > /etc/profile.d/vegetableos-t3-connect.sh
   chmod 0644 /etc/profile.d/vegetableos-t3-connect.sh
-  ip route replace 198.41.192.0/24 via 10.231.0.1
-  ip route replace 198.41.200.0/24 via 10.231.0.1
+  # The host-provisioned on-link default route also carries the pinned edge ranges.
   install -d /etc/systemd/resolved.conf.d
   printf '[Resolve]\nDNS=10.231.0.1:5354\nDomains=~argotunnel.com\nFallbackDNS=\n' > /etc/systemd/resolved.conf.d/vegetableos-t3.conf
 else

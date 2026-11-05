@@ -16,6 +16,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if args.first().map(String::as_str) == Some("skills") {
         return crate::instructions::run(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == "network") {
+        return network(&args[1..]);
+    }
     if let Some("ssh-config") = args.first().map(String::as_str) {
         return handle_ssh_config(&args[1..]);
     }
@@ -584,6 +587,102 @@ fn uninstall_workspace_ssh_config(config_file: &Path, project: &str) -> Result<(
             config_file.display()
         );
     }
+    Ok(())
+}
+
+// Use an exported browser cookie jar, so the CLI has exactly the same owner
+// session and Access checks as Canopy. No node-local mutation bypass.
+fn network(args: &[String]) -> Result<(), String> {
+    let (action, name, box_name) = match args {
+        [action, name] if action == "show" => (action.as_str(), name.as_str(), None),
+        [action, name, box_name] if action == "allow" || action == "deny" => {
+            (action.as_str(), name.as_str(), Some(box_name.as_str()))
+        }
+        _ => {
+            return Err(concat!(
+                "usage: veg workspace network show NAME; ",
+                "allow|deny NAME other-workspaces|local-network|internet ",
+                "(VEG_OWNER_URL, VEG_OWNER_NODE and VEG_OWNER_COOKIE_JAR required)"
+            )
+            .into());
+        }
+    };
+    if !valid_project(name) {
+        return Err("invalid workspace name".into());
+    }
+    let base = std::env::var("VEG_OWNER_URL").map_err(|_| "VEG_OWNER_URL required")?;
+    let url = url::Url::parse(&base).map_err(|_| "invalid owner URL")?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("owner URL must be an HTTPS origin".into());
+    }
+    let node = std::env::var("VEG_OWNER_NODE").map_err(|_| "VEG_OWNER_NODE required")?;
+    if !veg_common::validation::valid_dns(&node, false) {
+        return Err("invalid node".into());
+    }
+    let jar = std::env::var("VEG_OWNER_COOKIE_JAR").map_err(|_| "VEG_OWNER_COOKIE_JAR required")?;
+    let endpoint = format!(
+        "{}/owner/nodes/{node}/workspaces/{name}/network",
+        base.trim_end_matches('/')
+    );
+    let call = |body: Option<String>| -> Result<String, String> {
+        let mut command = std::process::Command::new("/usr/bin/curl");
+        command.args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "60",
+            "--cookie",
+            &jar,
+            &endpoint,
+        ]);
+        if let Some(body) = body {
+            command.args([
+                "--header",
+                "Content-Type: application/json",
+                "--data",
+                &body,
+            ]);
+        }
+        let out = command.output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(
+                "owner API request failed; sign in to Canopy and export a current cookie jar"
+                    .into(),
+            );
+        }
+        String::from_utf8(out.stdout).map_err(|e| e.to_string())
+    };
+    let current = call(None)?;
+    if action == "show" {
+        println!("{current}");
+        return Ok(());
+    }
+    let field = match box_name {
+        Some("other-workspaces") => "other_workspaces",
+        Some("local-network") => "local_network",
+        Some("internet") => "internet",
+        _ => return Err("invalid network permission".into()),
+    };
+    let mut value: serde_json::Value = serde_json::from_str(&current).map_err(|e| e.to_string())?;
+    let policy = value
+        .get_mut("policy")
+        .and_then(serde_json::Value::as_object_mut)
+        .ok_or("network policy missing")?;
+    policy.insert(field.into(), serde_json::json!(action == "allow"));
+    println!(
+        "{}",
+        call(Some(
+            serde_json::to_string(policy).map_err(|e| e.to_string())?
+        ))?
+    );
     Ok(())
 }
 

@@ -12,6 +12,7 @@ import { Icon } from "./shell";
 import type { Setup } from "./start-work";
 import { Button } from "./ui/button";
 import { type Machine, VegIcon } from "./vegetables";
+import { WorkspaceNetwork } from "./workspace-network";
 import { WorkspaceAction } from "./workspace-action";
 import { WorkspaceDelete } from "./workspace-delete";
 import { DesktopConnectionGuide } from "./desktop-connection-guide";
@@ -344,6 +345,7 @@ export function Workspaces({
               <li key={workspace.name}>
                 <WorkspaceHeading>{workspace.name}</WorkspaceHeading>
                 <WorkspaceSetup target={`${node}/${workspace.name}`} />
+                <WorkspaceNetwork node={node} workspace={workspace.name} />
                 <p>
                   {machine && `${machine} · `}
                   {workspace.state || "Unknown state"}

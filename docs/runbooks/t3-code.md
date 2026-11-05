@@ -326,3 +326,8 @@ The ProBook bench gate is `mise run check:bench`; its `test:netns` task sets `VE
 isolated nft support fails rather than skipping the packet-path checks.
 
 Workspace work uses fleet MCP `start_work` / `stop_work` directly (decision 64), without task templates or spending budgets. Model usage remains read-only in the ledger.
+
+Workspace network controls install an on-link default route for the guest /32.
+T3 Connect uses that route for its pinned edge ranges. This provisioning script
+update invalidates pending T3 Connect approvals bound to the previous script
+digest; prepare them again after updating. Existing grants remain host-owned.

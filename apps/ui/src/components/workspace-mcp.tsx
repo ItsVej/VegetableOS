@@ -127,7 +127,8 @@ export function WorkspaceMcp({ workspace }: { workspace: string }) {
     <section aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`}>MCP servers</h3>
       <p>
-        Remote endpoints need internet access for this workspace. This setting does not open network access.
+        For public remote endpoints, enable “Allow internet” in this workspace’s Network section. Saving MCP
+        servers does not open network access.
       </p>
       <p>
         Remote entries accept at most one environment name for bearer authentication and require HTTPS. Legacy
@@ -143,7 +144,8 @@ export function WorkspaceMcp({ workspace }: { workspace: string }) {
           <ul>
             {Object.entries(query.data.workspace_mcp?.[workspace] ?? {}).map(([key, value]) => (
               <li key={key}>
-                {key} ({value.type}) {value.type === "remote" && "— needs internet access for this workspace"}
+                {key} ({value.type}){" "}
+                {value.type === "remote" && "— needs “Allow internet” in Network for public endpoints"}
                 {value.type !== "catalog" && !!value.env_names?.length && (
                   <p>Set these in T3 Code for this workspace: {value.env_names.join(", ")}</p>
                 )}

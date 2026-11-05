@@ -424,3 +424,26 @@ Residual risks (accepted for the beta):
 
 - The hub unit uses `StandardInput=socket` for the adoption socket. If that socket unit itself fails to start (for example, port 443 already taken on the chosen address), systemd will not start the hub. Bootstrap and fence failures degrade to "adoption disabled" as intended; `FreeBind=yes` and `Wants=` make the remaining case unlikely.
 - Unauthenticated LAN hellos and provisioning deliveries share one root signing budget (4 concurrent, 32 per second). A LAN peer can delay adoption deliveries but cannot stall the owner API, the node API or panic.
+
+## Workspace network exception (decision 65)
+
+The signed-in owner session may change the three per-workspace network checkboxes
+without another passkey. This is the explicit exception to invariants 3 and 4;
+it grants no authority to the Assistant, fleet MCP, tenant MCP or guests. Every
+change is recorded before persistence in the node ledger. Each enabled box widens
+what a compromised workspace can reach: other workspace VMs, other private LAN
+devices, or public internet destinations. See [workspace network](workspaces.md#network).
+
+The host fence remains deterministic. The exact broker/proxy and owner SSH rules
+remain the only host inet TCP/UDP INPUT/OUTPUT exceptions. Direct routing adds no host listener.
+Forwarded control service ports are excluded for every permission, even on hub and
+node LAN addresses. The hub root service additionally supplies its interface
+addresses and pinned adoption bind for an all-port exclusion (including 443).
+The node validates and persists these exclusions with the grant. The hub requires
+a DHCP reservation or static address; address changes require stopping workspaces
+and refreshing their Network settings before restarting them. Browser JSON
+cannot override them. Scoped related ICMP routing errors are permitted for active grants. IPv6 and
+other guest-class networks remain denied. Non-workspace transit routing stays blocked. Unchecking
+stops the VM and atomically removes its forwarding rules; there is no general
+established-connection bypass. A failed update leaves the VM stopped. Restore
+still covers the local disk only, not data already sent or remote effects.

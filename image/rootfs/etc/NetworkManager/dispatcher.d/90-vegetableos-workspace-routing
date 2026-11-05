@@ -1,0 +1,10 @@
+#!/usr/bin/bash
+# NetworkManager may reset per-interface forwarding on reconnect.
+set -eu
+case "${2:-}" in
+    up|dhcp4-change)
+        [ -d /sys/class/net/vegbr-ws ] || exit 0
+        /usr/sbin/nft list table inet veg_workspace >/dev/null 2>&1 || exit 0
+        /usr/bin/systemctl start vegetableos-workspace-routing.service
+        ;;
+esac

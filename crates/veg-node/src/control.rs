@@ -176,6 +176,7 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             "adoption-fence"
                 | "panic"
                 | "start-work-status"
+                | "network-control-addresses"
                 | "prepare-model-route"
                 | "prepare-github-connect"
                 | "assistant-status"
@@ -248,6 +249,13 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         [verb, action, owner] if verb == "model-login" => crate::model_login::valid(action, owner),
         [verb, body] if verb == "prepare-workspace-delete" => {
             serde_json::from_str::<crate::workspace_delete::Request>(body)
+                .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
+        }
+        [verb, name] if verb == "workspace-network-show" => {
+            crate::workspace::validate_name(name).is_ok()
+        }
+        [verb, body] if verb == "workspace-network-set" => {
+            serde_json::from_str::<crate::workspace_network::Request>(body)
                 .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
         }
         [verb, body] if verb == "prepare-t3-connect" => {
@@ -342,6 +350,7 @@ fn request(socket: &mut UnixStream) -> Result<Value, String> {
 // Verbs only the local hub may send over the peer-checked socket. The fleet relay runs
 // `veg-node control` on remote nodes and must never reach them.
 const LOCAL_ONLY: &[&str] = &[
+    "network-control-addresses",
     "bootstrap",
     "adoption-fence",
     "adoption-mint",
@@ -942,4 +951,14 @@ fn delete_is_only_available_as_an_owner_passkey_operation() {
     ] {
         assert!(validate(&["prepare-workspace-delete".into(), body.into()]).is_err());
     }
+}
+
+#[test]
+fn network_is_not_a_fleet_verb() {
+    for verb in ["workspace-network-set", "workspace-network-show"] {
+        assert!(crate::fleet_mcp::run(&[verb.into(), "{}".into()]).is_err());
+        assert!(validate(&["fleet".into(), verb.into(), "{}".into()]).is_err());
+    }
+    assert!(validate(&["workspace-network-set".into(),r#"{"workspace":"demo","control_addresses":["192.168.1.2"],"policy":{"other_workspaces":false,"local_network":false,"internet":false}}"#.into()]).is_ok());
+    assert!(validate(&["workspace-network-set".into(),r#"{"workspace":"../demo","policy":{"other_workspaces":true,"local_network":true,"internet":true}}"#.into()]).is_err());
 }

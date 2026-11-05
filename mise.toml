@@ -68,7 +68,7 @@ depends = ["fmt:check", "lint"]
 [tasks."test:netns"]
 description = "Bench-only isolated kernel packet test"
 env = { VEG_REQUIRE_NETNS = "1" }
-run = "cargo test -p veg-node --locked connect_rules_round_trip -- --nocapture"
+run = "cargo test -p veg-node --locked rules_round_trip -- --nocapture"
 
 [tasks."check:bench"]
 description = "Full gate including required bench packet validation"

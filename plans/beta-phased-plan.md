@@ -2303,7 +2303,7 @@ Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-rou
 
 Stack: `vob-p5-p9-integrated` (Phase 9 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install` -> `vob/p9/t61-no-templates` -> `vob/p9/t64-peer-default` -> `vob/p9/t62-agents-cliproxy` -> `vob/p9/t63-t3-setup` -> `vob/p9/t65-workspace-skills` -> `vob/p9/t66-workspace-agents-md` -> `vob/p9/t67-workspace-mcp` -> `vob/p9/t68-egress-boxes` -> `vob/p9/t69-simple-canopy`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install` -> `vob/p9/t61-no-templates` -> `vob/p9/t64-peer-default` -> `vob/p9/t62-agents-cliproxy` -> `vob/p9/t63-t3-setup` -> `vob/p9/t65-workspace-skills` -> `vob/p9/t66-workspace-agents-md` -> `vob/p9/t67-workspace-mcp` -> `vob/p9/t68-egress-boxes-v2` -> `vob/p9/t69-simple-canopy`
 
 Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2, T3, T6; Phase 7 T1, T2, T3, T5; Phase 8 T1, T2, T3; and the Phase 9 sequence above. **Plan deviation:** #VOBP6T4 (Vej shadow scoring) is delivered in the Phase 9 stack after #VOBP9T55 because it depends on Phase 9 hub code; #VOBP9T2 follows it. Phase gates record final squashed SHAs separately. P5T11, P5T12, P6T5, P7T4, P8T4 and P9T3 remain outstanding with their task-specific live-evidence requirements.
 
@@ -2674,11 +2674,11 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: CLEAN REVIEW, round 3; `reviews/p9/VOBP9T67.md`.
   - Commit: `#VOBP9T67: Manage MCP servers per workspace`
 
-- [ ] #VOBP9T68 Add simple egress checkboxes per workspace. Depends on #VOBP9T67.
-  - Expose owner-session peer, LAN and internet checkboxes while always excluding management surfaces.
-  - Evidence: behaviour tests for the changed workspace flow and full local gate.
-  - PR: `vob/p9/t68-egress-boxes`.
-  - Opus review: required before the Phase 9 gate.
+- [x] #VOBP9T68 Add simple egress checkboxes per workspace. Depends on #VOBP9T67.
+  - Expose owner-session peer, private LAN and public IPv4 checkboxes, default off. Direct routed egress and NAT use the existing atomic nftables fence; host INPUT/OUTPUT stays fixed and forwarded control ports stay excluded. Stop before durable changes; boot/start reapply and delete removes settings. No MCP or Assistant mutation.
+  - Evidence: all eight rule combinations, host fence and port exclusions, default/persistence/removal, owner-route authorization and MCP refusal tests; generated JSON from the Network show API/CLI; full local gate. Real nftables load/list tests cover all eight combinations in isolated namespaces. The parent performs bench packet validation, including NetworkManager reconnect and revocation.
+  - PR: `vob/p9/t68-egress-boxes-v2`.
+  - Opus review: CLEAN REVIEW (original 4 rounds; restacked confirmation 1 round); [record](../reviews/p9/VOBP9T68.md).
   - Commit: `#VOBP9T68: Add simple egress checkboxes per workspace`
 
 - [ ] #VOBP9T69 Simplify Canopy to models and workspaces. Depends on #VOBP9T68.

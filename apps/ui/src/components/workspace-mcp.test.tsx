@@ -23,6 +23,7 @@ test("catalog save preserves other workspaces and builtin cannot be removed", as
   );
   await screen.findByLabelText("Server name");
   expect(screen.queryByRole("button", { name: "Remove veg-mcp" })).toBeNull();
+  expect(screen.getByText(/enable “Allow internet”/)).toBeTruthy();
   fireEvent.change(screen.getByLabelText("Server name"), { target: { value: "clock" } });
   fireEvent.click(screen.getByText("Add from catalog"));
   await waitFor(() =>

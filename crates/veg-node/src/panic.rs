@@ -859,6 +859,14 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     {
         return crate::github::request(body);
     }
+    if let [action, name] = args
+        && action == "workspace-network-show"
+    {
+        return crate::workspace_network::show(name);
+    }
+    if args == ["network-control-addresses"] {
+        return crate::workspace_network::control_addresses();
+    }
     let _operation_guard = ws::operation_lock()?;
     let value = match args {
         [action, ..]
@@ -921,6 +929,9 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         }
         [action, body] if action == "prepare-workspace-delete" => {
             crate::workspace_delete::prepare(body)?
+        }
+        [action, body] if action == "workspace-network-set" => {
+            crate::workspace_network::apply(body)?
         }
         [action, body] if action == "prepare-t3-connect" => crate::t3_connect::prepare(body)?,
         [action, body] if action == "prepare-workspace" => {

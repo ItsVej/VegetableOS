@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "a907e83c5f53681d90ee6e53840e4efe7999ebd2fe53fc9b11c75a553f6782b4",
+  "grammar_sha256": "497db7eba1bc49ea43077e2c9c58351c2fe26159e1cbc55fb8fde614e1db4c58",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -152,7 +152,7 @@
         "/var/lib/vegetableos/mcp-<project>.json",
         "/var/lib/vegetableos/.tmp<random>"
       ],
-      "services": ["reload sshd.service"],
+      "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -188,7 +188,7 @@
         "/var/lib/vegetableos/mcp-<project>.json",
         "/var/lib/vegetableos/.tmp<random>"
       ],
-      "services": [],
+      "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -219,7 +219,8 @@
         "daemon-reload",
         "enable/start operator proxies and chat channel",
         "enable/start veg-assistant-renew.timer",
-        "delayed restart vegetableos-hub.service"
+        "delayed restart vegetableos-hub.service",
+        "restart vegetableos-workspace-routing.service"
       ],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -418,7 +419,7 @@
         "/var/lib/vegetableos/mcp-<project>.json",
         "/var/lib/vegetableos/.tmp<random>"
       ],
-      "services": ["reload sshd.service (start only)"],
+      "services": ["reload sshd.service (start only)", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -481,7 +482,7 @@
         "/var/lib/vegetableos/authorization",
         "/etc/vegetableos/egress/workspaces/t3-connect"
       ],
-      "services": [],
+      "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -508,7 +509,7 @@
         "/var/lib/vegetableos/authorization",
         "/etc/vegetableos/egress/workspaces/t3-connect"
       ],
-      "services": ["reload sshd.service"],
+      "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -596,7 +597,7 @@
         "/var/lib/vegetableos/task-templates.json",
         "/var/lib/vegetableos/ledger.sqlite"
       ],
-      "services": ["reload sshd.service (start only)"],
+      "services": ["reload sshd.service (start only)", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": [],
       "validation": "Normal lifecycle checks and operator exclusion. Log and remove obsolete mappings. After successful start, record an optional prompt of at most 8192 UTF-8 bytes in one untrusted work_prompt ledger row; no agent delivery in T61. Prompts must be nonempty and contain no controls except tabs/line breaks. Remote fleet agents use the root-only fleet-start-stdin entry point, keeping data out of argv."
@@ -651,6 +652,28 @@
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
+    },
+    "workspace-network-show": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-network-set": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/etc/vegetableos/egress/workspaces/network",
+        "/var/lib/vegetableos/ledger.sqlite"
+      ],
+      "services": ["restart vegetableos-workspace-routing.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "network-control-addresses": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
     }
   },
   "boot_only": {
@@ -665,13 +688,14 @@
   },
   "sandbox_audit": {
     "kernel_modules": "Boot only; runtime network setup checks loaded modules.",
-    "kernel_tunables": "Boot only; runtime checks bridge hooks and per-interface forwarding.",
+    "kernel_tunables": "The boot fence initializes bridge hooks and disables per-interface forwarding. Node-control checks tunables; only the fixed workspace-routing service conditionally enables workspace/host-uplink routing from persisted grants and restores forwarding=0 on revoke.",
     "control_groups": "No direct cgroup writes; VM limits go through the Incus Unix API.",
     "namespaces": "No direct namespace creation; Incus owns guest isolation.",
     "clock_hostname_kernel_logs": "No writes in closed node-control verbs.",
     "network": "nftables uses allowed netlink; Incus uses the allowed Unix socket.",
     "services": "Service operations are delegated to systemd; writable paths remain bounded per verb.",
-    "receiver_storage": "Node-owned tagged thin LV; mkfs only after create in this apply; persistent UUID mount via systemd generator. Host devices remain visible to root control; fixed grammar and validated pool select targets, no devices enter guests."
+    "receiver_storage": "Node-owned tagged thin LV; mkfs only after create in this apply; persistent UUID mount via systemd generator. Host devices remain visible to root control; fixed grammar and validated pool select targets, no devices enter guests.",
+    "workspace_network": "Decision 65: Network settings stop the workspace, audit, persist root-owned JSON, then atomically replace nftables. Grants pin hub addresses and the adoption bind from a local-only hub root read. nft -c precedes persistence; failure restores the previous grant. The fixed routing service enables workspace forwarding only with a checked box and host uplinks only with LAN/internet grants; all-off restores forwarding=0. Other guest links remain disabled. Non-workspace transit is denied; NetworkManager reconnects reapply this conditional routing. Node-control retains ProtectKernelTunables=yes. No guest, fleet MCP or Assistant setter."
   },
   "root_only": {
     "operator-access/import": {
