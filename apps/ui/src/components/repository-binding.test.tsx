@@ -11,7 +11,7 @@ test("fresh discovery prepares an owner operation and unbind preserves the appro
       <RepositoryBinding node="hub" workspace="demo" status={{ state: "ready", repository: "owner/repo" }} />
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByText("Connect repository"));
+  fireEvent.click(screen.getByText("Change repository"));
   await screen.findByLabelText("Repository for demo");
   fireEvent.click(screen.getByText("Prepare repository approval"));
   await waitFor(() =>
@@ -44,7 +44,7 @@ test("missing workspace binding exposes narrowing unbind and a closed recovery r
     </QueryClientProvider>,
   );
   expect(screen.getByText("The workspace is missing. Unbind this repository first.")).toBeTruthy();
-  expect(screen.getByText("Connect repository").hasAttribute("disabled")).toBe(true);
+  expect(screen.getByText("Change repository").hasAttribute("disabled")).toBe(true);
   fireEvent.click(screen.getByText("Unbind repository"));
   await waitFor(() =>
     expect(request).toHaveBeenCalledWith("POST", "/owner/nodes/hub/github-connect", {

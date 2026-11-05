@@ -21,6 +21,11 @@ import { Route as SettingsAssistantRouteImport } from './routes/settings/assista
 import { Route as SettingsMachinesRouteImport } from './routes/settings/machines'
 import { Route as WorkspacesIndexRouteImport } from './routes/workspaces/index'
 import { Route as WorkspacesNodeWorkspaceRouteImport } from './routes/workspaces/$node.$workspace'
+import { Route as WorkspacesNodeWorkspaceIndexRouteImport } from './routes/workspaces/$node.$workspace.index'
+import { Route as WorkspacesNodeWorkspaceAgentContextRouteImport } from './routes/workspaces/$node.$workspace.agent-context'
+import { Route as WorkspacesNodeWorkspaceNetworkRouteImport } from './routes/workspaces/$node.$workspace.network'
+import { Route as WorkspacesNodeWorkspaceSettingsRouteImport } from './routes/workspaces/$node.$workspace.settings'
+import { Route as WorkspacesNodeWorkspaceSetupRouteImport } from './routes/workspaces/$node.$workspace.setup'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -82,6 +87,36 @@ const WorkspacesNodeWorkspaceRoute = WorkspacesNodeWorkspaceRouteImport.update({
   path: '/workspaces/$node/$workspace',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WorkspacesNodeWorkspaceIndexRoute =
+  WorkspacesNodeWorkspaceIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
+const WorkspacesNodeWorkspaceAgentContextRoute =
+  WorkspacesNodeWorkspaceAgentContextRouteImport.update({
+    id: '/agent-context',
+    path: '/agent-context',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
+const WorkspacesNodeWorkspaceNetworkRoute =
+  WorkspacesNodeWorkspaceNetworkRouteImport.update({
+    id: '/network',
+    path: '/network',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
+const WorkspacesNodeWorkspaceSettingsRoute =
+  WorkspacesNodeWorkspaceSettingsRouteImport.update({
+    id: '/settings',
+    path: '/settings',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
+const WorkspacesNodeWorkspaceSetupRoute =
+  WorkspacesNodeWorkspaceSetupRouteImport.update({
+    id: '/setup',
+    path: '/setup',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -95,7 +130,12 @@ export interface FileRoutesByFullPath {
   '/models/': typeof ModelsIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/workspaces/': typeof WorkspacesIndexRoute
-  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRoute
+  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRouteWithChildren
+  '/workspaces/$node/$workspace/agent-context': typeof WorkspacesNodeWorkspaceAgentContextRoute
+  '/workspaces/$node/$workspace/network': typeof WorkspacesNodeWorkspaceNetworkRoute
+  '/workspaces/$node/$workspace/settings': typeof WorkspacesNodeWorkspaceSettingsRoute
+  '/workspaces/$node/$workspace/setup': typeof WorkspacesNodeWorkspaceSetupRoute
+  '/workspaces/$node/$workspace/': typeof WorkspacesNodeWorkspaceIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -109,7 +149,11 @@ export interface FileRoutesByTo {
   '/models': typeof ModelsIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/workspaces': typeof WorkspacesIndexRoute
-  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRoute
+  '/workspaces/$node/$workspace/agent-context': typeof WorkspacesNodeWorkspaceAgentContextRoute
+  '/workspaces/$node/$workspace/network': typeof WorkspacesNodeWorkspaceNetworkRoute
+  '/workspaces/$node/$workspace/settings': typeof WorkspacesNodeWorkspaceSettingsRoute
+  '/workspaces/$node/$workspace/setup': typeof WorkspacesNodeWorkspaceSetupRoute
+  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -124,7 +168,12 @@ export interface FileRoutesById {
   '/models/': typeof ModelsIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/workspaces/': typeof WorkspacesIndexRoute
-  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRoute
+  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRouteWithChildren
+  '/workspaces/$node/$workspace/agent-context': typeof WorkspacesNodeWorkspaceAgentContextRoute
+  '/workspaces/$node/$workspace/network': typeof WorkspacesNodeWorkspaceNetworkRoute
+  '/workspaces/$node/$workspace/settings': typeof WorkspacesNodeWorkspaceSettingsRoute
+  '/workspaces/$node/$workspace/setup': typeof WorkspacesNodeWorkspaceSetupRoute
+  '/workspaces/$node/$workspace/': typeof WorkspacesNodeWorkspaceIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -141,6 +190,11 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/workspaces/'
     | '/workspaces/$node/$workspace'
+    | '/workspaces/$node/$workspace/agent-context'
+    | '/workspaces/$node/$workspace/network'
+    | '/workspaces/$node/$workspace/settings'
+    | '/workspaces/$node/$workspace/setup'
+    | '/workspaces/$node/$workspace/'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -154,6 +208,10 @@ export interface FileRouteTypes {
     | '/models'
     | '/settings'
     | '/workspaces'
+    | '/workspaces/$node/$workspace/agent-context'
+    | '/workspaces/$node/$workspace/network'
+    | '/workspaces/$node/$workspace/settings'
+    | '/workspaces/$node/$workspace/setup'
     | '/workspaces/$node/$workspace'
   id:
     | '__root__'
@@ -169,6 +227,11 @@ export interface FileRouteTypes {
     | '/settings/'
     | '/workspaces/'
     | '/workspaces/$node/$workspace'
+    | '/workspaces/$node/$workspace/agent-context'
+    | '/workspaces/$node/$workspace/network'
+    | '/workspaces/$node/$workspace/settings'
+    | '/workspaces/$node/$workspace/setup'
+    | '/workspaces/$node/$workspace/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -183,7 +246,7 @@ export interface RootRouteChildren {
   ModelsIndexRoute: typeof ModelsIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
   WorkspacesIndexRoute: typeof WorkspacesIndexRoute
-  WorkspacesNodeWorkspaceRoute: typeof WorkspacesNodeWorkspaceRoute
+  WorkspacesNodeWorkspaceRoute: typeof WorkspacesNodeWorkspaceRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -272,8 +335,66 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspacesNodeWorkspaceRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/workspaces/$node/$workspace/': {
+      id: '/workspaces/$node/$workspace/'
+      path: '/'
+      fullPath: '/workspaces/$node/$workspace/'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceIndexRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
+    '/workspaces/$node/$workspace/agent-context': {
+      id: '/workspaces/$node/$workspace/agent-context'
+      path: '/agent-context'
+      fullPath: '/workspaces/$node/$workspace/agent-context'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceAgentContextRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
+    '/workspaces/$node/$workspace/network': {
+      id: '/workspaces/$node/$workspace/network'
+      path: '/network'
+      fullPath: '/workspaces/$node/$workspace/network'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceNetworkRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
+    '/workspaces/$node/$workspace/settings': {
+      id: '/workspaces/$node/$workspace/settings'
+      path: '/settings'
+      fullPath: '/workspaces/$node/$workspace/settings'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceSettingsRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
+    '/workspaces/$node/$workspace/setup': {
+      id: '/workspaces/$node/$workspace/setup'
+      path: '/setup'
+      fullPath: '/workspaces/$node/$workspace/setup'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceSetupRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
   }
 }
+
+interface WorkspacesNodeWorkspaceRouteChildren {
+  WorkspacesNodeWorkspaceAgentContextRoute: typeof WorkspacesNodeWorkspaceAgentContextRoute
+  WorkspacesNodeWorkspaceNetworkRoute: typeof WorkspacesNodeWorkspaceNetworkRoute
+  WorkspacesNodeWorkspaceSettingsRoute: typeof WorkspacesNodeWorkspaceSettingsRoute
+  WorkspacesNodeWorkspaceSetupRoute: typeof WorkspacesNodeWorkspaceSetupRoute
+  WorkspacesNodeWorkspaceIndexRoute: typeof WorkspacesNodeWorkspaceIndexRoute
+}
+
+const WorkspacesNodeWorkspaceRouteChildren: WorkspacesNodeWorkspaceRouteChildren =
+  {
+    WorkspacesNodeWorkspaceAgentContextRoute:
+      WorkspacesNodeWorkspaceAgentContextRoute,
+    WorkspacesNodeWorkspaceNetworkRoute: WorkspacesNodeWorkspaceNetworkRoute,
+    WorkspacesNodeWorkspaceSettingsRoute: WorkspacesNodeWorkspaceSettingsRoute,
+    WorkspacesNodeWorkspaceSetupRoute: WorkspacesNodeWorkspaceSetupRoute,
+    WorkspacesNodeWorkspaceIndexRoute: WorkspacesNodeWorkspaceIndexRoute,
+  }
+
+const WorkspacesNodeWorkspaceRouteWithChildren =
+  WorkspacesNodeWorkspaceRoute._addFileChildren(
+    WorkspacesNodeWorkspaceRouteChildren,
+  )
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
@@ -287,7 +408,7 @@ const rootRouteChildren: RootRouteChildren = {
   ModelsIndexRoute: ModelsIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,
   WorkspacesIndexRoute: WorkspacesIndexRoute,
-  WorkspacesNodeWorkspaceRoute: WorkspacesNodeWorkspaceRoute,
+  WorkspacesNodeWorkspaceRoute: WorkspacesNodeWorkspaceRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

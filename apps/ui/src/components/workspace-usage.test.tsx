@@ -25,7 +25,7 @@ it("loads usage only when opened, scopes records and leaves missing token counts
     </QueryClientProvider>,
   );
   expect(fetcher).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByText("Usage (read only)"));
+  fireEvent.click(screen.getByText("Show model requests"));
   await waitFor(() => expect(screen.getByText(/1 request has no token count/)).toBeVisible());
   expect(screen.getByText(/Some records could not be read/)).toBeVisible();
   expect(screen.getByText("7")).toBeVisible();

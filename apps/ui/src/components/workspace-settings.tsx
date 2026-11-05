@@ -1,0 +1,94 @@
+import { useLocation } from "@tanstack/react-router";
+import { useEffect } from "react";
+import { RepositoryBinding } from "./repository-binding";
+import { T3Connect } from "./t3-connect";
+import { WorkspaceDelete } from "./workspace-delete";
+import { useIsHub, useWorkspace } from "./workspace-page";
+import { WorkspaceUsage } from "./workspace-usage";
+
+export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; workspace: string }) {
+  const { workspace } = useWorkspace(node, name);
+  const isHub = useIsHub(node);
+  const ready = workspace !== undefined;
+  const hash = useLocation({ select: (location) => location.hash });
+  // "Delete workspace…" lands here, also from this tab; move focus so keyboard and screen-reader users know where they are.
+  useEffect(() => {
+    if (ready && hash === "danger-zone") document.getElementById("danger-title")?.focus();
+  }, [ready, hash]);
+  if (!workspace) return null;
+  return (
+    <>
+      <section className="panel" aria-labelledby="resources-title">
+        <div className="panel-head">
+          <h2 id="resources-title">Resources</h2>
+          <p>Set when the workspace was created. Disk space is used only as you fill it.</p>
+        </div>
+        <dl className="facts facts-grid">
+          {(
+            [
+              ["Disk", workspace.size],
+              ["CPUs", workspace.cpus],
+              ["Memory", workspace.memory],
+              ["System version", workspace.template],
+            ] as const
+          ).map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd className="mono">{value ?? "Unavailable"}</dd>
+            </div>
+          ))}
+          <div>
+            <dt>Created</dt>
+            <dd>
+              {workspace.created_at ? (
+                <time dateTime={workspace.created_at}>{new Date(workspace.created_at).toLocaleString()}</time>
+              ) : (
+                "Unavailable"
+              )}
+            </dd>
+          </div>
+        </dl>
+      </section>
+      <section className="panel" aria-labelledby="repository-title">
+        <div className="panel-head">
+          <h2 id="repository-title">Repository</h2>
+          <p>Lets agents open pull requests on one GitHub repository. Binding needs your passkey.</p>
+        </div>
+        {isHub ? (
+          <RepositoryBinding node={node} workspace={workspace.name} status={workspace.repository_binding} />
+        ) : (
+          <p className="help">Repository binding is available only on the hub.</p>
+        )}
+      </section>
+      <section className="panel" aria-labelledby="t3-connect-title">
+        <div className="panel-head">
+          <h2 id="t3-connect-title">T3 Connect</h2>
+          <p>Optional tunnel for T3 mobile. Most owners never need it.</p>
+        </div>
+        <T3Connect node={node} workspace={workspace.name} enabled={Boolean(workspace.t3_connect)} />
+      </section>
+      <section className="panel" aria-labelledby="usage-title">
+        <div className="panel-head">
+          <h2 id="usage-title">Usage</h2>
+          <p>Read only. Daily records can be delayed or incomplete.</p>
+        </div>
+        <WorkspaceUsage node={node} workspace={workspace.name} />
+      </section>
+      <section className="panel danger-zone" id="danger-zone" aria-labelledby="danger-title">
+        <div className="panel-head">
+          <h2 id="danger-title" tabIndex={-1}>
+            Danger zone
+          </h2>
+          <p>Deleting removes the VM, its disk and every snapshot. Pushed code and sent messages stay.</p>
+        </div>
+        {workspace.delete_blocked_reason === null ? (
+          <WorkspaceDelete node={node} name={workspace.name} />
+        ) : (
+          <p className="help">
+            {workspace.delete_blocked_reason ?? "Deletion unavailable: update this machine."}
+          </p>
+        )}
+      </section>
+    </>
+  );
+}

@@ -1,0 +1,208 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { routerSearch } from "@/lib/router-search";
+import { routeTree } from "@/routeTree.gen";
+
+function mount(path: string) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
+  queryClient.setQueryData(["auth-status"], { owner: true, signed_in: true });
+  const router = createRouter({
+    ...routerSearch,
+    routeTree,
+    history: createMemoryHistory({ initialEntries: [path] }),
+    context: { queryClient },
+  });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
+  return router;
+}
+const workspace = {
+  name: "test",
+  delete_blocked_reason: null,
+  state: "Stopped",
+  size: "64GiB",
+  cpus: "4",
+  memory: "8GiB",
+  template: "ubuntu-test",
+  created_at: "2026-11-03T10:00:00Z",
+  mcp_delivery: "ready",
+};
+function stub(options: { state?: string; hub?: boolean; onStart?: () => Promise<Response> } = {}) {
+  let state = options.state ?? "Stopped";
+  const fetch = vi.fn(async (url: string) => {
+    if (url.endsWith("/start")) {
+      if (options.onStart) return options.onStart();
+      state = "Running";
+    }
+    if (url.endsWith("/stop")) state = "Stopped";
+    if (url === "/owner/nodes")
+      return {
+        ok: true,
+        json: async () => [
+          { node: "node-one", name: "Carrot", state: "Ready", role: options.hub ? "hub" : "" },
+        ],
+      };
+    if (url.endsWith("/network"))
+      return {
+        ok: true,
+        json: async () => ({ policy: { other_workspaces: false, local_network: true, internet: false } }),
+      };
+    if (url.endsWith("/start-work"))
+      return {
+        ok: true,
+        json: async () => ({
+          workspaces: [
+            { ...workspace, state },
+            {
+              name: "partial",
+              state: "Stopped",
+              delete_blocked_reason: "Incomplete workspace: clean up on the machine",
+            },
+          ],
+          templates: {},
+        }),
+      };
+    return { ok: true, json: async () => ({}) };
+  });
+  vi.stubGlobal("fetch", fetch);
+  return fetch;
+}
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+it("opens Set up with the name, status, machine, summary rail and tab links", async () => {
+  stub();
+  const router = mount("/workspaces/node-one/test/");
+  expect(await screen.findByRole("heading", { name: "test", level: 1 })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/workspaces/node-one/test/setup");
+  expect((await screen.findAllByText("Stopped"))[0]).toBeVisible();
+  expect(screen.getAllByText("Carrot")[0]).toBeVisible();
+  const tabs = within(screen.getByRole("navigation", { name: "Workspace sections" })).getAllByRole("link");
+  expect(tabs.map((a) => a.textContent)).toEqual(["Set up", "Agent context", "Network", "Settings"]);
+  expect(tabs[0]).toHaveAttribute("aria-current", "page");
+  expect(tabs[3]).toHaveAttribute("href", "/workspaces/node-one/test/settings");
+  expect(screen.getByText("veg workspace ssh-config test --write")).toBeVisible();
+  expect(screen.getByText("veg-workspace-test")).toBeVisible();
+  const rail = screen.getByRole("complementary", { name: "Workspace summary" });
+  for (const value of ["64GiB", "4", "8GiB"]) expect(within(rail).getByText(value)).toBeVisible();
+  expect(await within(rail).findByText("Local network: allowed")).toBeVisible();
+  expect(within(rail).getByText("Internet: off")).toBeVisible();
+  expect(screen.getByText("Registered")).toBeVisible();
+  expect(screen.getByText(/This workspace is stopped/)).toBeVisible();
+  expect(screen.getAllByRole("button", { name: "Start workspace test" })).toHaveLength(1);
+  expect(screen.queryByText(/Any process in this workspace/)).toBeNull();
+});
+
+it("starts from the header, then stops from the actions menu, refreshing the state", async () => {
+  const fetch = stub();
+  mount("/workspaces/node-one/test/setup");
+  fireEvent.click(await screen.findByRole("button", { name: "Start workspace test" }));
+  expect(await screen.findByText("Workspace test started.")).toBeVisible();
+  expect(fetch).toHaveBeenCalledWith(
+    "/owner/nodes/node-one/workspaces/test/start",
+    expect.objectContaining({ method: "POST" }),
+  );
+  expect(await screen.findByRole("link", { name: "Connect T3 Code" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Start workspace test/ })).toBeNull();
+  const more = screen.getByRole("button", { name: "More actions" });
+  fireEvent.click(more);
+  const menu = screen.getByRole("menu", { name: "More actions" });
+  expect(within(menu).getByRole("menuitem", { name: "Stop workspace test" })).toHaveFocus();
+  fireEvent.keyDown(menu, { key: "Escape" });
+  expect(screen.queryByRole("menu")).toBeNull();
+  expect(more).toHaveFocus();
+  fireEvent.click(more);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Stop workspace test" }));
+  expect(await screen.findByText("Workspace test stopped.")).toBeVisible();
+  expect(await screen.findByRole("button", { name: "Start workspace test" })).toBeVisible();
+});
+
+it.each([
+  [409, "This machine is busy with another workspace operation. Try again shortly."],
+  [404, "Workspace not found. Refresh the workspace list."],
+])("shows closed workspace errors (%s)", async (status, message) => {
+  let complete: (() => void) | undefined;
+  stub({
+    onStart: async () => {
+      await new Promise<void>((resolve) => {
+        complete = resolve;
+      });
+      return { ok: false, status, text: async () => message } as unknown as Response;
+    },
+  });
+  mount("/workspaces/node-one/test/setup");
+  const start = await screen.findByRole("button", { name: "Start workspace test" });
+  fireEvent.click(start);
+  expect(start).toBeDisabled();
+  expect(start).toHaveTextContent("Starting…");
+  expect(screen.getAllByText("Starting…").length).toBeGreaterThan(1);
+  complete?.();
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+});
+
+it("keeps resources, repository, T3 Connect, usage and the exact-name delete in Settings", async () => {
+  stub({ hub: true });
+  const router = mount("/workspaces/node-one/test/settings");
+  expect(await screen.findByRole("heading", { name: "Resources", level: 2 })).toBeVisible();
+  for (const value of ["64GiB", "4", "8GiB", "ubuntu-test"]) expect(screen.getByText(value)).toBeVisible();
+  expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
+  expect(await screen.findByRole("button", { name: "Connect repository" })).toBeVisible();
+  expect(screen.getByText("Not connected")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Enable T3 Connect" })).toBeVisible();
+  expect(screen.getByText("Show model requests")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Delete test" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Delete partial" })).toBeNull();
+  await router.navigate({
+    to: "/workspaces/$node/$workspace/settings",
+    params: { node: "node-one", workspace: "partial" },
+  });
+  expect(await screen.findByText(/Incomplete workspace: clean up/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Delete partial" })).toBeNull();
+});
+
+it("routes Delete from the actions menu to the danger zone and hides binding off the hub", async () => {
+  stub();
+  const router = mount("/workspaces/node-one/test/setup");
+  fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete workspace…" }));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/workspaces/node-one/test/settings"));
+  expect(router.state.location.hash).toBe("danger-zone");
+  expect(await screen.findByRole("button", { name: "Delete test" })).toBeVisible();
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Danger zone" })).toHaveFocus());
+  expect(screen.getByText("Repository binding is available only on the hub.")).toBeVisible();
+});
+
+it("moves focus to the danger zone when Delete is chosen on the Settings tab", async () => {
+  stub();
+  mount("/workspaces/node-one/test/settings");
+  expect(await screen.findByRole("heading", { name: "Danger zone" })).not.toHaveFocus();
+  fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete workspace…" }));
+  await waitFor(() => expect(screen.getByRole("heading", { name: "Danger zone" })).toHaveFocus());
+});
+
+it("keeps the Agent context and Network tabs deep-linkable", async () => {
+  stub();
+  mount("/workspaces/node-one/test/network");
+  expect(await screen.findByLabelText("Allow internet")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Network" })).toHaveAttribute("aria-current", "page");
+  cleanup();
+  stub();
+  mount("/workspaces/node-one/test/agent-context");
+  expect(await screen.findByRole("heading", { name: "Skills" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "MCP servers" })).toBeVisible();
+});
+
+it("reports a missing workspace without inventing a page for it", async () => {
+  stub();
+  mount("/workspaces/node-one/missing/setup");
+  expect(await screen.findByText(/Workspace not found/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Workspace", level: 1 })).toBeVisible();
+  expect(screen.queryByRole("navigation", { name: "Workspace sections" })).toBeNull();
+});

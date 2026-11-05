@@ -1,14 +1,54 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Icon } from "./shell";
 import { Button } from "./ui/button";
 
 export interface DesktopConnectionGuideProps {
   workspaceName: string;
 }
 
+const FIRST_PROMPT = "List files and summarize this workspace without changing files.";
+
+export function CopyBlock({
+  text,
+  label,
+  copiedLabel = "Copied",
+  onError,
+  prompt = false,
+}: {
+  text: string;
+  label: string;
+  copiedLabel?: string;
+  onError: (message: string) => void;
+  prompt?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const copy = async () => {
+    onError("");
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      clearTimeout(timer.current);
+      timer.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      onError("Could not copy automatically. Select the text to copy manually.");
+    }
+  };
+  return (
+    <div className="copy-block" data-kind={prompt ? "prompt" : "code"}>
+      {prompt ? <q>{text}</q> : <code>{text}</code>}
+      <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
+        {copied ? copiedLabel : label}
+      </Button>
+      <span className="sr-only" role="status" aria-live="polite">
+        {copied ? `${label}: ${copiedLabel}` : ""}
+      </span>
+    </div>
+  );
+}
+
 export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuideProps) {
-  const [copiedHost, setCopiedHost] = useState(false);
-  const [copiedInstall, setCopiedInstall] = useState(false);
-  const [copiedUninstall, setCopiedUninstall] = useState(false);
   const [clipboardError, setClipboardError] = useState("");
 
   if (!/^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$/.test(workspaceName)) {
@@ -24,162 +64,109 @@ export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuide
   const uninstallCmd = `veg workspace ssh-config ${workspaceName} --uninstall`;
   const hostAlias = `veg-workspace-${workspaceName}`;
 
-  const copyText = async (text: string, setCopied: (v: boolean) => void) => {
-    setClipboardError("");
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setClipboardError("Could not copy automatically. Select the text to copy manually.");
-    }
-  };
-
   return (
-    <div className="client-connection-guide my-3 space-y-3 text-sm">
-      <p className="text-muted-foreground">
-        Workspaces run in isolated virtual machines on your hardware and are operated using supported desktop
-        clients (such as T3 Code or terminal SSH) on your preparation computer, rather than inside this
-        browser window.
+    <div className="connection-guide">
+      <p className="lead">
+        T3 Code runs on your own computer and connects to this workspace over SSH. Nothing runs in this
+        browser.
       </p>
-
-      <div className="p-3 bg-muted/20 border rounded space-y-1.5 text-xs">
-        <p className="font-semibold text-foreground">Prerequisites on your preparation computer:</p>
-        <ul className="list-disc list-inside text-muted-foreground space-y-0.5">
-          <li>
-            The <code>veg</code> CLI and <code>cloudflared</code> installed.
-          </li>
-          <li>Your owner SSH key available in your SSH agent or default key path.</li>
-          <li>The hub SSH entry from setup, or the public SSH block printed on your preparation computer.</li>
-        </ul>
-      </div>
-
-      <ol className="list-decimal list-inside space-y-3">
+      <ol className="steps">
         <li>
-          <span className="font-medium">Install workspace SSH configuration:</span>
-          <p className="text-xs text-muted-foreground mt-0.5 mb-1.5">
-            Run this command in the terminal on your preparation computer to add the workspace host alias to{" "}
-            <code>~/.ssh/config</code>:
-          </p>
-          <div className="flex items-center gap-2 flex-wrap">
-            <code className="text-xs bg-muted px-2 py-1 rounded font-mono break-all">{installCmd}</code>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => copyText(installCmd, setCopiedInstall)}
-            >
-              {copiedInstall ? "Copied" : "Copy command"}
-            </Button>
+          <span className="step-number" aria-hidden="true">
+            1
+          </span>
+          <div className="step-body">
+            <h3>Run one command on your computer</h3>
+            <CopyBlock text={installCmd} label="Copy command" onError={setClipboardError} />
+            <p className="help">
+              Needs the <code>veg</code> CLI and <code>cloudflared</code>. The command checks and tells you
+              what is missing.
+            </p>
           </div>
-          <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
-            Note: Successful CLI output means the configuration was safely installed in{" "}
-            <code>~/.ssh/config</code>, and the pinned T3 Code 0.1.6 server was transferred over SSH. Use
-            desktop version 0.1.6; other versions may try a blocked guest download.
-          </p>
         </li>
-
-        <li>
-          <span className="font-medium">Connect using T3 Code in SSH mode:</span>
-          <p className="text-xs text-muted-foreground mt-0.5 mb-1.5">
-            Open T3 Code, choose Remote / SSH connection, and select host:
-          </p>
-          <code className="text-xs bg-muted px-2 py-1 rounded font-mono font-bold block w-fit mb-1.5">
-            {hostAlias}
-          </code>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => copyText(hostAlias, setCopiedHost)}
-          >
-            {copiedHost ? "Host copied" : "Copy host"}
-          </Button>
+        <li id="connect">
+          <span className="step-number" aria-hidden="true">
+            2
+          </span>
+          <div className="step-body">
+            <h3>Open T3 Code</h3>
+            <p>
+              Choose <strong>Remote</strong>, then <strong>SSH</strong>, and pick this host:
+            </p>
+            <CopyBlock
+              text={hostAlias}
+              label="Copy host"
+              copiedLabel="Host copied"
+              onError={setClipboardError}
+            />
+          </div>
         </li>
-
         <li>
-          <span className="font-medium">First SSH host trust and Access verification:</span>
-          <ul className="list-disc list-inside text-xs text-muted-foreground mt-0.5 space-y-1 pl-2">
+          <span className="step-number" aria-hidden="true">
+            3
+          </span>
+          <div className="step-body">
+            <h3>Try a first prompt</h3>
+            <p>
+              Open the <code>/workspace</code> folder and start with something that changes nothing:
+            </p>
+            <CopyBlock text={FIRST_PROMPT} label="Copy prompt" onError={setClipboardError} prompt />
+          </div>
+        </li>
+      </ol>
+      {clipboardError && (
+        <p role="alert" className="help">
+          {clipboardError}
+        </p>
+      )}
+
+      <details className="disclosure">
+        <summary>
+          <Icon name="shield" />
+          Security and troubleshooting
+        </summary>
+        <div className="disclosure-body">
+          <h4>Check the fingerprints</h4>
+          <ul>
+            <li>If Cloudflare Access opens a browser window, sign in with your owner email to continue.</li>
             <li>
-              If Cloudflare Access prompts in a browser window, complete authentication with your owner email.
+              During the command, compare the hub’s SSH fingerprint with the one on its physical console
+              greeting. If it is unavailable or does not match, cancel the connection.
             </li>
             <li>
-              During the configuration command, compare the hub’s first SSH fingerprint with the matching
-              algorithm and SHA-256 fingerprint on its physical console greeting. If it is unavailable or does
-              not match, cancel the connection.
-            </li>
-            <li>
-              <strong>Workspace identity is separate:</strong> The workspace VM has its own SSH key. The hub
-              fingerprint does not verify it. Verify the guest key through the trusted node/vsock procedure in
-              the{" "}
-              <a
-                className="underline"
-                href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/t3-code.md#owner-setup"
-              >
+              Workspace identity is separate: the workspace VM has its own SSH key. The hub fingerprint does
+              not verify it. Verify the guest key through the trusted node procedure in the{" "}
+              <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/t3-code.md#owner-setup">
                 VegetableOS connection runbook
               </a>{" "}
               before accepting it. This step still requires trusted operator access.
             </li>
+          </ul>
+          <h4>Keep these rules</h4>
+          <ul>
             <li>
-              <strong>Security rule:</strong> Never disable SSH host-key checking, never silently accept a
-              changed fingerprint, and never forward SSH agents or copy owner private keys into guests.
+              Never disable SSH host-key checking, never silently accept a changed fingerprint, and never
+              forward SSH agents or copy owner private keys into guests.
+            </li>
+            <li>
+              Do not enter model, GitHub, SSH or cloud credentials into the workspace. Owner credentials stay
+              on your computer or in the VegetableOS host service.
+            </li>
+            <li>
+              The command installs the pinned T3 Code 0.1.6 server over SSH. Use desktop version 0.1.6; other
+              versions may try a blocked guest download.
             </li>
           </ul>
-        </li>
-
-        <li>
-          <span className="font-medium">Verify connection with harmless first work:</span>
-          <p className="text-xs text-muted-foreground mt-0.5 mb-1.5">
-            After connecting, select the workspace directory <code>/workspace</code>. Start with a read-only
-            request such as:
-          </p>
-          <blockquote className="text-xs border-l-2 pl-2 italic text-foreground bg-muted/10 py-1 my-1">
-            &ldquo;list files and summarize this workspace without changing files&rdquo;
-          </blockquote>
-          <p className="text-xs text-muted-foreground mt-1">
-            Do not enter guest model, GitHub, SSH, or cloud credentials into the VM. Keep owner credentials on
-            the preparation computer or in the appropriate VegetableOS host service, never pasted into the
-            workspace.
-          </p>
-        </li>
-      </ol>
-
-      <div className="pt-2 border-t text-xs text-muted-foreground space-y-1">
-        <details>
-          <summary className="cursor-pointer font-medium hover:text-foreground">
-            Uninstall configuration when finished
-          </summary>
-          <div className="pt-1.5 space-y-1">
-            <p>To safely remove this workspace host entry from your SSH config later, run:</p>
-            <div className="flex items-center gap-2 flex-wrap">
-              <code className="bg-muted px-2 py-1 rounded font-mono break-all">{uninstallCmd}</code>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => copyText(uninstallCmd, setCopiedUninstall)}
-              >
-                {copiedUninstall ? "Copied" : "Copy uninstall command"}
-              </Button>
-            </div>
-          </div>
-        </details>
-
-        {clipboardError && (
-          <p role="alert" className="text-destructive font-medium">
-            {clipboardError}
-          </p>
-        )}
-
-        <div className="pt-2 space-y-0.5">
-          <p className="font-medium text-foreground">Official T3 Code Documentation:</p>
-          <ul className="list-disc list-inside space-y-0.5">
+          <h4>Remove the configuration later</h4>
+          <p>To take this workspace out of your SSH config, run:</p>
+          <CopyBlock text={uninstallCmd} label="Copy uninstall command" onError={setClipboardError} />
+          <h4>T3 Code documentation</h4>
+          <ul className="doc-links">
             <li>
               <a
                 href="https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md"
                 target="_blank"
                 rel="noreferrer"
-                className="underline hover:text-foreground"
               >
                 T3 Code Install Guide
               </a>
@@ -189,7 +176,6 @@ export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuide
                 href="https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md"
                 target="_blank"
                 rel="noreferrer"
-                className="underline hover:text-foreground"
               >
                 T3 Code Remote Access Guide
               </a>
@@ -199,14 +185,13 @@ export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuide
                 href="https://github.com/pingdotgg/t3code/releases/tag/v0.1.6"
                 target="_blank"
                 rel="noreferrer"
-                className="underline hover:text-foreground"
               >
                 T3 Code Release v0.1.6
               </a>
             </li>
           </ul>
         </div>
-      </div>
+      </details>
     </div>
   );
 }

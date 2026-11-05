@@ -39,7 +39,7 @@ export function WorkspaceUsage({ node, workspace }: { node: string; workspace: s
   }
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
-      <summary>Usage (read only)</summary>
+      <summary>Show model requests</summary>
       <p>
         Model requests in available daily machine records. Records may be delayed or incomplete and are not
         independently verified.

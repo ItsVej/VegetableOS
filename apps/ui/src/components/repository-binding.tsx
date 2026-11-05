@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { request } from "@/lib/api";
+import { Button } from "./ui/button";
 export function RepositoryBinding({
   node,
   workspace,
@@ -56,34 +57,50 @@ export function RepositoryBinding({
       setBusy(false);
     }
   }
+  const bound = Boolean(status?.repository && status.state !== "unbound");
+  const reason = status?.reason
+    ? ((
+        {
+          apply_incomplete: "Repository apply needs recovery on the hub; retained state is preserved.",
+          workspace_missing: "The workspace is missing. Unbind this repository first.",
+          workspace_identity_changed:
+            "This name belongs to a different workspace. Unbind and archive the old state first.",
+          receiver_inactive: "The repository receiver is disabled or inactive.",
+          configuration_invalid: "Repository configuration is invalid; inspect it on the hub.",
+        } as Record<string, string>
+      )[status.reason] ?? "Repository unavailable; inspect it on the hub.")
+    : "";
   return (
-    <div>
-      <p>
-        Repository: {status?.repository ?? "None"} · {status?.state ?? "not connected"}
-      </p>
-      {status?.reason && (
-        <p role="status">
-          {(
-            {
-              apply_incomplete: "Repository apply needs recovery on the hub; retained state is preserved.",
-              workspace_missing: "The workspace is missing. Unbind this repository first.",
-              workspace_identity_changed:
-                "This name belongs to a different workspace. Unbind and archive the old state first.",
-              receiver_inactive: "The repository receiver is disabled or inactive.",
-              configuration_invalid: "Repository configuration is invalid; inspect it on the hub.",
-            } as Record<string, string>
-          )[status.reason] ?? "Repository unavailable; inspect it on the hub."}
-        </p>
-      )}
-      <button
-        type="button"
-        disabled={busy || status?.state === "needs recovery"}
-        onClick={() => void discover()}
-      >
-        Connect repository
-      </button>
-      {repositories && (
-        <>
+    <div className="repository-binding">
+      <div className="settings-row">
+        <div>
+          <strong>{status?.repository ? <code>{status.repository}</code> : "Not connected"}</strong>
+          <p>
+            {status?.repository && status.state !== "unbound"
+              ? `Bound · ${status.state}`
+              : "Agents in this workspace cannot push or open pull requests yet."}
+          </p>
+          {reason && <p role="status">{reason}</p>}
+        </div>
+        <div className="settings-row-actions">
+          <Button
+            type="button"
+            variant={bound ? "outline" : "default"}
+            disabled={busy || status?.state === "needs recovery"}
+            aria-expanded={repositories !== null && repositories.length > 0}
+            onClick={() => void discover()}
+          >
+            {bound ? "Change repository" : "Connect repository"}
+          </Button>
+          {bound && (
+            <Button type="button" variant="outline" disabled={busy} onClick={() => void prepare(false)}>
+              Unbind repository
+            </Button>
+          )}
+        </div>
+      </div>
+      {repositories && repositories.length > 0 && (
+        <div className="confirm">
           <label>
             Repository for {workspace}
             <select value={selected} onChange={(e) => setSelected(e.target.value)}>
@@ -94,17 +111,21 @@ export function RepositoryBinding({
               ))}
             </select>
           </label>
-          <button type="button" disabled={busy || !selected} onClick={() => void prepare(true)}>
-            Prepare repository approval
-          </button>
-        </>
+          <div className="confirm-actions">
+            <Button type="button" disabled={busy || !selected} onClick={() => void prepare(true)}>
+              Prepare repository approval
+            </Button>
+            <Button type="button" variant="outline" disabled={busy} onClick={() => setRepositories(null)}>
+              Cancel
+            </Button>
+          </div>
+        </div>
       )}
-      {status?.repository && status.state !== "unbound" && (
-        <button type="button" disabled={busy} onClick={() => void prepare(false)}>
-          Unbind repository
-        </button>
+      {message && (
+        <p role="status" className="help">
+          {message}
+        </p>
       )}
-      {message && <p role="status">{message}</p>}
     </div>
   );
 }

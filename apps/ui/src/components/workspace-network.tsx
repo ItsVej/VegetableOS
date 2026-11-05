@@ -58,7 +58,7 @@ export function WorkspaceNetwork({ node, workspace }: { node: string; workspace:
     }
   }
   return (
-    <fieldset disabled={busy || !status.data}>
+    <fieldset className="workspace-network" disabled={busy || !status.data}>
       <legend>Network</legend>
       <p>
         All permissions start off. Changes stop this workspace. VegetableOS control services stay blocked.

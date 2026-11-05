@@ -28,6 +28,9 @@ export function Icon({ name = "machines" }: { name?: string }) {
     close: "m6 6 12 12M6 18 18 6",
     plus: "M12 5v14M5 12h14",
     key: "M15 10a5 5 0 1 0 0 .1M15 10h7m-3 0v4m3-4v3",
+    "arrow-left": "M20 12H4m6-6-6 6 6 6",
+    more: "M12 6h.01M12 12h.01M12 18h.01",
+    shield: "m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z",
   };
   return (
     <svg className="ic" viewBox="0 0 24 24" aria-hidden="true">
@@ -192,22 +195,24 @@ function ShellContent() {
         Skip to main content
       </a>
       <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">
-            <Icon />
+        <div className="sidebar-inner">
+          <div className="brand">
+            <div className="brand-mark">
+              <Icon />
+            </div>
+            <div>
+              <strong>Canopy</strong>
+              <small>Your garden</small>
+            </div>
           </div>
-          <div>
-            <strong>Canopy</strong>
-            <small>Your garden</small>
+          <nav aria-label="Main">{navigation}</nav>
+          <div className="sidebar-foot">
+            <div className="owner-row">
+              <span className="avatar">O</span>
+              <span>Owner · signed in with passkey</span>
+            </div>
+            <Panic run={() => api.post("/owner/panic")} />
           </div>
-        </div>
-        <nav aria-label="Main">{navigation}</nav>
-        <div className="sidebar-foot">
-          <div className="owner-row">
-            <span className="avatar">O</span>
-            <span>Owner · signed in with passkey</span>
-          </div>
-          <Panic run={() => api.post("/owner/panic")} />
         </div>
       </aside>
       <div className="topbar">

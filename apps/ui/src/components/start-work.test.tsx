@@ -560,7 +560,7 @@ it("clarifies external client connection and provides SSH copy tools", async () 
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
-    expect(screen.getByText(/Workspaces run in isolated virtual machines on your hardware/)).toBeVisible();
+    expect(screen.getByText(/T3 Code runs on your own computer/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
     expect(screen.getByText(/veg workspace ssh-config demo --write/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Copy SSH config snippet" })).toBeNull();
@@ -597,7 +597,8 @@ it("discloses supported desktop client requirement before task investment and li
 
     // Open T3 Code step and inspect official links
     fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
-    expect(screen.getByText("Official T3 Code Documentation:")).toBeVisible();
+    fireEvent.click(screen.getByText("Security and troubleshooting"));
+    expect(screen.getByText("T3 Code documentation")).toBeVisible();
     expect(screen.getByRole("link", { name: "T3 Code Install Guide" })).toHaveAttribute(
       "href",
       "https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md",

@@ -2303,7 +2303,7 @@ Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-rou
 
 Stack: `vob-p5-p9-integrated` (Phase 9 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install` -> `vob/p9/t61-no-templates` -> `vob/p9/t64-peer-default` -> `vob/p9/t62-agents-cliproxy` -> `vob/p9/t63-t3-setup` -> `vob/p9/t65-workspace-skills` -> `vob/p9/t66-workspace-agents-md` -> `vob/p9/t67-workspace-mcp` -> `vob/p9/t68-egress-boxes-v2` -> `vob/p9/t18-multi-provider-design-v2` -> `vob/p9/t70-simple-multi-provider-v2` -> `vob/p9/t69-simple-canopy`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install` -> `vob/p9/t61-no-templates` -> `vob/p9/t64-peer-default` -> `vob/p9/t62-agents-cliproxy` -> `vob/p9/t63-t3-setup` -> `vob/p9/t65-workspace-skills` -> `vob/p9/t66-workspace-agents-md` -> `vob/p9/t67-workspace-mcp` -> `vob/p9/t68-egress-boxes-v2` -> `vob/p9/t18-multi-provider-design-v2` -> `vob/p9/t70-simple-multi-provider-v2` -> `vob/p9/t69-simple-canopy` -> `vob/p9/t71-workspace-page`
 
 Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2, T3, T6; Phase 7 T1, T2, T3, T5; Phase 8 T1, T2, T3; and the Phase 9 sequence above. **Plan deviation:** #VOBP6T4 (Vej shadow scoring) is delivered in the Phase 9 stack after #VOBP9T55 because it depends on Phase 9 hub code; #VOBP9T2 follows it. Phase gates record final squashed SHAs separately. P5T11, P5T12, P6T5, P7T4, P8T4 and P9T3 remain outstanding with their task-specific live-evidence requirements.
 
@@ -2689,6 +2689,14 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: CLEAN REVIEW (3 rounds); [record](../reviews/p9/VOBP9T69.md).
   - Commit: `#VOBP9T69: Simplify Canopy to models and workspaces`
 
+- [x] #VOBP9T71 Redesign the workspace page. Depends on #VOBP9T69. Implements the workspace page audit (`vob-ux-iterations/t71/AUDIT.md`): the founder's verdict on the live page was that it was unusable.
+  - The workspace page has a real header (name, status pill with a dot and a word, machine) with one primary action (Start when stopped, Open in T3 Code when running) and an actions menu for Stop and Delete. Four deep-linkable tabs: Set up (three numbered T3 Code steps with copy buttons, a security and troubleshooting disclosure, agent status, and a summary rail), Agent context (skills, AGENTS.md, MCP servers), Network (the three boxes), Settings (resources, repository row with a Connect flow, T3 Connect with its risks at the decision point, read-only usage, danger zone with exact-name delete). The old workspace URL redirects to Set up.
+  - Shell polish: full-height sidebar, one type scale, semantic status tokens, buttons for actions and links for navigation. The list page shows workspace cards. No new runtime dependencies; no fonts or analytics.
+  - Evidence: route, header action, menu keyboard, tab deep-link, settings, T3 Connect confirmation, guide and card tests; full local gate. Screenshots at 390/1280 px for every tab in the running and stopped states plus browser checks (no horizontal overflow, 44 px targets, 4.5:1 text, skip link first, sticky sidebar) in `/home/lode/.t3/vob-ux-iterations/t71/` (mock API fixture, no live connection or passkey claim).
+  - PR: `vob/p9/t71-workspace-page`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T71: Redesign the workspace page`
+
 ### Multi-provider design and queued follow-up
 
 T19–T47 are queued, not in this round, superseded in part by #VOBP9T70.
@@ -3058,7 +3066,7 @@ Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
   - Opus review: OPUS(#VOBP9T70; `code-review`; guest credential isolation, callback containment, artifact integrity and usage).
   - Commit: `#VOBP9T70: Sign in any provider and add Claude Code`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, plus #VOBP9T18 and #VOBP9T70.
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, plus #VOBP9T18 and #VOBP9T70.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

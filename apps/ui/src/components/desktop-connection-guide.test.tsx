@@ -13,9 +13,10 @@ describe("DesktopConnectionGuide", () => {
 
     expect(screen.getByText("veg workspace ssh-config alpha-project --write")).toBeInTheDocument();
     expect(screen.getByText("veg-workspace-alpha-project")).toBeInTheDocument();
-    expect(
-      screen.getByText(/Successful CLI output means the configuration was safely installed/i),
-    ).toBeInTheDocument();
+    expect(screen.getByText(/The command checks and tells you what is missing/)).toBeInTheDocument();
+    expect(screen.getByText("Run one command on your computer")).toBeInTheDocument();
+    expect(screen.getByText("Open T3 Code")).toBeInTheDocument();
+    expect(screen.getByText("Try a first prompt")).toBeInTheDocument();
     expect(
       screen.getByText(/list files and summarize this workspace without changing files/i),
     ).toBeInTheDocument();
@@ -35,7 +36,11 @@ describe("DesktopConnectionGuide", () => {
 
   it("does not confuse hub and guest identity or copy malformed names into a shell command", () => {
     const { unmount } = render(<DesktopConnectionGuide workspaceName="website" />);
+    expect(screen.getByText(/The hub fingerprint does not verify it/)).not.toBeVisible();
+    fireEvent.click(screen.getByText("Security and troubleshooting"));
     expect(screen.getByText(/The hub fingerprint does not verify it/)).toBeVisible();
+    expect(screen.getByText(/never forward SSH agents/)).toBeVisible();
+    expect(screen.getByText("veg workspace ssh-config website --uninstall")).toBeVisible();
     unmount();
     render(<DesktopConnectionGuide workspaceName="website; touch unsafe" />);
     expect(screen.getByRole("alert")).toHaveTextContent("cannot be used in a setup command");

@@ -3,13 +3,15 @@ import { useState } from "react";
 import { ApiError, request } from "@/lib/api";
 import { Button } from "./ui/button";
 
-export function WorkspaceAction({ node, name, state }: { node: string; name: string; state?: string }) {
+export function useWorkspaceAction(node: string, name: string, state?: string) {
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
   const [failed, setFailed] = useState(false);
   const action = state === "Running" ? "stop" : "start";
+  const available = ["Running", "Stopped"].includes(state ?? "");
   async function run() {
+    if (busy) return;
     setBusy(true);
     setMessage("");
     setFailed(false);
@@ -34,25 +36,58 @@ export function WorkspaceAction({ node, name, state }: { node: string; name: str
       setBusy(false);
     }
   }
+  const label = busy
+    ? action === "start"
+      ? "Starting…"
+      : "Stopping…"
+    : action === "start"
+      ? "Start"
+      : "Stop";
+  const accessibleLabel = `${busy ? (action === "start" ? "Starting" : "Stopping") : action === "start" ? "Start" : "Stop"} workspace ${name}`;
+  return { action, available, busy, run, message, failed, label, accessibleLabel };
+}
+
+export function ActionMessages({ message, failed }: { message: string; failed: boolean }) {
   return (
     <>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        aria-label={`${busy ? (action === "start" ? "Starting" : "Stopping") : action === "start" ? "Start" : "Stop"} workspace ${name}`}
-        aria-busy={busy}
-        disabled={busy || !["Running", "Stopped"].includes(state ?? "")}
-        onClick={() => void run()}
-      >
-        {busy ? (action === "start" ? "Starting…" : "Stopping…") : action === "start" ? "Start" : "Stop"}
-      </Button>
       <p className="empty:m-0 empty:p-0" role="alert">
         {failed ? message : ""}
       </p>
       <p className="empty:m-0 empty:p-0" role="status">
         {!failed ? message : ""}
       </p>
+    </>
+  );
+}
+
+export function WorkspaceAction({
+  node,
+  name,
+  state,
+  variant = "outline",
+  size = "sm",
+}: {
+  node: string;
+  name: string;
+  state?: string;
+  variant?: "outline" | "default";
+  size?: "sm" | "default";
+}) {
+  const action = useWorkspaceAction(node, name, state);
+  return (
+    <>
+      <Button
+        type="button"
+        variant={variant}
+        size={size}
+        aria-label={action.accessibleLabel}
+        aria-busy={action.busy}
+        disabled={action.busy || !action.available}
+        onClick={() => void action.run()}
+      >
+        {action.label}
+      </Button>
+      <ActionMessages message={action.message} failed={action.failed} />
     </>
   );
 }

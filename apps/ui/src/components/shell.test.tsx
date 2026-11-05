@@ -211,11 +211,12 @@ it("opens a single workspace with T3 Code first and reports missing workspaces",
     })),
   );
   const router = mount("/workspaces/one/demo");
-  await screen.findByRole("heading", { name: "T3 Code" });
-  expect(screen.getByRole("heading", { name: "Set up", level: 2 })).toBeVisible();
-  expect(screen.getAllByRole("heading", { name: "demo" })).toHaveLength(1);
+  await screen.findByRole("heading", { name: "Open this workspace in T3 Code", level: 2 });
+  await waitFor(() => expect(router.state.location.pathname).toBe("/workspaces/one/demo/setup"));
+  expect(screen.getAllByRole("heading", { name: "demo", level: 1 })).toHaveLength(1);
   expect(screen.queryByRole("heading", { name: "other" })).toBeNull();
   expect(screen.getByRole("button", { name: "Start workspace demo" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Set up" })).toHaveAttribute("aria-current", "page");
   await router.navigate({
     to: "/workspaces/$node/$workspace",
     params: { node: "one", workspace: "missing" },
