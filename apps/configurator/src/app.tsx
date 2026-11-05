@@ -1,6 +1,6 @@
 import { configPartition, ValidationError } from "@vegetableos/install-config";
 import { locate, type OutputFile, personalize } from "@vegetableos/install-config/media";
-import { createContext, useContext, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import pinnedKeys from "../../../releases/keys.json";
 import { buildConfig } from "./config";
 import { type ReleaseKey, ReleaseVerificationError, verifyRelease } from "./release";
@@ -52,6 +52,22 @@ export function fallbackFields(configImported: boolean, overrides: string): stri
   if (overrides.trim()) return ["overrides"];
   return [];
 }
+/**
+ * Focus moves only after React has committed busy=false: a control inside a disabled
+ * fieldset cannot take focus, and an animation frame may run before that commit.
+ * Each request is applied exactly once, so later busy cycles never pull focus back.
+ */
+export function useFocusWhenIdle(busy: boolean): (id: string) => void {
+  const [request, setRequest] = useState<{ id: string; seq: number }>();
+  const applied = useRef(0);
+  useEffect(() => {
+    if (busy || !request || request.seq === applied.current) return;
+    applied.current = request.seq;
+    document.getElementById(request.id)?.focus();
+  }, [busy, request]);
+  return (id: string) => setRequest((r) => ({ id, seq: (r?.seq ?? 0) + 1 }));
+}
+
 export function App({
   releaseKeys = pinnedKeys,
   initialVerifiedRelease,
@@ -68,6 +84,7 @@ export function App({
     [error, setError] = useState("");
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [prepared, setPrepared] = useState<{ iso: File; config: string } | undefined>();
+  const focusAfterRender = useFocusWhenIdle(busy);
   const [verifiedRelease, setVerifiedRelease] = useState<{ version: string; isoName: string } | undefined>(
     initialVerifiedRelease,
   );
@@ -118,9 +135,7 @@ export function App({
       }
       setVerifiedRelease({ version, isoName: iso.name });
       setStatus(`Release ${version} verified successfully! Authentic signature and ISO checksum matched.`);
-      requestAnimationFrame(() => {
-        document.getElementById("personalisation-heading")?.focus();
-      });
+      focusAfterRender("personalisation-heading");
     } catch (error) {
       setVerifiedRelease(undefined);
       report(error);
@@ -133,7 +148,7 @@ export function App({
     if (error instanceof ReleaseVerificationError) {
       setErrors({ [error.field]: error.message });
       setError(error.message);
-      requestAnimationFrame(() => document.getElementById(error.field)?.focus());
+      focusAfterRender(error.field);
       return;
     }
     const mappings: Record<string, string[]> = {
@@ -203,8 +218,7 @@ export function App({
           ? Object.values(next).join(" ")
           : "These settings could not be turned into a valid install config. Check the values and try again.",
     );
-    // Wait until the disabled fieldset is enabled again.
-    requestAnimationFrame(() => document.getElementById(fields[0] ?? "errors")?.focus());
+    focusAfterRender(fields[0] ?? "errors");
   }
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
