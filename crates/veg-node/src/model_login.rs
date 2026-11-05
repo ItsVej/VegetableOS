@@ -55,7 +55,7 @@ impl Login {
     }
 }
 pub(crate) fn valid(action: &str, owner: &str) -> bool {
-    matches!(action, "start" | "poll" | "cancel")
+    matches!(action, "start" | "poll" | "cancel" | "list" | "remove")
         && owner.len() == 64
         && owner.bytes().all(|b| b.is_ascii_hexdigit())
 }
@@ -80,7 +80,11 @@ pub(crate) fn request(action: &str, owner: &str) -> Result<Value, String> {
     }
     let mut socket = connection.ok_or("login service unavailable")?;
     socket
-        .set_read_timeout(Some(Duration::from_secs(5)))
+        .set_read_timeout(Some(Duration::from_secs(if action == "remove" {
+            60
+        } else {
+            5
+        })))
         .map_err(|_| "login unavailable")?;
     socket
         .write_all(format!("{action} {owner}").as_bytes())
@@ -90,7 +94,7 @@ pub(crate) fn request(action: &str, owner: &str) -> Result<Value, String> {
         .map_err(|_| "login unavailable")?;
     let mut bytes = Vec::new();
     socket
-        .take(4096)
+        .take(65536)
         .read_to_end(&mut bytes)
         .map_err(|_| "login unavailable")?;
     serde_json::from_slice(&bytes).map_err(|_| "login unavailable".into())
@@ -234,6 +238,38 @@ fn worker(
         s.clear(if finished { "verified" } else { "failed" });
     }
 }
+fn account_request(login: &Mutex<Login>, path: &str, run: impl FnOnce() -> Value) -> Value {
+    let mut s = login
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    s.expire();
+    if s.deadline.is_none()
+        && let Ok(lock) = std::fs::File::create(path)
+        && lock.try_lock().is_ok()
+    {
+        return run();
+    }
+    json!({"error":"login busy or unavailable"})
+}
+fn account_action(action: &str) -> Value {
+    let result = Command::new("/usr/bin/timeout")
+        .args([
+            if action == "remove" { "45" } else { "4" },
+            "/usr/libexec/vegetableos-model-accounts",
+            action,
+        ])
+        .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .stderr(Stdio::null())
+        .output();
+    match result {
+        Ok(output) if output.status.success() && output.stdout.len() <= 65536 => {
+            serde_json::from_slice(&output.stdout)
+                .unwrap_or_else(|_| json!({"error":"account operation unavailable"}))
+        }
+        _ => json!({"error":"account operation unavailable"}),
+    }
+}
 pub(crate) fn serve() -> Result<(), String> {
     let _ = std::fs::remove_file(SOCKET);
     let listener = UnixListener::bind(SOCKET).map_err(|_| "login socket unavailable")?;
@@ -260,7 +296,11 @@ pub(crate) fn serve() -> Result<(), String> {
         let response = if let [action, owner] = words.as_slice()
             && valid(action, owner)
         {
-            if *action == "start" && start(login.clone(), owner).is_err() {
+            if matches!(*action, "list" | "remove") {
+                account_request(&login, "/run/vegetableos/model-login.lock", || {
+                    account_action(action)
+                })
+            } else if *action == "start" && start(login.clone(), owner).is_err() {
                 json!({"error":"login busy or unavailable"})
             } else {
                 let mut s = login
@@ -398,4 +438,31 @@ fn expiry_kills_and_reaps_fake_child() {
     worker(&login, 1, stdout, || panic!("finish after expiry"));
     assert_eq!(login.lock().unwrap().state, "expired");
     assert!(!std::path::Path::new(&format!("/proc/{pid}")).exists());
+}
+
+#[test]
+fn account_operations_share_login_and_console_lock() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("lock");
+    let path = path.to_str().unwrap();
+    let login = Mutex::new(Login::default());
+    let lock = std::fs::File::create(path).unwrap();
+    lock.try_lock().unwrap();
+    assert!(
+        account_request(&login, path, || panic!("console lock ignored"))
+            .get("error")
+            .is_some()
+    );
+    drop(lock);
+    login.lock().unwrap().deadline = Some(Instant::now() + TTL);
+    assert!(
+        account_request(&login, path, || panic!("device login ignored"))
+            .get("error")
+            .is_some()
+    );
+    login.lock().unwrap().clear("idle");
+    assert_eq!(
+        account_request(&login, path, || json!({"ok":true})),
+        json!({"ok":true})
+    );
 }

@@ -1392,7 +1392,7 @@ mod tests {
         assert_eq!(guest_image("alpha", &upgraded).unwrap(), original);
         assert_eq!(
             image_status("alpha", &upgraded).unwrap(),
-            "guest image 3.1.0, config 3.3.0"
+            "guest image 3.1.0, config 3.4.0"
         );
         // A later upgrade must not overwrite the original host record.
         instance["expanded_config"]["image.version"] = json!("3.2.0");

@@ -179,6 +179,9 @@ def main():
         fetch(cache, artifact)
         if artifact.get('notice_for') == 'hello-world':
             verify_hello_world_license(cache, artifact, DEFINITION)
+    operator = json.loads((ROOT / 'recipes/opencode-operator/manifest.json').read_text())
+    artifact = next(a for a in operator['artifacts'] if a['name'] == 'opencode-linux-x64-1.19.5.tgz')
+    fetch(cache, artifact)
     recipe = OUT / 'codex-recipe'
     if recipe.exists():
         shutil.rmtree(recipe)
@@ -187,6 +190,7 @@ def main():
                     '--network', 'none', '--mount', f'type=bind,src={OUT},dst=/work',
                     '--mount', f'type=bind,src={DEFINITION},dst=/definition,readonly',
                     '--mount', f'type=bind,src={recipe},dst=/recipe,readonly',
+                    '--mount', f'type=bind,src={ROOT / "recipes/opencode-operator"},dst=/operator,readonly',
                     '--mount', f'type=bind,src={ROOT / "plans/agent-toolkit.md"},dst=/toolkit.md,readonly',
                     '--env', f'OWNER={os.getuid()}:{os.getgid()}',
                     'vegetableos-itest:t14', 'bash', '/definition/build.sh'], check=True)

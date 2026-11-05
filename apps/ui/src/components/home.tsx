@@ -9,6 +9,7 @@ import { Adoption } from "@/routes/adopt/-adopt";
 import { ApprovalScreen, affectedResourceLink } from "./approval";
 import { Authentication } from "./authentication";
 import { Bot } from "./bot";
+import { Models } from "./models";
 import { Instructions } from "./instructions";
 import { Nodes } from "./nodes";
 import { Notifications } from "./notifications";
@@ -354,6 +355,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
             <h2>Passkey</h2>
             <p>Every approval needs your passkey. Your machines verify it themselves.</p>
           </section>
+          <Models />
           <ConnectionsOverview />
           <Instructions />
           <Updates />

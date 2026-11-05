@@ -51,7 +51,7 @@ pub fn spec() -> Value {
         if *method == "post" && *path == "/owner/instructions" {
             op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/InstructionEdit"}}}});
         }
-        let local_read = *method == "get" && !path.contains("{node}");
+        let local_read = *method == "get" && !path.contains("{node}") && *path != "/owner/models";
         let mut responses = json!({"200":{"description":"Success","content":{"application/json":{"schema":schema}}},"403":{"description":"Owner session required"}});
         if !local_read {
             for (code, description) in [
@@ -153,6 +153,12 @@ fn extend_paths(spec: &mut Value) {
 }
 fn response_schema(method: &str, path: &str) -> Value {
     match (method, path) {
+        ("get", "/owner/models") => {
+            json!({"type":"object","required":["accounts","models","models_available","providers"],"properties":{"accounts":{"type":"array","items":{"type":"object","required":["provider","name"],"properties":{"provider":{"const":"codex"},"name":{"type":"string"}}}},"models":{"type":"array","items":{"type":"string"}},"models_available":{"type":"boolean"},"providers":{"type":"array","items":{"const":"codex"}}},"description":"Redacted hub-only provider accounts and live model discovery; never credentials."})
+        }
+        ("post", "/owner/models/remove") => {
+            json!({"type":"object","required":["state"],"properties":{"state":{"const":"signed-out"}}})
+        }
         (_, "/owner/instructions") => json!({"$ref":"#/components/schemas/Instructions"}),
         ("get", "/owner/nodes" | "/owner/ledgers") => {
             json!({"type":"array","items":{"type":"object","additionalProperties":true}})

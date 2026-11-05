@@ -98,7 +98,7 @@ for tool in manifest['tools']:
                                              tool['package']], text=True)
         if installed != tool['package_version']:
             errors.append((tool['name'], 'package revision', installed))
-    if tool['name'] == 'codex':
+    if tool['name'] in ('codex', 'opencode'):
         # The recipe launcher requires task runtime even for --version. Prove
         # refusal first, then supply only a disposable synthetic task token.
         missing = login(tool['command'])
@@ -112,7 +112,7 @@ for tool in manifest['tools']:
             result = login(tool['command'])
         finally:
             token_path.unlink()
-        print('TEMPLATE-CODEX-TASK PASS: missing runtime refused; synthetic task runtime supplied only for version probe', flush=True)
+        print(f'TEMPLATE-{tool["name"].upper()}-TASK PASS: missing runtime refused; synthetic task runtime supplied only for version probe', flush=True)
     else:
         result = login(tool['command'])
     output = result.stdout + result.stderr

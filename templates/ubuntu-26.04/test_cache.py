@@ -347,6 +347,7 @@ class CacheTest(unittest.TestCase):
         self.assertEqual(tools.pop('veg-guest'), guest['package']['version'])
         artifacts = json.loads((DEFINITION / 'downloads.json').read_text())['artifacts']
         artifacts += [{**a, 'codex': '0.166.0'} for a in json.loads((DEFINITION.parents[1] / 'recipes/codex/manifest.json').read_text())['artifacts'] if a['url']]
+        artifacts += [{**a, 'version': '1.19.5', 'provides': {'opencode': '1.19.5'}} for a in json.loads((DEFINITION.parents[1] / 'recipes/opencode-operator/manifest.json').read_text())['artifacts'] if a['name'] == 'opencode-linux-x64-1.19.5.tgz']
         upstreams = {}
         for artifact in artifacts:
             provided = artifact.get('provides', {})

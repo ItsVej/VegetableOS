@@ -614,3 +614,14 @@ it("discloses supported desktop client requirement before task investment and li
     vi.unstubAllGlobals();
   }
 });
+
+it("keeps account sign-in available without offering redundant route enablement", () => {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <ChatGPT node="hub" done={false} signedIn routeActive />
+    </QueryClientProvider>,
+  );
+  expect(screen.queryByRole("button", { name: "Turn on ChatGPT" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
+  expect(screen.getByText("Signed in. Model route is on.")).toBeVisible();
+});

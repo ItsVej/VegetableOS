@@ -645,6 +645,7 @@ export function LoginView({
 export function ChatGPT({
   node,
   done,
+  routeActive = false,
   signedIn = false,
   updateRequired = false,
   pending = false,
@@ -652,6 +653,7 @@ export function ChatGPT({
 }: {
   node: string;
   done: boolean;
+  routeActive?: boolean;
   signedIn?: boolean;
   updateRequired?: boolean;
   pending?: boolean;
@@ -777,7 +779,9 @@ export function ChatGPT({
               ? "Waiting for your approval"
               : updateRequired
                 ? "Review the route update and approve with your passkey."
-                : "Signed in. Turn it on with your passkey."}
+                : routeActive
+                  ? "Signed in. Model route is on."
+                  : "Signed in. Turn it on with your passkey."}
           </p>
         )}
       </div>
@@ -786,7 +790,7 @@ export function ChatGPT({
         <LoginView login={login} done busy={busy} act={(action) => void act(action)} />
       ) : signedIn && !signInAgain ? (
         <>
-          {!approvalReady && (
+          {!approvalReady && !routeActive && (
             <button type="button" disabled={busy} onClick={() => void act("enable")}>
               {updateRequired ? "Update ChatGPT" : "Turn on ChatGPT"}
             </button>

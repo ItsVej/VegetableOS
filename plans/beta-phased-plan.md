@@ -2623,12 +2623,15 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: CLEAN REVIEW in round 4; `reviews/p9/VOBP9T61.md`. Full local gate passed; live bench execution remains with the parent.
   - Commit: `#VOBP9T61: Remove task templates and budgets`
 
-- [ ] #VOBP9T62 Route every T3-supported agent through CLIProxyAPI with the VegetableOS MCP preinstalled. Depends on #VOBP9T61.
-  - Configure every supported harness with the host model route and tenant MCP; deliver workspace work prompts as data.
-  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+- [ ] #VOBP9T62 Route every T3-supported agent through CLIProxyAPI. Depends on #VOBP9T61.
+  - Template 3.4.0 installs Codex and OpenCode by default with the workspace broker endpoint/token and auto-approved tenant MCP. Existing workspaces use the signed template update path; old egress configs remain supported.
+  - Settings → Models lists redacted hub ChatGPT accounts and live CLIProxyAPI models, reuses the session-bound device login, and signs out accounts. Account sign-in/out needs only the owner session; model-route enablement still needs a node-verified passkey. Management API stays disabled.
+  - Scope conflict: decisions 23–25/47 still prohibit Claude and non-ChatGPT subscriptions. Cursor requires its own credential; Grok Build/fx require TLS (fx permits HTTP only on localhost); Antigravity needs a Gemini-compatible endpoint. The existing bridge broker offers OpenAI-compatible HTTP. Excluded pending founder direction; no guest provider credentials are introduced.
+  - Prompts remain bounded untrusted ledger data: no supervised default-agent job/selection exists, and launching an unmanaged second agent alongside T3 risks concurrent workspace edits. The API states this limit explicitly.
+  - Evidence: config/token isolation, account redaction, hub owner API, Models component tests and full local gate. Parent bench evidence is mandatory before #VOBP9T38: signed 3.4.0 refresh, a live T3 → OpenCode → broker turn with tenant MCP, a long peer command, and compaction/byte-admission verification. See `docs/decisions/t3-workspace-agents.md`.
   - PR: `vob/p9/t62-agents-cliproxy`.
-  - Opus review: required before the Phase 9 gate.
-  - Commit: `#VOBP9T62: Route every T3-supported agent through CLIProxyAPI with the VegetableOS MCP preinstalled`
+  - Opus review: **CLEAN REVIEW** after three rounds; record `reviews/p9/VOBP9T62.md`. Live bench acceptance remains required before the Phase 9 gate.
+  - Commit: `#VOBP9T62: Route every T3-supported agent through CLIProxyAPI`
 
 - [ ] #VOBP9T63 Set up T3 Code for a workspace in one step. Depends on #VOBP9T62.
   - Provide owner-session one-step workspace T3 Code setup under decision 65.

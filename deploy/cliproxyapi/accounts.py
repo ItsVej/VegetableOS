@@ -1,0 +1,88 @@
+#!/usr/bin/python3
+"""Root-only account metadata. Never emit tokens, emails, paths or upstream errors."""
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+import subprocess
+import urllib.request
+
+ROOT = Path('/var/lib/vegetableos/cliproxyapi')
+
+
+def accounts(root):
+    result = []
+    directory = root / 'auth'
+    if not directory.exists():
+        return result
+    if directory.is_symlink() or stat.S_IMODE(directory.stat().st_mode) != 0o700:
+        raise ValueError('unsafe store')
+    for path in sorted(directory.iterdir()):
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or stat.S_IMODE(info.st_mode) != 0o600 or info.st_uid != os.geteuid() or info.st_size > 65536:
+            raise ValueError('unsafe account')
+        if path.name.endswith('.json.lock'):
+            if info.st_size:
+                raise ValueError('unsafe lock')
+            continue
+        data = json.loads(path.read_text())
+        if data.get('type') != 'codex':
+            raise ValueError('unsupported provider')
+        result.append({'provider': 'codex', 'name': 'ChatGPT account ' + str(len(result) + 1)})
+    return result
+
+
+def inventory(root):
+    rows = accounts(root)
+    models = []
+    available = False
+    try:
+        key = (root / 'broker-key').read_text().strip()
+        if len(key) != 64 or any(c not in '0123456789abcdef' for c in key):
+            raise ValueError('invalid key')
+        request = urllib.request.Request('http://127.0.0.1:8317/v1/models', headers={'Authorization': 'Bearer ' + key})
+        # Never inherit proxy settings or follow a redirect carrying the host key.
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self, *args, **kwargs):
+                return None
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        with opener.open(request, timeout=2) as response:
+            raw = response.read(65537)
+        if len(raw) > 65536:
+            raise ValueError('oversized model list')
+        data = json.loads(raw)
+        if not isinstance(data, dict) or not isinstance(data.get('data'), list):
+            raise ValueError('invalid model list')
+        for item in data['data'][:256]:
+            model = item.get('id') if isinstance(item, dict) else None
+            if isinstance(model, str) and 0 < len(model) <= 128 and all(c.isascii() and (c.isalnum() or c in '-_./:') for c in model):
+                models.append(model)
+        available = True
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return {'accounts': rows, 'models': models, 'models_available': available, 'providers': ['codex']}
+
+
+def remove(root):
+    accounts(root)  # Validate everything before mutating the route.
+    (root / 'ready').unlink(missing_ok=True)
+    subprocess.run(['/usr/bin/systemctl', 'stop', 'cliproxyapi.service'], check=True,
+                   timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    directory = root / 'auth'
+    if directory.exists():
+        for path in directory.iterdir():
+            path.unlink()
+    return {'state': 'signed-out'}
+
+
+if __name__ == '__main__':
+    try:
+        if sys.argv[1:] == ['list']:
+            print(json.dumps(inventory(ROOT)))
+        elif sys.argv[1:] == ['remove']:
+            print(json.dumps(remove(ROOT)))
+        else:
+            raise ValueError('invalid action')
+    except Exception:
+        sys.exit('Account operation unavailable')

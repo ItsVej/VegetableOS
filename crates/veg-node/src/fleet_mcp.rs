@@ -95,7 +95,7 @@ fn start_work(workspace: &str, prompt: Option<&String>) -> Result<Value, String>
         record_prompt(&mut ledger, workspace, prompt)?;
     }
     Ok(
-        json!({"workspace":workspace,"status":"started","prompt_delivery":"ledger-only; agent delivery follows in VOBP9T62"}),
+        json!({"workspace":workspace,"status":"started","prompt_delivery":"ledger-only; no supervised default-agent job is configured"}),
     )
 }
 fn workspace_summaries(instances: &Value) -> Result<Vec<Value>, String> {

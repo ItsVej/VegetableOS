@@ -132,3 +132,12 @@ restore barriers, rate and global execution slot before spawning Incus. No guest
 field selects the source. A compromised root broker can impersonate a source, as root
 already controls the node; the model and untrusted guest cannot. No new fleet MCP verb,
 network listener, firewall exception or writable service mount is introduced.
+
+## Hub model accounts (T62)
+
+The owner-session `model-login list/remove` commands reuse the root-only login
+server and its console/device-login lock. Listing reads the hub auth store and
+loopback model catalogue, returning only generic account labels and model IDs.
+Removal first deletes the readiness marker, stops `cliproxyapi.service`, then
+unlinks the validated root-only auth files. It never starts a model route or
+widens policy. No credential or management API is exposed to the guest or owner UI.

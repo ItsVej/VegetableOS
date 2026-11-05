@@ -19,6 +19,8 @@ use tokio::sync::Mutex;
 mod updates;
 
 pub const ROUTES: &[(&str, &str)] = &[
+    ("get", "/owner/models"),
+    ("post", "/owner/models/remove"),
     ("get", "/owner/instructions"),
     ("post", "/owner/instructions"),
     ("get", "/owner/nodes/{node}/model-login"),
@@ -76,6 +78,8 @@ fn routes(inbox: Shared) -> Router {
     // ROUTES is also the router's source of truth: undocumented routes cannot be mounted.
     for (method, path) in ROUTES {
         let handler = match (*method, *path) {
+            ("get", "/owner/models") => get(models),
+            ("post", "/owner/models/remove") => post(models_remove),
             ("get", "/owner/instructions") => get(crate::instructions::read),
             ("post", "/owner/instructions") => {
                 post(crate::instructions::edit).layer(DefaultBodyLimit::max(1024 * 1024))
@@ -266,7 +270,8 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         ("GET", "/owner/status") => Route::OwnerStatus,
         (
             "GET",
-            "/owner/instructions"
+            "/owner/models"
+            | "/owner/instructions"
             | "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/start-work"
             | "/owner/nodes/{node}/assistant-setup"
@@ -287,7 +292,8 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         ("POST", "/owner/approvals") => Route::RelayAssertion,
         (
             "POST",
-            "/owner/instructions"
+            "/owner/models/remove"
+            | "/owner/instructions"
             | "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/model-login/cancel"
             | "/owner/nodes/{node}/model-route"
@@ -1164,6 +1170,20 @@ async fn login_action(
     }
     Ok(value)
 }
+async fn models_action(s: Shared, headers: axum::http::HeaderMap, action: &str) -> Result<Value> {
+    let identity: Value =
+        serde_json::from_slice(&std::fs::read(local_paths().0).map_err(error)?).map_err(error)?;
+    let hub = identity["node_id"]
+        .as_str()
+        .ok_or_else(|| error("hub unavailable"))?;
+    login_action(s, hub.into(), headers, action).await
+}
+async fn models(State(s): State<Shared>, headers: axum::http::HeaderMap) -> Result<Value> {
+    models_action(s, headers, "list").await
+}
+async fn models_remove(State(s): State<Shared>, headers: axum::http::HeaderMap) -> Result<Value> {
+    models_action(s, headers, "remove").await
+}
 async fn model_login_poll(
     State(s): State<Shared>,
     Path(n): Path<String>,
@@ -1735,5 +1755,57 @@ mod workspace_delete_tests {
             safe,
             "The workspace could not be deleted: the machine could not complete the operation. Check its state before creating another request."
         );
+    }
+}
+
+#[cfg(test)]
+mod models_tests {
+    use super::*;
+    #[tokio::test]
+    async fn account_operations_target_the_hub_and_redact_transport() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let identity = dir.path().join("identity.json");
+        let socket = dir.path().join("control.sock");
+        std::fs::write(&identity, r#"{"node_id":"hub"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let server = async {
+            for action in ["list", "remove"] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                stream.read_to_end(&mut bytes).await.unwrap();
+                let args: Vec<String> = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(
+                    args,
+                    vec![
+                        "model-login".to_string(),
+                        action.into(),
+                        veg_common::identity::digest_hex("ab".repeat(32).as_bytes())
+                    ]
+                );
+                stream
+                    .write_all(
+                        br#"{"result":{"accounts":[],"models":[],"models_available":false}}"#,
+                    )
+                    .await
+                    .unwrap();
+            }
+        };
+        let client = LOCAL_PATHS.scope((identity, socket), async {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(
+                "cookie",
+                format!("__Host-veg-owner={}", "ab".repeat(32))
+                    .parse()
+                    .unwrap(),
+            );
+            for action in ["list", "remove"] {
+                let response = models_action(Arc::default(), headers.clone(), action)
+                    .await
+                    .unwrap();
+                assert_eq!(response.0["accounts"], json!([]));
+            }
+        });
+        tokio::join!(server, client);
     }
 }

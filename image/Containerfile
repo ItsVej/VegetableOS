@@ -162,6 +162,8 @@ COPY deploy/smokescreen/ubuntu-26.04-3.1.0.json /etc/vegetableos/egress/
 # Keep every shipped policy: a workspace keeps its original egress policy across template upgrades.
 COPY deploy/smokescreen/ubuntu-26.04-3.2.0.json /etc/vegetableos/egress/
 COPY deploy/smokescreen/ubuntu-26.04-3.3.0.json /etc/vegetableos/egress/
+COPY deploy/smokescreen/ubuntu-26.04-3.4.0.json /etc/vegetableos/egress/
+COPY --chmod=0755 deploy/cliproxyapi/accounts.py /usr/libexec/vegetableos-model-accounts
 RUN chmod 0755 /usr/libexec/vegetableos-egress-guard
 COPY image/rootfs/ /
 COPY --from=logo /vej-pod.txt /usr/share/vegetableos/vej-pod.txt
