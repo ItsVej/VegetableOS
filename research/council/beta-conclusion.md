@@ -573,3 +573,5 @@ The historical budget ceilings, reservations and budget-raise exit/kill criteria
 
 69. **Assistant removed.** Remove the OpenCode operator assistant and Canopy chat. Supersedes row 20, the UI-assistant parts of decision 4 and §8 #7, and the assistant daily-use beta exit goal. Agents in T3 Code workspaces do this job. Historical rows above remain as the decision record.
 70. **Rakazo removed.** Remove the always-on team bot. Supersedes decision 16 and rows 7, 16 and 18 wherever they concern Rakazo. Kill test 10, the OpenClaw fallback and the guest-domain Access-bypass exception are obsolete. This was the always-on bot chosen by decision 16, not an early Grok experiment.
+
+71. **Workspace system-package refresh needs no passkey** (founder, 2026-11-05). It keeps signed-release verification and takes a checkpoint first; the signed-in owner session may request it.

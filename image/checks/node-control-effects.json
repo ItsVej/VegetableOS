@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "ef998969eb56de33c86e66cb6c89bb7d3fe25d51d03c8163fde32450f3d7421d",
+  "grammar_sha256": "74313240d290a2835836e1e03abedad107df793b9e52cb120474a575c9da1380",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -633,6 +633,87 @@
     },
     "network-control-addresses": {
       "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-start": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-candidate": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-prepare": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-finish": {
+      "writes": [
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos-hub-public/owner.json"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-status": {
+      "writes": [
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos-hub-public/owner.json"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-recovery": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-complete": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-adoption-pin": {
+      "writes": [
+        "/var/lib/vegetableos/authorization/owner.sqlite3",
+        "/var/lib/vegetableos-hub-public/owner.json"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-archives": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-resume": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-cancel-prepare": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "owner-cancel": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []

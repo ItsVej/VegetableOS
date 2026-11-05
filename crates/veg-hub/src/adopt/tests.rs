@@ -1440,3 +1440,38 @@ fn discovery_flood_cannot_block_join_or_evict_real_machines() {
             .any(|m| m.fingerprint == machine(2).fingerprint && m.state == "Awaiting approval")
     );
 }
+
+#[tokio::test]
+async fn adoption_refreshes_the_rotated_pin_before_verification() {
+    let h = hub(Path::new(":memory:"));
+    let mut m = machine(7);
+    m.address = Some("127.0.0.1:4761".parse().unwrap());
+    h.lock()
+        .unwrap()
+        .db
+        .execute(
+            "INSERT INTO machines(fingerprint,record) VALUES(?1,?2)",
+            params![m.fingerprint, serde_json::to_string(&m).unwrap()],
+        )
+        .unwrap();
+    // Root's new pin supersedes the boot-time config. The old signer must fail.
+    let mut next = serde_json::to_value(owner()).unwrap();
+    next["credential"]["cred_id"] = json!("BAUG");
+    let next: Owner = serde_json::from_value(next).unwrap();
+    h.lock().unwrap().current_owner = Some(next.clone());
+    let operation = prepare_machine(&h, &m).await;
+    assert_eq!(
+        serde_json::to_value(&h.lock().unwrap().config.owner).unwrap(),
+        serde_json::to_value(&next).unwrap()
+    );
+    let result = deliver(
+        State(h.clone()),
+        Json(Delivery {
+            id: identity::hex(&operation.id),
+            assertion: assertion(&operation),
+            codes: BTreeMap::new(),
+        }),
+    )
+    .await;
+    assert!(result.is_err());
+}

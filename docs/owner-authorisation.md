@@ -450,10 +450,81 @@ still covers the local disk only, not data already sent or remote effects.
 
 ## Replace my passkey
 
-Keep your current passkey until replacement is complete. Replacement requires trusted local access to each node and a fresh approval signed by the current passkey. The node verifies and replaces its key; signing in to Canopy cannot replace it.
+In Canopy open **Settings → Safety & account → Replace my passkey**. Keep the current
+passkey available: every replaced machine refuses it immediately. A lost current
+passkey still requires trusted console recovery; an owner session cannot replace it.
 
-The existing console/library procedure is: use `Store::registration_start` to create the new credential, pass its registration response to `Store::rotation_operation`, review and sign that exact operation with the current passkey, then call `Store::registration_finish` with the new registration and signed operation. The node checks the candidate and consumes the old key’s approval in the same transaction. Replay protection stays in place.
+1. Create a replacement with the local node's `registration_start` options, at the
+   pinned RP ID and exact origin. The node validates the response before exporting
+   the public candidate. No private key leaves the authenticator.
+2. First confirm possession of the NEW passkey. The browser verifies that assertion
+   locally with the candidate public key and hashes the exact canonical candidate
+   string from the node. It refuses a swapped key or signed candidate digest before
+   asking the old key to authorise anything. Then review **Replace the owner passkey**: candidate credential digest, RP ID, origin
+   and exact machine IDs. Sign once with the CURRENT key. The batch uses
+   `rotate-owner`, node `batch`, target `fleet`; its parameters are exactly
+   `credential`, `rp_id`, `origin`, and `nodes` (sorted unique JSON array, at most 64).
+3. Each selected node independently checks membership, recomputes the candidate
+   digest and verifies both the NEW key’s proof and the old pin’s approval over the
+   same digest, expiry and replay ID. Consumption
+   and pin replacement share one FULL-synchronous SQLite transaction, just as the
+   local `rotation_operation` / `registration_finish` path does. The hub goes last.
+4. Check status. Sign in to Canopy with the new key once the hub confirms replacement.
 
-There is currently no guided fleet replacement transport. It is a separate follow-up task. The bootstrap `register-finish` command cannot replace an existing key; do not use recovery or reinstallation as an unsigned replacement shortcut.
+### Partial replacement and retry
 
-Read the complete audit trail with `sudo veg-node ledger read <UTC-day-since-1970-01-01>`. It prints records and explicit coverage for node, broker, publisher and hub ledgers without changing them.
+This is deliberately not a distributed transaction. A refused or unreachable node
+retains its valid old pin; committed nodes retain the new pin. No node has a gap
+without a valid key. Canopy shows each machine separately. A lost response means
+**unconfirmed**, never proof that the old key remains. Check status to read the
+actual pinned public credential before retrying. Status also republishes the
+root-owned sign-in copy if a crash interrupted publication after commit.
+
+The root node saves the validated public candidate, original machine list and old
+credential ID before signing. Preparation refuses any candidate other than that
+record. Canopy also keeps a browser copy. Keep both passkeys through completion. Retry creates a fresh operation for only the unconfirmed/old-key
+machines, using the same candidate and the OLD key. Already replaced nodes refuse
+that old assertion; they are skipped after status confirms the new credential.
+Expiry, hub restart or a new sign-in do not erase node pins or consumed IDs. The
+node's replay store survives replacement. The browser's saved credential ID moves
+to the new key only after hub replacement is confirmed. After clearing browser storage or changing browsers, choose **Resume saved
+replacement** to load the root node’s durable record; arbitrary imported candidates
+are never accepted. A new candidate cannot overwrite a replacement already in
+progress. **Finish replacement** rechecks every original machine before clearing
+the public recovery record; it never deletes either passkey.
+
+Adoption reads the root node’s current pin for every batch, including after an
+interrupted public-copy update. Root refuses new adoption while replacement is
+active. Adoption delivery and replacement selection are serialised; issued node
+identities, including deliveries awaiting acknowledgement, enter the selected
+inventory before rotation. Completion rechecks the entire current inventory,
+not just the saved set. It never uses the old boot-time pin to approve or
+seal a new adoption. The hub retains its old media pin in the signed rotation
+history atomically with the swap: boot accepts that superseded pin only on this
+already-pinned hub. Unrelated media pins still refuse. **Re-personalise install
+sticks that carry the old owner pin before joining more machines**; new nodes
+still enforce their exact media pin and cannot silently accept its replacement.
+
+Neither the fleet MCP, guests, Access nor an owner session can supply the old key's
+signature. There is no unsigned replacement or bootstrap escape hatch. Replacing
+a lost credential is still outside this flow; follow the recovery guidance above.
+
+### Abandoning or restarting a partial replacement
+
+**Abandon this replacement** requires an approval by the hub’s CURRENT passkey
+(kind `cancel-owner-rotation`, binding the exact candidate, original node set and
+last batch expiry). It is refused until every previously issued rotation batch
+has expired. Root atomically consumes that approval and archives the validated
+public record; no machine pin, counter or consumed ID is rolled back or deleted.
+This works before any replacement, or with a partial fleet and a permanently
+unreachable machine. It does not claim that the unreachable machine was changed.
+
+The owner can create a fresh replacement after archiving, or choose **Archived
+replacements** to resume the retained candidate later. A fresh or resumed flow
+reads each machine’s current credential ID. If machines trust different keys,
+Canopy asks for each distinct CURRENT key over the same batch, as well as the new
+key’s proof. A lost current key on any machine still requires console recovery.
+Keep both keys when archiving a partial result. Adoption can resume after the
+active record is archived; future replacement includes the then-current fleet.
+The browser’s **Discard cached view** control changes only local public state;
+it cannot cancel an approval or erase the root’s recovery record.

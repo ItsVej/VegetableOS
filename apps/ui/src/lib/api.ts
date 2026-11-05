@@ -32,6 +32,7 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
       ((response.status === 409 &&
         (path === "/owner/approvals" || /^\/owner\/nodes\/[^/]+\/workspaces$/.test(path))) ||
         (path === "/owner/instructions" && response.status >= 400 && response.status < 500) ||
+        (path === "/owner/passkey" && [400, 409].includes(response.status)) ||
         (lifecycle && [404, 409].includes(response.status)) ||
         (/^\/owner\/nodes\/[^/]+\/workspace-delete$/.test(path) &&
           response.status >= 400 &&

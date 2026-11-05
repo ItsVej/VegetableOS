@@ -1,3 +1,4 @@
+import { ReplacePasskey } from "./replace-passkey";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Assertion, api, type Queue, request } from "@/lib/api";
@@ -306,11 +307,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
       {area === "safety" && (
         <>
           <h1>Safety &amp; account</h1>
-          <section>
-            <h2>Passkey</h2>
-            <a href="/help/passkey-replacement">Replace my passkey</a>
-            <p>Read how replacement works with your current passkey and trusted local access.</p>
-          </section>
+          <ReplacePasskey />
           <Notifications />
           <section>
             <h2>Stop all work</h2>

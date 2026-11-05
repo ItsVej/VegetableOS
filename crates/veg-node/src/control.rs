@@ -186,6 +186,12 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "update-stage"
                 | "update-undo"
                 | "update-status"
+                | "owner-status"
+                | "owner-recovery"
+                | "owner-complete"
+                | "owner-adoption-pin"
+                | "owner-archives"
+                | "owner-cancel-prepare"
         ),
         [verb, workspace] if verb == "workspace-mcp-list" => {
             crate::workspace::validate_name(workspace).is_ok()
@@ -239,6 +245,12 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             matches!(force.as_str(), "true" | "false")
         }
         [verb, body] if verb == "update-consume" => object(body),
+        [verb, body] if verb == "owner-start" => object(body),
+        [verb, body] if verb == "owner-candidate" => object(body),
+        [verb, body] if verb == "owner-prepare" => object(body),
+        [verb, body] if verb == "owner-finish" => object(body),
+        [verb, body] if verb == "owner-resume" => object(body),
+        [verb, body] if verb == "owner-cancel" => object(body),
         [verb, name, force] if verb == "update-packages" => {
             crate::workspace::validate_name(name).is_ok()
                 && matches!(force.as_str(), "true" | "false")
@@ -349,6 +361,16 @@ fn request(socket: &mut UnixStream) -> Result<Value, String> {
 // Verbs only the local hub may send over the peer-checked socket. The fleet relay runs
 // `veg-node control` on remote nodes and must never reach them.
 const LOCAL_ONLY: &[&str] = &[
+    "owner-start",
+    "owner-candidate",
+    "owner-prepare",
+    "owner-recovery",
+    "owner-complete",
+    "owner-adoption-pin",
+    "owner-archives",
+    "owner-resume",
+    "owner-cancel-prepare",
+    "owner-cancel",
     "network-control-addresses",
     "bootstrap",
     "adoption-fence",
@@ -377,6 +399,20 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         "workspace-stop" => crate::workspace::owner_lifecycle("stop", &args[1]),
         "bootstrap" => bootstrap_relay(&args[1]),
         "update-packages-all" => crate::updates::all_packages(args[1] == "true"),
+        "owner-start"
+        | "owner-candidate"
+        | "owner-prepare"
+        | "owner-finish"
+        | "owner-status"
+        | "owner-recovery"
+        | "owner-complete"
+        | "owner-archives"
+        | "owner-resume"
+        | "owner-cancel-prepare"
+        | "owner-cancel"
+        | "owner-adoption-pin" => {
+            crate::approve::rotation(&args[0], args.get(1).map(String::as_str))
+        }
         "update-check" => crate::updates::check(),
         "update-status" => crate::updates::status(),
         "update-apply" => crate::updates::apply(),

@@ -47,7 +47,9 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
     let owner = store.export_owner().map_err(|e| e.to_string())?;
     if let Some(pin) = media.get("owner_passkey").filter(|v| !v.is_null()) {
         let pin = serde_json::from_value(pin.clone())?;
-        owner.matches_media(&pin).map_err(|e| e.to_string())?;
+        store
+            .matches_bootstrap_media(&pin)
+            .map_err(|e| e.to_string())?;
     }
     let routes = fs::read_to_string("/proc/net/route")?;
     let interfaces: Vec<_> = routes

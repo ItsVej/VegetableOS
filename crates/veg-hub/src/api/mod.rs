@@ -16,6 +16,7 @@ use std::io::{Read, Write};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+mod passkey;
 mod updates;
 
 pub const ROUTES: &[(&str, &str)] = &[
@@ -44,6 +45,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/workspaces"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/stop"),
+    ("post", "/owner/passkey"),
     ("get", "/owner/updates"),
     ("post", "/owner/updates"),
     ("post", "/owner/updates/packages"),
@@ -108,6 +110,7 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/stop") => post(stop_workspace),
+            ("post", "/owner/passkey") => post(passkey::action),
             ("get", "/owner/updates") => get(updates::plan),
             ("post", "/owner/updates") => post(updates::prepare),
             ("post", "/owner/updates/packages") => post(updates::packages),
@@ -295,7 +298,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/completions"
             | "/owner/openapi.json",
         ) => Route::OwnerRead,
-        ("POST", "/owner/approvals") => Route::RelayAssertion,
+        ("POST", "/owner/passkey" | "/owner/approvals") => Route::RelayAssertion,
         (
             "POST",
             "/owner/models/remove"

@@ -292,9 +292,12 @@ fn sync_owner_in(dir: &Path, store: &Store) -> Result<(), String> {
             .map_err(|e| e.to_string());
     }
     let pin = store.export_owner().map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&pin).map_err(|e| e.to_string())?;
+    if fs::read(dir.join("owner.json")).ok().as_deref() == Some(bytes.as_slice()) {
+        return Ok(());
+    }
     let mut file = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
-    file.write_all(&serde_json::to_vec(&pin).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    file.write_all(&bytes).map_err(|e| e.to_string())?;
     file.as_file()
         .set_permissions(fs::Permissions::from_mode(0o644))
         .map_err(|e| e.to_string())?;
@@ -304,6 +307,87 @@ fn sync_owner_in(dir: &Path, store: &Store) -> Result<(), String> {
     fs::File::open(dir)
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())
+}
+
+/// Closed root-control transport: sessions can prepare, only the pinned key can finish.
+pub(crate) fn rotation(verb: &str, body: Option<&str>) -> Result<serde_json::Value, String> {
+    use serde_json::{Value, json};
+    use veg_common::authz::{Operation, Owner};
+    let mut store = enrolled_store()?;
+    let value: Value = serde_json::from_str(body.unwrap_or("{}")).map_err(|e| e.to_string())?;
+    let mut run = || -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+        let pin = serde_json::to_value(store.export_owner()?)?;
+        Ok(match verb {
+            "owner-adoption-pin" => {
+                if store.rotation_active()? {
+                    return Err("finish or abandon passkey replacement before adoption".into());
+                }
+                sync_owner().map_err(std::io::Error::other)?;
+                json!(pin)
+            }
+            "owner-status" => {
+                sync_owner().map_err(std::io::Error::other)?;
+                json!(pin)
+            }
+            "owner-complete" => {
+                store.complete_rotation()?;
+                json!({"state":"complete"})
+            }
+            "owner-archives" => store.rotation_archives()?,
+            "owner-resume" => {
+                store.resume_rotation(value["id"].as_str().ok_or("missing archive id")?)?
+            }
+            "owner-cancel-prepare" => {
+                let operation = store.prepare_rotation_cancel()?;
+                json!({"digest":veg_common::identity::hex(&operation.digest()),"operation":operation})
+            }
+            "owner-cancel" => {
+                store.cancel_rotation(
+                    &serde_json::from_value(value["operation"].clone())?,
+                    &serde_json::from_value(value["assertion"].clone())?,
+                )?;
+                json!({"state":"archived"})
+            }
+            "owner-recovery" => store.rotation_recovery()?,
+            "owner-start" => json!(store.registration_start(
+                pin["rp"].as_str().ok_or("missing RP")?,
+                pin["origin"].as_str().ok_or("missing origin")?
+            )?),
+            "owner-candidate" => {
+                store.rotation_candidate(&serde_json::from_value(value["response"].clone())?)?;
+                store.rotation_recovery()?
+            }
+            "owner-prepare" => {
+                let candidate: Owner = serde_json::from_value(value["candidate"].clone())?;
+                let nodes: Vec<String> = serde_json::from_value(value["nodes"].clone())?;
+                let operation = store.issue_rotation(&candidate, &nodes)?;
+                json!({"digest":veg_common::identity::hex(&operation.digest()),"operation":operation})
+            }
+            "owner-finish" => {
+                let candidate: Owner = serde_json::from_value(value["candidate"].clone())?;
+                let operation: Operation = serde_json::from_value(value["operation"].clone())?;
+                let role = std::fs::read_to_string("/etc/vegetableos/role")?;
+                if !matches!(role.trim(), "hub" | "node") {
+                    return Err("machine role unavailable".into());
+                }
+                if role.trim() == "hub"
+                    && store.rotation_recovery()?["candidate"] != serde_json::to_value(&candidate)?
+                {
+                    return Err("unrecorded hub candidate".into());
+                }
+                store.finish_rotation(
+                    &candidate,
+                    &operation,
+                    &serde_json::from_value(value["assertion"].clone())?,
+                    &serde_json::from_value(value["new_assertion"].clone())?,
+                )?;
+                sync_owner().map_err(std::io::Error::other)?;
+                json!({"state":"replaced"})
+            }
+            _ => return Err("unknown rotation command".into()),
+        })
+    };
+    run().map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

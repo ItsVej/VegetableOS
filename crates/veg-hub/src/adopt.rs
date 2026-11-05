@@ -26,6 +26,9 @@ use zeroize::Zeroizing;
 type Result<T> = std::result::Result<T, &'static str>;
 const ERROR: &str = "adoption rejected";
 pub type Shared = Arc<Mutex<Hub>>;
+// Serialize adoption delivery and rotation selection so every issued node identity
+// is in the fleet snapshot before a replacement batch can be prepared.
+pub(crate) static OWNER_CHANGES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Public row identity, independent of the host-only join proof key.
 pub fn credential_id(verifier: &str) -> String {
     identity::digest_hex(
@@ -56,6 +59,8 @@ pub struct Hub {
     config: Config,
     #[cfg(test)]
     tls: veg_common::tls::FleetTls,
+    #[cfg(test)]
+    current_owner: Option<Owner>,
     pending: BTreeMap<String, Batch>,
     channels: BTreeMap<String, tokio::sync::watch::Sender<Option<Vec<u8>>>>,
 }
@@ -180,6 +185,36 @@ impl Issuer {
         crate::privilege::control("adoption-mint", &json!({"node_id":node_id})).map_err(|_| ERROR)
     }
 }
+// Read the authoritative root store for each batch, including after a publication crash.
+async fn current_owner(hub: &Shared) -> Result<Owner> {
+    #[cfg(test)]
+    {
+        std::future::ready(()).await;
+        let hub = hub.lock().map_err(|_| ERROR)?;
+        Ok(hub
+            .current_owner
+            .as_ref()
+            .unwrap_or(&hub.config.owner)
+            .clone())
+    }
+    #[cfg(not(test))]
+    {
+        let _ = hub;
+        let id: Value = serde_json::from_slice(
+            &std::fs::read("/var/lib/vegetableos-hub-public/identity.json").map_err(|_| ERROR)?,
+        )
+        .map_err(|_| ERROR)?;
+        let pin = crate::api::local_node(
+            id["node_id"].as_str().ok_or(ERROR)?.into(),
+            vec!["owner-adoption-pin".into()],
+        )
+        .await
+        .map_err(|_| ERROR)?
+        .0;
+        serde_json::from_value(pin).map_err(|_| ERROR)
+    }
+}
+
 impl Hub {
     #[cfg_attr(not(test), allow(clippy::unused_self))] // In-process test issuer.
     fn issuer(&self) -> Issuer {
@@ -269,6 +304,8 @@ impl Hub {
             config,
             #[cfg(test)]
             tls: veg_common::tls::FleetTls::generate("hub").map_err(|_| ERROR)?,
+            #[cfg(test)]
+            current_owner: None,
             pending: BTreeMap::new(),
             channels: BTreeMap::new(),
         })))
@@ -639,6 +676,8 @@ async fn prepare(
     State(hub): State<Shared>,
     Json(selection): Json<Selection>,
 ) -> std::result::Result<Json<Value>, StatusCode> {
+    let _owner_change = OWNER_CHANGES.lock().await;
+    let current_owner = current_owner(&hub).await.map_err(fail)?;
     let (authority, missing) = {
         let h = hub.lock().map_err(fail)?;
         if selection.machines.is_empty() || selection.machines.len() > 64 || h.pending.len() >= 16 {
@@ -681,6 +720,7 @@ async fn prepare(
         issued_credentials.insert(fp, issued);
     }
     let mut h = hub.lock().map_err(fail)?;
+    h.config.owner = current_owner;
     h.expire_deliveries().map_err(fail)?;
     h.pending.retain(|_, b| b.operation.expires > now());
     if selection.machines.is_empty() || selection.machines.len() > 1024 || h.pending.len() >= 16 {
@@ -817,8 +857,11 @@ async fn deliver(
     State(hub): State<Shared>,
     Json(input): Json<Delivery>,
 ) -> std::result::Result<Json<Value>, StatusCode> {
+    let _owner_change = OWNER_CHANGES.lock().await;
+    let current_owner = current_owner(&hub).await.map_err(fail)?;
     let (work, mut results) = {
         let mut h = hub.lock().map_err(fail)?;
+        h.config.owner = current_owner;
         let batch = h.pending.remove(&input.id).ok_or(StatusCode::BAD_REQUEST)?;
         if batch.operation.expires <= now() {
             return Err(StatusCode::BAD_REQUEST);

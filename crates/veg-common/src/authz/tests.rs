@@ -1043,3 +1043,344 @@ fn fleet_update_expiry_between_nodes_refuses_the_same_signed_batch() {
             .is_err()
     );
 }
+
+#[test]
+fn fleet_rotation_binds_candidate_and_retries_partial_failure() {
+    let mut old = Fixture::new(false);
+    let new = Fixture::new(false);
+    let response = registration(&mut old.store, &new.key, false);
+    let candidate = old.store.rotation_candidate(&response).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut remote = Store::open(&dir.path().join("auth"), "node-b").unwrap();
+    remote
+        .pin_owner(&old.store.export_owner().unwrap())
+        .unwrap();
+    let op = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into(), "node-b".into()])
+        .unwrap();
+    let signed = old.good(&op, 1);
+    assert!(
+        old.store
+            .finish_rotation(&candidate, &op, &new.good(&op, 1), &new.good(&op, 1))
+            .is_err()
+    );
+    for field in ["credential", "rp_id", "origin", "nodes"] {
+        let mut changed = op.clone();
+        changed.parameters.insert(field.into(), "changed".into());
+        assert_ne!(op.digest(), changed.digest());
+        assert!(
+            remote
+                .finish_rotation(&candidate, &changed, &signed, &new.good(&changed, 1))
+                .is_err()
+        );
+    }
+    old.store
+        .finish_rotation(&candidate, &op, &signed, &new.good(&op, 1))
+        .unwrap();
+    assert!(
+        old.store
+            .finish_rotation(&candidate, &op, &signed, &new.good(&op, 1))
+            .is_err()
+    );
+    // Remote was offline; it still accepts its old pin, even after hub rotated.
+    assert_ne!(
+        remote.export_owner().unwrap().credential.cred_id,
+        candidate.credential.cred_id
+    );
+    let retry = old
+        .store
+        .issue_rotation(&candidate, &["node-b".into()])
+        .unwrap();
+    remote
+        .finish_rotation(
+            &candidate,
+            &retry,
+            &old.good(&retry, 2),
+            &new.good(&retry, 1),
+        )
+        .unwrap();
+    assert!(
+        remote
+            .finish_rotation(
+                &candidate,
+                &retry,
+                &old.good(&retry, 3),
+                &new.good(&retry, 1)
+            )
+            .is_err()
+    );
+    let next = old
+        .store
+        .issue_rotation(&new.store.export_owner().unwrap(), &["node-b".into()])
+        .unwrap();
+    assert!(
+        remote
+            .finish_rotation(
+                &new.store.export_owner().unwrap(),
+                &next,
+                &old.good(&next, 4),
+                &new.good(&next, 1)
+            )
+            .is_err()
+    );
+    // New key signs in after the atomic swap; the old one cannot.
+    let challenge = [9; 48];
+    let client = serde_json::to_vec(&json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(challenge.to_vec()),"origin":ORIGIN})).unwrap();
+    remote
+        .verify_sign_in(
+            RP,
+            ORIGIN,
+            &challenge,
+            serde_json::to_value(new.sign_client(&client, RP, 5, 2)).unwrap(),
+        )
+        .unwrap();
+    assert!(
+        remote
+            .verify_sign_in(
+                RP,
+                ORIGIN,
+                &challenge,
+                serde_json::to_value(old.sign_client(&client, RP, 5, 5)).unwrap()
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn fleet_rotation_candidate_provenance_membership_expiry_and_history() {
+    let mut old = Fixture::new(false);
+    let new = Fixture::new(false);
+    let unrelated = Fixture::new(false).store.export_owner().unwrap();
+    let old_pin = old.store.export_owner().unwrap().media_pin().unwrap();
+    assert!(
+        old.store
+            .issue_rotation(&unrelated, &["node-a".into()])
+            .is_err()
+    );
+    let response = registration(&mut old.store, &new.key, false);
+    let candidate = old.store.rotation_candidate(&response).unwrap();
+    assert!(
+        old.store
+            .issue_rotation(&unrelated, &["node-a".into()])
+            .is_err()
+    );
+    let operation = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into()])
+        .unwrap();
+    let assertion = old.good(&operation, 1);
+    assert!(old.store.complete_rotation().is_err());
+    assert!(old.store.rotation_candidate(&response).is_err());
+    assert!(
+        old.store
+            .finish_rotation(&unrelated, &operation, &assertion, &new.good(&operation, 1))
+            .is_err()
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let mut excluded = Store::open(&dir.path().join("excluded"), "node-b").unwrap();
+    excluded
+        .pin_owner(&old.store.export_owner().unwrap())
+        .unwrap();
+    assert!(
+        excluded
+            .finish_rotation(&candidate, &operation, &assertion, &new.good(&operation, 1))
+            .is_err()
+    );
+    let mut expired = operation.clone();
+    expired.expires = now().unwrap() - 1;
+    assert!(
+        excluded
+            .finish_rotation(
+                &candidate,
+                &expired,
+                &old.good(&expired, 2),
+                &new.good(&expired, 1)
+            )
+            .is_err()
+    );
+    // An expired, correctly signed selection on its actual member is also refused.
+    assert!(
+        old.store
+            .finish_rotation(
+                &candidate,
+                &expired,
+                &old.good(&expired, 2),
+                &new.good(&expired, 1)
+            )
+            .is_err()
+    );
+    old.store
+        .finish_rotation(&candidate, &operation, &assertion, &new.good(&operation, 1))
+        .unwrap();
+    old.store.matches_bootstrap_media(&old_pin).unwrap();
+    assert!(
+        old.store
+            .matches_bootstrap_media(&unrelated.media_pin().unwrap())
+            .is_err()
+    );
+    let recovered = old.store.rotation_recovery().unwrap();
+    assert_eq!(
+        recovered["candidate"],
+        serde_json::to_value(&candidate).unwrap()
+    );
+    assert_eq!(recovered["nodes"], json!(["node-a"]));
+    let reopened = Store::open(old.dir.path(), "node-a").unwrap();
+    reopened.matches_bootstrap_media(&old_pin).unwrap();
+    assert_eq!(reopened.rotation_recovery().unwrap(), recovered);
+}
+
+#[test]
+fn replacement_requires_both_keys_and_abandonment_preserves_resumable_pins() {
+    let mut old = Fixture::new(false);
+    let new = Fixture::new(false);
+    let attacker = Fixture::new(false);
+    let response = registration(&mut old.store, &new.key, false);
+    let candidate = old.store.rotation_candidate(&response).unwrap();
+    let op = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into()])
+        .unwrap();
+    assert!(
+        old.store
+            .finish_rotation(&candidate, &op, &old.good(&op, 1), &attacker.good(&op, 1))
+            .is_err()
+    );
+    assert!(old.store.prepare_rotation_cancel().is_err());
+    // Simulate expiration of every issued batch, not deletion of replay state.
+    old.store
+        .db
+        .execute(
+            "UPDATE rotation_candidate SET value=json_set(value,'$.expires',0)",
+            [],
+        )
+        .unwrap();
+    let cancel = old.store.prepare_rotation_cancel().unwrap();
+    assert!(
+        old.store
+            .cancel_rotation(&cancel, &new.good(&cancel, 1))
+            .is_err()
+    );
+    old.store
+        .cancel_rotation(&cancel, &old.good(&cancel, 1))
+        .unwrap();
+    assert!(old.store.rotation_recovery().is_err());
+    assert!(
+        old.store
+            .cancel_rotation(&cancel, &old.good(&cancel, 2))
+            .is_err()
+    );
+    let list = old.store.rotation_archives().unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_ne!(
+        old.store.export_owner().unwrap().credential.cred_id,
+        candidate.credential.cred_id
+    );
+    old.store
+        .resume_rotation(list[0]["id"].as_str().unwrap())
+        .unwrap();
+    let retry = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into()])
+        .unwrap();
+    old.store
+        .finish_rotation(
+            &candidate,
+            &retry,
+            &old.good(&retry, 2),
+            &new.good(&retry, 1),
+        )
+        .unwrap();
+    assert!(old.store.rotation_active().unwrap());
+    old.store.complete_rotation().unwrap();
+    assert!(!old.store.rotation_active().unwrap());
+    old.store.complete_rotation().unwrap();
+}
+
+#[test]
+fn concurrent_candidate_and_batch_cannot_overwrite_an_issued_replacement() {
+    let mut old = Fixture::new(false);
+    let first = Fixture::new(false);
+    let second = Fixture::new(false);
+    let options = old.store.registration_start(RP, ORIGIN).unwrap();
+    let response_a = registration_response(&first.key, false, &options);
+    let response_b = registration_response(&second.key, false, &options);
+    let candidate = old.store.rotation_candidate(&response_a).unwrap();
+    let mut one = Store::open(old.dir.path(), "node-a").unwrap();
+    let mut two = Store::open(old.dir.path(), "node-a").unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let other = barrier.clone();
+    let issue = std::thread::spawn(move || {
+        barrier.wait();
+        one.issue_rotation(&candidate, &["node-a".into()]).is_ok()
+    });
+    let replace = std::thread::spawn(move || {
+        other.wait();
+        two.rotation_candidate(&response_b).is_ok()
+    });
+    let issued = issue.join().unwrap();
+    let replaced = replace.join().unwrap();
+    assert!(!(issued && replaced));
+}
+
+#[test]
+fn browser_rotation_wire_coordinates_are_base64url_strings() {
+    for ed in [false, true] {
+        let owner = Fixture::new(ed).store.export_owner().unwrap();
+        let wire = serde_json::to_value(&owner).unwrap();
+        assert!(wire["credential"]["cred_id"].is_string());
+        let key = if ed {
+            &wire["credential"]["cred"]["key"]["EC_OKP"]
+        } else {
+            &wire["credential"]["cred"]["key"]["EC_EC2"]
+        };
+        assert!(key["x"].is_string());
+        if !ed {
+            assert!(key["y"].is_string());
+        }
+    }
+}
+
+#[test]
+fn node_rotation_browser_fixture() {
+    let mut old = Fixture::new(false);
+    let mut new = Fixture::new(true);
+    // Public, deterministic software-authenticator test seed; never a real credential.
+    new.key = PKey::private_key_from_raw_bytes(&[6; 32], openssl::pkey::Id::ED25519).unwrap();
+    let response = registration(&mut old.store, &new.key, true);
+    let candidate = old.store.rotation_candidate(&response).unwrap();
+    let saved = old.store.rotation_recovery().unwrap();
+    let candidate_json = saved["candidate_json"].as_str().unwrap();
+    let issued = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into()])
+        .unwrap();
+    assert_eq!(
+        crate::identity::digest_hex(candidate_json.as_bytes()),
+        issued.parameters["credential"]
+    );
+    let operation = Operation {
+        id: [84; 32],
+        expires: 4_000_000_000,
+        ..issued
+    };
+    let assertion = new.good(&operation, 1);
+    assert_eq!(
+        authenticate(candidate, &operation, &assertion)
+            .unwrap()
+            .credential
+            .counter,
+        1
+    );
+    let fixture = json!({"candidate_json":candidate_json,"operation":operation,"digest":crate::identity::hex(&operation.digest()),"assertion":assertion});
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/owner-rotation-v1.json");
+    if std::env::var_os("VEG_WRITE_ROTATION_FIXTURE").is_some() {
+        fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap()),
+        )
+        .unwrap();
+    }
+    let expected: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(fixture, expected);
+}

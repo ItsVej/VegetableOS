@@ -1,0 +1,35 @@
+{
+  "assertion": {
+    "extensions": {
+      "appid": null,
+      "hmac_get_secret": null
+    },
+    "id": "TjiRVr7o3GPdxMEVVDFpxRrCGNnUZ0k1vN_mfegfDfw",
+    "rawId": "TjiRVr7o3GPdxMEVVDFpxRrCGNnUZ0k1vN_mfegfDfw",
+    "response": {
+      "authenticatorData": "9fc6dI0ygFAa9U96kS6HMc_1lZh__aNtN8rP5e7-xaUFAAAAAQ",
+      "clientDataJSON": "eyJjaGFsbGVuZ2UiOiI1TmJGYk9GOWppZGQ5cDh2aTF1RXdFdU10c2ZETXVYNjVoMk1TdzJGWnBvIiwib3JpZ2luIjoiaHR0cHM6Ly92ZWdvcy5sb2Rla2VubmVzLmNvbSIsInR5cGUiOiJ3ZWJhdXRobi5nZXQifQ",
+      "signature": "N_X-NykH_KDvR7lJ9pIOSnwI8MJfXeyaX1jZ6aph0pH8KBQAlkYTKm4bdm0qctetezA6JCDH4G1103W6vMpkCQ",
+      "userHandle": null
+    },
+    "type": "public-key"
+  },
+  "candidate_json": "{\"rp\":\"vegos.lodekennes.com\",\"origin\":\"https://vegos.lodekennes.com\",\"credential\":{\"cred_id\":\"TjiRVr7o3GPdxMEVVDFpxRrCGNnUZ0k1vN_mfegfDfw\",\"cred\":{\"type_\":\"EDDSA\",\"key\":{\"EC_OKP\":{\"curve\":\"ED25519\",\"x\":\"iodf_x6zhFFXes1a_uQFRWVo3XyJ4JCGOgVXvHr0nxc\"}}},\"counter\":0,\"transports\":null,\"user_verified\":true,\"backup_eligible\":false,\"backup_state\":false,\"registration_policy\":\"required\",\"extensions\":{\"cred_protect\":\"NotRequested\",\"hmac_create_secret\":\"NotRequested\",\"appid\":\"NotRequested\",\"cred_props\":\"Ignored\"},\"attestation\":{\"data\":\"None\",\"metadata\":\"None\"},\"attestation_format\":\"none\"}}",
+  "digest": "e4d6c56ce17d8e275df69f2f8b5b84c04b8cb6c7c332e5fae61d8c4b0d85669a",
+  "operation": {
+    "expires": 4000000000,
+    "id": [
+      84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84, 84,
+      84, 84, 84, 84, 84, 84
+    ],
+    "kind": "rotate-owner",
+    "node": "batch",
+    "parameters": {
+      "credential": "15e6add61409a968deecc224aa897b9c6432d875536ac1084c818a7ac245e085",
+      "nodes": "[\"node-a\"]",
+      "origin": "https://vegos.lodekennes.com",
+      "rp_id": "vegos.lodekennes.com"
+    },
+    "target": "fleet"
+  }
+}
