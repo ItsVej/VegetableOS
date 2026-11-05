@@ -36,8 +36,9 @@ processes cannot authenticate; guests never receive either credential class.
 Management secret is empty, remote management and the panel are disabled. No
 management password/environment is passed to the container. No alternate API-key
 providers are configured, and non-Codex OAuth channels exclude every model.
-Before every start the checker verifies the entire config against the immutable
-template and rejects any credential file whose type is not Codex. The no-plugin
+Before every start the checker regenerates the config from the immutable template
+plus the local key when it differs (for example after an OS update ships a new
+template; a running adapter picks it up on its next restart) and rejects any credential file whose type is not Codex. The no-plugin
 binary prevents provider plugins. Do not import other providers' stores. Root
 can change policy and is outside the guest threat boundary.
 

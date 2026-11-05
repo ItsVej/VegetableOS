@@ -6,6 +6,8 @@ import {
   copyFileSync,
   existsSync,
   readFileSync,
+  readdirSync,
+  statSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -203,9 +205,27 @@ test("check and login fail closed against credential/config fixtures", () => {
     assert.ok(!existsSync(join(root, "ready")));
     assert.equal(run("login", "finish").status, 0);
     assert.ok(existsSync(join(root, "ready")));
+    // Template drift after an OS update is repaired from the image, not treated as failure.
+    put(join(root, "config.json"), "{}");
+    assert.equal(run("check").status, 0, "drift is regenerated");
+    config.access["api-keys"] = [key];
+    assert.deepEqual(JSON.parse(readFileSync(join(root, "config.json"), "utf8")), config);
+    assert.equal(statSync(join(root, "config.json")).mode & 0o777, 0o600, "regenerated config is 0600");
+    assert.deepEqual(
+      readdirSync(root).filter((name) => name.startsWith("expected")),
+      [],
+      "drift leaves no temporary file",
+    );
+    // The repair never replaces a config that fails the earlier type and mode checks.
+    put(join(root, "config.json"), "{}", 0o644);
+    assert.notEqual(run("check").status, 0, "wrong-mode config still fails closed");
+    assert.equal(readFileSync(join(root, "config.json"), "utf8"), "{}");
+    rmSync(join(root, "config.json"));
+    symlinkSync(template, join(root, "config.json"));
+    assert.notEqual(run("check").status, 0, "symlinked config still fails closed");
+    rmSync(join(root, "config.json"));
     for (const failure of [
       "provider",
-      "drift",
       "mode",
       "empty",
       "hidden",
@@ -225,7 +245,6 @@ test("check and login fail closed against credential/config fixtures", () => {
       if (failure === "hidden-dir") mkdirSync(join(root, "auth/.dir"));
       if (failure === "provider")
         put(join(root, "auth/codex.json"), '{"type":"other","access_token":"fixture"}');
-      if (failure === "drift") put(join(root, "config.json"), "{}");
       if (failure === "mode") chmodSync(join(root, "auth/codex.json"), 0o644);
       if (failure === "empty") rmSync(join(root, "auth/codex.json"));
       if (failure === "lock-content") put(join(root, "auth/codex.json.lock"), "not empty");
@@ -235,7 +254,7 @@ test("check and login fail closed against credential/config fixtures", () => {
       assert.ok(!existsSync(join(root, "expected.json")), failure);
       const result = run("login");
       // Login deliberately repairs modes and regenerates config before checking.
-      assert.equal(result.status === 0, ["mode", "drift"].includes(failure), failure);
+      assert.equal(result.status === 0, failure === "mode", failure);
       assert.equal(existsSync(join(root, "ready")), result.status === 0, failure);
     }
   } finally {
