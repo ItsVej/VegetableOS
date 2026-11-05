@@ -721,28 +721,6 @@ dialog h3 {
 dialog .actions {
   justify-content: flex-end;
 }
-.chat-page > section,
-.chat-page > form {
-  margin-block: 24px;
-}
-.chat-page header p,
-.chat-page > p {
-  color: var(--text-2);
-}
-.chat-page article {
-  margin: 16px 0;
-  border-radius: 12px;
-}
-.chat-page article pre {
-  background: transparent;
-  padding: 0;
-}
-.chat-page form {
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 20px;
-  background: var(--card);
-}
 footer {
   color: var(--text-2);
   font-size: 12px;
@@ -813,9 +791,6 @@ footer {
   }
   .status-sentence {
     align-items: baseline;
-  }
-  .chat-page article {
-    padding: 16px;
   }
 }
 .machine-open {
@@ -1026,18 +1001,6 @@ button[data-variant="destructive"] {
   background: var(--panic-soft);
   color: var(--panic-text);
   border-radius: 8px;
-}
-.chat-page section[aria-label="Assistant messages"]:not(:has(article)) {
-  padding: 0;
-  border: 0;
-  margin: 0;
-  box-shadow: none;
-}
-.chat-page textarea {
-  min-height: 96px;
-}
-.chat-page form button + button {
-  margin-left: 8px;
 }
 #bot button + button {
   margin-left: 8px;
@@ -1526,71 +1489,6 @@ meter::-moz-meter-bar {
   border: 1px solid var(--border);
   border-radius: 8px;
 }
-.chat-page {
-  max-width: 800px;
-}
-.chat-page header {
-  margin-bottom: 20px;
-}
-.chat-page .assistant-note {
-  display: block;
-  padding: 14px 16px;
-  background: var(--card-2);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  font-size: 13px;
-}
-.chat-page > a {
-  display: inline-block;
-  font-size: 13px;
-  margin-top: 8px;
-}
-.chat-page > section[aria-label="Chat session"] {
-  display: flex;
-  gap: 12px;
-  padding: 0;
-  border: 0;
-  box-shadow: none;
-  background: none;
-}
-.chat-page > section[aria-label="Chat session"] label {
-  margin: 0;
-}
-.chat-page > section[aria-label="Chat session"] select {
-  flex: 1;
-  width: auto;
-  min-width: 120px;
-}
-.chat-page > section[aria-label="Chat session"] button {
-  margin-left: auto;
-}
-.chat-page form {
-  padding: 16px;
-  box-shadow: none;
-}
-.chat-page form > label {
-  margin: 0;
-  font-size: 13px;
-  color: var(--text-2);
-}
-.chat-page textarea {
-  min-height: 60px;
-}
-.chat-page #chat-remaining {
-  margin: 8px 0;
-  font-size: 12px;
-}
-.chat-page article[data-speaker="owner"] {
-  margin-left: 15%;
-  background: var(--primary);
-  color: var(--on-primary);
-  border: 0;
-  border-bottom-right-radius: 6px;
-}
-.chat-page article[data-speaker="assistant"] {
-  margin-right: 10%;
-  border-bottom-left-radius: 6px;
-}
 @media (max-width: 640px) {
   .machine-drawer {
     position: fixed;
@@ -2020,128 +1918,7 @@ button[data-variant="default"]:disabled {
   color: var(--amber-text);
   font-size: 13px;
 }
-.chat-page {
-  display: flex;
-  flex-direction: column;
-  min-height: calc(100dvh - 76px);
-  max-width: 860px;
-}
-.chat-page header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.chat-page header > p {
-  flex-basis: 100%;
-  order: 2;
-}
-.chat-page header section[aria-label="Chat session"] {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.chat-page header select {
-  width: 140px;
-  font-size: 13px;
-  border: 0;
-  background: transparent;
-}
-.chat-page .assistant-note {
-  background: none;
-  border: 0;
-  padding: 0;
-  font-size: 12px;
-  color: var(--text-3);
-}
-.chat-page .chat-transcript {
-  flex: 1;
-  border: 0;
-  background: none;
-  padding: 24px 0;
-  box-shadow: none;
-}
-.chat-page .chat-empty {
-  text-align: center;
-  margin: 12vh auto;
-  max-width: 380px;
-  color: var(--text-3);
-}
-.chat-page .chat-bubble {
-  padding: 14px 18px;
-  border: 0;
-  border-radius: 18px;
-  margin-bottom: 16px;
-  width: fit-content;
-  max-width: 85%;
-}
-.chat-page .chat-bubble[data-speaker="owner"] {
-  color: var(--text);
-  margin-left: auto;
-  background: var(--primary-soft);
-}
-.chat-page .chat-bubble[data-speaker="assistant"] {
-  background: var(--card);
-  margin-right: auto;
-}
-.chat-page .chat-bubble[data-speaker="tool"] {
-  padding: 0 8px;
-  background: none;
-  color: var(--text-3);
-}
-.chat-page .chat-bubble pre {
-  font-family: inherit;
-  line-height: 1.65;
-}
-.chat-page form {
-  position: sticky;
-  bottom: 16px;
-  margin-top: auto;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 20px;
-  background: var(--card);
-  box-shadow: none;
-}
-.chat-page form > label.sr-only {
-  position: absolute;
-}
-.chat-page form textarea {
-  min-height: 76px;
-  width: 100%;
-  border: 0;
-  border-radius: 20px;
-  padding: 18px 60px 18px 20px;
-  background: transparent;
-  margin: 0;
-  resize: none;
-  field-sizing: content;
-  max-height: 40vh;
-}
-.chat-page form .chat-send {
-  position: absolute;
-  right: 12px;
-  bottom: 16px;
-  width: 36px;
-  height: 36px;
-  padding: 8px;
-  border-radius: 50%;
-}
-.chat-page form > button:not(.chat-send),
-.chat-page #chat-remaining {
-  margin: 8px 16px;
-}
 @media (max-width: 640px) {
-  .chat-page {
-    min-height: calc(100dvh - 170px);
-  }
-  .chat-page header section[aria-label="Chat session"] {
-    margin-left: 0;
-  }
-  .chat-page form {
-    bottom: 84px;
-  }
 }
 
 .approval-facts > div {
@@ -2259,8 +2036,7 @@ input[type="checkbox"] {
 .adoption-card > button {
   margin-top: 12px;
 }
-.tool-row,
-.chat-page > .text-sm {
+.tool-row {
   font-size: 13px;
   color: var(--text-3);
 }
@@ -2272,10 +2048,6 @@ input[type="checkbox"] {
   border-radius: 8px;
   height: 36px;
   padding: 0 10px;
-}
-.chat-page textarea {
-  resize: none;
-  max-height: 240px;
 }
 @media (max-width: 640px) {
   .needs-list a {

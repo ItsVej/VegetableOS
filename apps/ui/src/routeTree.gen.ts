@@ -11,13 +11,11 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApprovalsIndexRouteImport } from './routes/approvals/index'
-import { Route as AssistantIndexRouteImport } from './routes/assistant/index'
 import { Route as MachinesIndexRouteImport } from './routes/machines/index'
 import { Route as ModelsIndexRouteImport } from './routes/models/index'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as SettingsActivityRouteImport } from './routes/settings/activity'
 import { Route as SettingsApprovalsRouteImport } from './routes/settings/approvals'
-import { Route as SettingsAssistantRouteImport } from './routes/settings/assistant'
 import { Route as SettingsMachinesRouteImport } from './routes/settings/machines'
 import { Route as WorkspacesIndexRouteImport } from './routes/workspaces/index'
 import { Route as WorkspacesNodeWorkspaceRouteImport } from './routes/workspaces/$node.$workspace'
@@ -35,11 +33,6 @@ const IndexRoute = IndexRouteImport.update({
 const ApprovalsIndexRoute = ApprovalsIndexRouteImport.update({
   id: '/approvals/',
   path: '/approvals/',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const AssistantIndexRoute = AssistantIndexRouteImport.update({
-  id: '/assistant/',
-  path: '/assistant/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MachinesIndexRoute = MachinesIndexRouteImport.update({
@@ -65,11 +58,6 @@ const SettingsActivityRoute = SettingsActivityRouteImport.update({
 const SettingsApprovalsRoute = SettingsApprovalsRouteImport.update({
   id: '/settings/approvals',
   path: '/settings/approvals',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const SettingsAssistantRoute = SettingsAssistantRouteImport.update({
-  id: '/settings/assistant',
-  path: '/settings/assistant',
   getParentRoute: () => rootRouteImport,
 } as any)
 const SettingsMachinesRoute = SettingsMachinesRouteImport.update({
@@ -122,10 +110,8 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/settings/activity': typeof SettingsActivityRoute
   '/settings/approvals': typeof SettingsApprovalsRoute
-  '/settings/assistant': typeof SettingsAssistantRoute
   '/settings/machines': typeof SettingsMachinesRoute
   '/approvals/': typeof ApprovalsIndexRoute
-  '/assistant/': typeof AssistantIndexRoute
   '/machines/': typeof MachinesIndexRoute
   '/models/': typeof ModelsIndexRoute
   '/settings/': typeof SettingsIndexRoute
@@ -141,10 +127,8 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/settings/activity': typeof SettingsActivityRoute
   '/settings/approvals': typeof SettingsApprovalsRoute
-  '/settings/assistant': typeof SettingsAssistantRoute
   '/settings/machines': typeof SettingsMachinesRoute
   '/approvals': typeof ApprovalsIndexRoute
-  '/assistant': typeof AssistantIndexRoute
   '/machines': typeof MachinesIndexRoute
   '/models': typeof ModelsIndexRoute
   '/settings': typeof SettingsIndexRoute
@@ -160,10 +144,8 @@ export interface FileRoutesById {
   '/': typeof IndexRoute
   '/settings/activity': typeof SettingsActivityRoute
   '/settings/approvals': typeof SettingsApprovalsRoute
-  '/settings/assistant': typeof SettingsAssistantRoute
   '/settings/machines': typeof SettingsMachinesRoute
   '/approvals/': typeof ApprovalsIndexRoute
-  '/assistant/': typeof AssistantIndexRoute
   '/machines/': typeof MachinesIndexRoute
   '/models/': typeof ModelsIndexRoute
   '/settings/': typeof SettingsIndexRoute
@@ -181,10 +163,8 @@ export interface FileRouteTypes {
     | '/'
     | '/settings/activity'
     | '/settings/approvals'
-    | '/settings/assistant'
     | '/settings/machines'
     | '/approvals/'
-    | '/assistant/'
     | '/machines/'
     | '/models/'
     | '/settings/'
@@ -200,10 +180,8 @@ export interface FileRouteTypes {
     | '/'
     | '/settings/activity'
     | '/settings/approvals'
-    | '/settings/assistant'
     | '/settings/machines'
     | '/approvals'
-    | '/assistant'
     | '/machines'
     | '/models'
     | '/settings'
@@ -218,10 +196,8 @@ export interface FileRouteTypes {
     | '/'
     | '/settings/activity'
     | '/settings/approvals'
-    | '/settings/assistant'
     | '/settings/machines'
     | '/approvals/'
-    | '/assistant/'
     | '/machines/'
     | '/models/'
     | '/settings/'
@@ -238,10 +214,8 @@ export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SettingsActivityRoute: typeof SettingsActivityRoute
   SettingsApprovalsRoute: typeof SettingsApprovalsRoute
-  SettingsAssistantRoute: typeof SettingsAssistantRoute
   SettingsMachinesRoute: typeof SettingsMachinesRoute
   ApprovalsIndexRoute: typeof ApprovalsIndexRoute
-  AssistantIndexRoute: typeof AssistantIndexRoute
   MachinesIndexRoute: typeof MachinesIndexRoute
   ModelsIndexRoute: typeof ModelsIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
@@ -263,13 +237,6 @@ declare module '@tanstack/react-router' {
       path: '/approvals'
       fullPath: '/approvals/'
       preLoaderRoute: typeof ApprovalsIndexRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/assistant/': {
-      id: '/assistant/'
-      path: '/assistant'
-      fullPath: '/assistant/'
-      preLoaderRoute: typeof AssistantIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/machines/': {
@@ -305,13 +272,6 @@ declare module '@tanstack/react-router' {
       path: '/settings/approvals'
       fullPath: '/settings/approvals'
       preLoaderRoute: typeof SettingsApprovalsRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/settings/assistant': {
-      id: '/settings/assistant'
-      path: '/settings/assistant'
-      fullPath: '/settings/assistant'
-      preLoaderRoute: typeof SettingsAssistantRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/settings/machines': {
@@ -400,10 +360,8 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SettingsActivityRoute: SettingsActivityRoute,
   SettingsApprovalsRoute: SettingsApprovalsRoute,
-  SettingsAssistantRoute: SettingsAssistantRoute,
   SettingsMachinesRoute: SettingsMachinesRoute,
   ApprovalsIndexRoute: ApprovalsIndexRoute,
-  AssistantIndexRoute: AssistantIndexRoute,
   MachinesIndexRoute: MachinesIndexRoute,
   ModelsIndexRoute: ModelsIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,

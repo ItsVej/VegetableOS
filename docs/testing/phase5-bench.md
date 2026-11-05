@@ -20,7 +20,6 @@ Phase 5 suite list:
 11. `cargo xtask itest pool`
 12. `cargo xtask itest recipe-codex`
 13. `cargo xtask itest worktree`
-14. `cargo xtask itest recipe-rakazo --dry-run`
 
 The changeset suite belongs to Phase 6 and does not exist on the Phase 5 base.
 It is excluded from this list; do not add a stub.

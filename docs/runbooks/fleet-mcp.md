@@ -42,24 +42,6 @@ veg-hub mcp issue workstation-claude
 veg-hub mcp issue workstation-t3
 ```
 
-For the Assistant, run `veg cloudflare setup --operator-access` on the owner's
-computer. It provisions the separate Service Auth application and delivers the
-host-only identity through `sudo -n veg-node operator-access import`. New hub
-blocks include this identity in the verified tunnel digest. Firstboot stages
-public MCP Access inputs before init and imports credentials after digest verification.
-
-The root importer renders an exact-hostname rule before the UI rule with
-`path: ^/mcp(/.*)?$`, origin `http://127.0.0.1:9080`, the same Access team,
-and only the MCP application's AUD. The UI rule retains only its owner AUD.
-It upgrades only a byte-exact known renderer output whose current config and
-`ACCESS-POLICY-VERIFIED` agree, including the original template without MCP.
-Edited acknowledgements are refused without changing either tunnel file; reconcile
-and verify them using the [Access runbook](access.md) before retrying.
-Re-import is idempotent for the same AUD; rotation replaces the previous MCP AUD.
-Both tunnel files are atomically replaced as root, mode 0600, relabelled with
-`restorecon`, then the active tunnel, hub and fleet proxy are restarted.
-Keep the listener loopback-only; never publish a node port or guest route.
-
 Manual `veg-hub mcp configure` creates only the hub authentication configuration;
 it does not acknowledge a tunnel policy. Manual clients still require the separate
 path-specific Access policy and exact-config acknowledgement in the Access runbook.
@@ -117,7 +99,7 @@ Unknown tools and extra arguments, including commands, image names, assertions a
 
 ## Workspace and transport boundary
 
-`start_work` starts an existing workspace through normal panic, restore, admission and lifecycle checks. It cannot select an image, create a VM or start the operator/assistant project. `stop_work` stops the workspace; `checkpoint` keeps the tenant retention class. `list_workspaces` reports workspaces. The obsolete node `task-templates.json` store is logged then removed at fleet-agent startup or first `start_work`; its fixed name-to-workspace mappings carry no policy or data to migrate. Removal is idempotent. No spending ceilings or reservations remain; model usage stays in the ledger and tenant MCP exposes read-only `usage`.
+`start_work` starts an existing workspace through normal panic, restore, admission and lifecycle checks. It cannot select an image, create a VM or start the retired operator VM. `stop_work` stops the workspace; `checkpoint` keeps the tenant retention class. `list_workspaces` reports workspaces. The obsolete node `task-templates.json` store is logged then removed at fleet-agent startup or first `start_work`; its fixed name-to-workspace mappings carry no policy or data to migrate. Removal is idempotent. No spending ceilings or reservations remain; model usage stays in the ledger and tenant MCP exposes read-only `usage`.
 
 All tools except `metrics` use the same node relay as the owner API. **The inherited Phase 4
 relay supports only the enrolled local node through root-local systemd control;
@@ -184,11 +166,6 @@ Provisioning or token-check/delivery failure on a repeat start goes through
 Stop and cleanup failures are reported explicitly. Restored-token recovery maps
 retain their existing failure/retry semantics.
 
-
-Hubs that imported an Assistant identity before the MCP ingress route existed must
-run `veg cloudflare setup --operator-access` (or the root identity importer)
-before rerunning `veg-node init --hub`. Init otherwise renders a changed tunnel
-configuration and turns the tunnel off until the new configuration is acknowledged.
 
 After upgrading, refresh existing guest templates/veg-guest to advertise the read-only `usage` tool. Older guests still advertise the removed `budget` tool, which is refused; their model requests remain supported. Prompt records use one untrusted `work_prompt` row per successful workspace start, storing the full UTF-8 prompt as bounded hex data.
 

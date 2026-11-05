@@ -51,8 +51,6 @@ needed. Approval says “Turn on ChatGPT for agents: creates the model broker wi
 these limits”, shows the limits plainly and the exact config under Technical details.
 Per-request bounds remain 131,072 input and output tokens, with 8,192 default output tokens. These are request safety limits, not spending ceilings. There are no per-workspace or daily budgets or spend reservations (decision 64). State uses `/var/lib/vegetableos/broker`, workspace markers `/var/lib/vegetableos/snapshots`, and listener `10.231.0.1:8444`.
 Existing configuration keeps request limits and non-route settings; legacy `task_limit` and `day_limit` fields are ignored by the broker. Model-route changes still need a passkey.
-Update the route before setting up Assistant. If Assistant was already installed, its bound broker
-config digest changes: renewal fails closed and you must prepare Assistant setup again.
 It binds the exact replacement broker config and a digest of the previous bytes
 (or a distinct canonical absent-state digest on new installs): subscription, loopback port 8317, broker key reference, `gpt-6.1-sol` allowlist,
 zero subscription dollar price, and all existing quotas/settings. The node rejects
@@ -152,58 +150,3 @@ for a model-route operation on the selected node and links to Approvals. Turning
 on ChatGPT prepares that operation without starting another device login;
 “Sign in again” remains available.
 
-## Assistant setup
-
-After turning on ChatGPT, Today offers **Also: Set up the Assistant**. The same
-setup action is available on Assistant. Prepare it, review the canonical node
-change set in Approvals and approve once with your passkey. Setup reports
-installing, starting, checking API/isolation and loading the hub credential.
-Check again polls node state; ready opens chat. Failed or interrupted installs
-can be prepared and approved again to repair them.
-
-The node host-fetches the repository-pinned operator recipe, retains its existing
-broker task-token path and uses `gpt-6.1-sol`, matching Canopy's enabled route.
-It generates the chat password privately on the host with mode 0600, installs
-and enables host services, and schedules the hub restart as the final apply step with a ten-second delay to allow
-the approval relay to finish. systemd LoadCredential is a start-time snapshot;
-`daemon-reload` alone cannot refresh it. A five-minute/boot timer renews the scoped
-capability only while the exact approved broker config remains unchanged.
-A route change requires preparing Assistant setup again. Subscription failure
-still pauses models; there is no alternate model/provider fallback.
-
-The existing operator fleet MCP and Cloudflare Access service identity remains
-a prerequisite: provision root-0600 `/etc/vegetableos/operator-fleet.json` as
-specified in the [operator guide](../recipes/opencode-operator/README.md).
-The node cannot mint a Cloudflare service token. No password handling or service
-enablement is left to the owner. Live ProBook containment acceptance remains
-required before production use; automated fence/API checks do not replace it.
-
-Setup acceptance also probes the actual fleet MCP initialization and a bounded
-16-output-token Codex request through the guest capability and host proxies. A
-refusal keeps chat ingress disabled. This request uses the approved task/day
-request limits; it does not certify future subscription availability.
-
-## Connect a workspace to T3 mobile
-
-In the machine workspace list select **Enable T3 Connect**, then review and sign in Approvals.
-Approval stops that workspace; start it again from its workspace actions. SSH or T3 Code
-into the workspace as ubuntu, install T3 if needed (`curl -fsSL https://t3.codes/install.sh | sh`),
-run `t3 connect login --headless`, approve the browser device code, then run `t3 up --connect`.
-Download access expires after one hour. To renew it in Canopy, disable then enable
-T3 Connect, approving each operation; both approvals stop the workspace. VegetableOS configures proxy
-and background-service environment without writing credentials.
-
-Use a dedicated T3 account for the fleet: the OAuth/refresh token lives in this guest. A compromised
-guest can list account environments/devices, unlink or untunnel them and link attacker environments
-visible in your apps. The reading of the upstream T3 source on 2026-11-03 is that it cannot
-drive other environments; this was not independently verified. Enablement opens exact T3 proxy
-hosts, restricted argotunnel discovery DNS and source-bound TCP 7844 to Cloudflare edge prefixes.
-
-Any process in this workspace can run cloudflared with an attacker's tunnel token over TCP 7844,
-opening a bidirectional internet channel and effectively ending egress-allowlist protection for
-this workspace. The T3 hosts work with any account, not only the owner's. The one-hour install
-window opens write-capable services (`github.com`, `api.github.com`, `registry.npmjs.org`) usable
-with guest-supplied credentials. VegetableOS still supplies no such credentials.
-Select **Disable T3 Connect** and approve to stop the workspace and remove these exceptions.
-Revoke the T3 login separately in your account. See [the runbook](runbooks/t3-code.md) for exact
-hosts, network rules, DNS design, source references and live verification requirements.

@@ -588,16 +588,6 @@ impl Broker {
         }
         self.issue_replacement(job, job, now() + ttl, true)
     }
-    /// Host-only capability for Assistant and future bot consumers, regardless of workspace name.
-    pub fn issue_first_party(&mut self, workspace: &str, task: &str, ttl: u64) -> Result<String> {
-        let token = self.issue(workspace, task, ttl)?;
-        self.tokens
-            .get_mut(&hash(&token))
-            .ok_or("binding missing")?
-            .first_party = true;
-        self.save_tokens()?;
-        Ok(token)
-    }
     pub fn model_allowed(&self, token: &str, model: &str) -> bool {
         self.tokens.get(&hash(token)).is_some_and(|b| {
             !(b.runner

@@ -48,27 +48,8 @@ fn state(workspace: &str) -> Result<Vec<u8>, String> {
 }
 fn prepare(request: &Request, expiry: Option<u64>) -> Result<Prepared, String> {
     crate::workspace::validate_name(&request.workspace)?;
-    let mut catalog: Catalog = match read(Path::new(CATALOG)) {
-        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
-        Err(_)
-            if request.recipe.as_deref() == Some("opencode-operator")
-                && !Path::new(CATALOG).exists() =>
-        {
-            Catalog {
-                recipes: std::collections::BTreeMap::default(),
-                skills: std::collections::BTreeMap::default(),
-            }
-        }
-        Err(error) => return Err(error),
-    };
-    if request.recipe.as_deref() == Some("opencode-operator")
-        && !catalog.recipes.contains_key("opencode-operator")
-    {
-        catalog.recipes.insert(
-            "opencode-operator".into(),
-            crate::assistant::catalog_entry()?,
-        );
-    }
+    let catalog: Catalog =
+        serde_json::from_slice(&read(Path::new(CATALOG))?).map_err(|e| e.to_string())?;
     // Every entry and parent must be root-controlled, including artifact directories.
     for entry in catalog.recipes.values().chain(catalog.skills.values()) {
         crate::init::safe_path(&entry.path)?;
@@ -88,13 +69,6 @@ fn prepare(request: &Request, expiry: Option<u64>) -> Result<Prepared, String> {
     }
     if let Some(runtime) = &p.diff.runtime {
         p.diff.provisioning = Some(crate::changes_vm::binding(&request.workspace, runtime)?);
-    }
-    if request.recipe.as_deref() == Some("rakazo") {
-        let selected = veg_node::bot::selection(Path::new("/var/lib/vegetableos"))?;
-        if selected["manifest_sha256"] != json!(p.diff.recipe_digest) {
-            return Err("Rakazo desired manifest differs from pinned catalog".into());
-        }
-        p.diff.bot = Some(selected);
     }
     Ok(p)
 }
@@ -202,15 +176,7 @@ pub(crate) fn apply(op: &Operation, assertion: Value) -> Result<Value, String> {
                 Ok(json!({"status":"applied"}))
             })
         };
-        if let Some(selected) = &p.diff.bot {
-            veg_node::bot::with_selection(
-                Path::new("/var/lib/vegetableos"),
-                selected,
-                execute_approved,
-            )
-        } else {
-            execute_approved()
-        }
+        execute_approved()
     })();
     if result.is_err() {
         audit(
@@ -230,39 +196,15 @@ fn with_supported<T>(
     effects()
 }
 fn supported(p: &Prepared) -> Result<(), String> {
-    if p.diff.recipe.as_deref() == Some("rakazo") {
-        return Err(
-            "Rakazo application adapter incomplete: no approval consumed or VM started".into(),
-        );
-    }
-    if p.diff.credential_types.contains("broker-task-token")
-        && p.diff.recipe.as_deref() != Some("opencode-operator")
-    {
-        return Err("broker-task-token delivery deferred to #VOBP6T5; approval unconsumed".into());
+    if !p.diff.credential_types.is_empty() {
+        return Err("credential delivery deferred; approval unconsumed".into());
     }
     if p.diff
         .runtime
         .as_ref()
         .is_some_and(|r| r.bridge != veg_node::recipe::Bridge::Workspace)
-        && (!p.diff.egress.is_empty()
-            || p.recipe
-                .as_ref()
-                .is_some_and(|r| !r.manifest().egress.is_empty()))
     {
-        return Err(
-            "non-workspace egress identity deferred to #VOBP6T5; approval unconsumed".into(),
-        );
-    }
-    if p.diff.recipe.as_deref() == Some("opencode-operator") && p.diff.workspace != "assistant" {
-        return Err("operator recipe requires the assistant identity".into());
-    }
-    let operator = p.diff.recipe.as_deref() == Some("opencode-operator")
-        && p.diff
-            .runtime
-            .as_ref()
-            .is_some_and(|r| r.bridge == veg_node::recipe::Bridge::Operator);
-    if p.diff.recipe.as_deref() == Some("opencode-operator") && !operator {
-        return Err("operator recipe requires the operator runtime".into());
+        return Err("retired runtime; approval unconsumed".into());
     }
     if p.diff
         .runtime
@@ -271,20 +213,7 @@ fn supported(p: &Prepared) -> Result<(), String> {
             !r.ingress_ports.is_subset(&p.diff.ports)
         })
         || p.diff.egress.iter().any(|e| !e.ends_with(":443"))
-        || p.diff
-            .mcp
-            .iter()
-            .any(|name| name != "veg-mcp" && !(operator && name == "fleet"))
-        || p.diff.credential_types.iter().any(|t| {
-            t != "broker-task-token"
-                && !(operator
-                    && matches!(
-                        t.as_str(),
-                        "fleet-mcp-client"
-                            | "cloudflare-access-service-token"
-                            | "operator-ui-basic-auth"
-                    ))
-        })
+        || p.diff.mcp.iter().any(|name| name != "veg-mcp")
     {
         return Err(
             "recipe requires scoped network/runtime adapter; approval unconsumed, no VM changed"
@@ -318,12 +247,7 @@ fn execute(request: &Request, p: &Prepared) -> Result<(), String> {
 }
 fn execute_with_rate(request: &Request, p: &Prepared, free: bool) -> Result<(), String> {
     admit(request, p, free)?;
-    if p.diff.recipe.as_deref() == Some("opencode-operator") {
-        crate::assistant::progress("installing")?;
-    }
-    if p.diff.recipe.as_deref() != Some("opencode-operator")
-        && !needs_changes(p, &state(&request.workspace)?)?
-    {
+    if !needs_changes(p, &state(&request.workspace)?)? {
         if p.diff.runtime.is_none()
             || crate::changes_vm::running(&request.workspace, p.diff.runtime.as_ref())?
         {
@@ -365,9 +289,6 @@ fn finish_execution(
     profile_written: bool,
 ) -> Result<(), String> {
     if let Err(error) = result {
-        if p.diff.recipe.as_deref() == Some("opencode-operator") {
-            let _ = crate::assistant::failed();
-        }
         let stopped = crate::changes_vm::stop(workspace, p.diff.runtime.as_ref());
         let cleaned =
             crate::changes_vm::cleanup(workspace, p.diff.runtime.as_ref(), profile_written);
@@ -429,11 +350,6 @@ fn execute_inner(
             && !installed
         {
             for (name, bytes) in recipe.approved_payload() {
-                if p.diff.recipe.as_deref() == Some("opencode-operator")
-                    && name.starts_with("host-proxy.")
-                {
-                    continue;
-                }
                 push(&instance, &format!("{stage}/{name}"), bytes)?;
             }
             crate::workspace::command(
@@ -464,14 +380,6 @@ fn execute_inner(
             for (pin, bytes) in &p.skills {
                 push(&instance, &format!("/etc/vegetableos/skills/{pin}"), bytes)?;
             }
-        }
-        if p.diff.recipe.as_deref() == Some("opencode-operator") {
-            crate::assistant::activate(
-                p.recipe
-                    .as_ref()
-                    .ok_or("missing operator recipe")?
-                    .approved_payload(),
-            )?;
         }
         grant_egress(workspace, p)?;
         let root = &root();
@@ -515,9 +423,6 @@ fn execute_inner(
     )
     .map(|_| ());
     result.and(cleanup)?;
-    if p.diff.recipe.as_deref() == Some("opencode-operator") {
-        crate::assistant::reload_hub()?;
-    }
     Ok(())
 }
 fn needs_changes(p: &Prepared, previous: &[u8]) -> Result<bool, String> {
@@ -662,22 +567,6 @@ fn policy_lock() -> Result<fs::File, String> {
 mod tests {
     use super::*;
     #[test]
-    fn assistant_supported_rules_are_closed() {
-        let mut p = Prepared { diff: serde_json::from_value(json!({"workspace":"assistant","recipe":"opencode-operator","recipe_digest":null,"egress":[],"ports":[4096],"runtime":{"vcpu":4,"memory_gib":8,"disk_gib":32,"bridge":"operator","reserved_address":"10.232.0.2","ingress_ports":[4096],"guest_docker_override":false},"egress_expires_utc":null,"credential_types":["broker-task-token","fleet-mcp-client","cloudflare-access-service-token","operator-ui-basic-auth"],"skills":[],"mcp":["fleet"],"previous":""})).unwrap(), recipe:None, skills:std::collections::BTreeMap::new(), free:false };
-        assert!(supported(&p).is_ok());
-        p.diff.workspace = "other".into();
-        assert!(supported(&p).unwrap_err().contains("assistant identity"));
-        p.diff.workspace = "assistant".into();
-        p.diff.runtime.as_mut().unwrap().bridge = veg_node::recipe::Bridge::Workspace;
-        assert!(supported(&p).unwrap_err().contains("operator runtime"));
-        p.diff.runtime.as_mut().unwrap().bridge = veg_node::recipe::Bridge::Operator;
-        p.diff.mcp.insert("other".into());
-        assert!(supported(&p).is_err());
-        p.diff.mcp.remove("other");
-        p.diff.credential_types.insert("other".into());
-        assert!(supported(&p).is_err());
-    }
-    #[test]
     fn egress_is_bounded_stable_and_never_extends_active_grants() {
         assert_eq!(egress_expiry(100, None).unwrap(), 3700);
         assert_eq!(egress_expiry(200, Some(3700)).unwrap(), 3700);
@@ -687,47 +576,6 @@ mod tests {
         assert_eq!(retained_expiry(500, 3700, 100), 500);
         assert_eq!(retained_expiry(5000, 3700, 100), 3700);
         assert_eq!(retained_expiry(50, 3700, 100), 3700);
-    }
-    #[test]
-    fn rakazo_refuses_before_consumption_or_vm_effects() {
-        let p = Prepared { diff: serde_json::from_value(json!({"workspace":"demo","recipe":"rakazo","recipe_digest":null,"egress":[],"ports":[],"runtime":null,"egress_expires_utc":null,"credential_types":[],"skills":[],"mcp":[],"previous":""})).unwrap(), recipe:None, skills:std::collections::BTreeMap::default(), free:false };
-        let dir = tempfile::tempdir().unwrap();
-        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
-        let mut store = veg_common::authz::Store::open(dir.path(), "test-node").unwrap();
-        let op = store
-            .issue("change-set", "demo", p.parameters().unwrap(), 120)
-            .unwrap();
-        let db = dir.path().join("owner.sqlite3");
-        let before = fs::read(&db).unwrap();
-        let mut reached_consume = false;
-        let error = with_supported(&p, || {
-            reached_consume = true;
-            changes::authorize(&mut store, &op, json!({}), &p)?;
-            execute(
-                &Request {
-                    workspace: "demo".into(),
-                    recipe: Some("rakazo".into()),
-                    skill: None,
-                },
-                &p,
-            )
-        })
-        .unwrap_err();
-        assert!(error.contains("Rakazo application adapter incomplete"));
-        assert!(!reached_consume);
-        assert_eq!(before, fs::read(&db).unwrap());
-        assert!(
-            execute(
-                &Request {
-                    workspace: "demo".into(),
-                    recipe: Some("rakazo".into()),
-                    skill: None
-                },
-                &p
-            )
-            .unwrap_err()
-            .contains("no approval consumed")
-        );
     }
     #[test]
     fn noop_reinstall_has_no_checkpoint_or_freeze() {
@@ -826,33 +674,6 @@ mod tests {
         crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
     }
     #[test]
-    fn stopped_noop_runtime_provisions_without_checkpoint() {
-        let provisioned = std::rc::Rc::new(std::cell::Cell::new(false));
-        let observed = provisioned.clone();
-        let (request, mut p) = plain();
-        let runtime = json!({"vcpu":2,"memory_gib":2,"disk_gib":12,"bridge":"bot","reserved_address":"10.231.0.2","ingress_ports":[],"guest_docker_override":true});
-        p.diff.runtime = Some(serde_json::from_value(runtime.clone()).unwrap());
-        p.diff.provisioning = Some(json!({"current":"approved"}));
-        crate::panic::EFFECT.with(|e| {
-            *e.borrow_mut() = Some(Box::new(move |name, value| match name {
-                "changes-binding" => Ok(json!({"current":"approved"})),
-                "changes-state" => Ok(json!({"diff":{"recipe_digest":"pinned","runtime":runtime}})),
-                "changes-running" => {
-                    assert_eq!(value, "bot-rakazo");
-                    Ok(json!(false))
-                }
-                "changes-provision" => {
-                    observed.set(true);
-                    Ok(Value::Null)
-                }
-                _ => panic!("no-op attempted checkpoint or execution effect {name}"),
-            }));
-        });
-        execute_with_rate(&request, &p, false).unwrap();
-        assert!(provisioned.get());
-        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
-    }
-    #[test]
     fn deletion_forgets_installed_recipe_record() {
         let dir = tempfile::tempdir().unwrap();
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
@@ -877,69 +698,6 @@ mod tests {
         .unwrap();
         assert!(second.contains(&serde_json::to_string(&("a", Value::Null)).unwrap()));
         assert_eq!(second.len(), 2);
-    }
-    #[test]
-    fn unsupported_runtime_never_falls_back_to_workspace_defaults() {
-        let mut diff: changes::Diff = serde_json::from_value(json!({
-            "workspace":"demo","recipe":null,"recipe_digest":null,
-            "egress":[],"ports":[],"egress_expires_utc":null,"credential_types":[],
-            "skills":[],"mcp":[],"previous":"","runtime":null
-        }))
-        .unwrap();
-        let mut p = Prepared {
-            diff,
-            recipe: None,
-            skills: std::collections::BTreeMap::new(),
-            free: false,
-        };
-        assert!(supported(&p).is_ok());
-        diff = serde_json::from_value(serde_json::to_value(&p.diff).unwrap()).unwrap();
-        diff.runtime = Some(serde_json::from_value(json!({"vcpu":2,"memory_gib":2,"disk_gib":12,
-            "bridge":"workspace","reserved_address":null,"ingress_ports":[],"guest_docker_override":false})).unwrap());
-        p.diff = diff;
-        assert!(supported(&p).is_ok());
-        p.diff.credential_types.insert("broker-task-token".into());
-        assert!(supported(&p).unwrap_err().contains("delivery deferred"));
-        p.diff.credential_types.clear();
-        for bridge in ["bot", "operator"] {
-            p.diff.runtime = Some(serde_json::from_value(json!({"vcpu":2,"memory_gib":2,"disk_gib":12,
-                "bridge":bridge,"reserved_address":null,"ingress_ports":[],"guest_docker_override":false})).unwrap());
-            p.diff.egress.insert("example.org:443".into());
-            assert!(
-                supported(&p)
-                    .unwrap_err()
-                    .contains("egress identity deferred")
-            );
-        }
-        p.diff.egress.clear();
-        let mut manifest: Value =
-            serde_json::from_slice(include_bytes!("../../../recipes/codex/manifest.json")).unwrap();
-        manifest["egress"] = json!(["example.org:443"]);
-        manifest["artifacts"] = json!([{"name":"install.py","url":null,"sha256":veg_common::identity::digest_hex(b"checked")}]);
-        let bytes = serde_json::to_vec(&manifest).unwrap();
-        p.recipe = Some(
-            veg_node::recipe::verify(&bytes, &veg_common::identity::digest_hex(&bytes), |_| {
-                Ok(b"checked".to_vec())
-            })
-            .unwrap(),
-        );
-        for bridge in ["bot", "operator"] {
-            p.diff.runtime.as_mut().unwrap().bridge = if bridge == "bot" {
-                veg_node::recipe::Bridge::Bot
-            } else {
-                veg_node::recipe::Bridge::Operator
-            };
-            assert!(p.diff.egress.is_empty());
-            assert!(
-                supported(&p)
-                    .unwrap_err()
-                    .contains("egress identity deferred")
-            );
-        }
-        p.recipe = None;
-        p.diff.runtime = None;
-        p.diff.ports.insert(8080);
-        assert!(supported(&p).is_err());
     }
 }
 
@@ -1005,6 +763,11 @@ mod failure_tests {
         crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
     }
+}
+
+#[cfg(test)]
+mod failure_audit_test {
+    use super::*;
     #[test]
     fn partial_failure_stops_then_records_failed_ledger_row() {
         use std::os::unix::fs::MetadataExt;
@@ -1018,7 +781,7 @@ mod failure_tests {
         crate::panic::EFFECT.with(|effect| {
             *effect.borrow_mut() = Some(Box::new(move |name, value| match name {
                 "changes-stop" => {
-                    assert_eq!(value, "bot-rakazo");
+                    assert_eq!(value, "ws-demo");
                     stopped = true;
                     Ok(Value::Null)
                 }
@@ -1040,7 +803,7 @@ mod failure_tests {
                 _ => panic!("unexpected effect {name}"),
             }));
         });
-        let p = Prepared { diff: serde_json::from_value(json!({"workspace":"demo","recipe":null,"recipe_digest":null,"egress":[],"ports":[8080],"runtime":{"vcpu":4,"memory_gib":8,"disk_gib":32,"bridge":"bot","reserved_address":"10.231.0.2","ingress_ports":[8080],"guest_docker_override":true},"egress_expires_utc":null,"credential_types":[],"skills":[],"mcp":[],"previous":""})).unwrap(), recipe:None, skills:std::collections::BTreeMap::default(), free:false };
+        let p = Prepared { diff: serde_json::from_value(json!({"workspace":"demo","recipe":null,"recipe_digest":null,"egress":[],"ports":[],"runtime":{"vcpu":4,"memory_gib":8,"disk_gib":32,"bridge":"workspace","reserved_address":null,"ingress_ports":[],"guest_docker_override":false},"egress_expires_utc":null,"credential_types":[],"skills":[],"mcp":[],"previous":""})).unwrap(), recipe:None, skills:std::collections::BTreeMap::default(), free:false };
         for phase in [
             "create",
             "start",
@@ -1052,7 +815,7 @@ mod failure_tests {
             "persist",
         ] {
             let error =
-                finish_execution("demo", &p, Err(format!("injected {phase} failure")), false)
+                finish_execution("demo", &p, Err(format!("injected {phase} failure")), true)
                     .unwrap_err();
             assert!(error.contains("VM stop: Ok"));
             assert!(error.contains("failed ledger row: Ok"), "{error}");

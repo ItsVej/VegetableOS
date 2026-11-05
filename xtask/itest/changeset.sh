@@ -135,7 +135,6 @@ incus exec ws-alpha -- test -f "/etc/vegetableos/skills/$(cat /run/skill-pin)"
 request install_recipe ingress > /run/pending.json
 jq -e '.operation.kind == "change-set"' /run/pending.json
 if incus info bot-rakazo; then exit 1; fi
-if nft list table inet veg_bot; then exit 1; fi
 # Neither the fleet relay nor an empty assertion can authorize.
 for verb in approve apply approved; do
     if veg-node control fleet "$verb" "$(cat /run/pending.json)"; then exit 1; fi
@@ -151,34 +150,8 @@ grep -F 'artifact SHA-256 mismatch' /run/drift-error
 cmp /run/applied-state.json /var/lib/vegetableos/changes/alpha.json
 if incus info bot-rakazo; then exit 1; fi
 cp /run/installer-original /etc/vegetableos/changeset-fixture/ingress/install.py
-apply
-cp /var/lib/vegetableos/changes/alpha.json /run/applied-state.json
-if apply > /run/replay-error 2>&1; then exit 1; fi
-grep -F 'approval already consumed' /run/replay-error
+if apply > /run/retired-error 2>&1; then exit 1; fi
+grep -F 'retired runtime' /run/retired-error
 cmp /run/applied-state.json /var/lib/vegetableos/changes/alpha.json
-incus exec bot-rakazo -- test -f /opt/changeset-installed
-# All ports below have real listeners. A refused connection is policy evidence,
-# not a false pass caused by an absent service.
-incus exec bot-rakazo -- /bin/sh -c 'nohup python3 -m http.server 8080 --bind 0.0.0.0 >/dev/null 2>&1 </dev/null & nohup python3 -m http.server 8081 --bind 0.0.0.0 >/dev/null 2>&1 </dev/null &'
-for _ in {1..60}; do
-    incus exec bot-rakazo -- python3 -c 'import socket; [socket.create_connection(("127.0.0.1",p),2).close() for p in (8080,8081)]' && break
-    sleep 1
-done
-incus exec bot-rakazo -- python3 -c 'import socket; [socket.create_connection(("127.0.0.1",p),2).close() for p in (8080,8081)]'
-curl --noproxy '*' --interface 10.231.0.1 --fail --max-time 5 http://10.231.0.2:8080/
-if curl --noproxy '*' --interface 10.231.0.1 --fail --max-time 3 http://10.231.0.2:8081/; then exit 1; fi
-ip address add 10.232.0.1/32 dev lo
-if curl --noproxy '*' --interface 10.232.0.1 --fail --max-time 3 http://10.231.0.2:8080/; then exit 1; fi
-# Workspace peer cannot enter the bot route, even on the approved port.
-incus exec ws-alpha -- python3 - <<'PEER'
-import socket
-# Positive control: the workspace can reach its allowed broker endpoint.
-socket.create_connection(('10.231.0.1',8444),3).close()
-try:
-    socket.create_connection(('10.231.0.2',8080),3)
-except OSError:
-    pass
-else:
-    raise AssertionError('workspace entered bot ingress')
-PEER
+if incus info bot-rakazo; then exit 1; fi
 echo CHANGESET-SUITE-COMPLETE

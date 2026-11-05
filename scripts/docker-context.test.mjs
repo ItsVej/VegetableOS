@@ -133,9 +133,6 @@ test("production include_str!/include_bytes! sources are in the build context", 
 });
 
 test("the matcher follows Docker semantics for the known cases", () => {
-  assert(included("recipes/opencode-operator/manifest.json"));
-  assert(included("crates/veg-node/assistant-check.py"));
-  assert(!included("recipes/opencode-operator/__pycache__/x.pyc"));
   assert(!included("recipes/other/manifest.json"));
   for (const secret of [
     "vegos.toml",

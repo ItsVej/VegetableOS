@@ -29,8 +29,6 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/model-login/callback"),
     ("post", "/owner/nodes/{node}/model-route"),
     ("post", "/owner/nodes/{node}/github-connect"),
-    ("post", "/owner/nodes/{node}/assistant-setup"),
-    ("get", "/owner/nodes/{node}/assistant-setup"),
     ("get", "/owner/status"),
     ("get", "/owner/nodes/{node}/start-work"),
     ("post", "/owner/nodes/{node}/t3-connect"),
@@ -45,8 +43,6 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/updates/packages"),
     ("get", "/owner/nodes"),
     ("get", "/owner/ledgers"),
-    ("get", "/owner/nodes/{node}/bot"),
-    ("post", "/owner/nodes/{node}/bot"),
     ("get", "/owner/metrics"),
     ("get", "/owner/nodes/{node}/metrics"),
     ("get", "/owner/nodes/{node}/workspaces/{workspace}/metrics"),
@@ -91,8 +87,6 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/model-login/callback") => post(model_login_callback),
             ("post", "/owner/nodes/{node}/model-route") => post(model_route),
             ("post", "/owner/nodes/{node}/github-connect") => post(github_connect),
-            ("post", "/owner/nodes/{node}/assistant-setup") => post(assistant_setup),
-            ("get", "/owner/nodes/{node}/assistant-setup") => get(assistant_status),
             ("get", "/owner/nodes/{node}/start-work") => get(start_work),
             ("post", "/owner/nodes/{node}/t3-connect") => post(t3_connect),
             ("get", "/owner/nodes/{node}/workspaces/{name}/network") => get(workspace_network_show),
@@ -106,8 +100,6 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/updates") => get(updates::plan),
             ("post", "/owner/updates") => post(updates::prepare),
             ("post", "/owner/updates/packages") => post(updates::packages),
-            ("get", "/owner/nodes/{node}/bot") => get(bot_status),
-            ("post", "/owner/nodes/{node}/bot") => post(bot_request),
             ("get", "/owner/status") => get(|| async { Json(json!({"status":"ok"})) }),
             ("get", "/owner/nodes") => get(nodes),
             ("get", "/owner/ledgers") => get(ledgers),
@@ -278,12 +270,10 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/instructions"
             | "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/start-work"
-            | "/owner/nodes/{node}/assistant-setup"
             | "/owner/updates"
             | "/owner/approvals"
             | "/owner/nodes"
             | "/owner/ledgers"
-            | "/owner/nodes/{node}/bot"
             | "/owner/metrics"
             | "/owner/nodes/{node}/workspaces/{name}/network"
             | "/owner/nodes/{node}/metrics"
@@ -303,7 +293,6 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/model-login/callback"
             | "/owner/nodes/{node}/model-route"
             | "/owner/nodes/{node}/github-connect"
-            | "/owner/nodes/{node}/assistant-setup"
             | "/owner/nodes/{node}/t3-connect"
             | "/owner/nodes/{node}/workspaces/{name}/network"
             | "/owner/nodes/{node}/workspace-delete"
@@ -312,7 +301,6 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/workspaces/{name}/stop"
             | "/owner/updates"
             | "/owner/updates/packages"
-            | "/owner/nodes/{node}/bot"
             | "/owner/nodes/{node}/thaw"
             | "/owner/nodes/{node}/tasks/{task}/clear-pause",
         ) => Route::PrepareOperation,
@@ -639,31 +627,10 @@ async fn completions(State(s): State<Shared>) -> Json<Value> {
     projection(s, "completions").await
 }
 
-async fn bot_status(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
-    node(s, n, vec!["bot-status".into()]).await
-}
-async fn bot_request(
-    State(s): State<Shared>,
-    Path(n): Path<String>,
-    Json(v): Json<Value>,
-) -> Result<Value> {
-    // The node validates, pins and persists the exact desired team configuration.
-    // There is deliberately no install/apply/approval endpoint here.
-    node(s, n, vec!["request-bot".into(), v.to_string()]).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use tower::ServiceExt;
-    #[test]
-    fn bot_route_classification() {
-        assert_eq!(classify("GET", "/owner/nodes/{node}/bot"), Route::OwnerRead);
-        assert_eq!(
-            classify("POST", "/owner/nodes/{node}/bot"),
-            Route::PrepareOperation
-        );
-    }
     #[tokio::test]
     async fn production_monitoring_preserves_task_completion_telemetry() {
         let inbox = Arc::new(Mutex::new(Inbox {
@@ -754,7 +721,6 @@ mod tests {
             ("/owner/status", true, 200),
             ("/owner/approvals", true, 200),
             ("/owner/status", false, 403),
-            ("/owner/nodes/test/bot", false, 403),
             ("/owner/unknown", true, 403),
             ("/owner", false, 403),
             ("/app.js", false, 200),
@@ -1242,40 +1208,6 @@ async fn model_login_cancel(
 ) -> Result<Value> {
     login_action(s, n, headers, "cancel").await
 }
-async fn assistant_setup(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
-    prepare(s, n, vec!["prepare-assistant".into()]).await
-}
-async fn assistant_status(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
-    let Json(mut value) = node(s, n, vec!["assistant-status".into()]).await?;
-    credential_gate(&mut value, crate::opencode_proxy::credential_ready());
-    Ok(Json(value))
-}
-fn credential_gate(value: &mut Value, ready: bool) {
-    if value["state"] == "ready" && !ready {
-        // Node readiness requires accepted setup. Credential loading after that
-        // point is recovery. Permit owner repair after a bounded credential wait.
-        let repair_allowed = value["setup_age_seconds"].as_u64().unwrap_or(0) >= 1800;
-        *value = json!({"role":"hub","state":"setting up","reason":"loading hub credential; retrying","repair_allowed":repair_allowed});
-    }
-}
-#[cfg(test)]
-mod assistant_credential_tests {
-    use super::*;
-    #[test]
-    fn accepted_credential_recovery_allows_bounded_repair() {
-        for (age, expected) in [(0, false), (1799, false), (1800, true), (86400, true)] {
-            let mut value = json!({"role":"hub","state":"ready","setup_age_seconds":age});
-            credential_gate(&mut value, false);
-            assert_eq!(value["state"], "setting up");
-            assert_eq!(value["repair_allowed"], expected);
-            assert_eq!(value["role"], "hub");
-        }
-        let mut value = json!({"state":"ready","setup_age_seconds":901});
-        credential_gate(&mut value, true);
-        assert_eq!(value["state"], "ready");
-    }
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct GitHubConnect {

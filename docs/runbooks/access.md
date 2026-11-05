@@ -84,7 +84,7 @@ curl -i -H 'Cf-Access-Jwt-Assertion: forged' http://127.0.0.1:9080/owner/status
 There is no HTTP root fallback or owner-session file. Recover at a trusted local
 root console; local node recovery remains governed by decision 49. Access proves
 the person, never an approval. Cloudflare and the hub can misrepresent the UI,
-an accepted beta risk. Rakazo's separate guest domain is outside this ingress.
+an accepted beta risk.
 
 ## Existing installations and legacy blocks
 

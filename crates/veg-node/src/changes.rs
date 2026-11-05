@@ -47,8 +47,6 @@ pub struct Diff {
     pub previous: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub provisioning: Option<Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bot: Option<Value>,
 }
 #[derive(Debug)]
 pub struct Prepared {
@@ -105,7 +103,6 @@ pub fn compute(
         skills: BTreeSet::new(),
         mcp: BTreeSet::new(),
         provisioning: None,
-        bot: None,
         previous: digest_hex(&serde_json::to_vec(&(previous, granted)).map_err(|e| e.to_string())?),
     };
     if let Some(name) = &request.recipe {

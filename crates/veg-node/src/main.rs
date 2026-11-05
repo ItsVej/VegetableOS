@@ -1,7 +1,6 @@
 //! Node bootstrap and (in later tasks) workspace management.
 mod admission;
 mod approve;
-mod assistant;
 mod bootstrap;
 mod changes_runtime;
 mod changes_vm;
@@ -49,8 +48,6 @@ fn main() -> std::process::ExitCode {
         owner_command(&args)
     } else if args == ["workspace-access-audit"] {
         workspace_access::print_audit()
-    } else if args == ["assistant-renew"] {
-        assistant::renew_locked()
     } else if args == ["model-login-server"] {
         model_login::serve()
     } else if args == ["dashboard-console"] {
@@ -63,8 +60,6 @@ fn main() -> std::process::ExitCode {
         && verb == "update-worker"
     {
         updates::worker(action)
-    } else if args == ["operator-access", "import"] {
-        operator_access_import()
     } else if args == ["activate"] {
         veg_node::activation::run()
     } else if args == ["fleet-agent"] {
@@ -92,12 +87,6 @@ fn main() -> std::process::ExitCode {
         garm::priority()
     } else if args.first().is_some_and(|s| s == "recipe-stage") {
         veg_node::recipe::stage(&args[1..])
-    } else if args == ["operator-fence"] {
-        net::ensure_operator()
-    } else if args == ["operator-check"] {
-        net::check_operator()
-    } else if args == ["operator-start"] {
-        net::start_operator()
     } else if args == ["runner-network"] {
         net::ensure_runner()
     } else if args == ["incus-boot"] {
@@ -175,18 +164,5 @@ fn owner_command(args: &[String]) -> Result<(), String> {
         }
     } else {
         Err("owner-user requires root".into())
-    }
-}
-
-fn operator_access_import() -> Result<(), String> {
-    // The hub importer independently verifies root and hub role before reading stdin.
-    let status = std::process::Command::new("/usr/bin/veg-hub")
-        .args(["mcp", "operator-import"])
-        .status()
-        .map_err(|_| "operator import failed")?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err("operator import failed".into())
     }
 }

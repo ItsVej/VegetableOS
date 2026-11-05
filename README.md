@@ -13,18 +13,17 @@
 # VegetableOS
 
 Put your spare computers to work. VegetableOS is a packaged, headless OS that turns machines you own
-into a fleet for coding agents, an always-on assistant and CI. Work runs in isolated virtual machines;
+into a fleet for coding agents and CI. Work runs in isolated virtual machines;
 the host handles credentials, network policy and owner approvals.
 
 **Your hardware. Isolated workspaces. Your passkey has the final say.**
 
 ## What grows here
 
-The beta is being built around three kinds of work:
+The beta is being built around two kinds of work:
 
 - **Coding workspaces.** Ubuntu VMs with a ready-to-use agent toolkit, local disk snapshots and
   T3 Code access through the hub jump host.
-- **An always-on assistant.** Rakazo runs in its own VM, separate from your development workspaces.
 - **Fleet CI.** Disposable runner VMs put your own compute behind builds and PR reviews.
 
 The owner UI brings the fleet, its workspaces and approval requests together. Tasks start from

@@ -9,7 +9,7 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
 1. **The model is never the security boundary.** Isolation and deterministic policy enforce. Vej (Pea) only
    shadow-scores and routes attention. It never authorises.
 2. **Credentials stay on the host**, except the explicit guest exceptions in decisions 51 (SSH-mode T3 pairing), 58 (owner T3 sign-in), 66 (MCP secrets entered through T3 Code, never stored, transmitted or supplied by VegetableOS), and the restricted CI job token in row 17. The broker injects model credentials on the host.
-3. **Anything that widens the envelope needs the owner's passkey.** The node verifies the pinned key, exact `rpIdHash`, origin, operation digest, single use and expiry. Decision 65 explicitly permits signed-in owner-session workspace setup (skills, AGENTS.md, MCP servers, T3 Code and egress checkboxes) without a passkey. Fleet MCP, the Assistant, guests and tenant MCP cannot change those settings or approve operations.
+3. **Anything that widens the envelope needs the owner's passkey.** The node verifies the pinned key, exact `rpIdHash`, origin, operation digest, single use and expiry. Decision 65 explicitly permits signed-in owner-session workspace setup (skills, AGENTS.md, MCP servers, T3 Code and egress checkboxes) without a passkey. Fleet MCP, guests and tenant MCP cannot change those settings or approve operations.
 4. **Guests reach the broker and allowlisting proxy**, plus decisions 58/68’s T3 Connect exceptions, decision 65's owner-checked egress and decision 67's default same-node tenant-MCP peer path. Incus's own per-VM vsock channel keeps its guest API off (decision 44). Hub node API, host ports, Incus admin, Cloudflare tunnel and broker admin surfaces remain unreachable even with all boxes checked. Cross-node peer access stays disabled.
 5. **Restore covers the local disk only.** Never claim it undoes pushes, messages or spend.
 6. **The garden vocabulary is for UI and docs only.** Code, APIs, MCP tool names and AGENTS.md use plain
@@ -23,7 +23,7 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   All providers supported by the pinned CLIProxyAPI are permitted through one hub adapter.
   Provider credentials and sign-ins stay on the hub; guests use workspace broker capabilities.
   Owner-session account sign-in/sign-out needs no passkey; model-route enablement keeps its passkey.
-  No automatic metered fallback. First-party Rakazo, Assistant and CI remain on Codex.
+  No automatic metered fallback. CI remains on Codex.
   Proprietary CLIs are fetched upstream on the node by reviewed digest at runtime, never baked
   into redistributed templates or releases (decision 52, extended by decision 57).
 - **Fleet identities** (decisions 21 and 27, row 4).
@@ -31,10 +31,10 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   - Until week 8 the ProBook runs its normal OS (`lk-db-probook-01`) as the **dev bench**. Image builds and
     the dev VM run there. From week 8 it boots VegetableOS as `veg-probook-01`, an appliance.
 - **Workspaces are the unit of work** (decisions 64–67). Fleet MCP `start_work` names an existing workspace and may record an untrusted prompt. There are no task templates, budget ceilings, spend reservations or budget approvals. Usage is read-only. The fleet MCP never approves, edits policy or workspace setup, restores or thaws.
-- **Remote access is Cloudflare Tunnel plus Access** (decision 15, row 18). There is no Tailscale. Rakazo is
-  the only Access-bypass exception, and it lives on the separate guest domain.
+- **Remote access is Cloudflare Tunnel plus Access** (decision 15, row 18). There is no Tailscale and no Access-bypass exception (decision 70).
 - **Recipe licences** (decision 52, extended by decision 57 for proprietary runtime-only vendor CLIs): upstream software fetched by digest into the owner's VM may use other OSI-approved licences if declared; never redistribute it, and never relax repository licence gates.
-- **The always-on bot is Rakazo** (decision 16). OpenClaw is only the kill-test-10 fallback.
+- **No operator assistant or always-on bot** (decisions 69–70). Agents run in T3 Code workspaces.
+  Rakazo, the Canopy Assistant and the OpenClaw fallback are removed.
 - **Nodes run Fedora's kernel** (decision 29; CachyOS was measured and rejected) and **boot with systemd-boot
   on bootc's composefs backend from #VOBP1T11** (decision 31). Do not swap the kernel without a founder
   decision; kill test 11 is the only pre-registered GRUB fallback.

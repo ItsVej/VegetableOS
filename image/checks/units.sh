@@ -274,12 +274,7 @@ for needle in owner-test-jwks 127.0.0.1:19090; do
   fi
 done
 
-# Assistant units are shipped but never enabled in the generic image.
-for unit in veg-operator-chat-channel.service veg-operator-proxy@.service veg-assistant-renew.service veg-assistant-renew.timer; do
-  case "$(state "$unit")" in disabled|static) ;; *) echo "Assistant unit unexpectedly enabled: $unit"; fail=1 ;; esac
-done
-# Chat uses a systemd credential owned by the service user.
-for setting in 'User=veg-hub' 'LoadCredential=operator-chat-password:/etc/vegetableos/assistant/password' 'SetCredential=operator-chat-password:unset' 'InaccessiblePaths=-/run/dbus'; do
+for setting in 'User=veg-hub' 'InaccessiblePaths=-/run/dbus'; do
   grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-hub.service || fail=1
 done
 
@@ -348,4 +343,5 @@ for instance in node broker; do
   [ "$instance" != broker ] || base=$base/broker
   grep -qxF "ReadWritePaths=-$base/ledger.sqlite-shm" "/usr/lib/systemd/system/vegetableos-vej-export@$instance.service.d/journal.conf" || fail=1
 done
+[ "$(state vegetableos-retire-assistant.service)" = enabled ] || fail=1
 exit "$fail"

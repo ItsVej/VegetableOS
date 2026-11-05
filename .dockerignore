@@ -23,7 +23,6 @@ catalog/mcp/*
 !catalog/mcp/catalog.json
 !catalog/mcp/reference.py
 # Production include_str! sources outside src/.
-!crates/veg-node/assistant-check.py
 !xtask/
 xtask/*
 !xtask/Cargo.toml
@@ -51,8 +50,6 @@ recipes/*
 !recipes/rakazo/
 recipes/rakazo/*
 !recipes/rakazo/manifest.json
-!recipes/opencode-operator/
-recipes/opencode-operator/__pycache__
 !releases/
 releases/*
 !releases/keys.json

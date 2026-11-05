@@ -63,32 +63,4 @@ the workspace defaults. All values are copied into the node-computed canonical
 diff as well as being covered by the manifest digest. Ingress ports must be
 unique, nonzero and included in the application's declared `ports`.
 
-The current operator manifest reserves `10.232.0.2` and grants no TCP ingress
-or Docker override: its UI stays guest-loopback-only. Rakazo reserves `10.231.0.2` and
-declares only port 8080 for ingress. Workspace declarations cannot claim either
-reserved address or override Docker. These declarations describe requests;
-they do not authorize listeners or routes. The executor provisions these envelopes through the bridge-specific fences;
-it cannot silently fall back to workspace defaults. The live changeset suite
-uses a synthetic bot recipe with listeners on both 8080 and 8081. It verifies
-8080 from the connector source succeeds, while 8081, another host source and a
-workspace peer are refused. No public route or Cloudflare changes are made.
-
-## Rakazo selection binding
-
-Rakazo proposals include the current SQLite desired revision, manifest digest,
-canonical configuration and its digest in the signed diff. `with_selection`
-holds an immediate SQLite writer transaction while rechecking the selection and
-running the supplied executor, preventing replacement by another SQLite writer.
-The node operation lock remains required. Missing/legacy slots and any stale
-revision or digest are refused. The application adapter remains blocked before
-approval consumption; this binding does not itself install or publish Rakazo.
-
-## Bot bridge bench check
-
-The bot's reserved `10.231.0.2/30` uses gateway/source `10.231.0.1`, also held
-by the workspace `/16` bridge. A distinct gateway cannot be used within this
-reserved `/30` without changing its guest address/subnet contract. On the ProBook
-bench, verify Incus accepts both bridges, `ip route get 10.231.0.2` selects
-`vegbr-bot` via its more-specific `/30`, and the connector-source and peer tests
-above pass. Golden fence fixtures alone do not establish this. This remediation
-was validated without Incus; live routing acceptance remains outstanding.
+Operator and bot runtimes are retired by decisions 69–70. Only workspace runtime provisioning remains.

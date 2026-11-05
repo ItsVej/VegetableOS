@@ -56,8 +56,7 @@ a signed update and start/refresh, T3 SSH Claude provider turn invoking veg-mcp,
 a stream with usage, account removal during a turn, and callback port isolation
 from LAN and guest. Unit fixtures do not claim this acceptance evidence.
 
-Host-issued `first_party` token bindings and CI runner bindings remain restricted
-to the default Codex model. Assistant requests this scope explicitly; future
-Rakazo token delivery must use `issue_first_party`, regardless of workspace name.
+Legacy stored `first_party` token bindings and CI runner bindings remain restricted
+to the default Codex model. The first-party issuance verb was removed with the Assistant.
 Legacy named Assistant/Rakazo bindings also retain their existing restriction. Model controls
 are host bindings, never claims based on the guest executable name.

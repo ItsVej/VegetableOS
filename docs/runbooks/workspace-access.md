@@ -35,7 +35,7 @@ introduced by this installer.
 Use `list_workspace_peers {}` to discover other workspaces by plain name and
 running status. Call `run_in_workspace` with that plain name as `target`.
 Every local workspace pair is allowed without stored policy or passkey; the
-operator assistant is excluded. Cross-node, self and stopped targets are refused.
+retired operator VMs are excluded. Cross-node, self and stopped targets are refused.
 The node still validates live instances, panic and restore barriers, serializes
 execution, returns typed BUSY on lifecycle lock contention after 20 seconds,
 and runs as ubuntu with a 900-second ceiling and 8192 output bytes.

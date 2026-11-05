@@ -59,7 +59,7 @@ pub(super) fn open(root: &Path) -> Result<Connection, Box<dyn std::error::Error>
     Ok(c)
 }
 pub(super) fn issue(root: &Path, name: &str) -> Result<String, Box<dyn std::error::Error>> {
-    if !identifier(name) {
+    if name == "operator" || !identifier(name) {
         return Err("invalid client name".into());
     }
     let c = open(root)?;
@@ -91,7 +91,7 @@ pub(super) fn authorize(root: &Path, token: &str) -> Result<String, StatusCode> 
     open(root)
         .map_err(fail)?
         .query_row(
-            "SELECT name FROM clients WHERE hash=?1 AND revoked=0",
+            "SELECT name FROM clients WHERE hash=?1 AND revoked=0 AND name<>'operator'",
             [veg_common::identity::digest_hex(token.as_bytes())],
             |r| r.get(0),
         )
@@ -157,9 +157,3 @@ pub(super) fn denied(root: &Path, identity: &str, now: i64) -> Result<Option<Str
 
 // Only this fixed first-party identity may be rotated; the closed TOOLS surface
 // except panic is its full scope, with no owner session, approval or arbitrary command authority.
-pub(super) fn rotate_operator(root: &Path) -> Result<String, Box<dyn std::error::Error>> {
-    let c = open(root)?;
-    let token = veg_common::identity::random_hex(32)?;
-    c.execute("INSERT INTO clients(name,hash) VALUES ('operator',?1) ON CONFLICT(name) DO UPDATE SET hash=?1,revoked=0", [veg_common::identity::digest_hex(token.as_bytes())])?;
-    Ok(token.to_string())
-}

@@ -24,7 +24,7 @@ class Harness(unittest.TestCase):
         self.assertEqual(artifact['sha256'], '09f44302c10fd036912f59c81fd1aef5df45dd06f649197f9dfc9bbe2a79614e')
         self.assertEqual(artifact['url'], 'https://github.com/anomalyco/opencode/releases/download/v2.2.5/opencode-linux-x64.tar.gz')
         # Upstream v2.2.5 LICENSE is identical to the reused MIT notice.
-        notice = ROOT.parents[1] / 'recipes/opencode-operator/opencode.LICENSE'
+        notice = ROOT / 'opencode.LICENSE'
         self.assertEqual(hashlib.sha256(notice.read_bytes()).hexdigest(), '625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b')
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

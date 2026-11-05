@@ -8,7 +8,6 @@ import { getUnknownOutcomeAdvisory } from "@/lib/unknown-advisory";
 import { Adoption } from "@/routes/adopt/-adopt";
 import { ApprovalScreen, affectedResourceLink } from "./approval";
 import { Authentication } from "./authentication";
-import { Bot } from "./bot";
 import { Instructions } from "./instructions";
 import { Nodes } from "./nodes";
 import { Notifications } from "./notifications";
@@ -371,7 +370,6 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
           <nav className="settings-links" aria-label="Settings">
             <a href="/settings/machines">Machines and adoption</a>
             <a href="/settings/approvals">Approvals</a>
-            <a href="/settings/assistant">Assistant</a>
             <a href="#connections-title">Connections</a>
             <a href="#instructions">Fleet Skills and AGENTS.md</a>
             <a href="#updates">Updates</a>
@@ -389,7 +387,6 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
           </div>
           <Updates />
           <Notifications />
-          <Bot />
 
           {approvalStatus && (
             <div role="status" className="delivery-status">

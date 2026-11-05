@@ -18,7 +18,6 @@ use std::{
 };
 use tokio::sync::Mutex;
 use veg_common::ledger::{DecisionOutcome, Ledger, Payload, RuleCode, Trust};
-mod operator;
 #[cfg(test)]
 mod tests;
 mod tokens;
@@ -32,20 +31,6 @@ pub const TOOLS: &[&str] = &[
     "ledger_query",
     "metrics",
     "panic",
-    "propose_change",
-    "install_recipe",
-    "add_skill",
-];
-// Fixed recipe scope: adding a future fleet tool never widens this identity.
-const OPERATOR_TOOLS: &[&str] = &[
-    "nodes",
-    "status",
-    "list_workspaces",
-    "start_work",
-    "stop_work",
-    "checkpoint",
-    "ledger_query",
-    "metrics",
     "propose_change",
     "install_recipe",
     "add_skill",
@@ -407,22 +392,7 @@ async fn rpc(
             return Ok(StatusCode::ACCEPTED.into_response());
         }
         "ping" => Ok(json!({})),
-        "tools/list" => {
-            let mut tools = inventory();
-            if client == "operator"
-                && let Some(list) = tools["tools"].as_array_mut()
-            {
-                list.retain(|t| {
-                    t["name"]
-                        .as_str()
-                        .is_some_and(|name| OPERATOR_TOOLS.contains(&name))
-                });
-            }
-            Ok(tools)
-        }
-        "tools/call" if client == "operator" && !OPERATOR_TOOLS.contains(&label) => {
-            Err((-32602, "tool outside operator scope"))
-        }
+        "tools/list" => Ok(inventory()),
         "tools/call" if r.id.is_some() => match cmd {
             Some(Ok((node, args))) => {
                 let discovery = node.is_none();
@@ -496,10 +466,6 @@ async fn rpc(
 pub fn cli(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let root = Path::new(ROOT);
     match args {
-        // operator-import-file is firstboot's staged import: node init has already rendered the
-        // MCP route, so it also skips the live-hub tunnel upgrade that operator-import performs.
-        [verb] if verb == "operator-import" || verb == "operator-import-file" => operator::import(verb == "operator-import-file")?,
-        [verb] if verb == "rotate-operator" => println!("{}", tokens::rotate_operator(root)?),
         [verb, name] if verb == "issue" => println!("{}", tokens::issue(root, name)?),
         [verb, name] if verb == "revoke" => tokens::revoke(root, name)?,
         [verb, audience, service] if verb == "configure" => {

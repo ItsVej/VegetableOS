@@ -179,11 +179,8 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "network-control-addresses"
                 | "prepare-model-route"
                 | "prepare-github-connect"
-                | "assistant-status"
-                | "prepare-assistant"
                 | "prepare-thaw"
                 | "paused-tasks"
-                | "bot-status"
                 | "update-check"
                 | "update-apply"
                 | "update-stage"
@@ -264,7 +261,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         [verb, body] if verb == "prepare-workspace" => {
             serde_json::from_str::<crate::start_work::Create>(body).is_ok_and(|r| r.valid())
         }
-        [verb, body] if verb == "request-bot" => object(body),
         [verb, body] if verb == "apply" => {
             #[derive(serde::Deserialize)]
             #[serde(deny_unknown_fields)]
@@ -669,8 +665,6 @@ mod tests {
             vec!["panic"],
             vec!["prepare-thaw"],
             vec!["paused-tasks"],
-            vec!["bot-status"],
-            vec!["request-bot", "{}"],
             vec!["fleet", "panic"],
             vec!["prepare-clear-pause", "task"],
             vec!["fleet", "start_work", "build"],

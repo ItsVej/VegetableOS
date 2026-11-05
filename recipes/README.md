@@ -69,11 +69,7 @@ components and unknown IDs fail closed. This is disclosure, not an automated
 transitive licence audit; reviewers must compare the upstream notices and
 lockfile with the declarations before accepting a catalog pin.
 
-For Rakazo v0.3.5 this includes the Apache-2.0 app and the LGPL-3.0-or-later
-`@img/sharp-libvips-linux-x64` bundle: fribidi, glib, libexif, libheif, librsvg,
-libvips, pango and proxy-libintl. Its README also identifies MPL-1.1 cairo.
-The recipe must preserve upstream licence notices. See the published
-[libvips bundle metadata](https://registry.npmjs.org/@img%2fsharp-libvips-linux-x64/1.3.4).
+
 
 The host fetches pinned artifacts directly from upstream at install time.
 VegetableOS must never vendor, mirror or redistribute these artifacts, bake

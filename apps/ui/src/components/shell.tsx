@@ -16,7 +16,6 @@ export function Icon({ name = "machines" }: { name?: string }) {
     approvals: "m12 3 8 3v6c0 5-8 9-8 9s-8-4-8-9V6z m-4 9 3 3 5-6",
     machines: "M12 21v-9M12 16C3 16 3 8 3 8s9-1 9 8Zm0-4c0-9 9-9 9-9s1 9-9 9Z",
     workspaces: "M3 4h7v6H3zM14 4h7v6h-7zM3 14h7v6H3zM14 14h7v6h-7z",
-    assistant: "M21 11a8 8 0 0 1-8 8H5l-3 3V11a9 9 0 0 1 19 0Z",
     settings:
       "m9 3-1 3-3 1-2 3 2 2-1 3 3 3 3-1 2 2 3-2 1-3 3-1 1-4-3-2-1-3-4-1-2 2ZM16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0",
     alert: "M3 18 11 4c.5-1 1.5-1 2 0l8 14c.5 1 0 2-1 2H4c-1 0-1.5-1-1-2ZM12 9v4m0 3h.01",
@@ -135,7 +134,7 @@ function ShellContent() {
   useQuery({
     queryKey: ["approvals"],
     queryFn: api.queue,
-    enabled: session.isSuccess && !pathname.startsWith("/settings/assistant"),
+    enabled: session.isSuccess,
     retry: false,
     refetchInterval: 30000,
   });

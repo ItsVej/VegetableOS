@@ -425,39 +425,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn operator_requires_change_set() {
-        let bytes = include_bytes!("../../../recipes/opencode-operator/manifest.json");
-        let expected = include_str!("../../../recipes/opencode-operator/manifest.sha256").trim();
-        let manifest = parse(bytes, expected).unwrap();
-        let recipe = VerifiedRecipe {
-            manifest,
-            digest: expected.into(),
-            payload: BTreeMap::new(),
-        };
-        assert_eq!(
-            recipe.classify(&BTreeSet::new()),
-            Classification::RequiresChangeSet
-        );
-        assert!(recipe.free_payload(&BTreeSet::new()).is_err());
-    }
-
-    #[test]
-    fn rakazo_cannot_be_freely_installed_even_with_granted_egress() {
-        let bytes = include_bytes!("../../../recipes/rakazo/manifest.json");
-        let expected = include_str!("../../../recipes/rakazo/manifest.sha256").trim();
-        let manifest = parse(bytes, expected).unwrap();
-        assert_eq!(manifest.egress, ["exp.host:443"]);
-        assert_eq!(manifest.ports, [8080]);
-        let recipe = VerifiedRecipe {
-            manifest,
-            digest: expected.into(),
-            payload: BTreeMap::new(),
-        };
-        let granted = BTreeSet::from(["exp.host:443".into()]);
-        assert_eq!(recipe.classify(&granted), Classification::RequiresChangeSet);
-        assert!(recipe.free_payload(&granted).is_err());
-    }
     const CODEX: &[u8] = include_bytes!("../../../recipes/codex/manifest.json");
     fn fixture(value: &serde_json::Value) -> VerifiedRecipe {
         let bytes = serde_json::to_vec(value).unwrap();

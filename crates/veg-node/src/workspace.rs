@@ -1188,6 +1188,12 @@ pub fn run(args: &[String]) -> Result<(), String> {
         let instances = crate::incus::api("GET", "/instances?recursion=1", None, false)?
             .ok_or("missing instances")?;
         for instance in instances.as_array().ok_or("invalid instance list")? {
+            if let Some(name @ ("op-operator" | "bot-rakazo")) = instance["name"].as_str() {
+                println!(
+                    "{name}: no longer managed. To delete this VM and its data: sudo incus delete --force {name}"
+                );
+                continue;
+            }
             if let Some(project) = instance["expanded_config"]["user.vegetableos.project"].as_str()
             {
                 validate_name(project)?;
@@ -2133,7 +2139,6 @@ fn periodic_jobs_skip_only_contention_without_touching_incus() {
     let held = operation_lock().unwrap();
     assert!(periodic_lock("test").unwrap().is_none());
     run(&["snapshot-tick".into()]).unwrap();
-    crate::assistant::renew_locked().unwrap();
     assert_eq!(run(&["delete".into(), "demo".into()]).unwrap_err(), BUSY);
     drop(held);
     assert!(periodic_lock("test").unwrap().is_some());
@@ -2141,6 +2146,5 @@ fn periodic_jobs_skip_only_contention_without_touching_incus() {
     fs::create_dir(root.path().join("workspace.lock")).unwrap();
     assert!(periodic_lock("test").is_err());
     assert!(run(&["snapshot-tick".into()]).is_err());
-    assert!(crate::assistant::renew_locked().is_err());
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

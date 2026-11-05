@@ -624,7 +624,7 @@ fn anthropic_messages_replace_guest_auth_and_record_cache_and_stream_usage() {
 }
 
 #[test]
-fn first_party_workspaces_keep_codex_only_after_multi_provider_enablement() {
+fn serialized_retired_tokens_keep_their_model_restriction() {
     let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
     let mut c = Config::test(dir.path());
     c.models = vec![
@@ -632,25 +632,21 @@ fn first_party_workspaces_keep_codex_only_after_multi_provider_enablement() {
         veg_common::CLAUDE_MODEL.into(),
     ];
     let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
-    for workspace in ["assistant", "rakazo"] {
-        let token = b.issue(workspace, workspace, 60).unwrap();
+    let old = b.issue("custom-bot", "job", 60).unwrap();
+    let named: Vec<_> = ["assistant", "rakazo", "bot-rakazo"]
+        .into_iter()
+        .map(|name| b.issue(name, name, 60).unwrap())
+        .collect();
+    drop(b);
+    let path = c.state_dir.join("tokens.json");
+    let mut tokens: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    tokens[veg_common::identity::digest_hex(old.as_bytes())]["first_party"] =
+        serde_json::json!(true);
+    std::fs::write(&path, serde_json::to_vec(&tokens).unwrap()).unwrap();
+    let b = Broker::open_owned(c, owner(dir.path())).unwrap();
+    for token in named.into_iter().chain([old]) {
         assert!(b.model_allowed(&token, veg_common::DEFAULT_MODEL));
         assert!(!b.model_allowed(&token, veg_common::CLAUDE_MODEL));
-    }
-    let token = b.issue("ordinary", "ordinary", 60).unwrap();
-    assert!(b.model_allowed(&token, veg_common::CLAUDE_MODEL));
-    let token = b.issue_first_party("custom-bot", "bot-task", 60).unwrap();
-    assert!(!b.model_allowed(&token, veg_common::CLAUDE_MODEL));
-    drop(b);
-    let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
-    assert!(!b.model_allowed(&token, veg_common::CLAUDE_MODEL));
-    let state = c.workspace_dir.join("custom-bot");
-    std::fs::create_dir_all(&state).unwrap();
-    std::fs::write(state.join("broker-refresh-required"), b"").unwrap();
-    let replacements = b.reissue_workspace("custom-bot").unwrap();
-    assert!(!replacements.is_empty());
-    for token in replacements.values() {
-        assert!(b.model_allowed(token, veg_common::DEFAULT_MODEL));
-        assert!(!b.model_allowed(token, veg_common::CLAUDE_MODEL));
     }
 }

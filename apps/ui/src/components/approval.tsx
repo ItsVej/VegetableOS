@@ -623,7 +623,7 @@ export function ApprovalScreen({
           {op.kind === "os-update"
             ? "Every selected machine checks your passkey itself."
             : `${machineName(op.node)} checks your passkey itself.`}{" "}
-          Only you can approve — the assistant cannot.
+          Only you can approve.
         </p>
         {op.kind === "restore" && (
           <p>Restoring brings back the local disk only. It cannot undo pushes, messages or spend.</p>

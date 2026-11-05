@@ -449,14 +449,6 @@ async fn finish(
 mod tests;
 
 #[cfg(test)]
-pub fn test_other_identity() -> Identity {
-    Identity {
-        sub: "other-owner".into(),
-        email: "other@example.test".into(),
-    }
-}
-
-#[cfg(test)]
 pub fn test_identity() -> Identity {
     Identity {
         sub: "person".into(),

@@ -140,9 +140,6 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/model-login/callback"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","required":["url"],"additionalProperties":false,"properties":{"url":{"type":"string","maxLength":4096}}}}}});
     spec["paths"]["/owner/nodes/{node}/model-route"]["post"]["responses"]["200"]["content"]["application/json"]
         ["schema"] = json!({"$ref":"#/components/schemas/Pending"});
-    spec["paths"]["/owner/nodes/{node}/assistant-setup"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["role","state","reason"],"properties":{"role":{"enum":["hub","node"]},"state":{"enum":["not set up","setting up","ready","failed"]},"reason":{"type":"string"},"repair_allowed":{"type":"boolean"},"setup_age_seconds":{"type":"integer","minimum":0}}}}});
-    spec["paths"]["/owner/nodes/{node}/assistant-setup"]["post"]["responses"]["200"]["content"] =
-        json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
     spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace"],"properties":{"workspace":{"type":"string"}}}}}});
     spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
@@ -157,7 +154,6 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
     push_paths(spec);
-    bot_paths(spec);
 }
 fn response_schema(method: &str, path: &str) -> Value {
     match (method, path) {
@@ -210,17 +206,6 @@ fn push_paths(spec: &mut Value) {
                 json!({"required":true,"content":{"application/json":{"schema":schema}}});
         }
         spec["paths"][path][method] = op;
-    }
-}
-
-fn bot_paths(spec: &mut Value) {
-    let agent = json!({"type":"object","additionalProperties":false,"required":["id","role","delegates"],"properties":{"id":{"type":"string","pattern":"^[a-z0-9-]{1,64}$"},"role":{"type":"string","minLength":1,"maxLength":4096},"delegates":{"type":"array","maxItems":16,"uniqueItems":true,"items":{"type":"string"}}}});
-    let config = json!({"type":"object","additionalProperties":false,"required":["guest_hostname","agents"],"properties":{"guest_hostname":{"type":"string","maxLength":253},"agents":{"type":"array","minItems":1,"maxItems":16,"items":agent}}});
-    let path = &mut spec["paths"]["/owner/nodes/{node}/bot"];
-    path["post"]["requestBody"] =
-        json!({"required":true,"content":{"application/json":{"schema":config}}});
-    for method in ["get", "post"] {
-        path[method]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","additionalProperties":true,"description":"Durable pending Phase 6 recipe request or status. Never an approval or installation."});
     }
 }
 

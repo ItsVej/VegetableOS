@@ -331,9 +331,6 @@ impl Cloudflare {
     /// # Errors
     /// Rejects malformed credentials or a tunnel ID mismatch without exposing input.
     pub fn validate_credentials(&self) -> Result<(), &'static str> {
-        if let Some(identity) = &self.operator_access {
-            identity.validate()?;
-        }
         let c = TunnelCredentials::parse(self.credentials_json.expose())?;
         if c.tunnel_id != self.tunnel_id {
             return Err("tunnel credentials UUID must match cloudflare.tunnel_id");

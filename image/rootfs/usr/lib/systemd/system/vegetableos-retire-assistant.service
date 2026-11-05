@@ -1,0 +1,12 @@
+[Unit]
+Description=Retire removed Assistant host adapters without deleting data
+Before=vegetableos-hub.service vegetableos-node-control.socket
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/veg-retire-assistant
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

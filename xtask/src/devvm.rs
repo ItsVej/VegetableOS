@@ -520,11 +520,6 @@ fn prepare_offline_test(
     drill: &str,
 ) -> Result<(), String> {
     let drill_script = itest::drills::script(drill)?;
-    let operator_script = format!(
-        "{}\n{}",
-        include_str!("../itest/egress.sh"),
-        include_str!("../itest/operator.sh")
-    );
     let recipe_script = format!(
         "{}\n{}",
         include_str!("../itest/egress.sh"),
@@ -546,8 +541,6 @@ fn prepare_offline_test(
         script.as_bytes()
     } else if suite == "changeset" {
         include_bytes!("../itest/changeset.sh")
-    } else if suite == "operator" {
-        operator_script.as_bytes()
     } else if suite == "recipe-codex" {
         recipe_script.as_bytes()
     } else if suite == "containment-2" {

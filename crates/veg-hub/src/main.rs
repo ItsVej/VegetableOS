@@ -10,7 +10,6 @@ mod fleet_mcp;
 mod instructions;
 mod nodeapi;
 mod openapi;
-mod opencode_proxy;
 mod owner;
 mod privilege;
 mod push;
@@ -59,12 +58,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if std::env::args().nth(1).as_deref() == Some("mcp") && rustix::process::geteuid().is_root() {
         let args: Vec<_> = std::env::args().skip(2).collect();
-        if args.first().is_some_and(|v| {
-            matches!(
-                v.as_str(),
-                "configure" | "operator-import" | "operator-import-file"
-            )
-        }) {
+        if args
+            .first()
+            .is_some_and(|v| matches!(v.as_str(), "configure"))
+        {
             return fleet_mcp::cli(&args);
         }
         let status = std::process::Command::new("/usr/sbin/runuser")
@@ -369,7 +366,7 @@ fn authenticated_owner_router(
 ) -> axum::Router {
     let push = inbox.try_lock().ok().and_then(|i| i.push.clone());
     let adoption = inbox.try_lock().ok().and_then(|i| i.adoption.clone());
-    let mut api = api::router(inbox).merge(opencode_proxy::router());
+    let mut api = api::router(inbox);
     // Features this hub was not set up for answer plainly instead of falling through to
     // the shell's 403, which clients would read as a lost session.
     api = api.merge(match adoption {

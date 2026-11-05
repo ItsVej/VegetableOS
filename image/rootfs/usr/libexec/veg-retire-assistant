@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+# Retire host adapters only. Never delete a VM, disk, or state directory.
+for unit in veg-assistant-renew.timer veg-assistant-renew.service veg-operator-chat-channel.service veg-operator-proxy@fleet.service veg-operator-proxy@model.service; do
+    systemctl disable --now "$unit" 2>/dev/null || true
+    rm -f "/etc/systemd/system/$unit"
+    ln -sf /dev/null "/etc/systemd/system/$unit"
+done
+systemctl daemon-reload
+printf '%s\n' 'Assistant and Rakazo removed. Existing VMs and data are retained; inspect with sudo veg-node workspace list.'

@@ -60,11 +60,6 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                     v["job"].as_str().ok_or("job")?,
                     v["ttl"].as_u64().ok_or("ttl")?,
                 ),
-                Some("issue_first_party") => b.issue_first_party(
-                    v["workspace"].as_str().ok_or("workspace")?,
-                    v["task"].as_str().ok_or("task")?,
-                    v["ttl"].as_u64().ok_or("ttl")?,
-                ),
                 Some("issue") => b.issue(
                     v["workspace"].as_str().ok_or("workspace")?,
                     v["task"].as_str().ok_or("task")?,

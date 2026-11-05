@@ -2,7 +2,6 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
 import { useMachines } from "@/lib/machines";
-import { AssistantSetupAction } from "./assistant-setup";
 import { GitHubConnect } from "./github-connect";
 import { Icon } from "./shell";
 import { useMachineNames } from "./vegetables";
@@ -476,12 +475,6 @@ export function StartWork({
                 <p>Create a workspace first.</p>
               ))}
           </>
-        )}
-        {!compact && data?.chatgpt.state === "done" && (
-          <div className="card assistant-setup-card mt-4 pt-3 border-t">
-            <h3>Also: Set up the Assistant</h3>
-            <AssistantSetupAction />
-          </div>
         )}
         {message && !message.startsWith("Ready") && <p role="status">{message}</p>}
       </section>

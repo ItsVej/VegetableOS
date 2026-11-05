@@ -8,9 +8,6 @@ import shutil
 import subprocess
 import sys
 
-operator = sys.argv[2:] == ['--operator']
-if operator:
-    sys.argv[2:] = ['--egress']
 
 root = pathlib.Path(__file__).resolve().parents[2]
 artifacts = root / 'target/template'
@@ -124,20 +121,6 @@ try:
         (stage / 'test-binaries.json').write_text(json.dumps(binaries))
     else:
         assert not sys.argv[2:]
-    if operator:
-        import tarfile
-        recipe = root / 'recipes/opencode-operator'
-        payload = root / 'target/template/operator-recipe'
-        manifest = json.loads((recipe / 'manifest.json').read_text())
-        assert hashlib.sha256((recipe / 'manifest.json').read_bytes()).hexdigest() == (recipe / 'manifest.sha256').read_text().strip()
-        # Host-fetched upstream archive stays local, never part of image/releases.
-        with tarfile.open(stage / 'operator-input.tar', 'w') as archive:
-            for item in manifest['artifacts']:
-                source = payload / item['name'] if item['url'] else recipe / item['name']
-                assert hashlib.sha256(source.read_bytes()).hexdigest() == item['sha256']
-                archive.add(source, arcname=item['name'])
-            for name in ('manifest.json', 'manifest.sha256', 'bench.py', 'bench-host.py', 'test_operator.py'):
-                archive.add(recipe / name, arcname=name)
     # The runtime image exceeds mke2fs -d's large-file population limit in the
     # pinned suite image. Use a normal filesystem copy inside offline Docker.
     size = sum(f.stat().st_size for f in stage.rglob('*') if f.is_file()) + 256 * 1024 * 1024

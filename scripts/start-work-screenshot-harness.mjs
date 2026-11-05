@@ -69,11 +69,6 @@ const server = createServer(async (req, res) => {
   }
   if (path.startsWith("/owner/") || path.startsWith("/auth/")) {
     let data = [];
-    if (path.startsWith("/owner/assistant/")) {
-      res.writeHead(503);
-      res.end();
-      return;
-    }
     if (path === "/auth/status") data = { owner: true, signed_in: true };
     else if (path.endsWith("/model-login"))
       data = {

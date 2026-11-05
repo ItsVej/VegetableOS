@@ -286,9 +286,6 @@ importers:
       clsx:
         specifier: ^2.1.1
         version: 2.1.1
-      qrcode-generator:
-        specifier: 2.0.4
-        version: 2.0.4
       radix-ui:
         specifier: ^1.8.1
         version: 1.8.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -3166,12 +3163,6 @@ packages:
       }
     engines: { node: ">=6" }
 
-  qrcode-generator@2.0.4:
-    resolution:
-      {
-        integrity: sha512-mZSiP6RnbHl4xL2Ap5HfkjLnmxfKcPWpWe/c+5XxCuetEenqmNFf1FH/ftXPCtFG5/TDobjsjz6sSNL0Sr8Z9g==,
-      }
-
   radix-ui@1.8.1:
     resolution:
       {
@@ -5530,8 +5521,6 @@ snapshots:
       react-is: 17.0.2
 
   punycode@2.3.1: {}
-
-  qrcode-generator@2.0.4: {}
 
   radix-ui@1.8.1(@types/react-dom@19.3.0(@types/react@19.3.0))(@types/react@19.3.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1):
     dependencies:

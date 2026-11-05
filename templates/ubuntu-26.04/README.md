@@ -229,7 +229,6 @@ policy. Node hosts do not gain Docker. The dev bench's existing Docker is used
 only as the privileged build/QEMU namespace. Only `docker.socket` is enabled at boot;
 `docker.service` and `containerd.service` remain disabled and inactive until the first
 Docker daemon request starts them through socket activation.
-Recipes needing published ports (for example Rakazo's Compose stack) must override `daemon.json` deliberately.
 
 This is Moby Engine plus CLI plugins, with no Docker Desktop, Scout, subscription,
 update service or telemetry agent. Distro updates remain masked and apt has no

@@ -842,15 +842,6 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
                 .map_err(|e| e.to_string())?;
         return Ok(value);
     }
-    if matches!(args, [action] if action == "assistant-status") {
-        return crate::assistant::status();
-    }
-    if matches!(args, [action] if action == "prepare-assistant") {
-        return crate::changes_runtime::request(
-            "install_recipe",
-            r#"{"workspace":"assistant","recipe":"opencode-operator","skill":null}"#,
-        );
-    }
     if matches!(args, [action] if action == "start-work-status") {
         return crate::start_work::status();
     }
@@ -878,31 +869,6 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             crate::instructions::mcp(args)?
         }
         [action, body] if action == "instructions-sync" => crate::instructions::sync(body)?,
-        [action] if action == "bot-status" => veg_node::bot::status(&root())?,
-        [action, body] if action == "request-bot" => {
-            let owner = serde_json::to_value(
-                crate::approve::enrolled_store()?
-                    .export_owner()
-                    .map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?;
-            let path = root().join("bot-domains.json");
-            crate::init::safe_path(&path)?;
-            let domains = serde_json::from_slice(&fs::read(path).map_err(|e| {
-                if e.kind() == std::io::ErrorKind::NotFound {
-                    "Rakazo domain policy not provisioned (Phase 6)".to_owned()
-                } else {
-                    e.to_string()
-                }
-            })?)
-            .map_err(|e| e.to_string())?;
-            veg_node::bot::request(
-                &root(),
-                body,
-                owner["rp"].as_str().ok_or("owner RP missing")?,
-                &domains,
-            )?
-        }
         [action, verb, owner] if action == "model-login" => {
             crate::model_login::request(verb, owner)?
         }

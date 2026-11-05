@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "497db7eba1bc49ea43077e2c9c58351c2fe26159e1cbc55fb8fde614e1db4c58",
+  "grammar_sha256": "d07cab94624ffcd90136a4c0af8d92eb94b00fe0b4e2fc7458972deebbb8bd26",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -27,12 +27,6 @@
     },
     "start-work-status": {
       "writes": [],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "bot-status": {
-      "writes": ["/run/vegetableos/operation.lock"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -78,17 +72,6 @@
         "/run/vegetableos/operation.lock",
         "/var/lib/vegetableos/authorization/owner.sqlite3",
         "/var/lib/vegetableos/ledger.sqlite"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "request-bot": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/var/lib/vegetableos/ledger.sqlite",
-        "/var/lib/vegetableos"
       ],
       "services": [],
       "kernel_modules": [],
@@ -208,21 +191,10 @@
         "/var/lib/vegetableos/ledger.sqlite",
         "/var/lib/vegetableos/changes",
         "/etc/vegetableos/egress/workspaces",
-        "/var/lib/vegetableos/assistant",
-        "/etc/vegetableos/assistant",
-        "/etc/systemd/system/multi-user.target.wants",
-        "/etc/systemd/system/timers.target.wants",
         "/var/lib/vegetableos/mcp-<project>.json",
         "/var/lib/vegetableos/.tmp<random>"
       ],
-      "services": [
-        "reload sshd.service",
-        "daemon-reload",
-        "enable/start operator proxies and chat channel",
-        "enable/start veg-assistant-renew.timer",
-        "delayed restart vegetableos-hub.service",
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -381,23 +353,6 @@
     },
     "update-packages-all": {
       "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos"],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "assistant-status": {
-      "writes": [],
-      "services": ["is-active operator host services"],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "prepare-assistant": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/assistant/recipe",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/var/lib/vegetableos/ledger.sqlite"
-      ],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -698,24 +653,5 @@
     "receiver_storage": "Node-owned tagged thin LV; mkfs only after create in this apply; persistent UUID mount via systemd generator. Host devices remain visible to root control; fixed grammar and validated pool select targets, no devices enter guests.",
     "workspace_network": "Decision 65: Network settings stop the workspace, audit, persist root-owned JSON, then atomically replace nftables. Grants pin hub addresses and the adoption bind from a local-only hub root read. nft -c precedes persistence; failure restores the previous grant. The fixed routing service enables workspace forwarding only with a checked box and host uplinks only with LAN/internet grants; all-off restores forwarding=0. Other guest links remain disabled. Non-workspace transit is denied; NetworkManager reconnects reapply this conditional routing. Node-control retains ProtectKernelTunables=yes. No guest, fleet MCP or Assistant setter."
   },
-  "root_only": {
-    "operator-access/import": {
-      "entrypoint": "sudo -n veg-node operator-access import -> veg-hub mcp operator-import; firstboot uses operator-import-file",
-      "writes": [
-        "/etc/vegetableos/fleet-mcp.json",
-        "/etc/vegetableos/operator-fleet.json",
-        "/var/lib/vegetableos-hub-public/fleet-mcp.json",
-        "/var/lib/vegetableos-hub/fleet-mcp",
-        "/etc/cloudflared/config.yml",
-        "/etc/cloudflared/ACCESS-POLICY-VERIFIED",
-        "temporary files in the same directories"
-      ],
-      "services": [
-        "try-restart vegetableos-cloudflared.service",
-        "try-restart vegetableos-hub.service",
-        "try-restart veg-operator-proxy@fleet.service"
-      ],
-      "labels": "restorecon -RF /etc/cloudflared"
-    }
-  }
+  "root_only": {}
 }

@@ -205,7 +205,7 @@ export function Authentication({
           single-use code expires after 14 days and completes when your passkey is saved. If registration is
           cancelled or interrupted before finishing, you can try again with the same code; only the latest
           ceremony can finish. Your passkey stays securely on your device or chosen password manager. Your hub
-          verifies your passkey; the assistant cannot approve changes.
+          verifies your passkey; agents cannot approve changes.
         </p>
       </details>
       <details className="lost-code-disclosure my-2 text-sm text-muted">

@@ -27,7 +27,7 @@ afterEach(() => {
 it("shows only sign in on every protected deep link without exposing 403 alerts", async () => {
   const fetcher = vi.fn().mockResolvedValue({ ok: false, status: 403 });
   vi.stubGlobal("fetch", fetcher);
-  for (const path of ["/", "/approvals", "/machines", "/assistant", "/settings"]) {
+  for (const path of ["/", "/approvals", "/machines", "/models", "/settings"]) {
     mount(path, false);
     expect(await screen.findByRole("heading", { name: "Sign in with your passkey" })).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
@@ -39,8 +39,8 @@ it("shows only sign in on every protected deep link without exposing 403 alerts"
 it("deep links, marks navigation current, and supports Back without chat fetching approvals", async () => {
   const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
   vi.stubGlobal("fetch", fetcher);
-  const router = mount("/assistant");
-  expect(await screen.findByRole("heading", { name: "Assistant" })).toBeVisible();
+  const router = mount("/models");
+  expect(await screen.findByRole("heading", { name: "Models" })).toBeVisible();
   expect(fetcher.mock.calls.some(([url]) => url.includes("approvals"))).toBe(false);
   fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByText("Settings"));
   expect(await screen.findByRole("heading", { name: "Settings" })).toBeVisible();
@@ -49,7 +49,7 @@ it("deep links, marks navigation current, and supports Back without chat fetchin
     "page",
   );
   router.history.back();
-  expect(await screen.findByRole("heading", { name: "Assistant" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Models" })).toBeVisible();
 });
 it("orders Needs you as approvals, monitoring alerts, then paused tasks", async () => {
   vi.stubGlobal(
@@ -124,7 +124,7 @@ it("uses the real setup-code flow on protected deep links before any dashboard r
     json: async () => (url === "/auth/status" ? { owner: false, signed_in: false } : { attempts_left: 3 }),
   }));
   vi.stubGlobal("fetch", fetcher);
-  for (const path of ["/", "/approvals", "/machines", "/assistant", "/settings"]) {
+  for (const path of ["/", "/approvals", "/machines", "/models", "/settings"]) {
     mount(path, false);
     expect(await screen.findByRole("heading", { name: "Welcome to your garden" })).toBeVisible();
     expect(await screen.findByText("3 attempts left")).toBeVisible();
@@ -165,8 +165,8 @@ it("keeps three mobile labels on one line at narrow widths", async () => {
 
 it("hands off focus to main-content on ordinary route change and browser back", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
-  const router = mount("/assistant");
-  await screen.findByRole("heading", { name: "Assistant" });
+  const router = mount("/models");
+  await screen.findByRole("heading", { name: "Models" });
 
   const main = document.getElementById("main-content");
   expect(main).not.toBeNull();
@@ -178,7 +178,7 @@ it("hands off focus to main-content on ordinary route change and browser back", 
 
   // Navigate Back
   router.history.back();
-  await screen.findByRole("heading", { name: "Assistant" });
+  await screen.findByRole("heading", { name: "Models" });
   expect(document.activeElement).toBe(main);
 });
 
