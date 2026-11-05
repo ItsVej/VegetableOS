@@ -181,13 +181,15 @@ fn main() {
                 serde_json::to_string(&registration(&challenge, &key)).unwrap()
             );
         }
-        "overrun" => {
+        "pause" => {
+            // Budgets are gone (#VOBP9T61); pause through the durable workspace pause instead.
             let config = veg_broker::Config::load(Path::new(&args[1])).unwrap();
             let mut broker = veg_broker::Broker::open(config).unwrap();
             let token = fs::read_to_string(&args[2]).unwrap();
-            let reservation = broker.reserve(&token, "alpha", "restore-test", 1).unwrap();
-            broker.settle(&reservation, Some(2), false).unwrap();
-            assert!(broker.authenticate(&token).is_err());
+            let (workspace, task) = broker.authenticate(token.trim()).unwrap();
+            assert_eq!(task, "restore-test");
+            broker.pause_workspace(&workspace).unwrap();
+            assert!(broker.paused_tasks().contains(&task));
             assert!(broker.pause_epoch("restore-test").is_ok());
         }
         "sign" => {
@@ -198,7 +200,7 @@ fn main() {
             println!("{}", assertion(&op, &key));
         }
         _ => panic!(
-            "usage: restore-authenticator identity <file> | register <key> <options> | sign <key> <pending>"
+            "usage: restore-authenticator identity <file> | register <key> <options> | sign <key> <pending> | pause <broker-config> <token-file>"
         ),
     }
 }
