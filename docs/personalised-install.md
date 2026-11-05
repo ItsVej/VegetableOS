@@ -6,7 +6,7 @@ You need a spare 64-bit computer with UEFI boot, a USB drive (at least 4 GB) tha
 
 ### Supported-preparation-computer readiness checklist
 Before starting, ensure your environment meets these readiness criteria:
-- [ ] **Preparation computer**: A Linux or macOS workstation with terminal access, the Rust toolchain (for building CLI from source), OpenSSH, and a modern web browser.
+- [ ] **Preparation computer**: A Linux or macOS workstation with terminal access, the Rust toolchain (for building CLI from source), OpenSSH, and a modern web browser. On macOS, `veg` personalises to a file (`--out`) and runs `veg workspace ssh-config`; writing the stick itself needs Linux or the in-browser configurator.
 - [ ] **Target spare computer**: Dedicated 64-bit x86_64 hardware with UEFI boot enabled (CSM/legacy boot disabled). Connect to wired AC power and preferably wired Ethernet during installation.
 - [ ] **USB flash drive**: At least 4 GB storage capacity. The entire drive will be wiped.
 - [ ] **Cloudflare domain & token**: An active domain on Cloudflare and an API token with Zone DNS and Tunnel permissions for secure ingress.

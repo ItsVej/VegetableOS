@@ -39,6 +39,9 @@ fn mounted(d: &Disk) -> bool {
     d.mountpoints.iter().flatten().any(|s| !s.is_empty()) || d.children.iter().any(mounted)
 }
 pub(super) fn preflight(path: &Path, input: Option<&Path>) -> Result<(), String> {
+    if cfg!(not(target_os = "linux")) {
+        return Err("Writing a stick needs Linux or the in-browser configurator. On this computer, use --out <file>.".into());
+    }
     if !rustix::process::geteuid().is_root() {
         return Err("Writing a stick needs root: rerun with sudo, or use --out <file> and write it with dd.".into());
     }
@@ -163,6 +166,11 @@ fn open_device(
     scrub: Option<bool>,
     saved: Option<&Path>,
 ) -> Result<Option<(File, u64)>, String> {
+    // Device discovery and cache bypass are Linux-specific; the macOS owner CLI never
+    // writes raw devices (use the in-browser configurator or a Linux computer).
+    if cfg!(not(target_os = "linux")) {
+        return Err("Writing USB devices needs Linux or the in-browser configurator.".into());
+    }
     let path = fs::canonicalize(path).map_err(|_| {
         format!(
             "No disk named {}. Check lsblk -o NAME,MODEL,SIZE,TRAN.",
@@ -196,8 +204,8 @@ fn open_device(
         .map_err(|_| "Cannot read device identity.")?;
     let id = format!(
         "{}:{}",
-        rustix::fs::major(meta.rdev()),
-        rustix::fs::minor(meta.rdev())
+        rustix::fs::major(meta.rdev() as _),
+        rustix::fs::minor(meta.rdev() as _)
     );
     if !meta.file_type().is_block_device()
         || id != disk.identity
@@ -305,6 +313,7 @@ pub(super) fn write_prepared(
             progress("Writing and verifying", done, len * 2);
         }
         dest.sync_all().map_err(|_| "Device sync failed")?;
+        #[cfg(target_os = "linux")]
         rustix::fs::fadvise(&dest, 0, None, rustix::fs::Advice::DontNeed)
             .map_err(|_| "Device cache eviction failed")?;
         source.rewind().map_err(|_| "ISO seek failed")?;

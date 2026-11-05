@@ -264,8 +264,26 @@ pub fn zero_verified(
     }
     Ok(())
 }
+/// Off Linux a page-cache bypass cannot be guaranteed: only regular image files
+/// may be changed there, and devices are refused before anything is written.
+#[cfg(any(test, not(target_os = "linux")))]
+fn buffered_only(regular: bool) -> Result<(), String> {
+    if regular {
+        Ok(())
+    } else {
+        Err("writing install media needs Linux or the in-browser configurator".into())
+    }
+}
 fn replace_range(file: &mut File, p: &Partition, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
+    // Block devices must bypass the page cache. Regular files may live on a
+    // filesystem without O_DIRECT; they can use buffered verification instead.
+    let regular = file
+        .metadata()
+        .map_err(|_| "config readback metadata")?
+        .is_file();
+    #[cfg(not(target_os = "linux"))]
+    buffered_only(regular)?;
     file.seek(SeekFrom::Start(p.offset))
         .map_err(|_| "config replacement seek failed")?;
     if file.write(bytes).map_err(|_| "config replacement failed")? != bytes.len() {
@@ -273,18 +291,21 @@ fn replace_range(file: &mut File, p: &Partition, bytes: &[u8]) -> Result<(), Str
     }
     file.sync_all()
         .map_err(|_| "config replacement sync failed")?;
-    rustix::fs::fadvise(&*file, 0, None, rustix::fs::Advice::DontNeed)
-        .map_err(|_| "config replacement cache eviction failed")?;
-    // Block devices must bypass the page cache. Regular files may live on a
-    // filesystem without O_DIRECT; they can use buffered verification instead.
-    let regular = file
-        .metadata()
-        .map_err(|_| "config readback metadata")?
-        .is_file();
-    direct_readback(file, p, bytes, regular, |file, flags| {
-        rustix::fs::fcntl_setfl(file, flags)
-    })
+    #[cfg(target_os = "linux")]
+    {
+        rustix::fs::fadvise(&*file, 0, None, rustix::fs::Advice::DontNeed)
+            .map_err(|_| "config replacement cache eviction failed")?;
+        direct_readback(file, p, bytes, regular, |file, flags| {
+            rustix::fs::fcntl_setfl(file, flags)
+        })
+    }
+    // Other systems (the macOS owner CLI): devices were refused above; files verify buffered.
+    #[cfg(not(target_os = "linux"))]
+    {
+        verify_replacement(file, p, bytes).map_err(|e| e.to_string())
+    }
 }
+#[cfg(target_os = "linux")]
 fn direct_readback(
     file: &mut File,
     p: &Partition,
@@ -353,6 +374,16 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    #[test]
+    fn non_linux_writes_refuse_devices_before_writing() {
+        buffered_only(true).unwrap();
+        assert_eq!(
+            buffered_only(false).unwrap_err(),
+            "writing install media needs Linux or the in-browser configurator"
+        );
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn direct_readback_is_uncached_restores_flags_and_fails_closed() {
         // /tmp may be tmpfs, which accepts O_DIRECT without enforcing alignment.

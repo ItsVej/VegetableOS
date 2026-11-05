@@ -164,7 +164,7 @@ Strict host key checking is always enforced; the tooling will never set `StrictH
 
 ### Device roles: Phone vs Preparation Computer
 - **Phones / Mobile Devices**: Supported for the Canopy Progressive Web App (PWA). Use your phone to create workspaces, monitor hardware and build metrics, and cryptographically sign passkey approvals.
-- **Preparation Computer**: A supported desktop computer (Linux or macOS) with OpenSSH and T3 Code installed, used for interactive coding sessions and terminal access to workspace environments.
+- **Preparation Computer**: A supported desktop computer (Linux or macOS) with OpenSSH and T3 Code installed, used for interactive coding sessions and terminal access to workspace environments. On macOS, `veg` cannot write install sticks; use Linux or the in-browser configurator for that.
 
 
 ## Root-console recovery fallback
