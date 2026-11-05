@@ -16,7 +16,7 @@ digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
 `ubuntu-26.04-3.5.0` image alias, resolving it to a fingerprint before creation.
-Each VM has a 12 GiB root and its own custom **block** volume (64 GiB by default), also named
+Each VM has a thin-provisioned 15 GiB root and its own custom **block** volume (64 GiB by default), also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never
 mounts its filesystem. Template 3.0.0's guest-side service formats only the
@@ -59,11 +59,11 @@ veg-node workspace verify <project>
 The local owner command (also `veg workspace upgrade <project>`) requires a
 stopped VM and no restore barrier. It checks the live VM, volume and **every
 saved snapshot** against the new template's exact configuration, allowing only
-the template-version metadata to differ. Network, devices, `security.*`,
-`raw.*`, profiles and unknown configuration keys cannot be migrated silently:
-any difference refuses the upgrade. Such a change requires a separately
-reviewed migration; this command never widens isolation. It changes version
-metadata only, **not guest software or disk contents**. The host IPv4 reservation
+template-version metadata and root-size growth to differ. All other network,
+device, `security.*`, `raw.*`, profile and unknown configuration differences
+refuse the upgrade. Such a change requires a separately reviewed migration;
+this command never widens isolation. It changes version metadata and grows
+the root to at least 15 GiB, **without updating guest software or replacing disk contents**. The host IPv4 reservation
 retains its original template policy selection: upgrade never switches egress
 allowlists. Keep that version's policy file installed; changing it requires the
 normal owner policy approval. Rebuild a workspace
@@ -71,14 +71,16 @@ from the new image when new guest packages are required.
 
 New snapshot journal entries record the template version. Restore checks this
 against the saved Incus config; older journals without that field use the saved
-config as provenance. A different version is refused with upgrade guidance,
-before stopping or rolling back. Explicit upgrade writes a root-owned,
+config as provenance. A different version or a smaller saved root requires
+explicit upgrade authorization before stopping or rolling back. Explicit upgrade writes a root-owned,
 fsynced `template-upgrade.json` in that workspace's snapshot journal, naming
 the verified source versions and exact current target. It leaves saved disks
 and snapshot configs untouched. Restore still requires its normal passkey or
 local break-glass approval, rechecks the saved config against the current exact
-config, and updates only version metadata after rollback, inside the durable
-restore barrier. Interrupted rollback or metadata update stays blocked for
+config, then updates version metadata and regrows the restored root to the
+current target while stopped, inside the durable restore barrier. This also
+covers 12 GiB snapshots with the current 3.5.0 version. Interrupted rollback,
+metadata update or root growth stays blocked for
 operator recovery. A future template bump requires another explicit upgrade;
 a stale authorization cannot approve a new target version.
 
@@ -496,8 +498,33 @@ lacks `security.guestapi=false` or their NIC lacks the pinned `host_name`. Saved
 config is validated before stopping the running VM or rolling back either disk;
 older snapshots are not migrated automatically.
 
-Upgrade changes the **config compatibility version only**. It never updates guest
-packages or the original image. A root-owned `guest-image.json` beside the snapshot
+Upgrade changes the **config compatibility version and grows the root disk** to
+at least 15 GiB (larger approved profiles stay larger). It never shrinks a disk or
+updates guest packages or the original image. Stop the workspace, then run
+`sudo veg-node workspace upgrade <project>` on the node, including for existing
+3.5.0 workspaces. Every other device and isolation setting must match exactly.
+The same explicit authorization checks old snapshot pairs; restore reapplies the
+root growth while stopped, including snapshots with the same 3.5.0 version.
+
+[Incus root disk resizing](https://linuxcontainers.org/incus/docs/main/howto/storage_volumes/)
+sets the root device's `size`; the stopped VM's LVM-thin block device grows without
+allocating its unused capacity. The Ubuntu cloud image retains cloud-init with
+`datasource_list: [None]` and its boot-time `growpart` and `resizefs` modules:
+[cloud-init documents both as always-run modules](https://docs.cloud-init.io/en/latest/reference/modules.html).
+They grow partition 1 (the last partition) and its ext4 filesystem on the next boot.
+Bench validation must confirm `lsblk` and `df -h /` after creating, upgrading and
+restoring a pre-growth snapshot; a larger block device alone is insufficient.
+
+Cache defaults remain in the user's home: harnesses do not all honor XDG settings,
+and redirecting Cargo's home would also move registries, binaries and credentials.
+No cache migration is needed; owners may configure individual tools separately.
+Admission still charges the requested `/workspace` capacity plus 256 MiB config
+headroom and projected thin metadata, alongside live data/metadata usage. It does
+not reserve the virtual root ceiling, so 15 GiB of unused root space does not
+wrongly refuse small pools. This is an admission check, not a lifetime space guarantee;
+root writes consume real pool space and the 80% alert / 85% refusal remain.
+
+A root-owned `guest-image.json` beside the snapshot
 journal stores the original `image.version` and `volatile.base_image` fingerprint
 before the first upgrade and survives all later upgrades and restores. `workspace
 verify`, `workspace status <project>`, `workspace list` and `workspace snapshots

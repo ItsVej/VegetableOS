@@ -363,7 +363,7 @@ pub(crate) fn stop(project: &str, runtime: Option<&Runtime>) -> Result<(), Strin
 pub(crate) fn profile_values(spec: &mut Value, runtime: &Runtime, config: &str, devices: &str) {
     spec[config]["limits.cpu"] = json!(runtime.vcpu.to_string());
     spec[config]["limits.memory"] = json!(format!("{}GiB", runtime.memory_gib));
-    spec[devices]["root"]["size"] = json!(format!("{}GiB", runtime.disk_gib));
+    spec[devices]["root"]["size"] = json!(format!("{}GiB", runtime.disk_gib.max(15)));
 }
 
 pub(crate) fn remove_workspace_profile(project: &str) -> Result<(), String> {
@@ -380,7 +380,7 @@ pub(crate) fn write_workspace_profile(
     let runtime = Runtime {
         vcpu,
         memory_gib,
-        disk_gib: 12,
+        disk_gib: 15,
         bridge: Bridge::Workspace,
         reserved_address: None,
         ingress_ports: std::collections::BTreeSet::default(),
@@ -435,7 +435,7 @@ mod tests {
         let profile = workspace_profile("demo").unwrap().unwrap();
         assert_eq!(
             (profile.vcpu, profile.memory_gib, profile.disk_gib),
-            (4, 8, 12)
+            (4, 8, 15)
         );
         assert!(write_workspace_profile("demo", 2, 2).is_err());
         assert_eq!(workspace_profile("demo").unwrap().unwrap(), profile);
@@ -507,6 +507,13 @@ mod tests {
         assert_eq!(plan["expanded_config"]["limits.cpu"], "4");
         assert_eq!(plan["expanded_config"]["limits.memory"], "8GiB");
         assert_eq!(plan["expanded_devices"]["root"]["size"], "32GiB");
+        let mut legacy = r.clone();
+        legacy.disk_gib = 12;
+        profile_values(&mut plan, &legacy, "expanded_config", "expanded_devices");
+        assert_eq!(plan["expanded_devices"]["root"]["size"], "15GiB");
+        legacy.disk_gib = 64;
+        profile_values(&mut plan, &legacy, "expanded_config", "expanded_devices");
+        assert_eq!(plan["expanded_devices"]["root"]["size"], "64GiB");
         assert_eq!(plan["expanded_devices"]["eth0"]["network"], "vegbr-ws");
         assert_eq!(
             plan["expanded_devices"]["eth0"]["ipv4.address"],

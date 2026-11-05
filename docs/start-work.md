@@ -23,7 +23,7 @@ passkey session. Sessions do not approve operations.
 
 Workspace defaults are 64 GiB thin-provisioned `/workspace`, 4 vCPU and 8 GiB
 memory. The form caps defaults by node capacity and pool free bytes; root
-rechecks admission. The separate system disk remains 12 GiB. CLI creation uses
+rechecks admission. The separate system disk is thin-provisioned at 15 GiB. CLI creation uses
 these same CPU/memory defaults capped by hardware; `--size` keeps its existing
 1–1024 GiB validation. Existing VM limits are unchanged. The persisted runtime
 profile is outside guest snapshots. Failed creation removes a newly written profile if no VM exists, but may retain

@@ -159,7 +159,7 @@ fn tap_name(project: &str) -> String {
 }
 fn devices(project: &str, address: &str) -> Value {
     json!({
-        "root": {"type":"disk", "path":"/", "pool":"workspaces", "size":"12GiB"},
+        "root": {"type":"disk", "path":"/", "pool":"workspaces", "size":"15GiB"},
         "workspace": {"type":"disk", "pool":"workspaces", "source":format!("ws-{project}"), "io.bus":"virtio-blk"},
         "eth0": {"type":"nic", "network":"vegbr-ws", "name":"eth0", "host_name":tap_name(project), "security.mac_filtering":"true", "security.ipv4_filtering":"true", "security.ipv6_filtering":"true", "security.port_isolation":"true", "ipv4.address":address, "ipv6.address":"none"}
     })
@@ -255,6 +255,23 @@ pub(crate) fn validate_instance(instance: &Value, project: &str) -> Result<(), S
         "expanded_config",
         "expanded_devices",
     )?;
+    if root_size_gib(&instance["expanded_devices"]["root"]["size"])
+        .and_then(|source| {
+            root_size_gib(&expected["expanded_devices"]["root"]["size"])
+                .map(|target| (source, target))
+        })
+        .is_ok_and(|(source, target)| source < target)
+    {
+        let mut grown = instance.clone();
+        grown["expanded_devices"]["root"]["size"] =
+            expected["expanded_devices"]["root"]["size"].clone();
+        if grown["expanded_devices"] == expected["expanded_devices"] {
+            validate_instance(&grown, project)?;
+            return Err(format!(
+                "workspace root disk needs growth; stop it with veg-node workspace stop {project}, then run veg-node workspace upgrade {project} explicitly"
+            ));
+        }
+    }
     for key in ["name", "type", "profiles", "expanded_devices"] {
         if instance[key] != expected[key] {
             return Err(format!(
@@ -821,7 +838,7 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
             Ok(())
         }
         "stop" => {
-            let instance = checked_instance(project)?;
+            let instance = checked_refresh_instance(project)?;
             terminate(project, &instance)
         }
         "delete" => {
@@ -910,8 +927,16 @@ pub(crate) fn upgrade_direction(source: &str) -> Result<&'static str, String> {
     }
 }
 
-/// Upgrade only version metadata. All isolation settings must already match
-/// the current template exactly; guest disk contents are never rewritten.
+fn root_size_gib(value: &Value) -> Result<u16, String> {
+    let text = value.as_str().ok_or("missing root size")?;
+    text.strip_suffix("GiB")
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|n| (12..=2048).contains(n) && format!("{n}GiB") == text)
+        .ok_or("unsupported root size".into())
+}
+
+/// Only version metadata and a root disk increase may differ. All other
+/// isolation settings must match exactly; guest disk contents are preserved.
 pub(crate) fn upgraded_instance(instance: &Value, project: &str) -> Result<Value, String> {
     upgrade_direction(
         instance["expanded_config"]["user.vegetableos.template"]
@@ -920,6 +945,18 @@ pub(crate) fn upgraded_instance(instance: &Value, project: &str) -> Result<Value
     )?;
     let mut upgraded = instance.clone();
     upgraded["expanded_config"]["user.vegetableos.template"] = json!(TEMPLATE);
+    let mut expected = desired_at(project, &network_address(project)?);
+    apply_profile(
+        project,
+        &mut expected,
+        "expanded_config",
+        "expanded_devices",
+    )?;
+    let target = &expected["expanded_devices"]["root"]["size"];
+    if root_size_gib(&instance["expanded_devices"]["root"]["size"])? > root_size_gib(target)? {
+        return Err("root disk shrink or unsupported source size refused".into());
+    }
+    upgraded["expanded_devices"]["root"]["size"] = target.clone();
     validate_instance(&upgraded, project)?;
     Ok(upgraded)
 }
@@ -933,11 +970,14 @@ fn apply_template_with(
     instance: &Value,
     send: impl FnOnce(&str, &str, &Value) -> Result<(), String>,
 ) -> Result<(), String> {
+    if instance["status_code"] != 102 {
+        return Err("stop workspace before root disk upgrade".into());
+    }
     let upgraded = upgraded_instance(instance, project)?;
     send(
         "PATCH",
         &instance_path(project),
-        &json!({"config":{"user.vegetableos.template":upgraded["expanded_config"]["user.vegetableos.template"]}}),
+        &json!({"config":{"user.vegetableos.template":upgraded["expanded_config"]["user.vegetableos.template"]}, "devices":upgraded["expanded_devices"]}),
     )?;
     Ok(())
 }
@@ -962,7 +1002,7 @@ fn upgrade(project: &str) -> Result<(), String> {
     apply_template(project, &instance)?;
     checked_instance(project)?;
     println!(
-        "WORKSPACE-UPGRADED: {project} to {TEMPLATE}; config metadata only, guest software unchanged"
+        "WORKSPACE-UPGRADED: {project} to {TEMPLATE}; root disk grown if needed, guest software unchanged"
     );
     Ok(())
 }
@@ -1023,7 +1063,7 @@ fn refresh_root(
         Some(&json!({
             "name":source, "type":"virtual-machine", "profiles":[],
             "config":{"security.secureboot":"false","security.guestapi":"false","boot.autostart":"false","limits.cpu":"2","limits.memory":"2GiB"},
-            "devices":{"root":{"type":"disk","path":"/","pool":"workspaces","size":"12GiB"}},
+            "devices":{"root":{"type":"disk","path":"/","pool":"workspaces","size":"15GiB"}},
             "source":{"type":"image","fingerprint":fingerprint}
         })),
     )?;
@@ -1270,6 +1310,7 @@ mod tests {
         assert_eq!(upgrade_direction("ubuntu-26.04-3.2.0").unwrap(), "upgrade");
         let mut old = desired("alpha");
         old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.2.0");
+        old["expanded_devices"]["root"]["size"] = json!("12GiB");
         validate_instance(&upgraded_instance(&old, "alpha").unwrap(), "alpha").unwrap();
         old["status_code"] = json!(102);
         for drift in [false, true] {
@@ -1383,19 +1424,59 @@ mod tests {
     }
 
     #[test]
-    fn apply_template_sends_only_template_key() {
+    fn apply_template_sends_only_version_and_exact_devices() {
         let mut old = desired("alpha");
         old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.1.0");
+        old["status_code"] = json!(102);
         apply_template_with("alpha", &old, |method, path, body| {
             assert_eq!(method, "PATCH");
             assert_eq!(path, "/instances/ws-alpha");
             assert_eq!(
                 *body,
-                json!({"config":{"user.vegetableos.template":TEMPLATE}})
+                json!({"config":{"user.vegetableos.template":TEMPLATE}, "devices":old["expanded_devices"]})
             );
             Ok(())
         })
         .unwrap();
+    }
+
+    #[test]
+    fn root_upgrade_only_grows_and_refuses_other_device_drift() {
+        let mut old = desired("alpha");
+        assert_eq!(old["expanded_devices"]["root"]["size"], "15GiB");
+        old["expanded_devices"]["root"]["size"] = json!("12GiB");
+        old["status_code"] = json!(102);
+        assert!(
+            validate_instance(&old, "alpha")
+                .unwrap_err()
+                .contains("workspace upgrade alpha")
+        );
+        apply_template_with("alpha", &old, |_, _, body| {
+            assert_eq!(body["devices"]["root"]["size"], "15GiB");
+            assert_eq!(
+                body["devices"]["workspace"],
+                old["expanded_devices"]["workspace"]
+            );
+            Ok(())
+        })
+        .unwrap();
+        old["status_code"] = json!(103);
+        assert!(apply_template_with("alpha", &old, |_, _, _| panic!("running VM")).is_err());
+        for size in ["16GiB", "32GiB", "8GiB", "12GB", "012GiB"] {
+            let mut bad = old.clone();
+            bad["expanded_devices"]["root"]["size"] = json!(size);
+            assert!(upgraded_instance(&bad, "alpha").is_err());
+        }
+        for (device, key, value) in [
+            ("root", "pool", "other"),
+            ("root", "path", "/other"),
+            ("workspace", "source", "ws-beta"),
+            ("eth0", "network", "other"),
+        ] {
+            let mut bad = old.clone();
+            bad["expanded_devices"][device][key] = json!(value);
+            assert!(upgraded_instance(&bad, "alpha").is_err());
+        }
     }
 
     #[test]

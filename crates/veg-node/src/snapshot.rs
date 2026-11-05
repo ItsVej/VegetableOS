@@ -830,7 +830,7 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
     println!("{RESTORE_SCOPE}");
     Snapshot::parse(name)?;
     allow_start(project)?;
-    ws::checked_instance(project)?;
+    let live = ws::checked_instance(project)?;
     let row = rows(project)?
         .into_iter()
         .find(|s| s.name == name)
@@ -848,7 +848,7 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
     if row.template.as_deref().is_some_and(|v| v != version) {
         return Err("snapshot journal and saved template version differ; refusing".into());
     }
-    let migration = version != ws::TEMPLATE;
+    let migration = snapshot_needs_upgrade(&target, &live);
     if migration {
         let path = directory(project)?.join("template-upgrade.json");
         safe_path(&path)?;
@@ -891,11 +891,7 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
                     Some(&json!({"restore":name})),
                     false,
                 )?;
-                if migration {
-                    let restored =
-                        ws::get_instance(project)?.ok_or("restored workspace missing")?;
-                    ws::apply_template(project, &restored)?;
-                }
+                restore_config(project, migration)?;
                 ws::checked_instance(project)?;
                 refresh_broker(&dir, || {
                     crate::panic::broker_request(
@@ -910,6 +906,19 @@ fn restore(project: &str, name: &str) -> Result<(), String> {
         },
     )
 }
+fn snapshot_needs_upgrade(target: &Value, live: &Value) -> bool {
+    target["config"]["user.vegetableos.template"] != ws::TEMPLATE
+        || target["devices"]["root"]["size"] != live["expanded_devices"]["root"]["size"]
+}
+
+fn restore_config(project: &str, migration: bool) -> Result<(), String> {
+    if migration {
+        let restored = ws::get_instance(project)?.ok_or("restored workspace missing")?;
+        ws::apply_template(project, &restored)?;
+    }
+    Ok(())
+}
+
 // Remove and fsync before delivering to the host provisioner. Failure never prints tokens.
 pub(crate) fn take_broker_tokens(dir: &Path) -> Result<Vec<u8>, String> {
     let bytes = fs::read(dir.join("broker-tokens.json")).map_err(|e| e.to_string())?;
@@ -964,14 +973,16 @@ pub(crate) fn require_reserved_upgrade(project: &str, version: &str) -> Result<(
     require_upgrade(&authorization, version, project)
 }
 fn validate_upgrade_target(instance: &Value, volume: &Value, project: &str) -> Result<(), String> {
-    let mut instance = instance.clone();
-    ws::upgrade_direction(
-        instance["config"]["user.vegetableos.template"]
-            .as_str()
-            .unwrap_or(""),
-    )?;
-    instance["config"]["user.vegetableos.template"] = json!(ws::TEMPLATE);
-    validate_target(&instance, volume, project)
+    let candidate = json!({"name":format!("ws-{project}"), "type":"virtual-machine",
+        "profiles":instance["profiles"], "expanded_config":instance["config"],
+        "expanded_devices":instance["devices"]});
+    let upgraded = ws::upgraded_instance(&candidate, project)?;
+    validate_target(
+        &json!({"profiles":upgraded["profiles"],
+        "config":upgraded["expanded_config"], "devices":upgraded["expanded_devices"]}),
+        volume,
+        project,
+    )
 }
 pub(crate) fn authorize_upgrade(project: &str, source: &str) -> Result<(), String> {
     authorize_upgrade_with(project, source, |path| {
@@ -1084,7 +1095,7 @@ fn tick() -> Result<(), String> {
             }
             ws::validate_name(project)?;
             let instance = tick_instance(project)?;
-            if instance["expanded_config"]["user.vegetableos.template"] != ws::TEMPLATE {
+            if ws::validate_instance(&instance, project).is_err() {
                 eprintln!(
                     "SNAPSHOT-STATUS: {project}: upgrade available; run veg-node workspace upgrade {project} explicitly"
                 );
@@ -1471,6 +1482,42 @@ mod tests {
         );
     }
     #[test]
+    fn same_version_restore_reapplies_growth_while_stopped() {
+        let live = ws::desired("alpha");
+        let mut target =
+            json!({"config":live["expanded_config"], "devices":live["expanded_devices"]});
+        assert!(!snapshot_needs_upgrade(&target, &live));
+        target["devices"]["root"]["size"] = json!("12GiB");
+        let migration = snapshot_needs_upgrade(&target, &live);
+        assert!(migration);
+        for running in [false, true] {
+            let mut restored = live.clone();
+            restored["expanded_devices"] = target["devices"].clone();
+            restored["status_code"] = json!(if running { 103 } else { 102 });
+            let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+            let observed = calls.clone();
+            incus::TEST_API.with(|api| {
+                *api.borrow_mut() = Some(Box::new(move |method, path| {
+                    observed.borrow_mut().push(method.to_owned());
+                    assert_eq!(path, "/instances/ws-alpha");
+                    Ok(Some(restored.clone()))
+                }));
+            });
+            let result = restore_config("alpha", migration);
+            incus::TEST_API.with(|api| *api.borrow_mut() = None);
+            assert_eq!(result.is_err(), running);
+            assert_eq!(
+                *calls.borrow(),
+                if running {
+                    vec!["GET"]
+                } else {
+                    vec!["GET", "PATCH"]
+                }
+            );
+        }
+    }
+
+    #[test]
     fn snapshot_version_requires_explicit_upgrade_and_exact_isolation() {
         let old = "ubuntu-26.04-3.1.0";
         assert!(
@@ -1484,9 +1531,17 @@ mod tests {
         let desired = ws::desired("alpha");
         let mut instance = json!({"profiles":[], "config":desired["expanded_config"], "devices":desired["expanded_devices"]});
         instance["config"]["user.vegetableos.template"] = json!(old);
+        instance["devices"]["root"]["size"] = json!("12GiB");
         let volume = json!({"content_type":"block", "config":{"size":"8GiB","user.vegetableos.project":"alpha"}});
         assert!(validate_target(&instance, &volume, "alpha").is_err());
         validate_upgrade_target(&instance, &volume, "alpha").unwrap();
+        instance["config"]["user.vegetableos.template"] = json!(ws::TEMPLATE);
+        // A 3.5.0 snapshot from before root growth also requires authorization.
+        assert!(validate_target(&instance, &volume, "alpha").is_err());
+        validate_upgrade_target(&instance, &volume, "alpha").unwrap();
+        let mut shrink = instance.clone();
+        shrink["devices"]["root"]["size"] = json!("64GiB");
+        assert!(validate_upgrade_target(&shrink, &volume, "alpha").is_err());
         for key in ["security.guestapi", "raw.qemu", "security.nesting"] {
             let mut bad = instance.clone();
             bad["config"][key] = json!("true");

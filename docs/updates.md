@@ -132,7 +132,7 @@ The inbox removes failed requests and drops expired OS-update entries. Only an
 ## Live hardware evidence still required
 
 - Prove Incus refresh preserves existing root snapshots (including the new
-  checkpoint), devices and configuration, and refreshes a 12 GiB source onto
+  checkpoint), devices and configuration, and refreshes a 15 GiB source onto
   the existing root. Hermetic request-body assertions do not prove these semantics.
 - Prove real bootc switch and rollback on composefs/systemd-boot; staged discard remains unsupported as described above.
 - Prove `systemd-bless-boot good` behavior without boot counting. If it is

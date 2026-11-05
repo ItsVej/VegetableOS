@@ -586,6 +586,9 @@ pub(crate) fn snapshot_admit() -> Result<(), String> {
     headroom_admit(256.0 * 1024.0 * 1024.0)
 }
 
+// Reserve the requested data volume and config headroom, not the virtual root
+// ceiling. Roots are thin-provisioned; charging another 15 GiB would reject small
+// pools despite no corresponding allocation. Live usage gates remain authoritative.
 pub(crate) fn workspace_admit(size_gib: u64) -> Result<(), String> {
     let size = u32::try_from(size_gib).map_err(|_| "workspace size overflow")?;
     headroom_admit(f64::from(size) * 1024.0 * 1024.0 * 1024.0 + 256.0 * 1024.0 * 1024.0)
