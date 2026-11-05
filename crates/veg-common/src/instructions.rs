@@ -15,6 +15,11 @@ pub struct Skill {
     pub subpath: String,
     pub commit: String,
     pub enabled: bool,
+    /// None targets all workspaces; an empty list targets none. Entries are node/workspace.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspaces: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub excluded_workspaces: Vec<String>,
     pub files: BTreeMap<String, String>,
 }
 #[must_use]
@@ -58,7 +63,36 @@ pub fn skill_document(text: &str) -> bool {
             && m.description.len() <= 4096
     })
 }
+#[must_use]
+pub fn workspace_target(target: &str) -> bool {
+    target.split_once('/').is_some_and(|(node, workspace)| {
+        crate::validation::valid_team(node)
+            && workspace.len() <= 40
+            && workspace
+                .as_bytes()
+                .first()
+                .is_some_and(u8::is_ascii_lowercase)
+            && crate::validation::valid_dns(workspace, false)
+            && !workspace.contains('.')
+    })
+}
 impl Config {
+    #[must_use]
+    pub fn for_workspace(&self, target: &str) -> Self {
+        let mut config = self.clone();
+        config.skills.retain(|s| {
+            !s.excluded_workspaces.iter().any(|t| t == target)
+                && s.workspaces
+                    .as_ref()
+                    .is_none_or(|targets| targets.iter().any(|t| t == target))
+        });
+        for skill in &mut config.skills {
+            skill.workspaces = None;
+            skill.excluded_workspaces.clear();
+        }
+        config
+    }
+
     /// # Errors
     /// Rejects malformed metadata, unsafe paths and content exceeding the fleet limits.
     pub fn validate(&self) -> Result<(), String> {
@@ -81,6 +115,14 @@ impl Config {
                 || (!skill.subpath.is_empty()
                     && (!relative(&skill.subpath)
                         || skill.subpath.split('/').any(|p| p.starts_with('.'))))
+                || skill.workspaces.as_ref().is_some_and(|targets| {
+                    targets.len() > 256 || targets.iter().any(|t| !workspace_target(t))
+                })
+                || skill.excluded_workspaces.len() > 256
+                || skill
+                    .excluded_workspaces
+                    .iter()
+                    .any(|t| !workspace_target(t))
                 || skill.files.len() > 128
                 || !skill
                     .files
@@ -114,6 +156,30 @@ impl Config {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn targeting_defaults_and_removal_are_exact() {
+        let raw = serde_json::json!({"agents":"fleet", "skills":[{"name":"review","repo":"https://github.com/a/b","subpath":"","commit":"a".repeat(40),"enabled":true,"files":{"SKILL.md":"---\nname: review\ndescription: Review\n---\nBody"}}]});
+        let mut config: Config = serde_json::from_value(raw).unwrap();
+        config.validate().unwrap();
+        assert_eq!(config.for_workspace("node/demo").skills.len(), 1);
+        config.skills[0].excluded_workspaces = vec!["node/demo".into()];
+        assert!(config.for_workspace("node/demo").skills.is_empty());
+        assert_eq!(config.for_workspace("other/demo").skills.len(), 1);
+        config.skills[0].excluded_workspaces.clear();
+        config.skills[0].workspaces = Some(vec!["node/demo".into()]);
+        assert!(
+            config.for_workspace("node/demo").skills[0]
+                .workspaces
+                .is_none()
+        );
+        assert_eq!(config.for_workspace("node/demo").skills.len(), 1);
+        assert!(config.for_workspace("other/demo").skills.is_empty());
+        assert!(config.for_workspace("node/other").skills.is_empty());
+        config.skills[0].workspaces = Some(vec![]);
+        assert!(config.for_workspace("node/demo").skills.is_empty());
+        config.skills[0].workspaces = Some(vec!["node/../escape".into()]);
+        assert!(config.validate().is_err());
+    }
     #[test]
     fn rejects_paths_pins_and_invalid_documents() {
         for path in ["../x", "/x", "a/../b", "a//b", "a\\b"] {

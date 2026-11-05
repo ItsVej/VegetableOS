@@ -53,6 +53,16 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
 fn deliver(project: &str, config: &Config) -> Result<String, String> {
     config.validate()?;
     crate::workspace::validate_name(project)?;
+    let node = if config
+        .skills
+        .iter()
+        .any(|s| s.workspaces.is_some() || !s.excluded_workspaces.is_empty())
+    {
+        crate::approve::node_identity(std::path::Path::new("/var/lib/vegetableos/tls/local.json"))?
+    } else {
+        String::new()
+    };
+    let config = config.for_workspace(&format!("{node}/{project}"));
     let output = crate::workspace::command_status(
         "/usr/bin/incus",
         &[
@@ -63,7 +73,7 @@ fn deliver(project: &str, config: &Config) -> Result<String, String> {
             "-c",
             include_str!("../../../templates/ubuntu-26.04/fleet-instructions.py"),
         ],
-        Some(&serde_json::to_string(config).map_err(|e| e.to_string())?),
+        Some(&serde_json::to_string(&config).map_err(|e| e.to_string())?),
     )
     .map_err(|_| "guest instructions delivery failed".to_owned())?;
     let warnings = serde_json::from_str::<Value>(&output).ok();

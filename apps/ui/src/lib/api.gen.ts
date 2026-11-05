@@ -2839,12 +2839,15 @@ export interface components {
     }[];
     InstructionEdit: {
       agents: string;
+      revision?: string;
       skills: {
         commit: string;
         enabled: boolean;
+        excluded_workspaces?: string[];
         name: string;
         repo: string;
         subpath: string;
+        workspaces?: string[] | null;
       }[];
     };
     Instructions: {

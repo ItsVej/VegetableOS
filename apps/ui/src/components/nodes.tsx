@@ -1,3 +1,4 @@
+import { WorkspaceSkills } from "./workspace-skills";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
@@ -340,6 +341,7 @@ export function Workspaces({
             {data.workspaces.map((workspace) => (
               <li key={workspace.name}>
                 <WorkspaceHeading>{workspace.name}</WorkspaceHeading>
+                <WorkspaceSetup target={`${node}/${workspace.name}`} />
                 <p>
                   {machine && `${machine} · `}
                   {workspace.state || "Unknown state"}
@@ -483,5 +485,15 @@ export function Workspaces({
       {message && <p role="status">{message}</p>}
       <a href="/workspaces">Manage workspaces</a>
     </section>
+  );
+}
+
+function WorkspaceSetup({ target }: { target: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <details onToggle={(event) => setOpen(event.currentTarget.open)}>
+      <summary>Set up</summary>
+      {open && <WorkspaceSkills workspace={target} />}
+    </details>
   );
 }

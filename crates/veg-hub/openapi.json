@@ -74,6 +74,9 @@
             "maxLength": 65536,
             "type": "string"
           },
+          "revision": {
+            "type": "string"
+          },
           "skills": {
             "items": {
               "additionalProperties": false,
@@ -85,6 +88,13 @@
                 "enabled": {
                   "type": "boolean"
                 },
+                "excluded_workspaces": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 256,
+                  "type": "array"
+                },
                 "name": {
                   "maxLength": 64,
                   "type": "string"
@@ -94,6 +104,13 @@
                 },
                 "subpath": {
                   "type": "string"
+                },
+                "workspaces": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 256,
+                  "type": ["array", "null"]
                 }
               },
               "required": ["name", "repo", "subpath", "commit", "enabled"],

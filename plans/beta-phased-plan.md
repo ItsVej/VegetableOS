@@ -2653,11 +2653,11 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: **CLEAN REVIEW**, round 2; [record](../reviews/p9/VOBP9T64.md).
   - Commit: `#VOBP9T64: Let workspaces reach each other by default`
 
-- [ ] #VOBP9T65 Deploy skills per workspace. Depends on #VOBP9T64.
-  - Deploy selected skills per workspace through the owner session; retain fleet-wide Skills under Settings.
-  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+- [x] #VOBP9T65 Deploy skills per workspace. Depends on #VOBP9T64.
+  - Deploy pinned host-fetched skills to all workspaces by default or explicit node/workspace targets. Canopy Set up and owner-session CLI list/add/update/remove reuse the hub API; fleet editor stays under Settings.
+  - Evidence: shared targeting/exclusion/migration tests, existing guest managed-skill removal tests, stale API and Canopy draft tests, CLI mutation tests, Canopy targeting tests, and `mise run check`.
   - PR: `vob/p9/t65-workspace-skills`.
-  - Opus review: required before the Phase 9 gate.
+  - Opus review: CLEAN REVIEW, round 2; `reviews/p9/VOBP9T65.md`.
   - Commit: `#VOBP9T65: Deploy skills per workspace`
 
 - [ ] #VOBP9T66 Edit AGENTS.md per workspace. Depends on #VOBP9T65.

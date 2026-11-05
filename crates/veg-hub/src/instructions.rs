@@ -51,6 +51,8 @@ fn save(config: &Config) -> Result<(), String> {
 pub struct Edit {
     agents: String,
     skills: Vec<Source>,
+    #[serde(default)]
+    revision: Option<String>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,6 +62,10 @@ struct Source {
     subpath: String,
     commit: String,
     enabled: bool,
+    #[serde(default)]
+    workspaces: Option<Vec<String>>,
+    #[serde(default)]
+    excluded_workspaces: Vec<String>,
 }
 fn repository(raw: &str) -> Result<String, String> {
     if raw.split('/').any(|p| p == ".." || p == ".") {
@@ -293,6 +299,8 @@ fn fetch(
         subpath: source.subpath,
         commit: source.commit,
         enabled: source.enabled,
+        workspaces: source.workspaces,
+        excluded_workspaces: source.excluded_workspaces,
         files,
     };
     Config {
@@ -326,6 +334,15 @@ pub async fn read(State(s): State<Shared>) -> Result<Json<Value>, Error> {
     ))
 }
 pub async fn edit(State(s): State<Shared>, Json(edit): Json<Edit>) -> Result<Json<Value>, Error> {
+    let guard = EDIT.lock().await;
+    if let Some(expected) = &edit.revision
+        && load().unwrap_or_default().revision() != *expected
+    {
+        return Err((
+            axum::http::StatusCode::CONFLICT,
+            "Instructions changed; reload before saving.".into(),
+        ));
+    }
     // Fetch immutable objects before serializing the final replacement.
     let config = tokio::task::spawn_blocking(move || {
         if edit.agents.len() > 65536 || edit.skills.len() > 16 {
@@ -342,6 +359,8 @@ pub async fn edit(State(s): State<Shared>, Json(edit): Json<Edit>) -> Result<Jso
                 let mut skill = existing.clone();
                 skill.name = source.name;
                 skill.enabled = source.enabled;
+                skill.workspaces = source.workspaces;
+                skill.excluded_workspaces = source.excluded_workspaces;
                 skills.push(skill);
             } else {
                 skills.push(fetch(source, get)?);
@@ -357,7 +376,6 @@ pub async fn edit(State(s): State<Shared>, Json(edit): Json<Edit>) -> Result<Jso
     .await
     .map_err(error)?
     .map_err(error)?;
-    let guard = EDIT.lock().await;
     save(&config).map_err(error)?;
     drop(guard);
     // The local node and remote agents use the same revision/retry bookkeeping.
@@ -483,6 +501,8 @@ mod tests {
             subpath: "skills/internal-comms".into(),
             commit: "ca45fc496a3436251f191354091d557da31c15b5".into(),
             enabled: true,
+            workspaces: None,
+            excluded_workspaces: vec![],
         };
         let config = Config {
             agents: "Fleet rehearsal: prefer small, reviewed changes.".into(),
@@ -494,6 +514,19 @@ mod tests {
             serde_json::to_vec(&config).unwrap(),
         )
         .unwrap();
+    }
+    #[tokio::test]
+    async fn stale_edits_are_rejected_before_fetch_or_save() {
+        let edit: Edit =
+            serde_json::from_value(json!({"agents":"stale","skills":[],"revision":"stale"}))
+                .unwrap();
+        let err = super::edit(State(std::sync::Arc::default()), Json(edit))
+            .await
+            .unwrap_err();
+        assert_eq!(err.0, axum::http::StatusCode::CONFLICT);
+        let source: Source = serde_json::from_value(json!({"name":"review","repo":"https://github.com/a/b","subpath":"","commit":"a".repeat(40),"enabled":true,"workspaces":["node/demo"],"excluded_workspaces":["node/other"]})).unwrap();
+        assert_eq!(source.workspaces.unwrap(), ["node/demo"]);
+        assert_eq!(source.excluded_workspaces, ["node/other"]);
     }
     #[test]
     fn urls_are_closed_and_pins_are_exact() {
@@ -518,6 +551,8 @@ mod tests {
             subpath: String::new(),
             commit: "main".into(),
             enabled: true,
+            workspaces: None,
+            excluded_workspaces: vec![],
         };
         assert!(fetch(source, |_| panic!("unpinned fetch")).is_err());
         assert!(!crate::fleet_mcp::TOOLS.contains(&"instructions-sync"));
@@ -537,6 +572,8 @@ mod transport_tests {
             subpath: String::new(),
             commit: "a".repeat(40),
             enabled: true,
+            workspaces: None,
+            excluded_workspaces: vec![],
         }
     }
     fn fixture(mode: &str, path: &str) -> Vec<Value> {

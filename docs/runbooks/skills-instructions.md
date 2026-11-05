@@ -81,3 +81,36 @@ already fetched at the same commit are reused and cost no requests.
 After a delivery failure a machine retries with growing delays, up to 30 minutes.
 A newly saved revision skips the earlier revision's backoff and is sent once any
 in-flight delivery finishes.
+
+
+## Workspace skills (decision 65)
+
+Settings keeps the fleet editor. Each workspace's Set up section can add a pinned
+skill targeting that workspace. A skill's optional `workspaces` list contains
+`node-id/workspace-name` identities. Omitted or null means all workspaces (including
+existing settings); `[]` means none. Changing targets removes the managed skill
+from former targets on sync or their next start. Built-ins remain included.
+
+On the owner's computer, use `veg workspace skills list|add <source.json>|update
+<source.json>|remove <name> --hub https://canopy.example --session <cookie-header-file>`.
+The session file contains the Cookie header value from the owner's existing Canopy
+session, including Cloudflare Access when required. Protect it as a credential and
+remove it after use; sessions expire and the CLI does not create another login path.
+The hub refuses redirects and the CLI never sends credentials to guests. Source JSON
+contains `name`, `repo`, `subpath`, exact `commit`, `enabled`, and optional `workspaces`;
+`files` are fetched and verified only on the hub. Update replaces that skill's source
+and preserves omitted target/exclusion fields; explicit fields replace them; remove deletes it fleet-wide. No passkey or new guest egress is required.
+
+
+Per-workspace toggles can exclude a workspace from an all-workspaces skill using
+`excluded_workspaces` (default empty). Explicit exclusions win over inclusion.
+Workspace Set up changes only this workspace; Settings manages the source/pin and
+fleet-wide removal. Drafts retain their original revision and stale saves return
+409; reload before retrying. Target lists are stripped from guest deliveries.
+
+Upgrade every node to this release before saving targets or exclusions. Older
+nodes deliberately reject unknown configuration fields and report pending sync;
+they retain their last applied configuration until upgraded. This task starts on
+T61 as assigned; restacking after T64 must combine this Set up with T63's section.
+Session cookie files must be private (`chmod 600`) and contain only the header
+value, without the `Cookie:` prefix. CLI list omits cached skill contents.

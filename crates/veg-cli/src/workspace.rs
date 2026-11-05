@@ -7,6 +7,9 @@ pub const BEGIN_WORKSPACE: &str = "# BEGIN VegetableOS workspace ";
 pub const END_WORKSPACE: &str = "# END VegetableOS workspace ";
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("skills") {
+        return crate::instructions::run(&args[1..]);
+    }
     if let Some("ssh-config") = args.first().map(String::as_str) {
         return handle_ssh_config(&args[1..]);
     }
