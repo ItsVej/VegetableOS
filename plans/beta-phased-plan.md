@@ -1053,7 +1053,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
 ## Phase 3: Ledger, broker, egress, publisher, live Codex (week 3)
 
 **Completion criteria:**
-- The broker is the only path to models, with spent plus reserved never exceeding the ceiling.
+- The broker is the only path to models. Historical spent-plus-reserved ceiling criteria are superseded by decision 64; workspace usage stays recorded.
 - CLIProxyAPI is enabled, or its fallback is recorded.
 - Egress allows only the broker and the proxy.
 - Publishing is bound to the exact operation, and the workflow guards hold.
@@ -1094,6 +1094,8 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardw
       ```
   - Opus review: OPUS(#VOBP3T1; `code-review`, `tdd`; schema, permissions, trusted and untrusted tagging).
   - Commit: `#VOBP3T1: Add per-node ledger with JSONL export`
+
+The spending ceiling, reservation, crash-charge and overrun-pause requirements in #VOBP3T2 below are historical and superseded by decision 64. Request safety, authentication, restore barriers and usage recording remain required.
 
 - [ ] #VOBP3T2 Add `veg-broker`. It is an OpenAI-compatible reverse proxy that issues guest-scoped task tokens and routes to the host-only subscription adapter (#VOBP3T3). Decision 47 removed the metered OpenAI key: there is no metered upstream, and models pause when the subscription is unavailable. It enforces a **reservation-based spend cap**: spent plus reserved must stay at or below the ceiling, per task and per day, in dollars and in token/request quotas. Every decision is written to the ledger.
   - Evidence:
@@ -1625,6 +1627,8 @@ Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-rou
       ```
   - Opus review: OPUS(#VOBP5T3; `code-review`, `security-review`; bypass scope, domain separation, sign-up off, egress capture).
   - Commit: `#VOBP5T3: Add Rakazo recipe on guest domain`
+
+Spend-near-ceiling alerts in #VOBP5T4 are superseded by decision 64.
 
 - [ ] #VOBP5T4 Add monitoring. Node agents collect host CPU, memory and pressure, disk, network and the LVM pool, and read the Incus OpenMetrics endpoint for each VM. The hub keeps 7-day rollups in SQLite. The UI shows gauges and sparklines. The `metrics` fleet-MCP tool is read-only. Alert rules cover pool ≥80%, memory pressure, a node offline, a stuck VM, and spend near its ceiling.
   - Evidence:
@@ -2295,7 +2299,7 @@ Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-rou
 
 Stack: `vob-p5-p9-integrated` (Phase 9 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install` -> `vob/p9/t61-no-templates` -> `vob/p9/t62-agents-cliproxy` -> `vob/p9/t63-t3-setup` -> `vob/p9/t64-peer-default` -> `vob/p9/t65-workspace-skills` -> `vob/p9/t66-workspace-agents-md` -> `vob/p9/t67-workspace-mcp` -> `vob/p9/t68-egress-boxes` -> `vob/p9/t69-simple-canopy`
 
 Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2, T3, T6; Phase 7 T1, T2, T3, T5; Phase 8 T1, T2, T3; and the Phase 9 sequence above. **Plan deviation:** #VOBP6T4 (Vej shadow scoring) is delivered in the Phase 9 stack after #VOBP9T55 because it depends on Phase 9 hub code; #VOBP9T2 follows it. Phase gates record final squashed SHAs separately. P5T11, P5T12, P6T5, P7T4, P8T4 and P9T3 remain outstanding with their task-specific live-evidence requirements.
 
@@ -2612,7 +2616,70 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - PR: `vob/p9/t58-guided-install` (stacks on `vob/p9/t57-plain-canopy`).
   - Commit: `#VOBP9T58: Guide owners through the install`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59 and #VOBP9T60.
+- [ ] #VOBP9T61 Remove task templates and budgets. Depends on #VOBP9T58.
+  - Remove template stores, approvals, API/UI and fleet grammar; start existing workspaces with normal lifecycle checks. Migrate old mappings by logged, idempotent removal. Remove spending ceilings and reservations while preserving request safety and read-only workspace usage.
+  - Evidence: workspace lifecycle/prompt/migration tests; streaming broker usage, overflow/restart and restore-scope tests; updated bench scripts; full local gate. Review record: `reviews/p9/VOBP9T61.md`.
+  - PR: `vob/p9/t61-no-templates`.
+  - Opus review: CLEAN REVIEW in round 4; `reviews/p9/VOBP9T61.md`. Full local gate passed; live bench execution remains with the parent.
+  - Commit: `#VOBP9T61: Remove task templates and budgets`
+
+- [ ] #VOBP9T62 Route every T3-supported agent through CLIProxyAPI with the VegetableOS MCP preinstalled. Depends on #VOBP9T61.
+  - Configure every supported harness with the host model route and tenant MCP; deliver workspace work prompts as data.
+  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+  - PR: `vob/p9/t62-agents-cliproxy`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T62: Route every T3-supported agent through CLIProxyAPI with the VegetableOS MCP preinstalled`
+
+- [ ] #VOBP9T63 Set up T3 Code for a workspace in one step. Depends on #VOBP9T62.
+  - Provide owner-session one-step workspace T3 Code setup under decision 65.
+  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+  - PR: `vob/p9/t63-t3-setup`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T63: Set up T3 Code for a workspace in one step`
+
+- [ ] #VOBP9T64 Let workspaces reach each other by default. Depends on #VOBP9T63.
+  - Enable same-node tenant-MCP peer access by default under decision 67; retain auditing and cross-node refusal.
+  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+  - PR: `vob/p9/t64-peer-default`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T64: Let workspaces reach each other by default`
+
+- [ ] #VOBP9T65 Deploy skills per workspace. Depends on #VOBP9T64.
+  - Deploy selected skills per workspace through the owner session; retain fleet-wide Skills under Settings.
+  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+  - PR: `vob/p9/t65-workspace-skills`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T65: Deploy skills per workspace`
+
+- [ ] #VOBP9T66 Edit AGENTS.md per workspace. Depends on #VOBP9T65.
+  - Edit workspace AGENTS.md through the owner session; retain fleet-wide instructions under Settings.
+  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+  - PR: `vob/p9/t66-workspace-agents-md`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T66: Edit AGENTS.md per workspace`
+
+- [ ] #VOBP9T67 Manage MCP servers per workspace. Depends on #VOBP9T66.
+  - Manage workspace MCP servers through the owner session; secrets are entered only through T3 Code under decision 66.
+  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+  - PR: `vob/p9/t67-workspace-mcp`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T67: Manage MCP servers per workspace`
+
+- [ ] #VOBP9T68 Add simple egress checkboxes per workspace. Depends on #VOBP9T67.
+  - Expose owner-session peer, LAN and internet checkboxes while always excluding management surfaces.
+  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+  - PR: `vob/p9/t68-egress-boxes`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T68: Add simple egress checkboxes per workspace`
+
+- [ ] #VOBP9T69 Simplify Canopy to models and workspaces. Depends on #VOBP9T68.
+  - Make model connections and workspaces the main navigation, with per-workspace setup and fleet-wide settings tucked away.
+  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+  - PR: `vob/p9/t69-simple-canopy`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T69: Simplify Canopy to models and workspaces`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

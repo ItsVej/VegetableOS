@@ -215,10 +215,9 @@ user-owned directory. Fresh installs create new hub stores automatically.
 
 Node operations use `vegetableos-node-control.socket`, activated as root with
 `veg-node control socket`. SO_PEERCRED admits only the non-root hub UID. JSON
-argument arrays have a closed grammar: panic, templates, prepare-thaw,
-prepare-template, prepare-clear-pause, paused-tasks, bot-status, request-bot and
+argument arrays have a closed grammar: panic, prepare-thaw, prepare-clear-pause, paused-tasks, bot-status, request-bot and
 apply (only today's passkey operation kinds). The existing fleet MCP relay admits
-nodes/status/list_tasks, start_task, stop_task, checkpoint, ledger_query and panic;
+nodes/status/list_workspaces, start_work, stop_work, checkpoint, ledger_query and panic;
 it cannot approve or thaw. Metrics and telemetry are projections of node pushes,
 so they require no additional control verbs. Requests and responses are limited
 to 1 MiB, reads/writes have deadlines, and systemd bounds runtime and connections.
@@ -275,7 +274,7 @@ P4T2's existing node adapters. Publication uses the host-owned service config
 `/etc/vegetableos/publisher/WORKSPACE.json` and reconstructs the binding from the
 canonical operation; the adapter checks it against the host ledger before acting.
 
-Access-widening operations (create, start/resume, and egress, publish, template
+Access-widening operations (create, start/resume, and egress, publish,
 and restore applies) are refused when either
 barrier exists, the root-local broker reports durable panic revocation, or nft
 reports either `veg_panic` table. Failed broker/nft queries refuse those operations; a successful nft exit with
@@ -326,7 +325,7 @@ cannot prove which already-frozen VMs panic owned: inspect those VMs locally and
 keep them frozen until their ownership and recovery state are established; the
 new thaw does not automatically resume them. Revoked tokens stay revoked.
 
-Barrier and template writes now atomically replace a same-directory, 0600
+Barrier writes now atomically replace a same-directory, 0600
 `<filename>.tmp` file after syncing its contents, then sync the directory. Writers
 serialize on the directory lock; the next write unlinks a stale temporary entry
 without following symlinks. A crash before rename retains the previous target;

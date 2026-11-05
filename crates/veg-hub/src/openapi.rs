@@ -36,7 +36,6 @@ pub fn spec() -> Value {
     let skill = json!({"type":"object","additionalProperties":false,"required":["name","repo","subpath","commit","enabled"],"properties":{"name":{"type":"string","maxLength":64},"repo":{"type":"string"},"subpath":{"type":"string"},"commit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"enabled":{"type":"boolean"}}});
     schemas["InstructionEdit"] = json!({"type":"object","additionalProperties":false,"required":["agents","skills"],"properties":{"agents":{"type":"string","maxLength":65536},"skills":{"type":"array","maxItems":16,"items":skill}}});
     schemas["Instructions"] = json!({"type":"object","required":["agents","skills","machines","revision"],"properties":{"agents":{"type":"string"},"skills":{"type":"array","items":{"type":"object","additionalProperties":true}},"machines":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"revision":{"type":"string"},"store_error":{"type":["string","null"]}}});
-    schemas["Template"] = json!({"type":"object","additionalProperties":true,"description":"Owner-defined JSON task template; the entire object is passkey-bound"});
     schemas["Assertion"] = json!({"type":"object","required":["id","rawId","type","response"],"properties":{"id":{"type":"string"},"rawId":{"type":"string"},"type":{"type":"string","const":"public-key"},"response":{"type":"object","required":["clientDataJSON","authenticatorData","signature"],"properties":{"clientDataJSON":{"type":"string"},"authenticatorData":{"type":"string"},"signature":{"type":"string"},"userHandle":{"type":["string","null"]}}},"extensions":{"type":"object","additionalProperties":true}}});
     schemas["Approval"]["properties"]["assertion"] =
         json!({"$ref":"#/components/schemas/Assertion"});
@@ -85,7 +84,7 @@ pub fn spec() -> Value {
     }});
     series["properties"]["active_alerts"] = json!({"type":"array","items":{"type":"object","required":["id","node","workspace","rule","observed_at","metrics","last_seen"],"properties":{
         "id":{"type":["integer","null"]},"node":{"type":"string"},"workspace":{"type":"string"},
-        "rule":{"type":"string","enum":["snapshots_stale","on_battery","battery_low","pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline"]},
+        "rule":{"type":"string","description":"Includes historical retired rules; spending alerts are no longer generated (decision 64)","enum":["snapshots_stale","on_battery","battery_low","pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline"]},
         "observed_at":{"type":["integer","null"],"description":"Start time; null for legacy active alerts whose history has expired."},
         "metrics":metrics,"last_seen":{"type":["integer","null"],"description":"Last reporting time at the start of an active outage."}
     }}});
@@ -128,8 +127,6 @@ fn extend_paths(spec: &mut Value) {
         json!({"$ref":"#/components/schemas/Pending"});
     spec["paths"]["/owner/nodes/{node}/start-work"]["get"]["responses"]["200"]["content"]["application/json"]
         ["schema"] = json!({"type":"object","additionalProperties":true,"description":"Host-computed defaults, capacity, workspaces and setup guidance. Contains no credentials."});
-    spec["paths"]["/owner/nodes/{node}/templates/{name}/start"]["post"]["responses"]["200"]["content"]
-        ["application/json"]["schema"] = json!({"type":"object","required":["status","task","template"],"additionalProperties":false,"properties":{"status":{"const":"started"},"task":{"type":"string"},"template":{"type":"string"}}});
     for path in [
         "/owner/nodes/{node}/model-login",
         "/owner/nodes/{node}/model-login/cancel",
@@ -169,15 +166,7 @@ fn response_schema(method: &str, path: &str) -> Value {
         }
         (_, "/owner/openapi.json") => json!({"$ref":"#/components/schemas/OpenAPI"}),
         (_, "/owner/panic") => json!({"$ref":"#/components/schemas/FleetResult"}),
-        ("get", "/owner/nodes/{node}/templates") => {
-            json!({"type":"object","additionalProperties":{"$ref":"#/components/schemas/Template"}})
-        }
-        (
-            "post",
-            "/owner/nodes/{node}/templates/{name}"
-            | "/owner/nodes/{node}/thaw"
-            | "/owner/nodes/{node}/tasks/{task}/clear-pause",
-        ) => {
+        ("post", "/owner/nodes/{node}/thaw" | "/owner/nodes/{node}/tasks/{task}/clear-pause") => {
             json!({"$ref":"#/components/schemas/Pending"})
         }
         _ => json!({"$ref":"#/components/schemas/Result"}),

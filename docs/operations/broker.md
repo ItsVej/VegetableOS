@@ -1,3 +1,5 @@
+> Decision 64 supersedes all historical spending ceilings, reservations, settlement and overrun-pause instructions below. The broker now rechecks bindings before dispatch and records per-workspace `usage` after requests. Missing usage is unknown; no cost is reserved or inferred. Request size/time/concurrency, authentication, panic, restore and update-pause checks remain enforced. Legacy ceiling configuration is ignored.
+
 # Host model broker
 
 `veg-broker [config-path]` defaults to `/etc/vegetableos/broker/config.json`. The
@@ -95,8 +97,6 @@ fields below and sets `epoch_day` to today):
   "route": "subscription",
   "models": ["gpt-5"],
   "price_micros": 0,
-  "task_limit": {"dollars_micros": 0, "tokens": 1000000, "requests": 100},
-  "day_limit": {"dollars_micros": 0, "tokens": 10000000, "requests": 1000},
   "default_output_tokens": 8192,
   "max_output_tokens": 131072,
   "max_input_tokens": 131072
@@ -317,3 +317,7 @@ when the configured bounds cover the upstream model limits. Actual usage settles
 normally; the durable overrun pause remains a tripwire for a misconfigured limit,
 not the mechanism that enforces the budget.
 See the [source evidence and containment-2 checks](../../deploy/cliproxyapi/README.md).
+
+After upgrading, refresh existing guest templates/veg-guest to advertise the read-only `usage` tool. Older guests still advertise the removed `budget` tool, which is refused; their model requests remain supported. Prompt records use one untrusted `work_prompt` row per successful workspace start, storing the full UTF-8 prompt as bounded hex data.
+
+Work prompts must be nonempty, at most 8192 UTF-8 bytes, and contain no control characters except tabs and line breaks. Remote node dispatch sends their JSON on stdin, never as process arguments. The root-only stdin entry point applies the same closed fleet control validation.

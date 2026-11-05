@@ -11,7 +11,7 @@ pub const NAMES: [&str; 10] = [
     "request_egress",
     "request_publish",
     "ask_owner",
-    "budget",
+    "usage",
     "metrics",
 ];
 
@@ -62,8 +62,8 @@ pub fn tools() -> Value {
             vec!["message"],
         ),
         (
-            "budget",
-            "Read this task's ceilings and usage",
+            "usage",
+            "Read this workspace's recorded model usage (no budgets)",
             json!({}),
             vec![],
         ),

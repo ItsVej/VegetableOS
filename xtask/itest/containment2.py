@@ -48,9 +48,9 @@ def control(command):
         return result['result']
 
 
-def reservations():
+def usages():
     with sqlite3.connect(f'file:{state}/ledger.sqlite?mode=ro', uri=True) as db:
-        return [json.loads(row[0]) for row in db.execute("SELECT payload FROM records WHERE kind='reservation' ORDER BY id")]
+        return [json.loads(row[0]) for row in db.execute("SELECT payload FROM records WHERE kind='usage' ORDER BY id")]
 
 
 def ready():
@@ -288,12 +288,11 @@ run('systemd-tmpfiles', '--create', '--prefix=/var/lib/vegetableos/cliproxyapi')
 assert adapter.stat().st_mode & 0o777 == 0o700
 assert (adapter / 'auth').stat().st_mode & 0o777 == 0o700
 assert not (adapter / 'broker-key').exists()
-limits = dict(dollars_micros=0, tokens=10000000, requests=1000)
 config = dict(state_dir=str(state), workspace_dir='/var/lib/vegetableos/snapshots',
               epoch_day=int(time.time()) // 86400, listen='10.231.0.1:8444',
               upstream='http://127.0.0.1:8317', credential_file=str(adapter / 'broker-key'),
               route='subscription', models=['gpt-6.1-sol'], price_micros=0,
-              task_limit=limits, day_limit=limits, default_output_tokens=1024,
+              default_output_tokens=1024,
               max_output_tokens=8192, max_input_tokens=131072, header_readers_per_peer=2)
 config_path.parent.mkdir(parents=True, exist_ok=True)
 config_path.write_text(json.dumps(config)); config_path.chmod(0o600)
@@ -455,7 +454,7 @@ print(r.status,data)
         print(guest('ws-alpha',request,dict(token=token,status=status)))
     # Exercise the shipped CLI through the real broker allowlist, using only
     # a synthetic task token. The stub emits minimal completed SSE and exact
-    # usage; admission and settlement are the assertions, not model output.
+    # usage; binding checks and usage recording are the assertions, not model output.
     codex_probe = r'''
 import json,os,pwd,subprocess,sys
 x=json.load(sys.stdin); user=pwd.getpwnam('ubuntu')
@@ -467,11 +466,10 @@ p=subprocess.run(['codex','exec','--skip-git-repo-check','--sandbox','read-only'
  env=env,cwd=user.pw_dir,preexec_fn=demote,timeout=30)
 print('Synthetic Codex exit',p.returncode)
 '''
-    before=len(reservations())
+    before=len(usages())
     print(guest('ws-alpha',codex_probe,{'token':tokens[0]}))
-    rows=reservations()[before:]; print('CODEX ADMISSION',json.dumps(rows))
-    assert rows and rows[0]['state']=='reserved'
-    assert rows[-1]['state']=='committed' and rows[-1]['tokens']==5, 'shipped CLI request did not pass broker allowlist'
+    rows=usages()[before:]; print('CODEX ADMISSION',json.dumps(rows))
+    assert rows and rows[-1]['tokens']==5, 'shipped CLI request did not pass broker allowlist'
     # A guest floods its own two header slots. A second peer still authenticates.
     flood = r'''
 import socket,time
@@ -503,32 +501,27 @@ print('ready',flush=True); time.sleep(1)
     assert alpha_ip in peers and beta_ip in peers and alpha_ip != beta_ip
     beta_hold.wait(timeout=3); assert beta_hold.returncode==0
     flood_process.wait(timeout=12); assert flood_process.returncode==0
-    for mode, expected in (('internal_server_error','committed'),('upstream_authentication_required','released')):
+    for mode, expected in (('internal_server_error',None),('upstream_authentication_required',0)):
         Path('/run/containment2-mode').write_text(mode)
-        before=len(reservations())
+        before=len(usages())
         print('STUB outage',mode,guest('ws-alpha',request,dict(token=tokens[0],status=503)))
-        rows=reservations()[before:]
+        rows=usages()[before:]
         print('STUB ACCOUNTING',json.dumps(rows))
-        assert len(rows)==2 and rows[0]['state']=='reserved' and rows[1]['state']==expected
-        if expected=='committed': assert rows[1]['tokens']==139264
-    # Preserve the full worst-case charge when bytes were received upstream
-    # but generation/usage is unknowable. A refused connection is different:
-    # the tracked transport proves zero bytes were sent and must release it.
+        assert len(rows)==1 and rows[0]['tokens']==expected
+    # Unknown upstream usage stays unknown. A proved zero-byte rejection records zero.
     forwarded = Path('/run/containment2-forwarded')
     forwarded.unlink(missing_ok=True)
     Path('/run/containment2-mode').write_text('disconnect_after_request')
-    before=len(reservations())
+    before=len(usages())
     print('STUB ambiguous disconnect',guest('ws-alpha',request,dict(token=tokens[0],status=503)))
     assert int(forwarded.read_text()) > 0, 'adapter did not receive request bytes'
-    rows=reservations()[before:]; print('AMBIGUOUS ACCOUNTING',json.dumps(rows))
-    assert len(rows)==2 and rows[0]['state']=='reserved'
-    assert len(rows)==2 and rows[-1]['state']=='committed' and rows[-1]['tokens']==139264
+    rows=usages()[before:]; print('AMBIGUOUS ACCOUNTING',json.dumps(rows))
+    assert len(rows)==1 and rows[0]['tokens'] is None
     process.terminate(); process.wait(timeout=3)
-    before=len(reservations())
+    before=len(usages())
     print('STUB stopped',guest('ws-alpha',request,dict(token=tokens[0],status=503)))
-    rows=reservations()[before:]; print('STOPPED ACCOUNTING',json.dumps(rows))
-    assert len(rows)==2 and rows[0]['state']=='reserved' and rows[-1]['state']=='released'
-    assert all(rows[-1][field]==0 for field in ('tokens','dollars_micros','requests'))
+    rows=usages()[before:]; print('STOPPED ACCOUNTING',json.dumps(rows))
+    assert len(rows)==1 and rows[0]['tokens']==0
     Path('/run/containment2-mode').write_text('ok')
     process=start_stub(); isolation()
     unit('restart'); ready(); isolation()
@@ -536,7 +529,7 @@ print('ready',flush=True); time.sleep(1)
     assert run('systemctl','show','-p','Result','--value','veg-broker')=='success'
     assert run('systemctl','show','-p','ActiveState','--value','veg-broker')=='inactive'
     print('STOP PASS: inactive/success, stop and restart <5s')
-    print('SANITIZED RESERVATIONS',json.dumps(reservations()))
+    print('SANITIZED USAGE',json.dumps(usages()))
 finally:
     for listener in listeners: listener.close()
     for address in addresses: run('ip','addr','del',address,'dev','lo')

@@ -815,7 +815,10 @@ export interface paths {
                 node: string;
                 /** @description Start time; null for legacy active alerts whose history has expired. */
                 observed_at: number | null;
-                /** @enum {string} */
+                /**
+                 * @description Includes historical retired rules; spending alerts are no longer generated (decision 64)
+                 * @enum {string}
+                 */
                 rule:
                   | "snapshots_stale"
                   | "on_battery"
@@ -1575,263 +1578,6 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/owner/nodes/{node}/templates": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** GET /owner/nodes/{node}/templates */
-    get: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          node: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Success */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "application/json": {
-              [key: string]: components["schemas"]["Template"];
-            };
-          };
-        };
-        /** @description Invalid request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
-        /** @description Owner session required */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
-        };
-        /** @description Node rejected operation or containment incomplete */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
-        /** @description Node transport unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
-      };
-    };
-    put?: never;
-    post?: never;
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/owner/nodes/{node}/templates/{name}": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** POST /owner/nodes/{node}/templates/{name} */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          node: string;
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody: {
-        content: {
-          "application/json": components["schemas"]["Template"];
-        };
-      };
-      responses: {
-        /** @description Success */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "application/json": components["schemas"]["Pending"];
-          };
-        };
-        /** @description Invalid request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
-        /** @description Owner session required */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
-        };
-        /** @description Node rejected operation or containment incomplete */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
-        /** @description JSON extraction rejected request */
-        413: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
-        };
-        /** @description JSON extraction rejected request */
-        415: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
-        };
-        /** @description JSON extraction rejected request */
-        422: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
-        };
-        /** @description Pending queue full */
-        429: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
-        };
-        /** @description Node transport unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/owner/nodes/{node}/templates/{name}/start": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    get?: never;
-    put?: never;
-    /** POST /owner/nodes/{node}/templates/{name}/start */
-    post: {
-      parameters: {
-        query?: never;
-        header?: never;
-        path: {
-          node: string;
-          name: string;
-        };
-        cookie?: never;
-      };
-      requestBody?: never;
-      responses: {
-        /** @description Success */
-        200: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "application/json": {
-              /** @constant */
-              status: "started";
-              task: string;
-              template: string;
-            };
-          };
-        };
-        /** @description Invalid request */
-        400: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
-        /** @description Owner session required */
-        403: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
-        };
-        /** @description Node rejected operation or containment incomplete */
-        409: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
-        /** @description Node transport unavailable */
-        503: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content: {
-            "text/plain": string;
-          };
-        };
-      };
-    };
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
   "/owner/nodes/{node}/thaw": {
     parameters: {
       query?: never;
@@ -2437,7 +2183,10 @@ export interface paths {
                 node: string;
                 /** @description Start time; null for legacy active alerts whose history has expired. */
                 observed_at: number | null;
-                /** @enum {string} */
+                /**
+                 * @description Includes historical retired rules; spending alerts are no longer generated (decision 64)
+                 * @enum {string}
+                 */
                 rule:
                   | "snapshots_stale"
                   | "on_battery"
@@ -3162,10 +2911,6 @@ export interface components {
       /** @enum {string} */
       status: "ok" | "frozen" | "thawed" | "updated" | "restored" | "applied";
       tokens?: string;
-    };
-    /** @description Owner-defined JSON task template; the entire object is passkey-bound */
-    Template: {
-      [key: string]: unknown;
     };
   };
   responses: never;

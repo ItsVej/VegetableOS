@@ -2,7 +2,6 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
 import { useMachines } from "@/lib/machines";
-import { TEMPLATE_NAME_RULE, validateTemplateName } from "@/lib/template-name";
 import { AssistantSetupAction } from "./assistant-setup";
 import { GitHubConnect } from "./github-connect";
 import { Icon } from "./shell";
@@ -33,7 +32,6 @@ export type Setup = {
       }[]
     | null;
   workspace_listing?: "available" | "unavailable";
-  templates: Record<string, { workspace: string }>;
   workspace_status?: Step;
   chatgpt: Step;
   github: Step & {
@@ -44,12 +42,7 @@ export type Setup = {
   t3: Step;
 };
 export function setupProgress(data: Partial<Setup> = {}) {
-  const templates = data.templates ?? {};
-  const running = Boolean(
-    data.workspaces?.some(
-      (w) => w.state === "Running" && Object.values(templates).some((t) => t.workspace === w.name),
-    ),
-  );
+  const running = Boolean(data.workspaces?.some((w) => w.state === "Running"));
   const chatgptState = data.chatgpt?.state;
   const done = Number(chatgptState === "done") + Number((data.workspaces?.length ?? 0) > 0);
   const next =
@@ -61,7 +54,7 @@ export function setupProgress(data: Partial<Setup> = {}) {
         : "connect ChatGPT"
       : !(data.workspaces?.length ?? 0)
         ? "create a workspace"
-        : "start a task";
+        : "start a workspace";
   return { running, done, next, complete: Boolean(chatgptState === "done" && running) };
 }
 export function Checklist({
@@ -96,16 +89,16 @@ export function Checklist({
       `A private computer for one project. ${data.defaults.size_gib} GiB, grows only as you use it. You can create it before connecting ChatGPT.`,
     ],
     [
-      "Start a task",
+      "Start workspace",
       {
         state: progress.running
           ? "in progress"
-          : Object.keys(data.templates).length
+          : (data.workspaces?.length ?? 0)
             ? "not started"
             : "unavailable",
-        reason: "Tasks run from the templates you saved in Settings.",
+        reason: "Start an existing workspace.",
       },
-      "Requires ChatGPT connected, a workspace, and a saved task template.",
+      "Choose a workspace, then connect with T3 Code.",
     ],
     ["Open in T3 Code", data.t3, "Create a workspace first, then open it in T3 Code on your own computer."],
     ["Connect GitHub", data.github, "Let agents open pull requests on repositories you choose."],
@@ -126,8 +119,8 @@ export function Checklist({
           <button type="button" onClick={() => action("New workspace")}>
             New workspace
           </button>
-          <button type="button" onClick={() => action("Start a task")}>
-            Start a task
+          <button type="button" onClick={() => action("Start workspace")}>
+            Start workspace
           </button>
         </div>
       </div>
@@ -196,9 +189,7 @@ export function Checklist({
                       ? "Details"
                       : name === "New workspace"
                         ? "Create workspace"
-                        : name === "Start a task" && !Object.keys(data.templates).length
-                          ? "Set up template"
-                          : name}
+                        : name}
                 </button>
               )}
             </div>
@@ -283,62 +274,6 @@ export function StartWork({
     setStep(s);
     setMessage("");
   };
-  const [templateName, setTemplateName] = useState("");
-  const [templateNameTouched, setTemplateNameTouched] = useState(false);
-  const templateNameValidation = validateTemplateName(templateName);
-  const templateNameError =
-    (templateNameTouched || templateName.length > 0) && !templateNameValidation.valid
-      ? templateNameValidation.error
-      : null;
-  const [templateWs, setTemplateWs] = useState("");
-  const [templateNode, setTemplateNode] = useState("");
-  const [templateSuccess, setTemplateSuccess] = useState(false);
-
-  const selectedTemplateNode = templateNode || (nodes.length === 1 ? (nodes[0]?.node ?? "") : "");
-  const selectedNodeStatus = status.find((_, i) => nodes[i]?.node === selectedTemplateNode)?.data;
-  const availableWorkspaces = selectedNodeStatus?.workspaces?.map((w) => w.name) ?? [];
-
-  async function submitTemplate() {
-    const targetNode = selectedTemplateNode;
-    if (!targetNode || busy) return;
-    setBusy(true);
-    setMessage("");
-    try {
-      const validation = validateTemplateName(templateName);
-      if (!validation.valid) {
-        throw new Error(validation.error || TEMPLATE_NAME_RULE);
-      }
-      const canonicalName = templateName;
-      const canonicalWs = (
-        templateWs || (availableWorkspaces.length === 1 ? (availableWorkspaces[0] ?? "") : "")
-      ).trim();
-      if (!canonicalWs || !availableWorkspaces.includes(canonicalWs)) {
-        throw new Error("Please select an existing workspace on this machine.");
-      }
-      await request(
-        "POST",
-        `/owner/nodes/${encodeURIComponent(targetNode)}/templates/${encodeURIComponent(canonicalName)}`,
-        { workspace: canonicalWs },
-      );
-      await client.invalidateQueries({ queryKey: ["approvals"] });
-      await client.invalidateQueries({ queryKey: ["start-work"] });
-      setTemplateSuccess(true);
-      setMessage(
-        `Template change prepared for "${canonicalName}". Review in Approvals and sign with your passkey.`,
-      );
-    } catch (error) {
-      setMessage(
-        error instanceof ApiError
-          ? error.message
-          : error instanceof Error
-            ? error.message
-            : `${nodes[index]?.name ?? "This machine"} could not do this. Check the machine and try again.`,
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function submit(form: HTMLFormElement) {
     if (!data || !node || busy) return;
     setBusy(true);
@@ -358,11 +293,9 @@ export function StartWork({
       } else {
         await request(
           "POST",
-          `/owner/nodes/${encodeURIComponent(node)}/templates/${encodeURIComponent(String(fields.get("template")))}/start`,
+          `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(String(fields.get("workspace")))}/start`,
         );
-        setMessage(
-          "Workspace VM powered on under template limits. Connect with your supported client to assign work.",
-        );
+        setMessage("Workspace started. Connect with T3 Code to assign work.");
         await client.invalidateQueries({ queryKey: ["start-work"] });
       }
     } catch (error) {
@@ -466,180 +399,27 @@ export function StartWork({
               {busy ? "Preparing…" : "Create workspace"}
             </button>
           </form>
-        ) : step === "Start a task" ? (
-          templateSuccess ? (
-            <div role="status">
-              <p>{message}</p>
-              <div className="action-row">
-                <a className="setup-primary" href="/approvals">
-                  Review in Approvals
-                </a>
-                <button
-                  type="button"
-                  className="setup-secondary"
-                  onClick={() => {
-                    setTemplateSuccess(false);
-                    setTemplateName("");
-                  }}
-                >
-                  Create another template
-                </button>
-              </div>
-            </div>
-          ) : !Object.keys(data.templates).length ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submitTemplate();
-              }}
-            >
-              <p>
-                Tasks run inside an existing workspace VM under your approved template. To start your first
-                task, create a template below:
-              </p>
-              {message && <p role="alert">{message}</p>}
-              <label htmlFor="start-task-node">Machine</label>
-              <select
-                id="start-task-node"
-                value={selectedTemplateNode}
-                onChange={(e) => {
-                  setTemplateNode(e.target.value);
-                  setTemplateWs("");
-                }}
-                disabled={busy}
-                required
-              >
-                {machines.isPending && <option value="">Loading machines…</option>}
-                {machines.isError && <option value="">Failed to load machines</option>}
-                {nodes.length === 0 && <option value="">No machines available</option>}
-                {nodes.length > 1 && <option value="">Select a machine</option>}
-                {nodes.map((n) => (
-                  <option key={n.node} value={n.node}>
-                    {machineName(n.node)} ({n.node})
+        ) : step === "Start workspace" ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void submit(e.currentTarget);
+            }}
+          >
+            <label>
+              Workspace
+              <select name="workspace" required>
+                {data.workspaces?.map((w) => (
+                  <option key={w.name} value={w.name}>
+                    {w.name}
                   </option>
                 ))}
               </select>
-
-              <label htmlFor="start-task-workspace">Workspace</label>
-              <select
-                id="start-task-workspace"
-                value={templateWs || (availableWorkspaces.length === 1 ? (availableWorkspaces[0] ?? "") : "")}
-                onChange={(e) => setTemplateWs(e.target.value)}
-                disabled={busy || !availableWorkspaces.length}
-                required
-              >
-                {availableWorkspaces.length === 0 ? (
-                  <option value="">No workspaces found on this machine</option>
-                ) : (
-                  <>
-                    {availableWorkspaces.length > 1 && <option value="">Select an existing workspace</option>}
-                    {availableWorkspaces.map((w) => (
-                      <option key={w} value={w}>
-                        {w}
-                      </option>
-                    ))}
-                  </>
-                )}
-              </select>
-
-              <label htmlFor="start-task-template-name">Template name</label>
-              <input
-                id="start-task-template-name"
-                placeholder="e.g. coding"
-                value={templateName}
-                maxLength={40}
-                required
-                disabled={busy}
-                aria-describedby={`start-task-template-rule${templateNameError ? " start-task-template-error" : ""}`}
-                aria-invalid={Boolean(templateNameError)}
-                onBlur={() => setTemplateNameTouched(true)}
-                onChange={(e) => {
-                  setTemplateName(e.target.value);
-                  setTemplateNameTouched(true);
-                }}
-              />
-              <small id="start-task-template-rule">{TEMPLATE_NAME_RULE}</small>
-              {templateNameError && (
-                <p
-                  id="start-task-template-error"
-                  role="alert"
-                  className="text-xs text-destructive mt-1 font-medium"
-                >
-                  {templateNameError}
-                </p>
-              )}
-
-              <p className="muted">
-                Starting a task powers on the chosen workspace VM under this template. You give work to the
-                assistant inside that workspace using a supported client (such as T3 Code or your connected
-                client). It does not launch arbitrary commands or unapproved code.
-              </p>
-
-              <button
-                className="setup-primary"
-                type="submit"
-                disabled={
-                  busy ||
-                  !selectedTemplateNode ||
-                  !templateNameValidation.valid ||
-                  !(templateWs || (availableWorkspaces.length === 1 ? (availableWorkspaces[0] ?? "") : "")) ||
-                  !availableWorkspaces.includes(
-                    templateWs || (availableWorkspaces.length === 1 ? (availableWorkspaces[0] ?? "") : ""),
-                  )
-                }
-              >
-                {busy ? "Preparing…" : "Prepare task template"}
-              </button>
-              {(!selectedTemplateNode ||
-                !templateNameValidation.valid ||
-                !availableWorkspaces.includes(
-                  templateWs || (availableWorkspaces.length === 1 ? (availableWorkspaces[0] ?? "") : ""),
-                )) && (
-                <p className="text-xs text-muted-foreground mt-1" role="status">
-                  {!selectedTemplateNode
-                    ? "Select a machine first."
-                    : !templateName
-                      ? "Enter a template name to prepare a template change."
-                      : !templateNameValidation.valid
-                        ? `Cannot prepare: ${templateNameValidation.error}`
-                        : !availableWorkspaces.includes(
-                              templateWs ||
-                                (availableWorkspaces.length === 1 ? (availableWorkspaces[0] ?? "") : ""),
-                            )
-                          ? "Select an existing workspace on this machine."
-                          : null}
-                </p>
-              )}
-            </form>
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void submit(e.currentTarget);
-              }}
-            >
-              <label htmlFor="select-task-template">
-                Task
-                <select id="select-task-template" name="template" required disabled={busy}>
-                  {Object.entries(data.templates).map(([name, t]) => (
-                    <option key={name} value={name}>
-                      {name} (workspace {t.workspace})
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <p className="muted">
-                Starting a task powers on the chosen workspace VM under this template. You give work to the
-                assistant inside that workspace using a supported client (such as T3 Code or your connected
-                client). Starting a task powers the VM; it does not complete tasks on its own.
-              </p>
-              {message && <p role="status">{message}</p>}
-              <button className="setup-primary" type="submit" disabled={busy}>
-                {busy ? "Starting…" : "Start a task"}
-              </button>
-              <a href="/settings#templates">Manage templates</a>
-            </form>
-          )
+            </label>
+            <button type="submit" disabled={busy || !data.workspaces?.length}>
+              Start workspace
+            </button>
+          </form>
         ) : (
           <>
             {(step === "Connect ChatGPT" || step === "Turn on ChatGPT" || step === "Update ChatGPT") &&
@@ -698,11 +478,11 @@ export function StartWork({
           <button type="button" onClick={() => open("New workspace")}>
             New workspace
           </button>
-          {data && !Object.keys(data.templates).length ? (
+          {data && !(data.workspaces?.length ?? 0) ? (
             <a href="/settings">Set up in Settings</a>
           ) : (
-            <button type="button" onClick={() => open("Start a task")}>
-              Start a task
+            <button type="button" onClick={() => open("Start workspace")}>
+              Start workspace
             </button>
           )}
         </div>

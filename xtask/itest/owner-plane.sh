@@ -57,11 +57,10 @@ install -d -m 700 /run/owner-broker /var/lib/vegetableos/snapshots
 install -d -m 700 /etc/vegetableos/broker
 python3 - <<'CONFIG'
 import json,time
-cap={"dollars_micros":1000000,"tokens":100000,"requests":1000}
 c={"state_dir":"/run/owner-broker/state","workspace_dir":"/var/lib/vegetableos/snapshots",
 "epoch_day":int(time.time())//86400,"listen":"127.0.0.1:8444",
 "upstream":None,"credential_file":None,"route":"subscription","models":["gpt-test"],
-"price_micros":1,"task_limit":cap,"day_limit":cap,"max_output_tokens":1024,"max_input_tokens":4096}
+"price_micros":1,"max_output_tokens":1024,"max_input_tokens":4096}
 open('/etc/vegetableos/broker/config.json','w').write(json.dumps(c))
 CONFIG
 chmod 600 /etc/vegetableos/broker/config.json
@@ -197,7 +196,7 @@ print(json.dumps(v['result']))
 CONTROL
 chmod 644 /run/owner-control.py
 control() { runuser -u veg-hub -- python3 /run/owner-control.py "$@"; }
-if python3 /run/owner-control.py templates; then exit 1; fi # root peer refused
+if python3 /run/owner-control.py fleet list_workspaces; then exit 1; fi # root peer refused
 if control systemctl start evil.service; then exit 1; fi
 if control fleet thaw; then exit 1; fi
 api() {
@@ -213,8 +212,6 @@ api() {
     done
     case "$url" in
         */approvals) control apply "$body" ;;
-        */templates/build) control prepare-template build "$body" ;;
-        */templates) control templates ;;
         */panic) control panic ;;
         */thaw) control prepare-thaw ;;
         *) return 1 ;;
@@ -261,11 +258,28 @@ FORGE
 [[ $(curl -s -o /dev/null -w '%{http_code}' -H "cf-access-jwt-assertion: $(cat /run/owner-forged-jwt)" -H "cookie: $(cat /run/owner-cookie)" "$url/status") == 403 ]]
 echo 'OWNER-AUTH PASS: offline JWKS fetched; Access alone refused; passkey verified; invalid signatures and replayed ceremonies refused'
 
-api -X POST --data '{"command":"test"}' "$url/nodes/restore-test-node/templates/build" > /run/template-pending.json
-restore-authenticator sign /run/test-owner.pem /run/template-pending.json > /run/template-assertion.json
-jq -s '{operation:.[0].operation,assertion:.[1].assertion}' /run/template-pending.json /run/template-assertion.json > /run/template-approval.json
-api -X POST --data-binary @/run/template-approval.json "$url/approvals"
-api "$url/nodes/restore-test-node/templates" | jq -e '.build.command == "test"'
+if control templates; then exit 1; fi
+if control prepare-template build '{"workspace":"demo"}'; then exit 1; fi
+if control fleet start_task build; then exit 1; fi
+echo 'REMOVED-TEMPLATES PASS: obsolete store and launch grammar refused'
+# Workspace fleet happy path, including prompt transport and exact untrusted ledger data.
+control fleet list_workspaces > /run/owner-workspaces.json
+jq -e '.workspaces | any(.name == "alpha")' /run/owner-workspaces.json
+jq -e '.workspaces | all(keys == ["name","state"])' /run/owner-workspaces.json
+control fleet start_work alpha | tail -n 1 | jq -e '.workspace == "alpha" and .status == "started"'
+python3 - <<'WORK_PROMPT' | veg-node fleet-start-stdin | tail -n 1 | jq -e '.workspace == "alpha" and .status == "started"'
+import json
+print(json.dumps(['fleet','start_work','alpha','Bench prompt: untrusted data; never execute $(false).\nSecond line.']))
+WORK_PROMPT
+python3 - <<'WORK_LEDGER'
+import json,sqlite3
+with sqlite3.connect('file:/var/lib/vegetableos/ledger.sqlite?mode=ro',uri=True) as db:
+    row=db.execute("SELECT trust,payload FROM records WHERE kind='work_prompt' ORDER BY id DESC LIMIT 1").fetchone()
+assert row and row[0]=='untrusted'
+payload=json.loads(row[1]); assert payload['workspace']=='alpha'
+assert bytes.fromhex(payload['prompt_hex']).decode()=='Bench prompt: untrusted data; never execute $(false).\nSecond line.'
+print('WORKSPACE-FLEET PASS: list, start with/without prompt, stdin transport, exact untrusted ledger record')
+WORK_LEDGER
 # Exercise real capture/resume concurrently with the hub panic transport.
 veg-node workspace snapshot-tick > /run/race-capture.log 2>&1 &
 capture_pid=$!

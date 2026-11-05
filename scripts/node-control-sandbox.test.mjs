@@ -63,7 +63,7 @@ test("closed grammar changes require updating the per-verb effects audit", () =>
     expected.add(verb);
   const apply = grammar.slice(
     grammar.indexOf("a.operation.kind.as_str()"),
-    grammar.indexOf("[verb, name, body]"),
+    grammar.indexOf("// Existing fleet MCP"),
   );
   for (const kind of quoted(apply)) expected.add(`apply/${kind}`);
   expected.delete("apply");
@@ -82,8 +82,8 @@ test("exact SSH-writing verbs map every staging, backup and temporary path", () 
     "apply/workspace-delete",
     "apply/restore",
     "apply/change-set",
-    "fleet/start_task",
-    "fleet/stop_task",
+    "fleet/start_work",
+    "fleet/stop_work",
     "fleet/checkpoint",
   ];
   const paths = [

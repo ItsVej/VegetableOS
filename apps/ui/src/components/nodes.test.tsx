@@ -66,7 +66,7 @@ it.each([true, false])("shows battery percentage only on a laptop (%s)", async (
   } else expect(screen.queryByRole("meter", { name: "Battery (%)" })).not.toBeInTheDocument();
 });
 
-it("lists stopped and incomplete workspaces and starts only a matching approved template", async () => {
+it("lists stopped and incomplete workspaces and starts an existing workspace", async () => {
   const fetch = vi.fn(async (url: string) => ({
     ok: true,
     json: async () =>
@@ -108,10 +108,10 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
   expect(screen.queryByRole("button", { name: "Start other" })).not.toBeInTheDocument();
   fireEvent.click(screen.getAllByText("Open in T3 Code")[0]!);
   expect(screen.getByText("veg workspace ssh-config test --install")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Start coding" }));
-  expect(await screen.findByText("Task started within its approved template limits.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Start workspace test" }));
+  expect(await screen.findByText("Workspace test started.")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
-    "/owner/nodes/node-one/templates/coding/start",
+    "/owner/nodes/node-one/workspaces/test/start",
     expect.objectContaining({ method: "POST" }),
   );
   expect(screen.queryByRole("button", { name: /snapshot|stop/i })).not.toBeInTheDocument();
@@ -247,7 +247,7 @@ it.each([true, false])("shows battery percentage only on a laptop (%s)", async (
   } else expect(screen.queryByRole("meter", { name: "Battery (%)" })).not.toBeInTheDocument();
 });
 
-it("lists stopped and incomplete workspaces and starts only a matching approved template", async () => {
+it("lists stopped and incomplete workspaces and starts an existing workspace", async () => {
   const fetch = vi.fn(async (url: string) => ({
     ok: true,
     json: async () =>
@@ -289,10 +289,10 @@ it("lists stopped and incomplete workspaces and starts only a matching approved 
   expect(screen.queryByRole("button", { name: "Start other" })).not.toBeInTheDocument();
   fireEvent.click(screen.getAllByText("Open in T3 Code")[0]!);
   expect(screen.getByText("veg workspace ssh-config test --install")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Start coding" }));
-  expect(await screen.findByText("Task started within its approved template limits.")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Start workspace test" }));
+  expect(await screen.findByText("Workspace test started.")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
-    "/owner/nodes/node-one/templates/coding/start",
+    "/owner/nodes/node-one/workspaces/test/start",
     expect.objectContaining({ method: "POST" }),
   );
   expect(screen.queryByRole("button", { name: /snapshot|stop/i })).not.toBeInTheDocument();

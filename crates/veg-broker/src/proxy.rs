@@ -313,25 +313,12 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         reply(request, 400, "invalid request");
         return Ok(());
     }
-    // Reserve the host-configured full input context, including upstream-added
-    // instructions, rather than trusting guest/model token estimates.
-    // The subscription adapter strips guest output limits, so reserve the host
-    // maximum even when the guest asks for less (including hidden reasoning).
-    let reserved_out =
-        if !models && config.route == veg_common::ledger::ReservationRoute::Subscription {
-            config.max_output_tokens
-        } else {
-            max.unwrap_or(0)
-        };
-    let worst = (if models { 0 } else { config.max_input_tokens })
-        .checked_add(reserved_out)
-        .ok_or("overflow")?;
     let admission =
         shared
             .lock()
             .map_err(|_| "lock")?
-            .reserve(&token, &slot.workspace, &task, worst);
-    let reservation = match admission {
+            .begin_request(&token, &slot.workspace, &task);
+    let request_id = match admission {
         Ok(id) => id,
         Err(e) => {
             reply(
@@ -359,9 +346,9 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
             return Ok(());
         }
     };
-    let mut guard = Settlement {
+    let mut guard = UsageRecord {
         shared: shared.clone(),
-        id: reservation,
+        id: request_id,
         usage: None,
         rejected: false,
         done: false,
@@ -525,26 +512,27 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     }
     Ok(())
 }
-struct Settlement {
+struct UsageRecord {
     shared: Shared,
     id: String,
     usage: Option<u64>,
     rejected: bool,
     done: bool,
 }
-impl Settlement {
+impl UsageRecord {
     fn finish(&mut self) -> Result<()> {
         if !self.done {
-            self.shared
-                .lock()
-                .map_err(|_| "lock")?
-                .settle(&self.id, self.usage, self.rejected)?;
+            self.shared.lock().map_err(|_| "lock")?.finish_request(
+                &self.id,
+                self.usage,
+                self.rejected,
+            )?;
             self.done = true;
         }
         Ok(())
     }
 }
-impl Drop for Settlement {
+impl Drop for UsageRecord {
     fn drop(&mut self) {
         if !self.done {
             self.usage = None;
@@ -556,7 +544,7 @@ struct Events<R: Read> {
     upstream: BufReader<R>,
     token: String,
     pending: Cursor<Vec<u8>>,
-    guard: Settlement,
+    guard: UsageRecord,
     secret: String,
     completed: bool,
 }
@@ -773,7 +761,7 @@ mod review_tests {
     use super::*;
     #[test]
     #[allow(clippy::unwrap_used)]
-    fn failed_watchdog_spawn_replies_503_releases_reservation_and_workspace_slot() {
+    fn failed_watchdog_spawn_replies_503_records_usage_and_workspace_slot() {
         use std::{
             io::Write,
             net::{TcpListener, TcpStream},
@@ -783,14 +771,7 @@ mod review_tests {
         let meta = dir.path().metadata().unwrap();
         let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
         upstream.set_nonblocking(true).unwrap();
-        let mut config = crate::Config::test(
-            dir.path(),
-            crate::Limits {
-                tokens: 10_000,
-                dollars_micros: 10_000,
-                requests: 1,
-            },
-        );
+        let mut config = crate::Config::test(dir.path());
         config.upstream = Some(format!("http://{}", upstream.local_addr().unwrap()));
         config.workspace_concurrency = 1;
         let mut broker = Broker::open_owned(config, (meta.uid(), meta.gid())).unwrap();
@@ -814,18 +795,12 @@ mod review_tests {
             io::ErrorKind::WouldBlock
         );
         let mut b = shared.lock().unwrap();
-        assert_eq!(b.task_totals["task"].tokens, 0);
-        assert_eq!(b.task_totals["task"].requests, 0);
-        assert_eq!(b.task_totals["task"].dollars_micros, 0);
-        assert!(
-            b.reservations
-                .values()
-                .all(|r| r.state == veg_common::ledger::ReservationState::Released)
-        );
+        assert_eq!(b.workspace_usage["ws"].tokens, 0);
+        assert!(b.requests.is_empty());
         assert!(b.enter("ws"));
         b.leave("ws");
-        // The request budget is available immediately, without a restart.
-        assert!(b.reserve(&token, "ws", "task", 4106).is_ok());
+        // Request tracking and the concurrency slot are available immediately.
+        assert!(b.begin_request(&token, "ws", "task").is_ok());
     }
     #[test]
     fn schemas_metadata_and_codex_history_are_text_compatible() {

@@ -791,27 +791,8 @@ fn apply(a: Approval) -> Result<Value, String> {
             broker_request(&json!({"command":"clear_pause","operation":op,"node_relayed":true}))?;
             Ok(json!({"status":"applied"}))
         }
-        "template-edit" => apply_template_edit(op, a.assertion),
         _ => Err("unsupported operation; no authorization consumed".into()),
     }
-}
-fn apply_template_edit(op: &Operation, assertion: Value) -> Result<Value, String> {
-    allow_operations()?;
-    ws::validate_name(&op.target)?;
-    if op.parameters.len() != 1 {
-        return Err("invalid template parameters".into());
-    }
-    let template: Value =
-        serde_json::from_str(op.parameters.get("template").ok_or("missing template")?)
-            .map_err(|e| e.to_string())?;
-    let ws_name = crate::fleet_mcp::resolve_template(template.clone())?;
-    ws::checked_refresh_instance(&ws_name)?;
-    consume(op, assertion)?;
-    let p = root().join("task-templates.json");
-    let mut templates = read_templates()?;
-    templates.insert(op.target.clone(), template);
-    save(&p, &json!(templates))?;
-    Ok(json!({"status":"updated"}))
 }
 fn prepare_clear_pause(task: &str) -> Result<Value, String> {
     allow_operations()?;
@@ -840,20 +821,12 @@ pub(crate) fn validate_task(task: &str) -> Result<(), String> {
     }
     Ok(())
 }
-pub(crate) fn read_templates() -> Result<BTreeMap<String, Value>, String> {
-    let p = root().join("task-templates.json");
-    safe_path(&p)?;
-    match fs::read(p) {
-        Ok(b) => serde_json::from_slice(&b).map_err(|e| e.to_string()),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
-        Err(e) => Err(e.to_string()),
-    }
-}
 #[cfg(test)]
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     println!("{}", dispatch(args)?);
     Ok(())
 }
+#[allow(clippy::too_many_lines)] // Closed control grammar remains in one place.
 pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     if !cfg!(test) && crate::init::effective_uid()? != "0" {
         return Err("control requires root".into());
@@ -888,60 +861,121 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         return crate::github::request(body);
     }
     let operation_guard = ws::operation_lock()?;
-    let value=match args {
-        [action,body] if action=="instructions-sync"=>crate::instructions::sync(body)?,
-        [action] if action=="bot-status"=>veg_node::bot::status(&root())?,
-        [action,body] if action=="request-bot"=>{
-            let owner = serde_json::to_value(crate::approve::enrolled_store()?.export_owner().map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
+    let value = match args {
+        [action, body] if action == "instructions-sync" => crate::instructions::sync(body)?,
+        [action] if action == "bot-status" => veg_node::bot::status(&root())?,
+        [action, body] if action == "request-bot" => {
+            let owner = serde_json::to_value(
+                crate::approve::enrolled_store()?
+                    .export_owner()
+                    .map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?;
             let path = root().join("bot-domains.json");
             crate::init::safe_path(&path)?;
-            let domains = serde_json::from_slice(&fs::read(path).map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "Rakazo domain policy not provisioned (Phase 6)".to_owned() } else { e.to_string() })?).map_err(|e|e.to_string())?;
-            veg_node::bot::request(&root(),body,owner["rp"].as_str().ok_or("owner RP missing")?,&domains)?
-        },
-        [action,verb,owner] if action=="model-login"=>crate::model_login::request(verb,owner)?,
-        [action,body] if action=="prepare-repository-binding"=>crate::repository_binding::prepare(body)?,
-        [action] if action=="prepare-github-connect"=>pending(&store()?.issue("github-connect","node",crate::github::parameters()?,300).map_err(|e|e.to_string())?),
-        [action] if action=="prepare-model-route"=>{
+            let domains = serde_json::from_slice(&fs::read(path).map_err(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    "Rakazo domain policy not provisioned (Phase 6)".to_owned()
+                } else {
+                    e.to_string()
+                }
+            })?)
+            .map_err(|e| e.to_string())?;
+            veg_node::bot::request(
+                &root(),
+                body,
+                owner["rp"].as_str().ok_or("owner RP missing")?,
+                &domains,
+            )?
+        }
+        [action, verb, owner] if action == "model-login" => {
+            crate::model_login::request(verb, owner)?
+        }
+        [action, body] if action == "prepare-repository-binding" => {
+            crate::repository_binding::prepare(body)?
+        }
+        [action] if action == "prepare-github-connect" => pending(
+            &store()?
+                .issue("github-connect", "node", crate::github::parameters()?, 300)
+                .map_err(|e| e.to_string())?,
+        ),
+        [action] if action == "prepare-model-route" => {
             crate::start_work::check_model()?;
-            pending(&store()?.issue("model-route","node",crate::start_work::model_route()?,300).map_err(|e|e.to_string())?)
-        },
-        [action,body] if action=="prepare-workspace-delete"=>crate::workspace_delete::prepare(body)?,
-        [action] if action=="workspace-access-status"=>crate::workspace_access::status()?,
-        [action,body] if action=="prepare-workspace-access"=>{drop(operation_guard); crate::workspace_access::prepare(body)?},
-        [action,body] if action=="prepare-t3-connect"=>crate::t3_connect::prepare(body)?,
-        [action,body] if action=="prepare-workspace"=> {
+            pending(
+                &store()?
+                    .issue(
+                        "model-route",
+                        "node",
+                        crate::start_work::model_route()?,
+                        300,
+                    )
+                    .map_err(|e| e.to_string())?,
+            )
+        }
+        [action, body] if action == "prepare-workspace-delete" => {
+            crate::workspace_delete::prepare(body)?
+        }
+        [action] if action == "workspace-access-status" => crate::workspace_access::status()?,
+        [action, body] if action == "prepare-workspace-access" => {
+            drop(operation_guard);
+            crate::workspace_access::prepare(body)?
+        }
+        [action, body] if action == "prepare-t3-connect" => crate::t3_connect::prepare(body)?,
+        [action, body] if action == "prepare-workspace" => {
             let prepared = (|| -> Result<Value, String> {
-                let request: crate::start_work::Create=serde_json::from_str(body).map_err(|_| "invalid workspace request")?;
+                let request: crate::start_work::Create =
+                    serde_json::from_str(body).map_err(|_| "invalid workspace request")?;
                 request.admit()?;
-                Ok(pending(&store()?.issue("workspace-create",&request.name,request.parameters()?,300).map_err(|e| e.to_string())?))
+                Ok(pending(
+                    &store()?
+                        .issue(
+                            "workspace-create",
+                            &request.name,
+                            request.parameters()?,
+                            300,
+                        )
+                        .map_err(|e| e.to_string())?,
+                ))
             })();
-            prepared.map_err(|e| veg_common::validation::workspace_prepare_message(&e).to_owned())?
+            prepared
+                .map_err(|e| veg_common::validation::workspace_prepare_message(&e).to_owned())?
         }
-        [action] if action=="templates"=>json!(read_templates()?),
-        [action] if action=="prepare-thaw"=> {
-            if !marker().try_exists().map_err(|e|e.to_string())? {return Err("node is not panicked".into());}
-            pending(&store()?.issue("thaw","node",BTreeMap::from([("epoch".into(),barrier()?["epoch"].as_str().ok_or("invalid panic epoch")?.into())]),300).map_err(|e|e.to_string())?)
+        [action] if action == "prepare-thaw" => {
+            if !marker().try_exists().map_err(|e| e.to_string())? {
+                return Err("node is not panicked".into());
+            }
+            pending(
+                &store()?
+                    .issue(
+                        "thaw",
+                        "node",
+                        BTreeMap::from([(
+                            "epoch".into(),
+                            barrier()?["epoch"]
+                                .as_str()
+                                .ok_or("invalid panic epoch")?
+                                .into(),
+                        )]),
+                        300,
+                    )
+                    .map_err(|e| e.to_string())?,
+            )
         }
-        [action,task] if action=="prepare-clear-pause"=> {
-            prepare_clear_pause(task)?
-        }
-        [action,name,template] if action=="prepare-template"=> {
-            ws::validate_name(name)?;
-            let template_val: Value = serde_json::from_str(template).map_err(|e| e.to_string())?;
-            let ws_name = crate::fleet_mcp::resolve_template(template_val.clone())?;
-            ws::checked_refresh_instance(&ws_name)?;
-            pending(&store()?.issue("template-edit",name,BTreeMap::from([("template".into(),template_val.to_string())]),300).map_err(|e|e.to_string())?)
-        }
-        [action,body] if action=="apply"=> {
-            let approval: Approval = serde_json::from_str(body).map_err(|_| "Invalid approval request")?;
+        [action, task] if action == "prepare-clear-pause" => prepare_clear_pause(task)?,
+
+        [action, body] if action == "apply" => {
+            let approval: Approval =
+                serde_json::from_str(body).map_err(|_| "Invalid approval request")?;
             let kind = approval.operation.kind.clone();
-            if kind == "workspace-access" { drop(operation_guard); }
+            if kind == "workspace-access" {
+                drop(operation_guard);
+            }
             apply(approval).map_err(|e| {
                 eprintln!("node apply {kind} failed: {e}");
                 veg_common::validation::approval_message(&kind, &e)
             })?
-        },
-        _=>return Err("usage: veg-node control panic|templates|prepare-thaw|prepare-template <name> <json>|apply <json>".into())
+        }
+        _ => return Err("usage: veg-node control panic|prepare-thaw|apply <json>".into()),
     };
     Ok(value)
 }
@@ -1335,9 +1369,9 @@ mod tests {
             assert_eq!(fs::read_to_string(&victim).unwrap(), "keep");
         }
     }
-    struct Fixture(tempfile::TempDir);
+    pub(super) struct Fixture(pub(super) tempfile::TempDir);
     impl Fixture {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let dir = tempfile::tempdir().unwrap();
             TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
             crate::snapshot::TEST_ROOT
@@ -1478,21 +1512,26 @@ mod tests {
         );
     }
     #[test]
-    fn fleet_start_refuses_unknown_templates_and_panic() {
-        let fixture = Fixture::new();
-        fs::write(
-            fixture.0.path().join("task-templates.json"),
-            br#"{"demo":{"workspace":"alpha"}}"#,
-        )
-        .unwrap();
-        assert!(
-            crate::fleet_mcp::run(&["start_task".into(), "missing".into()])
-                .unwrap_err()
-                .contains("unknown owner-defined template")
+    fn fleet_listing_works_while_lifecycle_lock_is_held() {
+        let _fixture = Fixture::new();
+        let _lock = ws::operation_lock().unwrap();
+        crate::incus::TEST_API.with(|api| *api.borrow_mut() = Some(Box::new(|method,path| {
+            assert_eq!((method,path), ("GET","/instances?recursion=1"));
+            Ok(Some(json!([{"name":"ws-alpha","status":"Running","repository_binding":{"private":"hidden"}},{"name":"op-operator","status":"Running"}])))
+        })));
+        let result = crate::fleet_mcp::run(&["list_workspaces".into()]);
+        crate::incus::TEST_API.with(|api| *api.borrow_mut() = None);
+        assert_eq!(
+            result.unwrap(),
+            json!({"workspaces":[{"name":"alpha","state":"Running"}]})
         );
+    }
+    #[test]
+    fn fleet_workspace_start_keeps_the_panic_barrier() {
+        let _fixture = Fixture::new();
         save(&marker(), &json!({"active":true})).unwrap();
         assert!(
-            crate::fleet_mcp::run(&["start_task".into(), "demo".into()])
+            crate::fleet_mcp::run(&["start_work".into(), "demo".into()])
                 .unwrap_err()
                 .contains("panic active")
         );
@@ -1995,7 +2034,7 @@ mod tests {
             for action in ["create", "start", "unfreeze"] {
                 assert!(ws::lifecycle(action, "alpha").is_err());
             }
-            for kind in ["egress", "publish", "template-edit", "restore"] {
+            for kind in ["egress", "publish", "restore"] {
                 let mut a = approval("unused");
                 a.operation.kind = kind.into();
                 assert_eq!(
@@ -2348,227 +2387,33 @@ mod tests {
             );
         }
     }
-    #[test]
-    fn template_apply_consumes_before_write() {
-        let fixture = Fixture::new();
-        EFFECT.with(|f| {
-            *f.borrow_mut() = Some(Box::new(|action, _| {
-                assert!(matches!(action, "consume" | "panic_status" | "drop-status"));
-                Ok(Value::Null)
-            }));
-        });
-        let instance = ws::desired("ws-build");
-        let ws_exists = std::rc::Rc::new(std::cell::Cell::new(true));
-        let incus_fails = std::rc::Rc::new(std::cell::Cell::new(false));
-        let exists_flag = ws_exists.clone();
-        let fails_flag = incus_fails.clone();
-        let current_instance = instance.clone();
-        crate::incus::TEST_API.with(|api| {
-            *api.borrow_mut() = Some(Box::new(move |method, path| {
-                assert_eq!(method, "GET");
-                if fails_flag.get() {
-                    return Err("Incus connection failure".into());
-                }
-                if !exists_flag.get() {
-                    return Ok(None);
-                }
-                if path == "/instances/ws-ws-build" {
-                    Ok(Some(current_instance.clone()))
-                } else if path.starts_with("/storage-pools/workspaces/volumes/custom/ws-ws-build") {
-                    Ok(Some(json!({
-                        "name": "ws-ws-build",
-                        "type": "custom",
-                        "content_type": "block",
-                        "config": crate::workspace::volume_config("ws-build")
-                    })))
-                } else {
-                    Ok(None)
-                }
-            }));
-        });
+}
 
-        // Extra or malformed fields are rejected before consume/apply
-        let mut invalid = approval("x");
-        invalid.operation.kind = "template-edit".into();
-        invalid.operation.target = "build".into();
-        invalid.operation.parameters =
-            BTreeMap::from([("template".into(), "{\"command\":\"test\"}".into())]);
-        assert!(apply(invalid).is_err());
-
-        // Nonexistent workspace is rejected before consume/apply
-        ws_exists.set(false);
-        let mut a = approval("x");
-        a.operation.kind = "template-edit".into();
-        a.operation.target = "build".into();
-        a.operation.parameters =
-            BTreeMap::from([("template".into(), "{\"workspace\":\"ws-build\"}".into())]);
-        let err = apply(a.clone()).unwrap_err();
-        assert!(err.contains("workspace does not exist"));
-
-        // Unavailable Incus listing fails closed before consume/apply
-        incus_fails.set(true);
-        let err = apply(a.clone()).unwrap_err();
-        assert!(err.contains("Incus connection failure"));
-        incus_fails.set(false);
-
-        // Valid existing workspace succeeds and writes template
-        ws_exists.set(true);
-        apply(a).unwrap();
-        assert_eq!(read_templates().unwrap()["build"]["workspace"], "ws-build");
-        assert!(fixture.0.path().join("task-templates.json").exists());
-
-        crate::incus::TEST_API.with(|api| *api.borrow_mut() = None);
+/// Task templates contained only a name-to-workspace mapping. Nothing is carried over.
+pub(crate) fn remove_task_templates() -> Result<(), String> {
+    let path = root().join("task-templates.json");
+    safe_path(&path)?;
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
+        Ok(_) => {}
     }
-
-    #[test]
-    fn template_prepare_validates_existence_and_schema() {
-        let _fixture = Fixture::new();
-        let instance = ws::desired("ws-build");
-        let ws_exists = std::rc::Rc::new(std::cell::Cell::new(true));
-        let incus_fails = std::rc::Rc::new(std::cell::Cell::new(false));
-        let exists_flag = ws_exists.clone();
-        let fails_flag = incus_fails.clone();
-        let current_instance = instance.clone();
-        crate::incus::TEST_API.with(|api| {
-            *api.borrow_mut() = Some(Box::new(move |method, path| {
-                assert_eq!(method, "GET");
-                if fails_flag.get() {
-                    return Err("Incus connection failure".into());
-                }
-                if !exists_flag.get() {
-                    return Ok(None);
-                }
-                if path == "/instances/ws-ws-build" {
-                    Ok(Some(current_instance.clone()))
-                } else if path.starts_with("/storage-pools/workspaces/volumes/custom/ws-ws-build") {
-                    Ok(Some(json!({
-                        "name": "ws-ws-build",
-                        "type": "custom",
-                        "content_type": "block",
-                        "config": crate::workspace::volume_config("ws-build")
-                    })))
-                } else {
-                    Ok(None)
-                }
-            }));
-        });
-
-        // 1. Invalid template name fails
-        let err = dispatch(&[
-            "prepare-template".into(),
-            "INVALID_NAME!".into(),
-            "{\"workspace\":\"ws-build\"}".into(),
-        ])
-        .unwrap_err();
-        assert!(err.contains("project must be") || err.contains("invalid"));
-
-        // 2. Extra/malformed fields fail
-        let err = dispatch(&[
-            "prepare-template".into(),
-            "build".into(),
-            "{\"workspace\":\"ws-build\",\"extra\":true}".into(),
-        ])
-        .unwrap_err();
-        assert!(err.contains("unsupported task template") || err.contains("invalid"));
-
-        // 3. Nonexistent workspace fails
-        ws_exists.set(false);
-        let err = dispatch(&[
-            "prepare-template".into(),
-            "build".into(),
-            "{\"workspace\":\"ws-build\"}".into(),
-        ])
-        .unwrap_err();
-        assert!(err.contains("workspace does not exist"));
-
-        // 4. Unavailable Incus listing fails closed
-        incus_fails.set(true);
-        let err = dispatch(&[
-            "prepare-template".into(),
-            "build".into(),
-            "{\"workspace\":\"ws-build\"}".into(),
-        ])
-        .unwrap_err();
-        assert!(err.contains("Incus connection failure"));
-        incus_fails.set(false);
-
-        // 5. Existing workspace succeeds and produces pending template-edit approval
-        ws_exists.set(true);
-        let pending = dispatch(&[
-            "prepare-template".into(),
-            "build".into(),
-            "{\"workspace\":\"ws-build\"}".into(),
-        ])
-        .unwrap();
-        assert_eq!(pending["operation"]["kind"], "template-edit");
-        assert_eq!(pending["operation"]["target"], "build");
-
-        crate::incus::TEST_API.with(|api| *api.borrow_mut() = None);
+    eprintln!("Removing obsolete task-templates.json (decision 64); workspaces are unchanged");
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e.to_string()),
     }
-
-    #[test]
-    fn template_deleted_between_prepare_and_apply_fails_closed_without_consuming() {
-        let _fixture = Fixture::new();
-        let consume_called = std::rc::Rc::new(std::cell::Cell::new(false));
-        let consume_flag = consume_called.clone();
-        EFFECT.with(|f| {
-            *f.borrow_mut() = Some(Box::new(move |action, _| {
-                if action == "consume" {
-                    consume_flag.set(true);
-                }
-                Ok(Value::Null)
-            }));
-        });
-        let instance = ws::desired("ws-build");
-        let ws_exists = std::rc::Rc::new(std::cell::Cell::new(true));
-        let exists_flag = ws_exists.clone();
-        let current_instance = instance.clone();
-        crate::incus::TEST_API.with(|api| {
-            *api.borrow_mut() = Some(Box::new(move |method, path| {
-                assert_eq!(method, "GET");
-                if !exists_flag.get() {
-                    return Ok(None);
-                }
-                if path == "/instances/ws-ws-build" {
-                    Ok(Some(current_instance.clone()))
-                } else if path.starts_with("/storage-pools/workspaces/volumes/custom/ws-ws-build") {
-                    Ok(Some(json!({
-                        "name": "ws-ws-build",
-                        "type": "custom",
-                        "content_type": "block",
-                        "config": crate::workspace::volume_config("ws-build")
-                    })))
-                } else {
-                    Ok(None)
-                }
-            }));
-        });
-
-        // 1. Prepare succeeds while workspace exists
-        let pending = dispatch(&[
-            "prepare-template".into(),
-            "build".into(),
-            "{\"workspace\":\"ws-build\"}".into(),
-        ])
-        .unwrap();
-        assert_eq!(pending["operation"]["kind"], "template-edit");
-
-        // 2. Workspace deleted before apply
-        ws_exists.set(false);
-
-        let mut a = approval("x");
-        a.operation.kind = "template-edit".into();
-        a.operation.target = "build".into();
-        a.operation.parameters =
-            BTreeMap::from([("template".into(), "{\"workspace\":\"ws-build\"}".into())]);
-
-        let err = apply(a).unwrap_err();
-        assert!(err.contains("workspace does not exist"));
-        assert!(
-            !consume_called.get(),
-            "authorization must not be consumed when workspace was deleted"
-        );
-
-        crate::incus::TEST_API.with(|api| *api.borrow_mut() = None);
-    }
+    fs::File::open(root())
+        .and_then(|f| f.sync_all())
+        .map_err(|e| e.to_string())
+}
+#[test]
+fn task_template_migration_is_idempotent() {
+    let fixture = tests::Fixture::new();
+    let path = fixture.0.path().join("task-templates.json");
+    fs::write(&path, br#"{"build":{"workspace":"demo"}}"#).unwrap();
+    remove_task_templates().unwrap();
+    remove_task_templates().unwrap();
+    assert!(!path.exists());
 }

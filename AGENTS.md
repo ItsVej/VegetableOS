@@ -8,16 +8,9 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
 
 1. **The model is never the security boundary.** Isolation and deterministic policy enforce. Vej (Pea) only
    shadow-scores and routes attention. It never authorises.
-2. **No credential ever enters a guest VM.** That covers model, GitHub, SSH, cloud and production credentials.
-   The broker injects credentials on the host. The one exception is GitHub's short-lived job token on CI runners:
-   `contents: read` plus only the PR comment/review permissions, no `contents: write`, no OIDC, and
-   `persist-credentials: false` (beta-conclusion row 17). Decision 58 adds the explicit T3 Connect OAuth exception.
-3. **Anything that widens the envelope needs the owner's passkey.** The node itself verifies the WebAuthn
-   assertion: pinned key, exact `rpIdHash`, exact origin, operation digest, single-use, expiry. Bearer tokens,
-   Access sessions and the fleet MCP can never approve.
-4. **Guests reach only the broker and the allowlisting proxy.** They cannot reach the LAN, the hub's node API, the
-   Cloudflare tunnel, other VMs or host ports. The one exception is Incus's own per-VM vsock channel, with its guest API
-   off (decision 44). Decision 58 adds approved per-workspace TCP 7844 to the Cloudflare edge and restricted discovery DNS.
+2. **Credentials stay on the host**, except the explicit guest exceptions in decisions 51 (SSH-mode T3 pairing), 58 (owner T3 sign-in), 66 (MCP secrets entered through T3 Code, never stored, transmitted or supplied by VegetableOS), and the restricted CI job token in row 17. The broker injects model credentials on the host.
+3. **Anything that widens the envelope needs the owner's passkey.** The node verifies the pinned key, exact `rpIdHash`, origin, operation digest, single use and expiry. Decision 65 explicitly permits signed-in owner-session workspace setup (skills, AGENTS.md, MCP servers, T3 Code and egress checkboxes) without a passkey. Fleet MCP, the Assistant, guests and tenant MCP cannot change those settings or approve operations.
+4. **Guests reach the broker and allowlisting proxy**, plus decision 65's owner-checked egress and decision 67's default same-node tenant-MCP peer path. Incus's own per-VM vsock channel keeps its guest API off (decision 44). Hub node API, host ports, Incus admin, Cloudflare tunnel and broker admin surfaces remain unreachable even with all boxes checked. Cross-node peer access stays disabled.
 5. **Restore covers the local disk only.** Never claim it undoes pushes, messages or spend.
 6. **The garden vocabulary is for UI and docs only.** Code, APIs, MCP tool names and AGENTS.md use plain
    words (workspace, snapshot, ledger).
@@ -34,8 +27,7 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   - `veg-xps-01` and `veg-probook-01` are appliances: no fleet apply, and no offloading builds to them.
   - Until week 8 the ProBook runs its normal OS (`lk-db-probook-01`) as the **dev bench**. Image builds and
     the dev VM run there. From week 8 it boots VegetableOS as `veg-probook-01`, an appliance.
-- **Task intake is template-only** (decision 4, rows 15 and 21). `start_task` only names templates the owner
-  defined. The fleet MCP never approves, raises budgets, edits policy, restores or thaws.
+- **Workspaces are the unit of work** (decisions 64–67). Fleet MCP `start_work` names an existing workspace and may record an untrusted prompt. There are no task templates, budget ceilings, spend reservations or budget approvals. Usage is read-only. The fleet MCP never approves, edits policy or workspace setup, restores or thaws.
 - **Remote access is Cloudflare Tunnel plus Access** (decision 15, row 18). There is no Tailscale. Rakazo is
   the only Access-bypass exception, and it lives on the separate guest domain.
 - **Recipe licences** (decision 52): upstream software fetched by digest into the owner's VM may use other OSI-approved licences if declared; never redistribute it, and never relax repository licence gates.
@@ -67,7 +59,7 @@ These come from beta-conclusion §8. Change them only with a founder decision.
 | --------------------------------------------- | ------------------------------------------------------------------- |
 | `crates/veg-common`                           | Shared types, config, ledger, crypto                                |
 | `crates/veg-node`                             | Node agent: Incus, LVM-thin, nftables, snapshots, adoption, metrics |
-| `crates/veg-broker`                           | Model broker, spend reservations, egress coordination, tenant MCP   |
+| `crates/veg-broker`                           | Model broker, usage accounting, egress coordination, tenant MCP   |
 | `crates/veg-publisher`                        | Host git remote and bound GitHub publisher                          |
 | `crates/veg-hub`                              | Owner API, fleet MCP, relays, push, rollups                         |
 | `crates/veg-cli`                              | The `veg` CLI                                                       |

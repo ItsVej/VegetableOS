@@ -154,7 +154,7 @@ the same node operation lock immediately before approval/execution; stale
 revisions and all legacy queue IDs are ineligible. Do not consume old queue files.
 
 The hub uses `systemd-run --expand-environment=no` for every node control call,
-including prepare-template. The image already requires systemd >=257 in
+including workspace start operations. The image already requires systemd >=257 in
 `image/checks/cliproxyapi.sh`; this option exists since 254. Local systemd 262
 round-trips literal `$$` and `${X}` unchanged.
 

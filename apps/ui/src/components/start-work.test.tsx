@@ -8,7 +8,6 @@ const setup: Setup = {
   defaults: { size_gib: 64, vcpu: 4, memory_gib: 8 },
   capacity: { size_gib: 100, vcpu: 8, memory_gib: 16 },
   workspaces: [],
-  templates: {},
   chatgpt: { state: "not started", reason: "Sign in on the hub" },
   github: { state: "in progress", reason: "Provisioning publisher" },
   t3: { state: "unavailable", reason: "Create a workspace first" },
@@ -19,7 +18,7 @@ it("shows each state with its reason and an explicit action", () => {
   expect(screen.getAllByText("Optional")).toHaveLength(2);
   expect(screen.getByText("In progress")).toBeVisible();
   expect(screen.getByText("Needs setup")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Set up template" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Create workspace" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
   expect(action).toHaveBeenCalledWith("New workspace");
 });
@@ -29,7 +28,6 @@ it("collapses on the critical path even when optional connections are unavailabl
     chatgpt: { state: "done", reason: "" },
     github: { state: "unavailable", reason: "" },
     t3: { state: "in progress", reason: "" },
-    templates: { coding: { workspace: "demo" } },
     workspaces: [{ name: "demo", state: "Running" }],
   };
   const action = vi.fn();
@@ -42,7 +40,6 @@ it("does not report a stopped template workspace as completed work", () => {
     <Checklist
       data={{
         ...setup,
-        templates: { coding: { workspace: "demo" } },
         workspaces: [{ name: "demo", state: "Stopped" }],
       }}
       action={vi.fn()}
@@ -50,7 +47,7 @@ it("does not report a stopped template workspace as completed work", () => {
   );
   expect(screen.queryByText(/All set/)).toBeNull();
   expect(screen.queryByText("Running")).toBeNull();
-  expect(screen.getByRole("button", { name: "Start a task" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Start workspace" })).toBeEnabled();
 });
 it.each(["idle", "waiting", "verified", "failed", "expired"] as const)("renders device login %s", (state) => {
   const act = vi.fn();
@@ -95,7 +92,6 @@ it("puts the controlled panel in its row and labels a running task honestly", ()
     <Checklist
       data={{
         ...setup,
-        templates: { coding: { workspace: "demo" } },
         workspaces: [{ name: "demo", state: "Running" }],
       }}
       action={vi.fn()}
@@ -543,59 +539,10 @@ it("lists every workspace in the T3 step, not only the first", async () => {
   vi.unstubAllGlobals();
 });
 
-it("guides first-template creation on the first-work path", async () => {
-  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
-    if (options?.method === "POST") {
-      return { ok: true, json: async () => ({ status: "prepared" }) };
-    }
-    return {
-      ok: true,
-      json: async () =>
-        url === "/owner/nodes"
-          ? [{ node: "one", name: "Carrot", state: "Ready" }]
-          : url.endsWith("/start-work")
-            ? {
-                ...setup,
-                templates: {},
-                workspaces: [{ name: "alpha", state: "Running" }],
-              }
-            : [],
-    };
-  });
-  vi.stubGlobal("fetch", fetcher);
-  try {
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <StartWork />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Set up template" }));
-    expect(screen.getByText(/Tasks run inside an existing workspace VM/)).toBeVisible();
-    expect(screen.getByLabelText("Machine")).toHaveValue("one");
-    expect(screen.getByLabelText("Workspace")).toHaveValue("alpha");
-    fireEvent.change(screen.getByLabelText("Template name"), { target: { value: "coding" } });
-    fireEvent.click(screen.getByRole("button", { name: "Prepare task template" }));
-    expect(await screen.findByRole("link", { name: "Review in Approvals" })).toHaveAttribute(
-      "href",
-      "/approvals",
-    );
-    expect(fetcher).toHaveBeenCalledWith(
-      "/owner/nodes/one/templates/coding",
-      expect.objectContaining({
-        method: "POST",
-        body: JSON.stringify({ workspace: "alpha" }),
-      }),
-    );
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
 it("clarifies external client connection and provides SSH copy tools", async () => {
   const customSetup: Setup = {
     ...setup,
     workspaces: [{ name: "demo", state: "Running" }],
-    templates: { coding: { workspace: "demo" } },
   };
   vi.stubGlobal(
     "fetch",
@@ -623,80 +570,10 @@ it("clarifies external client connection and provides SSH copy tools", async () 
   }
 });
 
-it("validates template name with canonical rules and aria-invalid in start-work", async () => {
-  const customSetup: Setup = {
-    ...setup,
-    workspaces: [{ name: "demo", state: "Running" }],
-    templates: {},
-  };
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (path: string) => {
-      if (path === "/owner/nodes")
-        return new Response(JSON.stringify([{ node: "hub", name: "Hub", state: "Ready" }]));
-      if (path === "/owner/approvals") return new Response(JSON.stringify([]));
-      return new Response(JSON.stringify(customSetup));
-    }),
-  );
-  try {
-    render(
-      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-        <StartWork />
-      </QueryClientProvider>,
-    );
-    fireEvent.click(await screen.findByRole("button", { name: "Set up template" }));
-    const input = screen.getByLabelText("Template name");
-    expect(input).toBeVisible();
-    expect(screen.getByText(/1–40 characters: starts with a lowercase letter/)).toBeVisible();
-
-    // Leading digit
-    fireEvent.change(input, { target: { value: "1task" } });
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(
-      screen.getByText("Template name must start with a lowercase letter (a–z), not a digit."),
-    ).toBeVisible();
-    expect(
-      screen.getByText(/Cannot prepare: Template name must start with a lowercase letter/),
-    ).toBeVisible();
-
-    // Trailing hyphen
-    fireEvent.change(input, { target: { value: "task-" } });
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(
-      screen.getByText("Template name must end with a lowercase letter or digit (cannot end with a hyphen)."),
-    ).toBeVisible();
-
-    // Uppercase
-    fireEvent.change(input, { target: { value: "Task" } });
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(
-      screen.getByText("Template name must be lowercase (uppercase letters are not allowed)."),
-    ).toBeVisible();
-
-    // Whitespace
-    fireEvent.change(input, { target: { value: "task 1" } });
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByText("Template name cannot contain spaces or whitespace.")).toBeVisible();
-
-    // Over 40
-    fireEvent.change(input, { target: { value: "a".repeat(41) } });
-    expect(input).toHaveAttribute("aria-invalid", "true");
-    expect(screen.getByText("Template name cannot exceed 40 characters (currently 41).")).toBeVisible();
-
-    // Valid
-    fireEvent.change(input, { target: { value: "task-1" } });
-    expect(input).toHaveAttribute("aria-invalid", "false");
-    expect(document.getElementById("start-task-template-error")).toBeNull();
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
 it("discloses supported desktop client requirement before task investment and links official docs", async () => {
   const customSetup: Setup = {
     ...setup,
     workspaces: [{ name: "demo", state: "Running" }],
-    templates: {},
   };
   vi.stubGlobal(
     "fetch",

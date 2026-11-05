@@ -134,7 +134,7 @@ pub(crate) fn status() -> Result<Value, String> {
     let template_status = crate::workspace::template_fingerprint();
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"templates":crate::panic::read_templates().unwrap_or_default(),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"On your computer, run veg workspace ssh-config NAME --install to safely configure ~/.ssh/config, then open veg-workspace-NAME in T3 Code or your SSH desktop client. The hub is a jump host only."}}),
+        json!({"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"On your computer, run veg workspace ssh-config NAME --install to safely configure ~/.ssh/config, then open veg-workspace-NAME in T3 Code or your SSH desktop client. The hub is a jump host only."}}),
     )
 }
 fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {
@@ -337,24 +337,21 @@ fn route_parameters(
             "max_workspaces":16,
             "workspace_concurrency":4,
             "upstream_total_seconds":1800,
-            "task_limit":{"dollars_micros":0,"tokens":1_000_000,"requests":100},
-            "day_limit":{"dollars_micros":0,"tokens":10_000_000,"requests":1000},
             "default_output_tokens":8192,
             "max_output_tokens":131_072,
             "max_input_tokens":131_072
         }),
     };
     if !config.is_object()
-        || [
-            "task_limit",
-            "day_limit",
-            "max_output_tokens",
-            "max_input_tokens",
-        ]
-        .iter()
-        .any(|k| config.get(k).is_none())
+        || ["max_output_tokens", "max_input_tokens"]
+            .iter()
+            .any(|k| config.get(k).is_none())
     {
-        return Err("broker quotas unavailable".into());
+        return Err("broker request limits unavailable".into());
+    }
+    if let Some(object) = config.as_object_mut() {
+        object.remove("task_limit");
+        object.remove("day_limit");
     }
     config["route"] = json!("subscription");
     config["upstream"] = json!("http://127.0.0.1:8317");
@@ -546,8 +543,6 @@ fn absent_route_has_exact_canonical_config_and_valid_broker_policy() {
         "route":"subscription","upstream":"http://127.0.0.1:8317",
         "credential_file":"/var/lib/vegetableos/cliproxyapi/broker-key",
         "models":[veg_common::DEFAULT_MODEL],"price_micros":0,
-        "task_limit":{"dollars_micros":0,"tokens":1_000_000,"requests":100},
-        "day_limit":{"dollars_micros":0,"tokens":10_000_000,"requests":1000},
         "default_output_tokens":8192,"max_output_tokens":131_072,"max_input_tokens":131_072
     });
     assert_eq!(
@@ -602,6 +597,8 @@ fn absent_route_refuses_appearing_config_and_day_or_limit_drift() {
     // Existing configuration retains every non-route setting and the original parameter shape.
     let existing = route_parameters(Some(changed.to_string().as_bytes()), 20758).unwrap();
     assert_eq!(existing.len(), 2);
+    changed.as_object_mut().unwrap().remove("task_limit");
+    changed.as_object_mut().unwrap().remove("day_limit");
     assert_eq!(existing["broker_config"], changed.to_string());
 }
 #[test]
@@ -609,7 +606,7 @@ fn route_binds_previous_bytes_and_retains_quotas() {
     let a=br#"{"task_limit":{"tokens":5},"day_limit":{"tokens":10},"max_output_tokens":100,"max_input_tokens":1000}"#;
     let p = route_parameters(Some(a), 1).unwrap();
     let c: Value = serde_json::from_str(&p["broker_config"]).unwrap();
-    assert_eq!(c["task_limit"]["tokens"], 5);
+    assert!(c.get("task_limit").is_none());
     assert_eq!(c["upstream"], "http://127.0.0.1:8317");
     let mut b = a.to_vec();
     b.push(b' ');
@@ -687,7 +684,7 @@ fn bootstrap_requires_truly_absent_state_and_reinstalled_config_keeps_quotas() {
     let params = route_parameters(Some(old.to_string().as_bytes()), 456).unwrap();
     assert!(!params.contains_key("previous_state"));
     let new: Value = serde_json::from_str(&params["broker_config"]).unwrap();
-    assert_eq!(new["task_limit"]["tokens"], 234_567);
+    assert!(new.get("task_limit").is_none());
     assert_eq!(new["epoch_day"], 123);
 }
 
@@ -865,13 +862,7 @@ fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
     );
     let new: Value = serde_json::from_str(&parameters["broker_config"]).unwrap();
     assert_eq!(new["models"], json!([veg_common::DEFAULT_MODEL]));
-    for key in [
-        "task_limit",
-        "day_limit",
-        "max_output_tokens",
-        "max_input_tokens",
-        "epoch_day",
-    ] {
+    for key in ["max_output_tokens", "max_input_tokens", "epoch_day"] {
         assert_eq!(new[key], old[key]);
     }
     assert_eq!(

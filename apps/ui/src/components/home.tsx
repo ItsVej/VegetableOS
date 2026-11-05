@@ -4,7 +4,6 @@ import { type Assertion, api, type Queue, request } from "@/lib/api";
 import { useMachines } from "@/lib/machines";
 import { saveCredentialId } from "@/lib/passkey";
 import { scrollToHashOnce } from "@/lib/scroll-once";
-import { TEMPLATE_NAME_RULE, validateTemplateName } from "@/lib/template-name";
 import { getUnknownOutcomeAdvisory } from "@/lib/unknown-advisory";
 import { Adoption } from "@/routes/adopt/-adopt";
 import { ApprovalScreen, affectedResourceLink } from "./approval";
@@ -79,24 +78,8 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
   const [approvalLink, setApprovalLink] = useState<{ href: string; label: string } | null>(null);
   const [selectedApproval, setSelectedApproval] = useState<string | null>(null);
   const [node, setNode] = useState("");
-  const [name, setName] = useState("");
-  const [nameTouched, setNameTouched] = useState(false);
-  const nameValidation = validateTemplateName(name);
-  const nameError = (nameTouched || name.length > 0) && !nameValidation.valid ? nameValidation.error : null;
-  const [templateWorkspace, setTemplateWorkspace] = useState("");
-  const [template, setTemplate] = useState('{\n  "workspace": ""\n}');
   const [error, setError] = useState("");
-  const nodeWorkspaces = useQuery({
-    queryKey: ["start-work", node],
-    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`),
-    enabled: !!node,
-    retry: false,
-  });
-  const availableWorkspaces: string[] = Array.isArray(
-    (nodeWorkspaces.data as { workspaces?: { name: string }[] })?.workspaces,
-  )
-    ? (nodeWorkspaces.data as { workspaces: { name: string }[] }).workspaces.map((w) => w.name)
-    : [];
+
   const queue = useQuery({
     queryKey: ["approvals"],
     queryFn: api.queue,
@@ -127,12 +110,6 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
     window.addEventListener("hashchange", selectHash);
     return () => window.removeEventListener("hashchange", selectHash);
   }, [queue.data, selectedApproval]);
-  const templates = useQuery({
-    queryKey: ["templates", node],
-    queryFn: () => api.get("/owner/nodes/{node}/templates", node),
-    enabled: !!node,
-    retry: false,
-  });
   const paused = useQuery({
     queryKey: ["paused-tasks", node],
     queryFn: () => api.get("/owner/nodes/{node}/paused-tasks", node),
@@ -182,21 +159,10 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
   }, [machines.data, node]);
 
   useEffect(() => {
-    if (availableWorkspaces.length === 1 && !templateWorkspace) {
-      setTemplateWorkspace(availableWorkspaces[0] ?? "");
-      setTemplate(JSON.stringify({ workspace: availableWorkspaces[0] }, null, 2));
-    }
-  }, [availableWorkspaces, templateWorkspace]);
-
-  useEffect(() => {
     if (area !== "settings") return;
     if (typeof window !== "undefined") {
       const hash = window.location.hash;
-      if (hash === "#templates" || hash === "#template-builder") {
-        const target = document.getElementById("template-name") || document.getElementById("templates");
-        target?.scrollIntoView({ behavior: "smooth" });
-        target?.focus();
-      } else if (hash === "#advanced-recovery" || hash === "#owner") {
+      if (hash === "#advanced-recovery" || hash === "#owner") {
         const details = document.getElementById("advanced-recovery") as HTMLDetailsElement | null;
         if (details) details.open = true;
         const target = document.getElementById(hash.slice(1));
@@ -226,53 +192,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
     setError("");
     setBusy(true);
     try {
-      if (thaw) {
-        await api.post("/owner/nodes/{node}/thaw", node);
-      } else {
-        const validation = validateTemplateName(name);
-        if (!validation.valid) {
-          throw new Error(validation.error || TEMPLATE_NAME_RULE);
-        }
-        const canonicalName = name;
-        if (!nodeWorkspaces.isSuccess) {
-          throw new Error(
-            "Workspace listing unavailable for this machine. Cannot verify workspace existence.",
-          );
-        }
-        if (availableWorkspaces.length === 0) {
-          throw new Error(
-            "No workspaces exist on this machine. Create a workspace first before preparing a template.",
-          );
-        }
-        let parsed: unknown;
-        try {
-          parsed = JSON.parse(template);
-        } catch {
-          throw new Error(
-            'Template JSON is invalid. It must be valid JSON matching {"workspace": "workspace-name"}.',
-          );
-        }
-        if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
-          throw new Error('Template must be a JSON object matching {"workspace": "workspace-name"}.');
-        }
-        const keys = Object.keys(parsed);
-        if (keys.length !== 1 || keys[0] !== "workspace") {
-          throw new Error("Template must contain only the 'workspace' field.");
-        }
-        const ws = (parsed as { workspace: unknown }).workspace;
-        if (typeof ws !== "string" || !ws.trim()) {
-          throw new Error("Template must specify a non-empty string workspace name.");
-        }
-        const canonicalWs = ws.trim();
-        if (!availableWorkspaces.includes(canonicalWs)) {
-          throw new Error(
-            `Workspace "${canonicalWs}" does not exist on ${machineName(node)}. Select an existing workspace.`,
-          );
-        }
-        await api.post("/owner/nodes/{node}/templates/{name}", node, canonicalName, {
-          workspace: canonicalWs,
-        });
-      }
+      if (thaw) await api.post("/owner/nodes/{node}/thaw", node);
       await client.invalidateQueries({ queryKey: ["approvals"] });
       setApprovalStatus("Ready to review in Approvals.");
     } catch (e) {
@@ -440,68 +360,51 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
           <Notifications />
           <Bot />
 
-          <section id="templates" className="card template-builder" aria-labelledby="templates-title">
-            <h2 id="templates-title">Task templates</h2>
-            <p>
-              Task templates map a task name to its bounded workspace VM. Starting a task powers on the chosen
-              workspace VM under this template. You give work to the assistant inside that workspace using a
-              supported client (such as T3 Code or your connected client). Every template change requires
-              passkey approval. Prepare a change here, then{" "}
-              <a href="/approvals">review and sign it in Approvals</a>.
-            </p>
-            {approvalStatus && (
-              <div role="status" className="delivery-status">
-                <p>
-                  {approvalStatus}
-                  {approvalLink && (
-                    <>
-                      {" "}
-                      <a href={approvalLink.href} className="underline font-medium">
-                        {approvalLink.label} &rarr;
-                      </a>
-                    </>
-                  )}
-                </p>
-                {approvalDiagnostics && (
-                  <details className="delivery-diagnostics">
-                    <summary>Delivery diagnostics</summary>
-                    <pre>{approvalDiagnostics}</pre>
-                  </details>
+          {approvalStatus && (
+            <div role="status" className="delivery-status">
+              <p>
+                {approvalStatus}
+                {approvalLink && (
+                  <>
+                    {" "}
+                    <a href={approvalLink.href} className="underline font-medium">
+                      {approvalLink.label} &rarr;
+                    </a>
+                  </>
                 )}
-              </div>
-            )}
-            <label htmlFor="node">Machine identity</label>
-            <select
-              id="node"
-              value={node}
-              disabled={busy}
-              onChange={(e) => {
-                setNode(e.target.value);
-                setTemplateWorkspace("");
-              }}
-            >
-              {!node && <option value="">Select a machine</option>}
+              </p>
+              {approvalDiagnostics && (
+                <details className="delivery-diagnostics">
+                  <summary>Delivery diagnostics</summary>
+                  <pre>{approvalDiagnostics}</pre>
+                </details>
+              )}
+            </div>
+          )}
+          <label>
+            Machine identity
+            <select value={node} onChange={(e) => setNode(e.target.value)}>
+              <option value="">Select a machine</option>
               {Array.isArray(machines.data) &&
                 machines.data.map((m) => (
                   <option key={m.node} value={m.node}>
                     {machineName(m.node)} ({m.node})
                   </option>
                 ))}
-              {node && !(Array.isArray(machines.data) && machines.data.some((m) => m.node === node)) && (
-                <option key={node} value={node}>
-                  {machineName(node)} ({node})
-                </option>
-              )}
             </select>
-            {templates.error && <p role="alert">Templates unavailable: {String(templates.error)}</p>}
-            {templates.data !== undefined && (
-              <pre>
-                Template listing from the hub — review every field before signing.{"\n"}
-                {JSON.stringify(templates.data, null, 2)}
-              </pre>
-            )}
+          </label>
+          <details id="advanced-recovery" className="card advanced-recovery">
+            <summary id="advanced-recovery-title">Advanced · Recovery and passkeys</summary>
+            <div className="actions" style={{ marginTop: "1rem" }}>
+              <Button variant="outline" disabled={busy || !node} onClick={() => prepare(true)}>
+                Prepare thaw (passkey required)
+              </Button>
+            </div>
             <h3>Paused tasks</h3>
-            <p>Clearing a pause requires a fresh passkey approval. Existing quotas still apply.</p>
+            <p>
+              Clearing a pause requires a fresh passkey approval. Workspaces remain paused until explicitly
+              cleared.
+            </p>
             {paused.isFetching && <p role="status">Loading paused tasks…</p>}
             {paused.error && <p role="alert">Paused tasks unavailable: {String(paused.error)}</p>}
             {Array.isArray(paused.data) &&
@@ -515,165 +418,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
                     </Button>
                   </div>
                 ))}
-            <div className="template-builder-form">
-              <h3>Create or update a template</h3>
-              <label htmlFor="template-name">Template name</label>
-              <input
-                id="template-name"
-                placeholder="e.g. backend-dev"
-                value={name}
-                disabled={busy}
-                maxLength={40}
-                aria-describedby={`template-name-rule${nameError ? " template-name-error" : ""}`}
-                aria-invalid={Boolean(nameError)}
-                onBlur={() => setNameTouched(true)}
-                onChange={(e) => {
-                  setName(e.target.value);
-                  setNameTouched(true);
-                }}
-              />
-              <small id="template-name-rule" className="muted">
-                {TEMPLATE_NAME_RULE}
-              </small>
-              {nameError && (
-                <p
-                  id="template-name-error"
-                  role="alert"
-                  className="text-xs text-destructive mt-1 font-medium"
-                >
-                  {nameError}
-                </p>
-              )}
-              <label htmlFor="template-workspace">Workspace</label>
-              <select
-                id="template-workspace"
-                value={templateWorkspace}
-                disabled={
-                  busy ||
-                  !node ||
-                  nodeWorkspaces.isPending ||
-                  !nodeWorkspaces.isSuccess ||
-                  availableWorkspaces.length === 0
-                }
-                onChange={(e) => {
-                  const ws = e.target.value;
-                  setTemplateWorkspace(ws);
-                  setTemplate(JSON.stringify({ workspace: ws }, null, 2));
-                }}
-              >
-                {!node && <option value="">Select a machine first</option>}
-                {node && nodeWorkspaces.isPending && <option value="">Loading workspaces…</option>}
-                {node && nodeWorkspaces.isError && <option value="">Failed to load workspaces</option>}
-                {node && nodeWorkspaces.isSuccess && availableWorkspaces.length === 0 && (
-                  <option value="">No workspaces found on this machine</option>
-                )}
-                {node && nodeWorkspaces.isSuccess && availableWorkspaces.length > 1 && (
-                  <option value="">Select an existing workspace</option>
-                )}
-                {node &&
-                  nodeWorkspaces.isSuccess &&
-                  availableWorkspaces.map((w) => (
-                    <option key={w} value={w}>
-                      {w}
-                    </option>
-                  ))}
-              </select>
-              {node &&
-                nodeWorkspaces.isSuccess &&
-                templateWorkspace &&
-                !availableWorkspaces.includes(templateWorkspace) && (
-                  <div
-                    role="alert"
-                    className="template-recovery-note mt-2 p-2 rounded border border-amber-500/40 bg-amber-500/10 text-sm"
-                  >
-                    <p>
-                      <strong>Workspace not available:</strong> Workspace &ldquo;{templateWorkspace}&rdquo;
-                      does not exist on {machineName(node)}.
-                    </p>
-                    <p className="mt-1">
-                      To recover, recreate workspace &ldquo;{templateWorkspace}&rdquo; on {machineName(node)},
-                      or select an existing workspace above to update this template.
-                    </p>
-                  </div>
-                )}
-              <details className="advanced-template-json">
-                <summary>Advanced · Custom template JSON</summary>
-                <label htmlFor="template-body">Complete template (JSON)</label>
-                <p className="muted">
-                  Enforced schema: <code>{`{"workspace": "workspace-name"}`}</code>.
-                </p>
-                <textarea
-                  id="template-body"
-                  value={template}
-                  disabled={busy}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setTemplate(val);
-                    try {
-                      const parsed = JSON.parse(val);
-                      if (
-                        parsed &&
-                        typeof parsed === "object" &&
-                        !Array.isArray(parsed) &&
-                        Object.keys(parsed).length === 1 &&
-                        typeof (parsed as { workspace?: unknown }).workspace === "string"
-                      ) {
-                        const ws = (parsed as { workspace: string }).workspace;
-                        if (availableWorkspaces.includes(ws)) {
-                          setTemplateWorkspace(ws);
-                        }
-                      }
-                    } catch {}
-                  }}
-                />
-              </details>
-              <div className="actions">
-                <Button
-                  disabled={
-                    busy ||
-                    !node ||
-                    !nameValidation.valid ||
-                    !templateWorkspace ||
-                    !nodeWorkspaces.isSuccess ||
-                    !availableWorkspaces.includes(templateWorkspace)
-                  }
-                  onClick={() => prepare(false)}
-                >
-                  {busy ? "Preparing…" : "Prepare template change"}
-                </Button>
-              </div>
-              {(!node ||
-                !nameValidation.valid ||
-                !templateWorkspace ||
-                !nodeWorkspaces.isSuccess ||
-                !availableWorkspaces.includes(templateWorkspace)) && (
-                <p className="text-xs text-muted-foreground mt-1" role="status">
-                  {!node
-                    ? "Select a machine first."
-                    : !name
-                      ? "Enter a template name to prepare a template change."
-                      : !nameValidation.valid
-                        ? `Cannot prepare: ${nameValidation.error}`
-                        : !nodeWorkspaces.isSuccess
-                          ? "Workspace listing unavailable for this machine."
-                          : !templateWorkspace
-                            ? "Select a workspace to link to this template."
-                            : !availableWorkspaces.includes(templateWorkspace)
-                              ? "Selected workspace is not available on this machine."
-                              : null}
-                </p>
-              )}
-            </div>
             {error && <p role="alert">{error}</p>}
-          </section>
-
-          <details id="advanced-recovery" className="card advanced-recovery">
-            <summary id="advanced-recovery-title">Advanced · Templates, recovery and passkeys</summary>
-            <div className="actions" style={{ marginTop: "1rem" }}>
-              <Button variant="outline" disabled={busy || !node} onClick={() => prepare(true)}>
-                Prepare thaw (passkey required)
-              </Button>
-            </div>
             <h3>Containment</h3>
             <p>Frost stops work immediately. Thaw is a separate passkey-approved action.</p>
             <div className="actions">
@@ -870,7 +615,7 @@ function QueueCard({
   const [signing, setSigning] = useState(false);
   const [done, setDone] = useState(false);
   const op = row.canonical.operation;
-  const canRecreate = ["workspace-create", "model-route", "template-edit"].includes(op.kind);
+  const canRecreate = ["workspace-create", "model-route"].includes(op.kind);
   async function recreate() {
     setBusy(true);
     setError("");
@@ -879,12 +624,6 @@ function QueueCard({
       if (op.kind === "workspace-create")
         await request("POST", `${base}/workspaces`, JSON.parse(op.parameters.workspace ?? "null"));
       else if (op.kind === "model-route") await request("POST", `${base}/model-route`);
-      else
-        await request(
-          "POST",
-          `${base}/templates/${encodeURIComponent(op.target)}`,
-          JSON.parse(op.parameters.template ?? "null"),
-        );
       await refresh();
       dismiss();
     } catch (e) {

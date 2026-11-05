@@ -175,7 +175,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             verb.as_str(),
             "adoption-fence"
                 | "panic"
-                | "templates"
                 | "start-work-status"
                 | "workspace-access-status"
                 | "prepare-model-route"
@@ -261,7 +260,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                     && matches!(
                         a.operation.kind.as_str(),
                         "thaw"
-                            | "template-edit"
                             | "egress"
                             | "publish"
                             | "restore"
@@ -278,16 +276,12 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                     )
             })
         }
-        [verb, name, body] if verb == "prepare-template" => {
-            crate::workspace::validate_name(name).is_ok()
-                && serde_json::from_str::<Value>(body)
-                    .map_err(|_| ())
-                    .and_then(|v| crate::fleet_mcp::resolve_template(v).map_err(|_| ()))
-                    .is_ok()
-        }
         // Existing fleet MCP uses this same relay. It has no approve/restore/thaw verb.
         [fleet, verb] if fleet == "fleet" => {
-            matches!(verb.as_str(), "nodes" | "status" | "list_tasks" | "panic")
+            matches!(
+                verb.as_str(),
+                "nodes" | "status" | "list_workspaces" | "panic"
+            )
         }
         [fleet, verb, body]
             if fleet == "fleet"
@@ -299,8 +293,11 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             serde_json::from_str::<veg_node::changes::Request>(body).is_ok()
         }
         [fleet, verb, name] if fleet == "fleet" => {
-            matches!(verb.as_str(), "start_task" | "stop_task" | "checkpoint")
+            matches!(verb.as_str(), "start_work" | "stop_work" | "checkpoint")
                 && crate::workspace::validate_name(name).is_ok()
+        }
+        [fleet, verb, name, prompt] if fleet == "fleet" && verb == "start_work" => {
+            crate::workspace::validate_name(name).is_ok() && veg_common::valid_work_prompt(prompt)
         }
         [fleet, verb, after, limit] if fleet == "fleet" && verb == "ledger_query" => {
             after.parse::<i64>().is_ok_and(|n| n >= 0)
@@ -653,16 +650,14 @@ mod tests {
         for args in [
             vec!["adoption-fence"],
             vec!["panic"],
-            vec!["templates"],
             vec!["prepare-thaw"],
             vec!["paused-tasks"],
             vec!["bot-status"],
-            vec!["prepare-template", "build", r#"{"workspace":"ws-build"}"#],
             vec!["request-bot", "{}"],
             vec!["fleet", "panic"],
             vec!["prepare-clear-pause", "task"],
-            vec!["fleet", "start_task", "build"],
-            vec!["fleet", "stop_task", "build"],
+            vec!["fleet", "start_work", "build"],
+            vec!["fleet", "stop_work", "build"],
             vec!["fleet", "checkpoint", "build"],
             vec!["fleet", "ledger_query", "0", "50"],
         ] {
@@ -670,7 +665,6 @@ mod tests {
         }
         for kind in [
             "thaw",
-            "template-edit",
             "egress",
             "publish",
             "restore",

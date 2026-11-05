@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "dbd001229d8a5be77e704084cdadd9fe7d74ea745431cc8c4ff0b19caacc953a",
+  "grammar_sha256": "e1c289680525fc0c298667da4771fa0e9b9e3d652867de4734ce98b6ac2edd2b",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -21,12 +21,6 @@
     },
     "adoption-mint": {
       "writes": ["/var/lib/vegetableos/adoption-mints.jsonl"],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "templates": {
-      "writes": ["/run/vegetableos/operation.lock"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -78,17 +72,6 @@
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
-    },
-    "prepare-template": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/var/lib/vegetableos/ledger.sqlite"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": [],
-      "validation": "Closed workspace-only template schema and workspace name are validated before issuing a pending approval; no new effects."
     },
     "prepare-workspace": {
       "writes": [
@@ -152,19 +135,6 @@
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
-    },
-    "apply/template-edit": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization/owner.sqlite3",
-        "/var/lib/vegetableos/ledger.sqlite",
-        "/var/lib/vegetableos",
-        "/run/vegetableos"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": [],
-      "validation": "Closed workspace-only template schema is revalidated before approval consumption and persistence; no new effects."
     },
     "apply/workspace-create": {
       "writes": [
@@ -294,47 +264,6 @@
     "fleet/ledger_query": {
       "writes": [],
       "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "fleet/list_tasks": {
-      "writes": ["/run/vegetableos/operation.lock"],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "fleet/start_task": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos-egress",
-        "/var/lib/vegetableos/runtime-profiles",
-        "/var/lib/vegetableos/snapshots",
-        "/etc/ssh/vegetableos-jump.staged",
-        "/etc/ssh/sshd_config.staged",
-        "/etc/ssh/vegetableos-jump.conf",
-        "/etc/ssh/vegetableos-jump.previous",
-        "/etc/ssh/.veg-node-<pid>",
-        "/etc/vegetableos/egress/workspaces/t3-connect",
-        "/var/lib/vegetableos/mcp-<project>.json",
-        "/var/lib/vegetableos/.tmp<random>"
-      ],
-      "services": ["reload sshd.service (start only)"],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "fleet/stop_task": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos-egress",
-        "/var/lib/vegetableos/runtime-profiles",
-        "/var/lib/vegetableos/snapshots",
-        "/etc/ssh/vegetableos-jump.staged",
-        "/etc/ssh/sshd_config.staged",
-        "/etc/ssh/vegetableos-jump.conf",
-        "/etc/ssh/vegetableos-jump.previous",
-        "/etc/ssh/.veg-node-<pid>"
-      ],
-      "services": ["reload sshd.service (start only)"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -686,6 +615,51 @@
       ],
       "kernel_modules": [],
       "sysctl_writes": []
+    },
+    "fleet/start_work": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>",
+        "/etc/vegetableos/egress/workspaces/t3-connect",
+        "/var/lib/vegetableos/mcp-<project>.json",
+        "/var/lib/vegetableos/.tmp<random>",
+        "/var/lib/vegetableos/task-templates.json",
+        "/var/lib/vegetableos/ledger.sqlite"
+      ],
+      "services": ["reload sshd.service (start only)"],
+      "kernel_modules": [],
+      "sysctl_writes": [],
+      "validation": "Normal lifecycle checks and operator exclusion. Log and remove obsolete mappings. After successful start, record an optional prompt of at most 8192 UTF-8 bytes in one untrusted work_prompt ledger row; no agent delivery in T61. Prompts must be nonempty and contain no controls except tabs/line breaks. Remote fleet agents use the root-only fleet-start-stdin entry point, keeping data out of argv."
+    },
+    "fleet/stop_work": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>"
+      ],
+      "services": ["reload sshd.service (start only)"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "fleet/list_workspaces": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": [],
+      "validation": "Read-only Incus query without the lifecycle lock; at most 50 workspace names and states. Obsolete mappings are removed at fleet-agent startup or first start_work, never by status polling."
     }
   },
   "boot_only": {

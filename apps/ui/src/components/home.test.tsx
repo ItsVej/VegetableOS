@@ -124,6 +124,7 @@ it("lists paused tasks and prepares a clear-pause approval without applying it",
     </QueryClientProvider>,
   );
   expect(await screen.findByRole("option", { name: "node-a (node-a)" })).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Advanced · Recovery and passkeys"));
   fireEvent.change(screen.getByLabelText("Machine identity"), { target: { value: "node-a" } });
   expect(await screen.findByText("Task_1 — paused")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Prepare clear pause for Task_1" }));
@@ -157,6 +158,7 @@ it("shows preparation failure and leaves the task paused", async () => {
     </QueryClientProvider>,
   );
   expect(await screen.findByRole("option", { name: "node-a (node-a)" })).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Advanced · Recovery and passkeys"));
   fireEvent.change(screen.getByLabelText("Machine identity"), { target: { value: "node-a" } });
   fireEvent.click(await screen.findByRole("button", { name: "Prepare clear pause for task" }));
   expect(await screen.findByText(/Hub error 409/)).toBeVisible();
@@ -243,7 +245,7 @@ it("keeps selection by ID across refreshes, ignores a stale hash, and clears a r
   history.replaceState(null, "", "/");
 });
 
-it.each(["workspace-create", "model-route", "template-edit", "thaw"])(
+it.each(["workspace-create", "model-route", "thaw"])(
   "expired %s cannot approve and can be dismissed or prepared again",
   async (kind) => {
     const operation = {
@@ -576,65 +578,6 @@ it("does not mistake missing connection observations for disconnected accounts",
   );
   expect((await screen.findAllByText("Status unavailable")).length).toBe(3);
   expect(screen.getByRole("link", { name: "Manage ChatGPT" })).toHaveAttribute("href", "/#start-work");
-});
-
-it("validates template names with full rules, aria attributes, and specific disabled reasons", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url === "/owner/nodes")
-        return { ok: true, json: async () => [{ node: "node-a", name: "Basil", state: "ready" }] };
-      if (url.includes("/start-work"))
-        return { ok: true, json: async () => ({ workspaces: [{ name: "workspace-1" }] }) };
-      return { ok: true, json: async () => [] };
-    }),
-  );
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <Home area="settings" />
-    </QueryClientProvider>,
-  );
-  const input = await screen.findByLabelText("Template name");
-  expect(input).toBeVisible();
-  expect(screen.getByText(/1–40 characters: starts with a lowercase letter/)).toBeVisible();
-
-  // Test leading digit
-  fireEvent.change(input, { target: { value: "1task" } });
-  expect(input).toHaveAttribute("aria-invalid", "true");
-  expect(
-    screen.getByText("Template name must start with a lowercase letter (a–z), not a digit."),
-  ).toBeVisible();
-  expect(screen.getByText(/Cannot prepare: Template name must start with a lowercase letter/)).toBeVisible();
-
-  // Test trailing hyphen
-  fireEvent.change(input, { target: { value: "task-" } });
-  expect(input).toHaveAttribute("aria-invalid", "true");
-  expect(
-    screen.getByText("Template name must end with a lowercase letter or digit (cannot end with a hyphen)."),
-  ).toBeVisible();
-
-  // Test uppercase
-  fireEvent.change(input, { target: { value: "Task" } });
-  expect(input).toHaveAttribute("aria-invalid", "true");
-  expect(
-    screen.getByText("Template name must be lowercase (uppercase letters are not allowed)."),
-  ).toBeVisible();
-
-  // Test whitespace
-  fireEvent.change(input, { target: { value: "task one" } });
-  expect(input).toHaveAttribute("aria-invalid", "true");
-  expect(screen.getByText("Template name cannot contain spaces or whitespace.")).toBeVisible();
-
-  // Test over 40 chars
-  fireEvent.change(input, { target: { value: "a".repeat(41) } });
-  expect(input).toHaveAttribute("aria-invalid", "true");
-  expect(screen.getByText("Template name cannot exceed 40 characters (currently 41).")).toBeVisible();
-
-  // Test valid name
-  fireEvent.change(input, { target: { value: "task-one" } });
-  expect(input).toHaveAttribute("aria-invalid", "false");
-  expect(screen.queryByText(/Template name/)).toBeVisible();
-  expect(document.getElementById("template-name-error")).toBeNull();
 });
 
 it("reports T3 status truthfully as Ready to connect and displays connection checklist", async () => {

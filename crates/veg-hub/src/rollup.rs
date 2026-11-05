@@ -55,6 +55,7 @@ pub async fn run<T: Send + 'static>(
                     "on_battery" => AlertKind::OnBattery,
                     "battery_low" => AlertKind::BatteryLow,
                     "memory_pressure" => AlertKind::Memory,
+                    // Historical decoding only: decision 64 retired spending ceilings and alerts.
                     "spend_near_ceiling" => AlertKind::Spend,
                     "stuck_vm" => AlertKind::Stuck,
                     "node_offline" | "node" => AlertKind::Offline,
@@ -582,7 +583,7 @@ mod tests {
             db.ingest("node", &sample, t).unwrap();
         }
         let active = db.query("node", None).unwrap()["active_alerts"].clone();
-        assert_eq!(active.as_array().unwrap().len(), 6);
+        assert_eq!(active.as_array().unwrap().len(), 5);
         let pool = active
             .as_array()
             .unwrap()
@@ -631,7 +632,6 @@ mod tests {
             "node_recovered",
             "pool_recovered",
             "memory_pressure_recovered",
-            "spend_near_ceiling_recovered",
             "stuck_vm_recovered",
         ] {
             assert!(history.iter().any(|a| a.rule == rule));

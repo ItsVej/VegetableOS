@@ -1,7 +1,7 @@
 # Start work from Canopy
 
 Today lists setup steps using node-reported state, with persistent New workspace
-and Start a task actions on Machines. Unknown/unreachable state never becomes
+and Start workspace actions on Machines. Unknown/unreachable state never becomes
 success. There is no browser storage flag that grants authority.
 
 ## Implemented paths
@@ -10,7 +10,7 @@ All owner endpoints inherit verified Access identity and the five-minute live
 passkey session. Sessions do not approve operations.
 
 - `GET /owner/nodes/{node}/start-work`: closed `start-work-status` control,
-  host capacity, bounded workspace metadata and existing owner templates.
+  host capacity, bounded workspace metadata and existing workspaces.
 - `POST /owner/nodes/{node}/workspaces`: closed `prepare-workspace` control,
   unknown-field-rejecting request (name, installed template version, disk GiB,
   vCPU and memory GiB). The node validates capacity/pool admission and issues a
@@ -18,11 +18,8 @@ passkey session. Sessions do not approve operations.
   operation relay. The node checks target, destination, canonical parameters,
   panic, resource capacity and admission again before consuming the passkey.
   Creation leaves the VM stopped. No template or egress policy is created.
-- `POST /owner/nodes/{node}/templates/{name}/start`: existing closed
-  `fleet start_task NAME` control. Only a stored owner template can resolve the
-  existing workspace. Its normal panic, snapshot recovery, quota, network and
-  token checks apply. No additional approval is needed to start within this
-  envelope. Template creation/edit remains a separate passkey operation.
+- `POST /owner/nodes/{node}/workspaces/{name}/start`: starts an existing approved workspace through normal panic, restore, admission, network and token checks. Stop uses the matching `/stop` endpoint.
+- Fleet MCP `start_work` names a workspace directly; no task template or budget approval exists. An optional prompt (at most 8192 UTF-8 bytes) is recorded as untrusted ledger data only. Agent delivery follows in #VOBP9T62.
 
 Workspace defaults are 64 GiB thin-provisioned `/workspace`, 4 vCPU and 8 GiB
 memory. The form caps defaults by node capacity and pool free bytes; root
@@ -52,15 +49,8 @@ failed login into success. Sign-in leaves the adapter stopped.
 On a fresh install it creates the broker configuration; no manual config is
 needed. Approval says “Turn on ChatGPT for agents: creates the model broker with
 these limits”, shows the limits plainly and the exact config under Technical details.
-Defaults are 1,000,000 tokens / 100 requests per task and 10,000,000 tokens /
-1,000 requests per UTC day across all tasks, with 131,072 maximum input and output
-tokens and 8,192 default output tokens. State uses `/var/lib/vegetableos/broker`,
-workspace markers `/var/lib/vegetableos/snapshots`, and the guest listener
-`10.231.0.1:8444` matches the bridge fence. The first accounting epoch is today
-(UTC Unix seconds / 86400). See [broker defaults and later limit changes](operations/broker.md).
-Existing configurations retain all limits and non-route settings. If the installed model list differs
-from the current default, Canopy shows **Update ChatGPT** instead of connected. Review and approve
-the existing model-route operation with your passkey; it installs the new model while keeping quotas.
+Per-request bounds remain 131,072 input and output tokens, with 8,192 default output tokens. These are request safety limits, not spending ceilings. There are no per-workspace or daily budgets or spend reservations (decision 64). State uses `/var/lib/vegetableos/broker`, workspace markers `/var/lib/vegetableos/snapshots`, and listener `10.231.0.1:8444`.
+Existing configuration keeps request limits and non-route settings; legacy `task_limit` and `day_limit` fields are ignored by the broker. Model-route changes still need a passkey.
 Update the route before setting up Assistant. If Assistant was already installed, its bound broker
 config digest changes: renewal fails closed and you must prepare Assistant setup again.
 It binds the exact replacement broker config and a digest of the previous bytes
@@ -128,9 +118,9 @@ and T3 SSH pairing. No live credentials or SSH were used during implementation.
 ## Review round 1 behaviour
 
 The critical path is ChatGPT, workspace, then task. T3 and GitHub are optional.
-A running template workspace is labelled Running, never proof that work finished.
+A running workspace is labelled Running, never proof that work finished.
 When ChatGPT is connected and a task is running, the checklist collapses to a
-connected-status line with New workspace and Start a task actions. Stopping that
+connected-status line with New workspace and Start workspace actions. Stopping that
 task brings the checklist back; no durable task-completion claim is made.
 Panels expand within their row and return focus to their action when closed.
 
@@ -191,12 +181,12 @@ required before production use; automated fence/API checks do not replace it.
 Setup acceptance also probes the actual fleet MCP initialization and a bounded
 16-output-token Codex request through the guest capability and host proxies. A
 refusal keeps chat ingress disabled. This request uses the approved task/day
-budgets; it does not certify future subscription availability.
+request limits; it does not certify future subscription availability.
 
 ## Connect a workspace to T3 mobile
 
 In the machine workspace list select **Enable T3 Connect**, then review and sign in Approvals.
-Approval stops that workspace; start it again using its approved task template. SSH or T3 Code
+Approval stops that workspace; start it again from its workspace actions. SSH or T3 Code
 into the workspace as ubuntu, install T3 if needed (`curl -fsSL https://t3.codes/install.sh | sh`),
 run `t3 connect login --headless`, approve the browser device code, then run `t3 up --connect`.
 Download access expires after one hour. To renew it in Canopy, disable then enable

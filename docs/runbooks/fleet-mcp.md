@@ -3,7 +3,7 @@
 `POST https://vegos.lodekennes.com/mcp` is a stateless Streamable HTTP MCP
 endpoint (protocol `2025-03-26`, JSON responses; GET/SSE is not required).
 Every tool requires an exact `node`. It exposes only `nodes`, `status`,
-`list_tasks`, `start_task`, `stop_task`, `checkpoint`, `ledger_query`, `metrics`
+`list_workspaces`, `start_work`, `stop_work`, `checkpoint`, `ledger_query`, `metrics`
 and `panic`. `metrics` reads monitoring's seven-day rollups for exactly the
 requested node on the hub, without using the command relay. Service identity plus
 per-client bearer authentication grants fleet read access; tokens have no separate
@@ -110,24 +110,14 @@ in the remote workspace or its T3 runtime. Use a distinct token per client.
 Verify `initialize`, `tools/list`, then `tools/call`:
 
 ```json
-{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_task","arguments":{"node":"veg-xps-01","template":"project-check"}}}
+{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"start_work","arguments":{"node":"veg-xps-01","workspace":"project-check"}}}
 ```
 
-Unknown tools and extra arguments, including prompts, commands, image names,
-assertions and policy, are rejected. No MCP method can issue tokens, edit a
-template, approve, change budgets or egress, restore or thaw.
+Unknown tools and extra arguments, including commands, image names, assertions and policy, are rejected. `start_work` accepts `node`, `workspace` and an optional `prompt` of at most 8192 UTF-8 bytes. Prompts are untrusted ledger data, never shell input; delivery to an agent follows in #VOBP9T62. Fleet MCP cannot approve, change workspace setup or egress, restore or thaw.
 
-## Node template and transport boundary
+## Workspace and transport boundary
 
-The current node template adapter accepts an owner-approved template of exactly
-`{"workspace":"project"}`. It starts that **already provisioned** workspace
-through the existing lifecycle checks; it does not select an image, create a VM,
-run arbitrary guest commands or alter broker/egress/credential policy. The task
-handle is the workspace name. `stop_task` stops it; `checkpoint` uses the existing
-node-limited tenant checkpoint retention class. `list_tasks` lists at most 50
-supported template/task bindings, not a guest job scheduler or execution status.
-Unsupported template schemas fail closed. Template changes still use the owner
-API and node-verified passkey operation.
+`start_work` starts an existing workspace through normal panic, restore, admission and lifecycle checks. It cannot select an image, create a VM or start the operator/assistant project. `stop_work` stops the workspace; `checkpoint` keeps the tenant retention class. `list_workspaces` reports workspaces. The obsolete node `task-templates.json` store is logged then removed at fleet-agent startup or first `start_work`; its fixed name-to-workspace mappings carry no policy or data to migrate. Removal is idempotent. No spending ceilings or reservations remain; model usage stays in the ledger and tenant MCP exposes read-only `usage`.
 
 All tools except `metrics` use the same node relay as the owner API. **The inherited Phase 4
 relay supports only the enrolled local node through root-local systemd control;
@@ -152,7 +142,7 @@ The hub audit ledger describes relay decisions, not an assertion of guest truth.
 ## Acceptance remaining
 
 Unit tests cover signed service-vs-owner identity, bearer mixing, closed tools
-and arguments, durable revocation/rate budgets, audit records and node template
+and arguments, durable revocation/rate budgets, audit records and workspace
 rejection. Live Access application routing, credential delivery in workstation
 Claude Code/Codex/T3, Incus lifecycle/checkpoint/panic and remote-node mTLS require
 operator/bench validation. No hardware or browser evidence is claimed here.
@@ -167,7 +157,7 @@ loud journal error but does not prevent containment; the hub attempts the
 outcome audit after the relay even if the admission audit failed.
 
 Pre- and post-dispatch tool records include the validated node and, where
-applicable, template or task identifier. Calls missing an id are refused before
+applicable, workspace identifier. Calls missing an id are refused before
 any allowed admission record. Bad bearer-token audit writes are limited to one
 per Access service identity per minute; the next observed minute includes the
 previous window's suppressed count (no periodic background flush).
@@ -177,11 +167,11 @@ and `operationCompleted`, rather than a bare HTTP 503. This means the operation
 may already have changed node state: do not automatically retry. Oversized
 responses also report that dispatch occurred. Ledger pages replace individually
 oversized rows with an explicit `truncated` marker retaining id and trust, so
-clients can advance the cursor. `stop_task` and `checkpoint` accept any valid
-workspace name, including workspaces not started from a template; both only
+clients can advance the cursor. `stop_work` and `checkpoint` accept any valid
+workspace name,  both only
 narrow the envelope.
 
-Repeating `start_task` on a running workspace refreshes network registration,
+Repeating `start_work` on a running workspace refreshes network registration,
 network configuration and T3 owner SSH keys. The node checks the exact delivered
 broker binding: a live token keeps its task ID and absolute expiry and reports
 "already running; token unchanged". A dead token (including expiry or panic
@@ -199,3 +189,7 @@ Hubs that imported an Assistant identity before the MCP ingress route existed mu
 run `veg cloudflare setup --operator-access` (or the root identity importer)
 before rerunning `veg-node init --hub`. Init otherwise renders a changed tunnel
 configuration and turns the tunnel off until the new configuration is acknowledged.
+
+After upgrading, refresh existing guest templates/veg-guest to advertise the read-only `usage` tool. Older guests still advertise the removed `budget` tool, which is refused; their model requests remain supported. Prompt records use one untrusted `work_prompt` row per successful workspace start, storing the full UTF-8 prompt as bounded hex data.
+
+Work prompts must be nonempty, at most 8192 UTF-8 bytes, and contain no control characters except tabs and line breaks. Remote node dispatch sends their JSON on stdin, never as process arguments. The root-only stdin entry point applies the same closed fleet control validation.

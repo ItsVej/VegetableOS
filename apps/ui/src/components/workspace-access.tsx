@@ -25,7 +25,7 @@ export function workspaceReach(pairs: AccessPair[], source: string): string[] {
   return queue.slice(1).sort();
 }
 export const accessWarning =
-  "Agents in the source get everything the target can do. That includes its task token (model access and budget, tenant tools, outgoing workspace permissions), its approved egress and T3 sign-in, and its files and any credentials stored in it. Access chains: A → B plus B → C lets A reach C.";
+  "Agents in the source get everything the target can do. That includes its task token (model access, tenant tools, outgoing workspace permissions), its approved egress and T3 sign-in, and its files and any credentials stored in it. Access chains: A → B plus B → C lets A reach C.";
 const blank: AccessPair = {
   source: "",
   target: "",

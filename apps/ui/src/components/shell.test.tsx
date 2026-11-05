@@ -88,7 +88,7 @@ it("retains the public credential identifier on Settings remount", async () => {
   for (let i = 0; i < 2; i++) {
     mount("/settings");
     await screen.findByRole("heading", { name: "Settings" });
-    fireEvent.click(screen.getByText("Advanced · Templates, recovery and passkeys"));
+    fireEvent.click(screen.getByText("Advanced · Recovery and passkeys"));
     expect(screen.getByLabelText(/Pinned public credential ID/)).toHaveValue("AQ");
     cleanup();
   }

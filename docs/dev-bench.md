@@ -175,3 +175,5 @@ Installed nodes use the configured non-root owner user and `sudo`, as described
 in [owner access and migration](owner-user.md). The disposable `xtask devvm`
 root login above remains a development-only transport and does not describe
 installed-node access.
+
+Workspace work uses fleet MCP `start_work` / `stop_work` directly (decision 64), without task templates or spending budgets. Model usage remains read-only in the ledger.

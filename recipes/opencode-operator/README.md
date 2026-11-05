@@ -148,8 +148,8 @@ checks validate the exact fence and API contract, without claiming a live bench 
 
 Setup acceptance also probes the actual fleet MCP initialization and a bounded
 16-output-token Codex request through the guest capability and host proxies. A
-refusal keeps chat ingress disabled. This request uses the approved task/day
-budgets; it does not certify future subscription availability.
+refusal keeps chat ingress disabled. Model usage is recorded per workspace, without spending budgets (decision 64);
+this does not certify future subscription availability.
 
 ### Assistant access identity
 
@@ -178,7 +178,7 @@ No tunnel or DNS rotation occurs in this mode; no hub block is written.
 Rerunning rotates the service-token secret in place and replaces the local
 operator bearer, revoking its predecessor. The bearer has the fleet MCP's
 closed read/task/checkpoint/change-proposal operations, excluding fleet panic;
-it cannot approve, restore, thaw, edit policy or raise budgets. Both credentials
+it cannot approve, restore, thaw, edit policy or workspace setup. Both credentials
 stay on the hub. The importer binds the identity to the installed owner
 hostname, team and email, writes `/etc/vegetableos/operator-fleet.json` as root
 with mode 0600. It also renders the exact UI hostname's `/mcp` and `/mcp/...`

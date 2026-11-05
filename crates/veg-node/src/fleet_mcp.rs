@@ -3,16 +3,26 @@ use crate::workspace as ws;
 use serde_json::{Value, json};
 use std::path::Path;
 use veg_common::ledger::Ledger;
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Template {
-    workspace: String,
-}
-pub(crate) fn resolve_template(value: Value) -> Result<String, String> {
-    let t: Template = serde_json::from_value(value)
-        .map_err(|_| "unsupported task template; expected a fixed workspace")?;
-    ws::validate_name(&t.workspace)?;
-    Ok(t.workspace)
+/// Root-only relay entry point: prompt data never appears in process arguments.
+pub(crate) fn start_from_stdin() -> Result<Value, String> {
+    use std::io::Read;
+    if crate::init::effective_uid()? != "0" {
+        return Err("control requires root".into());
+    }
+    let mut body = String::new();
+    std::io::stdin()
+        .take(65_537)
+        .read_to_string(&mut body)
+        .map_err(|e| e.to_string())?;
+    if body.len() > 65_536 {
+        return Err("work request too large".into());
+    }
+    let args: Vec<String> = serde_json::from_str(&body).map_err(|_| "invalid work request")?;
+    if !matches!(args.as_slice(), [fleet, action, _, _] if fleet == "fleet" && action == "start_work")
+    {
+        return Err("expected workspace start with prompt".into());
+    }
+    crate::control::dispatch_relay(&args)
 }
 pub(crate) fn run(args: &[String]) -> Result<Value, String> {
     match args {
@@ -33,35 +43,19 @@ pub(crate) fn run(args: &[String]) -> Result<Value, String> {
                 json!({"node":node["node_id"],"panic":Path::new("/var/lib/vegetableos/panic.json").try_exists().map_err(|e|e.to_string())?}),
             )
         }
-        [action] if action == "list_tasks" => {
-            // Also sampled every 30 seconds by the fleet agent.
-            let _lock = ws::operation_lock_within(std::time::Duration::from_secs(2))?;
-            let templates = crate::panic::read_templates()?;
-            let mut tasks = Vec::new();
-            for (name, t) in templates.into_iter().take(50) {
-                if let Ok(workspace) = resolve_template(t) {
-                    tasks.push(json!({"template":name,"task":workspace}));
-                }
-            }
-            Ok(json!({"tasks":tasks,"limit":50}))
+        [action] if action == "list_workspaces" => {
+            let instances = crate::incus::api("GET", "/instances?recursion=1", None, false)?
+                .ok_or("workspace listing unavailable")?;
+            Ok(json!({"workspaces":workspace_summaries(&instances)?}))
         }
-        [action, template] if action == "start_task" => {
-            ws::validate_name(template)?;
-            let _lock = ws::operation_lock()?;
-            let value = crate::panic::read_templates()?
-                .remove(template)
-                .ok_or("unknown owner-defined template")?;
-            let workspace = resolve_template(value)?;
-            // Never create an image or change resource limits, egress or host credentials.
-            // Starting an existing workspace performs all normal node panic/recovery checks.
-            ws::allow_command(&["start".into(), workspace.clone()])?;
-            ws::lifecycle("start", &workspace)?;
-            Ok(json!({"task":workspace,"template":template,"status":"started"}))
+        [action, workspace] if action == "start_work" => start_work(workspace, None),
+        [action, workspace, prompt] if action == "start_work" => {
+            start_work(workspace, Some(prompt))
         }
-        [action, task] if action == "stop_task" || action == "checkpoint" => {
+        [action, task] if action == "stop_work" || action == "checkpoint" => {
             ws::validate_name(task)?;
             ws::run(&[
-                if action == "stop_task" {
+                if action == "stop_work" {
                     "stop"
                 } else {
                     "tenant-checkpoint"
@@ -69,7 +63,7 @@ pub(crate) fn run(args: &[String]) -> Result<Value, String> {
                 .into(),
                 task.clone(),
             ])?;
-            Ok(json!({"task":task,"status":"ok"}))
+            Ok(json!({"workspace":task,"status":"ok"}))
         }
         [action, after, limit] if action == "ledger_query" => {
             let after = after.parse::<i64>().map_err(|_| "invalid cursor")?;
@@ -84,6 +78,54 @@ pub(crate) fn run(args: &[String]) -> Result<Value, String> {
         [action] if action == "panic" => crate::panic::panic_node(),
         _ => Err("unknown fleet operation or invalid arguments".into()),
     }
+}
+fn start_work(workspace: &str, prompt: Option<&String>) -> Result<Value, String> {
+    ws::validate_name(workspace)?;
+    if prompt.is_some_and(|p| !veg_common::valid_work_prompt(p)) {
+        return Err("invalid prompt: nonempty text up to 8192 UTF-8 bytes, no controls except tabs and line breaks".into());
+    }
+    let _lock = ws::operation_lock()?;
+    crate::panic::remove_task_templates()?;
+    ws::allow_command(&["start".into(), workspace.into()])?;
+    // Canonical workspace identity excludes the operator/assistant project.
+    ws::checked_instance(workspace)?;
+    ws::lifecycle("start", workspace)?;
+    if let Some(prompt) = prompt {
+        let mut ledger = Ledger::open(Path::new(veg_common::ledger::DEFAULT_PATH))?;
+        record_prompt(&mut ledger, workspace, prompt)?;
+    }
+    Ok(
+        json!({"workspace":workspace,"status":"started","prompt_delivery":"ledger-only; agent delivery follows in VOBP9T62"}),
+    )
+}
+fn workspace_summaries(instances: &Value) -> Result<Vec<Value>, String> {
+    Ok(instances
+        .as_array()
+        .ok_or("invalid workspace listing")?
+        .iter()
+        .filter_map(|row| {
+            let name = row["name"].as_str()?.strip_prefix("ws-")?;
+            ws::validate_name(name).ok()?;
+            Some(json!({"name":name,"state":row["status"]}))
+        })
+        .take(50)
+        .collect())
+}
+fn record_prompt(ledger: &mut Ledger, workspace: &str, prompt: &str) -> Result<(), String> {
+    if !veg_common::valid_work_prompt(prompt) {
+        return Err("invalid work prompt".into());
+    }
+    ledger.append(
+        "local",
+        "fleet",
+        veg_common::ledger::Trust::Untrusted,
+        veg_common::ledger::Payload::WorkPrompt {
+            workspace: workspace.into(),
+            prompt_hex: veg_common::identity::hex(prompt.as_bytes()),
+        },
+        None,
+    )?;
+    Ok(())
 }
 fn ledger_query(path: &Path, owner: (u32, u32), after: i64, limit: u32) -> Result<Value, String> {
     let rows = Ledger::open_read_only_owned(path, owner)?.page(after, limit)?;
@@ -121,20 +163,27 @@ mod tests {
             assert!(serde_json::from_str::<veg_node::changes::Request>(body).is_err());
         }
     }
-    #[test]
-    fn template_cannot_select_a_command_or_image() {
-        assert_eq!(
-            resolve_template(json!({"workspace":"demo"})).unwrap(),
-            "demo"
-        );
-        for t in [
-            json!({}),
-            json!({"workspace":"../demo"}),
-            json!({"workspace":"demo","command":"id"}),
-            json!({"image":"x"}),
-            json!({"workspace":"demo","assertion":{}}),
-        ] {
-            assert!(resolve_template(t).is_err());
-        }
-    }
+}
+
+#[test]
+fn prompts_are_one_bounded_untrusted_record_and_summaries_are_minimal() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let m = dir.path().metadata().unwrap();
+    let mut ledger = Ledger::open_owned(
+        &dir.path().join("private/ledger.sqlite"),
+        (m.uid(), m.gid()),
+    )
+    .unwrap();
+    let prompt = "🫛\n$(never execute)".repeat(400);
+    let prompt = &prompt[..prompt.floor_char_boundary(8192.min(prompt.len()))];
+    record_prompt(&mut ledger, "demo", prompt).unwrap();
+    let rows = ledger.records_for_actor("fleet").unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].trust, veg_common::ledger::Trust::Untrusted);
+    assert!(
+        matches!(&rows[0].data, veg_common::ledger::Payload::WorkPrompt {prompt_hex, ..} if *prompt_hex == veg_common::identity::hex(prompt.as_bytes()))
+    );
+    assert!(record_prompt(&mut ledger, "demo", &"x".repeat(8193)).is_err());
+    assert_eq!(workspace_summaries(&json!([{"name":"op-operator"},{"name":"ws-demo","status":"Running","repository_binding":{"repository":"private/repo"}}])).unwrap(), vec![json!({"name":"demo","state":"Running"})]);
 }

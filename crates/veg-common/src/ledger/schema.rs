@@ -79,6 +79,8 @@ pub(super) const MIGRATIONS: &[&str] = &[
     "SELECT 1;",
     // Comparison phase and host-local owner-view description.
     "SELECT 1;",
+    "INSERT INTO record_kinds VALUES ('usage');",
+    "INSERT INTO record_kinds VALUES ('work_prompt');",
 ];
 
 pub(super) fn migrate(conn: &mut Connection) -> Result<(), super::OpenError> {

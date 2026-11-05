@@ -45,7 +45,7 @@ printf '[Service]\nEnvironment=VEG_TENANT_DEV_NODE=itest-node\n' > /etc/systemd/
 python3 - <<'CONFIG'
 import json, pathlib, time
 p=pathlib.Path('/var/lib/vegetableos'); pathlib.Path('/run/tenant-test').mkdir(mode=0o700)
-c=dict(state_dir=str(p/'broker'),workspace_dir='/var/lib/vegetableos/snapshots',epoch_day=int(time.time())//86400,listen='127.0.0.1:8444',upstream=None,credential_file=None,route='subscription',models=['gpt-test'],price_micros=1,task_limit=dict(dollars_micros=100000,tokens=100000,requests=100),day_limit=dict(dollars_micros=100000,tokens=100000,requests=100),max_output_tokens=1024,max_input_tokens=4096)
+c=dict(state_dir=str(p/'broker'),workspace_dir='/var/lib/vegetableos/snapshots',epoch_day=int(time.time())//86400,listen='127.0.0.1:8444',upstream=None,credential_file=None,route='subscription',models=['gpt-test'],price_micros=1,max_output_tokens=1024,max_input_tokens=4096)
 path=pathlib.Path('/etc/vegetableos/broker/config.json');path.write_text(json.dumps(c));path.chmod(0o600)
 CONFIG
 mkdir -p /var/lib/vegetableos/workspaces /var/lib/vegetableos/snapshots

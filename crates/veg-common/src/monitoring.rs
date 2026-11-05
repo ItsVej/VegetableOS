@@ -21,6 +21,7 @@ pub const KEYS: &[&str] = &[
     "network_sent_bytes",
     "pool_data_percent",
     "pool_metadata_percent",
+    // Historical decoding only: decision 64 retired spending ceilings and alerts.
     "spend_percent",
     "metrics_missing",
 ];

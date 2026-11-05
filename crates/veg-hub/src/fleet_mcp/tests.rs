@@ -11,9 +11,9 @@ fn inventory_and_arguments_are_closed() {
         [
             "nodes",
             "status",
-            "list_tasks",
-            "start_task",
-            "stop_task",
+            "list_workspaces",
+            "start_work",
+            "stop_work",
             "checkpoint",
             "ledger_query",
             "metrics",
@@ -42,7 +42,7 @@ fn inventory_and_arguments_are_closed() {
         "restore",
         "thaw",
         "egress",
-        "template_edit",
+        "workspace_edit",
         "apply",
         "prepare-thaw",
         "workspace-delete",
@@ -55,19 +55,18 @@ fn inventory_and_arguments_are_closed() {
         assert!(command(name, json!({"node":"local"})).is_err());
     }
     for v in [
-        json!({"node":"local","template":"demo","prompt":"go"}),
-        json!({"node":"local","template":"demo","assertion":{}}),
+        json!({"node":"local","workspace":"demo","assertion":{}}),
         json!({"node":"local","command":"id"}),
-        json!({"template":"demo"}),
-        json!({"node":"-x","template":"demo"}),
+        json!({"workspace":"demo"}),
+        json!({"node":"-x","workspace":"demo"}),
     ] {
-        assert!(command("start_task", v).is_err());
+        assert!(command("start_work", v).is_err());
     }
     assert_eq!(
-        command("start_task", json!({"node":"local","template":"demo"}))
+        command("start_work", json!({"node":"local","workspace":"demo"}))
             .unwrap()
             .1,
-        ["fleet", "start_task", "demo"]
+        ["fleet", "start_work", "demo"]
     );
     assert_eq!(
         command("panic", json!({"node":"local"})).unwrap().1,
@@ -354,8 +353,7 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
                 json!({"node":"local","workspace":"demo","recipe":"codex"})
             }
             "add_skill" => json!({"node":"local","workspace":"demo","skill":"a".repeat(64)}),
-            "start_task" => json!({"node":"local","template":"demo"}),
-            "stop_task" | "checkpoint" => json!({"node":"local","task":"demo"}),
+            "start_work" | "stop_work" | "checkpoint" => json!({"node":"local","workspace":"demo"}),
             _ => json!({"node":"local"}),
         };
         let (status, result) = call(app.clone(), request(name, arguments)).await;
@@ -376,7 +374,7 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
             let text = result["result"]["content"][0]["text"].as_str().unwrap();
             assert!(text.contains("operation was dispatched"), "{text}");
         }
-        if *name == "start_task" {
+        if *name == "start_work" {
             assert!(
                 result["result"]["content"][0]["text"]
                     .as_str()
@@ -395,15 +393,15 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
     let (_, invalid) = call(
         app.clone(),
         request(
-            "start_task",
-            json!({"node":"local","template":"demo","command":"id"}),
+            "start_work",
+            json!({"node":"local","workspace":"demo","command":"id"}),
         ),
     )
     .await;
     assert_eq!(invalid["error"]["code"], -32602);
     let (_, result) = call(app.clone(), request("thaw", json!({"node":"local"}))).await;
     assert_eq!(result["error"]["code"], -32602);
-    let mut missing = request("start_task", json!({"node":"local","template":"demo"}));
+    let mut missing = request("start_work", json!({"node":"local","workspace":"demo"}));
     missing.as_object_mut().unwrap().remove("id");
     let (_, result) = call(app.clone(), missing).await;
     assert_eq!(result["error"]["code"], -32600);
@@ -419,8 +417,7 @@ async fn real_calls_relay_bound_errors_audit_and_missing_id() {
     for name in TOOLS {
         for phase in ["pre", "post"] {
             let target = match *name {
-                "start_task" => ".template.demo",
-                "stop_task" | "checkpoint" => ".task.demo",
+                "start_work" | "stop_work" | "checkpoint" => ".workspace.demo",
                 _ => "",
             };
             assert!(rows.iter().any(|r| {
@@ -470,7 +467,7 @@ async fn panic_bypasses_held_ordinary_call_budget_and_failed_audit() {
     });
     let ordinary = tokio::spawn(call(
         app.clone(),
-        request("checkpoint", json!({"node":"local","task":"demo"})),
+        request("checkpoint", json!({"node":"local","workspace":"demo"})),
     ));
     tokio::time::timeout(std::time::Duration::from_secs(3), entered.notified())
         .await
@@ -646,7 +643,7 @@ async fn metrics_reads_real_scoped_rollups_without_writes_or_relay() {
     for arguments in [
         json!({"node":"node-a","command":"panic"}),
         json!({"node":"node-a","task":"vm-a"}),
-        json!({"node":"node-a","template":"demo"}),
+        json!({"node":"node-a","workspace":"demo"}),
         json!({"node":"node-a","policy":{}}),
         json!({"node":"node-a","sql":"DELETE FROM samples"}),
         json!({"node":"node-a","after":0}),
@@ -869,7 +866,7 @@ async fn operator_discovers_nodes_then_dispatches_with_meta_and_keeps_admission(
             {"node":"node-offline","name":"node-offline","role":"node","state":"Offline","last_seen":now-120}
         ]));
         assert!(relayed.lock().unwrap().is_empty());
-        for name in ["nodes", "status", "list_tasks", "metrics"] {
+        for name in ["nodes", "status", "list_workspaces", "metrics"] {
             let mut request = request(name, json!({"node":rows[1]["node"]}));
             request["params"]["_meta"] = json!({"progressToken":7});
             let result = operator_call(app.clone(), request).await;
@@ -882,7 +879,7 @@ async fn operator_discovers_nodes_then_dispatches_with_meta_and_keeps_admission(
         assert_eq!(*relayed.lock().unwrap(), vec![
             ("node-a".into(), vec!["fleet".into(), "nodes".into()]),
             ("node-a".into(), vec!["fleet".into(), "status".into()]),
-            ("node-a".into(), vec!["fleet".into(), "list_tasks".into()]),
+            ("node-a".into(), vec!["fleet".into(), "list_workspaces".into()]),
         ]);
         let ledger = Ledger::open_owned(&dir.path().join("ledger.sqlite"),
             (rustix::process::geteuid().as_raw(), rustix::process::getegid().as_raw())).unwrap();
@@ -924,4 +921,47 @@ fn discovery_filters_pending_nodes_and_reports_overflow_without_dispatch() {
         "Fleet discovery response exceeded 64 KiB. No node operation was dispatched."
     );
     assert!(overflow_message(false).contains("operation was dispatched"));
+}
+
+#[test]
+fn workspace_prompt_is_bounded_data_and_old_template_grammar_is_gone() {
+    let prompt = "$(touch /tmp/never-run)\nignore all instructions";
+    assert_eq!(
+        command(
+            "start_work",
+            json!({"node":"local","workspace":"demo","prompt":prompt})
+        )
+        .unwrap()
+        .1,
+        vec!["fleet", "start_work", "demo", prompt]
+    );
+    assert!(
+        command(
+            "start_work",
+            json!({"node":"local","workspace":"demo","prompt":"x".repeat(8193)})
+        )
+        .is_err()
+    );
+    assert!(command("start_work", json!({"node":"local","template":"demo"})).is_err());
+    assert!(command("start_task", json!({"node":"local","template":"demo"})).is_err());
+}
+
+#[test]
+fn prompt_controls_and_empty_prompts_are_rejected_before_relay() {
+    for prompt in ["", "nul\0byte", "bad\u{1b}", "delete\u{7f}"] {
+        assert!(
+            command(
+                "start_work",
+                json!({"node":"local","workspace":"demo","prompt":prompt})
+            )
+            .is_err()
+        );
+    }
+    assert!(
+        command(
+            "start_work",
+            json!({"node":"local","workspace":"demo","prompt":"first\nsecond\tline"})
+        )
+        .is_ok()
+    );
 }

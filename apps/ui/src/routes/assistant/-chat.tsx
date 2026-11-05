@@ -80,8 +80,8 @@ export function Transcript({ parts }: { parts: Part[] }) {
                   {
                     read_metrics: "Looked at machine metrics",
                     list_nodes: "Looked at your machines",
-                    list_tasks: "Looked at tasks",
-                    start_task: "Requested a task",
+                    list_workspaces: "Looked at workspaces",
+                    start_work: "Started a workspace",
                   } as Record<string, string>
                 )[part.tool ?? ""] ?? "Looked up information")
               : "Assistant";

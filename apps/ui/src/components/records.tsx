@@ -24,21 +24,21 @@ export function TaskList() {
     queryKey: ["tasks"],
     queryFn: () =>
       request("GET", "/owner/tasks") as Promise<
-        { node: string; items: { task?: string; template?: string }[] }[]
+        { node: string; items: { name?: string; state?: string }[] }[]
       >,
     retry: false,
   });
   return (
     <section>
       <h2>Workspaces and tasks</h2>
-      <p>Owner-defined task templates. This listing does not report running state.</p>
+      <p>Workspaces on your machines.</p>
       {tasks.error && <p role="status">Task listing unavailable.</p>}
       <ul>
         {Array.isArray(tasks.data) &&
           tasks.data.flatMap((n) =>
             (Array.isArray(n.items) ? n.items : []).map((t) => (
-              <li key={`${n.node}-${t.task}-${t.template}`}>
-                {t.task ?? "Workspace"} · {n.node} · {t.template ?? "Task template"}
+              <li key={`${n.node}-${t.name}-${t.state}`}>
+                {t.name ?? "Workspace"} · {n.node} · {t.state ?? "Workspace state"}
               </li>
             )),
           )}

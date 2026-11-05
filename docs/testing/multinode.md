@@ -12,7 +12,7 @@ LAN is exercised.
 
 On the installed fleet, after adoption and activation, verify in Canopy that
 both machines have their selected names and state. Call fleet MCP `status`,
-`list_tasks` and a template-defined `start_task` for each exact internal node ID.
+`list_workspaces` and a workspace-scoped `start_work` for each exact internal node ID.
 Verify the selected node executes and the other node remains unchanged. Submit
 an owner assertion to the other node and verify its node-side verifier refuses.
 Disconnect one machine for 120 seconds: Canopy must show Offline and control

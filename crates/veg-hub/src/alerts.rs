@@ -12,9 +12,6 @@ pub fn rules(sample: &Sample) -> Vec<(String, &'static str)> {
     if at("memory_psi", 10.0) {
         alerts.push((String::new(), "memory_pressure"));
     }
-    if at("spend_percent", 90.0) {
-        alerts.push((String::new(), "spend_near_ceiling"));
-    }
     if at("snapshot_tick_age_seconds", 7200.0) {
         alerts.push((String::new(), "snapshots_stale"));
     }
@@ -50,7 +47,6 @@ mod tests {
             ("pool_metadata_percent", 80.0, "pool"),
             ("memory_psi", 10.0, "memory_pressure"),
             ("snapshot_tick_age_seconds", 7200.0, "snapshots_stale"),
-            ("spend_percent", 90.0, "spend_near_ceiling"),
         ] {
             let mut s = Sample::default();
             s.host.insert(key.into(), threshold - 0.01);

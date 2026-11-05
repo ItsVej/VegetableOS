@@ -63,9 +63,8 @@ states!(ApprovalState: Pending, Verified, Rejected, Expired, Consumed);
 states!(SnapshotKind: Clean, Crash);
 states!(SnapshotEvent: Created, Pruned, RestoreStarted, Restored, RestoreFailed);
 
-/// Integer millionths of a US dollar avoid floating-point budget rounding.
-/// Quotas and amounts describe this event, not a mutable balance. The broker
-/// must enforce transitions and ceilings atomically in its own policy layer.
+/// Append-only observations and decisions. Reservation and budget variants remain
+/// solely for historical records; decision 64 removed spending admission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -74,6 +73,15 @@ states!(SnapshotEvent: Created, Pruned, RestoreStarted, Restored, RestoreFailed)
     deny_unknown_fields
 )]
 pub enum Payload {
+    WorkPrompt {
+        workspace: String,
+        prompt_hex: String,
+    },
+    Usage {
+        workspace: String,
+        request: String,
+        tokens: Option<u64>,
+    },
     TenantRequest {
         task: String,
         request_digest: String,
@@ -295,6 +303,16 @@ impl Payload {
         {
             return Err("invalid untrusted tenant request".into());
         }
+        if let Self::WorkPrompt { prompt_hex, .. } = self
+            && (trust != Trust::Untrusted
+                || prompt_hex.len() > 16384
+                || !prompt_hex.len().is_multiple_of(2)
+                || !prompt_hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        {
+            return Err("invalid untrusted work prompt".into());
+        }
         let value = serde_json::to_value(self).map_err(|e| e.to_string())?;
         for (key, value) in value["payload"].as_object().ok_or("invalid payload")? {
             if let Some(s) = value.as_str() {
@@ -304,7 +322,7 @@ impl Payload {
                             && s.len() <= 512
                             && s.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
                     }
-                    "body_hex" => true, // Validated above with a separate bounded hex grammar.
+                    "body_hex" | "prompt_hex" => true, // Validated above with a separate bounded hex grammar.
                     "repo" => repository(s),
                     "branch" => branch(s),
                     _ => identifier(s),

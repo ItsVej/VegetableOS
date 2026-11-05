@@ -100,7 +100,7 @@ impl Broker {
         }
         let allowed: &[&str] = match r.tool.as_str() {
             "metrics" => &["workspace"],
-            "status" | "checkpoint" | "budget" | "list_workspace_peers" => &[],
+            "status" | "checkpoint" | "usage" | "list_workspace_peers" => &[],
             "run_in_workspace" => &["target", "command", "cwd", "timeout_seconds"],
             "request_egress" => &["host", "expires_utc"],
             "request_publish" => &["repo", "branch", "expected_head", "new_head"],
@@ -122,8 +122,8 @@ impl Broker {
             "status" => Ok(
                 json!({"workspace":workspace,"task":task,"active":self.binding(token, &workspace, &task).is_ok(),"state":self.binding(token, &workspace, &task).err().unwrap_or_else(|| "active".into())}),
             ),
-            "budget" => Ok(
-                json!({"task_limit":self.config.task_limit,"used":self.task_totals.get(&task).copied().unwrap_or(crate::Limits { dollars_micros:0, tokens:0, requests:0 })}),
+            "usage" => Ok(
+                json!({"used":self.workspace_usage.get(&workspace).copied().unwrap_or(crate::Usage { dollars_micros:0, tokens:0, requests:0 })}),
             ),
             "list_workspace_peers" => {
                 Ok(json!({"node_action":"workspace-peers","workspace":workspace}))
@@ -266,18 +266,8 @@ mod tests {
     fn bounds_rates_rollover_requests_and_status() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut b = Broker::open_owned(
-            crate::Config::test(
-                dir.path(),
-                crate::Limits {
-                    dollars_micros: 100,
-                    tokens: 100,
-                    requests: 100,
-                },
-            ),
-            (m.uid(), m.gid()),
-        )
-        .unwrap();
+        let mut b =
+            Broker::open_owned(crate::Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
         b.initialize_tenant_node().unwrap();
         let token = b.issue("alpha", "task", 600).unwrap();
         let call = |tool, args| {
@@ -396,18 +386,8 @@ mod tests {
     fn identity_is_fetched_once_and_rate_limit_never_dispatches_node_io() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut b = Broker::open_owned(
-            crate::Config::test(
-                dir.path(),
-                crate::Limits {
-                    dollars_micros: 100,
-                    tokens: 100,
-                    requests: 100,
-                },
-            ),
-            (m.uid(), m.gid()),
-        )
-        .unwrap();
+        let mut b =
+            Broker::open_owned(crate::Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
         let calls = std::cell::Cell::new(0);
         for _ in 0..2 {
             b.initialize_tenant_node_with(|| {
@@ -462,18 +442,8 @@ mod tests {
     fn retained_body_boundary_and_truncated_requests_are_unusable() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut b = Broker::open_owned(
-            crate::Config::test(
-                dir.path(),
-                crate::Limits {
-                    dollars_micros: 100,
-                    tokens: 100,
-                    requests: 100,
-                },
-            ),
-            (m.uid(), m.gid()),
-        )
-        .unwrap();
+        let mut b =
+            Broker::open_owned(crate::Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
         b.initialize_tenant_node().unwrap();
         let token = b.issue("alpha", "task", 600).unwrap();
         for size in [1024, 1025, 8192, 8193] {
@@ -506,18 +476,8 @@ mod tests {
     fn token_scope_and_publish_are_untrusted_and_pending() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut b = Broker::open_owned(
-            crate::Config::test(
-                dir.path(),
-                crate::Limits {
-                    dollars_micros: 100,
-                    tokens: 100,
-                    requests: 100,
-                },
-            ),
-            (m.uid(), m.gid()),
-        )
-        .unwrap();
+        let mut b =
+            Broker::open_owned(crate::Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
         b.initialize_tenant_node().unwrap();
         let token = b.issue("alpha", "task", 60).unwrap();
         let call = |tool, arguments| {
@@ -571,6 +531,6 @@ mod tests {
             |r| matches!(r.data, Payload::TenantRequest { .. }) && r.trust == Trust::Untrusted
         ));
         b.revoke(&token).unwrap();
-        assert!(b.tenant(&token, &call("budget", json!({}))).is_err());
+        assert!(b.tenant(&token, &call("usage", json!({}))).is_err());
     }
 }

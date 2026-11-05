@@ -217,7 +217,7 @@ pub(crate) fn binding() -> Result<Value, String> {
     veg_publisher::private_file(config_file)?;
     let bytes = fs::read(config_file).map_err(|_| "model route unavailable")?;
     let config: veg_broker::Config =
-        serde_json::from_slice(&bytes).map_err(|_| "model route unavailable")?;
+        veg_broker::Config::decode(&bytes).map_err(|_| "model route unavailable")?;
     if veg_broker::route::subscription_origin(&config)? != Some("http://127.0.0.1:8317")
         || config.models != [veg_common::DEFAULT_MODEL]
     {

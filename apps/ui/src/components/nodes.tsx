@@ -161,7 +161,7 @@ function useTasks() {
     queryKey: ["tasks"],
     queryFn: () =>
       request("GET", "/owner/tasks") as Promise<
-        { node: string; items: { task?: string; template?: string }[] }[]
+        { node: string; items: { name?: string; state?: string }[] }[]
       >,
     retry: false,
   });
@@ -182,8 +182,8 @@ function MachineWork({ node }: { node: string }) {
           <h3>Tasks</h3>
           <ul>
             {items.map((t) => (
-              <li key={`${t.task}-${t.template}`}>
-                {t.task} · {t.template}
+              <li key={`${t.name}-${t.state}`}>
+                {t.name} · {t.state}
               </li>
             ))}
           </ul>
@@ -199,7 +199,7 @@ function MachineWork({ node }: { node: string }) {
           </ul>
         </>
       )}
-      <a href="/settings/#templates">Manage tasks and recovery →</a>
+      <a href="/workspaces">Manage workspaces →</a>
     </section>
   );
 }
@@ -320,23 +320,7 @@ export function Workspaces({
       setBusy(false);
     }
   }
-  async function start(template: string) {
-    setBusy(true);
-    setMessage("");
-    try {
-      await request(
-        "POST",
-        `/owner/nodes/${encodeURIComponent(node)}/templates/${encodeURIComponent(template)}/start`,
-      );
-      setMessage("Task started within its approved template limits.");
-      await client.invalidateQueries({ queryKey: ["start-work", node] });
-      await client.invalidateQueries({ queryKey: ["tasks"] });
-    } catch {
-      setMessage("Task could not start. Check this machine and its approved template, then try again.");
-    } finally {
-      setBusy(false);
-    }
-  }
+
   return (
     <section className="machine-work workspace-list" aria-labelledby={headingId} key={node}>
       <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
@@ -417,15 +401,6 @@ export function Workspaces({
                   </div>
                 </dl>
                 <div className="workspace-controls flex flex-col gap-3 my-3">
-                  {Object.entries(data.templates ?? {})
-                    .filter(([, template]) => template.workspace === workspace.name)
-                    .map(([name]) => (
-                      <div key={name} className="workspace-start-row">
-                        <Button type="button" disabled={busy} onClick={() => void start(name)}>
-                          Start {name}
-                        </Button>
-                      </div>
-                    ))}
                   <div className="workspace-t3-row flex items-center gap-3">
                     <Button
                       type="button"
@@ -509,7 +484,7 @@ export function Workspaces({
         <summary>Advanced · Workspace command permissions</summary>
         <WorkspaceAccess key={node} node={node} />
       </details>
-      <a href="/settings/#templates">Manage approved task templates</a>
+      <a href="/workspaces">Manage workspaces</a>
     </section>
   );
 }

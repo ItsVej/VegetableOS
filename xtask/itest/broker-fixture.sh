@@ -11,11 +11,10 @@ systemctl start vegetableos-node-tenant.socket
 install -d -m 700 /etc/vegetableos/broker
 python3 - <<'CONFIG'
 import json, pathlib, time
-cap = dict(dollars_micros=1000000, tokens=100000, requests=1000)
 config = dict(state_dir='/var/lib/vegetableos/broker', workspace_dir='/var/lib/vegetableos/snapshots',
               epoch_day=int(time.time()) // 86400, listen='127.0.0.1:8444', upstream=None,
               credential_file=None, route='subscription', models=['gpt-test'], price_micros=1,
-              task_limit=cap, day_limit=cap, max_output_tokens=1024, max_input_tokens=4096)
+              max_output_tokens=1024, max_input_tokens=4096)
 path = pathlib.Path('/etc/vegetableos/broker/config.json')
 path.write_text(json.dumps(config))
 path.chmod(0o600)

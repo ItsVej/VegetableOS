@@ -35,9 +35,6 @@ export function affectedResourceLink(op: Operation): { href: string; label: stri
     const ws = op.parameters?.workspace || op.target;
     return { href: "/workspaces", label: ws ? `Verify workspace ${ws}` : "Verify workspace" };
   }
-  if (op.kind === "template-edit") {
-    return { href: "/settings#templates", label: "Verify templates in Settings" };
-  }
   return { href: "/machines", label: `Verify machine ${op.node || "state"}` };
 }
 export function ApprovalScreen({
@@ -196,8 +193,6 @@ export function ApprovalScreen({
   }
   let modelLimits:
     | {
-        task_limit: { tokens: bigint; requests: bigint };
-        day_limit: { tokens: bigint; requests: bigint };
         max_input_tokens: bigint;
         max_output_tokens: bigint;
       }
@@ -219,14 +214,9 @@ export function ApprovalScreen({
     }
     if (
       !modelLimits ||
-      ![
-        modelLimits.task_limit?.tokens,
-        modelLimits.task_limit?.requests,
-        modelLimits.day_limit?.tokens,
-        modelLimits.day_limit?.requests,
-        modelLimits.max_input_tokens,
-        modelLimits.max_output_tokens,
-      ].every((n) => typeof n === "bigint" && n >= 0n && n <= 18446744073709551615n)
+      ![modelLimits.max_input_tokens, modelLimits.max_output_tokens].every(
+        (n) => typeof n === "bigint" && n >= 0n && n <= 18446744073709551615n,
+      )
     )
       return <p role="alert">Invalid broker limits. Refusing to sign.</p>;
   }
@@ -355,11 +345,11 @@ export function ApprovalScreen({
                       : op.kind === "model-route"
                         ? op.parameters.previous_state === "absent"
                           ? "Turn on ChatGPT for agents: creates the model broker with these limits"
-                          : "Turn on ChatGPT for agents. Existing quotas stay in place. Sign-in alone does not turn this on."
+                          : "Turn on ChatGPT for agents. Request limits stay in place. Sign-in alone does not turn this on."
                         : op.kind === "thaw"
                           ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
                           : op.kind === "clear-pause"
-                            ? `Clears the pause for ${visibleText(op.target, true)}. Existing quotas still apply.`
+                            ? `Clears the pause for ${visibleText(op.target, true)}. Update pauses remain explicit owner actions.`
                             : op.kind === "restore"
                               ? `Restores workspace ${visibleText(op.target, true)}’s local disk. It cannot undo pushes, messages or spend.`
                               : op.kind === "rotate-owner"
@@ -368,9 +358,7 @@ export function ApprovalScreen({
                                   ? `Allows outgoing traffic to ${visibleText(op.parameters.host ?? "")}:${visibleText(op.parameters.port ?? "")} until ${new Date(Number(op.parameters.expiry) * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })}.`
                                   : op.kind === "publish"
                                     ? `${/^0+$/.test(op.parameters.new_head ?? "") ? "Deletes" : /^0+$/.test(op.parameters.expected_head ?? "") ? `Creates ${visibleText(op.parameters.branch ?? "")} at ${visibleText(op.parameters.new_head ?? "")} on ${visibleText(op.parameters.repo ?? "")}, only if it does not exist yet` : `Pushes ${visibleText(op.parameters.new_head ?? "")} to`}${/^0+$/.test(op.parameters.expected_head ?? "") && !/^0+$/.test(op.parameters.new_head ?? "") ? "" : ` ${visibleText(op.parameters.branch ?? "")} on ${visibleText(op.parameters.repo ?? "")}`}`
-                                    : op.kind === "template-edit"
-                                      ? `Updates template ${visibleText(op.target, true)}`
-                                      : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
+                                    : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
             </p>
           )}
           {op.kind === "workspace-delete" && (
@@ -447,11 +435,7 @@ export function ApprovalScreen({
           )}
           {modelLimits && (
             <p>
-              Per task: {modelLimits.task_limit.tokens.toLocaleString("en-US")} tokens,{" "}
-              {modelLimits.task_limit.requests.toLocaleString("en-US")} requests. Per UTC day (all tasks):{" "}
-              {modelLimits.day_limit.tokens.toLocaleString("en-US")} tokens,{" "}
-              {modelLimits.day_limit.requests.toLocaleString("en-US")} requests. Per request: up to{" "}
-              {modelLimits.max_input_tokens.toLocaleString("en-US")} input tokens and{" "}
+              Per request: up to {modelLimits.max_input_tokens.toLocaleString("en-US")} input tokens and{" "}
               {modelLimits.max_output_tokens.toLocaleString("en-US")} output tokens. The exact configuration
               is under Technical details.
             </p>
@@ -856,17 +840,7 @@ function ChangeParameters({
   Object.entries(parameters).forEach(([key, raw]) => {
     if (kind === "thaw" && key === "epoch") return;
     if (summarised[kind]?.includes(key)) return;
-    if (kind === "template-edit" && key === "template") {
-      try {
-        const fields: unknown = JSON.parse(raw);
-        if (!fields || typeof fields !== "object" || Array.isArray(fields) || !Object.keys(fields).length)
-          throw new Error();
-        for (const [field, value] of Object.entries(fields))
-          rows.push(`Sets ${visibleText(field, true)} to ${text(value)}`);
-      } catch {
-        rows.push(`Template JSON: ${text(raw)}`);
-      }
-    } else if (kind === "change-set" && key === "canonical_diff") {
+    if (kind === "change-set" && key === "canonical_diff") {
       try {
         const fields: unknown = JSON.parse(raw);
         if (!fields || typeof fields !== "object" || Array.isArray(fields)) throw new Error();

@@ -49,6 +49,7 @@ pub enum AlertKind {
     BatteryLow,
     Offline,
     Stuck,
+    // Historical decoding only: decision 64 retired spending ceilings and alerts.
     Spend,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]

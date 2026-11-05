@@ -45,7 +45,6 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                 serde_json::from_str(&line).map_err(|_| "invalid command")?;
             let mut b = control.lock().map_err(|_| "lock")?;
             match v["command"].as_str() {
-                Some("monitoring") => Ok(b.monitoring_percent().to_string()),
                 Some("panic_status") => {
                     Ok(if b.panic_status()? { "active" } else { "clear" }.into())
                 }
@@ -292,14 +291,7 @@ mod tests {
     use veg_common::DEFAULT_MODEL;
     fn broker(dir: &Path) -> proxy::Shared {
         let m = dir.metadata().unwrap();
-        let c = Config::test(
-            dir,
-            veg_broker::Limits {
-                dollars_micros: 100_000,
-                tokens: 100_000,
-                requests: 100,
-            },
-        );
+        let c = Config::test(dir);
         Arc::new(Mutex::new(
             Broker::open_owned(c, (m.uid(), m.gid())).unwrap(),
         ))

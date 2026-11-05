@@ -49,4 +49,4 @@ other refusals, are audited; this bounds refusal spam per source. Policy writes
 and their `policy-applied` event (previous digest and pairs) commit atomically.
 Retention is local application storage, not protection against root tampering.
 
-Commands run as ubuntu in the target, so the source gets everything the target can do: its `/run/veg-task-token` (model access and budget, tenant tools, outgoing workspace permissions), its approved egress and T3 sign-in in opted-in workspaces, and its files and any credentials stored in it. Access chains: A → B plus B → C lets A reach C. Revoke every remaining path to remove reach; revocation does not undo copied tokens or external effects.
+Commands run as ubuntu in the target, so the source gets everything the target can do: its `/run/veg-task-token` (model access, tenant tools, outgoing workspace permissions), its approved egress and T3 sign-in in opted-in workspaces, and its files and any credentials stored in it. Access chains: A → B plus B → C lets A reach C. Revoke every remaining path to remove reach; revocation does not undo copied tokens or external effects.

@@ -60,9 +60,7 @@ test("shows transitive reach from draft edits and terminates cycles", async () =
   expect(
     await screen.findByText("ws-a can reach (directly or through other workspaces): ws-b, ws-c."),
   ).toBeVisible();
-  expect(screen.getByText(/everything the target can do/)).toHaveTextContent(
-    "model access and budget, tenant tools",
-  );
+  expect(screen.getByText(/everything the target can do/)).toHaveTextContent("model access, tenant tools");
   fireEvent.click(screen.getByRole("button", { name: "Remove ws-b to ws-c" }));
   expect(screen.getByText("ws-a can reach (directly or through other workspaces): ws-b.")).toBeVisible();
   expect(screen.getByText(/Reach below reflects your draft/)).toBeVisible();

@@ -35,7 +35,6 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/nodes/{node}/workspace-access"),
     ("post", "/owner/nodes/{node}/workspace-access"),
     ("post", "/owner/nodes/{node}/workspaces"),
-    ("post", "/owner/nodes/{node}/templates/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/stop"),
     ("get", "/owner/updates"),
@@ -53,8 +52,6 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/tasks"),
     ("get", "/owner/nodes/{node}/paused-tasks"),
     ("get", "/owner/completions"),
-    ("get", "/owner/nodes/{node}/templates"),
-    ("post", "/owner/nodes/{node}/templates/{name}"),
     ("post", "/owner/nodes/{node}/panic"),
     ("post", "/owner/panic"),
     ("post", "/owner/nodes/{node}/thaw"),
@@ -96,7 +93,6 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/nodes/{node}/workspace-access") => get(workspace_access_status),
             ("post", "/owner/nodes/{node}/workspace-access") => post(workspace_access),
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
-            ("post", "/owner/nodes/{node}/templates/{name}/start") => post(start_template),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/stop") => post(stop_workspace),
             ("get", "/owner/updates") => get(updates::plan),
@@ -115,8 +111,6 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/tasks") => get(tasks),
             ("get", "/owner/nodes/{node}/paused-tasks") => get(paused_tasks),
             ("get", "/owner/completions") => get(completions),
-            ("get", "/owner/nodes/{node}/templates") => get(templates),
-            ("post", "/owner/nodes/{node}/templates/{name}") => post(template),
             ("post", "/owner/nodes/{node}/panic") => post(panic_node),
             ("post", "/owner/panic") => post(panic_fleet),
             ("post", "/owner/nodes/{node}/thaw") => post(thaw),
@@ -288,7 +282,6 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/tasks"
             | "/owner/nodes/{node}/paused-tasks"
             | "/owner/completions"
-            | "/owner/nodes/{node}/templates"
             | "/owner/openapi.json",
         ) => Route::OwnerRead,
         ("POST", "/owner/approvals") => Route::RelayAssertion,
@@ -304,13 +297,11 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/workspace-delete"
             | "/owner/nodes/{node}/workspace-access"
             | "/owner/nodes/{node}/workspaces"
-            | "/owner/nodes/{node}/templates/{name}/start"
             | "/owner/nodes/{node}/workspaces/{name}/start"
             | "/owner/nodes/{node}/workspaces/{name}/stop"
             | "/owner/updates"
             | "/owner/updates/packages"
             | "/owner/nodes/{node}/bot"
-            | "/owner/nodes/{node}/templates/{name}"
             | "/owner/nodes/{node}/thaw"
             | "/owner/nodes/{node}/tasks/{task}/clear-pause",
         ) => Route::PrepareOperation,
@@ -553,40 +544,6 @@ async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value>
 async fn paused_tasks(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
     node(s, n, vec!["paused-tasks".into()]).await
 }
-async fn templates(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
-    node(s, n, vec!["templates".into()]).await
-}
-async fn template(
-    State(s): State<Shared>,
-    Path((n, name)): Path<(String, String)>,
-    Json(v): Json<Value>,
-) -> Result<Value> {
-    if !veg_common::validation::valid_dns(&name, false)
-        || name.contains('.')
-        || name.len() > 40
-        || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-    {
-        return Err(error("invalid template name"));
-    }
-    let obj = v
-        .as_object()
-        .ok_or_else(|| error("template must be an object"))?;
-    if obj.len() != 1 {
-        return Err(error("template must contain only the workspace field"));
-    }
-    let ws = obj
-        .get("workspace")
-        .and_then(|w| w.as_str())
-        .ok_or_else(|| error("template must specify a workspace"))?;
-    if !veg_common::validation::valid_dns(ws, false)
-        || ws.contains('.')
-        || ws.len() > 40
-        || !ws.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-    {
-        return Err(error("invalid workspace name"));
-    }
-    prepare(s, n, vec!["prepare-template".into(), name, v.to_string()]).await
-}
 async fn clear_pause(
     State(s): State<Shared>,
     Path((n, task)): Path<(String, String)>,
@@ -752,18 +709,17 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         tokio::task::spawn_blocking(move || {
-            for path in ["/owner/status", "/owner/nodes/restore-test-node/templates"] {
-                let mut response = ureq::get(format!("http://{address}{path}"))
-                    .header("Cookie", &format!("__Host-veg-owner={}", "ab".repeat(32)))
-                    .call()
-                    .unwrap();
-                assert_eq!(response.status().as_u16(), 200);
-                let body = response.body_mut().read_to_string().unwrap();
-                let value: Value = serde_json::from_str(&body).unwrap();
-                assert!(value.is_object());
-                if path == "/owner/status" {
-                    assert_eq!(value["status"], "ok");
-                }
+            let path = "/owner/status";
+            let mut response = ureq::get(format!("http://{address}{path}"))
+                .header("Cookie", &format!("__Host-veg-owner={}", "ab".repeat(32)))
+                .call()
+                .unwrap();
+            assert_eq!(response.status().as_u16(), 200);
+            let body = response.body_mut().read_to_string().unwrap();
+            let value: Value = serde_json::from_str(&body).unwrap();
+            assert!(value.is_object());
+            if path == "/owner/status" {
+                assert_eq!(value["status"], "ok");
             }
         })
         .await
@@ -1191,95 +1147,6 @@ async fn create_workspace(
 ) -> Result<Value> {
     // Root performs the closed typed validation and all resource admission.
     prepare(s, n, vec!["prepare-workspace".into(), v.to_string()]).await
-}
-async fn start_template(
-    State(s): State<Shared>,
-    Path((n, name)): Path<(String, String)>,
-) -> Result<Value> {
-    if !veg_common::validation::valid_dns(&name, false)
-        || name.contains('.')
-        || name.len() > 40
-        || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
-    {
-        return Err(error("invalid template name"));
-    }
-    node(s, n, vec!["fleet".into(), "start_task".into(), name]).await
-}
-
-#[cfg(test)]
-mod start_work_tests {
-    use super::*;
-    use axum::{
-        body::{Body, to_bytes},
-        http::Request,
-    };
-    use tower::ServiceExt;
-    #[tokio::test]
-    async fn invalid_templates_are_refused_before_relay() {
-        for (name, body) in [
-            ("coding", json!({})),
-            ("coding", json!({"workspace":"ws-code", "command":"whoami"})),
-            ("coding", json!({"workspace":"../escape"})),
-            ("coding", json!({"workspace":null})),
-            ("Bad Name", json!({"workspace":"ws-code"})),
-            ("coding", json!([])),
-        ] {
-            assert!(
-                template(
-                    State(Arc::default()),
-                    Path(("node-a".into(), name.into())),
-                    Json(body)
-                )
-                .await
-                .is_err()
-            );
-        }
-    }
-    #[tokio::test]
-    async fn owner_template_start_uses_only_existing_closed_grammar() {
-        let inbox: Shared = Arc::default();
-        inbox
-            .lock()
-            .await
-            .relay
-            .seen
-            .insert("a".into(), crate::rollup::now());
-        let app = router_session(inbox.clone(), "/unused".into(), 0);
-        let call = tokio::spawn(async move {
-            app.oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/owner/nodes/a/templates/coding/start")
-                    .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap()
-        });
-        let command = loop {
-            let mut i = inbox.lock().await;
-            let c = crate::aggregate::exchange(&mut i, "a", &json!({}));
-            if !c.is_null() {
-                break c;
-            }
-            drop(i);
-            tokio::task::yield_now().await;
-        };
-        assert_eq!(command["args"], json!(["fleet", "start_task", "coding"]));
-        crate::aggregate::exchange(
-            &mut *inbox.lock().await,
-            "a",
-            &json!({"id":command["id"],"result":{"status":"started","template":"coding","task":"demo"}}),
-        );
-        let response = call.await.unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = to_bytes(response.into_body(), 16384).await.unwrap();
-        assert_eq!(
-            serde_json::from_slice::<Value>(&bytes).unwrap(),
-            json!({"status":"started","template":"coding","task":"demo"})
-        );
-    }
 }
 
 async fn login_action(

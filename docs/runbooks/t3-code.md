@@ -310,3 +310,5 @@ sandbox execution still requires bench verification; Python unit tests do not pr
 
 The ProBook bench gate is `mise run check:bench`; its `test:netns` task sets `VEG_REQUIRE_NETNS=1`, so missing
 isolated nft support fails rather than skipping the packet-path checks.
+
+Workspace work uses fleet MCP `start_work` / `stop_work` directly (decision 64), without task templates or spending budgets. Model usage remains read-only in the ledger.

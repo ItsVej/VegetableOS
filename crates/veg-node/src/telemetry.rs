@@ -136,14 +136,15 @@ pub(crate) fn serve() -> Result<(), String> {
     if crate::init::effective_uid()? != "0" {
         return Err("fleet agent requires root".into());
     }
+    crate::panic::remove_task_templates()?;
     let mut agent = Agent::new();
     std::thread::spawn(|| {
         loop {
             let tasks =
-                crate::fleet_mcp::run(&["list_tasks".into()]).unwrap_or(serde_json::json!({}));
+                crate::fleet_mcp::run(&["list_workspaces".into()]).unwrap_or(serde_json::json!({}));
             let _ = send(
                 "telemetry",
-                &serde_json::json!({"tasks":tasks["tasks"], "completions":completions()}),
+                &serde_json::json!({"tasks":tasks["workspaces"], "completions":completions()}),
             );
             std::thread::sleep(Duration::from_secs(30));
         }
@@ -289,20 +290,13 @@ fn execute(args: Vec<String>) -> serde_json::Value {
     if relay_refused(&args) {
         return serde_json::json!({"error":"control verb is local only"});
     }
-    if let [verb, body] = args.as_slice()
-        && verb == "instructions-sync"
-    {
-        // Configurations exceed Linux's per-argument limit: pass bounded data on stdin.
+    if let Some((entrypoint, body)) = stdin_command(&args) {
+        // Keep prompts out of /proc argv; large instructions also travel on stdin.
         use std::io::Write;
         use std::process::{Command, Stdio};
         let output = (|| {
             let mut child = Command::new("/usr/bin/timeout")
-                .args([
-                    "--signal=KILL",
-                    "880s",
-                    "/usr/bin/veg-node",
-                    "instructions-stdin",
-                ])
+                .args(["--signal=KILL", "880s", "/usr/bin/veg-node", entrypoint])
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped())
@@ -323,6 +317,36 @@ fn execute(args: Vec<String>) -> serde_json::Value {
             .args(args)
             .output(),
     )
+}
+fn stdin_command(args: &[String]) -> Option<(&'static str, String)> {
+    match args {
+        [verb, body] if verb == "instructions-sync" => Some(("instructions-stdin", body.clone())),
+        [fleet, verb, _, _] if fleet == "fleet" && verb == "start_work" => {
+            Some(("fleet-start-stdin", serde_json::to_string(args).ok()?))
+        }
+        _ => None,
+    }
+}
+#[test]
+fn prompts_use_stdin_and_invalid_controls_never_dispatch() {
+    let args = vec![
+        "fleet".into(),
+        "start_work".into(),
+        "demo".into(),
+        "private prompt\nsecond line".into(),
+    ];
+    let (entrypoint, body) = stdin_command(&args).unwrap();
+    assert_eq!(entrypoint, "fleet-start-stdin");
+    assert_eq!(serde_json::from_str::<Vec<String>>(&body).unwrap(), args);
+    for prompt in ["", "nul\0byte", "bad\u{1b}"] {
+        let args = vec![
+            "fleet".into(),
+            "start_work".into(),
+            "demo".into(),
+            prompt.into(),
+        ];
+        assert!(relay_refused(&args));
+    }
 }
 fn relay_refused(args: &[String]) -> bool {
     crate::control::validate(args).is_err()

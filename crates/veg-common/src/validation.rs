@@ -368,7 +368,6 @@ pub fn approval_message(kind: &str, message: &str) -> String {
         "workspace-create" => "The workspace could not be created",
         "workspace-delete" => "The workspace could not be deleted",
         "model-route" => "The model route could not be enabled",
-        "template-edit" => "The template could not be saved",
         _ => "The approved operation could not be applied",
     };
     let reason = match message {
@@ -409,12 +408,7 @@ pub fn approval_message(kind: &str, message: &str) -> String {
 }
 #[test]
 fn approval_errors_are_closed_and_idempotent() {
-    for kind in [
-        "workspace-create",
-        "model-route",
-        "template-edit",
-        "restore",
-    ] {
+    for kind in ["workspace-create", "model-route", "restore"] {
         for raw in [
             "secret /etc/private",
             "wrong destination",

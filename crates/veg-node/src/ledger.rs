@@ -23,7 +23,7 @@ pub(crate) fn old_ledger() -> (tempfile::TempDir, std::path::PathBuf, (u32, u32)
     migrate(&path, owner).unwrap();
     // Exact v6 schema: v7/v8 add kinds, v9/v10 only change payload schemas.
     let conn = rusqlite::Connection::open(&path).unwrap();
-    conn.execute_batch("DELETE FROM record_kinds WHERE kind IN ('shadow_observation','scoring_consent','attention_comparison','attention_outcome'); PRAGMA user_version=6;").unwrap();
+    conn.execute_batch("DELETE FROM record_kinds WHERE kind IN ('shadow_observation','scoring_consent','attention_comparison','attention_outcome','usage','work_prompt'); PRAGMA user_version=6;").unwrap();
     (dir, path, owner)
 }
 

@@ -371,9 +371,6 @@ pub(crate) fn collect() -> Result<Sample, String> {
     )?)?;
     host.insert("pool_data_percent".into(), data);
     host.insert("pool_metadata_percent".into(), metadata);
-    if let Ok(Some(percent)) = spend() {
-        host.insert("spend_percent".into(), percent);
-    }
     host.extend(battery_metrics(std::path::Path::new(
         "/sys/class/power_supply",
     )));
@@ -420,75 +417,6 @@ fn workspace_metrics() -> Result<BTreeMap<String, Metrics>, String> {
     Ok(workspaces)
 }
 
-// Root-only broker control socket exposes a read-only quota summary, including reservations.
-fn spend() -> Result<Option<f64>, String> {
-    let path = "/etc/vegetableos/broker/config.json";
-    if !std::path::Path::new(path).exists() {
-        return Ok(None);
-    }
-    let config: serde_json::Value =
-        serde_json::from_str(&read(path)?).map_err(|e| e.to_string())?;
-    let state = config["state_dir"].as_str().ok_or("missing broker state")?;
-    // Nonblocking connect fails immediately if the broker backlog is full.
-    let fd = rustix::net::socket_with(
-        rustix::net::AddressFamily::UNIX,
-        rustix::net::SocketType::STREAM,
-        rustix::net::SocketFlags::NONBLOCK,
-        None,
-    )
-    .map_err(|e| e.to_string())?;
-    let address =
-        rustix::net::SocketAddrUnix::new(std::path::Path::new(state).join("control.sock"))
-            .map_err(|e| e.to_string())?;
-    rustix::net::connect(&fd, &address).map_err(|e| e.to_string())?;
-    let socket = std::os::unix::net::UnixStream::from(fd);
-    socket.set_nonblocking(false).map_err(|e| e.to_string())?;
-    spend_socket(socket, std::time::Duration::from_secs(2))
-}
-fn spend_socket(
-    mut socket: std::os::unix::net::UnixStream,
-    timeout: std::time::Duration,
-) -> Result<Option<f64>, String> {
-    use std::io::Write;
-    let deadline = std::time::Instant::now() + timeout;
-    socket
-        .set_write_timeout(Some(timeout))
-        .map_err(|e| e.to_string())?;
-    writeln!(socket, "{{\"command\":\"monitoring\"}}").map_err(|e| e.to_string())?;
-    let mut bytes = Vec::new();
-    loop {
-        let remaining = deadline
-            .checked_duration_since(std::time::Instant::now())
-            .filter(|d| !d.is_zero())
-            .ok_or("broker metrics timeout")?;
-        socket
-            .set_read_timeout(Some(remaining))
-            .map_err(|e| e.to_string())?;
-        let mut byte = [0];
-        if socket.read(&mut byte).map_err(|e| e.to_string())? == 0 {
-            return Err("incomplete broker metrics".into());
-        }
-        if byte[0] == b'\n' {
-            break;
-        }
-        bytes.push(byte[0]);
-        if bytes.len() >= 1024 {
-            return Err("oversized broker metrics".into());
-        }
-    }
-    let line = String::from_utf8(bytes).map_err(|e| e.to_string())?;
-    let response: serde_json::Value =
-        serde_json::from_str(&line).map_err(|_| "invalid broker response")?;
-    let percent = number(
-        response["result"]
-            .as_str()
-            .ok_or("broker metrics unavailable")?,
-    )?;
-    if !percent.is_finite() || !(0.0..=100.0).contains(&percent) {
-        return Err("invalid broker usage".into());
-    }
-    Ok(Some(percent))
-}
 pub(crate) fn run() -> Result<(), String> {
     if crate::init::effective_uid()? != "0" {
         return Err("monitoring requires root".into());
@@ -510,20 +438,6 @@ mod tests {
         sample.validate().unwrap();
         assert_eq!(sample.host["cpu_percent"], 12.0);
         assert!(sample.workspaces.is_empty());
-    }
-    #[test]
-    fn broker_timeout_is_bounded_and_optional() {
-        use std::io::Write;
-        let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
-        assert!(spend_socket(client, std::time::Duration::from_millis(20)).is_err());
-        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
-        server.write_all(b"{\"result\":\"90\"}\n").unwrap();
-        assert_eq!(
-            spend_socket(client, std::time::Duration::from_secs(1)).unwrap(),
-            Some(90.0)
-        );
-        assert!(!host_interface("lo"));
-        assert!(!host_interface("tap-nonexistent"));
     }
     #[test]
     fn parsers() {
@@ -642,4 +556,10 @@ fn snapshot_tick_age_tracks_missing_stale_and_successful_ticks() {
     assert_eq!(snapshot_tick_age(None, 10000, 7201.0), 7201.0);
     assert_eq!(snapshot_tick_age(Some("1000"), 10000, 1.0), 9000.0);
     assert_eq!(snapshot_tick_age(Some("9990"), 10000, 1.0), 10.0);
+}
+
+#[test]
+fn uplink_filter_excludes_loopback_and_guest_taps() {
+    assert!(!host_interface("lo"));
+    assert!(!host_interface("tap-nonexistent"));
 }

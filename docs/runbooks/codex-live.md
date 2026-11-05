@@ -93,8 +93,7 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
    `http://127.0.0.1:8317`, the host broker-key path and an explicit model allowlist.
    Set `max_input_tokens` and `max_output_tokens` to cover each enabled model's
    actual context/output limits, including reasoning. CLIProxyAPI strips output
-   ceilings: small client limits are not a spend boundary. Set finite task/day
-   token and request quotas, price zero, current initial epoch day, and the
+   ceilings: small client limits are not a spend boundary. There are no task/day spending quotas (decision 64). Set the
    bridge listener `10.231.0.1:8444`. Record the source/date for model limits.
    Start `cliproxyapi.service` and `veg-broker` using the exact unit names in the
    adapter README. Verify a tokenless broker call is 401 before issuing a token.
@@ -108,7 +107,7 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
    receive lock, root publication repository and root-only publication config
    exactly as in that README. Enable only that receiver instance. Apply a
    filesystem quota. Record the trusted default and initial target head.
-6. Start an owner-defined template-based task in a fresh workspace through the
+6. Start work in a provisioned workspace with fleet MCP `start_work` through the
    fleet MCP/hub, or run `veg-node workspace start WORKSPACE` as node root.
    The node issues a workspace-bound task handle through the root-only broker
    control socket and pushes it over Incus stdin to `/run/veg-task-token`, mode
@@ -154,15 +153,7 @@ metered OpenAI fallback. Subscription outages leave models paused (decision 47).
    Run `sudo veg-publisher publish CONFIG BINDING`. Verify the branch on GitHub,
    record its commit/link and sanitized ledger export, then revoke the task token
    and stop the task. Never claim a local restore reverses the push.
-9. Complete live acceptance: real credential failure/status mapping, stripped
-   limits and reported actual usage, reservations/settlement, synthetic overrun
-   pause surviving restart, and explicit owner recovery. Do not force real spend
-   overruns. Unpause requires a new node-issued `clear-pause` operation and fresh
-   passkey approval in Canopy for hub, bearer, Access and fleet MCP paths. Root on
-   the host's broker control socket is trusted and can clear a pause directly.
-   The ledger's `detail` field distinguishes `overrun_pause_cleared_node_relay`
-   (the node relayed after consuming the passkey) from `overrun_pause_cleared`
-   (direct host control). This provenance is host-asserted, not proof against root.
+9. Complete live acceptance: credential failure/status mapping, request limits and actual usage recording, plus panic, revocation and restore checks. Repeated requests and restarts must not impose spending ceilings or reserve spend. Missing upstream usage is recorded as unknown. Update pauses retain explicit owner recovery; root-local control remains trusted.
    Wrong digest,
    replay, expiry and bearer-only attempts must fail. Keep the live route paused if any evidence is missing or ambiguous.
 
@@ -174,5 +165,5 @@ header-flood isolation, namespace IDs, startup/missing-key behavior and stop tim
 Record exact public status/error and accounting outcome for empty store, no
 usable credentials, expired/revoked refresh, transient refresh and stopped adapter.
 Distinguish stub observations from pinned-adapter observations. Capture request
-IDs, reservation/settlement rows and remaining quotas, including restart recovery,
+IDs, usage rows, including restart recovery,
 plus the published branch and exact head. Leave incomplete sections empty.

@@ -42,9 +42,7 @@ metadata for all requested chunks plus 32 MiB headroom. The root disk uses the s
 conservative custom-volume admission estimate, not a reservation or a quota.
 Other running writers can consume capacity after admission. Owner provisioning
 and the pool's measured capacity can therefore impose a lower cap.
-There is no hub workspace-create endpoint in this base. Fleet MCP `start_task`
-only starts an existing workspace named by an owner-defined template; templates
-carry no volume size, and MCP callers cannot supply one.
+Canopy creates workspaces with node-verified resource-bound approval. Fleet MCP `start_work` starts an existing workspace directly, with the same lifecycle checks. `stop_work` stops it and `checkpoint` captures a tenant checkpoint. Task templates and budgets were removed by decision 64. Optional prompts are untrusted ledger data only until #VOBP9T62 delivers them to agents.
 
 ## Explicit template upgrade
 
@@ -609,4 +607,4 @@ All use `/usr/local/bin/veg-guest mcp`, which reads the existing task capability
 `/run/veg-task-token`. Templates deliver these configs through the existing image
 provisioning channel; refresh existing templates to obtain new registrations.
 
-Commands run as ubuntu in the target, so the source gets everything the target can do: its `/run/veg-task-token` (model access and budget, tenant tools, outgoing workspace permissions), its approved egress and T3 sign-in in opted-in workspaces, and its files and any credentials stored in it. Access chains: A → B plus B → C lets A reach C. Revoke every remaining path to remove reach; revocation does not undo copied tokens or external effects.
+Commands run as ubuntu in the target, so the source gets everything the target can do: its `/run/veg-task-token` (model access, tenant tools, outgoing workspace permissions), its approved egress and T3 sign-in in opted-in workspaces, and its files and any credentials stored in it. Access chains: A → B plus B → C lets A reach C. Revoke every remaining path to remove reach; revocation does not undo copied tokens or external effects.

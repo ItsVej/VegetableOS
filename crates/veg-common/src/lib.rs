@@ -62,3 +62,22 @@ pub mod workspace_access;
 pub mod scoring;
 
 pub mod termination;
+
+/// Fleet prompts are data, bounded in UTF-8 bytes. Ordinary multiline text is allowed.
+#[must_use]
+pub fn valid_work_prompt(prompt: &str) -> bool {
+    !prompt.trim().is_empty()
+        && prompt.len() <= 8192
+        && !prompt
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+#[test]
+fn work_prompt_bounds_and_controls() {
+    assert!(valid_work_prompt("hello\nworld\t🫛"));
+    for prompt in ["", "  ", "nul\0byte", "escape\u{1b}", "delete\u{7f}"] {
+        assert!(!valid_work_prompt(prompt));
+    }
+    assert!(valid_work_prompt(&"x".repeat(8192)));
+    assert!(!valid_work_prompt(&"x".repeat(8193)));
+}

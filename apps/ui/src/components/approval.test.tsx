@@ -366,13 +366,6 @@ it.each([
     { repo: "org/shop", branch: "refs/heads/main", expected_head: "a".repeat(40), new_head: "0".repeat(40) },
     "Deletes refs/heads/main on org/shop",
   ],
-  [
-    "template-edit",
-    "daily",
-    { template: JSON.stringify({ budget: 12, recipe: "docs" }) },
-    "Updates template daily",
-  ],
-  ["template-edit", "daily", { template: "[1,2]" }, "Template JSON: [1,2]"],
 ] as const)("summarizes %s in the default view", async (kind, target, parameters, expected) => {
   const operation = { ...op, kind, target, parameters: parameters as Record<string, string> };
   const { container } = render(
@@ -386,8 +379,6 @@ it.each([
   const summary = container.querySelector(".change-summary")!;
   expect(summary).toHaveTextContent(expected);
   expect(summary).toBeVisible();
-  if (kind === "template-edit" && parameters.template.startsWith("{"))
-    expect(summary).toHaveTextContent("Sets budget to 12");
   if (kind === "publish") {
     if (parameters.expected_head !== "0".repeat(40))
       expect(summary).toHaveTextContent(`Only if the branch is still at ${"a".repeat(40)}`);
@@ -694,17 +685,14 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
       expect(screen.getAllByText("shop")[0]).toBeVisible();
     } else {
       expect(screen.getByText(/Turn on ChatGPT for agents/)).toBeVisible();
-      expect(screen.getByText(/Per task: 1,000,000 tokens, 100 requests/)).toHaveTextContent(
-        "Per UTC day (all tasks): 10,000,000 tokens, 1,000 requests",
-      );
-      expect(screen.getByText(/Per task:/)).toHaveTextContent(
+      expect(screen.getByText(/Per request:/)).toHaveTextContent(
         "131,072 input tokens and 131,072 output tokens",
       );
       if (kind === "model-route-create")
         expect(
           screen.getByText("Turn on ChatGPT for agents: creates the model broker with these limits"),
         ).toBeVisible();
-      else expect(screen.getByText(/Existing quotas stay in place/)).toBeVisible();
+      else expect(screen.getByText(/Request limits stay in place/)).toBeVisible();
     }
     const details = screen.getByText("Technical details").closest("details");
     if (kind === "workspace-create") {
@@ -746,15 +734,8 @@ it("shows u64 broker limits exactly from canonical digits", async () => {
       submit={vi.fn()}
     />,
   );
-  const limits = screen.getByText(/Per task:/);
-  for (const exact of [
-    "18,446,744,073,709,551,615",
-    "9,007,199,254,740,993",
-    "18,446,744,073,709,551,614",
-    "9,007,199,254,740,995",
-    "9,007,199,254,740,997",
-    "9,007,199,254,740,999",
-  ])
+  const limits = screen.getByText(/Per request:/);
+  for (const exact of ["9,007,199,254,740,997", "9,007,199,254,740,999"])
     expect(limits).toHaveTextContent(exact);
   expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeVisible();
   expect(screen.getByText("Technical details").closest("details")?.textContent).toContain(broker_config);
