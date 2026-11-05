@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import keys from "../../../fixtures/releases/keys.json";
 import pinnedKeys from "../../../releases/keys.json";
 import { App } from "./app";
-import { verifyRelease } from "./release";
+import { MAX_ISO_SIZE, verifyRelease } from "./release";
 
 const media = vi.hoisted(() => ({
   locate: vi.fn().mockResolvedValue({}),
@@ -111,6 +111,24 @@ it.each([
       fixture("good.sig"),
     ),
   ).rejects.toThrow("Invalid release manifest");
+});
+
+it.each([
+  [2_541_252_608, "Release signature refused"],
+  [MAX_ISO_SIZE, "Release signature refused"],
+  [MAX_ISO_SIZE + 1, "Invalid release manifest"],
+])("accepts ISO size %i up to the 4 GiB cap", async (size, error) => {
+  // A size the format accepts reaches the signature check; one over the cap is refused first.
+  const m = JSON.parse(await fixture("good.json").text());
+  m.iso.size = size;
+  await expect(
+    verifyRelease(
+      keys,
+      fixture("good.iso"),
+      new NodeFile([JSON.stringify(m)], "manifest.json") as unknown as File,
+      fixture("good.sig"),
+    ),
+  ).rejects.toThrow(error);
 });
 
 it.each([2, 3])("verifies format %i metadata and refuses a swapped digest", async (format) => {

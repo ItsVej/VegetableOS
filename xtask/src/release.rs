@@ -192,6 +192,14 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     Ok(())
 }
+/// GitHub Releases refuse assets of 2 GiB or more; the manifest format allows larger ISOs (decision 63).
+const GITHUB_ASSET_LIMIT: u64 = 2 * 1024 * 1024 * 1024;
+fn github_asset_fits(size: u64) -> Result<(), String> {
+    if size >= GITHUB_ASSET_LIMIT {
+        return Err("ISO exceeds GitHub's per-asset limit; publish through the owner-supplied release source (decisions 62 and 63)".into());
+    }
+    Ok(())
+}
 // Compare bytes, never labels: retaining the public fixture key invalidates the whole pin set.
 fn publish_key_allowed(keys: &[release::ReleaseKey], public: &[u8]) -> Result<(), String> {
     let fixture =
@@ -319,7 +327,8 @@ fn publish(
             .arg(tmp.path()),
     )?;
     let iso = tmp.path().join("vegetableos-live.iso");
-    let (_, hash) = release::checksum(File::open(&iso).map_err(|e| e.to_string())?)?;
+    let (size, hash) = release::checksum(File::open(&iso).map_err(|e| e.to_string())?)?;
+    github_asset_fits(size)?;
     let sum = fs::read_to_string(tmp.path().join("vegetableos-live.iso.sha256"))
         .map_err(|e| e.to_string())?;
     if sum != format!("{hash}  vegetableos-live.iso\n") {
@@ -394,6 +403,16 @@ fn publish(
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn publish_refuses_isos_over_the_github_asset_limit() {
+        github_asset_fits(GITHUB_ASSET_LIMIT - 1).unwrap();
+        assert!(
+            github_asset_fits(GITHUB_ASSET_LIMIT)
+                .unwrap_err()
+                .contains("per-asset limit")
+        );
+        assert!(github_asset_fits(2_541_252_608).is_err());
+    }
     #[test]
     fn publish_pin_guards() {
         let public = [3; 32];

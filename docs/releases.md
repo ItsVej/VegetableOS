@@ -57,7 +57,7 @@ bytes) over the **exact manifest bytes**. Trailing newlines and uppercase hex
 are refused identically in Rust and the browser; nothing is trimmed. Unknown fields, wrong versions and
 noncanonical encodings refuse. Tags are safe `v*` names; commits are 40 lowercase
 hex digits. ISO names are fixed to `vegetableos-live.iso`, with a positive byte
-size below 2 GiB and lowercase SHA-256. URLs must exactly match
+size below 4 GiB (decision 63) and lowercase SHA-256. URLs must exactly match
 `https://github.com/ItsVej/VegetableOS/releases/download/TAG/vegetableos-live.iso`.
 Image refs must be `ghcr.io/itsvej/vegetableos:TAG`, digests `sha256:` plus 64
 lowercase hex digits. `created` uses UTC RFC3339 seconds with uppercase `T` and `Z`. Shared Rust verification
@@ -130,13 +130,17 @@ unknown fields and wrong versions refuse before a destination can be opened.
 
 ## Size and remaining live evidence
 
+The manifest format accepts ISOs below **4 GiB** (`MAX_ISO_SIZE`,
+4,294,967,295 bytes; decision 63). The generic ISO measured 2,541,252,608 bytes
+on 2026-11-05 (hub36 build); the founder chose not to slim the host image for it.
 [GitHub's documented per-asset limit](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases)
-is **under 2 GiB**. The [Phase 1 measurement](../reviews/p1/VOBP1T12.md) was
-2,031,865,856 bytes; T14 measured 2,068,981,760 bytes. Neither proves today's
-ISO size. Both the release build and manifest/publish path reject size >=
-2,147,483,648 bytes. If exceeded, stop the release and slim the generic host image
-under its existing operator-only constraint; do not silently truncate, split or
-publish unusable media. Remeasure on the first live tag build.
+is still **under 2 GiB**, so `release.yml` keeps refusing larger ISOs and `publish`
+refuses them before signing: the GitHub path cannot ship today's ISO. While the repository is private (decision 62)
+the ISO and signed manifest come from an owner-supplied source instead: sign with
+`release manifest`/`sign`/`verify` and point nodes at the local source. Hosting
+larger public media is decided at beta exit. Never truncate, split or publish
+unusable media. The [Phase 1 measurement](../reviews/p1/VOBP1T12.md) was
+2,031,865,856 bytes; T14 measured 2,068,981,760 bytes.
 
 Offline vectors and gates do not establish a real signed release. Remaining:
 founder confirms hosted/public-repository deviation; owner provisions a production

@@ -1,5 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 export type ReleaseKey = { label: string; public_key: string };
+// Matches veg_common::release::MAX_ISO_SIZE: below 4 GiB (decision 63).
+export const MAX_ISO_SIZE = 4 * 1024 ** 3 - 1;
 export class ReleaseVerificationError extends Error {
   constructor(
     public field: "manifest" | "signature" | "iso",
@@ -110,7 +112,7 @@ async function verifyMetadata(
     m.iso.name !== "vegetableos-live.iso" ||
     !Number.isSafeInteger(m.iso.size) ||
     Number(m.iso.size) <= 0 ||
-    Number(m.iso.size) >= 2147483648 ||
+    Number(m.iso.size) > MAX_ISO_SIZE ||
     typeof m.iso.sha256 !== "string" ||
     !/^[a-f0-9]{64}$/.test(m.iso.sha256) ||
     m.iso.url !== `https://github.com/ItsVej/VegetableOS/releases/download/${m.tag}/vegetableos-live.iso` ||

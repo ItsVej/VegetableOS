@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 
 pub const KEYS: &str = include_str!("../../../releases/keys.json");
-pub const MAX_ISO_SIZE: u64 = 2 * 1024 * 1024 * 1024 - 1;
+/// Largest accepted ISO: below 4 GiB (decision 63). The generic ISO outgrew GitHub's 2 GiB
+/// per-asset limit; while the repository is private, media come from an owner-supplied source.
+pub const MAX_ISO_SIZE: u64 = 4 * 1024 * 1024 * 1024 - 1;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseKey {
@@ -368,6 +370,18 @@ mod update_tests {
         assert!(m.validate().is_err());
         m.format = 1;
         assert!(m.validate().is_err());
+    }
+    #[test]
+    fn iso_size_cap_allows_media_over_two_gib() {
+        let mut m = parse(include_bytes!("../../../fixtures/releases/good.json")).unwrap();
+        for size in [2_541_252_608, 2 * 1024 * 1024 * 1024, MAX_ISO_SIZE] {
+            m.iso.size = size;
+            m.validate().unwrap();
+        }
+        for size in [0, MAX_ISO_SIZE + 1] {
+            m.iso.size = size;
+            assert!(m.validate().is_err());
+        }
     }
     #[test]
     fn fleet_update_v2_artifact_digests_are_signed_and_v1_stays_verifiable() {
