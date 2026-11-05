@@ -1,3 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { Chat } from "./-chat";
-export const Route = createFileRoute("/assistant/")({ component: Chat });
+import { createFileRoute, redirect } from "@tanstack/react-router";
+export const Route = createFileRoute("/assistant/")({
+  beforeLoad: ({ location }) => {
+    throw redirect({
+      href: `/settings/assistant${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+      replace: true,
+    });
+  },
+});

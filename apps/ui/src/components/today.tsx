@@ -400,7 +400,7 @@ export function alertTitle(machine: string, rule: string, metrics: Record<string
         : `${machine}’s workspace disk is nearly full`;
     }
     case "spend_near_ceiling":
-      return `${machine}’s model spend is near this month’s limit`;
+      return `${machine}’s historical model usage alert`;
     case "stuck_vm":
       return `Task in ${workspace || "an unknown workspace"} on ${machine} may be stuck`;
     default:
@@ -423,7 +423,7 @@ export function alertBody(rule: string, workspace = "", lastSeen?: number) {
     case "pool":
       return "Workspace storage or its metadata is nearly full. Check disk usage and snapshot retention.";
     case "spend_near_ceiling":
-      return "Model spend is approaching this month’s limit. Review usage and remaining budget.";
+      return "Historical model usage alert. Review the recorded usage.";
     case "stuck_vm":
       return `Check the task in workspace ‘${workspace || "unknown"}’. Its running VM has not supplied complete measurements for at least five minutes.`;
     default:

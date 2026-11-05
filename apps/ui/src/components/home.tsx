@@ -9,7 +9,6 @@ import { Adoption } from "@/routes/adopt/-adopt";
 import { ApprovalScreen, affectedResourceLink } from "./approval";
 import { Authentication } from "./authentication";
 import { Bot } from "./bot";
-import { Models } from "./models";
 import { Instructions } from "./instructions";
 import { Nodes } from "./nodes";
 import { Notifications } from "./notifications";
@@ -54,6 +53,12 @@ export function approvalQueueStatus(row: Queue[number], now: number): string {
   return op?.expires ? `Pending · ${approvalTimeLeft(op.expires, now)}` : "Pending";
 }
 export function Home({ area = "today" }: { area?: "today" | "approvals" | "machines" | "settings" }) {
+  // Keep the callback result visible after GitHubConnect removes its code from the URL.
+  const [connectionsInitiallyOpen] = useState(
+    () =>
+      location.hash === "#start-work" ||
+      ["github_callback", "github_installed"].some((key) => new URLSearchParams(location.search).has(key)),
+  );
   const client = useQueryClient();
   const [now, setNow] = useState(Date.now);
   const [dismissed, setDismissed] = useState<string[]>([]);
@@ -161,16 +166,25 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
 
   useEffect(() => {
     if (area !== "settings") return;
-    if (typeof window !== "undefined") {
+    const openSection = () => {
       const hash = window.location.hash;
-      if (hash === "#advanced-recovery" || hash === "#owner") {
+      if (["#advanced-recovery", "#owner", "#records"].includes(hash)) {
         const details = document.getElementById("advanced-recovery") as HTMLDetailsElement | null;
         if (details) details.open = true;
+      }
+      if (hash === "#start-work") {
+        const details = document.getElementById("connections") as HTMLDetailsElement | null;
+        if (details) details.open = true;
+      }
+      if (["#advanced-recovery", "#owner", "#records", "#start-work"].includes(hash)) {
         const target = document.getElementById(hash.slice(1));
-        target?.scrollIntoView({ behavior: "smooth" });
+        target?.scrollIntoView?.({ behavior: "smooth" });
         target?.focus();
       }
-    }
+    };
+    openSection();
+    window.addEventListener("hashchange", openSection);
+    return () => window.removeEventListener("hashchange", openSection);
   }, [area]);
 
   const [preparingTask, setPreparingTask] = useState("");
@@ -208,7 +222,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
       {area === "machines" && (
         <>
           <header className="fleet-header">
-            <h1>Garden</h1>
+            <h1>Machines</h1>
             <Button
               variant="outline"
               onClick={() =>
@@ -219,7 +233,6 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
               Welcome a machine
             </Button>
           </header>
-          <StartWork compact />
           <Nodes
             fleetView
             welcome={
@@ -349,15 +362,31 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
         <>
           <header>
             <h1>Settings</h1>
-            <p className="subtitle">Your garden, your way.</p>
+            <p className="subtitle">Manage your machines and shared settings.</p>
           </header>
           <section>
             <h2>Passkey</h2>
             <p>Every approval needs your passkey. Your machines verify it themselves.</p>
           </section>
-          <Models />
+          <nav className="settings-links" aria-label="Settings">
+            <a href="/settings/machines">Machines and adoption</a>
+            <a href="/settings/approvals">Approvals</a>
+            <a href="/settings/assistant">Assistant</a>
+            <a href="#connections-title">Connections</a>
+            <a href="#instructions">Fleet Skills and AGENTS.md</a>
+            <a href="#updates">Updates</a>
+            <a href="/settings/activity">Activity and monitoring</a>
+            <a href="#records">Records and ledger</a>
+            <a href="#advanced-recovery">Recovery and passkeys</a>
+          </nav>
+          <details id="connections" open={connectionsInitiallyOpen}>
+            <summary>Set up connections</summary>
+            <StartWork />
+          </details>
           <ConnectionsOverview />
-          <Instructions />
+          <div id="instructions">
+            <Instructions />
+          </div>
           <Updates />
           <Notifications />
           <Bot />
@@ -431,7 +460,9 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
               Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any
               prepared restore in Approvals.
             </p>
-            <LedgerExport />
+            <div id="records">
+              <LedgerExport />
+            </div>
             <div id="owner">
               <Authentication credentialId={credentialId} setCredentialId={setCredentialId} />
             </div>
@@ -546,7 +577,7 @@ function ConnectionsOverview() {
             </p>
             {details("chatgpt")}
           </div>
-          <a href="/#start-work" className="connection-link">
+          <a href="/models" className="connection-link">
             Manage ChatGPT
           </a>
         </li>
@@ -557,7 +588,7 @@ function ConnectionsOverview() {
             <p className="muted">Authorize a GitHub App for repositories where agents can propose PRs.</p>
             {details("github")}
           </div>
-          <a href="/#start-work" className="connection-link">
+          <a href="#start-work" className="connection-link">
             Set up GitHub
           </a>
         </li>

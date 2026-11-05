@@ -36,11 +36,8 @@ export function Icon({ name = "machines" }: { name?: string }) {
   );
 }
 const areas = [
-  ["/", "Today", "today"],
-  ["/approvals", "Approvals", "approvals"],
-  ["/machines", "Garden", "machines"],
+  ["/models", "Models", "key"],
   ["/workspaces", "Workspaces", "workspaces"],
-  ["/assistant", "Assistant", "assistant"],
   ["/settings", "Settings", "settings"],
 ] as const;
 export function FirstRun({ onSuccess }: { onSuccess: () => Promise<void> }) {
@@ -135,7 +132,7 @@ function ShellContent() {
   useQuery({
     queryKey: ["approvals"],
     queryFn: api.queue,
-    enabled: session.isSuccess && !pathname.startsWith("/assistant"),
+    enabled: session.isSuccess && !pathname.startsWith("/settings/assistant"),
     retry: false,
     refetchInterval: 30000,
   });
@@ -164,12 +161,6 @@ function ShellContent() {
     }
   }, [pathname]);
 
-  useEffect(() => {
-    if (location.pathname !== "/") return;
-    if (/^#approvals(?:-title|-[a-f0-9]{64})?$/.test(location.hash))
-      location.replace(`/approvals/${location.hash}`);
-    else if (/^#alert-\d+$/.test(location.hash)) location.replace(`/machines/${location.hash}`);
-  }, []);
   const navigation = (
     <>
       {areas.map(([to, label, icon]) => (
@@ -177,7 +168,6 @@ function ShellContent() {
           key={to}
           to={to}
           aria-label={to === "/workspaces" ? label : undefined}
-          activeOptions={{ exact: to === "/" }}
           activeProps={{ "aria-current": "page" }}
         >
           <Icon name={icon} />
@@ -191,7 +181,7 @@ function ShellContent() {
           ) : (
             label
           )}
-          {to === "/approvals" && <ApprovalBadge />}
+          {to === "/settings" && <ApprovalBadge />}
         </Link>
       ))}
     </>

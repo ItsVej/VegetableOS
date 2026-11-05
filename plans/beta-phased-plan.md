@@ -2681,11 +2681,12 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: CLEAN REVIEW (original 4 rounds; restacked confirmation 1 round); [record](../reviews/p9/VOBP9T68.md).
   - Commit: `#VOBP9T68: Add simple egress checkboxes per workspace`
 
-- [ ] #VOBP9T69 Simplify Canopy to models and workspaces. Depends on #VOBP9T68.
-  - Make model connections and workspaces the main navigation, with per-workspace setup and fleet-wide settings tucked away.
-  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+- [x] #VOBP9T69 Simplify Canopy to models and workspaces. Depends on #VOBP9T68.
+  - Primary navigation contains Models, Workspaces and Settings. Models retains T62 component boundaries. Workspace links open Set up with T3 Code first, skills/AGENTS.md/MCP, Network, existing agent controls and read-only daily usage. Creation keeps its passkey.
+  - Settings retains machines/adoption, fleet instructions, updates, records/monitoring, Assistant, connections, approvals and recovery. Old routes redirect with query/hash intact. Existing runtime, repository and deletion controls remain available.
+  - Evidence: route/navigation/focus, workspace lifecycle/deletion/network and scoped delayed usage behaviour tests; full local gate. Before/after Models, workspace list and Set up screenshots at 390/1280 px: `/home/lode/.t3/vob-ux-iterations/t69/` (mock API fixture, no live connection or passkey claim).
   - PR: `vob/p9/t69-simple-canopy`.
-  - Opus review: required before the Phase 9 gate.
+  - Opus review: CLEAN REVIEW (3 rounds); [record](../reviews/p9/VOBP9T69.md).
   - Commit: `#VOBP9T69: Simplify Canopy to models and workspaces`
 
 ### Multi-provider design and queued follow-up

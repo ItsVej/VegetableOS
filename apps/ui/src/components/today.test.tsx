@@ -11,11 +11,7 @@ it.each([
   ["node_offline", "Carrot stopped reporting", /Last seen.*power and network/s],
   ["memory_pressure", "Carrot is short on memory", /Memory pressure.*running tasks/],
   ["pool", "Carrot’s workspace disk is 87% full", /storage.*metadata.*snapshot/],
-  [
-    "spend_near_ceiling",
-    "Carrot’s model spend is near this month’s limit",
-    /Model spend.*this month.*budget/,
-  ],
+  ["spend_near_ceiling", "Carrot’s historical model usage alert", /Historical model usage alert/],
   ["stuck_vm", "Task in ws-build on Carrot may be stuck", /task in workspace ‘ws-build’.*five minutes/],
 ])("explains %s with specific title and action", (rule, title, body) => {
   expect(

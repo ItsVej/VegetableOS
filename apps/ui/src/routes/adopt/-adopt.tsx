@@ -82,7 +82,7 @@ export async function verifyBatch(batch: Batch, selected: string[]) {
     const machine = batch.machines[fp];
     const size = batch.envelope_sizes?.[fp];
     if (!Number.isInteger(size) || (size ?? 0) <= 0 || (size ?? 0) > 192_000)
-      throw new Error("Batch envelope size exceeds the delivery budget");
+      throw new Error("Batch request size is too large to deliver");
     if (
       !machine ||
       machine.fingerprint !== fp ||

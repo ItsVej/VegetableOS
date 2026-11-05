@@ -50,7 +50,7 @@ export function AssistantSetupAction() {
               );
             } catch {
               setMessage(
-                "Setup could not be prepared. Check ChatGPT, the hub template and the operator fleet identity, then try again.",
+                "Setup could not be prepared. Check ChatGPT, the hub system and the operator fleet identity, then try again.",
               );
             } finally {
               setBusy(false);

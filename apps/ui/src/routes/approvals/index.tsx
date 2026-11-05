@@ -1,3 +1,9 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { Home } from "@/components/home";
-export const Route = createFileRoute("/approvals/")({ component: () => <Home area="approvals" /> });
+import { createFileRoute, redirect } from "@tanstack/react-router";
+export const Route = createFileRoute("/approvals/")({
+  beforeLoad: ({ location }) => {
+    throw redirect({
+      href: `/settings/approvals${location.searchStr}${location.hash ? `#${location.hash}` : ""}`,
+      replace: true,
+    });
+  },
+});

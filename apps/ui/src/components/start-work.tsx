@@ -362,9 +362,9 @@ export function StartWork({
             </label>
             <small>lowercase letters, numbers and dashes</small>
             <details>
-              <summary>Size and template</summary>
+              <summary>Computer size</summary>
               <label>
-                Template version
+                System version
                 <span>{data.template}</span>
                 <input type="hidden" name="template" value={data.template} />
               </label>
@@ -474,6 +474,24 @@ export function StartWork({
     ) : null;
   return (
     <div id="start-work">
+      {nodes.length > 1 && (
+        <label className="machine-choice">
+          Machine
+          <select
+            value={node ?? ""}
+            onChange={(e) => {
+              setSelected(e.target.value);
+              setStep("");
+            }}
+          >
+            {nodes.map((n) => (
+              <option key={n.node} value={n.node}>
+                {n.name || n.node}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       {compact && (
         <div className="section-heading">
           <button type="button" onClick={() => open("New workspace")}>
@@ -492,24 +510,6 @@ export function StartWork({
         <>
           <div className="section-heading">
             <h2>Start work</h2>
-            {nodes.length > 1 && (
-              <label className="machine-choice">
-                Machine{" "}
-                <select
-                  value={node ?? ""}
-                  onChange={(e) => {
-                    setSelected(e.target.value);
-                    setStep("");
-                  }}
-                >
-                  {nodes.map((n) => (
-                    <option key={n.node} value={n.node}>
-                      {n.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            )}
           </div>
           {!(data && setupProgress(data).complete) && (
             <p className="muted">

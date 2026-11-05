@@ -1,12 +1,14 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { routerSearch } from "@/lib/router-search";
 import { routeTree } from "@/routeTree.gen";
 
 function mount(path = "/", authenticated = true) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
   if (authenticated) queryClient.setQueryData(["auth-status"], { owner: true, signed_in: true });
   const router = createRouter({
+    ...routerSearch,
     routeTree,
     history: createMemoryHistory({ initialEntries: [path] }),
     context: { queryClient },
@@ -68,7 +70,7 @@ it("orders Needs you as approvals, monitoring alerts, then paused tasks", async 
       },
     })),
   );
-  mount();
+  mount("/settings/activity");
   await screen.findByText("task-one is paused");
   const needs = screen.getByRole("region", { name: "Needs you" });
   await waitFor(() => expect(within(needs).getAllByRole("link")).toHaveLength(3));
@@ -149,14 +151,14 @@ it("keeps the redesigned shell mounted and inert while renewing a session", asyn
   await waitFor(() => expect(home).not.toHaveAttribute("inert"));
 });
 
-it("keeps six mobile labels on one line at narrow widths", async () => {
+it("keeps three mobile labels on one line at narrow widths", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync("src/index.css", "utf8");
-  expect(css).toContain("grid-template-columns: repeat(6, minmax(0, 1fr))");
+  expect(css).toContain("grid-template-columns: repeat(3, minmax(0, 1fr))");
   const mobile = css.slice(css.lastIndexOf("@media (max-width: 640px)"));
   expect(mobile).toContain("white-space: nowrap");
   expect(mobile).toContain("overflow-wrap: normal");
-  expect(mobile).toContain("font-size: 10px");
+  expect(mobile).toContain("font-size: 12px");
   expect(mobile).toMatch(/\.nav-full-label\s*\{\s*display: none/);
   expect(mobile).toMatch(/\.nav-short-label\s*\{\s*display: inline/);
 });
@@ -178,4 +180,80 @@ it("hands off focus to main-content on ordinary route change and browser back", 
   router.history.back();
   await screen.findByRole("heading", { name: "Assistant" });
   expect(document.activeElement).toBe(main);
+});
+
+it("shows only Models, Workspaces and Settings and preserves old approval deep links", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  const router = mount("/approvals#approvals-" + "01".repeat(32));
+  await screen.findByRole("heading", { name: "Approvals" });
+  expect(router.state.location.pathname).toBe("/settings/approvals");
+  expect(router.state.location.hash).toBe("approvals-" + "01".repeat(32));
+  expect(
+    within(screen.getByRole("navigation", { name: "Main" }))
+      .getAllByRole("link")
+      .map((a) => a.textContent),
+  ).toEqual(["Models", "WorkspacesWorkspaces", "Settings"]);
+});
+it("opens a single workspace with T3 Code first and reports missing workspaces", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url.endsWith("/start-work")
+          ? {
+              workspaces: [
+                { name: "demo", state: "Stopped" },
+                { name: "other", state: "Running" },
+              ],
+            }
+          : [],
+    })),
+  );
+  const router = mount("/workspaces/one/demo");
+  await screen.findByRole("heading", { name: "T3 Code" });
+  expect(screen.getByRole("heading", { name: "Set up", level: 2 })).toBeVisible();
+  expect(screen.getAllByRole("heading", { name: "demo" })).toHaveLength(1);
+  expect(screen.queryByRole("heading", { name: "other" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Start workspace demo" })).toBeVisible();
+  await router.navigate({
+    to: "/workspaces/$node/$workspace",
+    params: { node: "one", workspace: "missing" },
+  });
+  expect(await screen.findByText(/Workspace not found/)).toBeVisible();
+  await router.navigate({
+    to: "/workspaces/$node/$workspace",
+    params: { node: "one", workspace: "demo\u202e" },
+  });
+  expect(screen.queryByText("demo\u202e")).toBeNull();
+  expect(screen.getByRole("heading", { name: "Workspace", level: 1 })).toBeVisible();
+});
+
+it("keeps the monitoring notification pointed at activity", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  const router = mount("/#monitoring");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/activity"));
+  expect(router.state.location.hash).toBe("monitoring");
+});
+it("opens recovery and records from Settings hash links", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  mount("/settings");
+  await screen.findByRole("heading", { name: "Settings" });
+  for (const hash of ["#records", "#advanced-recovery"]) {
+    const details = document.getElementById("advanced-recovery") as HTMLDetailsElement;
+    details.open = false;
+    window.location.hash = hash;
+    window.dispatchEvent(new HashChangeEvent("hashchange"));
+    expect(details.open).toBe(true);
+  }
+  window.location.hash = "";
+});
+
+it("preserves opaque GitHub callback bytes through the old root redirect", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  const search = "?github_callback=1&code=12345678901234567890&state=1e400";
+  const router = mount(`/${search}`);
+  await screen.findByRole("heading", { name: "Settings" });
+  expect(router.state.location.pathname).toBe("/settings");
+  expect(router.state.location.searchStr).toBe(search);
 });

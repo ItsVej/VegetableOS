@@ -170,9 +170,9 @@ export function Updates() {
       <p role="status">{status}</p>
       {status.startsWith("Ready") && <a href="/approvals/">Review update approval →</a>}
       <details>
-        <summary>Update workspace packages (template refresh)</summary>
+        <summary>Update workspace packages (system refresh)</summary>
         <p>
-          A checkpoint comes first. The signed template replaces the root disk and keeps /workspace. Active
+          A checkpoint comes first. The signed system replaces the root disk and keeps /workspace. Active
           tasks must be stopped first.
         </p>
         <label>
@@ -191,7 +191,7 @@ export function Updates() {
           <input value={workspace} onChange={(event) => setWorkspace(event.target.value)} />
         </label>
         <Button disabled={busy || !node || !workspace} onClick={() => void act(true)}>
-          Update workspace packages (template refresh)
+          Update workspace packages (system refresh)
         </Button>
       </details>
     </section>

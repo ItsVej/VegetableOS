@@ -755,7 +755,7 @@ footer {
   }
   .bottom-bar {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     position: fixed;
     bottom: 0;
     width: 100%;
@@ -2721,7 +2721,7 @@ input[type="checkbox"] {
     min-width: 0;
     white-space: nowrap;
     overflow-wrap: normal;
-    font-size: 10px;
+    font-size: 12px;
     letter-spacing: 0;
     text-align: center;
     min-height: 48px;
@@ -2786,4 +2786,49 @@ input[type="checkbox"] {
 }
 .auth-card .console-recovery [role="alert"] {
   color: var(--danger);
+}
+
+.settings-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+  margin-block: 24px;
+}
+.settings-links a {
+  padding-block: 10px;
+  text-decoration: underline;
+}
+.workspace-setup > section,
+.workspace-setup > details,
+.workspace-setup > fieldset {
+  margin-block: 24px;
+}
+.workspace-setup .t3-step {
+  border-left: 3px solid var(--primary);
+  padding-left: 20px;
+}
+.workspace-setup h2 {
+  margin-top: 24px;
+}
+.workspace-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+
+.models-page button {
+  min-height: 44px;
+  padding: 10px 16px;
+  margin: 8px 12px 16px 0;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--foreground);
+}
+.models-page h2 {
+  font-size: 28px;
+}
+.models-page h3 {
+  margin-top: 16px;
 }

@@ -47,3 +47,24 @@ it.each([409, 502])("announces a prepare failure without linking Approvals (%s)"
   expect(alert).toHaveClass("empty:m-0", "empty:p-0");
   expect(screen.queryByRole("link", { name: "Open Approvals" })).not.toBeInTheDocument();
 });
+
+it("requires the case-sensitive name, prepares the exact request and returns focus", async () => {
+  const fetcher = vi.fn().mockResolvedValue({ ok: true, json: async () => ({}) });
+  vi.stubGlobal("fetch", fetcher);
+  const input = setup();
+  const approve = screen.getByRole("button", { name: "Prepare permanent deletion" });
+  expect(approve).toBeDisabled();
+  fireEvent.change(input, { target: { value: "DEMO" } });
+  expect(approve).toBeDisabled();
+  expect(screen.getByText(/case-sensitive/)).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "demo" } });
+  expect(approve).toBeEnabled();
+  fireEvent.click(approve);
+  expect(await screen.findByText(/Review permanent deletion in Approvals/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Delete demo" })).toHaveFocus();
+  expect(fetcher).toHaveBeenCalledWith(
+    "/owner/nodes/one/workspace-delete",
+    expect.objectContaining({ method: "POST", body: JSON.stringify({ workspace: "demo" }) }),
+  );
+});

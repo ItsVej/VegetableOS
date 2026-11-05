@@ -103,6 +103,7 @@ it("lists stopped and incomplete workspaces and starts an existing workspace", a
   );
   expect(await screen.findByRole("heading", { name: "test" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "partial" })).toBeVisible();
+  for (const summary of screen.getAllByText("More workspace options")) fireEvent.click(summary);
   for (const value of ["64GiB", "4", "8GiB", "ubuntu-test"]) expect(screen.getByText(value)).toBeVisible();
   expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
   expect(screen.queryByRole("button", { name: "Start other" })).not.toBeInTheDocument();
@@ -284,6 +285,7 @@ it("lists stopped and incomplete workspaces and starts an existing workspace", a
   );
   expect(await screen.findByRole("heading", { name: "test" })).toBeVisible();
   expect(screen.getByRole("heading", { name: "partial" })).toBeVisible();
+  for (const summary of screen.getAllByText("More workspace options")) fireEvent.click(summary);
   for (const value of ["64GiB", "4", "8GiB", "ubuntu-test"]) expect(screen.getByText(value)).toBeVisible();
   expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
   expect(screen.queryByRole("button", { name: "Start other" })).not.toBeInTheDocument();
@@ -334,6 +336,7 @@ it.each([true, false])("requests a passkey operation for T3 Connect (%s)", async
       <Workspaces node="node-one" />
     </QueryClientProvider>,
   );
+  fireEvent.click(await screen.findByText("More workspace options"));
   const connectButton = await screen.findByRole("button", {
     name: enabled ? "Disable T3 Connect" : "Enable T3 Connect",
   });

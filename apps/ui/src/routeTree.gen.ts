@@ -13,8 +13,14 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApprovalsIndexRouteImport } from './routes/approvals/index'
 import { Route as AssistantIndexRouteImport } from './routes/assistant/index'
 import { Route as MachinesIndexRouteImport } from './routes/machines/index'
+import { Route as ModelsIndexRouteImport } from './routes/models/index'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
+import { Route as SettingsActivityRouteImport } from './routes/settings/activity'
+import { Route as SettingsApprovalsRouteImport } from './routes/settings/approvals'
+import { Route as SettingsAssistantRouteImport } from './routes/settings/assistant'
+import { Route as SettingsMachinesRouteImport } from './routes/settings/machines'
 import { Route as WorkspacesIndexRouteImport } from './routes/workspaces/index'
+import { Route as WorkspacesNodeWorkspaceRouteImport } from './routes/workspaces/$node.$workspace'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -36,9 +42,34 @@ const MachinesIndexRoute = MachinesIndexRouteImport.update({
   path: '/machines/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ModelsIndexRoute = ModelsIndexRouteImport.update({
+  id: '/models/',
+  path: '/models/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsIndexRoute = SettingsIndexRouteImport.update({
   id: '/settings/',
   path: '/settings/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsActivityRoute = SettingsActivityRouteImport.update({
+  id: '/settings/activity',
+  path: '/settings/activity',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsApprovalsRoute = SettingsApprovalsRouteImport.update({
+  id: '/settings/approvals',
+  path: '/settings/approvals',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsAssistantRoute = SettingsAssistantRouteImport.update({
+  id: '/settings/assistant',
+  path: '/settings/assistant',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsMachinesRoute = SettingsMachinesRouteImport.update({
+  id: '/settings/machines',
+  path: '/settings/machines',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WorkspacesIndexRoute = WorkspacesIndexRouteImport.update({
@@ -46,66 +77,113 @@ const WorkspacesIndexRoute = WorkspacesIndexRouteImport.update({
   path: '/workspaces/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const WorkspacesNodeWorkspaceRoute = WorkspacesNodeWorkspaceRouteImport.update({
+  id: '/workspaces/$node/$workspace',
+  path: '/workspaces/$node/$workspace',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/settings/activity': typeof SettingsActivityRoute
+  '/settings/approvals': typeof SettingsApprovalsRoute
+  '/settings/assistant': typeof SettingsAssistantRoute
+  '/settings/machines': typeof SettingsMachinesRoute
   '/approvals/': typeof ApprovalsIndexRoute
   '/assistant/': typeof AssistantIndexRoute
   '/machines/': typeof MachinesIndexRoute
+  '/models/': typeof ModelsIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/workspaces/': typeof WorkspacesIndexRoute
+  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/settings/activity': typeof SettingsActivityRoute
+  '/settings/approvals': typeof SettingsApprovalsRoute
+  '/settings/assistant': typeof SettingsAssistantRoute
+  '/settings/machines': typeof SettingsMachinesRoute
   '/approvals': typeof ApprovalsIndexRoute
   '/assistant': typeof AssistantIndexRoute
   '/machines': typeof MachinesIndexRoute
+  '/models': typeof ModelsIndexRoute
   '/settings': typeof SettingsIndexRoute
   '/workspaces': typeof WorkspacesIndexRoute
+  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/settings/activity': typeof SettingsActivityRoute
+  '/settings/approvals': typeof SettingsApprovalsRoute
+  '/settings/assistant': typeof SettingsAssistantRoute
+  '/settings/machines': typeof SettingsMachinesRoute
   '/approvals/': typeof ApprovalsIndexRoute
   '/assistant/': typeof AssistantIndexRoute
   '/machines/': typeof MachinesIndexRoute
+  '/models/': typeof ModelsIndexRoute
   '/settings/': typeof SettingsIndexRoute
   '/workspaces/': typeof WorkspacesIndexRoute
+  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/settings/activity'
+    | '/settings/approvals'
+    | '/settings/assistant'
+    | '/settings/machines'
     | '/approvals/'
     | '/assistant/'
     | '/machines/'
+    | '/models/'
     | '/settings/'
     | '/workspaces/'
+    | '/workspaces/$node/$workspace'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/settings/activity'
+    | '/settings/approvals'
+    | '/settings/assistant'
+    | '/settings/machines'
     | '/approvals'
     | '/assistant'
     | '/machines'
+    | '/models'
     | '/settings'
     | '/workspaces'
+    | '/workspaces/$node/$workspace'
   id:
     | '__root__'
     | '/'
+    | '/settings/activity'
+    | '/settings/approvals'
+    | '/settings/assistant'
+    | '/settings/machines'
     | '/approvals/'
     | '/assistant/'
     | '/machines/'
+    | '/models/'
     | '/settings/'
     | '/workspaces/'
+    | '/workspaces/$node/$workspace'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  SettingsActivityRoute: typeof SettingsActivityRoute
+  SettingsApprovalsRoute: typeof SettingsApprovalsRoute
+  SettingsAssistantRoute: typeof SettingsAssistantRoute
+  SettingsMachinesRoute: typeof SettingsMachinesRoute
   ApprovalsIndexRoute: typeof ApprovalsIndexRoute
   AssistantIndexRoute: typeof AssistantIndexRoute
   MachinesIndexRoute: typeof MachinesIndexRoute
+  ModelsIndexRoute: typeof ModelsIndexRoute
   SettingsIndexRoute: typeof SettingsIndexRoute
   WorkspacesIndexRoute: typeof WorkspacesIndexRoute
+  WorkspacesNodeWorkspaceRoute: typeof WorkspacesNodeWorkspaceRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -138,11 +216,46 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MachinesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/models/': {
+      id: '/models/'
+      path: '/models'
+      fullPath: '/models/'
+      preLoaderRoute: typeof ModelsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/': {
       id: '/settings/'
       path: '/settings'
       fullPath: '/settings/'
       preLoaderRoute: typeof SettingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/activity': {
+      id: '/settings/activity'
+      path: '/settings/activity'
+      fullPath: '/settings/activity'
+      preLoaderRoute: typeof SettingsActivityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/approvals': {
+      id: '/settings/approvals'
+      path: '/settings/approvals'
+      fullPath: '/settings/approvals'
+      preLoaderRoute: typeof SettingsApprovalsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/assistant': {
+      id: '/settings/assistant'
+      path: '/settings/assistant'
+      fullPath: '/settings/assistant'
+      preLoaderRoute: typeof SettingsAssistantRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/machines': {
+      id: '/settings/machines'
+      path: '/settings/machines'
+      fullPath: '/settings/machines'
+      preLoaderRoute: typeof SettingsMachinesRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/workspaces/': {
@@ -152,16 +265,29 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspacesIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/workspaces/$node/$workspace': {
+      id: '/workspaces/$node/$workspace'
+      path: '/workspaces/$node/$workspace'
+      fullPath: '/workspaces/$node/$workspace'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  SettingsActivityRoute: SettingsActivityRoute,
+  SettingsApprovalsRoute: SettingsApprovalsRoute,
+  SettingsAssistantRoute: SettingsAssistantRoute,
+  SettingsMachinesRoute: SettingsMachinesRoute,
   ApprovalsIndexRoute: ApprovalsIndexRoute,
   AssistantIndexRoute: AssistantIndexRoute,
   MachinesIndexRoute: MachinesIndexRoute,
+  ModelsIndexRoute: ModelsIndexRoute,
   SettingsIndexRoute: SettingsIndexRoute,
   WorkspacesIndexRoute: WorkspacesIndexRoute,
+  WorkspacesNodeWorkspaceRoute: WorkspacesNodeWorkspaceRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

@@ -306,7 +306,7 @@ export function Chat() {
     <main className="chat-page">
       <header className="space-y-2">
         <h1 className="text-2xl font-semibold">Assistant</h1>
-        <p className="text-muted-foreground">Ask about your garden or start work from a template.</p>
+        <p className="text-muted-foreground">Ask about your garden or start work in a workspace.</p>
         <section aria-label="Chat session" className="flex flex-wrap items-center gap-3">
           <label className="sr-only" htmlFor="chat-session">
             Conversation

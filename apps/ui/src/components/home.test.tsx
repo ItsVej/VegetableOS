@@ -577,7 +577,7 @@ it("does not mistake missing connection observations for disconnected accounts",
     </QueryClientProvider>,
   );
   expect((await screen.findAllByText("Status unavailable")).length).toBe(3);
-  expect(screen.getByRole("link", { name: "Manage ChatGPT" })).toHaveAttribute("href", "/#start-work");
+  expect(screen.getByRole("link", { name: "Manage ChatGPT" })).toHaveAttribute("href", "/models");
 });
 
 it("reports T3 status truthfully as Ready to connect and displays connection checklist", async () => {

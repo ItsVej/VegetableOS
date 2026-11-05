@@ -306,7 +306,7 @@ export function ApprovalScreen({
           {!["change-set", "os-update", "workspace-delete", "t3-connect"].includes(op.kind) && (
             <p>
               {create
-                ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, template ${visibleText(create.template, true)}`
+                ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, system version ${visibleText(create.template, true)}`
                 : op.kind === "repository-bind"
                   ? `Bind workspace ${visibleText(op.target, true)} to ${visibleText(op.parameters.repository ?? "", true)} (repository ID ${visibleText(op.parameters.repository_id ?? "", true)}, installation ${visibleText(op.parameters.installation_id ?? "", true)}, default branch ${visibleText(op.parameters.default_branch ?? "", true)}). Enables host staging after quota and configuration validation. The App key stays on the hub. Guarded publication is separate; this does not approve every push.`
                   : op.kind === "repository-unbind"

@@ -679,7 +679,7 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
     if (kind === "workspace-create") {
       expect(
         screen.getByText(
-          "Create workspace shop: 64 GiB disk, 4 CPU cores, 8 GiB memory, template ubuntu-26.04-v1",
+          "Create workspace shop: 64 GiB disk, 4 CPU cores, 8 GiB memory, system version ubuntu-26.04-v1",
         ),
       ).toBeVisible();
       expect(screen.getAllByText("shop")[0]).toBeVisible();
