@@ -102,6 +102,20 @@ pub fn spec() -> Value {
     spec
 }
 fn extend_paths(spec: &mut Value) {
+    for (path, methods) in [
+        (
+            "/owner/nodes/{node}/workspaces/{name}/t3-login",
+            vec!["get", "post"],
+        ),
+        (
+            "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel",
+            vec!["post"],
+        ),
+    ] {
+        for method in methods {
+            spec["paths"][path][method]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["state"],"additionalProperties":false,"properties":{"state":{"enum":["idle","waiting","connected","failed","expired","cancelling"]},"url":{"type":["string","null"]},"code":{"type":["string","null"]}},"description":"Ephemeral initiating-owner-session-only T3 login. Never cache, persist or log."}}});
+        }
+    }
     for action in ["start", "stop"] {
         let path = format!("/owner/nodes/{{node}}/workspaces/{{name}}/{action}");
         spec["paths"][&path]["post"]["description"] = json!(

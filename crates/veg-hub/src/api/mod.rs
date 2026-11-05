@@ -23,6 +23,12 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/models/remove"),
     ("get", "/owner/instructions"),
     ("post", "/owner/instructions"),
+    ("get", "/owner/nodes/{node}/workspaces/{name}/t3-login"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/t3-login"),
+    (
+        "post",
+        "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel",
+    ),
     ("get", "/owner/nodes/{node}/model-login"),
     ("post", "/owner/nodes/{node}/model-login"),
     ("post", "/owner/nodes/{node}/model-login/cancel"),
@@ -80,6 +86,11 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/instructions") => get(crate::instructions::read),
             ("post", "/owner/instructions") => {
                 post(crate::instructions::edit).layer(DefaultBodyLimit::max(1024 * 1024))
+            }
+            ("get", "/owner/nodes/{node}/workspaces/{name}/t3-login") => get(t3_login_poll),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/t3-login") => post(t3_login_start),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel") => {
+                post(t3_login_cancel)
             }
             ("get", "/owner/nodes/{node}/model-login") => get(model_login_poll),
             ("post", "/owner/nodes/{node}/model-login") => post(model_login_start),
@@ -268,6 +279,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             "GET",
             "/owner/models"
             | "/owner/instructions"
+            | "/owner/nodes/{node}/workspaces/{name}/t3-login"
             | "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/start-work"
             | "/owner/updates"
@@ -288,7 +300,9 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             "POST",
             "/owner/models/remove"
             | "/owner/instructions"
+            | "/owner/nodes/{node}/workspaces/{name}/t3-login"
             | "/owner/nodes/{node}/model-login"
+            | "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel"
             | "/owner/nodes/{node}/model-login/cancel"
             | "/owner/nodes/{node}/model-login/callback"
             | "/owner/nodes/{node}/model-route"
@@ -1271,6 +1285,77 @@ mod login_transport_tests {
     use axum::{body::Body, http::Request};
     use tower::ServiceExt;
     #[tokio::test]
+    async fn t3_routes_are_session_bound_ephemeral_and_not_cached() {
+        for (method, suffix, action, fail) in [
+            ("GET", "", "poll", false),
+            ("POST", "", "start", false),
+            ("POST", "/cancel", "cancel", false),
+            ("POST", "", "start", true),
+        ] {
+            let inbox: Shared = Arc::default();
+            inbox
+                .lock()
+                .await
+                .relay
+                .seen
+                .insert("a".into(), crate::rollup::now());
+            let app = router_session(inbox.clone(), "/unused".into(), 0);
+            let uri = format!("/owner/nodes/a/workspaces/demo/t3-login{suffix}");
+            let task = tokio::spawn(async move {
+                app.oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            });
+            let command = loop {
+                let mut i = inbox.lock().await;
+                let c = crate::aggregate::exchange(&mut i, "a", &json!({}));
+                if !c.is_null() {
+                    break c;
+                }
+                drop(i);
+                tokio::task::yield_now().await;
+            };
+            assert_eq!(
+                command["args"],
+                json!([
+                    "t3-login",
+                    "demo",
+                    action,
+                    veg_common::identity::digest_hex("ab".repeat(32).as_bytes())
+                ])
+            );
+            let result = if fail {
+                json!({"error":"busy"})
+            } else {
+                json!({"state":"waiting","url":"https://clerk.t3.codes/device","code":"BCDF-GHJK"})
+            };
+            crate::aggregate::exchange(
+                &mut *inbox.lock().await,
+                "a",
+                &json!({"id":command["id"],"result":result}),
+            );
+            let response = task.await.unwrap();
+            assert_eq!(
+                response.status(),
+                if fail {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::OK
+                }
+            );
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            let i = inbox.lock().await;
+            assert!(i.requests.is_empty() && i.telemetry.is_empty() && i.relay.pending.is_empty());
+        }
+    }
+    #[tokio::test]
     async fn login_is_session_scoped_ephemeral_and_not_cached() {
         let inbox: Shared = Arc::default();
         inbox
@@ -1843,4 +1928,47 @@ mod workspace_network_tests {
             assert!(workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Json(json!({"other_workspaces":false,"local_network":true,"internet":true,"control_addresses":[]}))).await.is_err());
         }).await;
     }
+}
+
+async fn t3_login_action(
+    s: Shared,
+    n: String,
+    workspace: String,
+    headers: axum::http::HeaderMap,
+    action: &str,
+) -> Result<Value> {
+    let token =
+        crate::owner::session_token(&headers).ok_or_else(|| error("owner session required"))?;
+    let owner = veg_common::identity::digest_hex(token.as_bytes());
+    let value = node(
+        s,
+        n,
+        vec!["t3-login".into(), workspace, action.into(), owner],
+    )
+    .await?;
+    if value.0.get("error").is_some() {
+        return Err(error("T3 login busy or unavailable"));
+    }
+    Ok(value)
+}
+async fn t3_login_poll(
+    State(s): State<Shared>,
+    Path((n, workspace)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    t3_login_action(s, n, workspace, headers, "poll").await
+}
+async fn t3_login_start(
+    State(s): State<Shared>,
+    Path((n, workspace)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    t3_login_action(s, n, workspace, headers, "start").await
+}
+async fn t3_login_cancel(
+    State(s): State<Shared>,
+    Path((n, workspace)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    t3_login_action(s, n, workspace, headers, "cancel").await
 }

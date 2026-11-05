@@ -1,6 +1,8 @@
 set -euo pipefail
 # Run before owner access on every start. No token is read, written or transferred.
 if [ "$1" = enable ]; then
+  loginctl enable-linger ubuntu
+  systemctl start user@1000.service
   install -d -m 0700 -o ubuntu -g ubuntu /home/ubuntu/.t3
   file=$(mktemp)
   trap 'rm -f "$file"' EXIT

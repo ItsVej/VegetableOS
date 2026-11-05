@@ -1,6 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { request } from "@/lib/api";
+import { T3Login } from "./t3-login";
 import { Button } from "./ui/button";
 
 const risks = [
@@ -123,9 +124,10 @@ export function T3Connect({
           )}
         </p>
       )}
+      {enabled && <T3Login node={node} workspace={workspace} />}
       {enabled && (
         <details className="disclosure">
-          <summary>T3 Connect setup</summary>
+          <summary>Do it yourself instead</summary>
           <div className="disclosure-body">
             <p>After passkey approval, start the workspace again, then:</p>
             <ol className="plain-list">

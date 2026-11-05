@@ -98,7 +98,7 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
       <section className="panel" aria-labelledby="t3-connect-title">
         <div className="panel-head">
           <h2 id="t3-connect-title">T3 Connect</h2>
-          <p>Optional tunnel for T3 mobile. Most owners never need it.</p>
+          <p>Connect this workspace to T3 Code and mobile with your T3 account.</p>
         </div>
         <T3Connect node={node} workspace={workspace.name} enabled={Boolean(workspace.t3_connect)} />
       </section>

@@ -869,6 +869,11 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     if args == ["network-control-addresses"] {
         return crate::workspace_network::control_addresses();
     }
+    if let [verb, workspace, action, owner] = args
+        && verb == "t3-login"
+    {
+        return crate::t3_login::request(workspace, action, owner);
+    }
     let _operation_guard = ws::operation_lock()?;
     let value = match args {
         [action, ..]

@@ -88,6 +88,7 @@ test("T3 Connect uses the provisioned /32 on-link default route", (t) => {
         "-euc",
         `
       systemctl() { :; }; export -f systemctl
+      loginctl() { :; }; export -f loginctl
       ip link add d0 type dummy
       ip link set d0 up
       ip address add 10.231.2.3/32 dev d0

@@ -246,7 +246,10 @@ impl Agent {
                 command.get("id"),
                 serde_json::from_value::<Vec<String>>(command["args"].clone()),
             ) {
-                if args.first().is_some_and(|a| a == "model-login") {
+                if args
+                    .first()
+                    .is_some_and(|a| a == "model-login" || a == "t3-login")
+                {
                     // Device replies bypass the ordinary completion/retry queue.
                     self.reply = serde_json::json!({"id":id,"result":(self.run)(args)});
                 } else if args.first().is_some_and(|a| a == "panic") {

@@ -243,6 +243,9 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             crate::workspace::validate_name(name).is_ok()
                 && matches!(force.as_str(), "true" | "false")
         }
+        [verb, workspace, action, owner] if verb == "t3-login" => {
+            crate::t3_login::valid(workspace, action, owner)
+        }
         [verb, action, owner] if verb == "model-login" => crate::model_login::valid(action, owner),
         [verb, body] if verb == "prepare-workspace-delete" => {
             serde_json::from_str::<crate::workspace_delete::Request>(body)
@@ -719,6 +722,13 @@ mod tests {
             ],
             vec!["fleet", "prepare-workspace", "{}"],
             vec!["fleet", "t3-connect", "demo"],
+            vec![
+                "fleet",
+                "t3-login",
+                "demo",
+                "start",
+                "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            ],
             vec!["fleet", "apply", "{}"],
         ] {
             assert!(validate(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_err());

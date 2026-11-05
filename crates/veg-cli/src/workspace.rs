@@ -16,6 +16,9 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if args.first().map(String::as_str) == Some("skills") {
         return crate::instructions::run(&args[1..]);
     }
+    if args.first().is_some_and(|a| a == "t3-connect") {
+        return t3_connect(&args[1..]);
+    }
     if args.first().is_some_and(|a| a == "network") {
         return network(&args[1..]);
     }
@@ -246,6 +249,91 @@ pub(crate) fn remove_workspace_config(text: &str, project: &str) -> Result<(Stri
         _ => Err(
             "malformed or duplicate managed SSH workspace block; repair its markers first".into(),
         ),
+    }
+}
+
+fn t3_connect(args: &[String]) -> Result<(), String> {
+    let [name] = args else {
+        return Err("usage: veg workspace t3-connect NAME (VEG_OWNER_URL, VEG_OWNER_NODE, VEG_OWNER_COOKIE_JAR required)".into());
+    };
+    if !valid_project(name) {
+        return Err("invalid workspace name".into());
+    }
+    let base = std::env::var("VEG_OWNER_URL").map_err(|_| "VEG_OWNER_URL required")?;
+    let url = url::Url::parse(&base).map_err(|_| "invalid owner URL")?;
+    if url.scheme() != "https"
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err("owner URL must be an HTTPS origin".into());
+    }
+    let node = std::env::var("VEG_OWNER_NODE").map_err(|_| "VEG_OWNER_NODE required")?;
+    if !veg_common::validation::valid_dns(&node, false) {
+        return Err("invalid node".into());
+    }
+    let jar = std::env::var("VEG_OWNER_COOKIE_JAR").map_err(|_| "VEG_OWNER_COOKIE_JAR required")?;
+    let endpoint = format!(
+        "{}/owner/nodes/{node}/workspaces/{name}/t3-login",
+        base.trim_end_matches('/')
+    );
+    let call = |body: Option<String>| -> Result<String, String> {
+        let mut command = std::process::Command::new("/usr/bin/curl");
+        command.args([
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--max-time",
+            "60",
+            "--cookie",
+            &jar,
+            &endpoint,
+        ]);
+        if let Some(body) = body {
+            command.args([
+                "--request",
+                "POST",
+                "--header",
+                "Content-Type: application/json",
+                "--data",
+                &body,
+            ]);
+        }
+        let out = command.output().map_err(|e| e.to_string())?;
+        if !out.status.success() {
+            return Err(
+                "owner API request failed; sign in to Canopy and export a current cookie jar"
+                    .into(),
+            );
+        }
+        String::from_utf8(out.stdout).map_err(|e| e.to_string())
+    };
+
+    let mut value: serde_json::Value =
+        serde_json::from_str(&call(Some("{}".into()))?).map_err(|_| "invalid T3 response")?;
+    let mut shown = false;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(610);
+    loop {
+        if !shown && let (Some(url), Some(code)) = (value["url"].as_str(), value["code"].as_str()) {
+            println!("Approve in T3: {url}\nCode: {code}");
+            shown = true;
+        }
+        match value["state"].as_str() {
+            Some("connected") => {
+                println!("Connected");
+                return Ok(());
+            }
+            Some("waiting" | "cancelling") => {}
+            _ => return Err("T3 sign-in failed or expired; try again from Canopy".into()),
+        }
+        if std::time::Instant::now() >= deadline {
+            return Err("T3 sign-in timed out".into());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        value = serde_json::from_str(&call(None)?).map_err(|_| "invalid T3 response")?;
     }
 }
 

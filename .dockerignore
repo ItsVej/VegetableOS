@@ -43,6 +43,7 @@ templates/*
 templates/ubuntu-26.04/*
 !templates/ubuntu-26.04/t3-provision.sh
 !templates/ubuntu-26.04/t3-connect.sh
+!templates/ubuntu-26.04/t3-login.sh
 !templates/ubuntu-26.04/fleet-instructions.py
 !templates/ubuntu-26.04/t3-service.env
 !recipes/

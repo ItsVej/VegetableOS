@@ -340,7 +340,7 @@ fn check_rate(
     }
     Ok(())
 }
-fn exec_command(request: &Run, timeout: u64) -> Command {
+pub(crate) fn exec_command(request: &Run, timeout: u64) -> Command {
     let mut command = Command::new("/usr/bin/incus");
     command.env_clear().env("PATH", "/usr/bin:/bin");
     crate::workspace::incus_environment(&mut command);
@@ -437,9 +437,370 @@ fn safe_path(path: &Path) -> Result<(), String> {
     crate::init::safe_path(path)
 }
 
+/// Owner-only streaming operation. The callback sees bounded untrusted output;
+/// audit contains only fixed phase names, never output or credentials.
+pub(crate) fn managed_t3(
+    workspace: &str,
+    cancelled: &std::sync::atomic::AtomicBool,
+    mut output: impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    crate::workspace::validate_name(workspace)?;
+    let target = format!("ws-{workspace}");
+    let deadline = Instant::now() + Duration::from_secs(600);
+    let db = database()?;
+    audit(&db, "owner", &target, "t3-login-start", &json!({}))?;
+    let result = (|| {
+        // Device approval must not monopolize the tenant MCP's node-wide slot.
+        let slot =
+            std::path::PathBuf::from(format!("/var/lib/vegetableos/t3-login-{workspace}.lock"));
+        #[cfg(test)]
+        let slot = crate::panic::test_root()
+            .map_or(slot, |r| r.join(format!("t3-login-{workspace}.lock")));
+        let _slot = crate::workspace::lock_file(&slot)?;
+        for stage in ["login", "up"] {
+            let lifecycle = crate::workspace::operation_lock_within(Duration::from_secs(20))?;
+            crate::panic::allow_operations()?;
+            instance(&target)?;
+            if !crate::t3_connect::enabled(workspace) {
+                return Err("T3 Connect must be enabled".into());
+            }
+            if crate::snapshot::directory(workspace)?
+                .join("broker-refresh-required")
+                .exists()
+            {
+                return Err("workspace restore pending".into());
+            }
+            if stage == "login" {
+                check_rate(&db, "owner", &target, 5)?;
+                audit(
+                    &db,
+                    "owner",
+                    &target,
+                    "admitted",
+                    &json!({"operation":"t3-login"}),
+                )?;
+            }
+            if cancelled.load(Ordering::Relaxed) {
+                return Err("T3 login cancelled".into());
+            }
+            let request = Run {
+                target: target.clone(),
+                cwd: None,
+                timeout_seconds: Some(600),
+                command: t3_command(stage),
+            };
+            #[cfg(test)]
+            if let Some(result) = crate::panic::effect(
+                "t3-login-exec",
+                json!({"stage":stage,"command":request.command}),
+            ) {
+                result?;
+                continue;
+            }
+            let mut command = exec_command(&request, 600);
+            command.stderr(Stdio::null());
+            let child = command.spawn().map_err(|_| "T3 login unavailable")?;
+            drop(lifecycle);
+            stream_t3(child, &request, cancelled, deadline, &mut output)?;
+        }
+        Ok(())
+    })();
+    audit(
+        &db,
+        "owner",
+        &target,
+        if result.is_ok() {
+            "t3-login-success"
+        } else {
+            "t3-login-failure"
+        },
+        &json!({}),
+    )?;
+    result
+}
+
+fn t3_command(stage: &str) -> String {
+    format!(
+        "{} -- {stage}",
+        include_str!("../../../templates/ubuntu-26.04/t3-login.sh").trim_end()
+    )
+}
+
+#[allow(clippy::too_many_lines)] // Keep bounded output, cancellation and child cleanup together.
+fn stream_t3(
+    mut child: std::process::Child,
+    request: &Run,
+    cancelled: &std::sync::atomic::AtomicBool,
+    deadline: Instant,
+    output: &mut impl FnMut(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    use std::sync::atomic::Ordering;
+    #[cfg(test)]
+    let _ = request;
+    let mut stdout = child.stdout.take().ok_or("T3 output unavailable")?;
+    rustix::fs::fcntl_setfl(&stdout, rustix::fs::OFlags::NONBLOCK)
+        .map_err(|_| "T3 output unavailable")?;
+    let (send, receive) = std::sync::mpsc::sync_channel::<Result<String, String>>(16);
+    let stop_reader = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped = stop_reader.clone();
+    let reader = std::thread::spawn(move || {
+        let mut line = Vec::new();
+        let mut total = 0;
+        let mut buffer = [0; 1024];
+        while !stopped.load(Ordering::Relaxed) {
+            let n = match stdout.read(&mut buffer) {
+                Ok(0) => {
+                    if !line.is_empty() {
+                        let _ = send
+                            .send(String::from_utf8(line).map_err(|_| "Invalid T3 output".into()));
+                    }
+                    break;
+                }
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(20));
+                    continue;
+                }
+                Err(_) => {
+                    let _ = send.send(Err("T3 output unavailable".into()));
+                    break;
+                }
+            };
+            total += n;
+            if total > 65536 {
+                let _ = send.send(Err("T3 output too large".into()));
+                break;
+            }
+            for byte in &buffer[..n] {
+                line.push(*byte);
+                if line.len() > 4096 {
+                    let _ = send.send(Err("T3 output too large".into()));
+                    return;
+                }
+                if *byte == b'\n'
+                    && send
+                        .send(
+                            String::from_utf8(std::mem::take(&mut line))
+                                .map_err(|_| "Invalid T3 output".into()),
+                        )
+                        .is_err()
+                {
+                    return;
+                }
+            }
+        }
+    });
+    let result: Result<(), String> = (|| {
+        loop {
+            if cancelled.load(Ordering::Relaxed) || Instant::now() >= deadline {
+                return Err("T3 login cancelled or timed out".into());
+            }
+            match receive.recv_timeout(Duration::from_millis(100)) {
+                Ok(line) => output(&line?)?,
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            }
+        }
+        loop {
+            if cancelled.load(Ordering::Relaxed) || Instant::now() >= deadline {
+                return Err("T3 login cancelled or timed out".into());
+            }
+            if let Some(status) = child.try_wait().map_err(|_| "T3 login unavailable")? {
+                return if status.success() {
+                    Ok(())
+                } else {
+                    Err("T3 sign-in or service start failed. Check the install window and try again.".into())
+                };
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    })();
+    if result.is_err() {
+        // Kill the guest cgroup, not merely the host Incus client.
+        #[cfg(not(test))]
+        let stop = Run {
+            command:
+                "XDG_RUNTIME_DIR=/run/user/1000 systemctl --user stop vegetableos-t3-login.service"
+                    .into(),
+            target: request.target.clone(),
+            cwd: None,
+            timeout_seconds: Some(10),
+        };
+        #[cfg(not(test))]
+        {
+            let guest = exec_command(&stop, 10);
+            let mut command = Command::new("/usr/bin/timeout");
+            command
+                .args(["--signal=KILL", "15", "/usr/bin/incus"])
+                .args(guest.get_args())
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin");
+            crate::workspace::incus_environment(&mut command);
+            let _ = command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let _ = child.kill();
+    }
+    let _ = child.wait();
+    stop_reader.store(true, Ordering::Relaxed);
+    drop(receive);
+    let _ = reader.join();
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn managed_t3_stream_checks_exit_output_limits_and_deadlines() {
+        use std::sync::atomic::AtomicBool;
+        for (script, seconds, ok) in [
+            ("printf 'Code: BCDF-GHJK\\n'", 2, true),
+            ("exit 1", 2, false),
+            ("printf '%05000d' 0", 2, false),
+            ("exec sleep 30", 0, false),
+        ] {
+            let child = Command::new("/bin/sh")
+                .args(["-c", script])
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            let request = Run {
+                target: "invalid-unit-test-target".into(),
+                command: String::new(),
+                cwd: None,
+                timeout_seconds: None,
+            };
+            let result = stream_t3(
+                child,
+                &request,
+                &AtomicBool::new(false),
+                Instant::now() + Duration::from_secs(seconds),
+                &mut |_| Ok(()),
+            );
+            assert_eq!(result.is_ok(), ok);
+        }
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines)] // Keep the admission matrix and its cleanup in one table-driven test.
+    fn managed_t3_admission_stages_and_redacted_audit() {
+        use std::sync::atomic::AtomicBool;
+        for mode in [
+            "success",
+            "login-fail",
+            "up-fail",
+            "disabled",
+            "restore",
+            "panic",
+            "rate",
+            "stopped",
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+            std::fs::create_dir(root.path().join("t3-connect")).unwrap();
+            if mode != "disabled" {
+                std::fs::write(
+                    root.path().join("t3-connect/demo.json"),
+                    r#"{"address":"10.231.2.3","install_until":0}"#,
+                )
+                .unwrap();
+            }
+            if mode == "restore" {
+                std::fs::write(
+                    crate::snapshot::directory("demo")
+                        .unwrap()
+                        .join("broker-refresh-required"),
+                    "pending",
+                )
+                .unwrap();
+            }
+            if mode == "rate" {
+                let db = database().unwrap();
+                for _ in 0..5 {
+                    audit(&db, "owner", "ws-demo", "admitted", &json!({})).unwrap();
+                }
+            }
+            let stages = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+            let calls = stages.clone();
+            crate::incus::TEST_API.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |_, _| {
+                    let mut value = crate::workspace::access_test_instance("demo");
+                    if mode == "stopped" {
+                        value["status_code"] = json!(102);
+                    }
+                    Ok(Some(value))
+                }));
+            });
+            crate::panic::EFFECT.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |name, data| match name {
+                    "panic_status" => Ok(json!(if mode == "panic" { "active" } else { "clear" })),
+                    "drop-status" => Ok(json!(false)),
+                    "t3-login-exec" => {
+                        let stage = data["stage"].as_str().unwrap();
+                        assert!(
+                            data["command"]
+                                .as_str()
+                                .unwrap()
+                                .ends_with(&format!("-- {stage}"))
+                        );
+                        assert!(
+                            data["command"]
+                                .as_str()
+                                .unwrap()
+                                .contains("up) t3 up --connect --no-lan --yes")
+                        );
+                        calls.borrow_mut().push(stage.into());
+                        if mode == format!("{stage}-fail") {
+                            Err("SYNTHETIC-SECRET".into())
+                        } else {
+                            Ok(Value::Null)
+                        }
+                    }
+                    _ => panic!("unexpected effect {name}"),
+                }));
+            });
+            // A long-running tenant command must not exclude an owner device login.
+            let _tenant =
+                crate::workspace::lock_file(&root.path().join("workspace-access.lock")).unwrap();
+            let result = managed_t3("demo", &AtomicBool::new(false), |_| Ok(()));
+            assert_eq!(result.is_ok(), mode == "success", "{mode}: {result:?}");
+            let expected = match mode {
+                "success" | "up-fail" => vec!["login", "up"],
+                "login-fail" => vec!["login"],
+                _ => vec![],
+            };
+            assert_eq!(*stages.borrow(), expected, "{mode}");
+            let db = database().unwrap();
+            let rows = activity(&db).unwrap();
+            assert!(!rows.to_string().contains("SYNTHETIC-SECRET"));
+            assert_eq!(
+                rows["activity"][0]["phase"],
+                if mode == "success" {
+                    "t3-login-success"
+                } else {
+                    "t3-login-failure"
+                }
+            );
+            assert!(
+                rows["activity"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .any(|r| r["phase"] == "t3-login-start")
+            );
+            crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+            crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);
+            crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        }
+    }
     #[test]
     fn default_run_audits_admission_and_completion_without_policy() {
         let root = tempfile::tempdir().unwrap();

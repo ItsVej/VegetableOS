@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "d07cab94624ffcd90136a4c0af8d92eb94b00fe0b4e2fc7458972deebbb8bd26",
+  "grammar_sha256": "ef998969eb56de33c86e66cb6c89bb7d3fe25d51d03c8163fde32450f3d7421d",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -74,6 +74,12 @@
         "/var/lib/vegetableos/ledger.sqlite"
       ],
       "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "t3-login": {
+      "writes": ["/run/vegetableos", "/var/lib/vegetableos"],
+      "services": ["start vegetableos-t3-login.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },

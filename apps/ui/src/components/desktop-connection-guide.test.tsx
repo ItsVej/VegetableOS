@@ -92,9 +92,10 @@ it("leads with T3 Connect and keeps SSH secondary", () => {
   const headings = screen.getAllByRole("heading").map((h) => h.textContent);
   expect(headings.slice(0, 3)).toEqual([
     "T3 Connect is on",
-    "Sign in inside the workspace",
+    "Set up T3 Connect",
     "Open from T3 Code or mobile",
   ]);
+  fireEvent.click(screen.getByText("Do it yourself instead"));
   expect(screen.getByText("t3 connect login --headless")).toBeVisible();
   expect(screen.getByText("t3 up --connect")).toBeVisible();
   expect(screen.getByText("veg workspace ssh-config demo --write")).not.toBeVisible();

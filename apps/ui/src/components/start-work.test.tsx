@@ -560,7 +560,7 @@ it("clarifies external client connection and provides SSH copy tools", async () 
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
-    expect(screen.getByText("Sign in inside the workspace")).toBeVisible();
+    expect(screen.getByText("Set up T3 Connect")).toBeVisible();
     fireEvent.click(screen.getByText("Connect over SSH instead"));
     expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
     expect(screen.getByText(/veg workspace ssh-config demo --write/)).toBeVisible();

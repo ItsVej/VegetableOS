@@ -26,7 +26,7 @@ test("T3 service environment is exact, idempotent and removed on disable", () =>
       .replaceAll("/etc/systemd", `${root}/etc/systemd`)
       .replaceAll("/etc/profile.d", `${root}/etc/profile.d`)
       .replaceAll("-o ubuntu -g ubuntu", "");
-    script = `ip() { echo "$*" >> "${root}/routes"; }; systemctl() { :; };\n` + script;
+    script = `ip() { echo "$*" >> "${root}/routes"; }; systemctl() { :; }; loginctl() { :; };\n` + script;
     mkdirSync(`${root}/etc`, { recursive: true });
     const run = (action) => execFileSync("bash", ["-ec", script, "--", action], { input: env });
     // Starting a legacy workspace adds no route or resolver requirement.

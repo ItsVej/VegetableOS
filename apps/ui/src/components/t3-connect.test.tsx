@@ -20,7 +20,11 @@ it.each([true, false])("asks before requesting a passkey operation for T3 Connec
   expect(screen.getByText(/Any process in this workspace/)).not.toBeVisible();
   const opener = screen.getByRole("button", { name: enabled ? "Disable T3 Connect" : "Enable T3 Connect" });
   fireEvent.click(opener);
-  expect(fetch).not.toHaveBeenCalled();
+  expect(
+    fetch.mock.calls.filter(
+      (args) => (args as unknown[])[1] && ((args as unknown[])[1] as { method: string }).method === "POST",
+    ),
+  ).toHaveLength(0);
   expect(screen.getByText(`Before you ${enabled ? "disable" : "enable"} T3 Connect`)).toHaveFocus();
   if (enabled) {
     expect(screen.getByText(/Revoke the T3 login separately/)).toBeVisible();
@@ -31,7 +35,11 @@ it.each([true, false])("asks before requesting a passkey operation for T3 Connec
   }
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(opener).toHaveFocus();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(
+    fetch.mock.calls.filter(
+      (args) => (args as unknown[])[1] && ((args as unknown[])[1] as { method: string }).method === "POST",
+    ),
+  ).toHaveLength(0);
   fireEvent.click(opener);
   fireEvent.click(screen.getByRole("button", { name: "Request approval" }));
   expect(await screen.findByText(/Review T3 Connect in Approvals/)).toBeVisible();
@@ -46,11 +54,11 @@ it.each([true, false])("asks before requesting a passkey operation for T3 Connec
   fireEvent.click(screen.getByText("Risks"));
   expect(screen.getByText(/Any process in this workspace/)).toBeVisible();
   if (enabled) {
-    fireEvent.click(screen.getByText("T3 Connect setup"));
+    fireEvent.click(screen.getByText("Do it yourself instead"));
     expect(screen.getByText("t3 connect login --headless")).toBeVisible();
     expect(screen.getByText("t3 up --connect")).toBeVisible();
   } else {
-    expect(screen.queryByText("T3 Connect setup")).not.toBeInTheDocument();
+    expect(screen.queryByText("Do it yourself instead")).not.toBeInTheDocument();
     expect(screen.queryByText("t3 connect login --headless")).not.toBeInTheDocument();
   }
 });

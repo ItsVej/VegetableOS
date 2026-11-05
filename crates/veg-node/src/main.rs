@@ -27,6 +27,7 @@ mod snapshot;
 mod start_work;
 mod t3_access;
 mod t3_connect;
+mod t3_login;
 mod task_token;
 mod telemetry;
 mod template;
@@ -48,6 +49,8 @@ fn main() -> std::process::ExitCode {
         owner_command(&args)
     } else if args == ["workspace-access-audit"] {
         workspace_access::print_audit()
+    } else if args == ["t3-login-server"] {
+        t3_login::serve()
     } else if args == ["model-login-server"] {
         model_login::serve()
     } else if args == ["dashboard-console"] {

@@ -259,13 +259,55 @@ protection for an enabled workspace.** With the default, this applies to every n
 unless unchecked. **Use a dedicated T3 account for the fleet** to limit the account-token
 risk described below.
 
-In workspace **Set up**, first check that T3 Connect is on, or use **Enable T3 Connect**
-and approve in Approvals. Start the workspace, then sign in inside it with your own T3
-account. Expand **Connect over SSH instead**, run `veg workspace ssh-config NAME --write`
-on your computer, then `ssh veg-workspace-NAME` to open the guest shell as `ubuntu`.
-Run the commands below there, approve the device code in your browser, and select the
-workspace environment from the T3 Code app or mobile signed in to the same account.
-SSH mode remains supported as a secondary connection method.
+In workspace **Set up** or **Settings → T3 Connect**, start the workspace and click
+**Set up T3 Connect**. Canopy runs the installer if needed, then
+`t3 connect login --headless` as `ubuntu` through host-side Incus exec.
+Choose **Open sign-in page** (a separate tab), sign in with your dedicated fleet
+T3 account and approve the displayed code. Copy the code with **Copy code**.
+Canopy then runs `t3 up --connect --no-lan --yes` and shows **Connected** when
+that command succeeds. This confirms command completion, not an independent tunnel
+health probe. T3 installs its native systemd user service; VegetableOS enables
+linger for ubuntu so it starts after reboot. **Cancel sign-in** stops the guest
+login cgroup. Failed or ten-minute-expired flows offer **Try again**.
+
+The URL/code live only in node memory and the initiating owner session's UI;
+owner API replies use `no-store`. Another owner session cannot read or cancel them.
+One flow per workspace runs at a time, using the existing workspace execution
+per-workspace login slot, lifecycle admission, running-instance validation, timeout and audit storage.
+Audit rows contain start/success/failure phase names, never guest output or codes.
+The guest's OAuth token never leaves the guest. Fleet/tenant MCP cannot invoke this.
+
+`veg workspace t3-connect NAME` uses the same owner API, prints URL/code and waits.
+Set `VEG_OWNER_URL` to the HTTPS Canopy origin, `VEG_OWNER_NODE` to its node and
+`VEG_OWNER_COOKIE_JAR` to an exported signed-in browser cookie jar, as for
+`veg workspace network`. Session expiry requires signing in again.
+
+If T63's verified `~/.t3/runtime/versions/0.1.6/t3` has already been delivered by
+`ssh-config --write`, it takes precedence. Otherwise installation uses decision
+58's existing one-hour download window. No new egress or renewal is granted.
+
+Prompt validation follows upstream
+[`connect.ts`](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/cli/connect.ts)
+and [`CliTokenManager.test.ts`](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/cloud/CliTokenManager.test.ts),
+read on 2026-11-05: URL line plus `Code: BCDF-GHJK` (two groups of four uppercase letters).
+Only HTTPS with exact authority `clerk.t3.codes` is accepted, matching decision 58's
+login allowlist and its live OIDC discovery document, whose device endpoint is
+`https://clerk.t3.codes/oauth/device_authorization`. Guest-selected hosts, ports,
+userinfo, fragments, control characters, oversized lines (4 KiB) or total output
+(64 KiB) fail closed. If upstream returns another verification host or code format,
+setup fails; inspect upstream and update the allowlist deliberately.
+Native user service support is confirmed in upstream
+[`bootService.ts`](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/cloud/bootService.ts).
+Real account approval, service/reboot behavior and tunnel reachability need bench validation.
+
+<details>
+<summary>Do it yourself instead</summary>
+
+Expand **Connect over SSH instead**, run `veg workspace ssh-config NAME --write`
+on your computer, then `ssh veg-workspace-NAME`. As ubuntu, use the manual commands
+below, approve the device code, then select the environment in T3 Code or mobile.
+
+</details>
 
 ### Enable an existing workspace (decision 58)
 
@@ -273,7 +315,8 @@ In Canopy, open the machine's workspace list and select **Enable T3 Connect**.
 Review the canonical operation in Approvals and approve with your passkey. The node checks
 its pinned key, digest, single use and expiry; a hub session cannot enable it. Approval stops
 the workspace to close existing connections. Start it again from Canopy.
-Then SSH or T3 Code into it as `ubuntu`:
+Use the managed setup above, or expand **Do it yourself instead** in Canopy and
+SSH into it as `ubuntu`:
 
 ```sh
 curl -fsSL https://t3.codes/install.sh | sh
@@ -370,3 +413,9 @@ Workspace network controls install an on-link default route for the guest /32.
 T3 Connect uses that route for its pinned edge ranges. This provisioning script
 update invalidates pending T3 Connect approvals bound to the previous script
 digest; prepare them again after updating. Existing grants remain host-owned.
+
+Managed T3 setup changes the provisioning script digest bound into T3 Connect
+approvals: prepare any pending approvals again after updating. The ten-minute
+flow budget includes service startup; approval near expiry may require a retry.
+A host login-service restart is recovered by stopping its stale guest transient
+unit before the next flow; it leaves T3's independent persistent service intact.

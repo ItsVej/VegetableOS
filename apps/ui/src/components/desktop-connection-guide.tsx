@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./shell";
+import { T3Login } from "./t3-login";
 import { T3Connect } from "./t3-connect";
 import { Button } from "./ui/button";
 
@@ -233,36 +234,42 @@ export function DesktopConnectionGuide({
             2
           </span>
           <div className="step-body">
-            <h3>Sign in inside the workspace</h3>
-            <p>
-              Start the workspace. On your computer, run the command under “Connect over SSH instead” to set
-              up access, then open its shell:
-            </p>
-            <CopyBlock
-              text={`ssh veg-workspace-${workspaceName}`}
-              label="Copy shell command"
-              onError={setError}
-            />
-            <p>
-              As ubuntu inside the workspace, install T3 if needed (download access lasts one hour after
-              approval):
-            </p>
-            <CopyBlock
-              text="curl -fsSL https://t3.codes/install.sh | sh"
-              label="Copy install command"
-              onError={setError}
-            />
-            <p>Use your own T3 account. A dedicated T3 account for the fleet limits account exposure.</p>
-            <CopyBlock text="t3 connect login --headless" label="Copy login command" onError={setError} />
-            <p>
-              Open the displayed URL in your browser, sign in and approve the device code. Then start the
-              background service:
-            </p>
-            <CopyBlock text="t3 up --connect" label="Copy start command" onError={setError} />
-            <p>
-              If download access has expired, disable then enable T3 Connect in Settings and approve both
-              operations to renew it.
-            </p>
+            <h3>Set up T3 Connect</h3>
+            {enabled && node && <T3Login node={node} workspace={workspaceName} />}
+            <details className="disclosure">
+              <summary>Do it yourself instead</summary>
+              <div className="disclosure-body">
+                <p>
+                  Start the workspace. On your computer, run the command under “Connect over SSH instead” to
+                  set up access, then open its shell:
+                </p>
+                <CopyBlock
+                  text={`ssh veg-workspace-${workspaceName}`}
+                  label="Copy shell command"
+                  onError={setError}
+                />
+                <p>
+                  As ubuntu inside the workspace, install T3 if needed (download access lasts one hour after
+                  approval):
+                </p>
+                <CopyBlock
+                  text="curl -fsSL https://t3.codes/install.sh | sh"
+                  label="Copy install command"
+                  onError={setError}
+                />
+                <p>Use your own T3 account. A dedicated T3 account for the fleet limits account exposure.</p>
+                <CopyBlock text="t3 connect login --headless" label="Copy login command" onError={setError} />
+                <p>
+                  Open the displayed URL in your browser, sign in and approve the device code. Then start the
+                  background service:
+                </p>
+                <CopyBlock text="t3 up --connect" label="Copy start command" onError={setError} />
+                <p>
+                  If download access has expired, disable then enable T3 Connect in Settings and approve both
+                  operations to renew it.
+                </p>
+              </div>
+            </details>
           </div>
         </li>
         <li>
