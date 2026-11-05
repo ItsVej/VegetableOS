@@ -141,7 +141,14 @@ export function ApprovalScreen({
     /* Raw value stays visible. */
   }
   let create:
-    | { name: string; size_gib: number; vcpu: number; memory_gib: number; template: string }
+    | {
+        name: string;
+        size_gib: number;
+        vcpu: number;
+        memory_gib: number;
+        template: string;
+        t3_connect?: boolean;
+      }
     | undefined;
   if (op.kind === "workspace-create") {
     try {
@@ -153,7 +160,8 @@ export function ApprovalScreen({
       !create ||
       create.name !== op.target ||
       ![create.size_gib, create.vcpu, create.memory_gib].every(Number.isInteger) ||
-      typeof create.template !== "string"
+      typeof create.template !== "string" ||
+      (create.t3_connect !== undefined && typeof create.t3_connect !== "boolean")
     )
       return <p role="alert">Invalid workspace request. Refusing to sign.</p>;
   }
@@ -306,7 +314,7 @@ export function ApprovalScreen({
           {!["change-set", "os-update", "workspace-delete", "t3-connect"].includes(op.kind) && (
             <p>
               {create
-                ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, system version ${visibleText(create.template, true)}`
+                ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, system version ${visibleText(create.template, true)}. T3 Connect: ${create.t3_connect === false ? "off" : "on"}`
                 : op.kind === "repository-bind"
                   ? `Bind workspace ${visibleText(op.target, true)} to ${visibleText(op.parameters.repository ?? "", true)} (repository ID ${visibleText(op.parameters.repository_id ?? "", true)}, installation ${visibleText(op.parameters.installation_id ?? "", true)}, default branch ${visibleText(op.parameters.default_branch ?? "", true)}). Enables host staging after quota and configuration validation. The App key stays on the hub. Guarded publication is separate; this does not approve every push.`
                   : op.kind === "repository-unbind"
@@ -330,6 +338,13 @@ export function ApprovalScreen({
                                   : op.kind === "publish"
                                     ? `${/^0+$/.test(op.parameters.new_head ?? "") ? "Deletes" : /^0+$/.test(op.parameters.expected_head ?? "") ? `Creates ${visibleText(op.parameters.branch ?? "")} at ${visibleText(op.parameters.new_head ?? "")} on ${visibleText(op.parameters.repo ?? "")}, only if it does not exist yet` : `Pushes ${visibleText(op.parameters.new_head ?? "")} to`}${/^0+$/.test(op.parameters.expected_head ?? "") && !/^0+$/.test(op.parameters.new_head ?? "") ? "" : ` ${visibleText(op.parameters.branch ?? "")} on ${visibleText(op.parameters.repo ?? "")}`}`
                                     : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
+            </p>
+          )}
+          {create && create.t3_connect !== false && (
+            <p className="deletion-warning">
+              T3 Connect permits any process to open its own tunnel over TCP 7844, effectively ending
+              egress-allowlist protection for this workspace. Use a dedicated T3 account for the fleet.
+              Creating this workspace approves these network exceptions with the same passkey.
             </p>
           )}
           {op.kind === "model-route" && (

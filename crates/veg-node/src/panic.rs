@@ -1420,6 +1420,7 @@ mod tests {
             size_gib: 64,
             vcpu: 4,
             memory_gib: 8,
+            t3_connect: true,
         };
         for variant in 0..3 {
             let mut a = approval("epoch");
@@ -2288,6 +2289,7 @@ mod tests {
                 size_gib: 64,
                 vcpu: 4,
                 memory_gib: 8,
+                t3_connect: true,
             }
             .parameters()
             .unwrap();
@@ -2300,6 +2302,37 @@ mod tests {
                 format!("The workspace could not be created: {reason}")
             );
         }
+    }
+    #[test]
+    fn workspace_connect_tampering_never_reaches_creation() {
+        let _fixture = Fixture::new();
+        let mut request = crate::start_work::Create {
+            name: "demo".into(),
+            template: ws::TEMPLATE.into(),
+            size_gib: 64,
+            vcpu: 4,
+            memory_gib: 8,
+            t3_connect: false,
+        };
+        let mut a = approval("");
+        a.operation.kind = "workspace-create".into();
+        a.operation.target = "demo".into();
+        a.operation.parameters = request.parameters().unwrap();
+        let approved_digest = a.operation.digest();
+        request.t3_connect = true;
+        a.operation.parameters = request.parameters().unwrap();
+        EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |action, value| match action {
+                "workspace-admit" => Ok(json!({})),
+                "consume" => {
+                    let op: Operation = serde_json::from_value(value).unwrap();
+                    assert_ne!(op.digest(), approved_digest);
+                    Err("assertion digest mismatch".into())
+                }
+                _ => panic!("tampered approval reached {action}"),
+            }));
+        });
+        assert_eq!(apply(a).unwrap_err(), "assertion digest mismatch");
     }
     #[test]
     fn workspace_create_hub_wire_grammar_reaches_apply_dispatch() {
@@ -2318,6 +2351,7 @@ mod tests {
             size_gib: 64,
             vcpu: 4,
             memory_gib: 8,
+            t3_connect: true,
         };
         let mut a = approval("");
         a.operation.kind = "workspace-create".into();

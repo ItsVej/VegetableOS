@@ -33,7 +33,11 @@ export function WorkspaceSetupTab({ node, workspace: name }: { node: string; wor
             running.
           </p>
         )}
-        <DesktopConnectionGuide workspaceName={workspace.name} />
+        <DesktopConnectionGuide
+          workspaceName={workspace.name}
+          node={node}
+          enabled={Boolean(workspace.t3_connect)}
+        />
       </section>
       <section className="panel" aria-labelledby="agent-title">
         <div className="panel-head">

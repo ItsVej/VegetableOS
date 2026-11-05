@@ -560,7 +560,8 @@ it("clarifies external client connection and provides SSH copy tools", async () 
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
-    expect(screen.getByText(/T3 Code runs on your own computer/)).toBeVisible();
+    expect(screen.getByText("Sign in inside the workspace")).toBeVisible();
+    fireEvent.click(screen.getByText("Connect over SSH instead"));
     expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
     expect(screen.getByText(/veg workspace ssh-config demo --write/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Copy SSH config snippet" })).toBeNull();
@@ -592,11 +593,12 @@ it("discloses supported desktop client requirement before task investment and li
     );
 
     // Notice at checklist level
-    expect(await screen.findByText("Supported desktop client required for interactive work")).toBeVisible();
-    expect(screen.getByText(/On phones: You can create workspaces/i)).toBeVisible();
+    expect(await screen.findByText("Connect with T3 Code")).toBeVisible();
+    expect(screen.getByText(/On phones: Create workspaces/i)).toBeVisible();
 
     // Open T3 Code step and inspect official links
     fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
+    fireEvent.click(screen.getByText("Connect over SSH instead"));
     fireEvent.click(screen.getByText("Security and troubleshooting"));
     expect(screen.getByText("T3 Code documentation")).toBeVisible();
     expect(screen.getByRole("link", { name: "T3 Code Install Guide" })).toHaveAttribute(
@@ -625,4 +627,32 @@ it("keeps account sign-in available without offering redundant route enablement"
   expect(screen.queryByRole("button", { name: "Turn on ChatGPT" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
   expect(screen.getByText("Signed in. Model route is on.")).toBeVisible();
+});
+
+it.each([true, false])("creates with T3 Connect %s bound into the request", async (enabled) => {
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => {
+    if (options?.method === "POST") return new Response(JSON.stringify({}));
+    return new Response(
+      JSON.stringify(path === "/owner/nodes" ? [{ node: "hub", name: "Hub", state: "Ready" }] : setup),
+    );
+  });
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StartWork />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
+    const checkbox = screen.getByRole("checkbox", { name: "Connect with T3 Connect (recommended)" });
+    expect(checkbox).toBeChecked();
+    if (!enabled) fireEvent.click(checkbox);
+    fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
+    fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
+    await waitFor(() => expect(fetcher.mock.calls.some(([, opts]) => opts?.method === "POST")).toBe(true));
+    const post = fetcher.mock.calls.find(([, opts]) => opts?.method === "POST")!;
+    expect(JSON.parse(post[1]!.body as string)).toMatchObject({ name: "demo", t3_connect: enabled });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

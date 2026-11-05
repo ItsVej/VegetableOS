@@ -129,11 +129,9 @@ export function Checklist({
   return (
     <section className="card get-started" aria-label="Setup steps">
       <div className="p-3 mb-3 border rounded text-xs bg-muted/20 space-y-1">
-        <p className="font-semibold text-foreground">
-          Supported desktop client required for interactive work
-        </p>
+        <p className="font-semibold text-foreground">Connect with T3 Code</p>
         <p className="text-muted-foreground">
-          Connecting to workspaces requires a supported desktop client (such as{" "}
+          Open workspaces in the app or mobile with{" "}
           <a
             href="https://github.com/pingdotgg/t3code/blob/main/docs/user/install.md"
             target="_blank"
@@ -142,11 +140,11 @@ export function Checklist({
           >
             T3 Code
           </a>{" "}
-          or terminal SSH) on your preparation computer before editing code or running interactive tasks.
+          after signing in inside the workspace. SSH remains available from your computer.
         </p>
         <p className="text-muted-foreground">
-          On phones: You can create workspaces, monitor progress, and sign approvals here; switch to your
-          preparation computer with your desktop client to connect to workspaces.
+          On phones: Create workspaces, monitor progress and sign approvals here, then use T3 Connect for
+          interactive work.
         </p>
       </div>
       <ol>
@@ -288,6 +286,7 @@ export function StartWork({
           size_gib: Number(fields.get("size_gib")),
           vcpu: Number(fields.get("vcpu")),
           memory_gib: Number(fields.get("memory_gib")),
+          t3_connect: fields.has("t3_connect"),
         });
         await client.invalidateQueries({ queryKey: ["approvals"] });
         setMessage("Ready for your approval. The workspace stays off until you start it.");
@@ -361,6 +360,17 @@ export function StartWork({
               />
             </label>
             <small>lowercase letters, numbers and dashes</small>
+            <label>
+              <input type="checkbox" name="t3_connect" defaultChecked />
+              Connect with T3 Connect (recommended)
+            </label>
+            <p className="help">
+              Any process can open an internet tunnel, ending this workspace’s egress-allowlist protection.
+              Use a dedicated T3 account for the fleet.{" "}
+              <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/t3-code.md#t3-connect-default-decision-68">
+                Risk details
+              </a>
+            </p>
             <details>
               <summary>Computer size</summary>
               <label>
@@ -455,7 +465,11 @@ export function StartWork({
                     </ul>
                   )}
                   {data.workspaces?.[0]?.name && (
-                    <DesktopConnectionGuide workspaceName={data.workspaces[0].name} />
+                    <DesktopConnectionGuide
+                      workspaceName={data.workspaces[0].name}
+                      node={node}
+                      enabled={Boolean(data.workspaces[0].t3_connect)}
+                    />
                   )}
                 </>
               ) : (

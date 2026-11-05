@@ -77,8 +77,7 @@ install the runtime. Re-run with `--write` on the owner computer to deliver it.
 SSH block, retaining the shared hub and runtime.
 
 This replaces the earlier owner-approved guest download procedure for SSH mode.
-Decision 51 permits the same guest's loopback pairing state. Decision 58's T3 Connect
-opt-in, egress exceptions and passkey approval are unchanged. VegetableOS pins and delivers this runtime on the owner's explicit `--write`
+Decision 51 permits the same guest's loopback pairing state. Decisions 58/68's T3 Connect egress exceptions remain separately scoped; new workspaces approve them with creation unless unchecked. VegetableOS pins and delivers this runtime on the owner's explicit `--write`
 request under the scoped #VOBP9T63 clarification to decision 52. It includes the
 non-OSI Cursor SDK components and the Anthropic SDK declared below. This is an
 on-demand upstream download, never a mirrored artifact, dependency or template,
@@ -242,12 +241,38 @@ Record Access, host-key verification, SSH launch, reconnect and broker model use
 on a real owner workstation. The plan remains unticked pending this bench/desktop
 evidence and independent review.
 
-## T3 Connect opt-in (decision 58)
+## T3 Connect default (decision 68)
+
+T3 Connect is the recommended connection method. New workspaces show a checked
+**Connect with T3 Connect (recommended)** option with a risk summary and details link.
+Uncheck it to create without the exception. The creation passkey approves the flag and
+network/provisioning policy in the same operation. Existing workspaces keep their state;
+no grant or account token is migrated. The API requires an explicit `t3_connect` boolean;
+older clients must refresh before creating. Stale grants or provisioning markers from an
+incomplete deletion block reuse of a name until the operator finishes cleanup. Pending creation approvals from an older node must
+be prepared again because their canonical parameters have changed. Fleet MCP cannot create
+or enable T3 Connect. The node consumes the passkey assertion before creating the stopped
+workspace and writing its grant; the first start installs the rules and guest configuration.
+
+**Any process can open its own TCP 7844 tunnel, effectively ending egress-allowlist
+protection for an enabled workspace.** With the default, this applies to every new workspace
+unless unchecked. **Use a dedicated T3 account for the fleet** to limit the account-token
+risk described below.
+
+In workspace **Set up**, first check that T3 Connect is on, or use **Enable T3 Connect**
+and approve in Approvals. Start the workspace, then sign in inside it with your own T3
+account. Expand **Connect over SSH instead**, run `veg workspace ssh-config NAME --write`
+on your computer, then `ssh veg-workspace-NAME` to open the guest shell as `ubuntu`.
+Run the commands below there, approve the device code in your browser, and select the
+workspace environment from the T3 Code app or mobile signed in to the same account.
+SSH mode remains supported as a secondary connection method.
+
+### Enable an existing workspace (decision 58)
 
 In Canopy, open the machine's workspace list and select **Enable T3 Connect**.
 Review the canonical operation in Approvals and approve with your passkey. The node checks
 its pinned key, digest, single use and expiry; a hub session cannot enable it. Approval stops
-the workspace to close existing connections. Start it again using its approved task template.
+the workspace to close existing connections. Start it again from Canopy.
 Then SSH or T3 Code into it as `ubuntu`:
 
 ```sh
@@ -264,7 +289,7 @@ only `~/.t3/service.env`, idempotently through Incus on every start, with `NODE_
 
 **Use a dedicated T3 account for the fleet.** The founder accepts T3's OAuth and refresh token
 (scopes `openid profile email offline_access`) at
-`~/.t3/userdata/secrets/cloud-cli-oauth-token.bin` in each opted-in guest. According to the
+`~/.t3/userdata/secrets/cloud-cli-oauth-token.bin` in each enabled guest. According to the
 [T3 source](https://github.com/pingdotgg/t3code), compromise permits listing account environments
 and devices, unlinking or untunnelling other environments, and linking attacker environments
 visible in the owner's apps. The reading of the upstream T3 source on 2026-11-03 is that it cannot drive other environments; this was not independently verified. All model, GitHub, SSH,

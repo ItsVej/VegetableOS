@@ -2014,6 +2014,8 @@ export interface paths {
             memory_gib: number;
             name: string;
             size_gib: number;
+            /** @description Explicit owner choice; checked by default in Canopy. Bound into the creation passkey approval. */
+            t3_connect: boolean;
             template: string;
             vcpu: number;
           };

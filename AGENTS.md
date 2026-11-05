@@ -10,7 +10,7 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
    shadow-scores and routes attention. It never authorises.
 2. **Credentials stay on the host**, except the explicit guest exceptions in decisions 51 (SSH-mode T3 pairing), 58 (owner T3 sign-in), 66 (MCP secrets entered through T3 Code, never stored, transmitted or supplied by VegetableOS), and the restricted CI job token in row 17. The broker injects model credentials on the host.
 3. **Anything that widens the envelope needs the owner's passkey.** The node verifies the pinned key, exact `rpIdHash`, origin, operation digest, single use and expiry. Decision 65 explicitly permits signed-in owner-session workspace setup (skills, AGENTS.md, MCP servers, T3 Code and egress checkboxes) without a passkey. Fleet MCP, the Assistant, guests and tenant MCP cannot change those settings or approve operations.
-4. **Guests reach the broker and allowlisting proxy**, plus decision 65's owner-checked egress and decision 67's default same-node tenant-MCP peer path. Incus's own per-VM vsock channel keeps its guest API off (decision 44). Hub node API, host ports, Incus admin, Cloudflare tunnel and broker admin surfaces remain unreachable even with all boxes checked. Cross-node peer access stays disabled.
+4. **Guests reach the broker and allowlisting proxy**, plus decisions 58/68’s T3 Connect exceptions, decision 65's owner-checked egress and decision 67's default same-node tenant-MCP peer path. Incus's own per-VM vsock channel keeps its guest API off (decision 44). Hub node API, host ports, Incus admin, Cloudflare tunnel and broker admin surfaces remain unreachable even with all boxes checked. Cross-node peer access stays disabled.
 5. **Restore covers the local disk only.** Never claim it undoes pushes, messages or spend.
 6. **The garden vocabulary is for UI and docs only.** Code, APIs, MCP tool names and AGENTS.md use plain
    words (workspace, snapshot, ledger).
@@ -51,8 +51,10 @@ These come from beta-conclusion §8. Change them only with a founder decision.
   ends in a node-verified passkey approval (batch approval is allowed, decision 40). Cloudflare setup runs only in
   `veg iso personalize` (inline) or `veg cloudflare setup` on the owner's computer.
 - **T3 Code** (decisions 37, 42, 51 and 58): SSH mode uses the hub jump host and guest-local
-  loopback pairing. Decision 58 permits T3 Connect only in opted-in workspaces after node-verified
-  passkey approval. The founder accepts the guest-local T3 account OAuth/refresh token and its
+  loopback pairing. Decisions 58/68 make T3 Connect the default for new workspaces, with a checked option the owner can uncheck.
+  The creation passkey approval binds the flag and policy; existing workspaces retain their state
+  and need the separate node-verified passkey flow to enable it. Any process in an enabled workspace
+  can open its own TCP 7844 tunnel, effectively ending its egress-allowlist protection. The founder accepts the guest-local T3 account OAuth/refresh token and its
   account environment-management risk; use a dedicated T3 account for the fleet. Install media never
   carry T3 credentials. All other guest model, GitHub, SSH, cloud and production credentials remain forbidden.
 

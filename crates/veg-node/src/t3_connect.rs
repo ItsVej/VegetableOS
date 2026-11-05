@@ -106,6 +106,77 @@ fn parameters(
         ("policy".into(), json!({"hosts":HOSTS,"install":INSTALL,"edges":["198.41.192.0/24","198.41.200.0/24"],"tcp":7844,"transport":"host-dnat-tcp-relay-v1","dns":"argotunnel-only:5354","firewall_sha256":veg_common::identity::digest_hex(crate::net::connect_policy(address).to_string().as_bytes()),"script_sha256":veg_common::identity::digest_hex(include_bytes!("../../../templates/ubuntu-26.04/t3-connect.sh")),"env":include_str!("../../../templates/ubuntu-26.04/t3-service.env")}).to_string()),
     ])
 }
+// Bind creation approvals to the same hosts, transport and provisioning as standalone approvals.
+// No address exists yet: the node allocates it while creating the stopped workspace.
+// Intentionally bind the entire network implementation: unrelated edits also invalidate pending approvals.
+pub(crate) fn creation_policy() -> String {
+    json!({"hosts":HOSTS,"install":INSTALL,"edges":["198.41.192.0/24","198.41.200.0/24"],"tcp":7844,"transport":"host-dnat-tcp-relay-v1","dns":"argotunnel-only:5354","install_seconds":3600,"network_sha256":veg_common::identity::digest_hex(include_bytes!("net.rs")),"script_sha256":veg_common::identity::digest_hex(include_bytes!("../../../templates/ubuntu-26.04/t3-connect.sh")),"env":include_str!("../../../templates/ubuntu-26.04/t3-service.env")}).to_string()
+}
+pub(crate) fn require_fresh(workspace: &str) -> Result<(), String> {
+    crate::workspace::validate_name(workspace)?;
+    for path in [
+        path(workspace),
+        directory().join(format!("{workspace}.provisioned")),
+    ] {
+        safe_path(&path)?;
+        match fs::symlink_metadata(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.to_string()),
+            Ok(_) => return Err("workspace name has stale T3 Connect state; finish deletion cleanup before recreating it".into()),
+        }
+    }
+    Ok(())
+}
+// Called only after consuming the workspace-create assertion and creating a stopped VM.
+pub(crate) fn configure_created(workspace: &str, enabled: bool) -> Result<(), String> {
+    require_fresh(workspace)?;
+    if !enabled {
+        return Ok(());
+    }
+    let (address, previous) = binding(&Request {
+        workspace: workspace.into(),
+        enabled: true,
+    })?;
+    if previous != "null" {
+        return Err("new workspace has a stale T3 Connect grant".into());
+    }
+    let instance = crate::workspace::get_instance(workspace)?.ok_or("workspace missing")?;
+    write_created(workspace, address, instance["status_code"] == 102)
+}
+fn write_created(workspace: &str, address: String, stopped: bool) -> Result<(), String> {
+    write_created_with(workspace, address, stopped, |path, content| {
+        crate::init::write_changed(path, content, 0o644, false).map(|_| ())
+    })
+}
+fn write_created_with(
+    workspace: &str,
+    address: String,
+    stopped: bool,
+    write: impl FnOnce(&Path, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    require_fresh(workspace)?;
+    if !stopped {
+        return Err("new workspace must be stopped before enabling T3 Connect".into());
+    }
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_secs()
+        + 3600;
+    fs::create_dir_all(directory()).map_err(|e| e.to_string())?;
+    let path = path(workspace);
+    safe_path(&path)?;
+    write(
+        &path,
+        &serde_json::to_string(&Grant {
+            address,
+            install_until: until,
+        })
+        .map_err(|e| e.to_string())?,
+    )?;
+    // No running guest exists here. Its first start installs the rules and guest configuration.
+    Ok(())
+}
 fn binding(request: &Request) -> Result<(String, String), String> {
     crate::workspace::validate_name(&request.workspace)?;
     let instance =
@@ -500,4 +571,27 @@ mod tests {
             123
         ));
     }
+}
+
+#[test]
+fn created_grants_are_scoped_stopped_only_and_opt_out_writes_nothing() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let write = |path: &Path, content: &str| fs::write(path, content).map_err(|e| e.to_string());
+    configure_created("off", false).unwrap();
+    assert!(!directory().exists());
+    assert!(write_created_with("running", "10.231.2.3".into(), false, write).is_err());
+    assert!(!directory().exists());
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    write_created_with("on", "10.231.2.3".into(), true, write).unwrap();
+    let grant = read("on").unwrap().unwrap();
+    assert_eq!(grant.address, "10.231.2.3");
+    assert!((before + 3600..=before + 3605).contains(&grant.install_until));
+    assert!(read("off").unwrap().is_none());
+    assert!(write_created_with("on", "10.231.2.4".into(), true, write).is_err());
+    assert_eq!(read("on").unwrap().unwrap().address, "10.231.2.3");
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

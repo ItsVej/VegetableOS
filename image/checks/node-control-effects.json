@@ -138,6 +138,7 @@
     },
     "apply/workspace-create": {
       "writes": [
+        "/etc/vegetableos/egress/workspaces/t3-connect",
         "/run/vegetableos/operation.lock",
         "/var/lib/vegetableos-egress",
         "/var/lib/vegetableos/runtime-profiles",

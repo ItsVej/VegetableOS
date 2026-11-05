@@ -2647,6 +2647,10 @@
                     "minimum": 1,
                     "type": "integer"
                   },
+                  "t3_connect": {
+                    "description": "Explicit owner choice; checked by default in Canopy. Bound into the creation passkey approval.",
+                    "type": "boolean"
+                  },
                   "template": {
                     "type": "string"
                   },
@@ -2656,7 +2660,7 @@
                     "type": "integer"
                   }
                 },
-                "required": ["name", "template", "size_gib", "vcpu", "memory_gib"],
+                "required": ["name", "template", "size_gib", "vcpu", "memory_gib", "t3_connect"],
                 "type": "object"
               }
             }

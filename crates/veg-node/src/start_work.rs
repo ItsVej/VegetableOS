@@ -11,6 +11,7 @@ pub(crate) struct Create {
     pub size_gib: u64,
     pub vcpu: u16,
     pub memory_gib: u16,
+    pub t3_connect: bool,
 }
 impl Create {
     pub(crate) fn valid(&self) -> bool {
@@ -24,12 +25,20 @@ impl Create {
         if !self.valid() {
             return Err("invalid workspace request".into());
         }
-        Ok(BTreeMap::from([(
+        let mut parameters = BTreeMap::from([(
             "workspace".into(),
             serde_json::to_string(self).map_err(|_| "invalid workspace request")?,
-        )]))
+        )]);
+        if self.t3_connect {
+            parameters.insert(
+                "t3_connect_policy".into(),
+                crate::t3_connect::creation_policy(),
+            );
+        }
+        Ok(parameters)
     }
     pub(crate) fn admit(&self) -> Result<(), String> {
+        crate::t3_connect::require_fresh(&self.name)?;
         #[cfg(test)]
         if let Some(result) = crate::panic::effect("workspace-admit", json!(self)) {
             return result.map(|_| ());
@@ -68,7 +77,8 @@ impl Create {
             }
             return Err(error);
         }
-        Ok(json!({"status":"created","workspace":self.name}))
+        crate::t3_connect::configure_created(&self.name, self.t3_connect).map_err(|e| format!("Workspace created but T3 Connect setup failed: {e}. Keep it stopped and inspect its state; use Settings → Enable T3 Connect to retry."))?;
+        Ok(json!({"status":"created","workspace":self.name,"t3_connect":self.t3_connect}))
     }
 }
 pub(crate) fn capacity() -> Result<(u16, u16), String> {
@@ -134,7 +144,7 @@ pub(crate) fn status() -> Result<Value, String> {
     let template_status = crate::workspace::template_fingerprint();
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"On your computer, run veg workspace ssh-config NAME --install to safely configure ~/.ssh/config, then open veg-workspace-NAME in T3 Code or your SSH desktop client. The hub is a jump host only."}}),
+        json!({"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
     )
 }
 fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {
@@ -293,7 +303,7 @@ mod tests {
     }
     #[test]
     fn closed_workspace_request_and_size_bounds() {
-        let good = json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8});
+        let good = json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8,"t3_connect":true});
         assert!(
             serde_json::from_value::<Create>(good.clone())
                 .unwrap()
@@ -921,4 +931,49 @@ fn deletion_availability_validates_instance_template_and_disk() {
                 .contains("sudo veg-node workspace delete demo")
         );
     }
+}
+
+#[test]
+fn creation_digest_binds_connect_choice_and_policy() {
+    let mut request: Create = serde_json::from_value(json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8,"t3_connect":true})).unwrap();
+    assert!(request.t3_connect);
+    let mut missing = serde_json::to_value(&request).unwrap();
+    missing.as_object_mut().unwrap().remove("t3_connect");
+    assert!(serde_json::from_value::<Create>(missing).is_err());
+    let mut op = veg_common::authz::Operation {
+        kind: "workspace-create".into(),
+        node: "node".into(),
+        target: "demo".into(),
+        parameters: request.parameters().unwrap(),
+        id: [0; 32],
+        expires: 123,
+    };
+    assert_eq!(
+        op.parameters["t3_connect_policy"],
+        crate::t3_connect::creation_policy()
+    );
+    let enabled = op.digest();
+    request.t3_connect = false;
+    op.parameters = request.parameters().unwrap();
+    assert!(!op.parameters.contains_key("t3_connect_policy"));
+    assert_ne!(enabled, op.digest());
+    let roundtrip: Create = serde_json::from_str(&op.parameters["workspace"]).unwrap();
+    assert!(!roundtrip.t3_connect);
+}
+
+#[test]
+fn stale_connect_state_refuses_creation_before_admission_for_both_choices() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let dir = root.path().join("t3-connect");
+    fs::create_dir_all(&dir).unwrap();
+    for artifact in ["demo.json", "demo.provisioned"] {
+        fs::write(dir.join(artifact), "stale").unwrap();
+        for enabled in [false, true] {
+            let request: Create = serde_json::from_value(json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8,"t3_connect":enabled})).unwrap();
+            assert!(request.admit().unwrap_err().contains("stale T3 Connect"));
+        }
+        fs::remove_file(dir.join(artifact)).unwrap();
+    }
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

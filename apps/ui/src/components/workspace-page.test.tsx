@@ -87,6 +87,9 @@ it("opens Set up with the name, status, machine, summary rail and tab links", as
   expect(tabs.map((a) => a.textContent)).toEqual(["Set up", "Agent context", "Network", "Settings"]);
   expect(tabs[0]).toHaveAttribute("aria-current", "page");
   expect(tabs[3]).toHaveAttribute("href", "/workspaces/node-one/test/settings");
+  expect(screen.getByRole("button", { name: "Enable T3 Connect" })).toBeVisible();
+  expect(screen.getByText("veg workspace ssh-config test --write")).not.toBeVisible();
+  fireEvent.click(screen.getByText("Connect over SSH instead"));
   expect(screen.getByText("veg workspace ssh-config test --write")).toBeVisible();
   expect(screen.getByText("veg-workspace-test")).toBeVisible();
   const rail = screen.getByRole("complementary", { name: "Workspace summary" });
@@ -96,7 +99,7 @@ it("opens Set up with the name, status, machine, summary rail and tab links", as
   expect(screen.getByText("Registered")).toBeVisible();
   expect(screen.getByText(/This workspace is stopped/)).toBeVisible();
   expect(screen.getAllByRole("button", { name: "Start workspace test" })).toHaveLength(1);
-  expect(screen.queryByText(/Any process in this workspace/)).toBeNull();
+  expect(screen.getByText(/Any process in this workspace/)).not.toBeVisible();
 });
 
 it("starts from the header, then stops from the actions menu, refreshing the state", async () => {

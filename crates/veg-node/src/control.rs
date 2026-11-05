@@ -716,6 +716,21 @@ mod tests {
         }
     }
     #[test]
+    fn fleet_cannot_enable_connect_or_create_workspaces() {
+        for args in [
+            vec![
+                "fleet",
+                "prepare-t3-connect",
+                r#"{"workspace":"demo","enabled":true}"#,
+            ],
+            vec!["fleet", "prepare-workspace", "{}"],
+            vec!["fleet", "t3-connect", "demo"],
+            vec!["fleet", "apply", "{}"],
+        ] {
+            assert!(validate(&args.into_iter().map(str::to_owned).collect::<Vec<_>>()).is_err());
+        }
+    }
+    #[test]
     fn kernel_peer_credentials_refuse_other_uid_and_root() {
         let (a, _) = UnixStream::pair().unwrap();
         let uid = rustix::process::geteuid().as_raw();
@@ -897,7 +912,7 @@ fn activation_is_not_in_hub_grammar() {
 
 #[test]
 fn start_work_control_is_closed() {
-    let body = json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8});
+    let body = json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8,"t3_connect":true});
     assert!(validate(&["start-work-status".into()]).is_ok());
     assert!(validate(&["prepare-workspace".into(), body.to_string()]).is_ok());
     for extra in ["command", "image", "assertion", "approved", "upstream"] {

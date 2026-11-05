@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DesktopConnectionGuide } from "./desktop-connection-guide";
+import { DesktopConnectionGuide, SshConnectionGuide } from "./desktop-connection-guide";
 
 afterEach(() => {
   cleanup();
@@ -9,7 +9,7 @@ afterEach(() => {
 
 describe("DesktopConnectionGuide", () => {
   it("renders workspace connection guidance with exact workspace name and host alias", () => {
-    render(<DesktopConnectionGuide workspaceName="alpha-project" />);
+    render(<SshConnectionGuide workspaceName="alpha-project" />);
 
     expect(screen.getByText("veg workspace ssh-config alpha-project --write")).toBeInTheDocument();
     expect(screen.getByText("veg-workspace-alpha-project")).toBeInTheDocument();
@@ -35,14 +35,14 @@ describe("DesktopConnectionGuide", () => {
   });
 
   it("does not confuse hub and guest identity or copy malformed names into a shell command", () => {
-    const { unmount } = render(<DesktopConnectionGuide workspaceName="website" />);
+    const { unmount } = render(<SshConnectionGuide workspaceName="website" />);
     expect(screen.getByText(/The command pins the workspace/)).not.toBeVisible();
     fireEvent.click(screen.getByText("Security and troubleshooting"));
     expect(screen.getByText(/The command pins the workspace/)).toBeVisible();
     expect(screen.getByText(/never forward SSH agents/)).toBeVisible();
     expect(screen.getByText("veg workspace ssh-config website --uninstall")).toBeVisible();
     unmount();
-    render(<DesktopConnectionGuide workspaceName="website; touch unsafe" />);
+    render(<SshConnectionGuide workspaceName="website; touch unsafe" />);
     expect(screen.getByRole("alert")).toHaveTextContent("cannot be used in a setup command");
     expect(screen.queryByRole("button", { name: "Copy command" })).toBeNull();
   });
@@ -51,7 +51,7 @@ describe("DesktopConnectionGuide", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
 
-    render(<DesktopConnectionGuide workspaceName="my-box" />);
+    render(<SshConnectionGuide workspaceName="my-box" />);
 
     const copyBtn = screen.getByRole("button", { name: "Copy command" });
     fireEvent.click(copyBtn);
@@ -65,7 +65,7 @@ describe("DesktopConnectionGuide", () => {
   it("copies the exact SSH host", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { clipboard: { writeText } });
-    render(<DesktopConnectionGuide workspaceName="my-box" />);
+    render(<SshConnectionGuide workspaceName="my-box" />);
     fireEvent.click(screen.getByRole("button", { name: "Copy host" }));
     expect(writeText).toHaveBeenCalledWith("veg-workspace-my-box");
     expect(await screen.findByRole("button", { name: "Host copied" })).toBeVisible();
@@ -75,7 +75,7 @@ describe("DesktopConnectionGuide", () => {
     const writeText = vi.fn().mockRejectedValue(new Error("Clipboard denied"));
     vi.stubGlobal("navigator", { clipboard: { writeText } });
 
-    render(<DesktopConnectionGuide workspaceName="my-box" />);
+    render(<SshConnectionGuide workspaceName="my-box" />);
 
     const copyBtn = screen.getByRole("button", { name: "Copy command" });
     fireEvent.click(copyBtn);
@@ -85,4 +85,19 @@ describe("DesktopConnectionGuide", () => {
     ).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Copy command" })).toBeInTheDocument();
   });
+});
+
+it("leads with T3 Connect and keeps SSH secondary", () => {
+  render(<DesktopConnectionGuide workspaceName="demo" enabled />);
+  const headings = screen.getAllByRole("heading").map((h) => h.textContent);
+  expect(headings.slice(0, 3)).toEqual([
+    "T3 Connect is on",
+    "Sign in inside the workspace",
+    "Open from T3 Code or mobile",
+  ]);
+  expect(screen.getByText("t3 connect login --headless")).toBeVisible();
+  expect(screen.getByText("t3 up --connect")).toBeVisible();
+  expect(screen.getByText("veg workspace ssh-config demo --write")).not.toBeVisible();
+  fireEvent.click(screen.getByText("Connect over SSH instead"));
+  expect(screen.getByText("veg workspace ssh-config demo --write")).toBeVisible();
 });
