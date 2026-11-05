@@ -8,7 +8,9 @@ archive and licence; it does not install the operator service or fleet MCP.
 Both use the workspace capability, never a provider credential. The existing
 fleet instruction installer retains its per-harness MCP keys.
 
-Claude Code remains excluded by decisions 23–25 and 47. Other exclusions:
+Decision 57 supersedes the earlier Claude exclusion; T70 adds Claude Code through
+the broker with host-side installation. Until T70 lands it remains unavailable.
+Other exclusions:
 
 - [Cursor CLI](https://docs.cursor.com/en/cli/reference/authentication) requires
   a Cursor account/API key; a Cursor credential cannot be placed in the guest.
@@ -20,9 +22,8 @@ Claude Code remains excluded by decisions 23–25 and 47. Other exclusions:
 - [Antigravity](https://antigravity.google/docs/cli/install) uses a Gemini-compatible
   endpoint; the existing broker exposes OpenAI Responses/Chat Completions only.
 
-The request for multiple provider accounts conflicts with the current founder
-restriction to ChatGPT. Models therefore manages only ChatGPT accounts until a
-founder decision changes that restriction.
+Decision 57 permits all supported providers. T62 implements ChatGPT only; T70
+extends account management. This is an implementation limit, not a policy ban.
 
 Models uses the existing root-only device-login service on the hub. Account
 metadata is redacted before it crosses the control socket. Removing the provider

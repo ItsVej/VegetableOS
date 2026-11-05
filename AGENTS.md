@@ -19,10 +19,13 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
 
 These come from beta-conclusion §8. Change them only with a founder decision.
 
-- **No Claude in the fleet** (decisions 23–25, rows 10 and 16). Do not add a Claude Code recipe, Claude
-  models or Claude routing. ChatGPT through CLIProxyAPI on the host is the only model route (decision 47):
-  there is no metered OpenAI key, and models pause when the subscription is unavailable. Claude Code on the
-  owner's workstation is outside the fleet and unaffected.
+- **Multi-provider subscriptions** (decision 57 supersedes decisions 23–25 and 47's provider restriction).
+  All providers supported by the pinned CLIProxyAPI are permitted through one hub adapter.
+  Provider credentials and sign-ins stay on the hub; guests use workspace broker capabilities.
+  Owner-session account sign-in/sign-out needs no passkey; model-route enablement keeps its passkey.
+  No automatic metered fallback. First-party Rakazo, Assistant and CI remain on Codex.
+  Proprietary CLIs are fetched upstream on the node by reviewed digest at runtime, never baked
+  into redistributed templates or releases (decision 52, extended by decision 57).
 - **Fleet identities** (decisions 21 and 27, row 4).
   - `veg-xps-01` and `veg-probook-01` are appliances: no fleet apply, and no offloading builds to them.
   - Until week 8 the ProBook runs its normal OS (`lk-db-probook-01`) as the **dev bench**. Image builds and
@@ -30,7 +33,7 @@ These come from beta-conclusion §8. Change them only with a founder decision.
 - **Workspaces are the unit of work** (decisions 64–67). Fleet MCP `start_work` names an existing workspace and may record an untrusted prompt. There are no task templates, budget ceilings, spend reservations or budget approvals. Usage is read-only. The fleet MCP never approves, edits policy or workspace setup, restores or thaws.
 - **Remote access is Cloudflare Tunnel plus Access** (decision 15, row 18). There is no Tailscale. Rakazo is
   the only Access-bypass exception, and it lives on the separate guest domain.
-- **Recipe licences** (decision 52): upstream software fetched by digest into the owner's VM may use other OSI-approved licences if declared; never redistribute it, and never relax repository licence gates.
+- **Recipe licences** (decision 52, extended by decision 57 for proprietary runtime-only vendor CLIs): upstream software fetched by digest into the owner's VM may use other OSI-approved licences if declared; never redistribute it, and never relax repository licence gates.
 - **The always-on bot is Rakazo** (decision 16). OpenClaw is only the kill-test-10 fallback.
 - **Nodes run Fedora's kernel** (decision 29; CachyOS was measured and rejected) and **boot with systemd-boot
   on bootc's composefs backend from #VOBP1T11** (decision 31). Do not swap the kernel without a founder

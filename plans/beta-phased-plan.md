@@ -2303,7 +2303,7 @@ Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-rou
 
 Stack: `vob-p5-p9-integrated` (Phase 9 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install` -> `vob/p9/t61-no-templates` -> `vob/p9/t64-peer-default` -> `vob/p9/t62-agents-cliproxy` -> `vob/p9/t63-t3-setup` -> `vob/p9/t65-workspace-skills` -> `vob/p9/t66-workspace-agents-md` -> `vob/p9/t67-workspace-mcp` -> `vob/p9/t68-egress-boxes-v2` -> `vob/p9/t69-simple-canopy`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install` -> `vob/p9/t61-no-templates` -> `vob/p9/t64-peer-default` -> `vob/p9/t62-agents-cliproxy` -> `vob/p9/t63-t3-setup` -> `vob/p9/t65-workspace-skills` -> `vob/p9/t66-workspace-agents-md` -> `vob/p9/t67-workspace-mcp` -> `vob/p9/t68-egress-boxes-v2` -> `vob/p9/t18-multi-provider-design-v2` -> `vob/p9/t69-simple-canopy`
 
 Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2, T3, T6; Phase 7 T1, T2, T3, T5; Phase 8 T1, T2, T3; and the Phase 9 sequence above. **Plan deviation:** #VOBP6T4 (Vej shadow scoring) is delivered in the Phase 9 stack after #VOBP9T55 because it depends on Phase 9 hub code; #VOBP9T2 follows it. Phase gates record final squashed SHAs separately. P5T11, P5T12, P6T5, P7T4, P8T4 and P9T3 remain outstanding with their task-specific live-evidence requirements.
 
@@ -2688,7 +2688,360 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: required before the Phase 9 gate.
   - Commit: `#VOBP9T69: Simplify Canopy to models and workspaces`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69.
+### Multi-provider design and queued follow-up
+
+T19–T47 are queued, not in this round, superseded in part by #VOBP9T70.
+T38 remains the existing Phase 9 gate; T39–T47 were unused on this base and
+retain their original IDs. No ID was reused or renumbered. Retired IDs stay retired.
+Original queued task text below is historical scope, not authorization to add budgets
+or require passkeys for owner-session account sign-in/sign-out. Proprietary CLIs
+remain runtime-only; existing Apache-licensed template tools remain permitted.
+
+- [ ] #VOBP9T18 Design multi-provider fleet models. Depends on #VOBP9T16, #VOBP9T61 and #VOBP9T62.
+  - Scope: Record founder decision 57 and the hub-only architecture, pinned provider inventory, protocol accounting, licence-safe installs and implementation plan in docs/design/multi-provider.md.
+  - Evidence: Documentation links and full local gate; distinguish verified support from integration blockers.
+  - PR: `vob/p9/t18-multi-provider-design-v2`.
+    - **Changed:** Decision 57 and design docs.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** policy and implementation claims diverge.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Founder decision] --> B[Design] --> C[Scoped tasks]
+      ```
+  - Opus review: OPUS(#VOBP9T18; `code-review`; policy and implementation claims diverge; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T18: Design multi-provider fleet models`
+
+### Multi-provider stack 1: Codex and Claude end to end
+
+Historical proposal, queued and superseded in part by T70; not this round.
+The original review order below is not an
+artificial dependency chain: T27 needs T19 contracts, and T36 needs policy/adapter;
+they need no deferred protocol work. The gate remains last in this stack.
+
+- [ ] #VOBP9T19 Pin Codex and Claude compatibility contracts. Depends on #VOBP9T18.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Audit Codex and Claude Code only: exact versions, upstream URLs/digests, licences/notices, endpoint overrides, auth carriers and retry/telemetry controls. Pin CLI-specific header values (including anthropic-version/beta), request-byte input bounds plus fixed injection allowance, and cancellation propagation. Defer other providers to stack 2; do not change the no-plugin pin.
+  - Evidence: Mock endpoint capture for Codex and Claude, complete artifact dependency locks, licence evidence; incompatible clients remain blocked.
+  - PR: pin codex and claude compatibility contracts.
+    - **Changed:** Compatibility manifests and protocol fixtures.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** vendor CLI needs guest OAuth or has no custom endpoint.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Pinned source] --> B[CLI audit] --> C[Compatibility fixtures]
+      ```
+  - Opus review: OPUS(#VOBP9T19; `code-review`; vendor CLI needs guest OAuth or has no custom endpoint; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T19: Pin Codex and Claude compatibility contracts`
+
+- [ ] #VOBP9T20 Bind task tokens to approved provider routes. Depends on #VOBP9T19.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add versioned provider/CLI/protocol/model route records and scoped child tokens sharing task/day budgets. Extend exact prior/proposed digest passkey operations to each node; the hub independently verifies the same assertion for every node portion and stores per-node grants. Define and store the hub-side narrowing day/concurrency limits and hub-coordinated passkey-approved allocation transfers; the hub ingress relay enforces them from #VOBP9T22. Include per-pinned-CLI header allowlists and approved expansion values. Preserve Codex quotas and explicit first-party OpenCode on Codex grants for Rakazo, the OpenCode operator/Assistant and CI reviews; no new providers for these consumers.
+  - Evidence: Wrong vendor/model/protocol, alias collision, stale revision, replay, partial batch and restore tests; forged spoke grants, stored hub limit records (enforced in #VOBP9T22) and allocation-transfer crash tests. Test all named first-party consumers keep working with UI copy “ChatGPT/Codex only; other providers require a separate decision”.
+  - PR: bind task tokens to approved provider routes.
+    - **Changed:** Broker policy and approval types.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** profile tokens cannot attest guest executables.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Passkey] --> B[Node policy] --> C[Scoped tokens]
+      ```
+  - Opus review: OPUS(#VOBP9T20; `code-review`; profile tokens cannot attest guest executables; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T20: Bind task tokens to approved provider routes`
+
+- [ ] #VOBP9T21 Centralize and harden the hub model adapter. Depends on #VOBP9T20.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Keep one adapter on hub loopback, validate approved multi-provider stores/config, separate root management secret, disable panel/retries/fallbacks. Add staging/atomic pool reload. Preserve spoke adapters until T22 proves their replacement relay; no credential copying. No key is readable by veg-hub.
+  - Evidence: Root ownership, symlink, store-schema, config drift, wrong key, migration and secret namespace tests.
+  - PR: centralize and harden the hub model adapter.
+    - **Changed:** Adapter deployment and host control.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** reload or migration interrupts active requests.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Approved policy] --> B[Hub adapter] --> C[Vendor pools]
+      ```
+  - Opus review: OPUS(#VOBP9T21; `code-review`; reload or migration interrupts active requests; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T21: Centralize and harden the hub model adapter`
+
+- [ ] #VOBP9T22 Stream broker requests over fleet mTLS. Depends on #VOBP9T21.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add bounded streams on the existing node listener: veg-hub checks certificate/node ID only, then hands off over a peer-checked Unix socket to a separate root-owned or dedicated-user model-ingress relay. Only that relay reads the adapter key and enforces independently stored grants/day/concurrency limits. Bind route revision and reservation context; keep streams separate from command polling. Propagate cancellation through relay request context to CLIProxyAPI and its upstream HTTP call. Retire each spoke adapter/key only after a working relay cutover, with draining and atomic switch; never copy OAuth stores.
+  - Evidence: Two-node fixtures, wrong certificate/path, revocation, backpressure, cancellation and hub-down charging; panic remains responsive. Prove veg-hub cannot read the key, compromised spokes cannot exceed grants, upstream calls abort, and Codex works before/after spoke retirement.
+  - PR: stream broker requests over fleet mtls.
+    - **Changed:** Fleet model transport and root relay.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** ambiguous disconnect must retain reservation.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Node broker] --> B[Fleet mTLS veg-hub] --> C[Unix socket ingress relay] --> D[Hub adapter]
+      ```
+  - Opus review: OPUS(#VOBP9T22; `code-review`; ambiguous disconnect must retain reservation; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T22: Stream broker requests over fleet mTLS`
+
+- [ ] #VOBP9T23 Add Anthropic Messages admission and accounting. Depends on #VOBP9T22.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add bounded Messages/count_tokens and CLI-required model reads; profile-specific auth/header/body validators, tools and SSE. Count cache and cumulative output correctly; reserve counted admitted body bytes plus fixed injection allowance and maximum output, never model context capacity. Reject unknown header values; require route approval for cost/reach expansion. Release count_tokens token reservations only after proven non-generating completion, retain request charges and ambiguous reservations.
+  - Evidence: Pinned Claude fixtures for JSON/SSE, cache, reasoning, duplicate events, missing usage, count calls, overflow and abort; parallel Claude main/small/subagent reservations use actual admitted sizes without context-window starvation.
+  - PR: add anthropic messages admission and accounting.
+    - **Changed:** Broker Messages protocol.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** cache or stream totals undercount spend.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Scoped token] --> B[Messages admission] --> C[Durable settlement]
+      ```
+  - Opus review: OPUS(#VOBP9T23; `code-review`; cache or stream totals undercount spend; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T23: Add Anthropic Messages admission and accounting`
+
+- [ ] #VOBP9T25 Add approved Codex and Claude sign-ins. Depends on #VOBP9T23.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Combine Codex device codes and the Claude callback in one session-bound in-memory login task with fresh hub-node passkey approval, bounded parsers and atomic staged store commit. Preserve working credentials on failure. Bind Claude state/PKCE, exact loopback redirect and expiry; paste over the session, never fetch pasted URLs or accept raw tokens. Isolate callback listeners; defer other provider sign-ins.
+  - Evidence: Session/CSRF/replay, concurrency, timeout/cancel, regional mismatch, unexpected account, false-success and no-secret-log tests; wrong state/port/provider, duplicate callback params, malicious URLs and wildcard-listener isolation.
+  - PR: add approved codex and claude sign-ins.
+    - **Changed:** Hub node login control and owner API.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** upstream output and key minting contain secrets.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Passkey session] --> B[Device consent] --> C[Hub store]
+      ```
+  - Opus review: OPUS(#VOBP9T25; `code-review`; upstream output and key minting contain secrets; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T25: Add approved Codex and Claude sign-ins`
+
+- [ ] #VOBP9T27 Hydrate workspace CLI artifacts from node-local pins. Depends on #VOBP9T19; ordered after #VOBP9T25 in this stack.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Implement upstream-only digest-verified fetch/cache and journaled workspace install mechanism. Fetch enabled Claude Code and Codex only through one path; remove baked Codex and bake no vendor CLI, Apache-licensed ones included. Disabled providers show unavailable without blocking readiness. Verify digest first, then extract as an unprivileged sandboxed user with path, expanded-size and file-count limits; no network or installer execution. Publish the shared task-private config and loopback relay mechanism, not every vendor launcher.
+  - Evidence: Digest-before-extract, sandbox, oversized archive, disabled-provider outage, traversal/tamper, local cache, interrupted install, restore inventory and no-redistribution tests.
+  - PR: hydrate workspace cli artifacts from node-local pins.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Node fetch] --> B[Verified cache] --> C[Workspace install]
+      ```
+  - Opus review: OPUS(#VOBP9T27; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T27: Hydrate workspace CLI artifacts from node-local pins`
+
+- [ ] #VOBP9T28 Configure Claude Code with task-scoped broker access. Depends on #VOBP9T23, #VOBP9T25 and #VOBP9T27.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add pinned Claude runtime manifest and launcher, exact primary/small/subagent models and isolated config. Retain Codex behavior and clear inherited vendor credentials.
+  - Evidence: Mock Claude Messages/auth/base URL, login refusal, updater/telemetry egress and wrong-profile tests.
+  - PR: configure claude code with task-scoped broker access.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Claude Code] --> B[Task profile] --> C[Messages broker]
+      ```
+  - Opus review: OPUS(#VOBP9T28; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T28: Configure Claude Code with task-scoped broker access`
+
+- [ ] #VOBP9T36 Show read-only subscription state in Canopy. Depends on #VOBP9T20 and #VOBP9T21; ordered after #VOBP9T28 in this stack.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add hub-only closed model-status verb, fixed v8 credential/health/catalog GETs and allowlisted DTO. Show passive quota freshness separately from local budgets; VegetableOS sign-in/route approval actions never proxy management. Label per-CLI cross-vendor settings explicitly, disclose token/executable identity limits, show installed-but-unavailable blockers and first-party OpenCode on Codex-only status. New routes outside this slice stay unavailable.
+  - Evidence: Secret canaries, hostile metadata/errors, unavailable/stale quotas, fixed-path enforcement, session access and UI state tests.
+  - PR: show read-only subscription state in canopy.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Loopback status] --> B[Closed DTO] --> C[Canopy]
+      ```
+  - Opus review: OPUS(#VOBP9T36; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T36: Show read-only subscription state in Canopy`
+
+- [ ] #VOBP9T37 Verify multi-provider accounting and containment. Depends on #VOBP9T19–#VOBP9T23, #VOBP9T25, #VOBP9T27, #VOBP9T28 and #VOBP9T36.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Run two-node model relay and guest isolation drills, concurrent task/day/fleet-allocation budgets, restore/restart, protocol-drift and hub-down cases. Verify Codex/Claude only, first-party consumer continuity, hub key isolation, independent grants, header allowlists, request-sized parallel reservations, count-call release and upstream cancellation. New Codex/Claude routes stay inactive until this evidence passes; other providers remain deferred/unavailable.
+  - Evidence: Full mise run check plus real guest scans, five-second revocation, no-secret evidence and one owner-consented live turn per newly enabled provider; no invented live evidence.
+  - PR: verify multi-provider accounting and containment.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Protocol fixtures] --> B[Two-node drills] --> C[Activation evidence]
+      ```
+  - Opus review: OPUS(#VOBP9T37; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T37: Verify multi-provider accounting and containment`
+
+
+### Multi-provider stack 2: deferred follow-up, outside the week-9 slice
+
+Not required for the soak or Phase 10. Base this separate stack on the approved
+T38 tip. Review order: T39 → T40 → T41 → T42 → T43 → T44 → T45 → T46 → T47.
+T42–T45 share prerequisites and need not depend on each other. Each enabled CLI
+uses the common fetch path; installed but unsafe integrations stay unavailable.
+No provider activation before T46; T47 is this stack's final gate.
+
+- [ ] #VOBP9T39 Pin deferred CLI contracts and sign-ins. Depends on #VOBP9T38.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Audit Gemini, Qwen, Antigravity, Kimi, Grok, Devin and Muse artifacts, licences, endpoint overrides and safe hub sign-ins. Extend the merged login worker to audited device/callback flows, with regional pool isolation and Meta key minting host-only. Use the common enabled-only fetch path. Preserve first-party Codex-only consumers.
+  - Evidence: Exact digest/licence and mock endpoint evidence; login state/session/CSRF/cancel tests. Installed clients without safe login or endpoint override show unavailable; credentials never enter a VM.
+  - PR: pin deferred cli contracts and sign-ins.
+    - **Changed:** Deferred provider integration and evidence only.
+    - **Risks:** Credential-free compatibility or upstream drift; unavailable routes stay blocked.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Pinned artifacts] --> B[Hub sign-ins] --> C[Unavailable or reviewed route]
+      ```
+  - Opus review: OPUS(#VOBP9T39; `code-review`; decision 57, credential isolation, exact route grants and conservative accounting).
+  - Commit: `#VOBP9T39: Pin deferred CLI contracts and sign-ins`
+
+- [ ] #VOBP9T40 Add Gemini generation admission and accounting. Depends on #VOBP9T39 and #VOBP9T23.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add bounded generateContent, streamGenerateContent and countTokens plus filtered model reads. Define thought/cache usage semantics and conservative unknown-usage settlement. Keep Interactions/media/remote tools disabled.
+  - Evidence: Pinned Gemini fixtures for query/path validation, stream boundaries, thought/cache totals, malformed usage and cancellation.
+  - PR: add gemini generation admission and accounting.
+    - **Changed:** Broker Gemini protocol.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** translation changes token semantics.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Scoped token] --> B[Gemini admission] --> C[Durable settlement]
+      ```
+  - Opus review: OPUS(#VOBP9T40; `code-review`; translation changes token semantics; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T40: Add Gemini generation admission and accounting`
+
+- [ ] #VOBP9T41 Integrate Gemini Qwen and Antigravity routes. Depends on #VOBP9T39 and #VOBP9T40.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Merge former Google/Qwen gap and profile tasks. Close Gemini/Qwen gaps only through a reviewed digest-pinned CLIProxyAPI integration; no dynamic plugins. Install enabled CLIs with credential-free endpoint settings and fixed loopback relay if needed. Gemini/Qwen default to their vendors; Antigravity permits any signed-in subscription, including Claude/OpenAI, through explicit per-CLI approved cross-vendor settings and exact pools/models.
+  - Evidence: Mock all three CLIs, safe login, header allowlists, URL/auth handling, cross-vendor on/off approval, telemetry/updater negatives; unresolved integrations installed but unavailable.
+  - PR: integrate gemini qwen and antigravity routes.
+    - **Changed:** Deferred provider integration and evidence only.
+    - **Risks:** Credential-free compatibility or upstream drift; unavailable routes stay blocked.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Reviewed adapter] --> B[CLI route settings] --> C[Exact subscription pools]
+      ```
+  - Opus review: OPUS(#VOBP9T41; `code-review`; decision 57, credential isolation, exact route grants and conservative accounting).
+  - Commit: `#VOBP9T41: Integrate Gemini Qwen and Antigravity routes`
+
+- [ ] #VOBP9T42 Configure Kimi Code with regional task profiles. Depends on #VOBP9T39, #VOBP9T40 and #VOBP9T41; ordered here for review.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add the audited current Kimi CLI artifact/licence, task-private custom provider config and regional pool binding. Block newer incompatible proprietary replacements until reviewed.
+  - Evidence: Mock Kimi config/token transport, region mismatch, missing endpoint override and updater negatives.
+  - PR: configure kimi code with regional task profiles.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Kimi CLI] --> B[Regional profile] --> C[Hub pool]
+      ```
+  - Opus review: OPUS(#VOBP9T42; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T42: Configure Kimi Code with regional task profiles`
+
+- [ ] #VOBP9T43 Configure the official Grok CLI task profile. Depends on #VOBP9T39, #VOBP9T40 and #VOBP9T41; ordered here for review.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Install only the audited official xAI artifact, licence and notices; implement its proven custom-endpoint configuration. No unrelated third-party grok package or guest OAuth substitute.
+  - Evidence: Mock CLI endpoint/key capture, xAI-only allowlist, zero vendor credentials and retry/telemetry checks.
+  - PR: configure the official grok cli task profile.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Grok CLI] --> B[Scoped profile] --> C[xAI pool]
+      ```
+  - Opus review: OPUS(#VOBP9T43; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T43: Configure the official Grok CLI task profile`
+
+- [ ] #VOBP9T44 Configure credential-free local Devin CLI access. Depends on #VOBP9T39, #VOBP9T40 and #VOBP9T41; ordered here for review.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add pinned upstream artifact and local-only broker configuration if supported. Disable cloud handoff and guest login; keep unavailable if mandatory account tokens or endpoint constraints prevent integration. Allow any signed-in subscription through explicit per-CLI cross-vendor settings, including Claude/OpenAI; test approval and exact model/pool scope.
+  - Evidence: Mock local CLI turn, cloud/credential negatives, exact model allowlist and blocked integration state.
+  - PR: configure credential-free local devin cli access.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Devin CLI] --> B[Local broker profile] --> C[Approved pool]
+      ```
+  - Opus review: OPUS(#VOBP9T44; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T44: Configure credential-free local Devin CLI access`
+
+- [ ] #VOBP9T45 Configure Muse Code with scoped broker access. Depends on #VOBP9T39, #VOBP9T40 and #VOBP9T41; ordered here for review.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add pinned Meta upstream artifact and licence notices, META_API_KEY task token and verified base URL override in isolated settings. No Meta OAuth store or hosted tool bypass in guest.
+  - Evidence: Mock Muse request/auth/endpoint, Meta-only allowlist, no-secret inventory and updater negatives.
+  - PR: configure muse code with scoped broker access.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Muse Code] --> B[Scoped profile] --> C[Meta pool]
+      ```
+  - Opus review: OPUS(#VOBP9T45; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T45: Configure Muse Code with scoped broker access`
+
+- [ ] #VOBP9T46 Verify deferred provider accounting and containment. Depends on #VOBP9T39–#VOBP9T45.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Repeat T37 containment/accounting drills for every proposed deferred route and protocol. Keep routes inactive until verified; prove first-party bot/operator/Assistant/CI consumers still use Codex only.
+  - Evidence: Full local gate, independent review, real two-node/guest scans, count release, headers, cancellation and owner-consented smoke evidence for each activated route. Unresolved routes remain unavailable.
+  - PR: verify deferred provider accounting and containment.
+    - **Changed:** Deferred provider integration and evidence only.
+    - **Risks:** Credential-free compatibility or upstream drift; unavailable routes stay blocked.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Deferred fixtures] --> B[Two-node containment] --> C[Activation evidence]
+      ```
+  - Opus review: OPUS(#VOBP9T46; `code-review`; decision 57, credential isolation, exact route grants and conservative accounting).
+  - Commit: `#VOBP9T46: Verify deferred provider accounting and containment`
+
+- [ ] #VOBP9T47 Record independent deferred-stack review. Depends on #VOBP9T39–#VOBP9T46.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Fresh read-only Opus reviewer gates stack 2 last; list every PR/SHA and clean per-task review in reviews/p9/stack2-gate.md. No expansion for first-party consumers.
+  - Evidence: All blocking findings resolved, checks passed and clean reviews recorded; unavailable routes explicitly listed.
+  - PR: record independent deferred-stack review.
+    - **Changed:** Deferred provider integration and evidence only.
+    - **Risks:** Credential-free compatibility or upstream drift; unavailable routes stay blocked.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Deferred stack] --> B[Independent Opus gate] --> C[Approved routes]
+      ```
+  - Opus review: OPUS(#VOBP9T47; `code-review`; decision 57, credential isolation, exact route grants and conservative accounting).
+  - Commit: `#VOBP9T47: Record independent deferred-stack review`
+
+Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
+
+- #VOBP9T24 Retired in the design revision; never reuse. Gemini accounting moved to T40.
+- #VOBP9T26 Retired in the design revision; never reuse. Callback sign-in merged into T25.
+- #VOBP9T29 Retired in the design revision; never reuse. Google/Qwen gaps merged into T41.
+- #VOBP9T30 Retired in the design revision; never reuse. Google profiles merged into T41.
+- #VOBP9T31 Retired in the design revision; never reuse. Qwen profile merged into T41.
+- #VOBP9T32 Retired in the design revision; never reuse. Kimi moved to T42.
+- #VOBP9T33 Retired in the design revision; never reuse. Grok moved to T43.
+- #VOBP9T34 Retired in the design revision; never reuse. Devin moved to T44.
+- #VOBP9T35 Retired in the design revision; never reuse. Muse moved to T45.
+
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, plus #VOBP9T18.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

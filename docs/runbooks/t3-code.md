@@ -113,7 +113,7 @@ tar -xOf /tmp/t3-0.1.6-linux-x64.tar.gz \
 No T3 archive or SDK is a VegetableOS dependency. No runtime is installed by
 workspace provisioning or on install media. The owner CLI transfers it on demand.
 The bundled Claude and Cursor SDK providers stay unconfigured; their service hosts
-are never approved for egress. No Claude model or agent runs in the fleet.
+are never approved for egress. This is the pre-T70 implementation limit; decision 57 permits Claude through the broker.
 
 ## Owner setup
 

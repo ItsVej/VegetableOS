@@ -2,6 +2,8 @@
 
 **Status:** **final (v7.1)**. The council reconverged in round 10: Opus, Sol and Grok are all satisfied at 9/10. **Date:** 2026-10-27.
 
+**Current model policy:** Decision 57 below supersedes historical no-Claude and ChatGPT-only restrictions. Decisions 64–67 and the 2026-11-05 simple implementation direction take precedence over the original multi-provider design.
+
 **Council:** Claude Opus 5.5, GPT-6.1 Sol and Grok 4.7, all at high reasoning. Gemini Pro was not available in this harness, so Grok holds the third-provider seat.
 
 **History:**
@@ -131,7 +133,7 @@ Votes are **O / S / G**. **F** marks a founder decision.
 | # | Topic | Decision | Basis |
 |---|---|---|---|
 | 9 | Model access: metered | Real API keys stay on the host. Per-provider adapters in the broker inject them, under a spend cap (row 12). | Unanimous |
-| 10 | Model access: subscription | **"Connect my subscription"** runs **CLIProxyAPI on the host**, and **ChatGPT (Codex) is the beta's only subscription**.<br>• **One ChatGPT login is held by CLIProxyAPI on the host.** Codex, Rakazo, the OpenCode assistant and CI reviews all reach it through the broker.<br>• CLIProxyAPI listens only on the host, with its management API disabled. Only its completions endpoints are reachable, and only through the broker or the operator-bridge proxy.<br>• **Week 3 verifies OpenAI's terms on using ChatGPT through a proxy.** If proxying is not allowed, the broker switches to a **metered OpenAI API key**, and no app changes.<br>• **No model credential, GitHub, SSH, cloud or production credential ever enters a guest.**<br><br>**No Claude in the fleet during the beta.** Anthropic has banned consumer subscription OAuth in third-party tools since Feb 2026, and the founder chose not to pay for metered Claude. | F (decisions 1, 23–25); O+S |
+| 10 | **Provider restriction superseded by decision 57.**  Model access: subscription | **"Connect my subscription"** runs **CLIProxyAPI on the host**, and **ChatGPT (Codex) is the beta's only subscription**.<br>• **One ChatGPT login is held by CLIProxyAPI on the host.** Codex, Rakazo, the OpenCode assistant and CI reviews all reach it through the broker.<br>• CLIProxyAPI listens only on the host, with its management API disabled. Only its completions endpoints are reachable, and only through the broker or the operator-bridge proxy.<br>• **Week 3 verifies OpenAI's terms on using ChatGPT through a proxy.** If proxying is not allowed, the broker switches to a **metered OpenAI API key**, and no app changes.<br>• **No model credential, GitHub, SSH, cloud or production credential ever enters a guest.**<br><br>**No Claude in the fleet during the beta.** Anthropic has banned consumer subscription OAuth in third-party tools since Feb 2026, and the founder chose not to pay for metered Claude. | F (decisions 1, 23–25); O+S |
 | 11 | Publishing | Guests push only to a **host-side git remote**. The host publisher pushes to GitHub with a GitHub App token that never leaves the host. Each publish is bound to repo + branch + expected head SHA + payload digest. Pushing to the task's own `agent/<task>` branch is pre-authorised. Anything else needs a single-use passkey approval, and replays are rejected. Rulesets limit the App to `agent/**`.<br><br>**Workflow escalation is closed:**<br>• The publisher refuses any diff that touches `.github/workflows/**`, `.github/actions/**` or action references, unless the owner approves that exact diff with a passkey.<br>• The org-default `GITHUB_TOKEN` permission is read-only.<br>• `main` has a ruleset that requires a PR, and Actions has no bypass.<br>• Workflows that build or publish, such as the image build and releases, trigger **only on `main` or tags**.<br>• Any workflow reachable from `agent/**` or a PR declares job-level permissions no wider than `contents: read` plus PR/issue write for the review.<br>• The publisher **refuses to publish to a repo whose workflows on `main` break these rules**. This holds even when the agent edits only a `Containerfile`, a script or test commands that an existing workflow runs. | S+G (R2); O (R4/R5) |
 | 12 | Spend cap | **Superseded by decision 64.**  Enforced at the broker by reserving the worst-case cost before each request. Invariant: **spent + outstanding reservations ≤ ceiling**, per task and per day. Dollars are capped on the metered-key route. On the subscription route, the cap is a **token and request quota**, because the ChatGPT plan has its own limits. A guest cannot raise it, and neither can the assistant (raising it is a passkey change set). | O+S (R2) |
 | 13 | Egress | nftables on each Incus bridge. A guest can reach only **the broker and an allowlisting forward proxy (smokescreen)** on the host. RFC1918 and CGNAT ranges, link-local and metadata ranges, peer VMs, and all other host ports are denied, over IPv4 and IPv6. New destinations go through `request_egress`, which needs a passkey. The docs state that an allowed host can still receive uploaded data. | Unanimous |
@@ -142,7 +144,7 @@ Votes are **O / S / G**. **F** marks a founder decision.
 |---|---|---|---|
 | 14 | Workspaces | **One persistent VM per project**, keeping caches, dependencies and tmux sessions warm. Each task takes a **clean snapshot at its start and end** and gets its own `agent/<task>` branch. Crash-consistent snapshots run every 30 minutes and are kept 24 hours; clean snapshots are kept 7 days. `veg restore` takes a clean snapshot of the current state first, then rolls back and issues new broker credentials. Restore is a passkey action in the UI or `veg` CLI and is **not** a fleet MCP tool. Guests hold no model credentials, so a restored snapshot cannot bring back a live token. | F; O (R2/R3) |
 | 15 | Task intake | **Superseded by decision 64.**  Only from **the owner's own harnesses on the workstation** (Claude Code, Codex and T3 Code, which run outside the fleet on the owner's own logins) through the fleet MCP, plus the UI assistant. `start_task` may only name an **owner-defined task template**. The template fixes the repo, branch scope, egress allowlist, credential profile and per-task ceiling. Templates are edited only in the UI, with a passkey. The per-node daily ceiling applies across all tasks. There is no UI form, chat intake, scheduler or GitHub-label intake. | F; O (R3) |
-| 16 | **Recipe catalog** | A versioned catalog of recipes (cloud-init plus a manifest) that install **upstream software** into project or bot VMs. Each manifest declares egress destinations, ports, required credential types, and the skills/MCP it exposes. Installing a recipe **never** adds egress destinations; those need a passkey. Two recipes ship in the beta: **Codex and Rakazo**. Codex points at the broker as a custom OpenAI-compatible provider. Claude Code, OpenClaw and Hermes Agent come after the beta.<br><br>A recipe whose manifest exposes a port or requests a credential is a **passkey change set**, never a free install.<br><br>**Rakazo** (Apache-2.0, beta) is the self-hosted, Grok Bot-style always-on agent. It runs in its own persistent VM as an untrusted tenant: its Docker Compose stack (web, API, worker, PostgreSQL, sandbox supervisor) plus its bot computers, all inside that VM.<br><br>**Models:**<br>• An OpenAI-compatible connection to the **broker** only, with the private-host flags set on the API and the worker.<br>• Every helper, embedding and voice model also goes through the broker.<br>• Models are OpenAI models through CLIProxyAPI, or the metered fallback.<br><br>**Skills:** imported only from the host-verified catalog. Rakazo's own skill create, update and import tools are removed.<br><br>**MCP:** HTTP or SSE client only. `MCP_STDIO_ENABLED` is off.<br><br>**Off unless approved with a passkey:** Composio, Pipedream, hosted sandboxes, web search, analytics and the updater.<br><br>**Rules:**<br>• No tunnel or VPN client ever runs in a guest.<br>• The hub's `cloudflared` publishes Rakazo's web origin on its own hostname under the **Access-bypass exception** in row 18.<br>• The bot cannot create tasks or approve anything. Its app is a tenant client, never a fleet approval surface. | F; O+G (R4); founder decision 16 |
+| 16 | **Provider restriction superseded by decision 57.**  **Recipe catalog** | A versioned catalog of recipes (cloud-init plus a manifest) that install **upstream software** into project or bot VMs. Each manifest declares egress destinations, ports, required credential types, and the skills/MCP it exposes. Installing a recipe **never** adds egress destinations; those need a passkey. Two recipes ship in the beta: **Codex and Rakazo**. Codex points at the broker as a custom OpenAI-compatible provider. Claude Code, OpenClaw and Hermes Agent come after the beta.<br><br>A recipe whose manifest exposes a port or requests a credential is a **passkey change set**, never a free install.<br><br>**Rakazo** (Apache-2.0, beta) is the self-hosted, Grok Bot-style always-on agent. It runs in its own persistent VM as an untrusted tenant: its Docker Compose stack (web, API, worker, PostgreSQL, sandbox supervisor) plus its bot computers, all inside that VM.<br><br>**Models:**<br>• An OpenAI-compatible connection to the **broker** only, with the private-host flags set on the API and the worker.<br>• Every helper, embedding and voice model also goes through the broker.<br>• Models are OpenAI models through CLIProxyAPI, or the metered fallback.<br><br>**Skills:** imported only from the host-verified catalog. Rakazo's own skill create, update and import tools are removed.<br><br>**MCP:** HTTP or SSE client only. `MCP_STDIO_ENABLED` is off.<br><br>**Off unless approved with a passkey:** Composio, Pipedream, hosted sandboxes, web search, analytics and the updater.<br><br>**Rules:**<br>• No tunnel or VPN client ever runs in a guest.<br>• The hub's `cloudflared` publishes Rakazo's web origin on its own hostname under the **Access-bypass exception** in row 18.<br>• The bot cannot create tasks or approve anything. Its app is a tenant client, never a fleet approval surface. | F; O+G (R4); founder decision 16 |
 | 17 | **CI runners** | **GARM** creates **ephemeral GitHub Actions runners**, one fresh Incus VM per job, registered to the owner's org for **private repos only**. Runner VMs sit on their own bridge, separate from workspace VMs, under the same egress and broker policy. They never get the fleet MCP. Runner workflows hold no production secrets.<br><br>**Runner credential exception, stated honestly.** A CI job does receive GitHub's short-lived job token for its own repo, inside the runner. Its scope:<br>• `contents: read`, plus only the comment and review permissions the review needs<br>• no `contents: write`<br>• no OIDC exchange<br>• `actions/checkout` with `persist-credentials: false`<br><br>The OpenCode Action runs with `use_github_token: true`. It may comment but cannot push. Model-provider credentials stay behind the broker. **AI reviews** use the **OpenCode GitHub Action**, which supports many providers; its model traffic goes through the broker to OpenAI models, via CLIProxyAPI or the metered fallback. Proof: PRs on the VegetableOS repo are reviewed on the fleet. | F |
 
 ### Owner plane
@@ -339,9 +341,9 @@ All of the following must hold.
 20. **Private repo now, Apache-2.0 at beta exit** (row 28).
 21. **`veg-xps-01` identity.** When booted from the SSD, XPS-01 is excluded from fleet apply and from work offload (row 4).
 22. **Domains:** fleet on a personal domain (for example `fleet.lodekennes.com`), guests on a newly registered domain (row 18).
-23. **The only subscription is ChatGPT (Codex)** (row 10).
-24. **No Claude in the beta fleet.** The Claude Code recipe moves to post-beta (rows 10 and 16).
-25. **The ChatGPT login is held by CLIProxyAPI on the host**, with no metered fallback (amended by decision 47). No model credential ever enters a VM (row 10).
+23. **Provider restriction superseded by decision 57.** **The only subscription is ChatGPT (Codex)** (row 10).
+24. **Provider restriction superseded by decision 57.** **No Claude in the beta fleet.** The Claude Code recipe moves to post-beta (rows 10 and 16).
+25. **Provider restriction superseded by decision 57.** **The ChatGPT login is held by CLIProxyAPI on the host**, with no metered fallback (amended by decision 47). No model credential ever enters a VM (row 10).
 26. **Phased plan with stacked PRs** and a council review gate per phase (row 29).
 27. **ProBook as the dev bench** in a VM with nested KVM until week 8, then the real second node on an external SSD. QEMU is installed through the fleet registry (row 4).
 28. **Garden vocabulary** in the UI and docs only; code stays plain (row 28).
@@ -391,7 +393,7 @@ All of the following must hold.
    proved internal is at least as large; it requires `wipe = true` and the `ERASE` gate, and is re-checked just before
    writing (#VOBP3T8). The founder intends to
    install `lk-db-xps-02` and the ProBook the same way later, after this session and the dev bench have moved.
-47. **ChatGPT subscription only; no metered fallback; CLIProxyAPI kept (2026-10-31, founder choice).** OpenAI's terms
+47. **Provider restriction superseded by decision 57.** **ChatGPT subscription only; no metered fallback; CLIProxyAPI kept (2026-10-31, founder choice).** OpenAI's terms
    neither clearly allow nor clearly forbid proxying a ChatGPT subscription through CLIProxyAPI (evidence in
    `docs/decisions/openai-terms.md`). The founder accepts the account and terms risk and keeps CLIProxyAPI on the host
    rather than switching to Sign in with ChatGPT, which is recorded as the sanctioned alternative. **There is no metered
@@ -473,6 +475,46 @@ All of the following must hold.
     nothing: a broker pause survives a restart, frozen VMs stay frozen, and the
     fleet MCP cannot reach these verbs. This extends
     decision 4 and row 15 to allow explicit owner template selection in Canopy.
+
+57. **Multi-provider fleet subscriptions (2026-11-03, founder decision by Lode).** Allow all providers
+    supported by the pinned CLIProxyAPI; the owner accepts each provider's terms and account-ban risk.
+    This supersedes decisions 23–25 and decision 47 wherever they restrict the fleet to ChatGPT or forbid
+    Claude, and decision 1's no-Claude restriction, amending rows 10 and 16 accordingly. Decision 47's
+    no automatic metered fallback and pause-on-unavailability behavior remains. Exactly one CLIProxyAPI
+    runs on the residential hub, with all subscription sign-ins and refresh credentials there and one
+    residential egress IP. Every workspace uses its node broker with short-lived per-task tokens;
+    remote node brokers reach the hub over the authenticated fleet mTLS channel, never the adapter's
+    LAN port. No real credential enters a guest. Vendor-specific CLIs default to their own vendor's
+    subscription. Multi-model CLIs (Antigravity, Devin and similar) may use any model from any
+    signed-in subscription, including Claude and OpenAI: an explicit relaxation of reference guide
+    rule 2, controlled by per-CLI cross-vendor route settings clearly labelled in Canopy and exact
+    provider/model/protocol allowlists. Route-scoped per-task tokens are accepted with the documented
+    limitation that they cannot attest the guest executable; do not block use on that basis.
+    Preserve a narrowly scoped **first-party OpenCode on Codex** route for Rakazo, the OpenCode
+    operator/Assistant and CI reviews, using only their existing ChatGPT/Codex route. No new providers
+    for those consumers without a separate decision. Provider/model-route expansion requires owner
+    passkey verification on each affected node and independently at the hub for each node's portion.
+    The hub stores per-node grants; there are no spend allocations. The internet-facing veg-hub holds
+    no adapter key: after certificate/node-ID checks it hands streams over a Unix socket to a separate
+    root-owned or dedicated-user model-ingress relay, which alone reads the key. Canopy projects
+    read-only account, quota and health state through closed root control
+    verbs; sign-ins use the signed-in owner session; route enablement uses passkey-approved flows, never the raw management panel.
+    Fetch vendor CLIs for the workspace; disabled clients do not block readiness.
+    Proprietary vendor CLIs use a digest-verified runtime fetch path; none
+    are baked into templates. Existing Apache-licensed Codex and OpenCode packaging remains allowed. Verify digests before unprivileged sandboxed extraction with path/size
+    limits. Clients without safe login or endpoint override ship installed but shown unavailable,
+    not a reason to bypass invariants. Decision 33 still keeps agent tools off the host; decision 51's
+    T3 guest credential limits remain. Extend decision 52's runtime-install permission beyond OSI
+    licences to owner-installed proprietary vendor CLIs under their applicable terms: fetch upstream
+    artifacts on the node by reviewed digest at workspace creation/install time, retain licence notices,
+    never bake vendor CLI binaries into the redistributed template or publish/mirror them in releases.
+    Local node caches stay local. No repository dependency/redistribution licence gate is relaxed.
+    Model usage is recorded per workspace, without budgets, ceilings or reservations (decision 64).
+    Signed-in owner account sign-in and sign-out require no passkey; model-route enablement
+    still requires node-verified passkey approval. Decisions 64–67 supersede earlier template,
+    budget and workspace-setup requirements. The 2026-11-05 founder direction is “Simple
+    multi-provider now”: implement #VOBP9T70; the broader design tasks remain queued.
+    See the [multi-provider design](../../docs/design/multi-provider.md).
 
 58. **T3 Connect inside approved workspaces (2026-11-03, founder choice).** This overrides decisions
    37, 42 and 51 for T3 Connect only. The founder accepts that the T3 account OAuth token with refresh
