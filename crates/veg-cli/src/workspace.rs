@@ -7,6 +7,9 @@ pub const BEGIN_WORKSPACE: &str = "# BEGIN VegetableOS workspace ";
 pub const END_WORKSPACE: &str = "# END VegetableOS workspace ";
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("agents-md") {
+        return crate::instructions::run_agents(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("skills") {
         return crate::instructions::run(&args[1..]);
     }
@@ -18,7 +21,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         && !matches!(args, [action,_,flag,_] if action == "create" && flag == "--size")
     {
         return Err(
-            "usage: veg workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshots <project>; list (run as root on the node); ssh-config <project> [--write | --uninstall] [--hub-config <hub.toml>] [--config <path>]"
+            "usage: veg workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshots <project>; list (run as root on the node); skills list|add|update|remove; agents-md show|set|clear; ssh-config <project> [--write | --uninstall] [--hub-config <hub.toml>] [--config <path>]"
                 .into(),
         );
     }

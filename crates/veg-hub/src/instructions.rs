@@ -53,6 +53,8 @@ pub struct Edit {
     skills: Vec<Source>,
     #[serde(default)]
     revision: Option<String>,
+    #[serde(default)]
+    workspace_agents: Option<BTreeMap<String, String>>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -306,6 +308,7 @@ fn fetch(
     Config {
         agents: String::new(),
         skills: vec![skill.clone()],
+        ..Config::default()
     }
     .validate()?;
     Ok(skill)
@@ -330,7 +333,7 @@ pub async fn read(State(s): State<Shared>) -> Result<Json<Value>, Error> {
         }
     }
     Ok(Json(
-        json!({"agents":config.agents,"skills":config.skills,"revision":config.revision(),"machines":machines,"store_error":store_error}),
+        json!({"agents":config.agents,"skills":config.skills,"workspace_agents":config.workspace_agents,"revision":config.revision(),"machines":machines,"store_error":store_error}),
     ))
 }
 pub async fn edit(State(s): State<Shared>, Json(edit): Json<Edit>) -> Result<Json<Value>, Error> {
@@ -344,43 +347,49 @@ pub async fn edit(State(s): State<Shared>, Json(edit): Json<Edit>) -> Result<Jso
         ));
     }
     // Fetch immutable objects before serializing the final replacement.
-    let config = tokio::task::spawn_blocking(move || {
-        if edit.agents.len() > 65536 || edit.skills.len() > 16 {
-            return Err("configuration limit".into());
-        }
-        // The stored configuration is only a fetch cache here, so an invalid
-        // store never blocks the owner from saving a corrected replacement.
-        let old = load().unwrap_or_default();
-        let mut skills = Vec::new();
-        for source in edit.skills {
-            if let Some(existing) = old.skills.iter().find(|s| {
-                s.repo == source.repo && s.subpath == source.subpath && s.commit == source.commit
-            }) {
-                let mut skill = existing.clone();
-                skill.name = source.name;
-                skill.enabled = source.enabled;
-                skill.workspaces = source.workspaces;
-                skill.excluded_workspaces = source.excluded_workspaces;
-                skills.push(skill);
-            } else {
-                skills.push(fetch(source, get)?);
-            }
-        }
-        let config = Config {
-            agents: edit.agents,
-            skills,
-        };
-        config.validate()?;
-        Ok::<_, String>(config)
-    })
-    .await
-    .map_err(error)?
-    .map_err(error)?;
+    let config =
+        tokio::task::spawn_blocking(move || replacement(edit, load().unwrap_or_default(), get))
+            .await
+            .map_err(error)?
+            .map_err(error)?;
     save(&config).map_err(error)?;
     drop(guard);
     // The local node and remote agents use the same revision/retry bookkeeping.
     sync_local(&s).await;
     read(State(s)).await
+}
+fn replacement(
+    edit: Edit,
+    old: Config,
+    mut get: impl FnMut(&str) -> Result<Value, String>,
+) -> Result<Config, String> {
+    if edit.agents.len() > 65536 || edit.skills.len() > 16 {
+        return Err("configuration limit".into());
+    }
+    // The stored configuration is only a fetch cache here, so an invalid
+    // store never blocks the owner from saving a corrected replacement.
+    let mut skills = Vec::new();
+    for source in edit.skills {
+        if let Some(existing) = old.skills.iter().find(|s| {
+            s.repo == source.repo && s.subpath == source.subpath && s.commit == source.commit
+        }) {
+            let mut skill = existing.clone();
+            skill.name = source.name;
+            skill.enabled = source.enabled;
+            skill.workspaces = source.workspaces;
+            skill.excluded_workspaces = source.excluded_workspaces;
+            skills.push(skill);
+        } else {
+            skills.push(fetch(source, &mut get)?);
+        }
+    }
+    let config = Config {
+        agents: edit.agents,
+        skills,
+        workspace_agents: edit.workspace_agents.unwrap_or(old.workspace_agents),
+    };
+    config.validate()?;
+    Ok(config)
 }
 static EDIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 type Cache = Option<(std::time::SystemTime, u64, Config)>;
@@ -507,6 +516,7 @@ mod tests {
         let config = Config {
             agents: "Fleet rehearsal: prefer small, reviewed changes.".into(),
             skills: vec![fetch(source, get).unwrap()],
+            ..Config::default()
         };
         config.validate().unwrap();
         std::fs::write(
@@ -514,6 +524,32 @@ mod tests {
             serde_json::to_vec(&config).unwrap(),
         )
         .unwrap();
+    }
+    #[test]
+    fn workspace_agents_edits_preserve_legacy_and_validate_clear() {
+        let mut old = Config::default();
+        old.workspace_agents
+            .insert("node/demo".into(), "before".into());
+        let legacy: Edit = serde_json::from_value(json!({"agents":"fleet","skills":[]})).unwrap();
+        let updated = replacement(legacy, old, |_| panic!("no fetch")).unwrap();
+        assert_eq!(updated.workspace_agents["node/demo"], "before");
+        for map in [json!({"node/demo":"after"}), json!({})] {
+            let edit: Edit = serde_json::from_value(
+                json!({"agents":"fleet","skills":[],"workspace_agents":map}),
+            )
+            .unwrap();
+            assert_eq!(
+                serde_json::to_value(
+                    replacement(edit, updated.clone(), |_| panic!("no fetch"))
+                        .unwrap()
+                        .workspace_agents
+                )
+                .unwrap(),
+                map
+            );
+        }
+        let bad:Edit=serde_json::from_value(json!({"agents":"fleet","skills":[],"workspace_agents":{"node/demo":"x".repeat(65537)}})).unwrap();
+        assert!(replacement(bad, updated, |_| panic!("no fetch")).is_err());
     }
     #[tokio::test]
     async fn stale_edits_are_rejected_before_fetch_or_save() {

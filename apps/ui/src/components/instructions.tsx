@@ -13,6 +13,7 @@ export type Skill = {
 };
 export type Configuration = {
   agents: string;
+  workspace_agents?: Record<string, string>;
   skills: Skill[];
   machines: Record<string, { revision?: string; status?: string; error?: string }>;
   revision: string;

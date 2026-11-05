@@ -1,3 +1,4 @@
+import { WorkspaceAgents } from "./workspace-agents";
 import { WorkspaceSkills } from "./workspace-skills";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
@@ -493,7 +494,12 @@ function WorkspaceSetup({ target }: { target: string }) {
   return (
     <details onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>Set up</summary>
-      {open && <WorkspaceSkills workspace={target} />}
+      {open && (
+        <>
+          <WorkspaceSkills workspace={target} />
+          <WorkspaceAgents workspace={target} />
+        </>
+      )}
     </details>
   );
 }

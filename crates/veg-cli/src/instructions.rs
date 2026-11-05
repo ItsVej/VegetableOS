@@ -4,6 +4,12 @@ use std::{io::Read, os::unix::fs::PermissionsExt};
 const USAGE: &str = "veg workspace skills list|add <source.json>|update <source.json>|remove <name> --hub https://canopy.example --session <cookie-header-file>";
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    run_setup(args, false)
+}
+pub fn run_agents(args: &[String]) -> Result<(), String> {
+    run_setup(args, true)
+}
+fn run_setup(args: &[String], agents: bool) -> Result<(), String> {
     let mut positional = Vec::new();
     let mut hub = None;
     let mut session = None;
@@ -70,22 +76,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let mut config: Value =
         serde_json::from_slice(&bytes).map_err(|_| "invalid owner API response")?;
     strip_files(&mut config);
-    if positional == ["list"] {
-        println!("{}", config["skills"]);
+    if agents {
+        if agents_change(&mut config, &positional)? {
+            return Ok(());
+        }
+    } else if skills_change(&mut config, &positional)? {
         return Ok(());
     }
-    let input = match positional.as_slice() {
-        ["add" | "update", path] => Some(
-            serde_json::from_slice::<Value>(&std::fs::read(path).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?,
-        ),
-        ["remove", _] => None,
-        _ => return Err(USAGE.into()),
-    };
-    change(&mut config, positional[0], positional[1], input)?;
     // Cached file contents are host-owned and never accepted in the owner edit API.
-    let body =
-        json!({"agents":config["agents"],"skills":config["skills"],"revision":config["revision"]});
+    let body = json!({"agents":config["agents"],"skills":config["skills"],"revision":config["revision"],"workspace_agents":config.get("workspace_agents").cloned().unwrap_or_else(||json!({}))});
     agent
         .post(endpoint)
         .header("Cookie", cookie)
@@ -100,6 +99,67 @@ pub fn run(args: &[String]) -> Result<(), String> {
         })?;
     println!("Saved. Stopped workspaces apply on start; offline machines sync on reconnect.");
     Ok(())
+}
+fn skills_change(config: &mut Value, positional: &[&str]) -> Result<bool, String> {
+    if positional == ["list"] {
+        println!("{}", config["skills"]);
+        return Ok(true);
+    }
+    let input = match positional {
+        ["add" | "update", path] => Some(
+            serde_json::from_slice::<Value>(&std::fs::read(path).map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?,
+        ),
+        ["remove", _] => None,
+        _ => return Err(USAGE.into()),
+    };
+    change(config, positional[0], positional[1], input)?;
+    Ok(false)
+}
+fn agents_change(config: &mut Value, positional: &[&str]) -> Result<bool, String> {
+    let usage = "veg workspace agents-md show|clear <node/workspace>; set <node/workspace> <file> --hub <https-origin> --session <cookie-header-file>";
+    let target = match positional {
+        ["show" | "clear", target] | ["set", target, _] => *target,
+        _ => return Err(usage.into()),
+    };
+    if !veg_common::instructions::workspace_target(target) {
+        return Err("invalid node/workspace identity".into());
+    }
+    if config.get("workspace_agents").is_none() {
+        config["workspace_agents"] = json!({});
+    }
+    let texts = config["workspace_agents"]
+        .as_object_mut()
+        .ok_or("invalid workspace instructions response")?;
+    match positional {
+        ["show", _] => {
+            println!(
+                "{}",
+                texts
+                    .get(target)
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+            );
+            return Ok(true);
+        }
+        ["clear", _] => {
+            texts.remove(target);
+        }
+        ["set", _, path] => {
+            let mut text = String::new();
+            std::fs::File::open(path)
+                .map_err(|e| e.to_string())?
+                .take(65537)
+                .read_to_string(&mut text)
+                .map_err(|e| e.to_string())?;
+            if text.len() > 65536 {
+                return Err("workspace AGENTS.md exceeds 65536 bytes".into());
+            }
+            texts.insert(target.into(), json!(text));
+        }
+        _ => return Err(usage.into()),
+    }
+    Ok(false)
 }
 fn change(
     config: &mut Value,
@@ -145,8 +205,24 @@ fn strip_files(config: &mut Value) {
     }
 }
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_agents_set_show_clear_and_limits() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), "workspace text").unwrap();
+        let path = file.path().to_str().unwrap();
+        let mut config = json!({"agents":"fleet","workspace_agents":{"other/demo":"keep"}});
+        assert!(!agents_change(&mut config, &["set", "node/demo", path]).unwrap());
+        assert_eq!(config["workspace_agents"]["node/demo"], "workspace text");
+        assert!(agents_change(&mut config, &["show", "node/demo"]).unwrap());
+        assert!(!agents_change(&mut config, &["clear", "node/demo"]).unwrap());
+        assert_eq!(config["workspace_agents"], json!({"other/demo":"keep"}));
+        std::fs::write(file.path(), "x".repeat(65537)).unwrap();
+        assert!(agents_change(&mut config, &["set", "node/demo", path]).is_err());
+        assert!(agents_change(&mut config, &["clear", "node/../bad"]).is_err());
+    }
     #[test]
     fn edits_preserve_targets_and_remove_host_files() {
         let mut config = json!({"skills":[{"name":"a","files":{},"workspaces":["node/demo"]}]});

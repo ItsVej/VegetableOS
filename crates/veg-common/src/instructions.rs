@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 pub struct Config {
     pub agents: String,
     pub skills: Vec<Skill>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workspace_agents: BTreeMap<String, String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -80,6 +82,7 @@ impl Config {
     #[must_use]
     pub fn for_workspace(&self, target: &str) -> Self {
         let mut config = self.clone();
+        config.workspace_agents.retain(|t, _| t == target);
         config.skills.retain(|s| {
             !s.excluded_workspaces.iter().any(|t| t == target)
                 && s.workspaces
@@ -101,6 +104,15 @@ impl Config {
         }
         let mut names = std::collections::BTreeSet::new();
         let mut total = self.agents.len();
+        if self.workspace_agents.len() > 256 {
+            return Err("workspace instructions count limit exceeded".into());
+        }
+        for (target, text) in &self.workspace_agents {
+            if !workspace_target(target) || text.len() > 65536 {
+                return Err("invalid workspace instructions".into());
+            }
+            total += target.len() + text.len();
+        }
         for skill in &self.skills {
             if skill.name.len() > 64
                 || !relative(&skill.name)
@@ -157,6 +169,46 @@ impl Config {
 mod tests {
     use super::*;
     #[test]
+    fn workspace_agents_are_optional_bounded_and_private() {
+        let mut config: Config =
+            serde_json::from_value(serde_json::json!({"agents":"fleet","skills":[]})).unwrap();
+        assert!(config.workspace_agents.is_empty());
+        assert_eq!(
+            config.revision(),
+            Config {
+                agents: "fleet".into(),
+                ..Config::default()
+            }
+            .revision()
+        );
+        config
+            .workspace_agents
+            .insert("node/demo".into(), "workspace".into());
+        config
+            .workspace_agents
+            .insert("other/demo".into(), "private".into());
+        config.validate().unwrap();
+        let guest = config.for_workspace("node/demo");
+        assert_eq!(guest.agents, "fleet");
+        assert_eq!(guest.workspace_agents.len(), 1);
+        assert_eq!(guest.workspace_agents["node/demo"], "workspace");
+        config
+            .workspace_agents
+            .insert("node/demo".into(), "é".repeat(32769));
+        assert!(config.validate().is_err());
+        config.workspace_agents.clear();
+        assert!(
+            config
+                .for_workspace("node/demo")
+                .workspace_agents
+                .is_empty()
+        );
+        config
+            .workspace_agents
+            .insert("node/../bad".into(), "bad".into());
+        assert!(config.validate().is_err());
+    }
+    #[test]
     fn targeting_defaults_and_removal_are_exact() {
         let raw = serde_json::json!({"agents":"fleet", "skills":[{"name":"review","repo":"https://github.com/a/b","subpath":"","commit":"a".repeat(40),"enabled":true,"files":{"SKILL.md":"---\nname: review\ndescription: Review\n---\nBody"}}]});
         let mut config: Config = serde_json::from_value(raw).unwrap();
@@ -195,7 +247,8 @@ mod tests {
         assert!(
             Config {
                 agents: "x".repeat(65537),
-                skills: vec![]
+                skills: vec![],
+                ..Config::default()
             }
             .validate()
             .is_err()

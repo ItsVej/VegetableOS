@@ -28,6 +28,7 @@ export function sourceEdit(config: Configuration) {
   return {
     agents: config.agents,
     revision: config.revision,
+    ...(config.workspace_agents === undefined ? {} : { workspace_agents: config.workspace_agents }),
     skills: config.skills.map(
       ({ name, repo, subpath, commit, enabled, workspaces, excluded_workspaces }) => ({
         name,

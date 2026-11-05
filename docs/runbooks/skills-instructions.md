@@ -114,3 +114,34 @@ they retain their last applied configuration until upgraded. This task starts on
 T61 as assigned; restacking after T64 must combine this Set up with T63's section.
 Session cookie files must be private (`chmod 600`) and contain only the header
 value, without the `Cookie:` prefix. CLI list omits cached skill contents.
+
+
+## Workspace AGENTS.md (decision 65)
+
+Canopy's workspace Set up includes optional workspace AGENTS.md. The installed file
+combines the unchanged built-in guidance, fleet text, then workspace text, with
+separate headings. Save pushes to running workspaces through the existing node
+sync, and stopped workspaces apply on start. Clear removes only the workspace
+addition; built-ins and fleet text remain. The fleet editor stays in Settings.
+Markdown is plain text, rendered as escaped text in previews, with the same safe
+file delivery as fleet guidance. Each workspace file has the fleet file's 65,536
+UTF-8 byte limit. The existing aggregate 196,608-byte content/400,000-byte wire
+limits still apply, with at most 256 workspace entries. Only the selected text is
+sent to a guest; node/workspace keys are stable across same-name recreation.
+
+On the owner's computer:
+
+```sh
+veg workspace agents-md show node-id/workspace --hub https://canopy.example --session /private/cookies
+veg workspace agents-md set node-id/workspace ./AGENTS.md --hub https://canopy.example --session /private/cookies
+veg workspace agents-md clear node-id/workspace --hub https://canopy.example --session /private/cookies
+```
+
+These use the same signed-in owner cookie file as skills commands, without another
+passkey. Show prints only the optional workspace addition. Omitted `workspace_agents`
+in old owner edits preserves saved additions; an explicit empty map clears them.
+Old configurations migrate with an empty map and unchanged revision. Update all
+nodes before editing workspace text, as with targeted skills. Fleet MCP, Assistant,
+guests and tenant MCP cannot edit either file. No guest egress or credential flow
+is added. Existing guest instruction links are refreshed by the host-delivered
+script; image builds and live fleet validation remain parent bench work.

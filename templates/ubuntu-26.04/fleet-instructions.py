@@ -98,7 +98,11 @@ def install(config):
     root = '/etc/vegetableos/fleet-instructions'
     # Built-in guidance is immutable template content, always included verbatim.
     builtin = pathlib.Path('/usr/share/vegetableos/AGENTS.md').read_text()
-    write(root + '/AGENTS.md', builtin + '\n\n## Owner fleet instructions\n\n' + config['agents'])
+    combined = builtin + '\n\n## Owner fleet instructions\n\n' + config['agents']
+    for text in config.get('workspace_agents', {}).values():
+        if text:
+            combined += '\n\n## Owner workspace instructions\n\n' + text
+    write(root + '/AGENTS.md', combined)
     optional_link('/workspace/AGENTS.md', root + '/AGENTS.md', warnings)
     optional_link('/workspace/CLAUDE.md', root + '/AGENTS.md', warnings)
     clients = [('/usr/local/bin/codex', '/home/ubuntu/.codex/AGENTS.md', '/home/ubuntu/.agents/skills'),

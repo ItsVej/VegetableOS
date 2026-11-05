@@ -53,10 +53,11 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
 fn deliver(project: &str, config: &Config) -> Result<String, String> {
     config.validate()?;
     crate::workspace::validate_name(project)?;
-    let node = if config
-        .skills
-        .iter()
-        .any(|s| s.workspaces.is_some() || !s.excluded_workspaces.is_empty())
+    let node = if !config.workspace_agents.is_empty()
+        || config
+            .skills
+            .iter()
+            .any(|s| s.workspaces.is_some() || !s.excluded_workspaces.is_empty())
     {
         crate::approve::node_identity(std::path::Path::new("/var/lib/vegetableos/tls/local.json"))?
     } else {

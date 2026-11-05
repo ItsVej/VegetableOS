@@ -2849,6 +2849,9 @@ export interface components {
         subpath: string;
         workspaces?: string[] | null;
       }[];
+      workspace_agents?: {
+        [key: string]: string;
+      };
     };
     Instructions: {
       agents: string;
@@ -2862,6 +2865,9 @@ export interface components {
         [key: string]: unknown;
       }[];
       store_error?: string | null;
+      workspace_agents?: {
+        [key: string]: string;
+      };
     };
     OpenAPI: {
       components: {

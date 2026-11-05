@@ -89,6 +89,25 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
     );
     assert.equal(statSync(join(root, "home/ubuntu/.agents/skills")).uid, process.getuid());
     assert.equal(readFileSync(join(root, "ownership-called"), "utf8"), "yes");
+    config.workspace_agents = { "node/demo": "WORKSPACE GUIDANCE" };
+    assert.equal(run().status, 0);
+    for (const path of [
+      "workspace/AGENTS.md",
+      "home/ubuntu/.codex/AGENTS.md",
+      "home/ubuntu/.claude/CLAUDE.md",
+      "home/ubuntu/.config/opencode/AGENTS.md",
+    ]) {
+      assert.equal(
+        readFileSync(join(root, path), "utf8"),
+        "BUILTIN SAFETY\n\n## Owner fleet instructions\n\nOWNER GUIDANCE\n\n## Owner workspace instructions\n\nWORKSPACE GUIDANCE",
+      );
+    }
+    config.workspace_agents = {};
+    assert.equal(run().status, 0);
+    assert.equal(
+      readFileSync(join(root, "workspace/AGENTS.md"), "utf8"),
+      "BUILTIN SAFETY\n\n## Owner fleet instructions\n\nOWNER GUIDANCE",
+    );
     config.skills = [];
     assert.equal(run().status, 0);
     assert.equal(existsSync(join(root, "home/ubuntu/.agents/skills/fleet-review")), false);

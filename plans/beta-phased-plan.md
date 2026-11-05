@@ -2660,11 +2660,11 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: CLEAN REVIEW, round 2; `reviews/p9/VOBP9T65.md`.
   - Commit: `#VOBP9T65: Deploy skills per workspace`
 
-- [ ] #VOBP9T66 Edit AGENTS.md per workspace. Depends on #VOBP9T65.
-  - Edit workspace AGENTS.md through the owner session; retain fleet-wide instructions under Settings.
-  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+- [x] #VOBP9T66 Edit AGENTS.md per workspace. Depends on #VOBP9T65.
+  - Edit optional workspace AGENTS.md in Canopy Set up or owner-computer `veg workspace agents-md show|set|clear`. Preserve Settings fleet text and built-ins; push on save and start in built-in → fleet → workspace order.
+  - Evidence: merge/clear and hostile-path guest script tests, scoped shared validation and migration, hub replacement/conflict tests, CLI show/set/clear and size tests, Canopy save/clear/stale/UTF-8 tests, and full `mise run check`.
   - PR: `vob/p9/t66-workspace-agents-md`.
-  - Opus review: required before the Phase 9 gate.
+  - Opus review: CLEAN REVIEW, round 1; `reviews/p9/VOBP9T66.md`.
   - Commit: `#VOBP9T66: Edit AGENTS.md per workspace`
 
 - [ ] #VOBP9T67 Manage MCP servers per workspace. Depends on #VOBP9T66.
