@@ -332,15 +332,18 @@ fn volume_config_size(project: &str, size: u64) -> Value {
     json!({"size":format!("{size}GiB"), "user.vegetableos.project":project})
 }
 pub(crate) fn validate_volume(volume: &Value, project: &str) -> Result<(), String> {
+    let whole = crate::changes_vm::whole_machine(project)?;
     if volume["name"] != format!("ws-{project}")
         || volume["type"] != "custom"
         || volume["content_type"] != "block"
         || !volume["config"].as_object().is_some_and(|config| {
-            let Some(size) = config
-                .get("size")
-                .and_then(Value::as_str)
-                .and_then(|s| size_gib(s).ok())
-            else {
+            let Some(size) = config.get("size").and_then(Value::as_str).and_then(|s| {
+                if let Some(whole) = &whole {
+                    (s == format!("{}GiB", whole.size_gib)).then_some(whole.size_gib)
+                } else {
+                    size_gib(s).ok()
+                }
+            }) else {
                 return false;
             };
             let expected = volume_config_size(project, size);
@@ -626,7 +629,14 @@ fn template_fingerprint_with(
     }
     Ok(fingerprint.to_owned())
 }
+pub(crate) fn require_recorded_size(project: &str, size: u64) -> Result<(), String> {
+    if crate::changes_vm::whole_machine(project)?.is_some_and(|record| record.size_gib != size) {
+        return Err("Whole-machine disk size differs from the approved creation record. Inspect partial creation before retrying.".into());
+    }
+    Ok(())
+}
 fn create(project: &str, size: u64) -> Result<(), String> {
+    require_recorded_size(project, size)?;
     if get_instance(project)?.is_some() {
         checked_instance(project)?;
         let volume = get_volume(project)?.ok_or("missing workspace volume")?;
@@ -638,6 +648,7 @@ fn create(project: &str, size: u64) -> Result<(), String> {
         println!("WORKSPACE-UNCHANGED: {project} already exists");
         return Ok(());
     }
+    crate::start_work::check_exclusive(&crate::start_work::instances()?, false, Some(project))?;
     crate::snapshot::require_no_guest_image(project)?;
     if get_volume(project)?.is_some() {
         return Err(
@@ -650,7 +661,8 @@ fn create(project: &str, size: u64) -> Result<(), String> {
     // Resolve a local immutable image fingerprint before allocating anything.
     // An alias is never followed remotely and no Incus remote is consulted.
     let fingerprint = template_fingerprint()?;
-    let new_profile = crate::changes_vm::workspace_profile(project)?.is_none();
+    let new_profile = crate::changes_vm::workspace_profile(project)?.is_none()
+        && crate::changes_vm::whole_machine(project)?.is_none();
     if new_profile {
         let (cpu, memory) = crate::start_work::capacity()?;
         crate::changes_vm::write_workspace_profile(project, 4.min(cpu), 8.min(memory))?;
@@ -872,6 +884,7 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
                 println!("WORKSPACE-UNCHANGED: {project} already absent");
             }
             crate::changes_runtime::forget(project)?;
+            crate::changes_vm::remove_workspace_profile(project)?;
             crate::t3_connect::forget(project)?;
             crate::workspace_network::forget(project)?;
             // Reservations are permanent tombstones: holes break linear probing.
@@ -1167,6 +1180,41 @@ fn workspace_host_keys(
     Ok(keys)
 }
 
+fn prepare_whole_machine(
+    project: &str,
+    prepare: impl FnOnce(&[String]) -> Result<Value, String>,
+    publish: impl FnOnce(&Value) -> Result<(), String>,
+) -> Result<Value, String> {
+    let pending = prepare(&["prepare-workspace".into(), json!({"name":project,"template":TEMPLATE,"size_gib":1,"vcpu":1,"memory_gib":1,"t3_connect":true,"whole_machine":true}).to_string()])?;
+    publish(&pending).map_err(
+        |_| "Approval could not reach Canopy. Check the hub connection and prepare it again.",
+    )?;
+    Ok(pending)
+}
+#[test]
+fn whole_machine_cli_publishes_the_exact_prepared_approval() {
+    let expected = json!({"operation":{"kind":"workspace-create"},"digest":"bound"});
+    let result = prepare_whole_machine(
+        "demo",
+        |args| {
+            assert_eq!(args[0], "prepare-workspace");
+            let request: Value = serde_json::from_str(&args[1]).unwrap();
+            assert_eq!(request["whole_machine"], true);
+            assert_eq!(request["name"], "demo");
+            Ok(expected.clone())
+        },
+        |pending| {
+            assert_eq!(pending, &expected);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(result, expected);
+    assert!(
+        prepare_whole_machine("demo", |_| Ok(expected.clone()), |_| Err("offline".into())).is_err()
+    );
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     if let [action, project] = args
         && action == "ssh-config"
@@ -1182,6 +1230,21 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if !cfg!(test) && crate::init::effective_uid()? != "0" {
         return Err("workspace requires effective uid 0 on the node".into());
+    }
+    if let [action, project, flag] = args
+        && action == "create"
+        && flag == "--whole-machine"
+    {
+        validate_name(project)?;
+        println!(
+            "{}",
+            prepare_whole_machine(
+                project,
+                crate::panic::dispatch,
+                crate::telemetry::submit_approval
+            )?
+        );
+        return Ok(());
     }
     if args == ["list"] {
         let _lock = operation_lock()?;
@@ -1240,7 +1303,10 @@ fn apply_profile(
     config: &str,
     devices: &str,
 ) -> Result<(), String> {
-    if let Some(runtime) = crate::changes_vm::workspace_profile(project)? {
+    if let Some(whole) = crate::changes_vm::whole_machine(project)? {
+        spec[config]["limits.cpu"] = json!(whole.vcpu.to_string());
+        spec[config]["limits.memory"] = json!(format!("{}GiB", whole.memory_gib));
+    } else if let Some(runtime) = crate::changes_vm::workspace_profile(project)? {
         crate::changes_vm::profile_values(spec, &runtime, config, devices);
     }
     Ok(())

@@ -295,9 +295,27 @@ mod tests {
     }
 }
 
+fn workspace_sizing_message(message: &str) -> bool {
+    matches!(
+        message,
+        "This machine is reserved for a whole-machine workspace. Delete it before creating another."
+            | "Use the whole machine requires a machine with no other workspaces."
+            | "Machine resources changed. Create the approval again."
+            | "Machine is too small: host reserve leaves less than the minimum 1 CPU and 1 GiB memory."
+            | "Host reserve leaves less than the minimum 1 GiB workspace disk."
+            | "Cannot size whole machine: an existing VM has no fixed CPU limit"
+            | "Cannot size whole machine: an existing VM has no fixed memory limit"
+            | "Storage changed since preparation. Create the whole-machine approval again."
+            | "Whole-machine sizes are fixed at creation."
+            | "Whole-machine disk size differs from the approved creation record. Inspect partial creation before retrying."
+    )
+}
 /// Closed owner-facing workspace errors; never relay arbitrary node diagnostics.
 #[must_use]
 pub fn workspace_prepare_message(message: &str) -> &str {
+    if workspace_sizing_message(message) {
+        return message;
+    }
     if let Some(name) = message.strip_prefix("Workspace '").and_then(|s| {
         s.strip_suffix(
             "' already exists. Find it under Garden or Machines → View machine → Workspaces.",
@@ -360,6 +378,9 @@ fn missing_workspace_template_has_a_closed_message() {
 /// Closed approval failures, shared by the node and the hub's untrusted transport boundary.
 #[must_use]
 pub fn approval_message(kind: &str, message: &str) -> String {
+    if matches!(kind, "workspace-create" | "change-set") && workspace_sizing_message(message) {
+        return message.to_owned();
+    }
     if kind == "workspace-create" && message == "Bridge filtering is not ready; restart the machine"
     {
         return message.to_owned();
@@ -464,4 +485,35 @@ fn test_public_key_fingerprint_valid_and_comment_stripped() {
 
     // Malformed key rejected
     assert!(public_key_fingerprint("not a key").is_err());
+}
+
+#[test]
+fn whole_machine_refusals_are_closed_and_survive_both_redaction_layers() {
+    for message in [
+        "This machine is reserved for a whole-machine workspace. Delete it before creating another.",
+        "Use the whole machine requires a machine with no other workspaces.",
+        "Machine resources changed. Create the approval again.",
+        "Machine is too small: host reserve leaves less than the minimum 1 CPU and 1 GiB memory.",
+        "Host reserve leaves less than the minimum 1 GiB workspace disk.",
+        "Cannot size whole machine: an existing VM has no fixed CPU limit",
+        "Cannot size whole machine: an existing VM has no fixed memory limit",
+        "Storage changed since preparation. Create the whole-machine approval again.",
+        "Whole-machine sizes are fixed at creation.",
+        "Whole-machine disk size differs from the approved creation record. Inspect partial creation before retrying.",
+    ] {
+        assert_eq!(
+            workspace_prepare_message(workspace_prepare_message(message)),
+            message
+        );
+        assert_eq!(
+            approval_message(
+                "workspace-create",
+                &approval_message("workspace-create", message)
+            ),
+            message
+        );
+        let unsafe_message = format!("{message}: private secret");
+        assert!(!workspace_prepare_message(&unsafe_message).contains("secret"));
+        assert!(!approval_message("workspace-create", &unsafe_message).contains("secret"));
+    }
 }

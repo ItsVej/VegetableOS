@@ -12,14 +12,19 @@ pub(crate) struct Create {
     pub vcpu: u16,
     pub memory_gib: u16,
     pub t3_connect: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_machine: bool,
 }
 impl Create {
     pub(crate) fn valid(&self) -> bool {
         crate::workspace::validate_name(&self.name).is_ok()
             && self.template == crate::workspace::TEMPLATE
-            && (1..=1024).contains(&self.size_gib)
-            && (1..=64).contains(&self.vcpu)
-            && (1..=256).contains(&self.memory_gib)
+            && self.size_gib >= 1
+            && (self.whole_machine || self.size_gib <= 1024)
+            && self.vcpu >= 1
+            && (self.whole_machine || self.vcpu <= 64)
+            && self.memory_gib >= 1
+            && (self.whole_machine || self.memory_gib <= 256)
     }
     pub(crate) fn parameters(&self) -> Result<BTreeMap<String, String>, String> {
         if !self.valid() {
@@ -37,6 +42,15 @@ impl Create {
         }
         Ok(parameters)
     }
+    pub(crate) fn compute(&mut self) -> Result<(), String> {
+        if self.whole_machine {
+            let rows = instances()?;
+            check_exclusive(&rows, true, None)?;
+            (self.vcpu, self.memory_gib) = whole_capacity(&rows)?;
+            self.size_gib = crate::pool::whole_machine_size()?;
+        }
+        Ok(())
+    }
     pub(crate) fn admit(&self) -> Result<(), String> {
         crate::t3_connect::require_fresh(&self.name)?;
         #[cfg(test)]
@@ -44,6 +58,14 @@ impl Create {
             return result.map(|_| ());
         }
         self.parameters()?;
+        let instances = instances()?;
+        check_exclusive(&instances, self.whole_machine, None)?;
+        if self.whole_machine {
+            let (cpu, memory) = whole_capacity(&instances)?;
+            if self.vcpu != cpu || self.memory_gib != memory {
+                return Err("Machine resources changed. Create the approval again.".into());
+            }
+        }
         crate::workspace::template_fingerprint()
             .map_err(|e| veg_common::validation::workspace_prepare_message(&e).to_owned())?;
         crate::panic::allow_operations().map_err(|e| {
@@ -63,14 +85,25 @@ impl Create {
         {
             return Err(format!("Workspace '{}' already exists. Find it under Garden or Machines → View machine → Workspaces.", self.name));
         }
-        crate::pool::workspace_admit(self.size_gib).map_err(|e| pool_message(&e).to_owned())
+        crate::pool::workspace_admit(self.size_gib).map_err(|e| {
+            if self.whole_machine && e.contains("requested storage headroom") {
+                "Storage changed since preparation. Create the whole-machine approval again."
+                    .to_owned()
+            } else {
+                pool_message(&e).to_owned()
+            }
+        })
     }
     pub(crate) fn create(&self) -> Result<Value, String> {
         #[cfg(test)]
         if let Some(result) = crate::panic::effect("workspace-create", json!(self)) {
             return result;
         }
-        crate::changes_vm::write_workspace_profile(&self.name, self.vcpu, self.memory_gib)?;
+        if self.whole_machine {
+            crate::changes_vm::write_whole_machine(self)?;
+        } else {
+            crate::changes_vm::write_workspace_profile(&self.name, self.vcpu, self.memory_gib)?;
+        }
         if let Err(error) = crate::workspace::lifecycle_size("create", &self.name, self.size_gib) {
             if crate::workspace::get_instance(&self.name)?.is_none() {
                 crate::changes_vm::remove_workspace_profile(&self.name)?;
@@ -85,8 +118,7 @@ pub(crate) fn capacity() -> Result<(u16, u16), String> {
     let cpu = u16::try_from(
         std::thread::available_parallelism()
             .map_err(|_| "CPU capacity unavailable")?
-            .get()
-            .min(64),
+            .get(),
     )
     .map_err(|_| "CPU capacity unavailable")?;
     let memory = fs::read_to_string("/proc/meminfo").map_err(|_| "memory capacity unavailable")?;
@@ -98,7 +130,10 @@ pub(crate) fn capacity() -> Result<(u16, u16), String> {
                 .and_then(|s| s.parse::<u64>().ok())
         })
         .ok_or("memory capacity unavailable")?;
-    Ok((cpu, (kib / 1024 / 1024).min(256) as u16))
+    Ok((
+        cpu,
+        u16::try_from(kib / 1024 / 1024).map_err(|_| "memory capacity overflow")?,
+    ))
 }
 pub(crate) fn status() -> Result<Value, String> {
     let (cpu, memory) = capacity()?;
@@ -117,6 +152,7 @@ pub(crate) fn status() -> Result<Value, String> {
             )
         },
     );
+    let whole_machine = crate::changes_vm::whole_machine_names().ok();
     let has_workspaces = workspaces.as_ref().is_some_and(|rows| !rows.is_empty());
     // Installs from before the dedicated broker directory keep a config the broker no longer reads.
     let legacy_model = legacy_broker(
@@ -144,7 +180,7 @@ pub(crate) fn status() -> Result<Value, String> {
     let template_status = crate::workspace::template_fingerprint();
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu,"memory_gib":memory},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
+        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu.min(64),"memory_gib":memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
     )
 }
 fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {
@@ -209,7 +245,7 @@ fn list_workspaces(
             } else if disk.as_ref().is_none_or(|d| crate::workspace::validate_volume(d, name).is_err() || d["config"]["size"].as_str().is_none()) {
                 Some(format!("Workspace disk missing or invalid: repair or clean up on the machine with sudo veg-node workspace delete {name}."))
             } else { None };
-            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"delete_blocked_reason":delete_blocked_reason,"name":name,"t3_connect":crate::t3_connect::enabled(name),"mcp_delivery":crate::guest_mcp::status(name),"claude_delivery":crate::workspace_clis::status(name),"state":v["status"],
+            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"delete_blocked_reason":delete_blocked_reason,"name":name,"whole_machine":crate::changes_vm::whole_machine(name).ok().flatten().is_some(),"t3_connect":crate::t3_connect::enabled(name),"mcp_delivery":crate::guest_mcp::status(name),"claude_delivery":crate::workspace_clis::status(name),"state":v["status"],
             "size":disk.as_ref().map(|d| &d["config"]["size"]),
             "cpus":config["limits.cpu"],"memory":config["limits.memory"],
             "template":config["user.vegetableos.template"],"created_at":v["created_at"]}))
@@ -815,7 +851,7 @@ fn listing_includes_incomplete_stopped_workspaces_with_runtime_limits() {
     assert_eq!(rows.len(), 2);
     assert_eq!(
         rows[0],
-        json!({"repository_binding":{"state":"not connected"},"delete_blocked_reason":"Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete test. Deletion refuses isolation mismatches.","name":"test","state":"Stopped","t3_connect":false,"mcp_delivery":"unchecked","claude_delivery":"unchecked","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
+        json!({"repository_binding":{"state":"not connected"},"delete_blocked_reason":"Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete test. Deletion refuses isolation mismatches.","name":"test","whole_machine":false,"state":"Stopped","t3_connect":false,"mcp_delivery":"unchecked","claude_delivery":"unchecked","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
     );
     assert_eq!(rows[1]["name"], "partial");
     assert!(rows[1]["size"].is_null());
@@ -976,4 +1012,217 @@ fn stale_connect_state_refuses_creation_before_admission_for_both_choices() {
         fs::remove_file(dir.join(artifact)).unwrap();
     }
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+// Host reserves for whole-machine creation, in CPU threads and GiB. Sizes never auto-resize.
+pub(crate) const NODE_RESERVE: (u16, u16) = (1, 3);
+pub(crate) const HUB_RESERVE: (u16, u16) = (2, 5);
+pub(crate) fn instances() -> Result<Value, String> {
+    crate::incus::api(
+        "GET",
+        "/instances?recursion=1&all-projects=true",
+        None,
+        false,
+    )?
+    .ok_or("Machine workspace listing unavailable".into())
+}
+pub(crate) fn check_exclusive(
+    rows: &Value,
+    whole: bool,
+    except: Option<&str>,
+) -> Result<(), String> {
+    if crate::changes_vm::whole_machine_names()?
+        .iter()
+        .any(|name| except != Some(name.as_str()))
+    {
+        return Err("This machine is reserved for a whole-machine workspace. Delete it before creating another.".into());
+    }
+    for row in rows.as_array().ok_or("Invalid machine workspace listing")? {
+        if row["project"]
+            .as_str()
+            .is_some_and(|project| project != "default")
+        {
+            continue;
+        }
+        if let Some(name) = row["name"].as_str().and_then(|n| n.strip_prefix("ws-")) {
+            if except == Some(name) {
+                continue;
+            }
+            if whole {
+                return Err(
+                    "Use the whole machine requires a machine with no other workspaces.".into(),
+                );
+            }
+            if crate::changes_vm::whole_machine(name)?.is_some() {
+                return Err("This machine is reserved for a whole-machine workspace. Delete it before creating another.".into());
+            }
+        }
+    }
+    Ok(())
+}
+fn reserved_capacity(
+    cpu: u16,
+    memory: u16,
+    hub: bool,
+    used_cpu: u16,
+    used_memory: u16,
+) -> Result<(u16, u16), String> {
+    let reserve = if hub { HUB_RESERVE } else { NODE_RESERVE };
+    let cpu = cpu.saturating_sub(reserve.0).saturating_sub(used_cpu);
+    let memory = memory.saturating_sub(reserve.1).saturating_sub(used_memory);
+    if cpu < 1 || memory < 1 {
+        return Err("Machine is too small: host reserve leaves less than the minimum 1 CPU and 1 GiB memory.".into());
+    }
+    Ok((cpu, memory))
+}
+fn whole_capacity(rows: &Value) -> Result<(u16, u16), String> {
+    let (cpu, memory) = capacity()?;
+    let role =
+        fs::read_to_string("/etc/vegetableos/role").map_err(|_| "Machine role unavailable")?;
+    if !matches!(role.trim(), "hub" | "node") {
+        return Err("Unknown machine role".into());
+    }
+    whole_capacity_for(rows, cpu, memory, role.trim() == "hub")
+}
+fn whole_capacity_for(
+    rows: &Value,
+    cpu: u16,
+    memory: u16,
+    hub: bool,
+) -> Result<(u16, u16), String> {
+    let mut used_cpu = 0_u16;
+    let mut used_memory = 0_u64;
+    for row in rows.as_array().ok_or("Invalid machine instance listing")? {
+        let config = &row["expanded_config"];
+        // Across every Incus project, including stopped and unmanaged VMs and CI runners.
+        used_cpu = used_cpu
+            .checked_add(
+                config["limits.cpu"]
+                    .as_str()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|value| *value > 0)
+                    .ok_or("Cannot size whole machine: an existing VM has no fixed CPU limit")?,
+            )
+            .ok_or("CPU commitment overflow")?;
+        used_memory = used_memory
+            .checked_add(
+                config["limits.memory"]
+                    .as_str()
+                    .and_then(crate::garm::memory_limit)
+                    .filter(|value| *value > 0)
+                    .ok_or("Cannot size whole machine: an existing VM has no fixed memory limit")?,
+            )
+            .ok_or("Memory commitment overflow")?;
+    }
+    // Round the sum up so byte/MiB/GB limits never under-reserve a fractional GiB.
+    let used_memory = u16::try_from(used_memory.div_ceil(1024_u64.pow(3)))
+        .map_err(|_| "Memory commitment overflow")?;
+    reserved_capacity(cpu, memory, hub, used_cpu, used_memory)
+}
+
+#[test]
+fn whole_machine_reserves_and_minimum() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+    assert_eq!(reserved_capacity(16, 30, false, 0, 0).unwrap(), (15, 27));
+    assert_eq!(reserved_capacity(16, 30, true, 0, 0).unwrap(), (14, 25));
+    assert_eq!(reserved_capacity(16, 30, true, 2, 3).unwrap(), (12, 22));
+    assert!(reserved_capacity(1, 3, false, 0, 0).is_err());
+    assert!(reserved_capacity(2, 5, true, 0, 0).is_err());
+    for (cpu, memory) in [("0", "1GiB"), ("1", "0GiB")] {
+        assert!(
+            whole_capacity_for(
+                &json!([{"expanded_config":{"limits.cpu":cpu,"limits.memory":memory}}]),
+                16,
+                30,
+                true
+            )
+            .unwrap_err()
+            .contains("no fixed")
+        );
+    }
+    assert!(check_exclusive(&json!([{"name":"ws-demo"}]), true, None).is_err());
+    assert!(check_exclusive(&json!([{"name":"op-operator"}]), true, None).is_ok());
+    let runner = json!([{"project":"vegetableos-ci","name":"ws-runner","expanded_config":{"limits.cpu":"2","limits.memory":"4096MiB"}}]);
+    assert_eq!(whole_capacity_for(&runner, 16, 30, true).unwrap(), (12, 21));
+    assert!(check_exclusive(&runner, true, None).is_ok());
+    assert_eq!(
+        whole_capacity_for(
+            &json!([{"expanded_config":{"limits.cpu":"2","limits.memory":"3500MB"}}]),
+            16,
+            30,
+            true
+        )
+        .unwrap(),
+        (12, 21)
+    );
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[test]
+fn whole_record_binds_sizes_validates_and_blocks_second_workspace() {
+    let dir = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+    let mut request: Create = serde_json::from_value(json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":2000,"vcpu":15,"memory_gib":27,"t3_connect":false,"whole_machine":true})).unwrap();
+    let original = request.parameters().unwrap();
+    request.whole_machine = false;
+    request.size_gib = 64;
+    assert_ne!(original, request.parameters().unwrap());
+    request.whole_machine = true;
+    request.size_gib = 2000;
+    crate::changes_vm::write_whole_machine(&request).unwrap();
+    assert!(crate::workspace::require_recorded_size("demo", 64).is_err());
+    assert!(crate::workspace::require_recorded_size("demo", 2000).is_ok());
+    assert!(check_exclusive(&json!([]), false, None).is_err());
+    assert!(check_exclusive(&json!([]), true, None).is_err());
+    let mut stored = serde_json::to_value(&request).unwrap();
+    stored["template"] = json!("ubuntu-26.04-3.4.0");
+    fs::write(
+        dir.path().join("runtime-profiles/demo.whole.json"),
+        serde_json::to_vec(&stored).unwrap(),
+    )
+    .unwrap();
+    let mut vm = crate::workspace::desired("demo");
+    vm["expanded_config"]["limits.cpu"] = json!("15");
+    vm["expanded_config"]["limits.memory"] = json!("27GiB");
+    assert!(crate::workspace::validate_instance(&vm, "demo").is_ok());
+    vm["expanded_config"]["limits.cpu"] = json!("14");
+    assert!(crate::workspace::validate_instance(&vm, "demo").is_err());
+    let volume = json!({"name":"ws-demo","type":"custom","content_type":"block","config":{"size":"2000GiB","user.vegetableos.project":"demo"}});
+    assert!(crate::workspace::validate_volume(&volume, "demo").is_ok());
+    assert!(
+        check_exclusive(&json!([{"name":"ws-demo"}]), false, None)
+            .unwrap_err()
+            .contains("reserved for a whole-machine workspace")
+    );
+    crate::changes_vm::remove_workspace_profile("demo").unwrap();
+    assert!(crate::changes_vm::whole_machine("demo").unwrap().is_none());
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[test]
+fn creation_digest_binds_whole_machine_and_each_size() {
+    let value = json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8,"t3_connect":false,"whole_machine":true});
+    let request: Create = serde_json::from_value(value.clone()).unwrap();
+    let mut operation = veg_common::authz::Operation {
+        kind: "workspace-create".into(),
+        node: "node".into(),
+        target: "demo".into(),
+        parameters: request.parameters().unwrap(),
+        id: [0; 32],
+        expires: 123,
+    };
+    let original = operation.digest();
+    for (field, changed) in [
+        ("whole_machine", json!(false)),
+        ("size_gib", json!(63)),
+        ("vcpu", json!(3)),
+        ("memory_gib", json!(7)),
+    ] {
+        let mut modified = value.clone();
+        modified[field] = changed;
+        let request: Create = serde_json::from_value(modified).unwrap();
+        operation.parameters = request.parameters().unwrap();
+        assert_ne!(original, operation.digest(), "{field}");
+    }
 }

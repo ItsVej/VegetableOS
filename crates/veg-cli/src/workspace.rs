@@ -27,10 +27,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
     }
     if args != ["list"]
         && !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"upgrade"|"verify"|"status"|"snapshots"))
+        && !matches!(args, [action,_,flag] if action == "create" && flag == "--whole-machine")
         && !matches!(args, [action,_,flag,_] if action == "create" && flag == "--size")
     {
         return Err(
-            "usage: veg workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshots <project>; list (run as root on the node); skills list|add|update|remove; agents-md show|set|clear; ssh-config <project> [--write | --uninstall] [--hub-config <hub.toml>] [--config <path>]"
+            "usage: veg workspace create <project> [--size <n>GiB | --whole-machine]; upgrade|start|stop|delete|verify|status|snapshots <project>; list (run as root on the node); skills list|add|update|remove; agents-md show|set|clear; ssh-config <project> [--write | --uninstall] [--hub-config <hub.toml>] [--config <path>]"
                 .into(),
         );
     }

@@ -216,6 +216,8 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
     retry: false,
     refetchInterval: 30000,
   });
+  const whole =
+    workspaces.data?.whole_machine ?? workspaces.data?.workspaces?.find((w) => w.whole_machine)?.name;
   const count = Array.isArray(workspaces.data?.workspaces) ? workspaces.data.workspaces.length : undefined;
   const taskCount = Array.isArray(tasks.data)
     ? tasks.data.find((n) => n.node === node)?.items?.length
@@ -233,6 +235,7 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
       {metrics.data?.points?.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
         <Gauge name="battery_percent" points={metrics.data.points} />
       )}
+      {whole && <p>Whole machine: {whole}</p>}
       <div className="machine-counts">
         {count !== undefined && (
           <span>

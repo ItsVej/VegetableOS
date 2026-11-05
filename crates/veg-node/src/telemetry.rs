@@ -19,6 +19,9 @@ pub(crate) fn push(sample: &veg_common::monitoring::Sample) -> Result<(), String
     )
     .map(|_| ())
 }
+pub(crate) fn submit_approval(value: &serde_json::Value) -> Result<(), String> {
+    send("requests", value).map(|_| ())
+}
 fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, String> {
     let path = Path::new("/var/lib/vegetableos/tls/local.json");
     crate::init::safe_path(path)?;

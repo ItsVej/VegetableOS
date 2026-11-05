@@ -1742,6 +1742,11 @@ export interface paths {
             t3_connect: boolean;
             template: string;
             vcpu: number;
+            /**
+             * @description Node computes fixed sizes, reserves host headroom and binds them into the creation approval.
+             * @default false
+             */
+            whole_machine?: boolean;
           };
         };
       };

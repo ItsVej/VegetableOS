@@ -148,6 +148,7 @@ export function ApprovalScreen({
         memory_gib: number;
         template: string;
         t3_connect?: boolean;
+        whole_machine?: boolean;
       }
     | undefined;
   if (op.kind === "workspace-create") {
@@ -161,6 +162,7 @@ export function ApprovalScreen({
       create.name !== op.target ||
       ![create.size_gib, create.vcpu, create.memory_gib].every(Number.isInteger) ||
       typeof create.template !== "string" ||
+      (create.whole_machine !== undefined && typeof create.whole_machine !== "boolean") ||
       (create.t3_connect !== undefined && typeof create.t3_connect !== "boolean")
     )
       return <p role="alert">Invalid workspace request. Refusing to sign.</p>;
@@ -314,7 +316,7 @@ export function ApprovalScreen({
           {!["change-set", "os-update", "workspace-delete", "t3-connect"].includes(op.kind) && (
             <p>
               {create
-                ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, system version ${visibleText(create.template, true)}. T3 Connect: ${create.t3_connect === false ? "off" : "on"}`
+                ? `Create workspace ${visibleText(create.name, true)}: ${create.size_gib} GiB disk, ${create.vcpu} CPU cores, ${create.memory_gib} GiB memory, 15 GiB root disk${create.whole_machine ? " (whole machine, fixed sizes)" : ""}, system version ${visibleText(create.template, true)}. T3 Connect: ${create.t3_connect === false ? "off" : "on"}`
                 : op.kind === "repository-bind"
                   ? `Bind workspace ${visibleText(op.target, true)} to ${visibleText(op.parameters.repository ?? "", true)} (repository ID ${visibleText(op.parameters.repository_id ?? "", true)}, installation ${visibleText(op.parameters.installation_id ?? "", true)}, default branch ${visibleText(op.parameters.default_branch ?? "", true)}). Enables host staging after quota and configuration validation. The App key stays on the hub. Guarded publication is separate; this does not approve every push.`
                   : op.kind === "repository-unbind"

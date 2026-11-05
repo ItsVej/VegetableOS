@@ -918,8 +918,9 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         [action, body] if action == "prepare-t3-connect" => crate::t3_connect::prepare(body)?,
         [action, body] if action == "prepare-workspace" => {
             let prepared = (|| -> Result<Value, String> {
-                let request: crate::start_work::Create =
+                let mut request: crate::start_work::Create =
                     serde_json::from_str(body).map_err(|_| "invalid workspace request")?;
+                request.compute()?;
                 request.admit()?;
                 Ok(pending(
                     &store()?
@@ -1403,6 +1404,7 @@ mod tests {
             vcpu: 4,
             memory_gib: 8,
             t3_connect: true,
+            whole_machine: false,
         };
         for variant in 0..3 {
             let mut a = approval("epoch");
@@ -2305,6 +2307,7 @@ mod tests {
                 vcpu: 4,
                 memory_gib: 8,
                 t3_connect: true,
+                whole_machine: false,
             }
             .parameters()
             .unwrap();
@@ -2328,6 +2331,7 @@ mod tests {
             vcpu: 4,
             memory_gib: 8,
             t3_connect: false,
+            whole_machine: false,
         };
         let mut a = approval("");
         a.operation.kind = "workspace-create".into();
@@ -2356,6 +2360,10 @@ mod tests {
         let calls = seen.clone();
         EFFECT.with(|f| {
             *f.borrow_mut() = Some(Box::new(move |action, _| {
+                assert!(
+                    ws::operation_lock().is_err(),
+                    "{action} must hold the lifecycle lock"
+                );
                 calls.borrow_mut().push(action.to_owned());
                 Ok(json!({"created":true}))
             }));
@@ -2367,6 +2375,7 @@ mod tests {
             vcpu: 4,
             memory_gib: 8,
             t3_connect: true,
+            whole_machine: false,
         };
         let mut a = approval("");
         a.operation.kind = "workspace-create".into();
@@ -2374,7 +2383,7 @@ mod tests {
         a.operation.parameters = request.parameters().unwrap();
         let wire = json!({"operation":a.operation,"assertion":a.assertion}).to_string();
         crate::control::validate(&["apply".into(), wire.clone()]).unwrap();
-        apply(serde_json::from_str(&wire).unwrap()).unwrap();
+        dispatch(&["apply".into(), wire]).unwrap();
         assert_eq!(
             *seen.borrow(),
             ["workspace-admit", "consume", "workspace-create"]

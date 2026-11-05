@@ -149,6 +149,29 @@ it("counts stopped workspaces from the listing even when telemetry is empty", as
   expect(await screen.findByText(/1 workspace ·/)).toBeVisible();
 });
 
+it("names an interrupted whole-machine reservation on the machine card", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url === "/owner/nodes"
+          ? [{ node: "node-one", name: "Carrot", state: "Ready" }]
+          : url.endsWith("/start-work")
+            ? { whole_machine: "partial", workspaces: [] }
+            : url.endsWith("/metrics") && url !== "/owner/metrics"
+              ? { points: [], workspaces: [] }
+              : [],
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Nodes />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Whole machine: partial")).toBeVisible();
+});
+
 it("shows paused work on the card before opening machine recovery", async () => {
   vi.stubGlobal(
     "fetch",

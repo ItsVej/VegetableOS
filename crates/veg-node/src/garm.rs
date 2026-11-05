@@ -262,7 +262,7 @@ fn admit(body: &[u8]) -> Result<(), String> {
     crate::pool::workspace_admit(p.disk_gib).map_err(|_| "QUEUE: storage admission refused")?;
     Ok(())
 }
-fn memory_limit(s: &str) -> Option<u64> {
+pub(crate) fn memory_limit(s: &str) -> Option<u64> {
     for (suffix, multiplier) in [
         ("GiB", 1024_u64.pow(3)),
         ("MiB", 1024_u64.pow(2)),

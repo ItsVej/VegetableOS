@@ -679,7 +679,7 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
     if (kind === "workspace-create") {
       expect(
         screen.getByText(
-          "Create workspace shop: 64 GiB disk, 4 CPU cores, 8 GiB memory, system version ubuntu-26.04-v1. T3 Connect: on",
+          "Create workspace shop: 64 GiB disk, 4 CPU cores, 8 GiB memory, 15 GiB root disk, system version ubuntu-26.04-v1. T3 Connect: on",
         ),
       ).toBeVisible();
       expect(screen.getAllByText("shop")[0]).toBeVisible();
@@ -839,4 +839,33 @@ it("shows the exact local-disk scope wording on a restore approval", async () =>
       "Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any prepared restore in Approvals.",
     ),
   ).toBeVisible();
+});
+
+it("shows whole-machine sizes and fixed creation mode in approval", async () => {
+  const operation = {
+    ...op,
+    kind: "workspace-create",
+    target: "demo",
+    parameters: {
+      workspace: JSON.stringify({
+        name: "demo",
+        template: "ubuntu-26.04-3.5.0",
+        size_gib: 350,
+        vcpu: 14,
+        memory_gib: 25,
+        t3_connect: false,
+        whole_machine: true,
+      }),
+    },
+  };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(/350 GiB disk, 14 CPU cores, 25 GiB memory, 15 GiB root disk/)).toHaveTextContent(
+    "whole machine, fixed sizes",
+  );
 });

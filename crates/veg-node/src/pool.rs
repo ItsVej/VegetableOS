@@ -594,6 +594,12 @@ pub(crate) fn workspace_admit(size_gib: u64) -> Result<(), String> {
     headroom_admit(f64::from(size) * 1024.0 * 1024.0 * 1024.0 + 256.0 * 1024.0 * 1024.0)
 }
 fn headroom_admit(data_bytes: f64) -> Result<(), String> {
+    storage_size(Some(data_bytes)).map(|_| ())
+}
+pub(crate) fn whole_machine_size() -> Result<u64, String> {
+    storage_size(None)
+}
+fn storage_size(requested: Option<f64>) -> Result<u64, String> {
     run(&["admit".into()])?;
     let v: serde_json::Value = serde_json::from_str(&output(
         "/usr/sbin/lvs",
@@ -629,43 +635,63 @@ fn headroom_admit(data_bytes: f64) -> Result<(), String> {
     if !data_size.is_finite() || !meta_size.is_finite() || data_size <= 0.0 || meta_size <= 0.0 {
         return Err("invalid pool size".into());
     }
-    if projected_admission(
-        n("data_percent")?,
-        n("metadata_percent")?,
-        data_size,
-        meta_size,
-        data_bytes
-            + rows
-                .iter()
-                .filter(|v| {
-                    v["lv_name"]
-                        .as_str()
-                        .is_some_and(|s| s.trim().starts_with("veg-publisher-"))
-                })
-                .map(|v| {
-                    v["lv_size"]
-                        .as_str()
-                        .ok_or("missing receiver size")
-                        .and_then(|s| s.trim().parse::<f64>().map_err(|_| "invalid receiver size"))
-                })
-                .collect::<Result<Vec<_>, _>>()?
-                .iter()
-                .sum::<f64>(),
-        row["chunk_size"]
-            .as_str()
-            .filter(|s| !s.trim().is_empty())
-            .map(|s| {
-                s.trim()
-                    .parse::<f64>()
-                    .map_err(|_| "invalid pool chunk size")
-            })
-            .transpose()?
-            .unwrap_or(64.0 * 1024.0),
-    )? == Admission::Refused
-    {
-        return Err("POOL-REFUSED: requested storage headroom would reach 85%".into());
+    let data = n("data_percent")?;
+    let meta = n("metadata_percent")?;
+    let receivers = rows
+        .iter()
+        .filter(|v| {
+            v["lv_name"]
+                .as_str()
+                .is_some_and(|s| s.trim().starts_with("veg-publisher-"))
+        })
+        .map(|v| {
+            v["lv_size"]
+                .as_str()
+                .ok_or("missing receiver size")
+                .and_then(|s| s.trim().parse::<f64>().map_err(|_| "invalid receiver size"))
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .sum::<f64>();
+    let chunk = row["chunk_size"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            s.trim()
+                .parse::<f64>()
+                .map_err(|_| "invalid pool chunk size")
+        })
+        .transpose()?
+        .unwrap_or(65536.0);
+    let fits = |bytes| {
+        projected_admission(data, meta, data_size, meta_size, bytes + receivers, chunk)
+            .map(|v| v != Admission::Refused)
+    };
+    if let Some(bytes) = requested {
+        if !fits(bytes)? {
+            return Err("POOL-REFUSED: requested storage headroom would reach 85%".into());
+        }
+        return Ok(0);
     }
-    Ok(())
+    largest_workspace(fits)
+}
+fn largest_workspace(fits: impl Fn(f64) -> Result<bool, String>) -> Result<u64, String> {
+    let gib = 1024.0_f64.powi(3);
+    let mut low = 0_u32;
+    // Same representable ceiling as workspace_admit; every candidate uses the live projection.
+    let mut high = u32::MAX;
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if fits(f64::from(mid) * gib + 256.0 * 1024.0 * 1024.0)? {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    if low == 0 {
+        return Err("Host reserve leaves less than the minimum 1 GiB workspace disk.".into());
+    }
+    Ok(u64::from(low))
 }
 
 fn projected_admission(
@@ -680,12 +706,18 @@ fn projected_admission(
     if !chunk_size.is_finite() || chunk_size < 512.0 {
         return Err("invalid pool chunk size".into());
     }
+    if ![data_size, meta_size, bytes]
+        .iter()
+        .all(|v| v.is_finite() && *v > 0.0)
+    {
+        return Err("invalid pool projection".into());
+    }
     // Charge all requested extents at 64 bytes per mapping, plus a 32 MiB floor.
     // Unknown chunk sizes use 64 KiB, the conservative LVM default minimum.
     let metadata_bytes = (bytes / chunk_size).ceil() * 64.0 + 32.0 * 1024.0 * 1024.0;
     admission::evaluate(
-        data + bytes / data_size * 100.0,
-        meta + metadata_bytes / meta_size * 100.0,
+        (data + bytes / data_size * 100.0).min(100.0),
+        (meta + metadata_bytes / meta_size * 100.0).min(100.0),
     )
 }
 
@@ -756,7 +788,7 @@ mod tests {
             |size| projected_admission(70.0, 0.0, 100.0 * gib, gib, f64::from(size) * gib, 65536.0);
         assert_eq!(project(4).unwrap(), Admission::Ready);
         assert_eq!(project(15).unwrap(), Admission::Refused);
-        assert!(project(1024).is_err());
+        assert_eq!(project(1024).unwrap(), Admission::Refused);
     }
     #[test]
     fn explicit_identity_only() {
@@ -921,4 +953,20 @@ mod discovery_tests {
 /// Full receiver ceiling is admitted before creating any node-owned LV.
 pub(crate) fn publisher_admit() -> Result<(), String> {
     headroom_admit(4.0 * 1024.0 * 1024.0 * 1024.0)
+}
+
+#[test]
+fn whole_size_is_maximal_below_both_thresholds() {
+    let gib = 1024.0_f64.powi(3);
+    let fits = |size| {
+        projected_admission(10.0, 0.0, 100.0 * gib, gib, size, 65536.0)
+            .map(|a| a != Admission::Refused)
+    };
+    let size = largest_workspace(fits).unwrap();
+    assert_eq!(size, 74);
+    assert!(fits(f64::from(u32::try_from(size).unwrap()) * gib + 256.0 * 1024.0 * 1024.0).unwrap());
+    assert!(
+        !fits(f64::from(u32::try_from(size + 1).unwrap()) * gib + 256.0 * 1024.0 * 1024.0).unwrap()
+    );
+    assert!(largest_workspace(|_| Ok(false)).is_err());
 }

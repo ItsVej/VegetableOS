@@ -13,6 +13,8 @@ type Step = { state: State; reason: string; approval_pending?: boolean; update_r
 export type Setup = {
   frozen?: boolean | null;
   orphan_repository_bindings?: { name: string; state: string; repository?: string; reason?: string }[];
+  whole_machine_available?: boolean;
+  whole_machine?: string | null;
   template: string;
   defaults: { size_gib: number; vcpu: number; memory_gib: number };
   capacity: { size_gib: number; vcpu: number; memory_gib: number };
@@ -22,6 +24,7 @@ export type Setup = {
         delete_blocked_reason?: string | null;
         repository_binding?: { state: string; repository?: string; reason?: string };
         t3_connect?: boolean;
+        whole_machine?: boolean;
         mcp_delivery?: string;
         claude_delivery?: string;
         state: string;
@@ -219,6 +222,7 @@ export function StartWork({
   );
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [wholeMachine, setWholeMachine] = useState(false);
   const machines = useMachines();
   const nodes = Array.isArray(machines.data) ? machines.data : [];
   const status = useQueries({
@@ -271,6 +275,7 @@ export function StartWork({
     returnFocus.current = document.activeElement as HTMLElement;
     returnFocusLabel.current = returnFocus.current.textContent?.trim() ?? "";
     setStep(s);
+    setWholeMachine(false);
     setMessage("");
   };
   async function submit(form: HTMLFormElement) {
@@ -283,10 +288,11 @@ export function StartWork({
         await request("POST", `/owner/nodes/${encodeURIComponent(node)}/workspaces`, {
           name: fields.get("name"),
           template: fields.get("template"),
-          size_gib: Number(fields.get("size_gib")),
-          vcpu: Number(fields.get("vcpu")),
-          memory_gib: Number(fields.get("memory_gib")),
+          size_gib: Number(fields.get("size_gib") ?? data.defaults.size_gib),
+          vcpu: Number(fields.get("vcpu") ?? data.defaults.vcpu),
+          memory_gib: Number(fields.get("memory_gib") ?? data.defaults.memory_gib),
           t3_connect: fields.has("t3_connect"),
+          whole_machine: fields.has("whole_machine"),
         });
         await client.invalidateQueries({ queryKey: ["approvals"] });
         setMessage("Ready for your approval. The workspace stays off until you start it.");
@@ -371,6 +377,21 @@ export function StartWork({
                 Risk details
               </a>
             </p>
+            {data.whole_machine_available && data.workspaces?.length === 0 && (
+              <label>
+                <input
+                  type="checkbox"
+                  name="whole_machine"
+                  checked={wholeMachine}
+                  onChange={(event) => setWholeMachine(event.target.checked)}
+                />
+                Use the whole machine
+                <small>
+                  The machine computes CPU, memory and disk after reserving host headroom. Review the exact
+                  sizes in Approvals. Sizes stay fixed; delete this workspace before creating another.
+                </small>
+              </label>
+            )}
             <details>
               <summary>Computer size</summary>
               <label>
@@ -389,6 +410,7 @@ export function StartWork({
                   {label}
                   <input
                     type="number"
+                    disabled={wholeMachine}
                     name={key}
                     min={1}
                     max={data.capacity[key]}
@@ -482,6 +504,12 @@ export function StartWork({
     ) : null;
   return (
     <div id="start-work">
+      {data?.whole_machine && (
+        <p role="status">
+          Whole machine: {data.whole_machine}. Delete it before creating another workspace. If creation was
+          interrupted, inspect partial state on the node.
+        </p>
+      )}
       {nodes.length > 1 && (
         <label className="machine-choice">
           Machine

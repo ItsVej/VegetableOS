@@ -693,3 +693,72 @@ it("consumes an old GitHub callback on Workspaces without a saved return path", 
     vi.unstubAllGlobals();
   }
 });
+
+it.each([true, false])("offers whole machine only on an empty machine: %s", async (empty) => {
+  const fetcher = vi.fn(
+    async (path: string, options?: RequestInit) =>
+      new Response(
+        JSON.stringify(
+          options?.method === "POST"
+            ? {}
+            : path === "/owner/nodes"
+              ? [{ node: "hub", name: "Hub", state: "Ready" }]
+              : {
+                  ...setup,
+                  whole_machine_available: empty,
+                  workspaces: empty ? [] : [{ name: "existing", state: "Stopped" }],
+                },
+        ),
+      ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StartWork />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
+    const option = screen.queryByRole("checkbox", { name: /Use the whole machine/ });
+    if (empty) {
+      expect(option).toBeVisible();
+      fireEvent.click(option!);
+      expect(screen.getByLabelText("CPU cores")).toBeDisabled();
+      expect(screen.getByLabelText("Memory (GiB)")).toBeDisabled();
+      expect(screen.getByLabelText("Workspace disk (GiB)")).toBeDisabled();
+      fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
+      fireEvent.submit(screen.getByLabelText("Workspace name").closest("form")!);
+      await waitFor(() => expect(fetcher.mock.calls.some(([, opts]) => opts?.method === "POST")).toBe(true));
+      expect(
+        JSON.parse(fetcher.mock.calls.find(([, opts]) => opts?.method === "POST")![1]!.body as string)
+          .whole_machine,
+      ).toBe(true);
+    } else expect(option).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("names an interrupted whole-machine reservation and hides the option", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async (path: string) =>
+        new Response(
+          JSON.stringify(
+            path === "/owner/nodes"
+              ? [{ node: "hub", name: "Hub", state: "Ready" }]
+              : { ...setup, whole_machine: "partial", whole_machine_available: false, workspaces: [] },
+          ),
+        ),
+    ),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <StartWork />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText(/Whole machine: partial/)).toBeVisible();
+  fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
+  expect(screen.queryByRole("checkbox", { name: /Use the whole machine/ })).not.toBeInTheDocument();
+});

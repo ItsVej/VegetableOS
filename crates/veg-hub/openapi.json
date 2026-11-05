@@ -2334,6 +2334,11 @@
                     "maximum": 64,
                     "minimum": 1,
                     "type": "integer"
+                  },
+                  "whole_machine": {
+                    "default": false,
+                    "description": "Node computes fixed sizes, reserves host headroom and binds them into the creation approval.",
+                    "type": "boolean"
                   }
                 },
                 "required": ["name", "template", "size_gib", "vcpu", "memory_gib", "t3_connect"],

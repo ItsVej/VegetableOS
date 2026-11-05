@@ -71,6 +71,9 @@ pub(crate) fn admit(
     runtime: Option<&Runtime>,
     signed: Option<&Value>,
 ) -> Result<(), String> {
+    if whole_machine(project)?.is_some() && runtime.is_some() {
+        return Err("Whole-machine sizes are fixed at creation.".into());
+    }
     let Some(runtime) = runtime else {
         return existing_workspace(project);
     };
@@ -255,6 +258,7 @@ pub(crate) fn profile_values(spec: &mut Value, runtime: &Runtime, config: &str, 
 
 pub(crate) fn remove_workspace_profile(project: &str) -> Result<(), String> {
     crate::workspace::validate_name(project)?;
+    remove(&profiles().join(format!("{project}.whole.json")))?;
     remove(&profiles().join(format!("{project}.json")))
 }
 /// Persist only the closed workspace profile, without changing an existing envelope.
@@ -274,15 +278,74 @@ pub(crate) fn write_workspace_profile(
         guest_docker_override: false,
     };
     runtime.validate()?;
+    write_profile(
+        project,
+        "json",
+        &serde_json::to_vec(&runtime).map_err(|e| e.to_string())?,
+    )
+}
+
+/// Include interrupted creation records, not just live Incus instances.
+pub(crate) fn whole_machine_names() -> Result<Vec<String>, String> {
+    let dir = profiles();
+    safe_path(&dir)?;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut names = Vec::new();
+    for entry in entries {
+        let name = entry.map_err(|e| e.to_string())?.file_name();
+        if let Some(project) = name.to_str().and_then(|n| n.strip_suffix(".whole.json")) {
+            whole_machine(project)?.ok_or("Whole-machine creation record missing")?;
+            names.push(project.to_owned());
+        }
+    }
+    Ok(names)
+}
+pub(crate) fn whole_machine(project: &str) -> Result<Option<crate::start_work::Create>, String> {
+    crate::workspace::validate_name(project)?;
+    let path = profiles().join(format!("{project}.whole.json"));
+    safe_path(&path)?;
+    match fs::read(path) {
+        Ok(bytes) => {
+            let value: crate::start_work::Create =
+                serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            // Template metadata can predate a host/template update. The stored resource
+            // envelope remains fixed; creation requests still validate the current template.
+            if !value.whole_machine
+                || value.name != project
+                || value.vcpu == 0
+                || value.memory_gib == 0
+                || value.size_gib == 0
+            {
+                return Err("Invalid whole-machine config".into());
+            }
+            Ok(Some(value))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+pub(crate) fn write_whole_machine(request: &crate::start_work::Create) -> Result<(), String> {
+    crate::workspace::validate_name(&request.name)?;
+    write_profile(
+        &request.name,
+        "whole.json",
+        &serde_json::to_vec(request).map_err(|e| e.to_string())?,
+    )
+}
+
+fn write_profile(project: &str, suffix: &str, bytes: &[u8]) -> Result<(), String> {
     let dir = profiles();
     safe_path(&dir)?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let path = dir.join(format!("{project}.json"));
     let mut file = tempfile::NamedTempFile::new_in(&dir).map_err(|e| e.to_string())?;
-    file.write_all(&serde_json::to_vec(&runtime).map_err(|e| e.to_string())?)
-        .map_err(|e| e.to_string())?;
+    file.write_all(bytes).map_err(|e| e.to_string())?;
     file.as_file().sync_all().map_err(|e| e.to_string())?;
-    file.persist_noclobber(path).map_err(|e| e.to_string())?;
+    file.persist_noclobber(dir.join(format!("{project}.{suffix}")))
+        .map_err(|e| e.to_string())?;
     fs::File::open(dir)
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())

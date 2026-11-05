@@ -698,3 +698,42 @@ veg workspace network deny demo local-network
 Export a current signed-in browser cookie jar, including Access cookies, and keep
 it private on the owner's computer. Never copy it into a workspace. `show` includes
 the generated nftables JSON for inspection, without changing the host firewall.
+
+## Use the whole machine
+
+On an empty machine, choose **Use the whole machine** when creating a workspace.
+The node computes the sizes, and the passkey approval shows the exact CPU, RAM,
+workspace disk and canonical 15 GiB root disk. Values typed by a client cannot
+choose the whole-machine sizes. On the node, `sudo veg workspace create NAME
+--whole-machine` prepares the same owner approval and sends it to Canopy over the
+existing host mTLS connection. Complete it in Canopy. The CLI uses the default T3
+Connect setting (on); use the Canopy form to opt out at creation.
+
+The host keeps 1 CPU thread and 3 GiB RAM on a normal node, or 2 CPU threads and
+5 GiB on a hub (hub, broker, CLIProxyAPI and cloudflared). These defaults live in
+`crates/veg-node/src/start_work.rs` as `NODE_RESERVE` and `HUB_RESERVE`. Existing
+non-workspace VMs, including an unmanaged `op-operator`, retain their CPU and
+memory commitments across all Incus projects, including CI runners in
+`vegetableos-ci`. Explicit bytes, MiB/GiB and MB/GB limits are supported; their
+sum rounds up to GiB. Unknown or unbounded commitments refuse sizing. Machines below the normal
+minimum of 1 CPU, 1 GiB RAM and 1 GiB workspace disk refuse creation.
+
+The workspace disk takes the largest whole GiB size admitted by the existing
+thin-pool projection, including metadata mappings, config headroom and publisher
+reservations. Pool alarms start at 80%; data or metadata reaching 85% refuses
+admission. Thin provisioning still requires monitoring: later writes and snapshots
+consume physical space. Restore covers local disk only.
+
+Sizes are fixed at creation; there is no automatic resizing. A root-owned creation
+record persists the approved sizes, alongside the existing workspace configuration.
+Snapshots and restore use that same envelope. While it exists, the machine shows
+**Whole machine: NAME** and refuses other workspace creation. The fleet MCP cannot
+create or resize it. Delete it through normal exact-name, passkey-approved deletion
+to return the machine to normal; deletion removes its data and snapshots.
+
+Whole-machine disk sizing leaves only the remainder below the next whole GiB, so
+storage growth between preparation and approval can refuse the request. Prepare a
+fresh approval in that case. Filling the disk can also cause later snapshot or
+publisher admission to refuse; free space before retrying. Interrupted creation
+records reserve the machine too: inspect partial state on the node and clean up
+through the normal node-local delete path before retrying.
