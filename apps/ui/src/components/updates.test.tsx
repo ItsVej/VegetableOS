@@ -75,6 +75,17 @@ it("shows release availability and lifecycle outcomes without raw available prog
     expect(updateStatus({ ...result, progress: { state } })).toBe(label);
   }
   expect(updateStatus({ ...result, available: false })).toBe("Up to date");
+  expect(updateStatus({ ...result, available: false, reason: "already installed" })).toBe("Up to date");
+  for (const state of ["available", "healthy"]) {
+    expect(
+      updateStatus({
+        ...result,
+        available: false,
+        reason: "older than the installed release",
+        progress: { state },
+      }),
+    ).toBe("older than the installed release");
+  }
 });
 
 it("shows stopped rollout errors and prevents selecting a kept staged image", async () => {
@@ -145,4 +156,34 @@ it.each([false, true])("distinguishes current machines from a failed check (%s)"
   expect(screen.queryByRole("button", { name: "Update all machines" })).toBeNull();
   expect(screen.queryByText("Choose machines")).toBeNull();
   expect(screen.queryByText("Update available")).toBeNull();
+});
+
+it("shows a refusal reason instead of the fleet up-to-date summary", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => [
+        {
+          node: "node-a",
+          name: "XPS",
+          result: {
+            current_version: "v0.1.0-beta.10",
+            available: false,
+            reason: "older than the installed release",
+            checked_at: 1,
+            target: { version: "v0.1.0-beta.2" },
+            progress: { state: "healthy" },
+          },
+        },
+      ],
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Updates />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("older than the installed release")).toBeVisible();
+  expect(screen.queryByText(/All machines are up to date/)).not.toBeInTheDocument();
 });

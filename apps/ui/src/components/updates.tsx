@@ -14,6 +14,7 @@ export type UpdateRow = {
     current_version: string;
     current_digest: string;
     available: boolean;
+    reason?: string | null;
     checked_at: number;
     target: { version: string; image_digest: string };
     progress: { state: string; error?: string };
@@ -70,6 +71,7 @@ export function Updates() {
         !row.error &&
         row.result &&
         !row.result.available &&
+        (!row.result.reason || row.result.reason === "already installed") &&
         !row.result.progress.error &&
         ["available", "healthy"].includes(row.result.progress.state),
     );
@@ -209,6 +211,14 @@ export function updateStatus(result: NonNullable<UpdateRow["result"]>) {
     rolled_back: "Rolled back",
     failed: "Failed",
   };
+  if (
+    !result.available &&
+    result.reason &&
+    result.reason !== "already installed" &&
+    ["available", "healthy"].includes(result.progress.state)
+  ) {
+    return result.reason;
+  }
   return (
     states[result.progress.state] ??
     (result.available ? `Update available ${result.target.version}` : "Up to date")

@@ -37,6 +37,30 @@ pub(super) async fn plan(State(s): State<Shared>) -> Result<Value> {
 pub(super) struct Selection {
     nodes: Vec<String>,
 }
+fn same_release(a: &Value, b: &Value) -> bool {
+    ["version", "manifest_digest", "image_digest"]
+        .iter()
+        .all(|key| {
+            a[key]
+                .as_str()
+                .is_some_and(|s| !s.is_empty() && b[key].as_str() == Some(s))
+        })
+}
+#[test]
+fn release_identity_supports_nodes_without_created() {
+    let old = json!({"version":"v1.0.0", "manifest_digest":"a", "image_digest":"b"});
+    let mut new = old.clone();
+    new["created"] = json!("2026-11-05T00:00:00Z");
+    assert!(same_release(&old, &new));
+    for key in ["version", "manifest_digest", "image_digest"] {
+        let mut changed = new.clone();
+        changed[key] = json!("different");
+        assert!(!same_release(&old, &changed));
+        changed[key] = Value::Null;
+        assert!(!same_release(&old, &changed));
+    }
+    assert!(!same_release(&Value::Null, &Value::Null));
+}
 pub(super) async fn prepare(
     State(s): State<Shared>,
     Json(mut selection): Json<Selection>,
@@ -56,7 +80,9 @@ pub(super) async fn prepare(
             .0;
         if v["available"] != true
             || v["target"].is_null()
-            || target.as_ref().is_some_and(|t| t != &v["target"])
+            || target
+                .as_ref()
+                .is_some_and(|t| !same_release(t, &v["target"]))
         {
             return Err(error("selected nodes do not agree on the signed release"));
         }

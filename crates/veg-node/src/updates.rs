@@ -48,23 +48,27 @@ fn booted() -> Result<String, String> {
         .map_err(|e| e.to_string())?;
     Ok(veg_common::updates::booted_digest(&status)?.into())
 }
-fn state_path() -> Result<std::path::PathBuf, String> {
+fn state_path(name: &str) -> Result<std::path::PathBuf, String> {
     #[cfg(test)]
     if let Some(root) = crate::panic::test_root() {
-        return Ok(root.join("update.json"));
+        return Ok(root.join(name));
     }
-    crate::init::safe_path(Path::new(STATE))?;
-    Ok(Path::new(STATE).into())
+    let path = Path::new(STATE).with_file_name(name);
+    crate::init::safe_path(&path)?;
+    Ok(path)
 }
 fn read() -> Result<Value, String> {
-    let path = state_path()?;
+    let path = state_path("update.json")?;
     if !path.exists() {
         return Ok(json!({"state":"available"}));
     }
     serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
 }
 fn save(value: &Value) -> Result<(), String> {
-    let path = state_path()?;
+    save_at("update.json", value)
+}
+fn save_at(name: &str, value: &Value) -> Result<(), String> {
+    let path = state_path(name)?;
     let parent = path.parent().ok_or("missing parent")?;
     let mut file = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     file.write_all(value.to_string().as_bytes())
@@ -74,6 +78,148 @@ fn save(value: &Value) -> Result<(), String> {
     fs::File::open(parent)
         .and_then(|f| f.sync_all())
         .map_err(|e| e.to_string())
+}
+// Compare arbitrary-size numeric identifiers without integer overflow.
+fn numeric_cmp(a: &str, b: &str) -> std::cmp::Ordering {
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+fn semver(tag: &str) -> Option<([&str; 3], Vec<&str>)> {
+    let version = tag.strip_prefix('v')?;
+    let identifiers = |s: &str| {
+        !s.is_empty()
+            && s.split('.').all(|id| {
+                !id.is_empty() && id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+            })
+    };
+    let version = if let Some((v, build)) = version.split_once('+') {
+        if !identifiers(build) {
+            return None;
+        }
+        v
+    } else {
+        version
+    };
+    let (core, pre) = version
+        .split_once('-')
+        .map_or((version, None), |(v, p)| (v, Some(p)));
+    let core: [&str; 3] = core.split('.').collect::<Vec<_>>().try_into().ok()?;
+    let number = |s: &str| !s.is_empty() && s.bytes().all(|c| c.is_ascii_digit());
+    if !core
+        .iter()
+        .all(|s| number(s) && (s.len() == 1 || !s.starts_with('0')))
+    {
+        return None;
+    }
+    let pre = match pre {
+        Some(p) if identifiers(p) => p.split('.').collect::<Vec<_>>(),
+        Some(_) => return None,
+        None => Vec::new(),
+    };
+    if pre
+        .iter()
+        .any(|s| number(s) && s.len() > 1 && s.starts_with('0'))
+    {
+        return None;
+    }
+    Some((core, pre))
+}
+fn version_cmp(a: &str, b: &str) -> Option<std::cmp::Ordering> {
+    use std::cmp::Ordering;
+    let (ac, ap) = semver(a)?;
+    let (bc, bp) = semver(b)?;
+    for (a, b) in ac.iter().zip(bc.iter()) {
+        let c = numeric_cmp(a, b);
+        if c != Ordering::Equal {
+            return Some(c);
+        }
+    }
+    if ap.is_empty() || bp.is_empty() {
+        return Some(ap.is_empty().cmp(&bp.is_empty()));
+    }
+    for (a, b) in ap.iter().zip(bp.iter()) {
+        let an = a.bytes().all(|c| c.is_ascii_digit());
+        let bn = b.bytes().all(|c| c.is_ascii_digit());
+        let c = match (an, bn) {
+            (true, true) => numeric_cmp(a, b),
+            (false, false) => a.cmp(b),
+            _ => bn.cmp(&an),
+        };
+        if c != Ordering::Equal {
+            return Some(c);
+        }
+    }
+    Some(ap.len().cmp(&bp.len()))
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InstalledRelease {
+    tag: String,
+    image_digest: String,
+    created: String,
+}
+fn installed_release() -> Result<Option<InstalledRelease>, String> {
+    let path = state_path("installed-release.json")?;
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+// Only called with a locally verified target and an observed matching booted digest.
+fn remember_release(target: &Target) -> Result<(), String> {
+    // A republished tag for the same image must never lower the known version floor.
+    if let Some(old) = installed_release()?
+        && old.image_digest == target.image_digest
+        && !(semver(&old.tag).is_none() && semver(&target.version).is_some())
+        && version_cmp(&target.version, &old.tag) != Some(std::cmp::Ordering::Greater)
+    {
+        return Ok(());
+    }
+    save_at(
+        "installed-release.json",
+        &json!(InstalledRelease {
+            tag: target.version.clone(),
+            image_digest: target.image_digest.clone(),
+            created: target.created.clone(),
+        }),
+    )
+}
+fn refusal(target: &Target, status: &Value) -> Result<Option<&'static str>, String> {
+    let current = veg_common::updates::booted_digest(status)?;
+    if current == target.image_digest {
+        return Ok(Some("already installed"));
+    }
+    if let Some(installed) = installed_release()?.filter(|r| r.image_digest == current) {
+        return Ok(match version_cmp(&target.version, &installed.tag) {
+            Some(std::cmp::Ordering::Greater) => None,
+            Some(std::cmp::Ordering::Less) => Some("older than the installed release"),
+            Some(std::cmp::Ordering::Equal) => Some("same version as the installed release"),
+            None => Some("cannot parse release version"),
+        });
+    }
+    let timestamp = status
+        .pointer("/status/booted/image/timestamp")
+        .and_then(Value::as_str);
+    if !target.newer_than(timestamp) {
+        return Ok(Some(
+            if timestamp.is_none_or(|t| !veg_common::release::valid_created(t)) {
+                "cannot read this machine's image time"
+            } else {
+                "not newer than this machine's image"
+            },
+        ));
+    }
+    Ok(None)
+}
+fn require_newer(target: &Target) -> Result<(), String> {
+    let status: Value = serde_json::from_str(&command("/usr/bin/bootc", &["status", "--json"])?)
+        .map_err(|e| e.to_string())?;
+    match refusal(target, &status)? {
+        Some(reason) => Err(reason.into()),
+        None => Ok(()),
+    }
 }
 fn audit(step: &str, digest: Option<String>) -> Result<(), String> {
     use veg_common::ledger::{DecisionOutcome, Ledger, Payload, RuleCode, Trust};
@@ -112,8 +258,16 @@ pub(crate) fn check() -> Result<Value, String> {
         .pointer("/status/booted/image/version")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
+    if current == target.image_digest {
+        match ws::operation_lock() {
+            Ok(_lock) => remember_release(&target)?,
+            Err(e) if e == ws::BUSY => {} // Retry recording on the next idle check.
+            Err(e) => return Err(e),
+        }
+    }
+    let reason = refusal(&target, &status)?;
     Ok(
-        json!({"current_digest":current,"current_version":current_version,"available":current!=target.image_digest,"target":target,"progress":read()?,"checked_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs()}),
+        json!({"current_digest":current,"current_version":current_version,"available":reason.is_none(),"reason":reason,"target":target,"progress":read()?,"checked_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_secs()}),
     )
 }
 pub(crate) fn prepare(nodes: &[String]) -> Result<Value, String> {
@@ -168,16 +322,24 @@ pub(crate) fn consume(body: &str) -> Result<Value, String> {
     }
     let target = verified_target()?;
     matching(&a.operation, &target)?;
-    if booted()? == target.image_digest {
-        return Err("no OS update available on this node".into());
+    require_newer(&target)?;
+    consume_assertion(&a.operation, &a.assertion)?;
+    record_consumed(&target, &a.operation)
+}
+fn consume_assertion(operation: &Operation, assertion: &Value) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect(
+        "consume-update",
+        json!({"operation":operation,"assertion":assertion}),
+    ) {
+        return result.map(|_| ());
     }
     crate::approve::enrolled_store()?
         .consume_update(
-            &a.operation,
-            &serde_json::from_value(a.assertion).map_err(|e| e.to_string())?,
+            operation,
+            &serde_json::from_value(assertion.clone()).map_err(|e| e.to_string())?,
         )
-        .map_err(|e| e.to_string())?;
-    record_consumed(&target, &a.operation)
+        .map_err(|e| e.to_string())
 }
 fn record_consumed(target: &Target, operation: &Operation) -> Result<Value, String> {
     let mut record = json!({"state":"consumed","target":target,"operation_digest":veg_common::identity::hex(&operation.digest())});
@@ -290,6 +452,7 @@ pub(crate) fn worker(action: &str) -> Result<(), String> {
                 if serde_json::to_value(&target).map_err(|e| e.to_string())? != record["target"] {
                     return Err("release changed after approval".into());
                 }
+                require_newer(&target)?;
                 // Write tracking before bootc can create a deployment (including ambiguous errors).
                 record["pending_health"] = json!(true);
                 record["boot_id"] = json!(
@@ -428,6 +591,20 @@ pub(crate) fn health() -> Result<(), String> {
             eprintln!("update healthy; bless-boot unavailable: {e}");
             record["bless_boot_warning"] = json!(e);
             audit("bless_boot_unavailable", None)?;
+        } else {
+            let remembered = (|| {
+                // This root-only target was verified at consume and again at stage.
+                // The update source need not still serve it after reboot.
+                let target: Target =
+                    serde_json::from_value(record["target"].clone()).map_err(|e| e.to_string())?;
+                if booted()? != target.image_digest {
+                    return Err("booted image changed".into());
+                }
+                remember_release(&target)
+            })();
+            if let Err(e) = remembered {
+                record["installed_release_warning"] = json!(e);
+            }
         }
         record["state"] = json!("healthy");
     } else {
@@ -523,8 +700,215 @@ mod tests {
         .unwrap()
     }
     #[test]
+    fn semver_precedence_and_validation() {
+        use std::cmp::Ordering::{Equal, Less};
+        let ordered = [
+            "v0.1.0-alpha",
+            "v0.1.0-alpha.1",
+            "v0.1.0-alpha.beta",
+            "v0.1.0-beta",
+            "v0.1.0-beta.2",
+            "v0.1.0-beta.10",
+            "v0.1.0-rc.1",
+            "v0.1.0",
+            "v0.1.1",
+            "v0.2.0",
+            "v1.0.0",
+        ];
+        for (i, a) in ordered.iter().enumerate() {
+            assert_eq!(version_cmp(a, a), Some(Equal));
+            for b in &ordered[i + 1..] {
+                assert_eq!(version_cmp(a, b), Some(Less));
+                assert_eq!(version_cmp(b, a), Some(std::cmp::Ordering::Greater));
+            }
+        }
+        assert_eq!(version_cmp("v1.0.0+one", "v1.0.0+two"), Some(Equal));
+        assert_eq!(
+            version_cmp("v1.0.0-999999999999999999999999999", "v1.0.0-a"),
+            Some(Less)
+        );
+        assert_eq!(
+            version_cmp("v999999999999999999999.0.0", "v9999999999999999999999.0.0"),
+            Some(Less)
+        );
+        assert_eq!(version_cmp("v1.0.0-9", "v1.0.0-10"), Some(Less));
+        for bad in [
+            "1.0.0",
+            "v1",
+            "v1.0",
+            "v1.0.0.0",
+            "v01.0.0",
+            "v1.00.0",
+            "v1.0.00",
+            "v1.0.0-01",
+            "v1.0.0-",
+            "v1.0.0-a..b",
+            "v1.0.0+",
+            "v1.0.0+a+b",
+            "v1.0.0-ä",
+            "v1.0.0 a",
+            "v1.0.0+..",
+        ] {
+            assert_eq!(version_cmp(bad, "v1.0.0"), None, "{bad}");
+            assert_eq!(version_cmp("v1.0.0", bad), None, "{bad}");
+        }
+    }
+    #[test]
+    #[allow(clippy::too_many_lines)] // One fixture exercises all entry points for each refusal.
+    fn installed_record_and_update_refusals() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let mut target = fixture_target();
+        target.version = "v0.1.0-beta.10".into();
+        let mut installed = target.clone();
+        installed.version = "v0.1.0-beta.2".into();
+        let old_digest = format!("sha256:{}", "c".repeat(64));
+        installed.image_digest = old_digest.clone();
+        assert!(installed_release().unwrap().is_none());
+        remember_release(&installed).unwrap();
+        assert_eq!(installed_release().unwrap().unwrap().tag, installed.version);
+        assert_eq!(
+            fs::metadata(state_path("installed-release.json").unwrap())
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o600
+        );
+        let mut malformed = installed.clone();
+        malformed.version = "v0.1".into();
+        save_at(
+            "installed-release.json",
+            &json!(InstalledRelease {
+                tag: malformed.version,
+                image_digest: malformed.image_digest,
+                created: malformed.created
+            }),
+        )
+        .unwrap();
+        remember_release(&installed).unwrap();
+        let held = ws::operation_lock().unwrap();
+        let release = installed.clone();
+        crate::panic::EFFECT.with(|f| {
+            *f.borrow_mut() = Some(Box::new(move |name, _| match name {
+                "verified-target" => Ok(json!(release)),
+                "/usr/bin/bootc" => Ok(json!(
+                    json!({"status":{"booted":{"image":{"imageDigest":release.image_digest}}}})
+                        .to_string()
+                )),
+                _ => panic!("unexpected effect: {name}"),
+            }));
+        });
+        assert_eq!(check().unwrap()["reason"], "already installed");
+        drop(held);
+        let mut lower = installed.clone();
+        lower.version = "v0.1.0-beta.1".into();
+        remember_release(&lower).unwrap();
+        assert_eq!(installed_release().unwrap().unwrap().tag, installed.version);
+        // Even a freshly published older tag must refuse by version.
+        for (version, digest, timestamp, reason) in [
+            (
+                "v0.1.0-beta.1",
+                old_digest.clone(),
+                Some("2000-01-01T00:00:00Z"),
+                Some("older than the installed release"),
+            ),
+            (
+                "v0.1.0-beta.2",
+                old_digest.clone(),
+                None,
+                Some("same version as the installed release"),
+            ),
+            ("v0.1.0-beta.10", old_digest.clone(), None, None),
+            (
+                "invalid",
+                old_digest.clone(),
+                None,
+                Some("cannot parse release version"),
+            ),
+            (
+                "v0.1.0-beta.10",
+                "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".into(),
+                None,
+                Some("cannot read this machine's image time"),
+            ),
+            (
+                "v0.1.0-beta.10",
+                "sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd".into(),
+                Some("2099-01-01T00:00:00Z"),
+                Some("not newer than this machine's image"),
+            ),
+            (
+                "v0.1.0-beta.10",
+                target.image_digest.clone(),
+                None,
+                Some("already installed"),
+            ),
+        ] {
+            target.version = version.into();
+            let release = target.clone();
+            let status =
+                json!({"status":{"booted":{"image":{"imageDigest":digest,"timestamp":timestamp}}}});
+            crate::panic::EFFECT.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |name, args| match name {
+                    "verified-target" => Ok(json!(release)),
+                    "/usr/bin/bootc" if args == json!(["status", "--json"]) => {
+                        Ok(json!(status.to_string()))
+                    }
+                    "panic_status" => Ok(json!("clear")),
+                    "drop-status" => Ok(json!(false)),
+                    "audit" => Ok(Value::Null),
+                    _ => panic!("unexpected effect before refusal: {name} {args}"),
+                }));
+            });
+            let result = check().unwrap();
+            assert_eq!(result["available"], reason.is_none());
+            assert_eq!(result["reason"], json!(reason));
+            if let Some(reason) = reason {
+                let operation = Operation {
+                    kind: "os-update".into(),
+                    node: "batch".into(),
+                    target: "fleet".into(),
+                    id: [0; 32],
+                    expires: 0,
+                    parameters: BTreeMap::from([
+                        ("nodes".into(), "[]".into()),
+                        ("version".into(), target.version.clone()),
+                        ("manifest_digest".into(), target.manifest_digest.clone()),
+                        ("image_digest".into(), target.image_digest.clone()),
+                    ]),
+                };
+                // An invalid assertion and no enrolled authz store: reaching consume_update
+                // would produce a different error (and could spend a real assertion).
+                assert_eq!(
+                    consume(&json!({"operation":operation,"assertion":null}).to_string())
+                        .unwrap_err(),
+                    reason
+                );
+                save(&json!({"state":"approved","target":target})).unwrap();
+                assert_eq!(worker("stage").unwrap_err(), reason);
+                assert_ne!(read().unwrap()["pending_health"], true);
+            }
+        }
+        assert_eq!(
+            installed_release().unwrap().unwrap().image_digest,
+            target.image_digest
+        );
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
+    }
+    #[test]
+    #[allow(clippy::too_many_lines)] // Keep the stage/reboot/health sequence together.
     fn fleet_update_stage_worker_apply_health_end_to_end() {
-        for outcome in ["healthy", "rollback", "already_previous", "already_target"] {
+        for outcome in [
+            "healthy",
+            "blessed",
+            "record_failed",
+            "rollback",
+            "already_previous",
+            "already_target",
+        ] {
             let dir = tempfile::tempdir().unwrap();
             crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
             let target = fixture_target();
@@ -533,7 +917,10 @@ mod tests {
             } else {
                 format!("sha256:{}", "c".repeat(64))
             };
-            let current = std::rc::Rc::new(std::cell::RefCell::new(target.image_digest.clone()));
+            let current = std::rc::Rc::new(std::cell::RefCell::new(format!(
+                "sha256:{}",
+                "c".repeat(64)
+            )));
             let boot = current.clone();
             let calls = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
             let observed = calls.clone();
@@ -543,21 +930,51 @@ mod tests {
                     observed.borrow_mut().push((name.to_owned(), args.clone()));
                     match name {
                         "verified-target" => Ok(json!(release)),
+                        "panic_status" => Ok(json!("clear")),
+                        "drop-status" => Ok(json!(false)),
                         "/usr/bin/bootc" if args[0] == "status" => Ok(json!(
-                            json!({"status":{"booted":{"image":{"imageDigest":*boot.borrow()}}}})
+                            json!({"status":{"booted":{"image":{"imageDigest":*boot.borrow(),"timestamp":"2099-01-01T00:00:00Z"}}}})
                                 .to_string()
                         )),
                         "/usr/bin/systemctl" if args[0] == "is-active" && outcome == "rollback" => {
                             Err("unhealthy service".into())
                         }
-                        "/usr/lib/systemd/systemd-bless-boot" => {
+                        "/usr/lib/systemd/systemd-bless-boot" if !matches!(outcome, "blessed" | "record_failed") => {
                             Err("boot counting unavailable".into())
                         }
                         _ => Ok(json!("")),
                     }
                 }));
             });
-            save(&json!({"state":"approved","target":target,"previous_digest":previous})).unwrap();
+            let mut installed = target.clone();
+            installed.version = "v0.0.0-alpha".into();
+            installed.image_digest = current.borrow().clone();
+            remember_release(&installed).unwrap();
+            let operation = Operation {
+                kind: "os-update".into(),
+                node: "batch".into(),
+                target: "fleet".into(),
+                id: [0; 32],
+                expires: 0,
+                parameters: BTreeMap::from([
+                    ("nodes".into(), "[]".into()),
+                    ("version".into(), target.version.clone()),
+                    ("manifest_digest".into(), target.manifest_digest.clone()),
+                    ("image_digest".into(), target.image_digest.clone()),
+                ]),
+            };
+            consume(&json!({"operation":operation,"assertion":null}).to_string()).unwrap();
+            assert_eq!(
+                calls
+                    .borrow()
+                    .iter()
+                    .filter(|(name, _)| name == "consume-update")
+                    .count(),
+                1
+            );
+            let mut record = read().unwrap();
+            record["previous_digest"] = json!(previous);
+            save(&record).unwrap();
             stage().unwrap(); // systemd transport is stubbed; execute the real worker next.
             worker("stage").unwrap();
             assert_eq!(read().unwrap()["state"], "staged");
@@ -573,10 +990,16 @@ mod tests {
             let mut record = read().unwrap();
             record["boot_id"] = json!("previous boot");
             save(&record).unwrap();
+            *current.borrow_mut() = target.image_digest.clone();
             if outcome == "already_previous" {
                 *current.borrow_mut() = previous.clone();
             }
             calls.borrow_mut().clear();
+            if outcome == "record_failed" {
+                let path = state_path("installed-release.json").unwrap();
+                fs::remove_file(&path).unwrap();
+                fs::create_dir(&path).unwrap();
+            }
             let health_result = health();
             assert_eq!(health_result.is_err(), outcome == "rollback");
             if outcome == "rollback" {
@@ -603,7 +1026,10 @@ mod tests {
             let record = read().unwrap();
             assert_eq!(
                 record["state"],
-                if matches!(outcome, "healthy" | "already_target") {
+                if matches!(
+                    outcome,
+                    "healthy" | "blessed" | "record_failed" | "already_target"
+                ) {
                     "healthy"
                 } else if outcome == "rollback" {
                     "failed"
@@ -614,6 +1040,16 @@ mod tests {
             assert_eq!(record["pending_health"], false);
             if matches!(outcome, "healthy" | "already_target") {
                 assert!(record["bless_boot_warning"].is_string());
+            }
+            if outcome == "blessed" {
+                let installed = installed_release().unwrap().unwrap();
+                assert_eq!(installed.tag, target.version);
+                assert_eq!(installed.image_digest, target.image_digest);
+                assert_eq!(installed.created, target.created);
+            } else if outcome == "record_failed" {
+                assert!(record["installed_release_warning"].is_string());
+            } else {
+                assert_eq!(installed_release().unwrap().unwrap().tag, "v0.0.0-alpha");
             }
             crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
             crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
@@ -767,6 +1203,7 @@ mod tests {
             manifest_digest: "b".repeat(64),
             image_digest: format!("sha256:{}", "a".repeat(64)),
             image: format!("ghcr.io/itsvej/vegetableos@sha256:{}", "a".repeat(64)),
+            created: "2026-11-05T00:00:00Z".into(),
         })
         .unwrap();
         crate::panic::EFFECT.with(|f| *f.borrow_mut() = None);
@@ -808,6 +1245,7 @@ mod tests {
             manifest_digest: "a".repeat(64),
             image_digest: format!("sha256:{}", "b".repeat(64)),
             image: "unused".into(),
+            created: "2026-11-05T00:00:00Z".into(),
         };
         let mut op = Operation {
             kind: "os-update".into(),

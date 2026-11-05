@@ -157,7 +157,8 @@ impl Manifest {
                 .is_some_and(WorkspaceTemplate::valid),
             _ => false,
         };
-        if !format_valid || !cli_valid
+        if !format_valid
+            || !cli_valid
             || !valid_tag(&self.tag)
             || !is_hex(&self.commit, 40)
             || self.iso.name != "vegetableos-live.iso"
@@ -175,26 +176,26 @@ impl Manifest {
                 .digest
                 .strip_prefix("sha256:")
                 .is_some_and(|v| is_hex(v, 64))
-            || self.created.len() != 20
-            || !self.created.bytes().enumerate().all(|(i, b)| match i {
-                4 | 7 => b == b'-',
-                10 => b == b'T',
-                13 | 16 => b == b':',
-                19 => b == b'Z',
-                _ => b.is_ascii_digit(),
-            })
-            // The browser has no leap seconds; `time` accepts a month-end `:60`.
-            || &self.created[17..19] == "60"
-            || time::OffsetDateTime::parse(
-                &self.created,
-                &time::format_description::well_known::Rfc3339,
-            )
-            .is_err()
+            || !valid_created(&self.created)
         {
             return Err("invalid release manifest".into());
         }
         Ok(())
     }
+}
+/// Validate canonical UTC release/image time with second precision.
+#[must_use]
+pub fn valid_created(t: &str) -> bool {
+    t.len() == 20
+        && t.bytes().enumerate().all(|(i, b)| match i {
+            4 | 7 => b == b'-',
+            10 => b == b'T',
+            13 | 16 => b == b':',
+            19 => b == b'Z',
+            _ => b.is_ascii_digit(),
+        })
+        && &t[17..19] != "60"
+        && time::OffsetDateTime::parse(t, &time::format_description::well_known::Rfc3339).is_ok()
 }
 /// # Errors
 /// Malformed, noncanonical or unsupported manifest.

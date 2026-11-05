@@ -1,4 +1,4 @@
-//! Authenticated update targets. Tags are display metadata, never bootc inputs.
+//! Authenticated update targets. Tags determine update precedence, never bootc inputs.
 use crate::release::{self, Manifest, ReleaseKey};
 use serde::{Deserialize, Serialize};
 use std::{io::Read, path::Path};
@@ -13,8 +13,22 @@ pub struct Target {
     pub image: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub workspace_template: Option<release::WorkspaceTemplate>,
+    /// Signed manifest creation time; fallback for unrecorded bench images.
+    #[serde(default)]
+    pub created: String,
 }
 impl Target {
+    /// True only when this signed release was created after the booted image was built.
+    /// Fails closed: a missing or malformed timestamp on either side is "not newer".
+    #[must_use]
+    pub fn newer_than(&self, booted_timestamp: Option<&str>) -> bool {
+        match booted_timestamp {
+            Some(b) if release::valid_created(b) && release::valid_created(&self.created) => {
+                self.created.as_str() > b
+            }
+            _ => false,
+        }
+    }
     /// # Errors
     /// Refuses unsigned manifests and unpinned keys, including offline sources.
     pub fn verified(keys: &[ReleaseKey], bytes: &[u8], signature: &str) -> Result<Self, String> {
@@ -32,6 +46,7 @@ impl Target {
             manifest_digest: crate::identity::digest_hex(bytes),
             image_digest: m.image.digest.clone(),
             image: format!("{registry}@{}", m.image.digest),
+            created: m.created.clone(),
         })
     }
 }
@@ -127,6 +142,26 @@ pub fn booted_digest(status: &serde_json::Value) -> Result<&str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn unrecorded_image_fallback_requires_newer_creation_time() {
+        let mut t = Target {
+            version: "v1".into(),
+            manifest_digest: String::new(),
+            image_digest: String::new(),
+            image: String::new(),
+            workspace_template: None,
+            created: "2026-11-05T10:39:43Z".into(),
+        };
+        // The fallback refuses publication times at or before the image build.
+        assert!(!t.newer_than(Some("2026-11-05T21:40:23Z")));
+        assert!(!t.newer_than(Some("2026-11-05T10:39:43Z")));
+        assert!(t.newer_than(Some("2026-11-05T09:00:00Z")));
+        // Fail closed on missing or malformed timestamps.
+        assert!(!t.newer_than(None));
+        assert!(!t.newer_than(Some("2026-11-05 09:00:00")));
+        t.created = String::new();
+        assert!(!t.newer_than(Some("2026-11-05T09:00:00Z")));
+    }
     #[test]
     fn fleet_update_offline_source_has_no_signature_bypass() {
         let dir = tempfile::tempdir().unwrap();
