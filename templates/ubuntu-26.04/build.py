@@ -179,9 +179,6 @@ def main():
         fetch(cache, artifact)
         if artifact.get('notice_for') == 'hello-world':
             verify_hello_world_license(cache, artifact, DEFINITION)
-    operator = json.loads((ROOT / 'recipes/opencode-operator/manifest.json').read_text())
-    artifact = next(a for a in operator['artifacts'] if a['name'] == 'opencode-linux-x64-1.19.5.tgz')
-    fetch(cache, artifact)
     recipe = OUT / 'codex-recipe'
     if recipe.exists():
         shutil.rmtree(recipe)

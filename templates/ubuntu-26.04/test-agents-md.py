@@ -25,12 +25,12 @@ class Instructions(unittest.TestCase):
             for home in ('etc/skel', 'root', 'home/ubuntu'):
                 base = root / home
                 opencode = json.loads((base / '.config/opencode/opencode.json').read_text())
-                self.assertEqual(opencode['mcp']['veg-mcp']['command'], ['/usr/local/bin/veg-guest', 'mcp'])
+                self.assertEqual(opencode['mcp']['servers']['veg-mcp']['command'], ['/usr/local/bin/veg-guest', 'mcp'])
                 claude = json.loads((base / '.claude.json').read_text())
                 self.assertEqual(claude['mcpServers']['veg-mcp']['command'], '/usr/local/bin/veg-guest')
                 generic = json.loads((base / '.mcp.json').read_text())
                 self.assertIn('veg-mcp', generic['mcpServers'])
-                self.assertNotIn('environment', opencode['mcp']['veg-mcp'])
+                self.assertNotIn('environment', opencode['mcp']['servers']['veg-mcp'])
                 self.assertNotIn('env', generic['mcpServers']['veg-mcp'])
                 self.assertEqual((base / 'CLAUDE.md').readlink(), pathlib.Path('AGENTS.md'))
             self.assertNotIn('VEG_TASK_TOKEN', text)

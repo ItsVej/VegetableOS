@@ -206,6 +206,20 @@ def merge_mcp(text, kind, managed=None, issues=None):
     servers = data.setdefault(key, {})
     if not isinstance(servers, dict):
         raise ValueError('server configuration must be an object')
+    if kind == 'opencode':
+        info = servers
+        legacy = {name: info.pop(name) for name in list(info) if name not in ('servers', 'timeout')}
+        servers = info.setdefault('servers', {})
+        if not isinstance(servers, dict):
+            raise ValueError('server configuration must be an object')
+        servers = {**legacy, **servers}
+        info['servers'] = servers
+        for entry in servers.values():
+            if isinstance(entry, dict):
+                if 'enabled' in entry:
+                    entry['disabled'] = not entry.pop('enabled')
+                if isinstance(entry.get('timeout'), int):
+                    entry['timeout'] = {k: entry['timeout'] for k in ('startup', 'catalog', 'execution')}
     if managed is not None:
         for name in list(servers):
             if name.startswith('veg-owner-'):
@@ -261,7 +275,9 @@ def merge_mcp(text, kind, managed=None, issues=None):
     if kind == 'opencode':
         server.pop('args', None)
         server.update({'type': 'local', 'command': ['/usr/local/bin/veg-guest', 'mcp']})
-        server['enabled'] = True
+        server['disabled'] = False
+        server['codemode'] = False
+        server['timeout'] = {k: 930000 for k in ('startup', 'catalog', 'execution')}
     else:
         server.update({'command': '/usr/local/bin/veg-guest', 'args': ['mcp']})
         if kind == 'claude':

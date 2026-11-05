@@ -104,7 +104,7 @@ python3 /definition/install.py /work/root
 mkdir -p root/usr/local/libexec
 python3 /recipe/install.py /work/root
 python3 /recipe/test_codex.py --binary /work/root/usr/local/libexec/codex
-python3 /definition/install-opencode.py /work/root /work/cache/opencode-linux-x64-1.19.5.tgz /operator/manifest.json
+python3 /definition/install-opencode.py /work/root /work/cache/opencode-linux-x64-2.2.5.tar.gz /definition/downloads.json
 install -D -m 0644 /operator/opencode.LICENSE root/usr/share/doc/vegetableos/opencode/LICENSE
 # All refresh paths stay disabled, even if the guest later gains proxy egress.
 # Discover the complete installed family as well as masking known absent units.

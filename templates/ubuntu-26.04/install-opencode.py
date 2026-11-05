@@ -12,7 +12,7 @@ with archive.open('rb') as stream:
     if hashlib.file_digest(stream, 'sha256').hexdigest() != artifact['sha256']:
         raise ValueError('OpenCode archive checksum')
 with tarfile.open(archive) as source:
-    member = source.getmember('package/bin/opencode')
+    member = source.getmember('opencode')
     if not member.isfile():
         raise ValueError('OpenCode binary must be a regular file')
     target = root / 'usr/local/libexec/opencode'

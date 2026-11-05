@@ -1,14 +1,13 @@
 {
   "$schema": "https://opencode.ai/config.json",
-  "enabled_providers": ["openai"],
-  "model": "openai/gpt-6.1-sol",
-  "small_model": "openai/gpt-6.1-sol",
-  "autoupdate": false,
+  "model": "vegetableos/gpt-6.1-sol",
+  "update": "disable",
   "share": "disabled",
-  "provider": {
-    "openai": {
-      "npm": "@ai-sdk/openai",
-      "options": {
+  "providers": {
+    "vegetableos": {
+      "name": "Workspace broker",
+      "package": "@opencode/ai/providers/openai/responses",
+      "settings": {
         "baseURL": "http://10.231.0.1:8444/v1"
       },
       "models": {
@@ -16,22 +15,62 @@
           "name": "Broker",
           "limit": {
             "context": 32768,
+            "input": 24576,
             "output": 8192
           }
         }
-      },
-      "whitelist": ["gpt-6.1-sol"]
+      }
     }
+  },
+  "policies": [
+    {
+      "action": "provider.use",
+      "resource": "*",
+      "effect": "deny"
+    },
+    {
+      "action": "provider.use",
+      "resource": "vegetableos",
+      "effect": "allow"
+    },
+    {
+      "action": "plugin.use",
+      "resource": "*",
+      "effect": "deny"
+    }
+  ],
+  "agents": {
+    "title": {
+      "model": "vegetableos/gpt-6.1-sol"
+    },
+    "compaction": {
+      "model": "vegetableos/gpt-6.1-sol"
+    }
+  },
+  "compaction": {
+    "auto": true,
+    "buffer": 8192
   },
   "mcp": {
-    "veg-mcp": {
-      "type": "local",
-      "command": ["/usr/local/bin/veg-guest", "mcp"],
-      "enabled": true,
-      "timeout": 930000
+    "servers": {
+      "veg-mcp": {
+        "type": "local",
+        "command": ["/usr/local/bin/veg-guest", "mcp"],
+        "disabled": false,
+        "codemode": false,
+        "timeout": {
+          "startup": 930000,
+          "catalog": 930000,
+          "execution": 930000
+        }
+      }
     }
   },
-  "permission": {
-    "veg-mcp_*": "allow"
-  }
+  "permissions": [
+    {
+      "action": "veg-mcp_*",
+      "resource": "*",
+      "effect": "allow"
+    }
+  ]
 }

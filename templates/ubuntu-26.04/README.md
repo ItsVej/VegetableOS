@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **3.4.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **3.5.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Codex and OpenCode are installed by default and use only the host broker and tenant MCP.
 
@@ -471,12 +471,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-3.4.0.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-3.5.0.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-3.4.0.metadata.tar.xz \
-  target/template/ubuntu-26.04-3.4.0.qcow2 --alias ubuntu-26.04-3.4.0
+incus image import target/template/ubuntu-26.04-3.5.0.metadata.tar.xz \
+  target/template/ubuntu-26.04-3.5.0.qcow2 --alias ubuntu-26.04-3.5.0
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -728,10 +728,16 @@ pinned binary, not a replacement for the VM firewall. Only the broker
 address is substituted with loopback; the shipped provider options remain intact.
 This must pass on the pinned extracted binary before a version bump is accepted.
 
-Template **3.4.0** combines Codex 0.166.0 and its fixed broker provider with the
+Template **3.5.0** combines Codex 0.166.0 and its fixed broker provider with the
 tenant MCP, generated workspace instructions, sshd and T3 prerequisites. Both proxy
 bypass variables include the broker and loopback addresses.
 
 Codex installation is now defined in the [verified recipe catalog](../../recipes/README.md).
 The default image consumes that catalog offline; version, launcher protections and
-3.4.0 egress policy remain unchanged.
+3.5.0 egress policy remain unchanged.
+
+
+Template 3.5.0 upgrades the workspace harness to OpenCode 2.2.5. See the
+[config migration and T3 0.1.6 compatibility evidence](../../docs/decisions/t3-workspace-agents.md#opencode-2-migration-t73).
+The signed refresh path supports workspaces from 3.3.0 and 3.4.0; their host
+configuration policies remain installed. The operator recipe is unchanged.

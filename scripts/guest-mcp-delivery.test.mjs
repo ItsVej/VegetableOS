@@ -99,12 +99,14 @@ test("start-time MCP merge preserves settings, is idempotent, leaves parse failu
     });
     const opencode = JSON.parse(once[1]);
     assert.equal(opencode.theme, "custom");
-    assert.deepEqual(opencode.mcp.other, original.mcp.other);
-    assert.deepEqual(opencode.mcp["veg-mcp"], {
+    assert.deepEqual(opencode.mcp.servers.other, original.mcp.other);
+    assert.deepEqual(opencode.mcp.servers["veg-mcp"], {
       stale: true,
       type: "local",
       command: [join(root, "usr/local/bin/veg-guest"), "mcp"],
-      enabled: true,
+      disabled: false,
+      codemode: false,
+      timeout: { startup: 930000, catalog: 930000, execution: 930000 },
       environment: { KEEP: "yes" },
     });
     assert.deepEqual(JSON.parse(once[2]).preferences, { mode: "user" });
@@ -164,13 +166,16 @@ for kind, key in [('codex','mcp_servers'), ('opencode','mcp'), ('claude','mcpSer
     old = '[mcp_servers.custom]\\ncommand="keep"\\n[mcp_servers.veg-mcp]\\nenabled=false\\n' if kind == 'codex' else json.dumps({key:{'custom':{'command':'keep'},'veg-mcp':{'enabled':False}}})
     merged = merge_mcp(old, kind, managed)
     parsed = tomllib.loads(merged) if kind == 'codex' else json.loads(merged)
-    servers = parsed[key]
+    servers = parsed[key]["servers"] if kind == "opencode" else parsed[key]
     assert servers['custom']['command'] == 'keep'
     assert servers['veg-mcp'].get('enabled', True)
+    assert not servers['veg-mcp'].get('disabled', False)
     assert servers['veg-owner-web']['url'] == 'https://example.com/mcp'
     assert 'API_KEY' in str(servers['veg-owner-web'])
     sse = merge_mcp(merged, kind, {'events': {'type':'remote','url':'https://example.com/sse','sse':True}})
     sse_servers = (tomllib.loads(sse) if kind == 'codex' else json.loads(sse))[key]
+    if kind == 'opencode':
+        sse_servers = sse_servers['servers']
     assert ('veg-owner-events' in sse_servers) == (kind != 'codex')
     if kind == 'claude':
         assert sse_servers['veg-owner-events']['type'] == 'sse'
@@ -178,8 +183,17 @@ for kind, key in [('codex','mcp_servers'), ('opencode','mcp'), ('claude','mcpSer
     assert 'TOKEN' in str(servers['veg-owner-local'])
     removed = merge_mcp(merged, kind, {})
     parsed = tomllib.loads(removed) if kind == 'codex' else json.loads(removed)
-    assert set(parsed[key]) == {'custom','veg-mcp'}
+    servers = parsed[key]['servers'] if kind == 'opencode' else parsed[key]
+    assert set(servers) == {'custom','veg-mcp'}
     assert merge_mcp(merged, kind, managed) == merged
+mixed = json.dumps({'mcp': {'timeout': {'execution': 1234}, 'custom': {'type': 'local', 'command': ['keep']}, 'veg-owner-old': {'type': 'local', 'command': ['old']}}})
+updated = merge_mcp(mixed, 'opencode', {})
+parsed = json.loads(updated)['mcp']
+assert parsed['timeout'] == {'execution': 1234}
+assert set(parsed) == {'timeout', 'servers'}
+assert set(parsed['servers']) == {'custom', 'veg-mcp'}
+assert parsed['servers']['custom']['command'] == ['keep']
+assert merge_mcp(updated, 'opencode', {}) == updated
 issues = []
 merged = json.loads(merge_mcp('{}','claude',{'x':{'type':'stdio','command':'/not-installed','args':[]},'web':{'type':'remote','url':'https://example.com/mcp'}},issues))
 assert 'veg-owner-x' not in merged['mcpServers']

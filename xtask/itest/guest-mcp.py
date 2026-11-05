@@ -12,7 +12,7 @@ home = pathlib.Path.home()
 names = {'worktree', 'status', 'checkpoint', 'request_egress', 'request_publish', 'ask_owner', 'usage', 'metrics', 'list_workspace_peers', 'run_in_workspace'}
 registrations = {
     'Codex': tomllib.loads((home / '.codex/config.toml').read_text())['mcp_servers']['veg-mcp'],
-    'OpenCode': json.loads((home / '.config/opencode/opencode.json').read_text())['mcp']['veg-mcp'],
+    'OpenCode': json.loads((home / '.config/opencode/opencode.json').read_text())['mcp']['servers']['veg-mcp'],
     'Claude Code config only': json.loads((home / '.claude.json').read_text())['mcpServers']['veg-mcp'],
     'generic': json.loads((home / '.mcp.json').read_text())['mcpServers']['veg-mcp'],
 }

@@ -48,7 +48,7 @@ There are no fleet, approval, restore, policy or workspace-setting tools.
     for home in ('etc/skel', 'home/ubuntu', 'root'):
         directory = root / home
         for relative, content in {
-            '.config/opencode/opencode.json': json.dumps({'mcp': {'veg-mcp': {'type': 'local', 'command': ['/usr/local/bin/veg-guest', 'mcp'], 'enabled': True}}}, indent=2) + '\n',
+            '.config/opencode/opencode.json': json.dumps({'mcp': {'servers': {'veg-mcp': {'type': 'local', 'command': ['/usr/local/bin/veg-guest', 'mcp'], 'disabled': False, 'codemode': False, 'timeout': {k: 930000 for k in ('startup', 'catalog', 'execution')}}}}}, indent=2) + '\n',
             '.claude.json': json.dumps({'mcpServers': {'veg-mcp': {'command': '/usr/local/bin/veg-guest', 'args': ['mcp']}}}, indent=2) + '\n',
             '.mcp.json': json.dumps({'mcpServers': {'veg-mcp': {'command': '/usr/local/bin/veg-guest', 'args': ['mcp']}}}, indent=2) + '\n',
         }.items():

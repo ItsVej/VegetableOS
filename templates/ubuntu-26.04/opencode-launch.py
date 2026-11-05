@@ -9,14 +9,15 @@ import sys
 def environment(token, config):
     if not token or len(token) > 4096 or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.' for c in token):
         raise ValueError('invalid workspace capability')
-    config['provider']['openai']['options']['apiKey'] = token
+    config['providers']['vegetableos']['settings']['apiKey'] = token
     # Keep inherited runtime/T3 variables, discard provider and OpenCode overrides.
     env = {k: v for k, v in os.environ.items() if not k.startswith(('OPENCODE_', 'OPENAI_', 'ANTHROPIC_', 'CODEX_', 'GOOGLE_', 'GEMINI_'))}
-    if 'OPENCODE_SERVER_PASSWORD' in os.environ:
-        env['OPENCODE_SERVER_PASSWORD'] = os.environ['OPENCODE_SERVER_PASSWORD']
+    for key in ('OPENCODE_PASSWORD', 'OPENCODE_SERVER_PASSWORD'):
+        if key in os.environ:
+            env[key] = os.environ[key]
     env.update(VEG_TASK_TOKEN=token, OPENCODE_CONFIG_CONTENT=json.dumps(config),
                OPENCODE_DISABLE_MODELS_FETCH='true', OPENCODE_DISABLE_PROJECT_CONFIG='true',
-               OPENCODE_DISABLE_DEFAULT_PLUGINS='true', OPENCODE_DISABLE_AUTOUPDATE='true',
+               OPENCODE_DISABLE_CLAUDE_CODE='true', OPENCODE_DISABLE_AUTOUPDATE='true',
                NO_PROXY='10.231.0.1,127.0.0.1,localhost', no_proxy='10.231.0.1,127.0.0.1,localhost')
     return env
 
@@ -25,7 +26,7 @@ def validate(args):
     for arg in args:
         if arg == '--':
             break
-        if arg == 'auth':
+        if arg == 'auth' or arg.split('=', 1)[0] == '--login':
             raise ValueError('Provider accounts are managed by Canopy on the hub')
 
 

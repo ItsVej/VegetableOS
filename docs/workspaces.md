@@ -15,7 +15,7 @@ shell, or guest execution channel. Projects use 1–40 lowercase ASCII letters,
 digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
-`ubuntu-26.04-3.4.0` image alias, resolving it to a fingerprint before creation.
+`ubuntu-26.04-3.5.0` image alias, resolving it to a fingerprint before creation.
 Each VM has a 12 GiB root and its own custom **block** volume (64 GiB by default), also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never
@@ -549,7 +549,7 @@ to the node. As root on that node, run:
 sudo veg-node template import /path/to/template-build
 ```
 
-This checks the version against the node's supported `ubuntu-26.04-3.4.0`, verifies
+This checks the version against the node's supported `ubuntu-26.04-3.5.0`, verifies
 both files' exact sizes and SHA-256 hashes, and imports metadata and disk into
 Incus with that alias. The manifest provides integrity checking, not authenticity:
 use artifacts from your trusted local build. Distribution through signed releases
