@@ -861,6 +861,14 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     }
     let _operation_guard = ws::operation_lock()?;
     let value = match args {
+        [action, ..]
+            if matches!(
+                action.as_str(),
+                "workspace-mcp-list" | "workspace-mcp-add" | "workspace-mcp-remove"
+            ) =>
+        {
+            crate::instructions::mcp(args)?
+        }
         [action, body] if action == "instructions-sync" => crate::instructions::sync(body)?,
         [action] if action == "bot-status" => veg_node::bot::status(&root())?,
         [action, body] if action == "request-bot" => {

@@ -53,7 +53,8 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
 fn deliver(project: &str, config: &Config) -> Result<String, String> {
     config.validate()?;
     crate::workspace::validate_name(project)?;
-    let node = if !config.workspace_agents.is_empty()
+    let node = if !config.workspace_mcp.is_empty()
+        || !config.workspace_agents.is_empty()
         || config
             .skills
             .iter()
@@ -64,6 +65,17 @@ fn deliver(project: &str, config: &Config) -> Result<String, String> {
         String::new()
     };
     let config = config.for_workspace(&format!("{node}/{project}"));
+    let mut payload = serde_json::to_value(&config).map_err(|e| e.to_string())?;
+    let mut packages = serde_json::Map::new();
+    for server in config.workspace_mcp.values().flat_map(|s| s.values()) {
+        if let veg_common::workspace_mcp::Server::Catalog { package } = server {
+            packages.insert(
+                package.clone(),
+                json!(veg_common::workspace_mcp::package(package)?),
+            );
+        }
+    }
+    payload["mcp_packages"] = json!(packages);
     let output = crate::workspace::command_status(
         "/usr/bin/incus",
         &[
@@ -74,7 +86,7 @@ fn deliver(project: &str, config: &Config) -> Result<String, String> {
             "-c",
             include_str!("../../../templates/ubuntu-26.04/fleet-instructions.py"),
         ],
-        Some(&serde_json::to_string(&config).map_err(|e| e.to_string())?),
+        Some(&serde_json::to_string(&payload).map_err(|e| e.to_string())?),
     )
     .map_err(|_| "guest instructions delivery failed".to_owned())?;
     let warnings = serde_json::from_str::<Value>(&output).ok();
@@ -84,7 +96,7 @@ fn deliver(project: &str, config: &Config) -> Result<String, String> {
             .and_then(|v| v["warnings"].as_array())
             .is_some_and(|a| !a.is_empty())
         {
-            "home or workspace links unavailable; canonical instructions installed".into()
+            "guest setup has warnings: check MCP configuration and home links".into()
         } else {
             String::new()
         },
@@ -121,6 +133,20 @@ pub(crate) fn sync(body: &str) -> Result<Value, String> {
     config.validate()?;
     let path = path();
     safe_store_path(&path)?;
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let audit = path.with_extension("audit.jsonl");
+        safe_store_path(&audit)?;
+        let mut file = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .mode(0o600)
+            .open(audit)
+            .map_err(|_| "cannot open instructions audit")?;
+        writeln!(file, "{}", json!({"event":"instructions_sync_attempt","revision":config.revision(),"time":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e|e.to_string())?.as_secs()})).map_err(|_|"cannot write instructions audit")?;
+        file.sync_all()
+            .map_err(|_| "cannot sync instructions audit")?;
+    }
     let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("missing parent")?)
         .map_err(|e| e.to_string())?;
     temp.as_file()
@@ -146,11 +172,39 @@ pub(crate) fn sync(body: &str) -> Result<Value, String> {
     }
     if errors.is_empty() {
         Ok(
-            json!({"revision":config.revision(),"status": if warnings { "synced with warnings: home or workspace links unavailable" } else { "synced; stopped workspaces apply on start" }}),
+            json!({"revision":config.revision(),"status": if warnings { "synced with warnings: check workspace MCP configuration and home links" } else { "synced; stopped workspaces apply on start" }}),
         )
     } else {
         Ok(json!({"error":bounded_errors(&errors),"status":"retrying"}))
     }
+}
+
+/// Root control shares validation and delivery with owner-session saves.
+pub(crate) fn mcp(args: &[String]) -> Result<Value, String> {
+    let workspace = args.get(1).ok_or("missing MCP workspace")?;
+    crate::workspace::validate_name(workspace)?;
+    let node =
+        crate::approve::node_identity(std::path::Path::new("/var/lib/vegetableos/tls/local.json"))?;
+    let target = format!("{node}/{workspace}");
+    let mut config = load()?.unwrap_or_default();
+    if args[0] == "workspace-mcp-list" {
+        return Ok(json!({"builtin":"veg-mcp","servers":config.workspace_mcp.get(&target)}));
+    }
+    let name = args.get(2).ok_or("missing MCP name")?;
+    if !veg_common::workspace_mcp::name(name) {
+        return Err("reserved or invalid MCP name".into());
+    }
+    let servers = config.workspace_mcp.entry(target).or_default();
+    if args[0] == "workspace-mcp-add" {
+        let server: veg_common::workspace_mcp::Server =
+            serde_json::from_str(args.get(3).ok_or("missing MCP entry")?)
+                .map_err(|_| "invalid credential-free MCP entry")?;
+        server.validate()?;
+        servers.insert(name.clone(), server);
+    } else {
+        servers.remove(name);
+    }
+    sync(&serde_json::to_string(&config).map_err(|e| e.to_string())?)
 }
 
 #[cfg(test)]

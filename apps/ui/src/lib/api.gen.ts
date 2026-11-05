@@ -2852,6 +2852,31 @@ export interface components {
       workspace_agents?: {
         [key: string]: string;
       };
+      workspace_mcp?: {
+        [key: string]: {
+          [key: string]:
+            | {
+                env_names?: string[];
+                sse?: boolean;
+                /** @constant */
+                type: "remote";
+                url: string;
+              }
+            | {
+                args?: string[];
+                command: string;
+                env_names?: string[];
+                /** @constant */
+                type: "stdio";
+              }
+            | {
+                /** @enum {string} */
+                package: "clock" | "workspace-info";
+                /** @constant */
+                type: "catalog";
+              };
+        };
+      };
     };
     Instructions: {
       agents: string;
@@ -2860,6 +2885,9 @@ export interface components {
           [key: string]: unknown;
         };
       };
+      mcp_catalog?: {
+        [key: string]: string;
+      }[];
       revision: string;
       skills: {
         [key: string]: unknown;
@@ -2867,6 +2895,31 @@ export interface components {
       store_error?: string | null;
       workspace_agents?: {
         [key: string]: string;
+      };
+      workspace_mcp?: {
+        [key: string]: {
+          [key: string]:
+            | {
+                env_names?: string[];
+                sse?: boolean;
+                /** @constant */
+                type: "remote";
+                url: string;
+              }
+            | {
+                args?: string[];
+                command: string;
+                env_names?: string[];
+                /** @constant */
+                type: "stdio";
+              }
+            | {
+                /** @enum {string} */
+                package: "clock" | "workspace-info";
+                /** @constant */
+                type: "catalog";
+              };
+        };
       };
     };
     OpenAPI: {

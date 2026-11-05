@@ -2667,11 +2667,11 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: CLEAN REVIEW, round 1; `reviews/p9/VOBP9T66.md`.
   - Commit: `#VOBP9T66: Edit AGENTS.md per workspace`
 
-- [ ] #VOBP9T67 Manage MCP servers per workspace. Depends on #VOBP9T66.
-  - Manage workspace MCP servers through the owner session; secrets are entered only through T3 Code under decision 66.
-  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+- [x] #VOBP9T67 Manage MCP servers per workspace. Depends on #VOBP9T66.
+  - Owner-session Canopy/API and CLI add/remove/list, scoped root node controls, revisioned guest push on save/start, mandatory veg-mcp and per-harness managed entries. Static Apache-2.0 offline reference catalog with host-side SHA-256 verification; custom installed commands and remote HTTP/SSE endpoints never open guest egress. Environment names only; T3 Code supplies secrets (decision 66). See `docs/decisions/workspace-mcp.md`.
+  - Evidence: per-harness generation/removal/idempotence, builtin protection, secret-literal and catalog-pin validation, workspace scoping, owner authorization, CLI and Canopy tests; full `mise run check`.
   - PR: `vob/p9/t67-workspace-mcp`.
-  - Opus review: required before the Phase 9 gate.
+  - Opus review: CLEAN REVIEW, round 3; `reviews/p9/VOBP9T67.md`.
   - Commit: `#VOBP9T67: Manage MCP servers per workspace`
 
 - [ ] #VOBP9T68 Add simple egress checkboxes per workspace. Depends on #VOBP9T67.

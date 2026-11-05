@@ -36,6 +36,8 @@ pub fn spec() -> Value {
     let skill = json!({"type":"object","additionalProperties":false,"required":["name","repo","subpath","commit","enabled"],"properties":{"name":{"type":"string","maxLength":64},"repo":{"type":"string"},"subpath":{"type":"string"},"commit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"enabled":{"type":"boolean"},"excluded_workspaces":{"type":"array","maxItems":256,"items":{"type":"string"}},"workspaces":{"type":["array","null"],"maxItems":256,"items":{"type":"string"}}}});
     schemas["InstructionEdit"] = json!({"type":"object","additionalProperties":false,"required":["agents","skills"],"properties":{"workspace_agents":{"type":"object","maxProperties":256,"additionalProperties":{"type":"string","maxLength":65536}},"revision":{"type":"string"},"agents":{"type":"string","maxLength":65536},"skills":{"type":"array","maxItems":16,"items":skill}}});
     schemas["Instructions"] = json!({"type":"object","required":["agents","skills","machines","revision"],"properties":{"workspace_agents":{"type":"object","additionalProperties":{"type":"string"}},"agents":{"type":"string"},"skills":{"type":"array","items":{"type":"object","additionalProperties":true}},"machines":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"revision":{"type":"string"},"store_error":{"type":["string","null"]}}});
+    mcp_schemas(schemas);
+
     schemas["Assertion"] = json!({"type":"object","required":["id","rawId","type","response"],"properties":{"id":{"type":"string"},"rawId":{"type":"string"},"type":{"type":"string","const":"public-key"},"response":{"type":"object","required":["clientDataJSON","authenticatorData","signature"],"properties":{"clientDataJSON":{"type":"string"},"authenticatorData":{"type":"string"},"signature":{"type":"string"},"userHandle":{"type":["string","null"]}}},"extensions":{"type":"object","additionalProperties":true}}});
     schemas["Approval"]["properties"]["assertion"] =
         json!({"$ref":"#/components/schemas/Assertion"});
@@ -207,6 +209,19 @@ fn bot_paths(spec: &mut Value) {
     for method in ["get", "post"] {
         path[method]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","additionalProperties":true,"description":"Durable pending Phase 6 recipe request or status. Never an approval or installation."});
     }
+}
+
+fn mcp_schemas(schemas: &mut Value) {
+    let mcp_entry = json!({"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["type","url"],"properties":{"type":{"const":"remote"},"url":{"type":"string","maxLength":512},"sse":{"type":"boolean"},"env_names":{"type":"array","maxItems":1,"items":{"type":"string"}}}},
+        {"type":"object","additionalProperties":false,"required":["type","command"],"properties":{"type":{"const":"stdio"},"command":{"type":"string","maxLength":240},"args":{"type":"array","maxItems":32,"items":{"type":"string"}},"env_names":{"type":"array","maxItems":32,"items":{"type":"string"}}}},
+        {"type":"object","additionalProperties":false,"required":["type","package"],"properties":{"type":{"const":"catalog"},"package":{"type":"string","enum":["clock","workspace-info"]}}}
+    ]});
+    let workspace_mcp = json!({"type":"object","maxProperties":256,"additionalProperties":{"type":"object","maxProperties":16,"additionalProperties":mcp_entry}});
+    schemas["InstructionEdit"]["properties"]["workspace_mcp"] = workspace_mcp.clone();
+    schemas["Instructions"]["properties"]["workspace_mcp"] = workspace_mcp;
+    schemas["Instructions"]["properties"]["mcp_catalog"] =
+        json!({"type":"array","items":{"type":"object","additionalProperties":{"type":"string"}}});
 }
 
 #[cfg(test)]

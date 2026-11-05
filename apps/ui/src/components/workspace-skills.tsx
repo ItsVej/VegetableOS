@@ -27,6 +27,7 @@ export function targetSkill(skill: Skill, workspace: string, enabled: boolean): 
 export function sourceEdit(config: Configuration) {
   return {
     agents: config.agents,
+    ...(config.workspace_mcp === undefined ? {} : { workspace_mcp: config.workspace_mcp }),
     revision: config.revision,
     ...(config.workspace_agents === undefined ? {} : { workspace_agents: config.workspace_agents }),
     skills: config.skills.map(

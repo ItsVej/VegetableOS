@@ -74,6 +74,31 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
       }
       assert.equal(statSync(join(root, "etc/vegetableos/fleet-instructions/AGENTS.md")).mode & 0o777, 0o644);
     }
+    // A guest-controlled malformed harness file must not prevent instruction
+    // delivery/startup, and missing template binaries must be visible warnings.
+    assert.ok(JSON.parse(run().stdout).warnings.some((w) => w.includes("MCP")));
+    writeFileSync(join(root, "usr/local/bin/veg-guest"), "#!/bin/sh\n", { mode: 0o755 });
+    const broken = join(root, "home/ubuntu/.codex/config.toml");
+    writeFileSync(broken, "broken [");
+    const warned = run();
+    assert.equal(warned.status, 0, warned.stderr);
+    assert.ok(JSON.parse(warned.stdout).warnings.some((w) => w.includes("MCP")));
+    assert.equal(readFileSync(broken, "utf8"), "broken [");
+    assert.ok(readFileSync(join(root, "workspace/AGENTS.md"), "utf8").includes("OWNER GUIDANCE"));
+    assert.equal(
+      readFileSync(join(root, "etc/vegetableos/skills/fleet-review/nested/file"), "utf8"),
+      "hello",
+    );
+    for (const [path, content] of [
+      ["home/ubuntu/.claude.json", "[".repeat(200000)],
+      ["home/ubuntu/.codex/config.toml", `a=${"[".repeat(200000)}`],
+    ]) {
+      writeFileSync(join(root, path), content);
+      const nested = run();
+      assert.equal(nested.status, 0, nested.stderr);
+      assert.ok(JSON.parse(nested.stdout).warnings.some((w) => w.includes("MCP")));
+      assert.equal(readFileSync(join(root, path), "utf8"), content);
+    }
     rmSync(join(root, "workspace/AGENTS.md"));
     mkdirSync(join(root, "workspace/AGENTS.md"));
     writeFileSync(join(root, "workspace/AGENTS.md/kept"), "keep me");

@@ -13,6 +13,7 @@ COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 # Keep the complete workspace graph: narrowing members invalidates --locked as
 # shared dependencies grow. Only the requested binaries are compiled and shipped.
 COPY crates/ crates/
+COPY catalog/mcp/ catalog/mcp/
 COPY xtask/ xtask/
 COPY deploy/cloudflared/ deploy/cloudflared/
 # veg-common embeds the pinned release keys at compile time.

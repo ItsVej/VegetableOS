@@ -16,6 +16,12 @@ crates/*/*
 !crates/**/Cargo.toml
 !crates/**/src/
 !crates/**/src/**
+!catalog/
+catalog/*
+!catalog/mcp/
+catalog/mcp/*
+!catalog/mcp/catalog.json
+!catalog/mcp/reference.py
 # Production include_str! sources outside src/.
 !crates/veg-node/assistant-check.py
 !xtask/

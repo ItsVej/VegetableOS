@@ -51,6 +51,10 @@ fn inventory_and_arguments_are_closed() {
         "instructions",
         "skills_edit",
         "agents_edit",
+        "workspace-mcp-list",
+        "workspace-mcp-add",
+        "workspace-mcp-remove",
+        "mcp_edit",
     ] {
         assert!(command(name, json!({"node":"local"})).is_err());
     }

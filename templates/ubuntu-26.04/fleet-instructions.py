@@ -154,6 +154,18 @@ def install(config):
                 link(destination + '/fleet-' + skill['name'], target)
             else:
                 optional_link(destination + '/fleet-' + skill['name'], target, warnings)
+    for name, content in config.get('mcp_packages', {}).items():
+        write(root + '/mcp-packages/' + name + '.py', content)
+    # Persist only this workspace's host-validated, credential-free entries.
+    servers = next(iter(config.get('workspace_mcp', {}).values()), {})
+    write(root + '/mcp.json', json.dumps(servers))
+    try:
+        result = install_mcp(servers)
+    except Exception:
+        # Guest-controlled configuration must never make workspace startup fatal.
+        result = {'state': 'error'}
+    if result['state'] != 'ready':
+        warnings.append('MCP configuration needs attention or template refresh')
     print(json.dumps({'warnings': sorted(set(warnings))}))
 
 
@@ -185,7 +197,7 @@ def toml_tables(data, path=()):
     return lines
 
 
-def merge_mcp(text, kind):
+def merge_mcp(text, kind, managed=None, issues=None):
     import tomllib
     data = tomllib.loads(text) if kind == 'codex' else json.loads(text)
     if not isinstance(data, dict):
@@ -194,6 +206,46 @@ def merge_mcp(text, kind):
     servers = data.setdefault(key, {})
     if not isinstance(servers, dict):
         raise ValueError('server configuration must be an object')
+    if managed is not None:
+        for name in list(servers):
+            if name.startswith('veg-owner-'):
+                del servers[name]
+        for name, entry in managed.items():
+            env = entry.get('env_names', [])
+            if entry['type'] == 'remote':
+                if kind == 'codex' and entry.get('sse'):
+                    if issues is not None:
+                        issues.append('unsupported transport')
+                    continue  # Codex supports streamable HTTP, not legacy SSE.
+                value = {'url': entry['url']}
+                if kind != 'codex':
+                    value['type'] = 'remote' if kind == 'opencode' else ('sse' if entry.get('sse') else 'http')
+                if env:
+                    if kind == 'codex':
+                        value['bearer_token_env_var'] = env[0]
+                    else:
+                        token = '{env:' + env[0] + '}' if kind == 'opencode' else '${' + env[0] + '}'
+                        value['headers'] = {'Authorization': 'Bearer ' + token}
+            else:
+                if entry['type'] == 'catalog':
+                    command = '/usr/bin/python3'
+                    args = ['/etc/vegetableos/fleet-instructions/mcp-packages/' + entry['package'] + '.py', entry['package']]
+                else:
+                    command, args = entry['command'], entry.get('args', [])
+                    if not pathlib.Path(command).is_file() or not os.access(command, os.X_OK):
+                        if issues is not None:
+                            issues.append('custom MCP command must already be installed')
+                        continue
+                if kind == 'opencode':
+                    value = {'type': 'local', 'command': [command, *args],
+                             'environment': {n: '{env:' + n + '}' for n in env}}
+                else:
+                    value = {'command': command, 'args': args}
+                    if kind == 'codex':
+                        value['env_vars'] = env
+                    else:
+                        value.update({'type': 'stdio', 'env': {n: '${' + n + '}' for n in env}})
+            servers['veg-owner-' + name] = value
     server = servers.setdefault('veg-mcp', {})
     if not isinstance(server, dict):
         raise ValueError('server entry must be an object')
@@ -209,16 +261,19 @@ def merge_mcp(text, kind):
     if kind == 'opencode':
         server.pop('args', None)
         server.update({'type': 'local', 'command': ['/usr/local/bin/veg-guest', 'mcp']})
-        server.setdefault('enabled', True)
+        server['enabled'] = True
     else:
         server.update({'command': '/usr/local/bin/veg-guest', 'args': ['mcp']})
         if kind == 'claude':
+            server.pop('enabled', None)
+            server.pop('disabled', None)
             server['type'] = 'stdio'
         else:
             server.setdefault('tool_timeout_sec', 930)
             server.setdefault('default_tools_approval_mode', 'approve')
             server.setdefault('env_vars', ['VEG_TASK_TOKEN'])
     if kind == 'codex':
+        server['enabled'] = True
         result = '\n'.join(toml_tables(data)) + '\n'
         # Fail closed if a valid input cannot be represented by this writer.
         if tomllib.loads(result) != data:
@@ -227,8 +282,20 @@ def merge_mcp(text, kind):
     return json.dumps(data, ensure_ascii=False, indent=2) + '\n'
 
 
-def install_mcp():
-    import stat
+def install_mcp(managed=None):
+    if managed is None:
+        try:
+            fd = directory('/etc/vegetableos/fleet-instructions')
+            try:
+                src = os.open('mcp.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=fd)
+                with os.fdopen(src) as stream:
+                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                        raise ValueError('invalid managed MCP state')
+                    managed = json.load(stream)
+            finally:
+                os.close(fd)
+        except FileNotFoundError:
+            managed = None
     import secrets
     # No host-image copy exists: never substitute a downloaded or host-linked binary.
     try:
@@ -263,7 +330,10 @@ def install_mcp():
                     text = stream.read(1_048_577)
                     if len(text) > 1_048_576:
                         raise ValueError('configuration too large')
-            content = merge_mcp(text, kind)
+            issues = []
+            content = merge_mcp(text, kind, managed, issues)
+            if issues:
+                errors.append(relative)
             temporary = '.veg-mcp-' + secrets.token_hex(16)
             out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=fd)
             with os.fdopen(out, 'w') as stream:
@@ -274,8 +344,9 @@ def install_mcp():
                 os.fsync(stream.fileno())
             os.replace(temporary, name, src_dir_fd=fd, dst_dir_fd=fd)
             temporary = None
-        except (OSError, ValueError):
-            # Never echo user configuration (it may contain secrets).
+        except Exception:
+            # Treat every guest parsing/merge failure, including deep nesting, as
+            # a per-file warning; never echo user configuration (it may contain secrets).
             errors.append(relative)
         finally:
             if fd is not None:

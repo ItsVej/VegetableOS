@@ -55,6 +55,8 @@ pub struct Edit {
     revision: Option<String>,
     #[serde(default)]
     workspace_agents: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    workspace_mcp: Option<veg_common::workspace_mcp::Workspaces>,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -333,7 +335,7 @@ pub async fn read(State(s): State<Shared>) -> Result<Json<Value>, Error> {
         }
     }
     Ok(Json(
-        json!({"agents":config.agents,"skills":config.skills,"workspace_agents":config.workspace_agents,"revision":config.revision(),"machines":machines,"store_error":store_error}),
+        json!({"agents":config.agents,"skills":config.skills,"workspace_agents":config.workspace_agents,"workspace_mcp":config.workspace_mcp,"mcp_catalog":serde_json::from_str::<Value>(include_str!("../../../catalog/mcp/catalog.json")).unwrap_or(Value::Null),"revision":config.revision(),"machines":machines,"store_error":store_error}),
     ))
 }
 pub async fn edit(State(s): State<Shared>, Json(edit): Json<Edit>) -> Result<Json<Value>, Error> {
@@ -352,6 +354,7 @@ pub async fn edit(State(s): State<Shared>, Json(edit): Json<Edit>) -> Result<Jso
             .await
             .map_err(error)?
             .map_err(error)?;
+    audit_mcp(&config).map_err(error)?;
     save(&config).map_err(error)?;
     drop(guard);
     // The local node and remote agents use the same revision/retry bookkeeping.
@@ -387,9 +390,29 @@ fn replacement(
         agents: edit.agents,
         skills,
         workspace_agents: edit.workspace_agents.unwrap_or(old.workspace_agents),
+        workspace_mcp: edit.workspace_mcp.unwrap_or(old.workspace_mcp),
     };
     config.validate()?;
     Ok(config)
+}
+fn audit_mcp(config: &Config) -> Result<(), String> {
+    use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    let old = load().unwrap_or_default();
+    if serde_json::to_value(&old.workspace_mcp).map_err(|e| e.to_string())?
+        == serde_json::to_value(&config.workspace_mcp).map_err(|e| e.to_string())?
+    {
+        return Ok(());
+    }
+    // Write-ahead audit: a failed save may leave an attempted revision, never an unaudited change.
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .mode(0o600)
+        .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
+        .open("/var/lib/vegetableos-hub/workspace-mcp-audit.jsonl")
+        .map_err(|_| "cannot open MCP audit")?;
+    writeln!(file,"{}",json!({"event":"owner_workspace_mcp_save_attempt","time":crate::rollup::now(),"before":old.revision(),"after":config.revision(),"workspaces":config.workspace_mcp.keys().collect::<Vec<_>>()})).map_err(|_|"cannot write MCP audit")?;
+    file.sync_all().map_err(|_| "cannot sync MCP audit".into())
 }
 static EDIT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 type Cache = Option<(std::time::SystemTime, u64, Config)>;
@@ -550,6 +573,27 @@ mod tests {
         }
         let bad:Edit=serde_json::from_value(json!({"agents":"fleet","skills":[],"workspace_agents":{"node/demo":"x".repeat(65537)}})).unwrap();
         assert!(replacement(bad, updated, |_| panic!("no fetch")).is_err());
+    }
+    #[test]
+    fn workspace_mcp_preserved_or_explicitly_replaced() {
+        let old: Config = serde_json::from_value(json!({"agents":"fleet","skills":[],"workspace_mcp":{"node/demo":{"clock":{"type":"catalog","package":"clock"}}}})).unwrap();
+        let edit: Edit = serde_json::from_value(json!({"agents":"fleet","skills":[]})).unwrap();
+        assert_eq!(
+            replacement(edit, old.clone(), |_| panic!("no fetch"))
+                .unwrap()
+                .workspace_mcp
+                .len(),
+            1
+        );
+        let edit: Edit =
+            serde_json::from_value(json!({"agents":"fleet","skills":[],"workspace_mcp":{}}))
+                .unwrap();
+        assert!(
+            replacement(edit, old, |_| panic!("no fetch"))
+                .unwrap()
+                .workspace_mcp
+                .is_empty()
+        );
     }
     #[tokio::test]
     async fn stale_edits_are_rejected_before_fetch_or_save() {
@@ -808,7 +852,7 @@ mod authorization_tests {
                             .method(method)
                             .uri("/owner/instructions")
                             .header("content-type", "application/json")
-                            .body(axum::body::Body::from(r#"{"agents":"valid","skills":[]}"#))
+                            .body(axum::body::Body::from(r#"{"agents":"valid","skills":[],"workspace_mcp":{"node/demo":{"clock":{"type":"catalog","package":"clock"}}}}"#))
                             .unwrap(),
                     )
                     .await

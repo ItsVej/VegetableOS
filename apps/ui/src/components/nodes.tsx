@@ -1,3 +1,4 @@
+import { WorkspaceMcp } from "./workspace-mcp";
 import { WorkspaceAgents } from "./workspace-agents";
 import { WorkspaceSkills } from "./workspace-skills";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -498,6 +499,7 @@ function WorkspaceSetup({ target }: { target: string }) {
         <>
           <WorkspaceSkills workspace={target} />
           <WorkspaceAgents workspace={target} />
+          <WorkspaceMcp workspace={target} />
         </>
       )}
     </details>

@@ -126,6 +126,84 @@
             },
             "maxProperties": 256,
             "type": "object"
+          },
+          "workspace_mcp": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "env_names": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 1,
+                        "type": "array"
+                      },
+                      "sse": {
+                        "type": "boolean"
+                      },
+                      "type": {
+                        "const": "remote"
+                      },
+                      "url": {
+                        "maxLength": 512,
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "url"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "args": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      "command": {
+                        "maxLength": 240,
+                        "type": "string"
+                      },
+                      "env_names": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      "type": {
+                        "const": "stdio"
+                      }
+                    },
+                    "required": ["type", "command"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "package": {
+                        "enum": ["clock", "workspace-info"],
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "catalog"
+                      }
+                    },
+                    "required": ["type", "package"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "maxProperties": 16,
+              "type": "object"
+            },
+            "maxProperties": 256,
+            "type": "object"
           }
         },
         "required": ["agents", "skills"],
@@ -142,6 +220,15 @@
               "type": "object"
             },
             "type": "object"
+          },
+          "mcp_catalog": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array"
           },
           "revision": {
             "type": "string"
@@ -160,6 +247,84 @@
             "additionalProperties": {
               "type": "string"
             },
+            "type": "object"
+          },
+          "workspace_mcp": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "env_names": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 1,
+                        "type": "array"
+                      },
+                      "sse": {
+                        "type": "boolean"
+                      },
+                      "type": {
+                        "const": "remote"
+                      },
+                      "url": {
+                        "maxLength": 512,
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "url"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "args": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      "command": {
+                        "maxLength": 240,
+                        "type": "string"
+                      },
+                      "env_names": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      "type": {
+                        "const": "stdio"
+                      }
+                    },
+                    "required": ["type", "command"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "package": {
+                        "enum": ["clock", "workspace-info"],
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "catalog"
+                      }
+                    },
+                    "required": ["type", "package"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "maxProperties": 16,
+              "type": "object"
+            },
+            "maxProperties": 256,
             "type": "object"
           }
         },

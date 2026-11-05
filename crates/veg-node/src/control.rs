@@ -189,6 +189,20 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "update-undo"
                 | "update-status"
         ),
+        [verb, workspace] if verb == "workspace-mcp-list" => {
+            crate::workspace::validate_name(workspace).is_ok()
+        }
+        [verb, workspace, name] if verb == "workspace-mcp-remove" => {
+            crate::workspace::validate_name(workspace).is_ok()
+                && veg_common::workspace_mcp::name(name)
+        }
+        [verb, workspace, name, entry] if verb == "workspace-mcp-add" => {
+            crate::workspace::validate_name(workspace).is_ok()
+                && veg_common::workspace_mcp::name(name)
+                && entry.len() < 16384
+                && serde_json::from_str::<veg_common::workspace_mcp::Server>(entry)
+                    .is_ok_and(|s| s.validate().is_ok())
+        }
         [verb, body] if verb == "instructions-sync" => {
             body.len() < 1024 * 1024
                 && serde_json::from_str::<veg_common::instructions::Config>(body)

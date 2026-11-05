@@ -20,6 +20,7 @@ test("start-time MCP merge preserves settings, is idempotent, leaves parse failu
   try {
     const source = readFileSync("templates/ubuntu-26.04/fleet-instructions.py", "utf8");
     const script = source
+      .replaceAll("'/etc/", `'${root}/etc/`)
       .replaceAll("'/usr/", `'${root}/usr/`)
       .replaceAll("'/home/", `'${root}/home/`)
       .replace('HOME = "/home/ubuntu"', `HOME = "${root}/home/ubuntu"`)
@@ -94,6 +95,7 @@ test("start-time MCP merge preserves settings, is idempotent, leaves parse failu
       default_tools_approval_mode: "approve",
       env_vars: ["VEG_TASK_TOKEN", "CUSTOM"],
       custom: true,
+      enabled: true,
     });
     const opencode = JSON.parse(once[1]);
     assert.equal(opencode.theme, "custom");
@@ -102,7 +104,7 @@ test("start-time MCP merge preserves settings, is idempotent, leaves parse failu
       stale: true,
       type: "local",
       command: [join(root, "usr/local/bin/veg-guest"), "mcp"],
-      enabled: false,
+      enabled: true,
       environment: { KEEP: "yes" },
     });
     assert.deepEqual(JSON.parse(once[2]).preferences, { mode: "user" });
@@ -151,4 +153,40 @@ test("start-time MCP merge preserves settings, is idempotent, leaves parse failu
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("owner MCP entries generate per-harness configs, remove only managed names and restore veg-mcp", () => {
+  const source = readFileSync("templates/ubuntu-26.04/fleet-instructions.py", "utf8");
+  const code = `${source.split("if __name__ == '__main__':")[0]}
+import tomllib
+managed = {'clock': {'type':'catalog','package':'clock'}, 'web': {'type':'remote','url':'https://example.com/mcp','env_names':['API_KEY']}, 'local': {'type':'stdio','command':'/usr/bin/python3','args':[],'env_names':['TOKEN']}}
+for kind, key in [('codex','mcp_servers'), ('opencode','mcp'), ('claude','mcpServers')]:
+    old = '[mcp_servers.custom]\\ncommand="keep"\\n[mcp_servers.veg-mcp]\\nenabled=false\\n' if kind == 'codex' else json.dumps({key:{'custom':{'command':'keep'},'veg-mcp':{'enabled':False}}})
+    merged = merge_mcp(old, kind, managed)
+    parsed = tomllib.loads(merged) if kind == 'codex' else json.loads(merged)
+    servers = parsed[key]
+    assert servers['custom']['command'] == 'keep'
+    assert servers['veg-mcp'].get('enabled', True)
+    assert servers['veg-owner-web']['url'] == 'https://example.com/mcp'
+    assert 'API_KEY' in str(servers['veg-owner-web'])
+    sse = merge_mcp(merged, kind, {'events': {'type':'remote','url':'https://example.com/sse','sse':True}})
+    sse_servers = (tomllib.loads(sse) if kind == 'codex' else json.loads(sse))[key]
+    assert ('veg-owner-events' in sse_servers) == (kind != 'codex')
+    if kind == 'claude':
+        assert sse_servers['veg-owner-events']['type'] == 'sse'
+    assert 'clock.py' in str(servers['veg-owner-clock'])
+    assert 'TOKEN' in str(servers['veg-owner-local'])
+    removed = merge_mcp(merged, kind, {})
+    parsed = tomllib.loads(removed) if kind == 'codex' else json.loads(removed)
+    assert set(parsed[key]) == {'custom','veg-mcp'}
+    assert merge_mcp(merged, kind, managed) == merged
+issues = []
+merged = json.loads(merge_mcp('{}','claude',{'x':{'type':'stdio','command':'/not-installed','args':[]},'web':{'type':'remote','url':'https://example.com/mcp'}},issues))
+assert 'veg-owner-x' not in merged['mcpServers']
+assert 'veg-owner-web' in merged['mcpServers']
+assert 'veg-mcp' in merged['mcpServers']
+assert issues
+`;
+  const run = spawnSync("python3", ["-c", code], { encoding: "utf8" });
+  assert.equal(run.status, 0, run.stderr);
 });

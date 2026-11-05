@@ -7,6 +7,8 @@ pub struct Config {
     pub agents: String,
     pub skills: Vec<Skill>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub workspace_mcp: crate::workspace_mcp::Workspaces,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub workspace_agents: BTreeMap<String, String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -82,6 +84,7 @@ impl Config {
     #[must_use]
     pub fn for_workspace(&self, target: &str) -> Self {
         let mut config = self.clone();
+        config.workspace_mcp.retain(|t, _| t == target);
         config.workspace_agents.retain(|t, _| t == target);
         config.skills.retain(|s| {
             !s.excluded_workspaces.iter().any(|t| t == target)
@@ -101,6 +104,20 @@ impl Config {
     pub fn validate(&self) -> Result<(), String> {
         if self.agents.len() > 65536 || self.skills.len() > 16 {
             return Err("instructions limit exceeded".into());
+        }
+        if self.workspace_mcp.len() > 256 {
+            return Err("too many MCP workspaces".into());
+        }
+        for (target, servers) in &self.workspace_mcp {
+            if !workspace_target(target) || servers.len() > 16 {
+                return Err("invalid MCP workspace".into());
+            }
+            for (name, server) in servers {
+                if !crate::workspace_mcp::name(name) {
+                    return Err("invalid or reserved MCP name".into());
+                }
+                server.validate()?;
+            }
         }
         let mut names = std::collections::BTreeSet::new();
         let mut total = self.agents.len();
@@ -168,6 +185,30 @@ impl Config {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn mcp_is_scoped_bounded_and_reserved() {
+        let mut config = Config::default();
+        for target in ["node/demo", "other/demo"] {
+            config.workspace_mcp.insert(
+                target.into(),
+                BTreeMap::from([(
+                    "clock".into(),
+                    crate::workspace_mcp::Server::Catalog {
+                        package: "clock".into(),
+                    },
+                )]),
+            );
+        }
+        config.validate().unwrap();
+        assert_eq!(config.for_workspace("node/demo").workspace_mcp.len(), 1);
+        config.workspace_mcp.get_mut("node/demo").unwrap().insert(
+            "veg-mcp".into(),
+            crate::workspace_mcp::Server::Catalog {
+                package: "clock".into(),
+            },
+        );
+        assert!(config.validate().is_err());
+    }
     #[test]
     fn workspace_agents_are_optional_bounded_and_private() {
         let mut config: Config =

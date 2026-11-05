@@ -81,3 +81,5 @@ fn work_prompt_bounds_and_controls() {
     assert!(valid_work_prompt(&"x".repeat(8192)));
     assert!(!valid_work_prompt(&"x".repeat(8193)));
 }
+
+pub mod workspace_mcp;

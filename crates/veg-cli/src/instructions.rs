@@ -4,12 +4,15 @@ use std::{io::Read, os::unix::fs::PermissionsExt};
 const USAGE: &str = "veg workspace skills list|add <source.json>|update <source.json>|remove <name> --hub https://canopy.example --session <cookie-header-file>";
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    run_setup(args, false)
+    run_setup(args, "skills")
 }
 pub fn run_agents(args: &[String]) -> Result<(), String> {
-    run_setup(args, true)
+    run_setup(args, "agents")
 }
-fn run_setup(args: &[String], agents: bool) -> Result<(), String> {
+pub fn run_mcp(args: &[String]) -> Result<(), String> {
+    run_setup(args, "mcp")
+}
+fn run_setup(args: &[String], kind: &str) -> Result<(), String> {
     let mut positional = Vec::new();
     let mut hub = None;
     let mut session = None;
@@ -76,7 +79,11 @@ fn run_setup(args: &[String], agents: bool) -> Result<(), String> {
     let mut config: Value =
         serde_json::from_slice(&bytes).map_err(|_| "invalid owner API response")?;
     strip_files(&mut config);
-    if agents {
+    if kind == "mcp" {
+        if mcp_change(&mut config, &positional)? {
+            return Ok(());
+        }
+    } else if kind == "agents" {
         if agents_change(&mut config, &positional)? {
             return Ok(());
         }
@@ -84,7 +91,7 @@ fn run_setup(args: &[String], agents: bool) -> Result<(), String> {
         return Ok(());
     }
     // Cached file contents are host-owned and never accepted in the owner edit API.
-    let body = json!({"agents":config["agents"],"skills":config["skills"],"revision":config["revision"],"workspace_agents":config.get("workspace_agents").cloned().unwrap_or_else(||json!({}))});
+    let body = json!({"agents":config["agents"],"skills":config["skills"],"revision":config["revision"],"workspace_mcp":config.get("workspace_mcp").cloned().unwrap_or_else(||json!({})),"workspace_agents":config.get("workspace_agents").cloned().unwrap_or_else(||json!({}))});
     agent
         .post(endpoint)
         .header("Cookie", cookie)
@@ -99,6 +106,54 @@ fn run_setup(args: &[String], agents: bool) -> Result<(), String> {
         })?;
     println!("Saved. Stopped workspaces apply on start; offline machines sync on reconnect.");
     Ok(())
+}
+fn mcp_change(config: &mut Value, args: &[&str]) -> Result<bool, String> {
+    let usage = "veg workspace mcp list <node/workspace> | add <node/workspace> <name> <entry.json> | remove <node/workspace> <name> --hub <https-origin> --session <cookie-file>";
+    let target = match args {
+        ["list", t] | ["remove", t, _] | ["add", t, _, _] => *t,
+        _ => return Err(usage.into()),
+    };
+    if !veg_common::instructions::workspace_target(target) {
+        return Err("invalid workspace target".into());
+    }
+    if args[0] == "list" {
+        println!(
+            "veg-mcp (built-in, always present)\n{}",
+            config["workspace_mcp"][target]
+        );
+        return Ok(true);
+    }
+    if !veg_common::workspace_mcp::name(args[2]) {
+        return Err("invalid or reserved MCP name".into());
+    }
+    if config.get("workspace_mcp").is_none() {
+        config["workspace_mcp"] = json!({});
+    }
+    if config["workspace_mcp"].get(target).is_none() {
+        config["workspace_mcp"][target] = json!({});
+    }
+    if args[0] == "add" {
+        let mut text = String::new();
+        std::fs::File::open(args[3])
+            .map_err(|_| "cannot open MCP entry")?
+            .take(16385)
+            .read_to_string(&mut text)
+            .map_err(|_| "cannot read MCP entry")?;
+        if text.len() > 16384 {
+            return Err("MCP entry too large".into());
+        }
+        let entry: veg_common::workspace_mcp::Server =
+            serde_json::from_str(&text).map_err(|_| "invalid credential-free MCP entry")?;
+        entry.validate()?;
+        config["workspace_mcp"][target][args[2]] =
+            serde_json::to_value(entry).map_err(|_| "invalid MCP entry")?;
+    } else {
+        config["workspace_mcp"][target]
+            .as_object_mut()
+            .ok_or("invalid MCP response")?
+            .remove(args[2]);
+    }
+    Ok(false)
 }
 fn skills_change(config: &mut Value, positional: &[&str]) -> Result<bool, String> {
     if positional == ["list"] {
@@ -208,6 +263,26 @@ fn strip_files(config: &mut Value) {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_mcp_add_remove_and_builtin_guard() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), r#"{"type":"catalog","package":"clock"}"#).unwrap();
+        let mut config =
+            json!({"workspace_mcp":{"other/demo":{"keep":{"type":"catalog","package":"clock"}}}});
+        mcp_change(
+            &mut config,
+            &["add", "node/demo", "clock", file.path().to_str().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(
+            config["workspace_mcp"]["node/demo"]["clock"]["package"],
+            "clock"
+        );
+        assert!(mcp_change(&mut config, &["remove", "node/demo", "veg-mcp"]).is_err());
+        mcp_change(&mut config, &["remove", "node/demo", "clock"]).unwrap();
+        assert_eq!(config["workspace_mcp"]["node/demo"], json!({}));
+        assert!(config["workspace_mcp"]["other/demo"].get("keep").is_some());
+    }
     #[test]
     fn workspace_agents_set_show_clear_and_limits() {
         let file = tempfile::NamedTempFile::new().unwrap();

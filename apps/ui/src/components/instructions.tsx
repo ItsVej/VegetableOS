@@ -1,3 +1,4 @@
+import type { McpEntry } from "./workspace-mcp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { request } from "@/lib/api";
@@ -14,6 +15,8 @@ export type Skill = {
 export type Configuration = {
   agents: string;
   workspace_agents?: Record<string, string>;
+  workspace_mcp?: Record<string, Record<string, McpEntry>>;
+  mcp_catalog?: { name: string; version: string }[];
   skills: Skill[];
   machines: Record<string, { revision?: string; status?: string; error?: string }>;
   revision: string;

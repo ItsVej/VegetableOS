@@ -7,6 +7,9 @@ pub const BEGIN_WORKSPACE: &str = "# BEGIN VegetableOS workspace ";
 pub const END_WORKSPACE: &str = "# END VegetableOS workspace ";
 
 pub fn run(args: &[String]) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("mcp") {
+        return crate::instructions::run_mcp(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("agents-md") {
         return crate::instructions::run_agents(&args[1..]);
     }

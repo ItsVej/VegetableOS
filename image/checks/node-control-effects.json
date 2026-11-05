@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "59096a157d48e1e94322e2d2898e5f47bfee8c54f77de45fe41e2b48c44cb098",
+  "grammar_sha256": "a907e83c5f53681d90ee6e53840e4efe7999ebd2fe53fc9b11c75a553f6782b4",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -516,7 +516,8 @@
       "writes": [
         "/run/vegetableos/operation.lock",
         "/var/lib/vegetableos/instructions.json",
-        "/var/lib/vegetableos/.tmp<random>"
+        "/var/lib/vegetableos/.tmp<random>",
+        "/var/lib/vegetableos/instructions.audit.jsonl"
       ],
       "services": [],
       "kernel_modules": [],
@@ -622,6 +623,34 @@
       "kernel_modules": [],
       "sysctl_writes": [],
       "validation": "Read-only Incus query without the lifecycle lock; at most 50 workspace names and states. Obsolete mappings are removed at fleet-agent startup or first start_work, never by status polling."
+    },
+    "workspace-mcp-add": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/instructions.json",
+        "/var/lib/vegetableos/.tmp<random>",
+        "/var/lib/vegetableos/instructions.audit.jsonl"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-mcp-remove": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/instructions.json",
+        "/var/lib/vegetableos/.tmp<random>",
+        "/var/lib/vegetableos/instructions.audit.jsonl"
+      ],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-mcp-list": {
+      "writes": ["/run/vegetableos/operation.lock"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
     }
   },
   "boot_only": {
