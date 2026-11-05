@@ -121,7 +121,7 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"][path]["post"]["responses"]["200"]["content"]["application/json"]["schema"] =
         json!({"$ref":"#/components/schemas/Pending"});
     spec["paths"]["/owner/nodes/{node}/start-work"]["get"]["responses"]["200"]["content"]["application/json"]
-        ["schema"] = json!({"type":"object","additionalProperties":true,"description":"Host-computed defaults, capacity, workspaces and setup guidance. Contains no credentials."});
+        ["schema"] = json!({"type":"object","additionalProperties":true,"properties":{"frozen":{"type":["boolean","null"],"description":"Read-only node containment state. Null or missing means unknown; keep Thaw reachable."}},"description":"Host-computed defaults, capacity, workspaces and setup guidance. Contains no credentials."});
     for path in [
         "/owner/nodes/{node}/model-login",
         "/owner/nodes/{node}/model-login/cancel",

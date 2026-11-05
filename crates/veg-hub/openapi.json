@@ -1924,6 +1924,12 @@
                 "schema": {
                   "additionalProperties": true,
                   "description": "Host-computed defaults, capacity, workspaces and setup guidance. Contains no credentials.",
+                  "properties": {
+                    "frozen": {
+                      "description": "Read-only node containment state. Null or missing means unknown; keep Thaw reachable.",
+                      "type": ["boolean", "null"]
+                    }
+                  },
                   "type": "object"
                 }
               }

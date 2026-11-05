@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { UpdateNotice, Updates, updateStatus } from "./updates";
+import { UpdateBadge, Updates, updateStatus } from "./updates";
 
 it("prepares a batch only for selected machines and sends no assertion", async () => {
   const fetch = vi.fn(async (_path: string, options?: RequestInit) => ({
@@ -21,6 +21,16 @@ it("prepares a batch only for selected machines and sends no assertion", async (
                 progress: { state: "available" },
               },
             },
+            {
+              node: "node-b",
+              name: "Broccoli",
+              result: {
+                current_version: "v1",
+                available: true,
+                target: { version: "v2" },
+                progress: { state: "available" },
+              },
+            },
           ],
   }));
   vi.stubGlobal("fetch", fetch);
@@ -30,7 +40,10 @@ it("prepares a batch only for selected machines and sends no assertion", async (
     </QueryClientProvider>,
   );
   expect(await screen.findByLabelText("XPS")).toBeChecked();
-  fireEvent.click(screen.getByRole("button", { name: "Update all machines" }));
+  fireEvent.click(screen.getByText("Choose machines"));
+  fireEvent.click(screen.getByLabelText("Broccoli"));
+  expect(screen.getByRole("button", { name: "Update selected machines" })).toBeEnabled();
+  fireEvent.click(screen.getByRole("button", { name: "Update selected machines" }));
   await waitFor(() =>
     expect(fetch.mock.calls.some(([url, opts]) => url === "/owner/updates" && opts?.method === "POST")).toBe(
       true,
@@ -39,6 +52,10 @@ it("prepares a batch only for selected machines and sends no assertion", async (
   const call = fetch.mock.calls.find(([, opts]) => opts?.method === "POST");
   expect(JSON.parse(String(call?.[1]?.body))).toEqual({ nodes: ["node-a"] });
   expect(await screen.findByText(/Ready to review/)).toBeVisible();
+  expect(screen.getByRole("link", { name: "Review update approval →" })).toHaveAttribute(
+    "href",
+    "/settings/approvals",
+  );
 });
 
 it("shows release availability and lifecycle outcomes without raw available progress", () => {
@@ -83,19 +100,49 @@ it("shows stopped rollout errors and prevents selecting a kept staged image", as
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <>
-        <UpdateNotice />
+        <UpdateBadge />
         <Updates />
       </>
     </QueryClientProvider>,
   );
-  fireEvent.click(screen.getByText("Choose machines"));
   expect(await screen.findByText("Needs inspection: staged image kept")).toBeVisible();
   expect(screen.getByText("Rollout: stopped")).toBeVisible();
   expect(screen.getAllByText(/^Rollout:/)).toHaveLength(1);
   expect(screen.getByText("UNDO FAILED on Carrot")).toBeVisible();
   expect(screen.getByText("Inspect staged deployment")).toBeVisible();
-  expect(screen.getByLabelText("Carrot")).toBeDisabled();
-  expect(screen.getByLabelText("Carrot")).not.toBeChecked();
-  expect(screen.getByRole("button", { name: "Update all machines" })).toBeDisabled();
-  expect(screen.queryByRole("link", { name: /Update available/ })).toBeNull();
+  expect(screen.queryByText("Choose machines")).toBeNull();
+  expect(screen.queryByText("Update available")).toBeNull();
+  expect(screen.queryByRole("button", { name: "Update all machines" })).toBeNull();
+  expect(screen.queryByText(/All machines are up to date/)).toBeNull();
+});
+
+it.each([false, true])("distinguishes current machines from a failed check (%s)", async (failed) => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => [
+        {
+          node: "one",
+          name: "Basil",
+          ...(failed
+            ? { error: "Machine unreachable" }
+            : { result: { current_version: "3.5.0", available: false, progress: { state: "healthy" } } }),
+        },
+      ],
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <UpdateBadge />
+      <Updates />
+    </QueryClientProvider>,
+  );
+  if (failed) {
+    expect(await screen.findByText("Machine unreachable")).toBeVisible();
+    expect(screen.queryByText(/All machines are up to date/)).toBeNull();
+  } else expect(await screen.findByText("All machines are up to date (version 3.5.0)")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Update all machines" })).toBeNull();
+  expect(screen.queryByText("Choose machines")).toBeNull();
+  expect(screen.queryByText("Update available")).toBeNull();
 });

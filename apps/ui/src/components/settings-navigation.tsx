@@ -1,3 +1,4 @@
+import { UpdateBadge } from "./updates";
 export function SettingsNavigation({ area }: { area: string }) {
   return (
     <nav className="settings-links" aria-label="Settings sections">
@@ -13,6 +14,7 @@ export function SettingsNavigation({ area }: { area: string }) {
           aria-current={area === id ? "page" : undefined}
         >
           {label}
+          {id === "machines" && <UpdateBadge />}
         </a>
       ))}
     </nav>

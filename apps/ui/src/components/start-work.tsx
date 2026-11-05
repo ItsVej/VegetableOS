@@ -11,6 +11,7 @@ import { DesktopConnectionGuide } from "./desktop-connection-guide";
 type State = "not started" | "in progress" | "done" | "unavailable";
 type Step = { state: State; reason: string; approval_pending?: boolean; update_required?: boolean };
 export type Setup = {
+  frozen?: boolean | null;
   orphan_repository_bindings?: { name: string; state: string; repository?: string; reason?: string }[];
   template: string;
   defaults: { size_gib: number; vcpu: number; memory_gib: number };

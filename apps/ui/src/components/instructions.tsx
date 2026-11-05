@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { request } from "@/lib/api";
+import { useMachineNames } from "./vegetables";
 import type { McpEntry } from "./workspace-mcp";
 import { Button } from "./ui/button";
 export type Skill = {
@@ -51,6 +52,7 @@ export function getAddSkillDisabledReason(
 
 export function Instructions() {
   const client = useQueryClient();
+  const machineName = useMachineNames();
   const query = useQuery({
     queryKey: ["instructions"],
     queryFn: async () => {
@@ -122,7 +124,7 @@ export function Instructions() {
         skills: [...config.skills, { name, repo, subpath: "", commit: "", enabled: true }],
       });
       setRepo("");
-      setStatus("");
+      setStatus("Added. Save to apply.");
     } catch (e) {
       setStatus(String(e));
     }
@@ -168,9 +170,6 @@ export function Instructions() {
                   {skill.name}
                 </label>
                 <p className="help">{skill.repo}</p>
-                <p className="help">
-                  Commit: <code>{skill.commit || "Resolved to the current commit when saved"}</code>
-                </p>
               </li>
             ))}
           </ul>
@@ -186,9 +185,6 @@ export function Instructions() {
           <Button variant="outline" disabled={!repo.trim()} onClick={add}>
             Add skill
           </Button>
-          <p className="help">
-            New skills use the repository’s current commit. The saved commit is shown above.
-          </p>
           <Button onClick={() => void save()}>{busy ? "Saving…" : "Save agent defaults"}</Button>
         </fieldset>
       )}
@@ -205,18 +201,17 @@ export function Instructions() {
         </Button>
       )}
       <p role="status">{status}</p>
-      <details>
-        <summary>Machine sync</summary>
-        <ul>
-          {Object.entries(query.data?.machines ?? {}).map(([node, result]) => (
-            <li key={node}>
-              {node}:{" "}
-              {result.error ??
-                (result.revision === query.data?.revision ? (result.status ?? "Synced") : "Pending sync")}
-            </li>
-          ))}
-        </ul>
-      </details>
+      {Object.entries(query.data?.machines ?? {}).some(
+        ([, result]) => result.error || result.revision !== query.data?.revision,
+      ) && (
+        <p className="help">
+          {Object.entries(query.data?.machines ?? {})
+            .filter(([, result]) => result.error || result.revision !== query.data?.revision)
+            .map(([node]) => machineName(node))
+            .join(", ")}{" "}
+          — defaults not picked up yet.
+        </p>
+      )}
     </section>
   );
 }

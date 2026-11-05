@@ -1,17 +1,19 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { request } from "@/lib/api";
 import { GitHubConnect } from "./github-connect";
 import type { Setup } from "./start-work";
 import { useLocation } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { RepositoryBinding } from "./repository-binding";
 import { T3Connect } from "./t3-connect";
 import { WorkspaceDelete } from "./workspace-delete";
 import { useIsHub, useWorkspace } from "./workspace-page";
+import { Button } from "./ui/button";
 import { WorkspaceUsage } from "./workspace-usage";
 
 export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; workspace: string }) {
   const { workspace } = useWorkspace(node, name);
+  const client = useQueryClient();
   const isHub = useIsHub(node);
   const status = useQuery({
     queryKey: ["start-work", node],
@@ -19,6 +21,21 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
     enabled: isHub,
     retry: false,
   });
+  const [refreshing, setRefreshing] = useState(false);
+  const [refreshStatus, setRefreshStatus] = useState("");
+  async function refreshPackages() {
+    setRefreshing(true);
+    setRefreshStatus("");
+    try {
+      await request("POST", "/owner/updates/packages", { node, workspace: name });
+      setRefreshStatus("Workspace packages updated. The workspace is stopped; start it when you are ready.");
+    } catch (error) {
+      setRefreshStatus(String(error));
+    } finally {
+      await client.invalidateQueries({ queryKey: ["start-work", node] });
+      setRefreshing(false);
+    }
+  }
   const ready = workspace !== undefined;
   const hash = useLocation({ select: (location) => location.hash });
   // "Delete workspace…" lands here, also from this tab; move focus so keyboard and screen-reader users know where they are.
@@ -84,6 +101,20 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
           <p>Optional tunnel for T3 mobile. Most owners never need it.</p>
         </div>
         <T3Connect node={node} workspace={workspace.name} enabled={Boolean(workspace.t3_connect)} />
+      </section>
+      <section className="panel" aria-labelledby="packages-title">
+        <div className="panel-head">
+          <h2 id="packages-title">Update workspace packages</h2>
+          <p>
+            A checkpoint comes first. Then the workspace stops and its system disk is replaced from a verified
+            signed release. Only /workspace is kept; files and sign-ins elsewhere on the system disk are
+            replaced. Stop active tasks first.
+          </p>
+        </div>
+        <Button variant="outline" disabled={refreshing} onClick={() => void refreshPackages()}>
+          {refreshing ? "Updating workspace packages…" : "Update workspace packages"}
+        </Button>
+        <p role="status">{refreshStatus}</p>
       </section>
       <section className="panel" aria-labelledby="usage-title">
         <div className="panel-head">

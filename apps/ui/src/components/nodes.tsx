@@ -188,6 +188,13 @@ function MachineWork({ node }: { node: string }) {
 }
 function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void }) {
   const tasks = useTasks();
+  const paused = useQuery({
+    queryKey: ["paused-tasks", node],
+    queryFn: () => api.get("/owner/nodes/{node}/paused-tasks", node),
+    retry: false,
+    refetchInterval: 30000,
+  });
+
   const metrics = useQuery({
     queryKey: ["metrics", node],
     queryFn: () =>
@@ -237,6 +244,7 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
             {taskCount} {taskCount === 1 ? "task" : "tasks"}
           </span>
         )}
+        {Array.isArray(paused.data) && <span>{paused.data.length} paused</span>}
       </div>
     </div>
   );

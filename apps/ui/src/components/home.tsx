@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Assertion, api, type Queue, request } from "@/lib/api";
+import { useMachines } from "@/lib/machines";
 import { storedCredentialId } from "@/lib/passkey";
 import { SettingsNavigation } from "./settings-navigation";
 import { scrollToHashOnce } from "@/lib/scroll-once";
@@ -58,6 +59,29 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
   }, [area]);
   const machineName = useMachineNames();
   const credentialId = storedCredentialId();
+  const machines = useMachines();
+  const adoption = useQuery({
+    queryKey: ["adoption"],
+    queryFn: () => request("GET", "/owner/adoption") as Promise<{ state: string }[]>,
+    enabled: area === "machines",
+    retry: false,
+    refetchInterval: 15000,
+  });
+  const [welcomeOpen, setWelcomeOpen] = useState(false);
+  const welcomeRef = useRef<HTMLElement>(null);
+  const showWelcome =
+    welcomeOpen ||
+    machines.data?.length === 0 ||
+    (Array.isArray(adoption.data) &&
+      adoption.data.some((machine) =>
+        ["Discovered", "Awaiting approval", "Delivering", "Delivered"].includes(machine.state),
+      ));
+  useEffect(() => {
+    if (welcomeOpen) {
+      welcomeRef.current?.scrollIntoView({ behavior: "smooth" });
+      welcomeRef.current?.focus();
+    }
+  }, [welcomeOpen]);
   const [approvalStatus, setApprovalStatus] = useState("");
   const [approvalDiagnostics, setApprovalDiagnostics] = useState<string | null>(null);
   const [approvalLink, setApprovalLink] = useState<{ href: string; label: string } | null>(null);
@@ -97,7 +121,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
   const detailBackRef = useRef<HTMLButtonElement>(null);
   const detailRef = useRef<HTMLElement>(null);
   const lastSelectedTriggerRef = useRef<HTMLButtonElement | null>(null);
-  const previousSelection = useRef<string | null | undefined>(undefined);
+  const previousSelection = useRef<string | null>(null);
   const triggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const lastSelectedIndexRef = useRef<number>(-1);
 
@@ -137,9 +161,14 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
             <h1>Machines</h1>
             <Button
               variant="outline"
-              onClick={() =>
-                document.getElementById("welcome-machine")?.scrollIntoView({ behavior: "smooth" })
-              }
+              aria-expanded={showWelcome}
+              aria-controls="welcome-machine"
+              onClick={() => {
+                if (welcomeOpen) {
+                  welcomeRef.current?.scrollIntoView({ behavior: "smooth" });
+                  welcomeRef.current?.focus();
+                } else setWelcomeOpen(true);
+              }}
             >
               <Icon name="plus" />
               Welcome a machine
@@ -148,9 +177,11 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
           <Nodes
             fleetView
             welcome={
-              <section id="welcome-machine" className="card welcome-machine">
-                <Adoption credentialId={credentialId} />
-              </section>
+              showWelcome && (
+                <section id="welcome-machine" className="card welcome-machine" ref={welcomeRef} tabIndex={-1}>
+                  <Adoption credentialId={credentialId} />
+                </section>
+              )
             }
           />
           <Updates />
@@ -283,7 +314,10 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
           <Notifications />
           <section>
             <h2>Stop all work</h2>
-            <Panic run={() => api.post("/owner/panic")} />
+            <Panic
+              run={() => api.post("/owner/panic")}
+              onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}
+            />
           </section>
         </>
       )}

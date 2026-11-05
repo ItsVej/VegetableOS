@@ -7,11 +7,13 @@ export function Panic({
   run,
   compact = false,
   machineName,
+  onSettled,
 }: {
   node?: string;
   run: () => Promise<unknown>;
   compact?: boolean;
   machineName?: string;
+  onSettled?: () => void;
 }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,7 +43,9 @@ export function Panic({
         {!compact && (
           <span>
             Frost {machineName || node || "everything"}
-            <small>Stops every agent at once</small>
+            <small>
+              {node ? `Stops every agent on ${machineName || node}` : "Stops every agent at once"}
+            </small>
           </span>
         )}
       </Button>
@@ -88,10 +92,15 @@ export function Panic({
               status.current?.focus();
               try {
                 await run();
-                setMessage("Frost requested. Check each machine before assuming work has stopped.");
+                setMessage(
+                  node
+                    ? `Frost requested. Check ${machineName ?? node} before assuming its work has stopped.`
+                    : "Frost requested. Check each machine before assuming work has stopped.",
+                );
               } catch (e) {
                 setMessage(`Containment may be incomplete. Inspect every machine: ${String(e)}`);
               } finally {
+                onSettled?.();
                 setBusy(false);
               }
             }}

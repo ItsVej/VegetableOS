@@ -1353,6 +1353,9 @@ export interface paths {
           };
           content: {
             "application/json": {
+              /** @description Read-only node containment state. Null or missing means unknown; keep Thaw reachable. */
+              frozen?: boolean | null;
+            } & {
               [key: string]: unknown;
             };
           };

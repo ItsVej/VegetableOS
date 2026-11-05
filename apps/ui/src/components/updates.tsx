@@ -23,15 +23,16 @@ export type UpdateRow = {
 export const updatePlan = () => request("GET", "/owner/updates") as Promise<UpdateRow[]>;
 const selectableUpdate = (row: UpdateRow) =>
   row.result?.available && row.result.progress.state !== "undo_failed";
-export function UpdateNotice() {
-  const plan = useQuery({ queryKey: ["updates"], queryFn: updatePlan, retry: false, staleTime: 300000 });
-  return plan.data?.some(selectableUpdate) ? (
-    <li>
-      <a className="setup-update-notice" href="/settings/machines#updates">
-        <strong>Update available</strong>
-        <span>Review the latest VegetableOS release in Settings.</span>
-      </a>
-    </li>
+export function UpdateBadge() {
+  const plan = useQuery({
+    queryKey: ["updates"],
+    queryFn: updatePlan,
+    retry: false,
+    staleTime: 300000,
+    refetchInterval: 300000,
+  });
+  return Array.isArray(plan.data) && plan.data.some((row) => row && selectableUpdate(row)) ? (
+    <span className="update-badge">Update available</span>
   ) : null;
 }
 export function Updates() {
@@ -40,6 +41,7 @@ export function Updates() {
     queryKey: ["updates"],
     queryFn: updatePlan,
     retry: false,
+    staleTime: 300000,
     refetchInterval: 300000,
   });
   const machines = useQuery({
@@ -60,31 +62,26 @@ export function Updates() {
   const rollout = plan.data?.map((row) => row.result?.rollout ?? row.rollout).find(Boolean);
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
-  const [workspace, setWorkspace] = useState("");
-  const [node, setNode] = useState("");
-  const workspaceRows = useQuery({
-    queryKey: ["start-work", node],
-    queryFn: () =>
-      request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<{
-        workspaces: { name: string }[];
-      }>,
-    enabled: !!node,
-    retry: false,
-  });
-  async function act(packages = false) {
+  const current =
+    plan.data &&
+    plan.data.length > 0 &&
+    plan.data.every(
+      (row) =>
+        !row.error &&
+        row.result &&
+        !row.result.available &&
+        !row.result.progress.error &&
+        ["available", "healthy"].includes(row.result.progress.state),
+    );
+  const versions = [
+    ...new Set(plan.data?.flatMap((row) => (row.result ? [row.result.current_version] : [])) ?? []),
+  ];
+  async function act() {
     setBusy(true);
     setStatus("");
     try {
-      await request(
-        "POST",
-        packages ? "/owner/updates/packages" : "/owner/updates",
-        packages ? { node, workspace } : { nodes: selected },
-      );
-      setStatus(
-        packages
-          ? "Workspace packages updated."
-          : "Ready to review in Approvals. Every machine checks your passkey.",
-      );
+      await request("POST", "/owner/updates", { nodes: selected });
+      setStatus("Ready to review in Approvals. Every machine checks your passkey.");
       await client.invalidateQueries({ queryKey: ["updates"] });
     } catch (e) {
       setStatus(String(e));
@@ -92,6 +89,52 @@ export function Updates() {
       setBusy(false);
     }
   }
+  const machineRows = (
+    <div className="update-machines">
+      {plan.data?.map((row) => (
+        <article className="update-machine" key={row.node}>
+          {available.length > 1 && (
+            <input
+              type="checkbox"
+              aria-label={row.name}
+              disabled={!available.includes(row.node) || busy}
+              checked={selected.includes(row.node)}
+              onChange={(event) =>
+                setSelected(
+                  event.target.checked ? [...selected, row.node] : selected.filter((id) => id !== row.node),
+                )
+              }
+            />
+          )}
+          <VegIcon name={row.name} />
+          <div className="update-identity">
+            <strong>{row.name}</strong>
+            <p className="muted">
+              {machines.data?.find((m) => m.node === row.node)?.model ||
+                hardware.data?.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === row.node)?.model ||
+                "Hardware details unavailable"}
+            </p>
+          </div>
+          <div className="update-state">
+            {row.error ? (
+              <p role="alert">{row.error}</p>
+            ) : (
+              row.result && (
+                <>
+                  <span>{row.result.current_version}</span>
+                  <span className="state-pill">{updateStatus(row.result)}</span>
+                  {!["available", "healthy"].includes(row.result.progress.state) && (
+                    <p className="muted">{progressText(row.result.progress.state)}</p>
+                  )}
+                </>
+              )
+            )}
+            {row.result?.progress.error && <p role="alert">{row.result.progress.error}</p>}
+          </div>
+        </article>
+      ))}
+    </div>
+  );
   return (
     <section id="updates" aria-labelledby="updates-title">
       <div className="section-heading">
@@ -120,55 +163,24 @@ export function Updates() {
           ))}
         </div>
       )}
-      <details>
-        <summary>Choose machines</summary>
-        <div className="update-machines">
-          {plan.data?.map((row) => (
-            <article className="update-machine" key={row.node}>
-              <input
-                type="checkbox"
-                aria-label={row.name}
-                disabled={!available.includes(row.node) || busy}
-                checked={selected.includes(row.node)}
-                onChange={(event) =>
-                  setSelected(
-                    event.target.checked ? [...selected, row.node] : selected.filter((id) => id !== row.node),
-                  )
-                }
-              />
-              <VegIcon name={row.name} />
-              <div className="update-identity">
-                <strong>{row.name}</strong>
-                <p className="muted">
-                  {machines.data?.find((m) => m.node === row.node)?.model ||
-                    hardware.data?.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === row.node)?.model ||
-                    "Hardware details unavailable"}
-                </p>
-              </div>
-              <div className="update-state">
-                {row.error ? (
-                  <p role="alert">{row.error}</p>
-                ) : (
-                  row.result && (
-                    <>
-                      <span>{row.result.current_version}</span>
-                      <span className="state-pill">{updateStatus(row.result)}</span>
-                      {!["available", "healthy"].includes(row.result.progress.state) && (
-                        <p className="muted">{progressText(row.result.progress.state)}</p>
-                      )}
-                    </>
-                  )
-                )}
-                {row.result?.progress.error && <p role="alert">{row.result.progress.error}</p>}
-              </div>
-            </article>
-          ))}
-        </div>
-      </details>
+      {current ? (
+        <p role="status">
+          All machines are up to date ({versions.length === 1 ? "version" : "versions"} {versions.join(", ")})
+        </p>
+      ) : available.length > 1 ? (
+        <details>
+          <summary>Choose machines</summary>
+          {machineRows}
+        </details>
+      ) : (
+        machineRows
+      )}
       <div className="update-actions">
-        <Button disabled={busy || selected.length === 0} onClick={() => void act()}>
-          {selection === null ? "Update all machines" : "Update selected machines"}
-        </Button>
+        {available.length > 0 && (
+          <Button disabled={busy || selected.length === 0} onClick={() => void act()}>
+            {selection === null ? "Update all machines" : "Update selected machines"}
+          </Button>
+        )}
         {release && (
           <a
             href={`https://github.com/ItsVej/VegetableOS/releases/tag/${encodeURIComponent(release)}`}
@@ -180,46 +192,7 @@ export function Updates() {
         )}
       </div>
       <p role="status">{status}</p>
-      {status.startsWith("Ready") && <a href="/approvals/">Review update approval →</a>}
-      <details>
-        <summary>Update workspace packages (system refresh)</summary>
-        <p>
-          A checkpoint comes first. The signed system replaces the root disk and keeps /workspace. Active
-          tasks must be stopped first.
-        </p>
-        <label>
-          Machine
-          <select
-            value={node}
-            onChange={(event) => {
-              setNode(event.target.value);
-              setWorkspace("");
-            }}
-          >
-            <option value="">Choose a machine</option>
-            {plan.data?.map((row) => (
-              <option value={row.node} key={row.node}>
-                {row.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label>
-          Workspace
-          <select value={workspace} onChange={(event) => setWorkspace(event.target.value)}>
-            <option value="">Choose a workspace</option>
-            {Array.isArray(workspaceRows.data?.workspaces) &&
-              workspaceRows.data.workspaces.map((w) => (
-                <option key={w.name} value={w.name}>
-                  {w.name}
-                </option>
-              ))}
-          </select>
-        </label>
-        <Button disabled={busy || !node || !workspace} onClick={() => void act(true)}>
-          Update workspace packages (system refresh)
-        </Button>
-      </details>
+      {status.startsWith("Ready") && <a href="/settings/approvals">Review update approval →</a>}
     </section>
   );
 }

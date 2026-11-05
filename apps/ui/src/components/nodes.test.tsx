@@ -148,3 +148,29 @@ it("counts stopped workspaces from the listing even when telemetry is empty", as
   expect(await screen.findByText("1 workspace")).toBeVisible();
   expect(await screen.findByText(/1 workspace ·/)).toBeVisible();
 });
+
+it("shows paused work on the card before opening machine recovery", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url === "/owner/nodes"
+          ? [{ node: "one", name: "Basil", state: "Ready" }]
+          : url.endsWith("/paused-tasks")
+            ? ["work"]
+            : url.endsWith("/start-work")
+              ? { workspaces: [] }
+              : url.endsWith("/metrics") && url !== "/owner/metrics"
+                ? { points: [] }
+                : [],
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Nodes fleetView />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("1 paused")).toBeVisible();
+  expect(screen.queryByRole("complementary", { name: "Machine details" })).toBeNull();
+});

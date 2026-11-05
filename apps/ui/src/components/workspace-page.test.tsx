@@ -33,7 +33,7 @@ const workspace = {
 };
 function stub(options: { state?: string; hub?: boolean; onStart?: () => Promise<Response> } = {}) {
   let state = options.state ?? "Stopped";
-  const fetch = vi.fn(async (url: string) => {
+  const fetch = vi.fn(async (url: string, _options?: RequestInit) => {
     if (url.endsWith("/start")) {
       if (options.onStart) return options.onStart();
       state = "Running";
@@ -208,4 +208,49 @@ it("reports a missing workspace without inventing a page for it", async () => {
   expect(await screen.findByText(/Workspace not found/)).toBeVisible();
   expect(screen.getByRole("heading", { name: "Workspace", level: 1 })).toBeVisible();
   expect(screen.queryByRole("navigation", { name: "Workspace sections" })).toBeNull();
+});
+
+it("refreshes the known workspace with no selectors and keeps the signed-refresh endpoint", async () => {
+  const fetcher = stub();
+  mount("/workspaces/node-one/test/settings");
+  const button = await screen.findByRole("button", { name: "Update workspace packages" });
+  expect(button).toBeEnabled();
+  expect(screen.getByText(/A checkpoint comes first. Then the workspace stops/)).toBeVisible();
+  expect(screen.queryByRole("combobox")).toBeNull();
+  fireEvent.click(button);
+  await screen.findByText(/Workspace packages updated/);
+  const call = fetcher.mock.calls.find(([url]) => url === "/owner/updates/packages");
+  expect(call).toBeDefined();
+  const options = call![1]!;
+  expect(JSON.parse(String(options.body))).toEqual({ node: "node-one", workspace: "test" });
+  expect(options.method).toBe("POST");
+});
+
+it("refreshes the workspace listing after a package request fails after stopping it", async () => {
+  let stopped = false;
+  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === "/owner/updates/packages" && options?.method === "POST") {
+      stopped = true;
+      return { ok: false, status: 500, text: async () => "Refresh interrupted" };
+    }
+    return {
+      ok: true,
+      json: async () =>
+        url === "/owner/nodes"
+          ? [{ node: "node-one", name: "Carrot", state: "Ready" }]
+          : url.endsWith("/start-work")
+            ? { workspaces: [{ ...workspace, state: stopped ? "Stopped" : "Running" }] }
+            : {},
+    };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  mount("/workspaces/node-one/test/settings");
+  const button = await screen.findByRole("button", { name: "Update workspace packages" });
+  const count = () => fetcher.mock.calls.filter(([url]) => url.endsWith("/start-work")).length;
+  const before = count();
+  fireEvent.click(button);
+  await screen.findByText(/Hub error 500/);
+  await waitFor(() => expect(count()).toBeGreaterThan(before));
+  expect(await screen.findByText("Stopped")).toBeVisible();
+  expect(button).toBeEnabled();
 });

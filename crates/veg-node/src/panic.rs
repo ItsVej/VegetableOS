@@ -54,6 +54,17 @@ fn barrier() -> Result<Value, String> {
     serde_json::from_slice(&fs::read(marker()).map_err(|e| e.to_string())?)
         .map_err(|e| e.to_string())
 }
+/// Read-only presentation hint. Unknown must never hide the owner's thaw path.
+pub(crate) fn frozen_status() -> Option<bool> {
+    if fallback().try_exists().ok()? || marker().try_exists().ok()? {
+        return Some(true);
+    }
+    match broker_control("panic_status").ok()?.as_str() {
+        "active" => Some(true),
+        "clear" => drop_tables_present().ok(),
+        _ => None,
+    }
+}
 pub(crate) fn allow_narrowing() -> Result<(), String> {
     if fallback().try_exists().map_err(|e| e.to_string())?
         || marker().try_exists().map_err(|e| e.to_string())?
@@ -1863,6 +1874,39 @@ mod tests {
                 }));
             });
             assert!(allow_operations().is_err());
+        }
+    }
+    #[test]
+    fn frozen_status_is_read_only_and_reports_unknown_without_hiding_recovery() {
+        let _fixture = Fixture::new();
+        for (state, expected) in [
+            ("clear", Some(false)),
+            ("broker", Some(true)),
+            ("nft", Some(true)),
+            ("broker-unavailable", None),
+            ("nft-unavailable", None),
+            ("invalid", None),
+        ] {
+            EFFECT.with(|f| {
+                *f.borrow_mut() = Some(Box::new(move |action, _| match action {
+                    "panic_status" if state == "broker-unavailable" => Err("unavailable".into()),
+                    "panic_status" => Ok(json!(match state {
+                        "broker" => "active",
+                        "invalid" => "unexpected",
+                        _ => "clear",
+                    })),
+                    "drop-status" if state == "nft-unavailable" => Err("unavailable".into()),
+                    "drop-status" => Ok(json!(state == "nft")),
+                    _ => panic!("status attempted a non-read effect: {action}"),
+                }));
+            });
+            assert_eq!(frozen_status(), expected, "{state}");
+        }
+        for path in [marker(), fallback()] {
+            fs::write(&path, "existing containment").unwrap();
+            assert_eq!(frozen_status(), Some(true));
+            assert_eq!(fs::read_to_string(&path).unwrap(), "existing containment");
+            fs::remove_file(path).unwrap();
         }
     }
     #[test]

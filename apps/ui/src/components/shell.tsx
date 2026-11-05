@@ -122,6 +122,7 @@ export function AppShell() {
   );
 }
 function ShellContent() {
+  const client = useQueryClient();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
 
   const session = useQuery({
@@ -206,13 +207,20 @@ function ShellContent() {
           </div>
           <nav aria-label="Main">{navigation}</nav>
           <div className="sidebar-foot">
-            <Panic run={() => api.post("/owner/panic")} />
+            <Panic
+              run={() => api.post("/owner/panic")}
+              onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}
+            />
           </div>
         </div>
       </aside>
       <div className="topbar">
         <strong>Canopy</strong>
-        <Panic compact run={() => api.post("/owner/panic")} />
+        <Panic
+          compact
+          run={() => api.post("/owner/panic")}
+          onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}
+        />
       </div>
       <div id="main-content" className="page" tabIndex={-1}>
         {session.error && (

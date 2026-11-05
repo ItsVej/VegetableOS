@@ -20,7 +20,7 @@ it("adds a fleet skill by URL and leaves pin resolution to the host", async () =
     target: { value: "https://github.com/team/review" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Add skill" }));
-  expect(screen.getByText("Resolved to the current commit when saved")).toBeVisible();
+  expect(screen.getByText("Added. Save to apply.")).toBeVisible();
   expect(screen.queryByLabelText("Commit SHA")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
   await waitFor(() => expect(fetcher.mock.calls.some((call) => call[1]?.method === "POST")).toBe(true));
@@ -60,6 +60,7 @@ it("toggles an existing skill without changing workspace targeting or its pin", 
     </QueryClientProvider>,
   );
   fireEvent.click(await screen.findByRole("checkbox", { name: "review" }));
+  expect(screen.queryByText("a".repeat(40))).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
   await waitFor(() => expect(fetcher.mock.calls.some((call) => call[1]?.method === "POST")).toBe(true));
   const call = fetcher.mock.calls.find((call) => call[1]?.method === "POST")!;
@@ -93,4 +94,33 @@ it("can discard a new skill after a failed save without reloading the page", asy
   fireEvent.click(screen.getByRole("button", { name: "Discard unsaved changes" }));
   expect(screen.queryByRole("checkbox", { name: "skill" })).toBeNull();
   expect(screen.getByLabelText("Fleet AGENTS.md")).toHaveValue("Rules");
+});
+
+it("only names machines that have not picked up the saved defaults", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url === "/owner/nodes"
+          ? [
+              { node: "raw-a", name: "Basil" },
+              { node: "raw-b", name: "Carrot" },
+            ]
+          : {
+              agents: "Rules",
+              skills: [],
+              revision: "r1",
+              machines: { "raw-a": { revision: "old" }, "raw-b": { revision: "r1" } },
+            },
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Instructions />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Basil — defaults not picked up yet.")).toBeVisible();
+  expect(screen.queryByText(/Carrot/)).toBeNull();
+  expect(screen.queryByText("Machine sync")).toBeNull();
 });
