@@ -7,8 +7,6 @@ afterEach(() => {
 });
 it("keeps reachable machines visible and gates deletion on the exact workspace name", async () => {
   const fetcher = vi.fn(async (url: string) => {
-    if (url.endsWith("/workspace-access") && !url.includes("broken"))
-      return { ok: true, json: async () => ({ policy: { pairs: [] }, activity: [] }) };
     if (url.includes("broken")) throw new Error("offline");
     return {
       ok: true,
@@ -46,7 +44,8 @@ it("keeps reachable machines visible and gates deletion on the exact workspace n
   expect(await screen.findByRole("heading", { name: "demo" })).toBeVisible();
   expect(await screen.findByText(/listing unavailable/)).toHaveAttribute("role", "alert");
   expect(screen.getByText(/Template refresh required: veg-guest/)).toBeVisible();
-  expect(screen.getAllByRole("heading", { name: "Workspace access" })).toHaveLength(2);
+  expect(screen.queryByRole("heading", { name: "Workspace access" })).not.toBeInTheDocument();
+  expect(fetcher.mock.calls.every(([url]) => !url.endsWith("/workspace-access"))).toBe(true);
   expect(container.querySelector("table")).toBeNull();
   expect(screen.getByText("64GiB")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Delete demo" }));

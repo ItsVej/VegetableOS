@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "e1c289680525fc0c298667da4771fa0e9b9e3d652867de4734ce98b6ac2edd2b",
+  "grammar_sha256": "59096a157d48e1e94322e2d2898e5f47bfee8c54f77de45fe41e2b48c44cb098",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -506,10 +506,7 @@
         "/run/vegetableos",
         "/var/lib/vegetableos",
         "/var/lib/vegetableos/authorization",
-        "/etc/vegetableos/egress/workspaces/t3-connect",
-        "/var/lib/vegetableos/workspace-access.sqlite3",
-        "/var/lib/vegetableos/workspace-access.sqlite3-wal",
-        "/var/lib/vegetableos/workspace-access.sqlite3-shm"
+        "/etc/vegetableos/egress/workspaces/t3-connect"
       ],
       "services": ["reload sshd.service"],
       "kernel_modules": [],
@@ -520,41 +517,6 @@
         "/run/vegetableos/operation.lock",
         "/var/lib/vegetableos/instructions.json",
         "/var/lib/vegetableos/.tmp<random>"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "workspace-access-status": {
-      "writes": [
-        "/run/vegetableos/workspace.lock",
-        "/var/lib/vegetableos/workspace-access.sqlite3",
-        "/var/lib/vegetableos/workspace-access.sqlite3-wal",
-        "/var/lib/vegetableos/workspace-access.sqlite3-shm"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "prepare-workspace-access": {
-      "writes": [
-        "/run/vegetableos/workspace.lock",
-        "/var/lib/vegetableos/workspace-access.sqlite3",
-        "/var/lib/vegetableos/authorization",
-        "/var/lib/vegetableos/workspace-access.sqlite3-wal",
-        "/var/lib/vegetableos/workspace-access.sqlite3-shm"
-      ],
-      "services": [],
-      "kernel_modules": [],
-      "sysctl_writes": []
-    },
-    "apply/workspace-access": {
-      "writes": [
-        "/run/vegetableos/workspace.lock",
-        "/var/lib/vegetableos/workspace-access.sqlite3",
-        "/var/lib/vegetableos/authorization",
-        "/var/lib/vegetableos/workspace-access.sqlite3-wal",
-        "/var/lib/vegetableos/workspace-access.sqlite3-shm"
       ],
       "services": [],
       "kernel_modules": [],

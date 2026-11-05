@@ -834,7 +834,6 @@ pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(
             if exists || get_volume(project)?.is_some() {
                 crate::task_token::stop(project, false)?;
             }
-            crate::workspace_access::forget(project)?;
             if exists {
                 crate::snapshot::delete_all(project)?;
                 // Only our dedicated VM and its owned custom volume; Incus
@@ -1857,21 +1856,6 @@ fn workspace_delete_actually_forgets_t3_grant() {
     let root = tempfile::tempdir().unwrap();
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
     crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
-    let policy_db =
-        rusqlite::Connection::open(root.path().join("workspace-access.sqlite3")).unwrap();
-    policy_db
-        .execute_batch("CREATE TABLE policy(id INTEGER PRIMARY KEY, value TEXT NOT NULL)")
-        .unwrap();
-    let pair = json!({"source":"ws-demo","target":"ws-other","timeout_seconds":60,"output_bytes":8192,"calls_per_minute":5,"concurrency":1});
-    policy_db
-        .execute(
-            "INSERT INTO policy VALUES(1,?1)",
-            [
-                json!({"policy":{"pairs":[pair]},"bindings":{"ws-demo":"demo","ws-other":"other"}})
-                    .to_string(),
-            ],
-        )
-        .unwrap();
     let grants = root.path().join("t3-connect");
     fs::create_dir(&grants).unwrap();
     fs::write(grants.join("demo.json"), "{}").unwrap();
@@ -1915,12 +1899,6 @@ fn workspace_delete_actually_forgets_t3_grant() {
         *deleted.borrow(),
         [instance_path("demo"), volume_path("demo")]
     );
-    let saved: String = policy_db
-        .query_row("SELECT value FROM policy", [], |r| r.get(0))
-        .unwrap();
-    let saved: Value = serde_json::from_str(&saved).unwrap();
-    assert_eq!(saved["policy"]["pairs"], json!([]));
-    assert_eq!(saved["bindings"], json!({}));
     assert!(!grants.join("demo.json").exists());
     assert!(!grants.join("demo.provisioned").exists());
     crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);

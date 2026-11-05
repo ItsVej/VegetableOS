@@ -9,7 +9,6 @@ import { Icon } from "./shell";
 import type { Setup } from "./start-work";
 import { Button } from "./ui/button";
 import { type Machine, VegIcon } from "./vegetables";
-import { WorkspaceAccess } from "./workspace-access";
 import { WorkspaceAction } from "./workspace-action";
 import { WorkspaceDelete } from "./workspace-delete";
 import { DesktopConnectionGuide } from "./desktop-connection-guide";
@@ -482,10 +481,6 @@ export function Workspaces({
           <p>No workspaces on this machine yet.</p>
         ))}
       {message && <p role="status">{message}</p>}
-      <details className="advanced-permissions">
-        <summary>Advanced · Workspace command permissions</summary>
-        <WorkspaceAccess key={node} node={node} />
-      </details>
       <a href="/workspaces">Manage workspaces</a>
     </section>
   );

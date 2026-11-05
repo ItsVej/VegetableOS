@@ -45,6 +45,8 @@ fn main() -> std::process::ExitCode {
         .is_some_and(|v| v == "owner-user" || v == "owner-ssh-policy")
     {
         owner_command(&args)
+    } else if args == ["workspace-access-audit"] {
+        workspace_access::print_audit()
     } else if args == ["assistant-renew"] {
         assistant::renew_locked()
     } else if args == ["model-login-server"] {

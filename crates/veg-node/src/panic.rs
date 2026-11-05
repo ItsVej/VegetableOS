@@ -744,7 +744,6 @@ fn apply(a: Approval) -> Result<Value, String> {
         "change-set" => crate::changes_runtime::apply(op, a.assertion),
         "t3-connect" => crate::t3_connect::apply(op, a.assertion),
         "workspace-delete" => crate::workspace_delete::apply(op, || consume(op, a.assertion)),
-        "workspace-access" => crate::workspace_access::apply(op, a.assertion),
         "egress" | "publish" => {
             allow_operations()?;
             crate::approve::relay(op, &a.assertion)?;
@@ -860,7 +859,7 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     {
         return crate::github::request(body);
     }
-    let operation_guard = ws::operation_lock()?;
+    let _operation_guard = ws::operation_lock()?;
     let value = match args {
         [action, body] if action == "instructions-sync" => crate::instructions::sync(body)?,
         [action] if action == "bot-status" => veg_node::bot::status(&root())?,
@@ -915,11 +914,6 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         [action, body] if action == "prepare-workspace-delete" => {
             crate::workspace_delete::prepare(body)?
         }
-        [action] if action == "workspace-access-status" => crate::workspace_access::status()?,
-        [action, body] if action == "prepare-workspace-access" => {
-            drop(operation_guard);
-            crate::workspace_access::prepare(body)?
-        }
         [action, body] if action == "prepare-t3-connect" => crate::t3_connect::prepare(body)?,
         [action, body] if action == "prepare-workspace" => {
             let prepared = (|| -> Result<Value, String> {
@@ -967,9 +961,6 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             let approval: Approval =
                 serde_json::from_str(body).map_err(|_| "Invalid approval request")?;
             let kind = approval.operation.kind.clone();
-            if kind == "workspace-access" {
-                drop(operation_guard);
-            }
             apply(approval).map_err(|e| {
                 eprintln!("node apply {kind} failed: {e}");
                 veg_common::validation::approval_message(&kind, &e)

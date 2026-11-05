@@ -801,46 +801,6 @@ it("explains irreversible workspace deletion and the local disk boundary", async
   expect(screen.getByText("2026-01-01T00:00:00Z")).toBeInTheDocument();
 });
 
-it("spells out directed standing workspace permission and revocation", async () => {
-  const operation = {
-    ...op,
-    kind: "workspace-access",
-    parameters: {
-      policy: JSON.stringify({
-        policy: {
-          pairs: [
-            {
-              source: "ws-a",
-              target: "ws-b",
-              timeout_seconds: 60,
-              output_bytes: 8192,
-              calls_per_minute: 5,
-              concurrency: 1,
-            },
-          ],
-        },
-        bindings: {},
-      }),
-      previous: "abc",
-    },
-  };
-  render(
-    <ApprovalScreen
-      pending={{ operation, digest: hex(await operationDigest(operation)) }}
-      credentialId="AQ"
-      submit={vi.fn()}
-    />,
-  );
-  expect(screen.getByText(/Agents in ws-a can run any command as ubuntu in ws-b/)).toBeVisible();
-  expect(screen.getByText(/No per-call grants/)).toBeVisible();
-  expect(screen.getByText(/everything the target can do/)).toHaveTextContent(
-    "A → B plus B → C lets A reach C",
-  );
-  expect(screen.getByText(/ws-a can reach \(directly or through other workspaces\):/)).toHaveTextContent(
-    "ws-b",
-  );
-});
-
 it("repository binding describes host staging without blanket publication authority", async () => {
   const operation = {
     ...op,

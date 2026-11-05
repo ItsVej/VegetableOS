@@ -176,7 +176,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             "adoption-fence"
                 | "panic"
                 | "start-work-status"
-                | "workspace-access-status"
                 | "prepare-model-route"
                 | "prepare-github-connect"
                 | "assistant-status"
@@ -237,10 +236,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             serde_json::from_str::<crate::workspace_delete::Request>(body)
                 .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
         }
-        [verb, body] if verb == "prepare-workspace-access" => {
-            serde_json::from_str::<veg_common::workspace_access::Policy>(body)
-                .is_ok_and(|p| p.validate().is_ok())
-        }
         [verb, body] if verb == "prepare-t3-connect" => {
             serde_json::from_str::<crate::t3_connect::Request>(body).is_ok()
         }
@@ -266,7 +261,6 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                             | "clear-pause"
                             | "change-set"
                             | "t3-connect"
-                            | "workspace-access"
                             | "workspace-create"
                             | "workspace-delete"
                             | "model-route"

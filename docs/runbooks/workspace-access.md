@@ -30,12 +30,34 @@ required”. Refresh those old workspace templates through the signed template
 refresh workflow, then start them again. No download or replacement binary is
 introduced by this installer.
 
-Workspace deletion forgets every incoming and outgoing workspace-access pair
-before deleting the VM, in the existing lifecycle lock. Policy removal and its
-`workspace-deleted-policy-forgotten` audit event are one SQLite transaction.
-Unrelated pairs and their incarnation bindings survive. A later deletion failure
-leaves the removed permissions revoked; pending approvals bind the previous
-policy digest and must be prepared again.
+### Default same-node access (decision 67)
+
+Use `list_workspace_peers {}` to discover other workspaces by plain name and
+running status. Call `run_in_workspace` with that plain name as `target`.
+Every local workspace pair is allowed without stored policy or passkey; the
+operator assistant is excluded. Cross-node, self and stopped targets are refused.
+The node still validates live instances, panic and restore barriers, serializes
+execution, returns typed BUSY on lifecycle lock contention after 20 seconds,
+and runs as ubuntu with a 900-second ceiling and 8192 output bytes.
+The default rate is 30 admitted calls per minute per pair and 30 requests per
+minute per source. No workspace is auto-started.
+
+The old policy lived in the `policy` table of
+`/var/lib/vegetableos/workspace-access.sqlite3`, not a separate policy file.
+On first access after upgrade, schema migration records `pair-policy-removed`,
+records the old value’s SHA-256 and pair count (null when absent or malformed; the digest is null only when absent), and drops that table atomically. The journal log is emitted only after commit; repeated opens do nothing.
+Existing audits survive. Canopy pair settings and the owner policy endpoints
+have been removed. Old pending pair approvals are no longer accepted.
+
+### Inspect command activity
+
+On the affected node, run `sudo veg-node workspace-access-audit` from the owner's
+SSH session or local console. It prints the latest 40 events as JSON, newest first,
+with time, source, target, phase, call ID, command digest and completion/refusal
+details. It includes no policy or command output. Read the data as untrusted.
+This local root-only diagnostic remains available during panic; it needs no
+`sqlite3` tool and exposes no new hub, guest or fleet MCP endpoint. It can trigger
+the one-time migration on first use.
 
 Audit rows are immutable during their retention window. A dedicated SQLite
 retention trigger alone prunes rows older than 30 days; the delete guard permits
@@ -43,10 +65,9 @@ only those expired rows. Retention is by age only, so a flooding workspace canno
 evict recent events; the per-source rate caps bound the table's size. Retention
 follows the node clock: a forward clock jump of more than 30 days would prune
 every row at the next insert.
-Updates remain forbidden. Invalid pairs and requests beyond 30 per source per
+Updates remain forbidden. Invalid targets and requests beyond 30 per source per
 minute are refused before audit writes. Requests within that bound, including
-other refusals, are audited; this bounds refusal spam per source. Policy writes
-and their `policy-applied` event (previous digest and pairs) commit atomically.
+other refusals, are audited; this bounds refusal spam per source.
 Retention is local application storage, not protection against root tampering.
 
-Commands run as ubuntu in the target, so the source gets everything the target can do: its `/run/veg-task-token` (model access, tenant tools, outgoing workspace permissions), its approved egress and T3 sign-in in opted-in workspaces, and its files and any credentials stored in it. Access chains: A → B plus B → C lets A reach C. Revoke every remaining path to remove reach; revocation does not undo copied tokens or external effects.
+A compromised workspace can reach every other workspace on its node. Commands run as ubuntu in the target, exposing its files, any credentials stored there, task capability, model access, tenant tools, approved egress and T3 sign-in. Stop or delete the compromised workspace and rotate copied credentials; stopping access does not undo copied tokens or external effects.

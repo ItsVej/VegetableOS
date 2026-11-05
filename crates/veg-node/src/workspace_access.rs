@@ -1,19 +1,14 @@
-//! Node authority for decision 60. Broker conveys capability-derived source; node
-//! independently validates live instances, pinned incarnations and standing policy.
+//! Same-node command access (decisions 60 and 67). The node validates live instances.
 use ring::rand::SecureRandom;
 use serde_json::{Value, json};
 use std::{
-    collections::BTreeMap,
     io::Read,
     os::unix::fs::OpenOptionsExt,
     path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use veg_common::{
-    authz::Operation,
-    workspace_access::{Policy, Run},
-};
+use veg_common::workspace_access::Run;
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -38,10 +33,9 @@ fn database() -> Result<rusqlite::Connection, String> {
     initialize(&db)?;
     Ok(db)
 }
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 fn initialize(db: &rusqlite::Connection) -> Result<(), String> {
-    // WAL lets readers run beside apply's long transaction, so its commit after
-    // consuming the approval cannot fail on a reader's shared lock.
+    // WAL lets audit readers run alongside short admission transactions.
     let mode: String = db
         .query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))
         .map_err(|e| e.to_string())?;
@@ -60,236 +54,96 @@ fn initialize(db: &rusqlite::Connection) -> Result<(), String> {
     }
     db.execute_batch("BEGIN IMMEDIATE;")
         .map_err(|e| e.to_string())?;
+    let mut removed_policy = false;
     let migrated = (|| {
         if version(db)? >= SCHEMA_VERSION {
             return Ok(());
         }
+        let had_policy: bool = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='policy')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
         // Retention is by age only. A row cap would let a flooding guest evict
         // recent owner and command events; the per-source rate caps bound size.
-        db.execute_batch(&format!("CREATE TABLE IF NOT EXISTS policy(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, time INTEGER NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL, phase TEXT NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS audit_time ON audit(time); CREATE INDEX IF NOT EXISTS audit_source_rate ON audit(source,phase,time); CREATE INDEX IF NOT EXISTS audit_rate ON audit(source,target,phase,time); CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'append only'); END; DROP TRIGGER IF EXISTS audit_no_delete; CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit WHEN OLD.time >= unixepoch()-2592000 BEGIN SELECT RAISE(ABORT,'append only'); END; DROP TRIGGER IF EXISTS audit_retention; CREATE TRIGGER audit_retention AFTER INSERT ON audit BEGIN DELETE FROM audit WHERE time < unixepoch()-2592000; END; PRAGMA user_version={SCHEMA_VERSION};"))
-            .map_err(|e| e.to_string())
+        db.execute_batch(&format!("CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY, time INTEGER NOT NULL, source TEXT NOT NULL, target TEXT NOT NULL, phase TEXT NOT NULL, data TEXT NOT NULL); CREATE INDEX IF NOT EXISTS audit_time ON audit(time); CREATE INDEX IF NOT EXISTS audit_source_rate ON audit(source,phase,time); CREATE INDEX IF NOT EXISTS audit_rate ON audit(source,target,phase,time); CREATE TRIGGER IF NOT EXISTS audit_no_update BEFORE UPDATE ON audit BEGIN SELECT RAISE(ABORT,'append only'); END; DROP TRIGGER IF EXISTS audit_no_delete; CREATE TRIGGER audit_no_delete BEFORE DELETE ON audit WHEN OLD.time >= unixepoch()-2592000 BEGIN SELECT RAISE(ABORT,'append only'); END; DROP TRIGGER IF EXISTS audit_retention; CREATE TRIGGER audit_retention AFTER INSERT ON audit BEGIN DELETE FROM audit WHERE time < unixepoch()-2592000; END; PRAGMA user_version={SCHEMA_VERSION};"))
+            .map_err(|e| e.to_string())?;
+        if had_policy {
+            use rusqlite::OptionalExtension;
+            let legacy: Option<String> = db
+                .query_row("SELECT value FROM policy WHERE id=1", [], |r| r.get(0))
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let digest = legacy
+                .as_ref()
+                .map(|raw| veg_common::identity::digest_hex(raw.as_bytes()));
+            let count = legacy
+                .as_ref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok())
+                .and_then(|value| value["policy"]["pairs"].as_array().map(Vec::len));
+            audit(
+                db,
+                "node",
+                "node",
+                "pair-policy-removed",
+                &json!({"decision":67,"previous_digest":digest,"pair_count":count}),
+            )?;
+            db.execute_batch("DROP TABLE policy;")
+                .map_err(|e| e.to_string())?;
+            removed_policy = true;
+        }
+        Ok(())
     })();
     match migrated {
-        Ok(()) => db.execute_batch("COMMIT;").map_err(|e| e.to_string()),
+        Ok(()) => {
+            db.execute_batch("COMMIT;").map_err(|e| e.to_string())?;
+            if removed_policy {
+                eprintln!(
+                    "decision 67: removed legacy workspace pair policy; same-node access is now default"
+                );
+            }
+            Ok(())
+        }
         Err(error) => {
             let _ = db.execute_batch("ROLLBACK;");
             Err(error)
         }
     }
 }
-fn read(db: &rusqlite::Connection) -> Result<Value, String> {
-    use rusqlite::OptionalExtension;
-    let value: Option<String> = db
-        .query_row("SELECT value FROM policy WHERE id=1", [], |r| r.get(0))
-        .optional()
-        .map_err(|e| e.to_string())?;
-    value.map_or_else(
-        || Ok(json!({"policy":{"pairs":[]},"bindings":{}})),
-        |s| serde_json::from_str(&s).map_err(|e| e.to_string()),
-    )
-}
-fn policy(value: &Value) -> Result<Policy, String> {
-    let p: Policy = serde_json::from_value(value["policy"].clone()).map_err(|e| e.to_string())?;
-    p.validate()?;
-    Ok(p)
-}
-fn instance(name: &str, running: bool) -> Result<String, String> {
+fn instance(name: &str) -> Result<(), String> {
     if !veg_common::workspace_access::workspace(name) {
         return Err("workspace instance required".into());
     }
     let name = name.strip_prefix("ws-").ok_or("workspace required")?;
     let value = crate::workspace::get_instance(name)?.ok_or("workspace missing")?;
     crate::workspace::validate_instance(&value, name)?;
-    require_running(&value, running)?;
-    let uuid = value["expanded_config"]["volatile.uuid"]
+    require_running(&value)?;
+    value["expanded_config"]["volatile.uuid"]
         .as_str()
         .filter(|v| v.len() == 36 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-'))
         .ok_or("workspace UUID missing")?;
-    let created = value["created_at"]
+    value["created_at"]
         .as_str()
         .filter(|v| !v.is_empty())
         .ok_or("workspace incarnation missing")?;
-    Ok(format!(
-        "{created}:{uuid}:{}",
-        crate::workspace::network_address(name)?
-    ))
+    Ok(())
 }
-fn require_running(value: &Value, required: bool) -> Result<(), String> {
-    if required && value["status_code"] != 103 {
+fn require_running(value: &Value) -> Result<(), String> {
+    if value["status_code"] != 103 {
         return Err("workspace must be Running".into());
     }
     Ok(())
 }
-fn check_binding(
-    state: &Value,
-    source: &str,
-    target: &str,
-    mut lookup: impl FnMut(&str) -> Result<String, String>,
-) -> Result<veg_common::workspace_access::Pair, String> {
-    let p = policy(state)?;
-    let pair = p
-        .peer(source, target)
-        .ok_or("workspace pair not permitted")?
-        .clone();
-    for name in [source, target] {
-        if state["bindings"][name].as_str() != Some(&lookup(name)?) {
-            return Err("workspace policy incarnation drift".into());
-        }
+
+fn check_pair(source: &str, target: &str) -> Result<(), String> {
+    if source == target {
+        return Err("cannot target own workspace".into());
     }
-    Ok(pair)
-}
-fn desired(p: &Policy) -> Result<Value, String> {
-    p.validate()?;
-    let mut bindings = BTreeMap::new();
-    for pair in &p.pairs {
-        for name in [&pair.source, &pair.target] {
-            bindings.insert(name.clone(), instance(name, false)?);
-        }
-    }
-    Ok(json!({"policy":p,"bindings":bindings}))
-}
-fn parameters(next: &Value, previous: &Value) -> BTreeMap<String, String> {
-    BTreeMap::from([
-        ("policy".into(), next.to_string()),
-        (
-            "previous".into(),
-            veg_common::identity::digest_hex(previous.to_string().as_bytes()),
-        ),
-    ])
-}
-// A limit reduction cannot silently authorize a new workspace incarnation.
-fn narrows(next: &Value, previous: &Value) -> Result<bool, String> {
-    let p = policy(next)?;
-    Ok(p.narrows(&policy(previous)?)
-        && p.pairs.iter().all(|pair| {
-            [&pair.source, &pair.target].iter().all(|name| {
-                next["bindings"][*name].is_string()
-                    && next["bindings"][*name] == previous["bindings"][*name]
-            })
-        }))
-}
-fn gate(next: &Value, previous: &Value) -> Result<(), String> {
-    if narrows(next, previous)? {
-        Ok(())
-    } else {
-        crate::panic::allow_operations()
-    }
-}
-pub(crate) fn prepare(body: &str) -> Result<Value, String> {
-    let _lock = crate::workspace::operation_lock()?;
-    let p: Policy = serde_json::from_str(body).map_err(|e| e.to_string())?;
-    let previous = read(&database()?)?;
-    let next = desired(&p)?;
-    gate(&next, &previous)?;
-    let op = crate::approve::enrolled_store()?
-        .issue(
-            "workspace-access",
-            "node",
-            parameters(&next, &previous),
-            veg_common::authz::DEFAULT_TTL,
-        )
-        .map_err(|e| e.to_string())?;
-    Ok(json!({"digest":veg_common::identity::hex(&op.digest()),"operation":op}))
-}
-pub(crate) fn apply(op: &Operation, assertion: Value) -> Result<Value, String> {
-    let _lock = crate::workspace::operation_lock()?;
-    apply_in(&mut database()?, op, desired, || {
-        crate::approve::enrolled_store()?
-            .consume(
-                op,
-                &serde_json::from_value(assertion).map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())
-    })
-}
-fn apply_in(
-    db: &mut rusqlite::Connection,
-    op: &Operation,
-    live: impl FnOnce(&Policy) -> Result<Value, String>,
-    consume: impl FnOnce() -> Result<(), String>,
-) -> Result<Value, String> {
-    let next: Value = serde_json::from_str(op.parameters.get("policy").ok_or("missing policy")?)
-        .map_err(|e| e.to_string())?;
-    let p = policy(&next)?;
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    let previous = read(&tx)?;
-    gate(&next, &previous)?;
-    if op.kind != "workspace-access"
-        || op.target != "node"
-        || next != live(&p)?
-        || op.parameters != parameters(&next, &previous)
-    {
-        return Err("workspace access operation drift".into());
-    }
-    consume()?;
-    tx.execute(
-        "INSERT INTO policy VALUES(1,?1) ON CONFLICT(id) DO UPDATE SET value=excluded.value",
-        [next.to_string()],
-    )
-    .map_err(|e| e.to_string())?;
-    audit(
-        &tx,
-        "owner",
-        "node",
-        "policy-applied",
-        &json!({"previous_digest":op.parameters["previous"],"pairs":p.pairs}),
-    )?;
-    tx.commit().map_err(|e| {
-        eprintln!("workspace access policy commit failed after consume: {e}");
-        "approval consumed but the policy was not saved; prepare the change again"
-    })?;
-    Ok(json!({"status":"applied"}))
-}
-/// Forget before deleting, so partial deletion also fails closed. Caller holds
-/// the shared lifecycle lock; policy and audit change atomically.
-pub(crate) fn forget(project: &str) -> Result<(), String> {
-    crate::workspace::validate_name(project)?;
-    forget_in(&mut database()?, &format!("ws-{project}"))
-}
-fn forget_in(db: &mut rusqlite::Connection, name: &str) -> Result<(), String> {
-    let tx = db
-        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-        .map_err(|e| e.to_string())?;
-    let mut state = read(&tx)?;
-    let mut p = policy(&state)?;
-    let before = p.pairs.len();
-    p.pairs
-        .retain(|pair| pair.source != name && pair.target != name);
-    if p.pairs.len() != before {
-        state["policy"] = json!(p);
-        if let Some(bindings) = state["bindings"].as_object_mut() {
-            bindings.retain(|key, _| p.pairs.iter().any(|p| p.source == *key || p.target == *key));
-        }
-        tx.execute("UPDATE policy SET value=?1 WHERE id=1", [state.to_string()])
-            .map_err(|e| e.to_string())?;
-        audit(
-            &tx,
-            name,
-            name,
-            "workspace-deleted-policy-forgotten",
-            &json!({"workspace":name,"removed_pairs":before-p.pairs.len()}),
-        )?;
-    }
-    tx.commit().map_err(|e| e.to_string())
-}
-pub(crate) fn status() -> Result<Value, String> {
-    let db = database()?;
-    let mut stmt = db
-        .prepare("SELECT data FROM audit ORDER BY id DESC LIMIT 40")
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(|e| e.to_string())?;
-    let mut activity = Vec::new();
-    for row in rows {
-        activity.push(
-            serde_json::from_str::<Value>(&row.map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?,
-        );
-    }
-    Ok(json!({"policy":policy(&read(&db)?)?,"activity":activity}))
+    instance(source)?;
+    instance(target)?;
+    Ok(())
 }
 fn audit(
     db: &rusqlite::Connection,
@@ -313,25 +167,78 @@ fn audit(
     .map_err(|e| e.to_string())?;
     Ok(())
 }
+/// Local owner diagnostic; never exposed to the tenant or fleet MCP.
+pub(crate) fn print_audit() -> Result<(), String> {
+    if crate::init::effective_uid()? != "0" {
+        return Err("workspace access audit requires root".into());
+    }
+    println!("{}", activity(&database()?)?);
+    Ok(())
+}
+fn activity(db: &rusqlite::Connection) -> Result<Value, String> {
+    let mut stmt = db
+        .prepare("SELECT time,source,target,phase,data FROM audit ORDER BY id DESC LIMIT 40")
+        .map_err(|e| e.to_string())?;
+    let rows = stmt
+        .query_map([], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+                r.get::<_, String>(3)?,
+                r.get::<_, String>(4)?,
+            ))
+        })
+        .map_err(|e| e.to_string())?;
+    let mut events = Vec::new();
+    for row in rows {
+        let (time, source, target, phase, data) = row.map_err(|e| e.to_string())?;
+        let mut value: Value = serde_json::from_str(&data).map_err(|e| e.to_string())?;
+        value["time"] = json!(time);
+        value["source"] = json!(source);
+        value["target"] = json!(target);
+        value["phase"] = json!(phase);
+        events.push(value);
+    }
+    Ok(json!({"activity":events,"trust":"untrusted"}))
+}
 pub(crate) fn peers(source: &str) -> Result<Value, String> {
     crate::panic::allow_operations()?;
-    instance(source, true)?;
-    let state = read(&database()?)?;
-    let p = policy(&state)?;
-    Ok(
-        json!({"peers":p.pairs.into_iter().filter(|p| p.source == source).collect::<Vec<_>>(),"trust":"untrusted"}),
-    )
+    instance(source)?;
+    // Run the legacy-policy migration; fail closed if audit storage is unusable.
+    let _db = database()?;
+    let inventory = crate::incus::api("GET", "/instances?recursion=1", None, false)?
+        .ok_or("workspace inventory missing")?;
+    let mut peers = Vec::new();
+    for value in inventory.as_array().ok_or("invalid workspace inventory")? {
+        let Some(name) = value["name"].as_str() else {
+            continue;
+        };
+        if name == source || !veg_common::workspace_access::workspace(name) {
+            continue;
+        }
+        let plain = name.strip_prefix("ws-").ok_or("workspace required")?;
+        if crate::workspace::validate_instance(value, plain).is_ok() {
+            peers.push(json!({"name":plain,"running":value["status_code"] == 103}));
+        }
+    }
+    peers.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
+    Ok(json!({"peers":peers,"trust":"untrusted"}))
 }
+
 pub(crate) fn run(source: &str, request: &Run) -> Result<Value, String> {
     request.validate()?;
+    let request = &Run {
+        target: format!("ws-{}", request.target),
+        command: request.command.clone(),
+        cwd: request.cwd.clone(),
+        timeout_seconds: request.timeout_seconds,
+    };
+    check_pair(source, &request.target)?;
     let mut db = database()?;
     let tx = db
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
-    // Invalid pairs and excess per-source requests produce no audit writes.
-    policy(&read(&tx)?)?
-        .peer(source, &request.target)
-        .ok_or("workspace pair not permitted")?;
     let requests: u32 = tx
         .query_row(
             "SELECT count(*) FROM audit WHERE source=?1 AND phase='request' AND time>=?2",
@@ -372,8 +279,7 @@ pub(crate) fn run(source: &str, request: &Run) -> Result<Value, String> {
             d => d.as_secs().saturating_add(1),
         };
         crate::panic::allow_operations()?;
-        let state = read(&db)?;
-        let pair = check_binding(&state, source, &request.target, |name| instance(name, true))?;
+        check_pair(source, &request.target)?;
         for name in [source, &request.target] {
             let plain = name.strip_prefix("ws-").ok_or("workspace required")?;
             let snapshots = std::path::PathBuf::from("/var/lib/vegetableos/snapshots");
@@ -388,19 +294,25 @@ pub(crate) fn run(source: &str, request: &Run) -> Result<Value, String> {
                 return Err("workspace restore pending".into());
             }
         }
-        // Only the 900 s policy ceiling shrinks by the wait: short commands keep
+        // Only the 900 s ceiling shrinks by the wait: short commands keep
         // their full budget, and the worst case still fits the broker limit.
         let timeout = request
             .timeout_seconds
             .unwrap_or(60)
-            .min(pair.timeout_seconds)
             .min(900_u64.saturating_sub(waited));
-        check_rate(&db, source, &request.target, pair.calls_per_minute)?;
+        check_rate(&db, source, &request.target, 30)?;
         audit(&db, source, &request.target, "admitted", &event)?;
+        #[cfg(test)]
+        if let Some(result) = crate::panic::effect(
+            "workspace-peer-run",
+            json!({"target":request.target,"timeout":timeout}),
+        ) {
+            return result;
+        }
         let mut command = exec_command(request, timeout);
         let child = command.spawn().map_err(|e| e.to_string())?;
         drop(lifecycle);
-        collect(child, timeout, pair.output_bytes)
+        collect(child, timeout, 8192)
     })();
     let mut completed = event;
     completed["duration_ms"] = json!(start.elapsed().as_millis());
@@ -528,124 +440,171 @@ fn safe_path(path: &Path) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn state() -> Value {
-        json!({"policy":{"pairs":[{"source":"ws-a","target":"ws-b","timeout_seconds":60,"output_bytes":8192,"calls_per_minute":5,"concurrency":1}]},"bindings":{"ws-a":"a","ws-b":"b"}})
-    }
-    fn operation(next: &Value, previous: &Value) -> Operation {
-        Operation {
-            kind: "workspace-access".into(),
-            target: "node".into(),
-            node: "node".into(),
-            parameters: parameters(next, previous),
-            id: [0; 32],
-            expires: now() + 300,
-        }
-    }
     #[test]
-    fn apply_checks_drift_previous_panic_and_binding_changes_before_consuming() {
+    fn default_run_audits_admission_and_completion_without_policy() {
         let root = tempfile::tempdir().unwrap();
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
-        let path = root.path().join("policy-test.sqlite3");
-        let mut db = rusqlite::Connection::open(&path).unwrap();
-        initialize(&db).unwrap();
-        let empty = read(&db).unwrap();
-        let next = state();
-        let op = operation(&next, &empty);
-        let never = || -> Result<(), String> { panic!("must not consume approval") };
-        assert!(
-            apply_in(&mut db, &op, |_| Ok(empty.clone()), never)
-                .unwrap_err()
-                .contains("drift")
-        );
-        // A delete between prepare and apply changes the previous state. It cannot resurrect pairs.
-        db.execute("INSERT INTO policy VALUES(1,?1)", [next.to_string()])
+        crate::incus::TEST_API.with(|f| {
+            *f.borrow_mut() = Some(Box::new(|_, path| {
+                Ok(Some(crate::workspace::access_test_instance(
+                    if path.ends_with("ws-a") { "a" } else { "b" },
+                )))
+            }));
+        });
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = Some(Box::new(|name, data| {
+            if name == "panic_status" { return Ok(json!("clear")); }
+            if name == "drop-status" { return Ok(json!(false)); }
+            assert_eq!(name, "workspace-peer-run");
+            assert_eq!(data["target"], "ws-b");
+            assert_eq!(data["timeout"], 900);
+            Ok(json!({"exit_code":0,"stdout":"ok","stderr":"","truncated":false,"trust":"untrusted"}))
+        })));
+        let request = Run {
+            target: "b".into(),
+            command: "pwd".into(),
+            cwd: None,
+            timeout_seconds: Some(900),
+        };
+        assert_eq!(run("ws-a", &request).unwrap()["stdout"], "ok");
+        let db = database().unwrap();
+        let mut query = db
+            .prepare("SELECT phase,data FROM audit ORDER BY id")
             .unwrap();
-        let pending = operation(&next, &next);
-        forget_in(&mut db, "ws-a").unwrap();
-        assert!(
-            apply_in(&mut db, &pending, |_| Ok(next.clone()), never)
-                .unwrap_err()
-                .contains("drift")
-        );
-        assert!(policy(&read(&db).unwrap()).unwrap().pairs.is_empty());
-        std::fs::write(root.path().join("panic.json"), "{}").unwrap();
-        assert!(
-            apply_in(&mut db, &op, |_| Ok(next.clone()), never)
-                .unwrap_err()
-                .contains("panic")
-        );
-        db.execute("UPDATE policy SET value=?1", [next.to_string()])
+        let rows = query
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
             .unwrap();
-        let mut rebound = next.clone();
-        rebound["bindings"]["ws-a"] = json!("new incarnation");
-        assert!(!narrows(&rebound, &next).unwrap());
-        assert!(
-            apply_in(
-                &mut db,
-                &operation(&rebound, &next),
-                |_| Ok(rebound.clone()),
-                never
-            )
-            .unwrap_err()
-            .contains("panic")
-        );
-        assert!(narrows(&empty, &next).unwrap());
-        std::fs::remove_file(root.path().join("panic.json")).unwrap();
-        // Successful policy and its audit row commit together.
-        apply_in(
-            &mut db,
-            &operation(&rebound, &next),
-            |_| Ok(rebound.clone()),
-            || {
-                let mut other = rusqlite::Connection::open(&path).unwrap();
-                other.busy_timeout(Duration::ZERO).unwrap();
-                assert!(
-                    forget_in(&mut other, "ws-a").is_err(),
-                    "apply must hold the write transaction through consume"
-                );
-                Ok(())
-            },
-        )
-        .unwrap();
-        let data: String = db
-            .query_row(
-                "SELECT data FROM audit WHERE phase='policy-applied'",
-                [],
-                |r| r.get(0),
-            )
-            .unwrap();
-        let event: Value = serde_json::from_str(&data).unwrap();
         assert_eq!(
-            event["previous_digest"],
-            parameters(&rebound, &next)["previous"]
+            rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>(),
+            ["request", "admitted", "completed"]
         );
-        assert_eq!(event["pairs"], rebound["policy"]["pairs"]);
-        assert_eq!(read(&db).unwrap(), rebound);
+        let first: Value = serde_json::from_str(&rows[0].1).unwrap();
+        let last: Value = serde_json::from_str(&rows[2].1).unwrap();
+        assert_eq!(first["call_id"], last["call_id"]);
+        assert_eq!(last["exit_code"], 0);
+        assert_eq!(
+            first["command_digest"],
+            veg_common::identity::digest_hex(b"pwd")
+        );
+        assert!(last.get("stdout").is_none());
+        crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
     }
     #[test]
-    fn prepare_and_apply_take_lifecycle_lock_before_reading_or_consuming() {
+    fn audit_reader_is_bounded_newest_first_and_has_no_policy() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        for index in 0..45 {
+            audit(&db, "ws-a", "ws-b", "completed", &json!({"index":index})).unwrap();
+        }
+        let result = activity(&db).unwrap();
+        assert!(result.get("policy").is_none());
+        let rows = result["activity"].as_array().unwrap();
+        assert_eq!(rows.len(), 40);
+        assert_eq!(rows[0]["index"], 44);
+        assert_eq!(rows[39]["index"], 5);
+        assert_eq!(rows[0]["source"], "ws-a");
+        assert_eq!(rows[0]["target"], "ws-b");
+        assert_eq!(rows[0]["phase"], "completed");
+        assert!(rows[0]["time"].as_u64().unwrap() > 0);
+        if crate::init::effective_uid().unwrap() != "0" {
+            assert_eq!(
+                print_audit().unwrap_err(),
+                "workspace access audit requires root"
+            );
+        }
+    }
+    #[test]
+    fn migration_records_valid_legacy_pair_count_and_digest() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        let legacy = json!({"policy":{"pairs":[{"source":"ws-a","target":"ws-b"}]},"bindings":{}})
+            .to_string();
+        db.execute_batch("CREATE TABLE policy(id INTEGER PRIMARY KEY,value TEXT);")
+            .unwrap();
+        db.execute("INSERT INTO policy VALUES(1,?1)", [&legacy])
+            .unwrap();
+        initialize(&db).unwrap();
+        let row = &activity(&db).unwrap()["activity"][0];
+        assert_eq!(row["pair_count"], 1);
+        assert_eq!(
+            row["previous_digest"],
+            veg_common::identity::digest_hex(legacy.as_bytes())
+        );
+    }
+    #[test]
+    fn migration_removes_legacy_policy_once_preserving_audit() {
+        let db = rusqlite::Connection::open_in_memory().unwrap();
+        initialize(&db).unwrap();
+        audit(&db, "ws-a", "ws-b", "completed", &json!({"call_id":"old"})).unwrap();
+        db.execute_batch("CREATE TABLE policy(id INTEGER PRIMARY KEY, value TEXT); INSERT INTO policy VALUES(1,'malformed legacy policy'); PRAGMA user_version=2;").unwrap();
+        initialize(&db).unwrap();
+        initialize(&db).unwrap();
+        assert!(db.prepare("SELECT * FROM policy").is_err());
+        let event = &activity(&db).unwrap()["activity"][0];
+        assert_eq!(
+            event["previous_digest"],
+            veg_common::identity::digest_hex(b"malformed legacy policy")
+        );
+        assert!(event["pair_count"].is_null());
+        assert_eq!(event["phase"], "pair-policy-removed");
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM audit WHERE phase='pair-policy-removed'",
+                [],
+                |r| r.get::<_, u32>(0)
+            )
+            .unwrap(),
+            1
+        );
+        assert_eq!(
+            db.query_row(
+                "SELECT count(*) FROM audit WHERE phase='completed'",
+                [],
+                |r| r.get::<_, u32>(0)
+            )
+            .unwrap(),
+            1
+        );
+    }
+    #[test]
+    fn default_pairs_discovery_and_cross_node_refusal() {
         let root = tempfile::tempdir().unwrap();
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
-        let held = crate::workspace::operation_lock().unwrap();
+        crate::incus::TEST_API.with(|f| *f.borrow_mut() = Some(Box::new(|_, path| {
+            let a = crate::workspace::access_test_instance("a");
+            let mut b = crate::workspace::access_test_instance("b");
+            b["status_code"] = json!(102);
+            Ok(match path {
+                "/instances/ws-a" => Some(a.clone()),
+                "/instances/ws-b" => Some(crate::workspace::access_test_instance("b")),
+                "/instances?recursion=1" => Some(json!([b, a, {"name":"op-operator","status_code":103}, {"name":"ws-invalid","status_code":103}])),
+                _ => None,
+            })
+        })));
+        assert!(check_pair("ws-a", "ws-b").is_ok());
+        assert!(check_pair("ws-b", "ws-a").is_ok());
+        assert!(check_pair("ws-a", "ws-a").is_err());
         assert!(
-            prepare(r#"{"pairs":[]}"#)
+            check_pair("ws-a", "ws-remote")
                 .unwrap_err()
-                .contains("operation already running")
+                .contains("missing")
         );
-        assert!(
-            apply(&operation(&state(), &state()), Value::Null)
-                .unwrap_err()
-                .contains("operation already running")
+        assert!(check_pair("ws-a", "node/ws-b").is_err());
+        assert!(check_pair("ws-a", "op-operator").is_err());
+        assert_eq!(
+            peers("ws-a").unwrap()["peers"],
+            json!([{"name":"b","running":false}])
         );
-        drop(held);
+        crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
     }
     #[test]
     fn retention_is_by_age_so_floods_cannot_evict_recent_rows() {
         let db = rusqlite::Connection::open_in_memory().unwrap();
         initialize(&db).unwrap();
-        audit(&db, "owner", "node", "policy-applied", &json!({})).unwrap();
+        audit(&db, "owner", "node", "owner-event", &json!({})).unwrap();
         // Far beyond any former row cap: ids jump, the owner's recent row survives.
         db.execute(
             "INSERT INTO audit VALUES(500000,unixepoch(),'ws-a','ws-b','request','{}')",
@@ -654,7 +613,7 @@ mod tests {
         .unwrap();
         assert_eq!(
             db.query_row(
-                "SELECT count(*) FROM audit WHERE phase='policy-applied'",
+                "SELECT count(*) FROM audit WHERE phase='owner-event'",
                 [],
                 |r| r.get::<_, u32>(0)
             )
@@ -687,7 +646,7 @@ mod tests {
         let path = dir.path().join("access.sqlite3");
         let writer = rusqlite::Connection::open(&path).unwrap();
         initialize(&writer).unwrap();
-        // While apply holds its long IMMEDIATE transaction, a reader still opens.
+        // While admission holds an IMMEDIATE transaction, a reader still opens.
         writer.execute_batch("BEGIN IMMEDIATE;").unwrap();
         let reader = rusqlite::Connection::open(&path).unwrap();
         reader.busy_timeout(Duration::ZERO).unwrap();
@@ -724,7 +683,6 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
         let db = database().unwrap();
-        let mut state = state();
         // Use real instance validation with a fake Incus response, never spawn a command.
         crate::incus::TEST_API.with(|f| {
             *f.borrow_mut() = Some(Box::new(|_, path| {
@@ -732,15 +690,10 @@ mod tests {
                 Ok(Some(crate::workspace::access_test_instance(name)))
             }));
         });
-        for name in ["ws-a", "ws-b"] {
-            state["bindings"][name] = json!(instance(name, true).unwrap());
-        }
-        db.execute("INSERT INTO policy VALUES(1,?1)", [state.to_string()])
-            .unwrap();
         std::fs::create_dir_all(root.path().join("snapshots/a")).unwrap();
         std::fs::write(root.path().join("snapshots/a/broker-refresh-required"), "").unwrap();
         let request = Run {
-            target: "ws-b".into(),
+            target: "b".into(),
             command: "true".into(),
             cwd: None,
             timeout_seconds: None,
@@ -753,11 +706,6 @@ mod tests {
             );
         }
         assert!(run("ws-a", &request).unwrap_err().contains("source rate"));
-        assert!(
-            run("ws-unpaired", &request)
-                .unwrap_err()
-                .contains("pair not permitted")
-        );
         assert_eq!(
             db.query_row("SELECT count(*) FROM audit", [], |r| r.get::<_, u32>(0))
                 .unwrap(),
@@ -765,26 +713,6 @@ mod tests {
         );
         crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);
         crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
-    }
-    #[test]
-    fn deletion_forgets_both_directions_and_audits_without_touching_other_pairs() {
-        let mut db = rusqlite::Connection::open_in_memory().unwrap();
-        initialize(&db).unwrap();
-        let pair = |a: &str, b: &str| json!({"source":a,"target":b,"timeout_seconds":60,"output_bytes":8192,"calls_per_minute":5,"concurrency":1});
-        let state = json!({"policy":{"pairs":[pair("ws-a","ws-b"),pair("ws-b","ws-a"),pair("ws-b","ws-c")]},"bindings":{"ws-a":"a","ws-b":"b","ws-c":"c"}});
-        db.execute("INSERT INTO policy VALUES(1,?1)", [state.to_string()])
-            .unwrap();
-        forget_in(&mut db, "ws-a").unwrap();
-        let next = read(&db).unwrap();
-        assert_eq!(policy(&next).unwrap().pairs.len(), 1);
-        assert!(next["bindings"]["ws-a"].is_null());
-        assert_eq!(next["bindings"]["ws-b"], "b");
-        let count: u32 = db
-            .query_row("SELECT count(*) FROM audit", [], |r| r.get(0))
-            .unwrap();
-        assert_eq!(count, 1);
-        forget_in(&mut db, "ws-a").unwrap();
-        assert_eq!(next, read(&db).unwrap());
     }
     #[test]
     fn audit_is_append_only_and_rate_is_enforced_across_calls() {
@@ -827,40 +755,22 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(10));
     }
     #[test]
-    fn every_call_rechecks_direction_policy_and_incarnation() {
-        let pair = json!({"source":"ws-a","target":"ws-b","timeout_seconds":60,"output_bytes":8192,"calls_per_minute":5,"concurrency":1});
-        let mut state =
-            json!({"policy":{"pairs":[pair]},"bindings":{"ws-a":"first","ws-b":"second"}});
-        let lookup = |name: &str| Ok(if name == "ws-a" { "first" } else { "second" }.into());
-        assert!(check_binding(&state, "ws-a", "ws-b", lookup).is_ok());
-        assert!(check_binding(&state, "ws-b", "ws-a", lookup).is_err());
-        assert!(check_binding(&state, "ws-a", "ws-b", |_| Ok("recreated".into())).is_err());
-        state["policy"]["pairs"] = json!([]);
-        assert!(check_binding(&state, "ws-a", "ws-b", lookup).is_err());
-        assert!(check_binding(&json!({}), "ws-a", "ws-b", lookup).is_err());
-    }
-    #[test]
     fn only_running_instances_are_admitted() {
         for status in [102, 104, 106, 107, 110] {
-            assert!(require_running(&json!({"status_code":status}), true).is_err());
+            assert!(require_running(&json!({"status_code":status})).is_err());
         }
-        assert!(require_running(&json!({"status_code":103}), true).is_ok());
-    }
-    #[test]
-    fn approval_digest_binds_exact_policy_and_previous_state() {
-        let next = json!({"policy":{"pairs":[]},"bindings":{}});
-        let params = parameters(&next, &next);
-        assert_ne!(params, parameters(&json!({"policy":{"pairs":[1]}}), &next));
-        assert_ne!(params, parameters(&next, &json!({"changed":true})));
+        assert!(require_running(&json!({"status_code":103})).is_ok());
     }
     #[test]
     fn command_has_fixed_identity_clean_environment_and_literal_shell_argument() {
         let run = Run {
-            target: "ws-b".into(),
+            target: "b".into(),
             command: "echo '$SECRET'; whoami".into(),
             cwd: None,
             timeout_seconds: None,
         };
+        let mut run = run;
+        run.target = "ws-b".into();
         let command = exec_command(&run, 60);
         let args: Vec<_> = command.get_args().map(|s| s.to_str().unwrap()).collect();
         assert_eq!(
@@ -885,15 +795,5 @@ mod tests {
         assert!(crate::workspace::lock_file(&path).is_err());
         drop(first);
         assert!(crate::workspace::lock_file(&path).is_ok());
-    }
-    #[test]
-    fn removal_is_available_during_panic() {
-        let root = tempfile::tempdir().unwrap();
-        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
-        std::fs::write(root.path().join("panic.json"), "{}").unwrap();
-        let old: Policy = serde_json::from_value(json!({"pairs":[{"source":"ws-a","target":"ws-b","timeout_seconds":60,"output_bytes":8192,"calls_per_minute":5,"concurrency":1}]})).unwrap();
-        assert!(gate(&json!({"policy":Policy::default()}), &json!({"policy":old})).is_ok());
-        assert!(gate(&json!({"policy":old}), &json!({"policy":Policy::default()})).is_err());
-        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
     }
 }

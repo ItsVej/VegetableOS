@@ -486,7 +486,7 @@ mod tests {
                 .into_bytes()
         };
         assert!(b.tenant("invalid", &call("status", json!({}))).is_err());
-        let command = json!({"target":"ws-beta","command":"pwd"});
+        let command = json!({"target":"beta","command":"pwd"});
         let result = b
             .tenant(&token, &call("run_in_workspace", command.clone()))
             .unwrap();

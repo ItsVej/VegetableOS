@@ -116,22 +116,25 @@ owner recovery on the hub.
 Both installed files are staged before assertion consumption and renames.
 No discovery runs during polling; nothing reaches guest storage or network listeners.
 
-## Workspace command access (decision 60)
+## Workspace command access (decisions 60 and 67)
 
-`workspace-access-status`, `prepare-workspace-access` and `apply/workspace-access`
-use only existing writable state under `/var/lib/vegetableos` and the lifecycle lock.
-The policy and append-only audit share `workspace-access.sqlite3`; approval state stays
-in the existing node authorization store. Preparation binds the exact directed pairs,
-limits, workspace UUIDs/creation timestamps/address reservations, and previous policy hash.
-Removal does not consult panic gates. The node still consumes a passkey assertion.
+Same-node workspace execution is allowed by default, without pair policy or passkey.
+The retired owner routes, prepare/apply operation and Canopy pair editor are removed.
+Schema version 3 drops the legacy policy table once, logging and auditing removal
+while retaining the append-only command audit in `workspace-access.sqlite3`.
+The root-only local command `veg-node workspace-access-audit` prints its latest
+40 events; it is not a control socket or tenant/fleet MCP verb.
 
 Execution uses the existing `node-tenant.sock` (root peer only, mode 0600), not the hub
 control socket. Only the host broker may assert the capability-derived source.
-The node rechecks its own policy, incarnation, isolation config, Running state,
-restore barriers, rate and global execution slot before spawning Incus. No guest
-field selects the source. A compromised root broker can impersonate a source, as root
-already controls the node; the model and untrusted guest cannot. No new fleet MCP verb,
-network listener, firewall exception or writable service mount is introduced.
+The node rechecks live local instances, isolation config, Running state,
+restore barriers, rate and global execution slot before spawning Incus. Self,
+operator assistant and cross-node targets are refused. No guest field selects the
+source. A compromised workspace can reach all other workspaces on its node and
+obtain their files, capabilities and guest credentials. A compromised root broker
+can impersonate a source, as root already controls the node; the model and
+untrusted guest cannot. No new fleet MCP verb, network listener, firewall exception
+or writable service mount is introduced.
 
 ## Hub model accounts (T62)
 
