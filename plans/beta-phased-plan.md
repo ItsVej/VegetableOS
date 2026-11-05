@@ -2115,7 +2115,7 @@ Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-rou
   - Opus review: OPUS(#VOBP7T4; `code-review`; evidence sufficiency).
   - Commit: `#VOBP7T4: Record kill tests 3, 7 and 8 evaluations`
 
-- [ ] #VOBP7T5 Publish signed releases and enable the configurator download (founder decision to make the repository public; Phase 4 gate M2). Implemented deviations, all **pending founder confirmation**: release builds use GitHub-hosted runners; the configurator verifies owner-selected files with `connect-src` remaining `'self'`; fleet CI is private-only with no forks. The original design called for fleet runners; the generic ISO, image digest and a manifest are signed offline with an Ed25519 release key whose public half ships in the configurator; GitHub Releases and GHCR host them. The configurator downloads the ISO from the exact release origin, verifies the manifest signature and the ISO checksum in the browser before writing, with CSP `connect-src` limited to that origin, and test vectors cover a bad signature, a wrong key and a swapped ISO.
+- [ ] #VOBP7T5 Publish signed releases and enable the configurator download (founder decision to make the repository public; Phase 4 gate M2; making it public is deferred to beta exit by decision 62, so until then releases are distributed through an owner-supplied update source). Implemented deviations, all **pending founder confirmation**: release builds use GitHub-hosted runners; the configurator verifies owner-selected files with `connect-src` remaining `'self'`; fleet CI is private-only with no forks. The original design called for fleet runners; the generic ISO, image digest and a manifest are signed offline with an Ed25519 release key whose public half ships in the configurator; GitHub Releases and GHCR host them. The configurator downloads the ISO from the exact release origin, verifies the manifest signature and the ISO checksum in the browser before writing, with CSP `connect-src` limited to that origin, and test vectors cover a bad signature, a wrong key and a swapped ISO.
   - Evidence: a signed release exists; configurator tests pass for the good and every bad vector; the release key's private half never touches a runner.
   - PR: parent `vob/p7/t4-killtests`.
     - **What:** owners can trust a downloaded ISO without trusting the website.
@@ -2295,7 +2295,7 @@ Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-rou
 
 Stack: `vob-p5-p9-integrated` (Phase 9 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key`
 
 Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2, T3, T6; Phase 7 T1, T2, T3, T5; Phase 8 T1, T2, T3; and the Phase 9 sequence above. **Plan deviation:** #VOBP6T4 (Vej shadow scoring) is delivered in the Phase 9 stack after #VOBP9T55 because it depends on Phase 9 hub code; #VOBP9T2 follows it. Phase gates record final squashed SHAs separately. P5T11, P5T12, P6T5, P7T4, P8T4 and P9T3 remain outstanding with their task-specific live-evidence requirements.
 
@@ -2581,7 +2581,15 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Opus review: pending; independent review required before the Phase 9 gate.
   - Commit: `#VOBP9T56: Skip busy timers and migrate the node ledger at boot`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55 and #VOBP9T56.
+- [ ] #VOBP9T59 Pin the owner's production release key. Depends on #VOBP7T5. Implements decision 61.
+  - Pin only the founder's public Ed25519 key in `releases/keys.json`; the private key stays offline with the founder. The TEST fixture key is never pinned.
+  - Production verification (Rust, CLI, node updates and the configurator) accepts only releases signed with the pinned key and refuses fixture-signed releases.
+  - Evidence: tests assert the production list is exactly the owner's key, excludes the fixture key, refuses a fixture-signed release, and that `publish` allows only the owner's key. Still required: the founder's first signed release verifying with `release verify` and on the hub through a local update source (decision 62); that proves the pinned hex is a usable Ed25519 key.
+  - PR: `vob/p9/t59-release-key` (stacks on `vob/p9/t56-busy-timers`).
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T59: Pin the owner's production release key`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56 and #VOBP9T59.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

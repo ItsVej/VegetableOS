@@ -305,8 +305,7 @@ export function App({ releaseKeys = pinnedKeys }: { releaseKeys?: ReleaseKey[] }
         <p>
           Download the generic ISO, manifest.json and manifest.json.sig from the same release, then choose all
           three below. GitHub does not allow browser fetches of these assets. The signature and the entire ISO
-          checksum are checked locally before personalisation. No release key is pinned yet; verification
-          refuses until the owner pins a production key.
+          checksum are checked locally against the owner's pinned release key before personalisation.
         </p>
         <a href="https://github.com/ItsVej/VegetableOS/releases/latest">Open latest release downloads</a>
       </section>

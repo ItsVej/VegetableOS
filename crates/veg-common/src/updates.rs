@@ -137,9 +137,10 @@ mod tests {
         let (read, signature) = read_source(dir.path().to_str().unwrap()).unwrap();
         assert_eq!(read, bytes);
         assert_eq!(signature, sig);
+        // The production pin is the owner's key, so a fixture-signed source is refused.
         assert_eq!(
             check(dir.path().to_str().unwrap()).unwrap_err(),
-            "no release key pinned yet"
+            "release signature refused"
         );
     }
     #[test]

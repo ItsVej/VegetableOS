@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import keys from "../../../fixtures/releases/keys.json";
+import pinnedKeys from "../../../releases/keys.json";
 import { App } from "./app";
 import { verifyRelease } from "./release";
 
@@ -75,12 +76,23 @@ it.each([
   media.personalize.mockClear();
 });
 
-it("production pins fail closed", async () => {
+it("production pins the owner key and refuses test-signed releases", async () => {
   render(<App />);
-  expect(screen.getByText(/No release key pinned yet/)).toBeInTheDocument();
+  expect(screen.queryByText(/No release key pinned yet\. Verification is unavailable/)).toBeNull();
+  expect(screen.queryByText(/pinned yet/)).toBeNull();
+  expect(pinnedKeys).toEqual([
+    {
+      label: "owner release key 2026-11",
+      public_key: "b0afb1686c19ef502f045b788675707c23c81ac409e0a1a3d69d0c73dc183e4c",
+    },
+  ]);
+  expect(pinnedKeys.some((p) => keys.some((t) => t.public_key === p.public_key))).toBe(false);
   await expect(
     verifyRelease([], fixture("good.iso"), fixture("good.json"), fixture("good.sig")),
   ).rejects.toThrow("No release key pinned yet");
+  await expect(
+    verifyRelease(pinnedKeys, fixture("good.iso"), fixture("good.json"), fixture("good.sig")),
+  ).rejects.toThrow("Release signature refused");
 });
 it.each([
   "2026-11-02t00:00:00z",

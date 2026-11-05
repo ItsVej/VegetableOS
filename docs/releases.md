@@ -17,8 +17,8 @@ change itself is an owner action and has not been performed by this task.
 
 ## Keys and format
 
-[The single pinned key list](../releases/keys.json) ships empty (`[]`). Production verification fails closed with
-"no release key pinned" until an owner pins a production key. The public TEST
+[The single pinned key list](../releases/keys.json) pins the owner's production key (decision 61, label
+`owner release key 2026-11`). Production verification fails closed with "no release key pinned" if the list is ever empty. The public TEST
 key lives only in `fixtures/releases/keys.json` and is passed explicitly by tests.
 `publish` refuses an empty pin list, any list containing that fixture key (by
 public-key bytes, regardless of label), and an unpinned signing key.

@@ -422,6 +422,17 @@ mod tests {
             "publish requires a pinned production public key"
         );
         publish_key_allowed(&[key(release::hex(&public))], &public).unwrap();
+        // The real production pin list allows only the owner's key.
+        let pinned: Vec<release::ReleaseKey> = serde_json::from_str(release::KEYS).unwrap();
+        let owner = release::unhex(&pinned[0].public_key).unwrap();
+        publish_key_allowed(&pinned, &owner).unwrap();
+        let fixture_public =
+            release::unhex("8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c")
+                .unwrap();
+        assert_eq!(
+            publish_key_allowed(&pinned, &fixture_public).unwrap_err(),
+            "publish requires a pinned production public key"
+        );
     }
     #[test]
     fn remote_tag_guards() {

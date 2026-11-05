@@ -8,8 +8,8 @@ its own pinned owner, origin, RP ID hash, expiry and single-use operation before
 staging. An owner session or fleet MCP cannot authorize an OS update.
 
 Nodes verify the detached Ed25519 release signature using [pinned release
-keys](../releases/keys.json). The list ships empty: OS checks and staging refuse
-with **no release key pinned yet**. Provision a production key through the
+keys](../releases/keys.json), which pin the owner's production key (decision 61). With an empty
+list, OS checks and staging refuse with **no release key pinned yet**. Keys are provisioned through the
 [signed release procedure](releases.md). A local source never bypasses verification.
 
 The default source is
@@ -19,6 +19,13 @@ containing `manifest.json` and `manifest.json.sig`, or a manifest file (with its
 `.sig` sidecar). Keep the source root-owned and not writable by guests or the hub.
 Offline benches use the same format and pinned production keys. Test keys belong
 only in hermetic fixtures, never in production pins.
+
+While the repository is private (decision 62, until beta exit) the default GitHub
+Releases source returns 404 to unauthenticated requests, so `veg update` and the node
+update check fail with "release download failed". Put the signed `manifest.json`
+and `manifest.json.sig` in a root-owned local directory on the hub and point
+`/etc/vegetableos/update-source` (or `VEG_RELEASE_SOURCE` for the CLI) at it.
+Verification against the pinned key is identical for every source.
 
 Only the manifest's registry reference with `@sha256:…` is passed to `bootc switch`.
 Tags are never upgrade inputs. Stage persists a durable pending-health marker before bootc can create a deployment, and does not reboot. Apply stops workspace task
