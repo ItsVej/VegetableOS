@@ -27,9 +27,11 @@ def accounts(root):
                 raise ValueError('unsafe lock')
             continue
         data = json.loads(path.read_text())
-        if data.get('type') != 'codex':
+        if data.get('type') not in ('codex','claude','anthropic','antigravity','kimi','kimi-ai','xai','meta'):
             raise ValueError('unsupported provider')
-        result.append({'provider': 'codex', 'name': 'ChatGPT account ' + str(len(result) + 1)})
+        provider = data['type']
+        label = 'ChatGPT' if provider == 'codex' else provider
+        result.append({'provider': provider, 'name': label + ' account ' + str(len(result) + 1), 'health': 'not reported', 'quota': 'not reported'})
     return result
 
 
@@ -61,7 +63,7 @@ def inventory(root):
         available = True
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    return {'accounts': rows, 'models': models, 'models_available': available, 'providers': ['codex']}
+    return {'accounts': rows, 'models': models, 'models_available': available, 'providers': ['codex','claude','antigravity','kimi','kimi-ai','xai','meta']}
 
 
 def remove(root):

@@ -11,7 +11,7 @@ with tempfile.TemporaryDirectory() as temporary:
  root=pathlib.Path(temporary); auth=root/'auth'; auth.mkdir(mode=0o700)
  token=auth/'account.json'; token.write_text(json.dumps({'type':'codex','access_token':'SECRET','email':'PRIVATE'})); token.chmod(0o600)
  rows=m.accounts(root)
- assert rows==[{'provider':'codex','name':'ChatGPT account 1'}]
+ assert rows==[{'provider':'codex','name':'ChatGPT account 1','health':'not reported','quota':'not reported'}]
  assert 'SECRET' not in json.dumps(rows) and 'PRIVATE' not in json.dumps(rows)
  token.unlink(); token.symlink_to('/etc/passwd')
  try: m.accounts(root)

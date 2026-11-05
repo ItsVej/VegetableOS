@@ -30,6 +30,7 @@ COPY templates/ubuntu-26.04/fleet-instructions.py templates/ubuntu-26.04/fleet-i
 COPY templates/ubuntu-26.04/t3-provision.sh templates/ubuntu-26.04/t3-provision.sh
 COPY templates/ubuntu-26.04/t3-connect.sh templates/ubuntu-26.04/t3-connect.sh
 COPY templates/ubuntu-26.04/t3-service.env templates/ubuntu-26.04/t3-service.env
+COPY deploy/workspace-clis/ deploy/workspace-clis/
 COPY recipes/rakazo/manifest.json recipes/rakazo/manifest.json
 COPY recipes/opencode-operator/ recipes/opencode-operator/
 COPY image/rootfs/usr/ image/rootfs/usr/

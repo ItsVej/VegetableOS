@@ -163,7 +163,7 @@ impl Config {
             || self
                 .models
                 .iter()
-                .any(|m| !id(m) || !route::openai_model(m))
+                .any(|m| !id(m) || !(route::openai_model(m) || m == veg_common::CLAUDE_MODEL))
         {
             return Err("invalid host policy".into());
         }
@@ -195,6 +195,8 @@ struct Binding {
     expires: u64,
     #[serde(default)]
     runner: bool,
+    #[serde(default)]
+    first_party: bool,
 }
 #[derive(Debug)]
 struct Denials {
@@ -564,6 +566,7 @@ impl Broker {
                 task: task.into(),
                 expires,
                 runner,
+                first_party: false,
             },
         );
         self.save_tokens()?;
@@ -585,11 +588,23 @@ impl Broker {
         }
         self.issue_replacement(job, job, now() + ttl, true)
     }
-    pub fn model_allowed(&self, token: &str, model: &str) -> bool {
+    /// Host-only capability for Assistant and future bot consumers, regardless of workspace name.
+    pub fn issue_first_party(&mut self, workspace: &str, task: &str, ttl: u64) -> Result<String> {
+        let token = self.issue(workspace, task, ttl)?;
         self.tokens
-            .get(&hash(token))
-            .is_some_and(|b| !b.runner || model == veg_common::DEFAULT_MODEL)
-            && self.config.models.iter().any(|m| m == model)
+            .get_mut(&hash(&token))
+            .ok_or("binding missing")?
+            .first_party = true;
+        self.save_tokens()?;
+        Ok(token)
+    }
+    pub fn model_allowed(&self, token: &str, model: &str) -> bool {
+        self.tokens.get(&hash(token)).is_some_and(|b| {
+            !(b.runner
+                || b.first_party
+                || ["assistant", "rakazo", "bot-rakazo"].contains(&b.workspace.as_str()))
+                || model == veg_common::DEFAULT_MODEL
+        }) && self.config.models.iter().any(|m| m == model)
     }
     pub fn revoke(&mut self, token: &str) -> Result<()> {
         self.revoke_hash(&hash(token))
@@ -674,21 +689,27 @@ impl Broker {
         {
             return Err("restore barrier required".into());
         }
-        let mut bindings = BTreeMap::<String, u64>::new();
+        let mut bindings = BTreeMap::<String, (u64, bool)>::new();
         for binding in self
             .tokens
             .values()
             .filter(|b| b.workspace == workspace && b.expires > now() && !b.runner)
         {
-            let expires = bindings.entry(binding.task.clone()).or_default();
-            *expires = (*expires).max(binding.expires);
+            let value = bindings.entry(binding.task.clone()).or_default();
+            value.0 = value.0.max(binding.expires);
+            value.1 |= binding.first_party;
         }
         self.invalidate_workspace(workspace)?;
         let mut replacements = BTreeMap::new();
-        for (task, expires) in bindings {
+        for (task, (expires, first_party)) in bindings {
             let ttl = expires.saturating_sub(now());
             if ttl > 0 {
                 let token = self.issue_replacement(workspace, &task, expires, false)?;
+                self.tokens
+                    .get_mut(&hash(&token))
+                    .ok_or("binding missing")?
+                    .first_party = first_party;
+                self.save_tokens()?;
                 self.ledger.append(
                     "local",
                     "broker",

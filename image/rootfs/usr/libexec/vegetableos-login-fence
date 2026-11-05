@@ -1,0 +1,9 @@
+#!/bin/sh
+# CLIProxyAPI callback servers bind wildcard. Keep the fixed override port off LAN/guests.
+set -eu
+/usr/sbin/nft -f - <<'NFT'
+destroy table inet veg_model_login
+add table inet veg_model_login
+add chain inet veg_model_login input { type filter hook input priority -310; policy accept; }
+add rule inet veg_model_login input iifname != "lo" tcp dport 54545 drop
+NFT

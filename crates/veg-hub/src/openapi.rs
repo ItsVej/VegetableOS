@@ -125,13 +125,19 @@ fn extend_paths(spec: &mut Value) {
     for path in [
         "/owner/nodes/{node}/model-login",
         "/owner/nodes/{node}/model-login/cancel",
+        "/owner/nodes/{node}/model-login/callback",
     ] {
         for method in ["get", "post"] {
             if spec["paths"][path][method].is_object() {
-                spec["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["state"],"properties":{"state":{"enum":["idle","waiting","verified","failed","expired"]},"url":{"type":"string","const":"https://auth.openai.com/codex/device"},"code":{"type":"string"},"expires_in":{"type":"integer"},"expires_at":{"type":"integer"}},"description":"Ephemeral owner-session-only device code. Never persist, cache or log."});
+                spec["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["state"],"properties":{"state":{"enum":["idle","waiting","verified","failed","expired"]},"url":{"type":"string","description":"Allowlisted provider authorization URL"},"provider":{"type":"string"},"callback":{"type":"boolean"},"code":{"type":"string"},"expires_in":{"type":"integer"}},"description":"Ephemeral owner-session-only device code. Never persist, cache or log."});
             }
         }
     }
+    spec["paths"]["/owner/nodes/{node}/model-login"]["post"]["parameters"] = json!([
+        {"name":"node","in":"path","required":true,"schema":{"type":"string"}},
+        {"name":"provider","in":"query","schema":{"enum":["codex","claude","antigravity","kimi","kimi-ai","xai","meta"],"default":"codex"}}
+    ]);
+    spec["paths"]["/owner/nodes/{node}/model-login/callback"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","required":["url"],"additionalProperties":false,"properties":{"url":{"type":"string","maxLength":4096}}}}}});
     spec["paths"]["/owner/nodes/{node}/model-route"]["post"]["responses"]["200"]["content"]["application/json"]
         ["schema"] = json!({"$ref":"#/components/schemas/Pending"});
     spec["paths"]["/owner/nodes/{node}/assistant-setup"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["role","state","reason"],"properties":{"role":{"enum":["hub","node"]},"state":{"enum":["not set up","setting up","ready","failed"]},"reason":{"type":"string"},"repair_allowed":{"type":"boolean"},"setup_age_seconds":{"type":"integer","minimum":0}}}}});
@@ -156,7 +162,7 @@ fn extend_paths(spec: &mut Value) {
 fn response_schema(method: &str, path: &str) -> Value {
     match (method, path) {
         ("get", "/owner/models") => {
-            json!({"type":"object","required":["accounts","models","models_available","providers"],"properties":{"accounts":{"type":"array","items":{"type":"object","required":["provider","name"],"properties":{"provider":{"const":"codex"},"name":{"type":"string"}}}},"models":{"type":"array","items":{"type":"string"}},"models_available":{"type":"boolean"},"providers":{"type":"array","items":{"const":"codex"}}},"description":"Redacted hub-only provider accounts and live model discovery; never credentials."})
+            json!({"type":"object","required":["accounts","models","models_available","providers"],"properties":{"accounts":{"type":"array","items":{"type":"object","required":["provider","name"],"properties":{"provider":{"enum":["codex","claude","anthropic","antigravity","kimi","kimi-ai","xai","meta"]},"name":{"type":"string"},"health":{"type":"string"},"quota":{"type":"string"}}}},"models":{"type":"array","items":{"type":"string"}},"models_available":{"type":"boolean"},"providers":{"type":"array","items":{"type":"string"}}},"description":"Redacted hub-only provider accounts and live model discovery; never credentials."})
         }
         ("post", "/owner/models/remove") => {
             json!({"type":"object","required":["state"],"properties":{"state":{"const":"signed-out"}}})

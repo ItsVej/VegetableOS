@@ -382,13 +382,23 @@ export interface paths {
           content: {
             "application/json": {
               accounts: {
+                health?: string;
                 name: string;
-                /** @constant */
-                provider: "codex";
+                /** @enum {unknown} */
+                provider:
+                  | "codex"
+                  | "claude"
+                  | "anthropic"
+                  | "antigravity"
+                  | "kimi"
+                  | "kimi-ai"
+                  | "xai"
+                  | "meta";
+                quota?: string;
               }[];
               models: string[];
               models_available: boolean;
-              providers: "codex"[];
+              providers: string[];
             };
           };
         };
@@ -1090,13 +1100,14 @@ export interface paths {
           };
           content: {
             "application/json": {
+              callback?: boolean;
               code?: string;
-              expires_at?: number;
               expires_in?: number;
+              provider?: string;
               /** @enum {unknown} */
               state: "idle" | "waiting" | "verified" | "failed" | "expired";
-              /** @constant */
-              url?: "https://auth.openai.com/codex/device";
+              /** @description Allowlisted provider authorization URL */
+              url?: string;
             };
           };
         };
@@ -1140,7 +1151,9 @@ export interface paths {
     /** POST /owner/nodes/{node}/model-login */
     post: {
       parameters: {
-        query?: never;
+        query?: {
+          provider?: "codex" | "claude" | "antigravity" | "kimi" | "kimi-ai" | "xai" | "meta";
+        };
         header?: never;
         path: {
           node: string;
@@ -1156,13 +1169,101 @@ export interface paths {
           };
           content: {
             "application/json": {
+              callback?: boolean;
               code?: string;
-              expires_at?: number;
               expires_in?: number;
+              provider?: string;
               /** @enum {unknown} */
               state: "idle" | "waiting" | "verified" | "failed" | "expired";
-              /** @constant */
-              url?: "https://auth.openai.com/codex/device";
+              /** @description Allowlisted provider authorization URL */
+              url?: string;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/model-login/callback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/nodes/{node}/model-login/callback */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            url: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              callback?: boolean;
+              code?: string;
+              expires_in?: number;
+              provider?: string;
+              /** @enum {unknown} */
+              state: "idle" | "waiting" | "verified" | "failed" | "expired";
+              /** @description Allowlisted provider authorization URL */
+              url?: string;
             };
           };
         };
@@ -1236,13 +1337,14 @@ export interface paths {
           };
           content: {
             "application/json": {
+              callback?: boolean;
               code?: string;
-              expires_at?: number;
               expires_in?: number;
+              provider?: string;
               /** @enum {unknown} */
               state: "idle" | "waiting" | "verified" | "failed" | "expired";
-              /** @constant */
-              url?: "https://auth.openai.com/codex/device";
+              /** @description Allowlisted provider authorization URL */
+              url?: string;
             };
           };
         };

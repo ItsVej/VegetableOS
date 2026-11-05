@@ -55,6 +55,8 @@ pub mod operator_access;
 
 /// Owner-approved default for the fleet ChatGPT subscription route.
 pub const DEFAULT_MODEL: &str = "gpt-6.1-sol";
+/// Exact Claude model enabled by the T70 passkey-approved route.
+pub const CLAUDE_MODEL: &str = "claude-sonnet-4-5-20250929";
 
 pub mod instructions;
 pub mod workspace_access;

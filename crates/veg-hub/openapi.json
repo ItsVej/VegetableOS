@@ -792,11 +792,26 @@
                     "accounts": {
                       "items": {
                         "properties": {
+                          "health": {
+                            "type": "string"
+                          },
                           "name": {
                             "type": "string"
                           },
                           "provider": {
-                            "const": "codex"
+                            "enum": [
+                              "codex",
+                              "claude",
+                              "anthropic",
+                              "antigravity",
+                              "kimi",
+                              "kimi-ai",
+                              "xai",
+                              "meta"
+                            ]
+                          },
+                          "quota": {
+                            "type": "string"
                           }
                         },
                         "required": ["provider", "name"],
@@ -815,7 +830,7 @@
                     },
                     "providers": {
                       "items": {
-                        "const": "codex"
+                        "type": "string"
                       },
                       "type": "array"
                     }
@@ -1658,20 +1673,23 @@
                 "schema": {
                   "description": "Ephemeral owner-session-only device code. Never persist, cache or log.",
                   "properties": {
+                    "callback": {
+                      "type": "boolean"
+                    },
                     "code": {
                       "type": "string"
                     },
-                    "expires_at": {
-                      "type": "integer"
-                    },
                     "expires_in": {
                       "type": "integer"
+                    },
+                    "provider": {
+                      "type": "string"
                     },
                     "state": {
                       "enum": ["idle", "waiting", "verified", "failed", "expired"]
                     },
                     "url": {
-                      "const": "https://auth.openai.com/codex/device",
+                      "description": "Allowlisted provider authorization URL",
                       "type": "string"
                     }
                   },
@@ -1733,6 +1751,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "default": "codex",
+              "enum": ["codex", "claude", "antigravity", "kimi", "kimi-ai", "xai", "meta"]
+            }
           }
         ],
         "responses": {
@@ -1742,20 +1768,23 @@
                 "schema": {
                   "description": "Ephemeral owner-session-only device code. Never persist, cache or log.",
                   "properties": {
+                    "callback": {
+                      "type": "boolean"
+                    },
                     "code": {
                       "type": "string"
                     },
-                    "expires_at": {
-                      "type": "integer"
-                    },
                     "expires_in": {
                       "type": "integer"
+                    },
+                    "provider": {
+                      "type": "string"
                     },
                     "state": {
                       "enum": ["idle", "waiting", "verified", "failed", "expired"]
                     },
                     "url": {
-                      "const": "https://auth.openai.com/codex/device",
+                      "description": "Allowlisted provider authorization URL",
                       "type": "string"
                     }
                   },
@@ -1809,6 +1838,113 @@
         "summary": "POST /owner/nodes/{node}/model-login"
       }
     },
+    "/owner/nodes/{node}/model-login/callback": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "url": {
+                    "maxLength": 4096,
+                    "type": "string"
+                  }
+                },
+                "required": ["url"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Ephemeral owner-session-only device code. Never persist, cache or log.",
+                  "properties": {
+                    "callback": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": ["idle", "waiting", "verified", "failed", "expired"]
+                    },
+                    "url": {
+                      "description": "Allowlisted provider authorization URL",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/model-login/callback"
+      }
+    },
     "/owner/nodes/{node}/model-login/cancel": {
       "post": {
         "parameters": [
@@ -1828,20 +1964,23 @@
                 "schema": {
                   "description": "Ephemeral owner-session-only device code. Never persist, cache or log.",
                   "properties": {
+                    "callback": {
+                      "type": "boolean"
+                    },
                     "code": {
                       "type": "string"
                     },
-                    "expires_at": {
-                      "type": "integer"
-                    },
                     "expires_in": {
                       "type": "integer"
+                    },
+                    "provider": {
+                      "type": "string"
                     },
                     "state": {
                       "enum": ["idle", "waiting", "verified", "failed", "expired"]
                     },
                     "url": {
-                      "const": "https://auth.openai.com/codex/device",
+                      "description": "Allowlisted provider authorization URL",
                       "type": "string"
                     }
                   },

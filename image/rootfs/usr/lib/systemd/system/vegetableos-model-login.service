@@ -1,6 +1,7 @@
 [Unit]
 Description=Ephemeral owner device login
 [Service]
+ExecStartPre=+/usr/libexec/vegetableos-login-fence
 ExecStart=/usr/bin/veg-node model-login-server
 User=root
 UMask=0077

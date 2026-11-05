@@ -42,7 +42,14 @@ it("lists hub accounts and models and removes accounts through the owner API", a
   expect(await screen.findByText("gpt-6.1-sol")).toBeVisible();
   expect(await screen.findByText("Sign in on hub")).toBeVisible();
   expect(await screen.findByText("Route active")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Sign out ChatGPT accounts" }));
+  fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "claude" } });
+  fireEvent.click(screen.getByRole("button", { name: "Sign in provider" }));
+  await waitFor(() =>
+    expect(fetcher.mock.calls.some(([path]) => path === "/owner/nodes/hub/model-login?provider=claude")).toBe(
+      true,
+    ),
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Sign out all provider accounts" }));
   await waitFor(() =>
     expect(fetcher.mock.calls.some(([path]) => path === "/owner/models/remove")).toBe(true),
   );

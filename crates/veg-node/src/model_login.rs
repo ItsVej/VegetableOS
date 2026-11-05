@@ -18,6 +18,9 @@ struct Login {
     owner: String,
     state: &'static str,
     code: Option<String>,
+    url: Option<String>,
+    provider: String,
+    callback_state: Option<String>,
     deadline: Option<Instant>,
     child: Option<Child>,
 }
@@ -28,6 +31,8 @@ impl Login {
             let _ = child.wait();
         }
         self.code = None;
+        self.url = None;
+        self.callback_state = None;
         self.state = state;
         self.deadline = None;
     }
@@ -47,19 +52,28 @@ impl Login {
         self.view()
     }
     fn view(&self) -> Value {
-        if self.state == "waiting" && self.code.is_some() {
-            json!({"state":"waiting","url":"https://auth.openai.com/codex/device","code":self.code,"expires_in":self.deadline.map_or(0, |d| d.saturating_duration_since(Instant::now()).as_secs()),"expires_at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d|d.as_secs()).saturating_add(self.deadline.map_or(0, |d|d.saturating_duration_since(Instant::now()).as_secs()))})
+        if self.state == "waiting" {
+            json!({"state":"waiting","provider":self.provider,"url":self.url,"code":self.code,"callback":self.callback_state.is_some(),"expires_in":self.deadline.map_or(0, |d| d.saturating_duration_since(Instant::now()).as_secs())})
         } else {
             json!({"state":if self.state.is_empty(){"idle"}else{self.state}})
         }
     }
 }
 pub(crate) fn valid(action: &str, owner: &str) -> bool {
-    matches!(action, "start" | "poll" | "cancel" | "list" | "remove")
+    (matches!(action, "start" | "poll" | "cancel" | "list" | "remove")
+        || action
+            .strip_prefix("start:")
+            .is_some_and(|p| flag(p).is_some())
+        || action
+            .strip_prefix("callback:")
+            .is_some_and(|u| u.len() <= 4096 && u.bytes().all(|b| b.is_ascii_graphic())))
         && owner.len() == 64
         && owner.bytes().all(|b| b.is_ascii_hexdigit())
 }
 pub(crate) fn request(action: &str, owner: &str) -> Result<Value, String> {
+    if std::fs::read_to_string("/etc/vegetableos/role").map_or(true, |role| role.trim() != "hub") {
+        return Err("provider accounts are managed on the hub".into());
+    }
     if !valid(action, owner) {
         return Err("invalid login request".into());
     }
@@ -116,7 +130,76 @@ fn helper(mode: &str) -> bool {
         .status()
         .is_ok_and(|s| s.success())
 }
+fn flag(provider: &str) -> Option<&'static str> {
+    match provider {
+        "codex" => Some("--codex-device-login"),
+        "claude" => Some("--claude-login"),
+        "antigravity" => Some("--antigravity-login"),
+        "kimi" => Some("--kimi-login"),
+        "kimi-ai" => Some("--kimi-ai-login"),
+        "xai" => Some("--xai-login"),
+        "meta" => Some("--meta-login"),
+        _ => None,
+    }
+}
+fn login_url(provider: &str, text: &str) -> bool {
+    let prefix = match provider {
+        "codex" => "https://auth.openai.com/",
+        "claude" => "https://claude.ai/oauth/authorize?",
+        "antigravity" => "https://accounts.google.com/o/oauth2/v2/auth?",
+        "kimi" => "https://auth.kimi.com/",
+        "kimi-ai" => "https://auth.kimi.ai/",
+        "xai" => "https://accounts.x.ai/",
+        "meta" => "https://auth.meta.com/",
+        _ => return false,
+    };
+    text.len() <= 4096 && text.starts_with(prefix) && text.bytes().all(|b| b.is_ascii_graphic())
+}
+fn query<'a>(url: &'a str, key: &str) -> Option<&'a str> {
+    let (_, q) = url.split_once('?')?;
+    let mut matches = q
+        .split('&')
+        .filter_map(|v| v.split_once('='))
+        .filter(|(k, _)| *k == key);
+    let value = matches.next()?.1;
+    (!value.is_empty() && matches.next().is_none()).then_some(value)
+}
+fn callback(s: &mut Login, owner: &str, url: &str) -> Result<(), ()> {
+    s.expire();
+    let path = if s.provider == "antigravity" {
+        "oauth-callback"
+    } else {
+        "callback"
+    };
+    let prefix = format!("http://localhost:54545/{path}?");
+    if s.callback_state.is_none()
+        || s.owner != owner
+        || s.deadline.is_none()
+        || !url.starts_with(&prefix)
+        || url.contains('#')
+        || query(url, "state") != s.callback_state.as_deref()
+        || query(url, "code").is_none()
+        || url.split_once('?').is_none_or(|(_, q)| {
+            q.split('&')
+                .any(|v| !v.starts_with("code=") && !v.starts_with("state="))
+        })
+    {
+        return Err(());
+    }
+    s.child
+        .as_mut()
+        .and_then(|c| c.stdin.as_mut())
+        .ok_or(())?
+        .write_all(format!("{url}\n").as_bytes())
+        .map_err(|_| ())?;
+    s.callback_state = None;
+    Ok(())
+}
 fn start(login: Arc<Mutex<Login>>, owner: &str) -> Result<(), ()> {
+    start_provider(login, owner, "codex")
+}
+fn start_provider(login: Arc<Mutex<Login>>, owner: &str, provider: &str) -> Result<(), ()> {
+    let provider_flag = flag(provider).ok_or(())?;
     let mut state = login.lock().map_err(|_| ())?;
     state.expire();
     if state.deadline.is_some() {
@@ -130,6 +213,9 @@ fn start(login: Arc<Mutex<Login>>, owner: &str) -> Result<(), ()> {
     state.owner = owner.into();
     state.state = "waiting";
     state.code = None;
+    state.url = None;
+    state.provider = provider.into();
+    state.callback_state = None;
     state.deadline = Some(Instant::now() + TTL);
     drop(state);
     std::thread::spawn(move || {
@@ -155,14 +241,16 @@ fn start(login: Arc<Mutex<Login>>, owner: &str) -> Result<(), ()> {
             .args([
                 "--config",
                 "/var/lib/vegetableos/cliproxyapi/config.json",
-                "--codex-device-login",
+                provider_flag,
+                "--oauth-callback-port",
+                "54545",
                 "--no-browser",
             ])
             .env_clear()
             .env("PATH", "/usr/bin:/bin")
             .env("HOME", "/var/lib/vegetableos/cliproxyapi")
             .current_dir("/var/lib/vegetableos/cliproxyapi")
-            .stdin(Stdio::null())
+            .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .spawn();
@@ -198,16 +286,44 @@ fn worker(
             break;
         }
         let text = String::from_utf8_lossy(&line);
-        if text.trim() == "Codex device authentication successful!" {
+        if [
+            "Codex device authentication successful!",
+            "Claude authentication successful",
+            "Antigravity authentication successful",
+            "xAI authentication successful",
+            "Meta authentication successful",
+            "Kimi authentication successful!",
+            "Kimi.ai authentication successful!",
+        ]
+        .contains(&text.trim())
+        {
             success = true;
         }
-        if let Some(code) = device_code(&text) {
-            let mut s = login
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            s.expire();
-            if s.generation == generation && s.deadline.is_some() {
-                s.code = Some(code.into());
+        let mut s = login
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        s.expire();
+        if s.generation != generation || s.deadline.is_none() {
+            continue;
+        }
+        let trimmed = text.trim();
+        if login_url(&s.provider, trimmed) {
+            s.url = Some(trimmed.into());
+            if ["claude", "antigravity"].contains(&s.provider.as_str()) {
+                s.callback_state = query(trimmed, "state").map(str::to_owned);
+            }
+        }
+        let code = device_code(&text)
+            .or_else(|| trimmed.strip_prefix("User code: "))
+            .or_else(|| trimmed.strip_prefix("Then enter this code: "));
+        if let Some(code) = code
+            && !code.is_empty()
+            && code.len() <= 32
+            && code.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        {
+            s.code = Some(code.into());
+            if s.provider == "codex" {
+                s.url = Some("https://auth.openai.com/codex/device".into());
             }
         }
     }
@@ -290,7 +406,7 @@ pub(crate) fn serve() -> Result<(), String> {
         let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
         let mut bytes = String::new();
         let _ = Read::by_ref(&mut stream)
-            .take(256)
+            .take(8192)
             .read_to_string(&mut bytes);
         let words: Vec<_> = bytes.split_whitespace().collect();
         let response = if let [action, owner] = words.as_slice()
@@ -300,7 +416,20 @@ pub(crate) fn serve() -> Result<(), String> {
                 account_request(&login, "/run/vegetableos/model-login.lock", || {
                     account_action(action)
                 })
-            } else if *action == "start" && start(login.clone(), owner).is_err() {
+            } else if let Some(url) = action.strip_prefix("callback:") {
+                let mut s = login
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if callback(&mut s, owner, url).is_ok() {
+                    s.view()
+                } else {
+                    json!({"error":"callback refused"})
+                }
+            } else if (*action == "start" && start(login.clone(), owner).is_err())
+                || (action.starts_with("start:")
+                    && start_provider(login.clone(), owner, action.trim_start_matches("start:"))
+                        .is_err())
+            {
                 json!({"error":"login busy or unavailable"})
             } else {
                 let mut s = login
@@ -465,4 +594,68 @@ fn account_operations_share_login_and_console_lock() {
         account_request(&login, path, || json!({"ok":true})),
         json!({"ok":true})
     );
+}
+
+#[test]
+fn provider_flags_urls_and_callbacks_are_closed_and_session_bound() {
+    assert!(flag("claude").is_some());
+    assert!(flag("gemini").is_none());
+    assert!(login_url(
+        "claude",
+        "https://claude.ai/oauth/authorize?state=nonce"
+    ));
+    assert!(!login_url(
+        "claude",
+        "https://claude.ai.evil/oauth/authorize?state=nonce"
+    ));
+    assert!(!login_url(
+        "claude",
+        "https://claude.ai@evil/oauth/authorize?state=nonce"
+    ));
+    let mut s = Login {
+        owner: "owner".into(),
+        provider: "claude".into(),
+        callback_state: Some("nonce".into()),
+        deadline: Some(Instant::now() + TTL),
+        ..Login::default()
+    };
+    for url in [
+        "http://evil/callback?code=x&state=nonce",
+        "http://localhost:54545/callback?code=x&state=other",
+        "http://localhost:54545/callback?code=x&state=nonce&state=nonce",
+        "http://localhost:54545/callback?code=x&state=nonce#fragment",
+    ] {
+        assert!(callback(&mut s, "owner", url).is_err());
+    }
+    assert!(
+        callback(
+            &mut s,
+            "other",
+            "http://localhost:54545/callback?code=x&state=nonce"
+        )
+        .is_err()
+    );
+    assert!(s.callback_state.is_some());
+}
+
+#[test]
+fn claude_callback_positive_delivers_to_stdin_once_and_worker_verifies_success() {
+    let mut child = Command::new("/bin/sh").args(["-c", "read -r url; case \"$url\" in 'http://localhost:54545/callback?code=fixture&state=nonce') printf 'Claude authentication successful\\n';; *) exit 1;; esac"])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+    let stdout = child.stdout.take().unwrap();
+    let login = Arc::new(Mutex::new(Login {
+        owner: "owner".into(),
+        provider: "claude".into(),
+        state: "waiting",
+        generation: 1,
+        callback_state: Some("nonce".into()),
+        deadline: Some(Instant::now() + TTL),
+        child: Some(child),
+        ..Login::default()
+    }));
+    let url = "http://localhost:54545/callback?code=fixture&state=nonce";
+    callback(&mut login.lock().unwrap(), "owner", url).unwrap();
+    assert!(callback(&mut login.lock().unwrap(), "owner", url).is_err());
+    worker(&login, 1, stdout, || true);
+    assert_eq!(login.lock().unwrap().state, "verified");
 }

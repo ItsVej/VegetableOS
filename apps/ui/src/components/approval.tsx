@@ -161,6 +161,7 @@ export function ApprovalScreen({
     | {
         max_input_tokens: bigint;
         max_output_tokens: bigint;
+        models?: string[];
       }
     | undefined;
   if (op.kind === "model-route") {
@@ -180,6 +181,10 @@ export function ApprovalScreen({
     }
     if (
       !modelLimits ||
+      !Array.isArray(modelLimits.models) ||
+      modelLimits.models.length === 0 ||
+      modelLimits.models.length > 32 ||
+      !modelLimits.models.every((m) => typeof m === "string" && /^[a-zA-Z0-9._:/-]{1,128}$/.test(m)) ||
       ![modelLimits.max_input_tokens, modelLimits.max_output_tokens].every(
         (n) => typeof n === "bigint" && n >= 0n && n <= 18446744073709551615n,
       )
@@ -310,8 +315,8 @@ export function ApprovalScreen({
                       ? `Install GitHub App ${visibleText(op.parameters.slug ?? "", true)} (ID ${visibleText(op.parameters.app_id ?? "", true)}) on this hub. Its private key stays on the host. This does not bind a repository.`
                       : op.kind === "model-route"
                         ? op.parameters.previous_state === "absent"
-                          ? "Turn on ChatGPT for agents: creates the model broker with these limits"
-                          : "Turn on ChatGPT for agents. Request limits stay in place. Sign-in alone does not turn this on."
+                          ? "Turn on model routes for agents: creates the model broker with these limits"
+                          : "Turn on model routes for agents. Request limits stay in place. Sign-in alone does not turn this on."
                         : op.kind === "thaw"
                           ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
                           : op.kind === "clear-pause"
@@ -325,6 +330,12 @@ export function ApprovalScreen({
                                   : op.kind === "publish"
                                     ? `${/^0+$/.test(op.parameters.new_head ?? "") ? "Deletes" : /^0+$/.test(op.parameters.expected_head ?? "") ? `Creates ${visibleText(op.parameters.branch ?? "")} at ${visibleText(op.parameters.new_head ?? "")} on ${visibleText(op.parameters.repo ?? "")}, only if it does not exist yet` : `Pushes ${visibleText(op.parameters.new_head ?? "")} to`}${/^0+$/.test(op.parameters.expected_head ?? "") && !/^0+$/.test(op.parameters.new_head ?? "") ? "" : ` ${visibleText(op.parameters.branch ?? "")} on ${visibleText(op.parameters.repo ?? "")}`}`
                                     : `${visibleText(op.kind, true)}: ${visibleText(op.target, true)}`}
+            </p>
+          )}
+          {op.kind === "model-route" && (
+            <p>
+              Models:{" "}
+              {modelLimits?.models?.map((m) => visibleText(m, true)).join(", ") ?? "Model list unavailable"}
             </p>
           )}
           {op.kind === "workspace-delete" && (

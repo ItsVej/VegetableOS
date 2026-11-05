@@ -26,6 +26,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/nodes/{node}/model-login"),
     ("post", "/owner/nodes/{node}/model-login"),
     ("post", "/owner/nodes/{node}/model-login/cancel"),
+    ("post", "/owner/nodes/{node}/model-login/callback"),
     ("post", "/owner/nodes/{node}/model-route"),
     ("post", "/owner/nodes/{node}/github-connect"),
     ("post", "/owner/nodes/{node}/assistant-setup"),
@@ -87,6 +88,7 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/nodes/{node}/model-login") => get(model_login_poll),
             ("post", "/owner/nodes/{node}/model-login") => post(model_login_start),
             ("post", "/owner/nodes/{node}/model-login/cancel") => post(model_login_cancel),
+            ("post", "/owner/nodes/{node}/model-login/callback") => post(model_login_callback),
             ("post", "/owner/nodes/{node}/model-route") => post(model_route),
             ("post", "/owner/nodes/{node}/github-connect") => post(github_connect),
             ("post", "/owner/nodes/{node}/assistant-setup") => post(assistant_setup),
@@ -298,6 +300,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/instructions"
             | "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/model-login/cancel"
+            | "/owner/nodes/{node}/model-login/callback"
             | "/owner/nodes/{node}/model-route"
             | "/owner/nodes/{node}/github-connect"
             | "/owner/nodes/{node}/assistant-setup"
@@ -1197,8 +1200,40 @@ async fn model_login_start(
     State(s): State<Shared>,
     Path(n): Path<String>,
     headers: axum::http::HeaderMap,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Result<Value> {
-    login_action(s, n, headers, "start").await
+    let provider = params.get("provider").map_or("codex", String::as_str);
+    if ![
+        "codex",
+        "claude",
+        "antigravity",
+        "kimi",
+        "kimi-ai",
+        "xai",
+        "meta",
+    ]
+    .contains(&provider)
+    {
+        return Err(error("provider login unavailable at this pin"));
+    }
+    let action = if provider == "codex" {
+        "start".into()
+    } else {
+        format!("start:{provider}")
+    };
+    login_action(s, n, headers, &action).await
+}
+async fn model_login_callback(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    let url = v["url"]
+        .as_str()
+        .filter(|v| v.len() <= 4096 && v.bytes().all(|b| b.is_ascii_graphic()))
+        .ok_or_else(|| error("invalid callback"))?;
+    login_action(s, n, headers, &format!("callback:{url}")).await
 }
 async fn model_login_cancel(
     State(s): State<Shared>,

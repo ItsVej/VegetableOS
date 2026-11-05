@@ -21,7 +21,6 @@
   "oauth": {
     "auth-dir": "/var/lib/vegetableos/cliproxyapi/auth",
     "excluded-models": {
-      "claude": ["*"],
       "aistudio": ["*"],
       "vertex": ["*"],
       "antigravity": ["*"],

@@ -23,6 +23,7 @@ export type Setup = {
         repository_binding?: { state: string; repository?: string; reason?: string };
         t3_connect?: boolean;
         mcp_delivery?: string;
+        claude_delivery?: string;
         state: string;
         size?: string | null;
         cpus?: string | null;

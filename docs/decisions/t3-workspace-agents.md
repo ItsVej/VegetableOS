@@ -9,7 +9,8 @@ Both use the workspace capability, never a provider credential. The existing
 fleet instruction installer retains its per-harness MCP keys.
 
 Decision 57 supersedes the earlier Claude exclusion; T70 adds Claude Code through
-the broker with host-side installation. Until T70 lands it remains unavailable.
+the broker with host-side installation. T70 installs Claude host-side through the broker; see
+[simple multi-provider delivery](simple-multi-provider.md) for limits and bench evidence.
 Other exclusions:
 
 - [Cursor CLI](https://docs.cursor.com/en/cli/reference/authentication) requires

@@ -464,7 +464,7 @@ pub(crate) fn renew() -> Result<(), String> {
         }
     }
     let token = crate::panic::broker_request(
-        &json!({"command":"issue","workspace":"assistant","task":"assistant","ttl":86400}),
+        &json!({"command":"issue_first_party","workspace":"assistant","task":"assistant","ttl":86400}),
     )?;
     if token.is_empty()
         || !token
@@ -794,7 +794,9 @@ mod tests {
                     "drop-status" => json!(false),
                     "assistant-incus" => json!("present"),
                     "broker-request" if args["command"] == "binding_hash_live" => json!("true"),
-                    "broker-request" if args["command"] == "issue" => json!("new-token"),
+                    "broker-request" if args["command"] == "issue_first_party" => {
+                        json!("new-token")
+                    }
                     "broker-request" => json!("ok"),
                     _ => Value::Null,
                 })
@@ -862,7 +864,7 @@ mod tests {
         renew().unwrap();
         assert!(!calls.borrow().iter().any(|(n, v)| (n == "assistant-incus"
             && v.to_string().contains("restart"))
-            || (n == "broker-request" && v["command"] == "issue")));
+            || (n == "broker-request" && v["command"] == "issue_first_party")));
         for unit in &UNITS[..2] {
             assert!(
                 calls
@@ -914,7 +916,7 @@ mod tests {
                     "broker-request" if args["command"] == "binding_hash_live" => {
                         json!(bound.get().to_string())
                     }
-                    "broker-request" if args["command"] == "issue" => {
+                    "broker-request" if args["command"] == "issue_first_party" => {
                         count.set(count.get() + 1);
                         bound.set(true);
                         json!("replacement-token")

@@ -237,7 +237,7 @@ impl Agent {
             self.reply = serde_json::Value::Null;
         }
         // A device code is never retained for retry after a failed delivery.
-        if self.reply["result"].get("code").is_some() {
+        if self.reply["result"].get("code").is_some() || self.reply["result"].get("url").is_some() {
             self.reply["result"] = serde_json::json!({"state":"expired"});
         }
         if let Ok(command) = delivery {

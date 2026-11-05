@@ -35,6 +35,7 @@ mod updates;
 mod vsock;
 mod workspace;
 mod workspace_access;
+mod workspace_clis;
 mod workspace_delete;
 mod workspace_network;
 

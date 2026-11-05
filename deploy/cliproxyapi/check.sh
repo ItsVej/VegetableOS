@@ -40,7 +40,7 @@ for file in "$root"/auth/*; do
       continue
       ;;
   esac
-  jq -e '.type == "codex" and (.access_token | type == "string")' "$file" >/dev/null
+  jq -e '(.type as $t | ["codex","claude","anthropic","antigravity","kimi","kimi-ai","xai","meta"] | index($t) != null) and ((.access_token | type == "string" and length > 0) or (.api_key | type == "string" and length > 0))' "$file" >/dev/null
   found=true
 done
 [ "$found" = true ]

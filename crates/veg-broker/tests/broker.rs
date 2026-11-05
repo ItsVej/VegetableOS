@@ -557,3 +557,100 @@ fn in_flight_revocation_silent_upstream_and_client_disconnect_record_unknown_usa
         );
     }
 }
+
+#[test]
+fn anthropic_messages_replace_guest_auth_and_record_cache_and_stream_usage() {
+    for streaming in [false, true] {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let mut config = Config::test(dir.path());
+        config.models = vec!["claude-sonnet-4-5-20250929".into()];
+        config.upstream = Some(format!("http://{}", upstream.server_addr()));
+        let key = dir.path().join("key");
+        std::fs::write(&key, "HOST-ONLY-SECRET").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        config.credential_file = Some(key);
+        let broker = Arc::new(Mutex::new(
+            Broker::open_owned(config.clone(), owner(dir.path())).unwrap(),
+        ));
+        let token = broker.lock().unwrap().issue("ws", "task", 60).unwrap();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut r = upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
+                assert_eq!(r.url(), "/v1/messages");
+                assert!(r.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == "Bearer HOST-ONLY-SECRET"));
+                assert!(!r.headers().iter().any(|h| h.value.as_str().contains(&token)));
+                assert!(r.headers().iter().any(|h| h.field.equiv("anthropic-version") && h.value.as_str() == "2023-06-01"));
+                let mut body = String::new(); r.as_reader().read_to_string(&mut body).unwrap();
+                let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(v["max_tokens"], 10);
+                assert!(v.get("max_completion_tokens").is_none());
+                let output = if streaming {
+                    "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":3,\"cache_creation_input_tokens\":4}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
+                } else { "{\"content\":[{\"type\":\"text\",\"text\":\"HOST-ONLY-SECRET\"}],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":3,\"cache_creation_input_tokens\":4,\"output_tokens\":5}}" };
+                r.respond(tiny_http::Response::from_string(output)).unwrap();
+            });
+            let data = serde_json::json!({"model":"claude-sonnet-4-5-20250929","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Grep","input":{"type":"rust","prompt":"find main"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"found"}]}],"max_tokens":10,"stream":streaming}).to_string();
+            let (status, body) = send_data(&broker, &token, "/v1/messages?beta=true", &data);
+            assert_eq!(status, 200);
+            assert!(!body.contains("HOST-ONLY-SECRET"));
+        });
+        let ledger = veg_common::ledger::Ledger::open_owned(
+            &config.state_dir.join("ledger.sqlite"),
+            owner(dir.path()),
+        )
+        .unwrap();
+        assert!(
+            ledger
+                .records_for_day(veg_broker::now() / 86400)
+                .unwrap()
+                .iter()
+                .any(|r| matches!(
+                    r.data,
+                    veg_common::ledger::Payload::Usage {
+                        tokens: Some(14),
+                        ..
+                    }
+                ))
+        );
+        for content in [
+            serde_json::json!([{"type":"image","source":{"type":"url","url":"https://example.com"}}]),
+            serde_json::json!([{"type":"server_tool_use"}]),
+        ] {
+            let body=serde_json::json!({"model":"claude-sonnet-4-5-20250929","messages":[{"role":"user","content":content}],"max_tokens":10}).to_string();
+            assert_eq!(send_data(&broker, &token, "/v1/messages", &body).0, 400);
+        }
+    }
+}
+
+#[test]
+fn first_party_workspaces_keep_codex_only_after_multi_provider_enablement() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let mut c = Config::test(dir.path());
+    c.models = vec![
+        veg_common::DEFAULT_MODEL.into(),
+        veg_common::CLAUDE_MODEL.into(),
+    ];
+    let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
+    for workspace in ["assistant", "rakazo"] {
+        let token = b.issue(workspace, workspace, 60).unwrap();
+        assert!(b.model_allowed(&token, veg_common::DEFAULT_MODEL));
+        assert!(!b.model_allowed(&token, veg_common::CLAUDE_MODEL));
+    }
+    let token = b.issue("ordinary", "ordinary", 60).unwrap();
+    assert!(b.model_allowed(&token, veg_common::CLAUDE_MODEL));
+    let token = b.issue_first_party("custom-bot", "bot-task", 60).unwrap();
+    assert!(!b.model_allowed(&token, veg_common::CLAUDE_MODEL));
+    drop(b);
+    let mut b = Broker::open_owned(c.clone(), owner(dir.path())).unwrap();
+    assert!(!b.model_allowed(&token, veg_common::CLAUDE_MODEL));
+    let state = c.workspace_dir.join("custom-bot");
+    std::fs::create_dir_all(&state).unwrap();
+    std::fs::write(state.join("broker-refresh-required"), b"").unwrap();
+    let replacements = b.reissue_workspace("custom-bot").unwrap();
+    assert!(!replacements.is_empty());
+    for token in replacements.values() {
+        assert!(b.model_allowed(token, veg_common::DEFAULT_MODEL));
+        assert!(!b.model_allowed(token, veg_common::CLAUDE_MODEL));
+    }
+}

@@ -37,7 +37,7 @@ export function approvalTitle(op: Pending["operation"], name: string) {
     "change-set": "Review requested changes",
     "workspace-delete": `Permanently delete workspace ${visibleText(op.target, true)}`,
     "workspace-create": `Create workspace ${visibleText(op.target, true)}`,
-    "model-route": `Connect ChatGPT on ${name}`,
+    "model-route": `Connect models on ${name}`,
   };
   return titles[op.kind] ?? "Review this change";
 }

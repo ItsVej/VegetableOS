@@ -35,6 +35,7 @@ deploy/*
 !deploy/cloudflared/ssh.yml
 !deploy/cloudflared/vegetableos-cloudflared.service
 !deploy/cliproxyapi/
+!deploy/workspace-clis/
 !deploy/smokescreen/
 !deploy/garm/
 !templates/

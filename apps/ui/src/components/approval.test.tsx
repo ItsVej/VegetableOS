@@ -664,7 +664,7 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
           ? { workspace, extra_signed_parameter: "Inspect this value too" }
           : {
               broker_config:
-                '{"route":"subscription","task_limit":{"tokens":1000000,"requests":100},"day_limit":{"tokens":10000000,"requests":1000},"max_input_tokens":131072,"max_output_tokens":131072}',
+                '{"route":"subscription","task_limit":{"tokens":1000000,"requests":100},"day_limit":{"tokens":10000000,"requests":1000},"models":["gpt-6.1-sol","claude-sonnet-4-5-20250929"],"max_input_tokens":131072,"max_output_tokens":131072}',
               previous_digest: "a".repeat(64),
               ...(kind === "model-route-create" ? { previous_state: "absent" } : {}),
             },
@@ -673,7 +673,7 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
     render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} machineDisplayName="Carrot" />);
     expect(
       screen.getByRole("heading", {
-        name: kind === "workspace-create" ? "Create workspace shop" : "Connect ChatGPT on Carrot",
+        name: kind === "workspace-create" ? "Create workspace shop" : "Connect models on Carrot",
       }),
     ).toBeVisible();
     if (kind === "workspace-create") {
@@ -684,13 +684,14 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
       ).toBeVisible();
       expect(screen.getAllByText("shop")[0]).toBeVisible();
     } else {
-      expect(screen.getByText(/Turn on ChatGPT for agents/)).toBeVisible();
+      expect(screen.getByText(/Turn on model routes for agents/)).toBeVisible();
+      expect(screen.getByText(/Models:/)).toHaveTextContent("claude-sonnet-4-5-20250929");
       expect(screen.getByText(/Per request:/)).toHaveTextContent(
         "131,072 input tokens and 131,072 output tokens",
       );
       if (kind === "model-route-create")
         expect(
-          screen.getByText("Turn on ChatGPT for agents: creates the model broker with these limits"),
+          screen.getByText("Turn on model routes for agents: creates the model broker with these limits"),
         ).toBeVisible();
       else expect(screen.getByText(/Request limits stay in place/)).toBeVisible();
     }
@@ -725,7 +726,7 @@ it.each([
 
 it("shows u64 broker limits exactly from canonical digits", async () => {
   const broker_config =
-    '{"task_limit":{"tokens":18446744073709551615,"requests":9007199254740993},"day_limit":{"tokens":18446744073709551614,"requests":9007199254740995},"max_input_tokens":9007199254740997,"max_output_tokens":9007199254740999}';
+    '{"task_limit":{"tokens":18446744073709551615,"requests":9007199254740993},"day_limit":{"tokens":18446744073709551614,"requests":9007199254740995},"models":["gpt-6.1-sol"],"max_input_tokens":9007199254740997,"max_output_tokens":9007199254740999}';
   const operation = { ...op, kind: "model-route", parameters: { broker_config } };
   render(
     <ApprovalScreen
