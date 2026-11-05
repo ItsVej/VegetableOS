@@ -150,17 +150,29 @@ credential is in the guest either way. Cursor stays unconfigured. See
        Port 22
        ProxyJump veg-jump@veg-hub-00000000-0000-0000-0000-000000000001
        ForwardAgent no
+       HostKeyAlias veg-workspace-example
+       UserKnownHostsFile ~/.ssh/vegetableos_known_hosts
+       StrictHostKeyChecking yes
    ```
 
    The displayed address is illustrative; use the actual command output.
-   Verify and pin the guest's host-key fingerprint over the trusted node/vsock
-   path before accepting it on the workstation. Never copy an owner private key
-   or forward an agent. The root hub alias is only for operator administration
-   and the read-only identity query, never a T3 environment target.
-4. Run `veg workspace ssh-config <workspace> --write` to save the SSH configuration
-   and deliver the pinned runtime from the owner computer. No guest egress grants
-   are needed for SSH bootstrap. Compare and accept the guest fingerprint only
-   after verification through the trusted node/vsock path above.
+   The node reads the VM's public host keys through Incus over the trusted host
+   channel. This pins the VM the node launched at that address and defends against
+   network attackers, not the guest itself: a guest controls its own files and keys.
+   Never copy an owner private key or forward an agent. The hub alias is only for
+   operator administration and the identity query, never a T3 environment target.
+4. Run `veg workspace ssh-config <workspace> --write` to save the SSH configuration,
+   pin the keys in `~/.ssh/vegetableos_known_hosts`, and deliver the pinned runtime
+   from the owner computer. No guest egress grants or workspace trust prompts are
+   needed. The identity query uses the owner's existing passwordless sudo on the hub
+   to read through Incus; the hub's own SSH key stays independently verified by
+   `veg cloudflare setup`. Both node and CLI must support identity JSON version 1
+   (an older address-only node is rejected; update both together).
+   Rerunning replaces only this workspace's entries. If its keys changed, for example
+   after recreation, the CLI prints the old and new SHA-256 fingerprints and updates
+   them because the authenticated hub supplied them. `--uninstall` removes those
+   entries. Preview without `--write` prints configuration only; run `--write` to pin
+   keys before connecting.
 5. Add the workspace alias in the owner's T3 desktop using **SSH**, without
    T3 Connect or provider login. The desktop reuses the delivered runtime and creates
    only decision-51 guest-local pairing state for the guest's loopback server.

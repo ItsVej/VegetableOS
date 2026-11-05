@@ -130,16 +130,17 @@ export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuide
           <ul>
             <li>If Cloudflare Access opens a browser window, sign in with your owner email to continue.</li>
             <li>
-              During the command, compare the hub’s SSH fingerprint with the one on its physical console
+              During initial hub setup, compare the hub’s SSH fingerprint with the one on its physical console
               greeting. If it is unavailable or does not match, cancel the connection.
             </li>
             <li>
-              Workspace identity is separate: the workspace VM has its own SSH key. The hub fingerprint does
-              not verify it. Verify the guest key through the trusted node procedure in the{" "}
+              The command pins the workspace VM’s SSH host keys through your verified hub connection. No
+              workspace fingerprint prompt is needed. If a workspace is recreated, rerun the command: it
+              reports the old and new fingerprints and updates the keys from the trusted hub. See the{" "}
               <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/t3-code.md#owner-setup">
                 VegetableOS connection runbook
-              </a>{" "}
-              before accepting it. This step still requires trusted operator access.
+              </a>
+              .
             </li>
           </ul>
           <h4>Keep these rules</h4>

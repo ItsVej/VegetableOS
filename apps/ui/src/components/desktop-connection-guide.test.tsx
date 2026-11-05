@@ -36,9 +36,9 @@ describe("DesktopConnectionGuide", () => {
 
   it("does not confuse hub and guest identity or copy malformed names into a shell command", () => {
     const { unmount } = render(<DesktopConnectionGuide workspaceName="website" />);
-    expect(screen.getByText(/The hub fingerprint does not verify it/)).not.toBeVisible();
+    expect(screen.getByText(/The command pins the workspace/)).not.toBeVisible();
     fireEvent.click(screen.getByText("Security and troubleshooting"));
-    expect(screen.getByText(/The hub fingerprint does not verify it/)).toBeVisible();
+    expect(screen.getByText(/The command pins the workspace/)).toBeVisible();
     expect(screen.getByText(/never forward SSH agents/)).toBeVisible();
     expect(screen.getByText("veg workspace ssh-config website --uninstall")).toBeVisible();
     unmount();

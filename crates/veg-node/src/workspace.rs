@@ -1060,6 +1060,73 @@ pub(crate) fn allow_command(args: &[String]) -> Result<(), String> {
     }
 }
 
+fn ssh_identity(address: &str, keys: &str) -> Result<String, String> {
+    if keys.len() > 96 * 1024 {
+        return Err("workspace host keys too large".into());
+    }
+    let mut identity = veg_common::workspace_ssh::Identity {
+        version: 1,
+        address: address.into(),
+        host_keys: keys
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_string)
+            .collect(),
+    };
+    identity.validate()?;
+    serde_json::to_string(&identity).map_err(|e| e.to_string())
+}
+
+fn workspace_host_keys(
+    project: &str,
+    mut run: impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut keys = String::new();
+    // Read via Incus's host socket, with host-enforced response limits. A guest
+    // cannot override curl or make a symlink send us host-side private files.
+    for kind in ["ed25519", "ecdsa", "rsa"] {
+        let url = format!(
+            "http://localhost/1.0/instances/ws-{project}/files?path=/etc/ssh/ssh_host_{kind}_key.pub"
+        );
+        let response = run(
+            "/usr/bin/curl",
+            &[
+                "-q",
+                "--silent",
+                "--show-error",
+                "--noproxy",
+                "*",
+                "--unix-socket",
+                "/run/incus/unix.socket",
+                "--max-time",
+                "10",
+                "--max-filesize",
+                "16384",
+                "--write-out",
+                "\\n%{http_code}",
+                &url,
+            ],
+            None,
+        )?;
+        let (body, status) = response
+            .rsplit_once('\n')
+            .ok_or("missing Incus file status")?;
+        match status {
+            "200" => {
+                keys.push_str(body);
+                keys.push('\n');
+            }
+            "404" => (),
+            _ => {
+                return Err(format!(
+                    "cannot read workspace host key through Incus (HTTP {status}); start the workspace and retry"
+                ));
+            }
+        }
+    }
+    Ok(keys)
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     if let [action, project] = args
         && action == "ssh-config"
@@ -1069,7 +1136,8 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .into_iter()
             .find(|(n, _)| n == project)
             .ok_or("workspace not allocated")?;
-        println!("{address}");
+        let keys = workspace_host_keys(project, command)?;
+        println!("{}", ssh_identity(&address, &keys)?);
         return Ok(());
     }
     if !cfg!(test) && crate::init::effective_uid()? != "0" {
@@ -1134,6 +1202,54 @@ fn apply_profile(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incus_host_key_reads_bound_responses_and_handle_statuses() {
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let mut calls = 0;
+        let keys = workspace_host_keys("alpha", |program, args, input| {
+            calls += 1;
+            assert_eq!(program, "/usr/bin/curl");
+            assert!(input.is_none());
+            assert!(args.windows(2).any(|w| w == ["--max-filesize", "16384"]));
+            assert!(args.windows(2).any(|w| w == ["--max-time", "10"]));
+            assert!(
+                args.windows(2)
+                    .any(|w| w == ["--unix-socket", "/run/incus/unix.socket"])
+            );
+            assert!(
+                args.last()
+                    .unwrap()
+                    .contains("/instances/ws-alpha/files?path=/etc/ssh/ssh_host_")
+            );
+            Ok(if calls == 1 {
+                format!("{key}\n200")
+            } else {
+                "missing\n404".into()
+            })
+        })
+        .unwrap();
+        assert_eq!(calls, 3);
+        assert!(ssh_identity("10.231.2.3", &keys).is_ok());
+        for response in ["error\n500", "stopped\n400", "no status"] {
+            assert!(workspace_host_keys("alpha", |_, _, _| Ok(response.into())).is_err());
+        }
+        let absent = workspace_host_keys("alpha", |_, _, _| Ok("missing\n404".into())).unwrap();
+        assert!(ssh_identity("10.231.2.3", &absent).is_err());
+        assert!(workspace_host_keys("alpha", |_, _, _| Err("curl size limit".into())).is_err());
+    }
+    #[test]
+    fn workspace_identity_output_is_versioned_and_roundtrips() {
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let text = ssh_identity("10.231.2.3", &format!("{key} guest comment\n")).unwrap();
+        let identity = veg_common::workspace_ssh::Identity::parse(&text).unwrap();
+        assert_eq!(identity.version, 1);
+        assert_eq!(identity.address, "10.231.2.3");
+        assert_eq!(identity.host_keys, [key]);
+        assert!(ssh_identity("10.231.2.3", "").is_err());
+        assert!(ssh_identity("10.231.2.3", "ssh-rsa invalid").is_err());
+    }
     #[test]
     fn commands_use_the_read_only_incus_client_config() {
         let out = command("/usr/bin/env", &[], None).unwrap();

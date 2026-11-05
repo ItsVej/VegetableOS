@@ -52,9 +52,6 @@ fn remote_command(script: &str) -> String {
 }
 
 pub fn install(config: &Path, project: &str) -> Result<(), String> {
-    eprintln!(
-        "If SSH asks to trust a workspace VM key, verify its fingerprint through the trusted node/vsock procedure before accepting it; see docs/runbooks/t3-code.md."
-    );
     let ready = Command::new("ssh")
         .arg("-F")
         .arg(config)

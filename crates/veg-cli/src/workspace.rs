@@ -147,7 +147,7 @@ pub(crate) fn stanza(project: &str, hub: &str, address: &str) -> Result<String, 
         return Err("invalid workspace SSH identity".into());
     }
     Ok(format!(
-        "Host veg-workspace-{project}\n    HostName {address}\n    User ubuntu\n    Port 22\n    ProxyJump veg-jump@{hub}\n    ForwardAgent no\n"
+        "Host veg-workspace-{project}\n    HostName {address}\n    User ubuntu\n    Port 22\n    ProxyJump veg-jump@{hub}\n    ForwardAgent no\n    HostKeyAlias veg-workspace-{project}\n    UserKnownHostsFile ~/.ssh/vegetableos_known_hosts\n    StrictHostKeyChecking yes\n"
     ))
 }
 
@@ -362,7 +362,11 @@ pub(crate) fn classify_ssh_error(
     }
 }
 
-fn query_workspace_address(config_file: &Path, hub: &str, project: &str) -> Result<String, String> {
+fn query_workspace_identity(
+    config_file: &Path,
+    hub: &str,
+    project: &str,
+) -> Result<veg_common::workspace_ssh::Identity, String> {
     use std::io::IsTerminal;
     preflight_ssh_config(config_file, hub)?;
 
@@ -379,21 +383,31 @@ fn query_workspace_address(config_file: &Path, hub: &str, project: &str) -> Resu
         cmd.stderr(std::process::Stdio::piped());
     }
     cmd.stdout(std::process::Stdio::piped());
-    cmd.args([hub, "/usr/bin/veg-node", "workspace", "ssh-config", project]);
+    cmd.args([
+        hub,
+        "sudo",
+        "-n",
+        "/usr/bin/veg-node",
+        "workspace",
+        "ssh-config",
+        project,
+    ]);
     let output = cmd.output().map_err(|e| format!("cannot run ssh: {e}"))?;
     if !output.status.success() {
+        if String::from_utf8_lossy(&output.stderr)
+            .to_ascii_lowercase()
+            .contains("sudo:")
+        {
+            return Err("workspace SSH identity query requires passwordless sudo for the owner hub account; verify owner access on the hub and retry".into());
+        }
         return Err(classify_ssh_error(
             output.status,
             &output.stderr,
-            "query workspace address",
+            "query workspace SSH identity",
         ));
     }
-    let address = String::from_utf8(output.stdout).map_err(|_| "invalid workspace response")?;
-    let address = address.trim_end_matches('\n').trim_end_matches('\r');
-    if !veg_common::egress::valid_workspace_address(address) {
-        return Err("invalid workspace address received from hub".into());
-    }
-    Ok(address.to_string())
+    let response = String::from_utf8(output.stdout).map_err(|_| "invalid workspace response")?;
+    veg_common::workspace_ssh::Identity::parse(&response)
 }
 
 // Resolve only public connection metadata. Never print the private hub block.
@@ -525,9 +539,10 @@ fn setup_config(
             portable_hub.as_bytes()
         })
         .map_err(|e| e.to_string())?;
-    let address = query_workspace_address(query_config.path(), &hub, project)?;
+    let identity = query_workspace_identity(query_config.path(), &hub, project)?;
+    let address = &identity.address;
     if !write {
-        print!("{portable_hub}{}", managed_block(project, &hub, &address)?);
+        print!("{portable_hub}{}", managed_block(project, &hub, address)?);
         return Ok(());
     }
     if let Some(parent) = config_file.parent() {
@@ -548,7 +563,8 @@ fn setup_config(
     } else {
         format!("{portable_hub}{config}")
     };
-    let (new_config, _) = merge_workspace_config(&base, project, &hub, &address)?;
+    let (new_config, _) = merge_workspace_config(&base, project, &hub, address)?;
+    update_known_hosts(&known_hosts_path()?, project, &identity.host_keys)?;
     if new_config != config {
         output.stage(new_config.as_bytes())?;
         output.publish()?;
@@ -564,6 +580,7 @@ fn uninstall_workspace_ssh_config(config_file: &Path, project: &str) -> Result<(
     if !valid_project(project) {
         return Err("invalid workspace name".into());
     }
+    update_known_hosts(&known_hosts_path()?, project, &[])?;
     if !config_file.exists() {
         println!(
             "Workspace '{project}' is not present in {}",
@@ -586,6 +603,74 @@ fn uninstall_workspace_ssh_config(config_file: &Path, project: &str) -> Result<(
             "Workspace '{project}' was not found in {}",
             config_file.display()
         );
+    }
+    Ok(())
+}
+
+fn known_hosts_path() -> Result<PathBuf, String> {
+    let home = std::env::var_os("HOME").ok_or("HOME environment variable is unset")?;
+    Ok(PathBuf::from(home).join(".ssh/vegetableos_known_hosts"))
+}
+
+fn update_known_hosts(path: &Path, project: &str, keys: &[String]) -> Result<(), String> {
+    if !valid_project(project) {
+        return Err("invalid workspace name".into());
+    }
+    if keys.is_empty() && !path.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = path.parent()
+        && !parent.exists()
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new()
+            .mode(0o700)
+            .create(parent)
+            .map_err(|e| e.to_string())?;
+    }
+    let mut output = crate::cloudflare::files::Output::prepare(path, true, true)?;
+    let old = output.text()?.to_string();
+    let alias = format!("veg-workspace-{project}");
+    let mut previous = Vec::new();
+    let mut new = String::new();
+    for line in old.split_inclusive('\n') {
+        if line.split_whitespace().next() == Some(&alias) {
+            let key = line.trim().strip_prefix(&alias).unwrap_or_default().trim();
+            previous.push(veg_common::validation::public_key(key).map_or_else(
+                |_| "invalid managed pin".into(),
+                |key| key.trim_end().to_string(),
+            ));
+        } else {
+            new.push_str(line);
+        }
+    }
+    if !new.is_empty() && !new.ends_with('\n') {
+        new.push('\n');
+    }
+    for key in keys {
+        new.push_str(&alias);
+        new.push(' ');
+        new.push_str(key);
+        new.push('\n');
+    }
+    previous.sort();
+    previous.dedup();
+    if !previous.is_empty() && !keys.is_empty() && previous != keys {
+        eprintln!(
+            "Workspace {project} host keys changed (for example, after recreation). Updating from the authenticated hub:"
+        );
+        for (label, list) in [("old", previous.as_slice()), ("new", keys)] {
+            for key in list {
+                match veg_common::validation::public_key_fingerprint(key) {
+                    Ok((kind, fingerprint)) => eprintln!("  {label}: {kind} {fingerprint}"),
+                    Err(_) => eprintln!("  {label}: invalid managed pin (no fingerprint)"),
+                }
+            }
+        }
+    }
+    if new != old {
+        output.stage(new.as_bytes())?;
+        output.publish()?;
     }
     Ok(())
 }
@@ -689,6 +774,30 @@ fn network(args: &[String]) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_hosts_replaces_only_workspace_and_preserves_other_entries() {
+        let home = tempfile::tempdir().unwrap();
+        let path = home.path().join("vegetableos_known_hosts");
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+                .to_string();
+        let other = format!("veg-workspace-other {key}\n");
+        std::fs::write(&path, &other).unwrap();
+        update_known_hosts(&path, "alpha", std::slice::from_ref(&key)).unwrap();
+        let first = std::fs::read_to_string(&path).unwrap();
+        update_known_hosts(&path, "alpha", std::slice::from_ref(&key)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), first);
+        let changed = key.replace("AAAAIA", "AAAAIB");
+        update_known_hosts(&path, "alpha", std::slice::from_ref(&changed)).unwrap();
+        let updated = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(updated, format!("{other}veg-workspace-alpha {changed}\n"));
+        std::fs::write(&path, format!("{other}veg-workspace-alpha broken\n")).unwrap();
+        update_known_hosts(&path, "alpha", std::slice::from_ref(&key)).unwrap();
+        std::fs::write(&path, format!("{other}veg-workspace-alpha broken\n")).unwrap();
+        update_known_hosts(&path, "alpha", &[]).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), other);
+    }
 
     #[test]
     fn probes_offer_plain_platform_fixes_without_token_output() {
@@ -857,6 +966,22 @@ mod tests {
         assert!(effective.lines().any(|line| line == "user ubuntu"));
         assert!(effective.lines().any(|line| line == "forwardagent no"));
         assert!(effective.lines().any(|line| line == "hostname 10.231.2.10"));
+        assert!(
+            effective
+                .lines()
+                .any(|line| line == "hostkeyalias veg-workspace-website")
+        );
+        assert!(
+            effective
+                .lines()
+                .any(|line| line == "stricthostkeychecking true")
+        );
+        assert!(
+            effective
+                .lines()
+                .any(|line| line.starts_with("userknownhostsfile ")
+                    && line.ends_with("/.ssh/vegetableos_known_hosts"))
+        );
         assert_eq!(
             remove_workspace_config(&config, "website").unwrap().0,
             original

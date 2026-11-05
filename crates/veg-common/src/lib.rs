@@ -85,3 +85,5 @@ fn work_prompt_bounds_and_controls() {
 }
 
 pub mod workspace_mcp;
+
+pub mod workspace_ssh;

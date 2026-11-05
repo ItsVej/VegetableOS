@@ -19,7 +19,7 @@ fn portable_output_and_write_preserve_lan_route_in_temporary_home() {
     tool(
         &bin,
         "ssh",
-        "case \"$*\" in -G*) echo 'hostname test';; *veg-node*) echo '10.231.2.3';; *) exit 1;; esac",
+        "case \"$*\" in -G*) echo 'hostname test';; *veg-node*) echo '{\"version\":1,\"address\":\"10.231.2.3\",\"host_keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]}';; *) exit 1;; esac",
     );
     tool(&bin, "cloudflared", "[ \"$1\" = --version ]");
     tool(&bin, "curl", "exit 1");
@@ -133,7 +133,7 @@ credentials_json = '{{"AccountTag":"00000000000000000000000000000000","TunnelID"
     tool(
         &bin,
         "ssh",
-        "case \"$*\" in -G*) echo 'hostname test';; *veg-node*) echo '10.231.2.3';; *) exit 0;; esac",
+        "case \"$*\" in -G*) echo 'hostname test';; *veg-node*) echo '{\"version\":1,\"address\":\"10.231.2.3\",\"host_keys\":[\"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\"]}';; *) exit 0;; esac",
     );
     let lan = run(&["--write"]);
     assert!(
@@ -152,4 +152,10 @@ credentials_json = '{{"AccountTag":"00000000000000000000000000000000","TunnelID"
             .status
             .success()
     );
+    let hosts = ssh_dir.join("vegetableos_known_hosts");
+    let pinned = fs::read_to_string(&hosts).unwrap();
+    assert!(pinned.starts_with("veg-workspace-alpha ssh-ed25519 "));
+    assert_eq!(pinned.lines().count(), 1);
+    assert!(run(&["--uninstall"]).status.success());
+    assert_eq!(fs::read_to_string(&hosts).unwrap(), "");
 }
