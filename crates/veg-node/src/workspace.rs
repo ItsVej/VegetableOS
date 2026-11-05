@@ -702,33 +702,42 @@ pub(crate) fn wait_guest_ready(project: &str) -> Result<(), String> {
         return result.map(|_| ());
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let probe = |args: &[&str]| {
+        let mut full = vec!["--signal=KILL", "2", "/usr/bin/incus", "exec"];
+        let name = format!("ws-{project}");
+        full.push(&name);
+        full.push("--");
+        full.extend_from_slice(args);
+        command_status("/usr/bin/timeout", &full, None).is_ok()
+    };
+    let mut mounted = false;
     for _ in 0..60 {
         if std::time::Instant::now() >= deadline {
             break;
         }
-        if command_status(
-            "/usr/bin/timeout",
-            &[
-                "--signal=KILL",
-                "2",
-                "/usr/bin/incus",
-                "exec",
-                &format!("ws-{project}"),
-                "--",
-                "/usr/bin/mountpoint",
-                "-q",
-                "/workspace",
-            ],
-            None,
-        )
-        .is_ok()
-        {
-            return Ok(());
+        if probe(&["/usr/bin/mountpoint", "-q", "/workspace"]) {
+            mounted = true;
+            break;
         }
         #[cfg(not(test))]
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
-    Err("workspace agent or disk not ready after 60 seconds".into())
+    if !mounted {
+        return Err("workspace agent or disk not ready after 60 seconds".into());
+    }
+    // Provisioning scripts call systemctl, which needs the guest's system bus. Wait for
+    // the bus only, not the whole boot: slow unrelated units must not refuse a start.
+    for _ in 0..60 {
+        if probe(&["/usr/bin/systemctl", "show-environment"]) {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        #[cfg(not(test))]
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Err("workspace system bus not ready after 60 seconds".into())
 }
 
 fn finish_start(project: &str, result: Result<(), String>) -> Result<(), String> {
@@ -749,8 +758,9 @@ fn provision_start(project: &str, running: bool) -> Result<(), String> {
     let result = (|| {
         register_network(project, true)?;
         configure_network(project)?;
-        crate::t3_access::provision(project)?;
+        // Guest provisioning calls systemctl; it needs the guest's own boot finished first.
         wait_guest_ready(project)?;
+        crate::t3_access::provision(project)?;
         crate::workspace_clis::provision(project)?;
         crate::guest_mcp::provision(project)?;
         crate::instructions::provision(project)?;
@@ -1728,8 +1738,8 @@ mod tests {
             let calls = calls.borrow();
             assert_eq!(calls[0].0, "register_network");
             assert_eq!(calls[1].0, "configure_network");
-            assert_eq!(calls[2].0, "t3-provision");
-            assert_eq!(calls[3].0, "wait-guest-ready");
+            assert_eq!(calls[2].0, "wait-guest-ready");
+            assert_eq!(calls[3].0, "t3-provision");
             assert_eq!(calls[4].0, "workspace-clis");
             assert_eq!(calls[5].0, "workspace-mcp");
             assert_eq!(calls[6].1["command"], "binding_live");
@@ -1841,9 +1851,11 @@ mod tests {
                 .contains("VM stop: Ok")
         );
         let calls = calls.borrow();
-        assert_eq!(calls[3].1["command"], "invalidate_workspace");
-        assert_eq!(calls[4].0, "token-guest");
-        assert_eq!(calls[5].0, "stop");
+        // The guest-ready wait now precedes T3 provisioning.
+        assert_eq!(calls[2].0, "wait-guest-ready");
+        assert_eq!(calls[4].1["command"], "invalidate_workspace");
+        assert_eq!(calls[5].0, "token-guest");
+        assert_eq!(calls[6].0, "stop");
         crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
         crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
     }
