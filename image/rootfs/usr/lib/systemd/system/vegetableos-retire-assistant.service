@@ -1,6 +1,8 @@
 [Unit]
 Description=Retire removed Assistant host adapters without deleting data
-Before=vegetableos-hub.service vegetableos-node-control.socket
+# Only the hub needs this first. Ordering it before the node-control socket created a
+# cycle with basic.target (sockets start before basic.target), and systemd then dropped jobs.
+Before=vegetableos-hub.service
 After=local-fs.target
 
 [Service]

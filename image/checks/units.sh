@@ -284,11 +284,16 @@ had_units_load=0
 [ -e /run/systemd/systemd-units-load ] && had_units_load=1
 for unit in /usr/lib/systemd/system/vegetableos-* /usr/lib/systemd/system/veg-*; do
   [ -f "$unit" ] || continue
-  if systemd-analyze verify "$unit" 2>&1 | grep -E 'Invalid syntax|Unknown key|Failed to parse'; then
-    echo "$unit has a setting systemd ignores"
+  if systemd-analyze verify "$unit" 2>&1 | grep -E 'Invalid syntax|Unknown key|Failed to parse|ordering cycle'; then
+    echo "$unit has a setting systemd ignores or an ordering cycle"
     fail=1
   fi
 done
+# Ordering cycles only appear in the full boot job set, not when verifying one unit alone.
+if systemd-analyze verify multi-user.target 2>&1 | grep -E 'ordering cycle'; then
+  echo "multi-user.target has an ordering cycle"
+  fail=1
+fi
 if [ "$had_units_load" = 0 ]; then
   rm -rf /run/systemd/systemd-units-load
   rmdir /run/systemd 2>/dev/null || true
