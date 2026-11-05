@@ -113,7 +113,7 @@ it("exposes assertions only through the approval screen with a browser-computed 
       }),
     }),
   );
-  render(<Authentication welcome credentialId="AQ" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="AQ" setCredentialId={vi.fn()} />);
   expect(screen.queryByText("Use root-console options")).not.toBeInTheDocument();
   fireEvent.change(screen.getByLabelText("Setup code"), { target: { value: "one-time-code" } });
   fireEvent.click(screen.getByRole("button", { name: "Create your passkey" }));

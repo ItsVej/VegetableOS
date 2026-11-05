@@ -30,8 +30,7 @@ it("shows each machine's display name, identity and offline state", async () => 
   fireEvent.click(opener);
   expect(screen.getByRole("complementary", { name: "Machine details" })).toHaveFocus();
   expect(screen.getAllByRole("heading", { name: "Workspaces" })).toHaveLength(1);
-  fireEvent.click(screen.getByText("Technical details"));
-  expect(screen.getByText(/Machine: node-two/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Recovery" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Close machine details" }));
   expect(opener).toHaveFocus();
 });

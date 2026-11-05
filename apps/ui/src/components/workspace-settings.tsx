@@ -1,3 +1,7 @@
+import { useQuery } from "@tanstack/react-query";
+import { request } from "@/lib/api";
+import { GitHubConnect } from "./github-connect";
+import type { Setup } from "./start-work";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { RepositoryBinding } from "./repository-binding";
@@ -9,11 +13,18 @@ import { WorkspaceUsage } from "./workspace-usage";
 export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; workspace: string }) {
   const { workspace } = useWorkspace(node, name);
   const isHub = useIsHub(node);
+  const status = useQuery({
+    queryKey: ["start-work", node],
+    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<Setup>,
+    enabled: isHub,
+    retry: false,
+  });
   const ready = workspace !== undefined;
   const hash = useLocation({ select: (location) => location.hash });
   // "Delete workspace…" lands here, also from this tab; move focus so keyboard and screen-reader users know where they are.
   useEffect(() => {
     if (ready && hash === "danger-zone") document.getElementById("danger-title")?.focus();
+    if (ready && hash === "repository-title") document.getElementById("repository-title")?.focus();
   }, [ready, hash]);
   if (!workspace) return null;
   return (
@@ -51,11 +62,18 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
       </section>
       <section className="panel" aria-labelledby="repository-title">
         <div className="panel-head">
-          <h2 id="repository-title">Repository</h2>
+          <h2 id="repository-title" tabIndex={-1}>
+            Repository
+          </h2>
           <p>Lets agents open pull requests on one GitHub repository. Binding needs your passkey.</p>
         </div>
         {isHub ? (
-          <RepositoryBinding node={node} workspace={workspace.name} status={workspace.repository_binding} />
+          <>
+            <RepositoryBinding node={node} workspace={workspace.name} status={workspace.repository_binding} />
+            {status.data?.github && (
+              <GitHubConnect node={node} workspace={workspace.name} status={status.data.github} />
+            )}
+          </>
         ) : (
           <p className="help">Repository binding is available only on the hub.</p>
         )}

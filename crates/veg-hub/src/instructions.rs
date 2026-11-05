@@ -372,7 +372,16 @@ fn replacement(
     // The stored configuration is only a fetch cache here, so an invalid
     // store never blocks the owner from saving a corrected replacement.
     let mut skills = Vec::new();
-    for source in edit.skills {
+    for mut source in edit.skills {
+        if source.commit.is_empty() {
+            let repo = repository(&source.repo)?;
+            let commit = get(&format!("{repo}/commits/HEAD"))?;
+            source.commit = commit["sha"]
+                .as_str()
+                .filter(|sha| pin(sha))
+                .ok_or("could not resolve current skill commit")?
+                .into();
+        }
         if let Some(existing) = old.skills.iter().find(|s| {
             s.repo == source.repo && s.subpath == source.subpath && s.commit == source.commit
         }) {
@@ -655,6 +664,29 @@ mod transport_tests {
             workspaces: None,
             excluded_workspaces: vec![],
         }
+    }
+    #[test]
+    fn new_skill_url_resolves_head_then_fetches_only_the_immutable_commit() {
+        let mut source = source();
+        source.commit.clear();
+        let edit = Edit {
+            agents: String::new(),
+            skills: vec![source],
+            revision: None,
+            workspace_agents: None,
+            workspace_mcp: None,
+        };
+        let mut values =
+            std::iter::once(json!({"sha":"a".repeat(40)})).chain(fixture("100644", "SKILL.md"));
+        let mut requests = Vec::new();
+        let config = replacement(edit, Config::default(), |path| {
+            requests.push(path.to_owned());
+            Ok(values.next().unwrap())
+        })
+        .unwrap();
+        assert_eq!(requests[0], "a/b/commits/HEAD");
+        assert_eq!(requests[1], format!("a/b/git/commits/{}", "a".repeat(40)));
+        assert_eq!(config.skills[0].commit, "a".repeat(40));
     }
     fn fixture(mode: &str, path: &str) -> Vec<Value> {
         let mut values = vec![

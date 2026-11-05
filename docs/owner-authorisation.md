@@ -447,3 +447,13 @@ other guest-class networks remain denied. Non-workspace transit routing stays bl
 stops the VM and atomically removes its forwarding rules; there is no general
 established-connection bypass. A failed update leaves the VM stopped. Restore
 still covers the local disk only, not data already sent or remote effects.
+
+## Replace my passkey
+
+Keep your current passkey until replacement is complete. Replacement requires trusted local access to each node and a fresh approval signed by the current passkey. The node verifies and replaces its key; signing in to Canopy cannot replace it.
+
+The existing console/library procedure is: use `Store::registration_start` to create the new credential, pass its registration response to `Store::rotation_operation`, review and sign that exact operation with the current passkey, then call `Store::registration_finish` with the new registration and signed operation. The node checks the candidate and consumes the old key’s approval in the same transaction. Replay protection stays in place.
+
+There is currently no guided fleet replacement transport. It is a separate follow-up task. The bootstrap `register-finish` command cannot replace an existing key; do not use recovery or reinstallation as an unsigned replacement shortcut.
+
+Read the complete audit trail with `sudo veg-node ledger read <UTC-day-since-1970-01-01>`. It prints records and explicit coverage for node, broker, publisher and hub ledgers without changing them.

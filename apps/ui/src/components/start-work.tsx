@@ -354,7 +354,7 @@ export function StartWork({
                 placeholder="shop"
                 name="name"
                 required
-                pattern="[a-z]([a-z0-9-]{0,38}[a-z0-9])?"
+                pattern={"[a-z]([a-z0-9\\-]{0,38}[a-z0-9])?"}
                 maxLength={40}
               />
             </label>
@@ -505,7 +505,7 @@ export function StartWork({
             New workspace
           </button>
           {data && !(data.workspaces?.length ?? 0) ? (
-            <a href="/settings">Set up in Settings</a>
+            <a href="/models">Manage models</a>
           ) : (
             <button type="button" onClick={() => open("Start workspace")}>
               Start workspace

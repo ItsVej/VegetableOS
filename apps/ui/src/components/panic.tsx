@@ -6,10 +6,12 @@ export function Panic({
   node,
   run,
   compact = false,
+  machineName,
 }: {
   node?: string;
   run: () => Promise<unknown>;
   compact?: boolean;
+  machineName?: string;
 }) {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -18,7 +20,7 @@ export function Panic({
   const status = useRef<HTMLParagraphElement>(null);
   const title = useId();
   const description = useId();
-  const scope = node ? `machine ${node}` : "everything";
+  const scope = node ? `machine ${machineName || node}` : "everything";
   function close() {
     dialog.current?.close();
     trigger.current?.focus();
@@ -26,7 +28,7 @@ export function Panic({
   return (
     <div>
       <Button
-        aria-label={node ? `Frost ${node}` : "Frost everything"}
+        aria-label={node ? `Frost ${machineName || node}` : "Frost everything"}
         className={compact ? "panic-icon" : "panic-entry"}
         ref={trigger}
         variant="destructive"
@@ -38,7 +40,7 @@ export function Panic({
         </svg>
         {!compact && (
           <span>
-            Frost {node || "everything"}
+            Frost {machineName || node || "everything"}
             <small>Stops every agent at once</small>
           </span>
         )}
@@ -94,7 +96,7 @@ export function Panic({
               }
             }}
           >
-            Frost {node || "everything"}
+            Frost {machineName || node || "everything"}
           </Button>
         </div>
       </dialog>

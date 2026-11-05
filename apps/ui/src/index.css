@@ -895,11 +895,6 @@ button[data-variant="destructive"] {
   background: var(--primary);
   border-radius: 4px;
 }
-.today-columns:has(.activity-list) {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 272px;
-  gap: 32px;
-}
 .activity-list {
   padding-top: 4px;
 }
@@ -921,9 +916,6 @@ button[data-variant="destructive"] {
   padding: 0;
 }
 @media (max-width: 1000px) {
-  .today-columns:has(.activity-list) {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .activity-list {
     margin-block: 24px;
   }
@@ -1034,10 +1026,6 @@ header {
 }
 .status-sentence p {
   margin: 0;
-}
-.today-columns:has(.activity-list) {
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 40px;
 }
 .needs-section {
   margin-bottom: 36px;
@@ -1292,9 +1280,6 @@ meter::-moz-meter-bar {
   font-family: ui-monospace, monospace;
 }
 @media (max-width: 1100px) {
-  .today-columns:has(.activity-list) {
-    grid-template-columns: minmax(0, 1fr);
-  }
   .fleet-layout {
     grid-template-columns: minmax(0, 1fr) 340px;
     gap: 20px;
@@ -3585,4 +3570,74 @@ button[data-slot="button"][data-size="icon-lg"] {
     animation: none;
     opacity: 0.7;
   }
+}
+
+.settings-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 24px;
+}
+.settings-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 8px 12px;
+  border-radius: 8px;
+}
+.settings-links a[aria-current="page"] {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+.default-skills {
+  list-style: none;
+  padding: 0;
+}
+.default-skills li {
+  margin: 12px 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.default-skills code,
+.default-skills p {
+  overflow-wrap: anywhere;
+}
+.settings-page textarea {
+  min-height: 180px;
+}
+.settings-page fieldset {
+  min-width: 0;
+}
+.settings-page .panic-entry small {
+  color: inherit;
+  opacity: 0.9;
+}
+
+.settings-page [role="switch"][aria-checked="false"] {
+  background: var(--card-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+}
+.settings-page [role="switch"] span {
+  margin-left: 8px;
+  font-weight: 700;
+}
+
+.fleet-layout .node-grid .state-pill {
+  position: static;
+  float: none;
+  margin: 8px 0;
+}
+.fleet-layout .node-grid h3 {
+  padding-right: 0;
+}
+
+.passkey-help {
+  max-width: 720px;
+}
+.passkey-procedure {
+  display: grid;
+  gap: 16px;
 }

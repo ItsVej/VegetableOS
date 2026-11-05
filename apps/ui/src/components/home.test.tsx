@@ -6,16 +6,6 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
 });
-it("renders the owner console and labelled controls", () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Home area="settings" />
-    </QueryClientProvider>,
-  );
-  expect(screen.getByRole("heading", { name: "Settings" })).toBeVisible();
-  expect(screen.getByLabelText("Machine identity")).toBeInTheDocument();
-});
 
 it("retains the public credential ID across remounts and isolates malformed rows", async () => {
   localStorage.setItem("veg-public-credential-id", "AQ");
@@ -102,67 +92,6 @@ it("keeps the node result visible after the approval card disappears on refresh"
   expect(await screen.findByRole("button", { name: /Resume remaining-task/ })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
   vi.restoreAllMocks();
-});
-
-it("lists paused tasks and prepares a clear-pause approval without applying it", async () => {
-  const { fireEvent, waitFor } = await import("@testing-library/react");
-  const fetch = vi.fn(async (url: string, options: RequestInit) => ({
-    ok: true,
-    json: async () =>
-      url.endsWith("/paused-tasks")
-        ? ["Task_1"]
-        : options.method === "POST"
-          ? {}
-          : url.endsWith("/nodes")
-            ? [{ node: "node-a", name: "node-a", state: "ready" }]
-            : [],
-  }));
-  vi.stubGlobal("fetch", fetch);
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Home area="settings" />
-    </QueryClientProvider>,
-  );
-  expect(await screen.findByRole("option", { name: "node-a (node-a)" })).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Advanced · Recovery and passkeys"));
-  fireEvent.change(screen.getByLabelText("Machine identity"), { target: { value: "node-a" } });
-  expect(await screen.findByText("Task_1 — paused")).toBeVisible();
-  fireEvent.click(screen.getByRole("button", { name: "Prepare clear pause for Task_1" }));
-  await waitFor(() =>
-    expect(fetch).toHaveBeenCalledWith(
-      "/owner/nodes/node-a/tasks/Task_1/clear-pause",
-      expect.objectContaining({ method: "POST" }),
-    ),
-  );
-  expect(fetch.mock.calls.filter(([, options]) => options.method === "POST")).toHaveLength(1);
-  expect(screen.getByText("Ready to review in Approvals.")).toBeVisible();
-});
-it("shows preparation failure and leaves the task paused", async () => {
-  const { fireEvent } = await import("@testing-library/react");
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string, options: RequestInit) => ({
-      ok: options.method !== "POST",
-      status: 409,
-      json: async () =>
-        url.endsWith("/paused-tasks")
-          ? ["task"]
-          : url.endsWith("/nodes")
-            ? [{ node: "node-a", name: "node-a", state: "ready" }]
-            : [],
-    })),
-  );
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <Home area="settings" />
-    </QueryClientProvider>,
-  );
-  expect(await screen.findByRole("option", { name: "node-a (node-a)" })).toBeInTheDocument();
-  fireEvent.click(screen.getByText("Advanced · Recovery and passkeys"));
-  fireEvent.change(screen.getByLabelText("Machine identity"), { target: { value: "node-a" } });
-  fireEvent.click(await screen.findByRole("button", { name: "Prepare clear pause for task" }));
-  expect(await screen.findByText(/Hub error 409/)).toBeVisible();
-  expect(screen.getByText("task — paused")).toBeVisible();
 });
 
 it("selects a notification's approval instead of the first queue item", async () => {
@@ -560,92 +489,6 @@ it("formats approval expiry compactly without negative time", async () => {
   expect(approvalTimeLeft(300, 6000)).toBe("4:54 left");
   expect(approvalTimeLeft(300, 300001)).toBe("0:00 left");
   expect(approvalTimeLeft(300, 298999)).toBe("0:02 left");
-});
-
-it("does not mistake missing connection observations for disconnected accounts", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url === "/owner/nodes")
-        return { ok: true, json: async () => [{ node: "node-a", name: "Basil", state: "ready" }] };
-      return { ok: false, status: 503, text: async () => "Unavailable" };
-    }),
-  );
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <Home area="settings" />
-    </QueryClientProvider>,
-  );
-  expect((await screen.findAllByText("Status unavailable")).length).toBe(3);
-  expect(screen.getByRole("link", { name: "Manage ChatGPT" })).toHaveAttribute("href", "/models");
-});
-
-it("reports T3 status truthfully as Ready to connect and displays connection checklist", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url === "/owner/nodes")
-        return { ok: true, json: async () => [{ node: "node-a", name: "Basil", state: "ready" }] };
-      if (url.includes("/start-work"))
-        return {
-          ok: true,
-          json: async () => ({
-            t3: { state: "done" },
-            chatgpt: { state: "done" },
-            github: { state: "done" },
-            workspaces: [{ name: "workspace-1" }],
-          }),
-        };
-      return { ok: true, json: async () => [] };
-    }),
-  );
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <Home area="settings" />
-    </QueryClientProvider>,
-  );
-  expect(await screen.findByText("Basil: Ready to connect")).toBeVisible();
-  expect(screen.getAllByText("Basil: Configured")).toHaveLength(2); // for chatgpt & github
-  expect(screen.getByText("Desktop connection checklist:")).toBeVisible();
-  expect(screen.getByText(/veg workspace ssh-config <workspace> --write/)).toBeVisible();
-});
-
-it("shows dated connection checks and preserves uncertainty after a failed manual refresh", async () => {
-  let unavailable = false;
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => {
-      if (url === "/owner/nodes")
-        return { ok: true, json: async () => [{ node: "node-a", name: "Basil", state: "ready" }] };
-      if (url.includes("/start-work")) {
-        if (unavailable) return { ok: false, status: 503, text: async () => "Unavailable" };
-        return {
-          ok: true,
-          json: async () => ({
-            t3: { state: "in progress", reason: "Install the desktop connection settings." },
-            chatgpt: { state: "done", reason: "Services running. Subscription activity is not checked." },
-            github: { state: "done", reason: "GitHub App configured." },
-            workspaces: [],
-          }),
-        };
-      }
-      return { ok: true, json: async () => [] };
-    }),
-  );
-  render(
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <Home area="settings" />
-    </QueryClientProvider>,
-  );
-  expect(await screen.findByText("Basil: Desktop setup required")).toBeVisible();
-  expect(screen.getByText(/Services running. Subscription activity is not checked./)).toBeVisible();
-  expect(screen.getAllByText(/Last checked:/)).toHaveLength(3);
-  unavailable = true;
-  fireEvent.click(screen.getByRole("button", { name: "Check connections" }));
-  expect(await screen.findAllByText("Status unavailable")).toHaveLength(3);
-  expect(screen.getAllByText(/Last successful check:/)).toHaveLength(3);
-  expect(screen.queryByText("Basil: Configured")).toBeNull();
-  expect(screen.getAllByText(/The latest check failed/)).toHaveLength(3);
 });
 
 describe("approvals focus management", () => {

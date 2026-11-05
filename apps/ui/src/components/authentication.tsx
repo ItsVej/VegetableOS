@@ -2,19 +2,16 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
 import { checkOrigin, createOwnerCredential, credentialJSON, signIn } from "@/lib/passkey";
 import { ConsoleRegistration } from "./console-registration";
-import { Notifications } from "./notifications";
 import { Button } from "./ui/button";
 
 // Registration is node-verified; sign-in runs a separate passkey assertion.
 export function Authentication({
   credentialId,
   setCredentialId,
-  welcome = false,
   onSignedIn = () => {},
 }: {
   credentialId: string;
   setCredentialId: (id: string) => void;
-  welcome?: boolean;
   onSignedIn?: () => void;
 }) {
   const [code, setCode] = useState("");
@@ -74,11 +71,11 @@ export function Authentication({
     }
   }, []);
   useEffect(() => {
-    if (welcome) void refreshAttempts();
+    void refreshAttempts();
     return () => {
       refreshGeneration.current++;
     };
-  }, [welcome, refreshAttempts]);
+  }, [refreshAttempts]);
   async function login() {
     setBusy(true);
     setError("");
@@ -170,29 +167,6 @@ export function Authentication({
       if (!starting) void refreshAttempts();
     }
   }
-  if (!welcome)
-    return (
-      <section aria-label="Passkey">
-        <Notifications />
-        <label htmlFor="credential-id">Pinned public credential ID (base64url)</label>
-        <p id="credential-id-help" className="muted">
-          Your active passkey credential identifier verified directly by your machines.
-        </p>
-        <input
-          id="credential-id"
-          value={credentialId}
-          onChange={(e) => setCredentialId(e.target.value)}
-          autoComplete="off"
-          aria-describedby="credential-id-help"
-        />
-        <div className="actions">
-          <Button disabled={busy} onClick={login}>
-            Sign in
-          </Button>
-        </div>
-        {error && <p role="alert">{error}</p>}
-      </section>
-    );
   return (
     <section aria-label="Passkey setup" className="auth-flow">
       <h1>Welcome to your garden</h1>

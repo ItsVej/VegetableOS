@@ -126,6 +126,26 @@ fn check_state(value: &Value, owner: &str, state: &str, now: u64) -> Result<(), 
     }
     Ok(())
 }
+fn connect_manifest(
+    origin: &str,
+    state: &str,
+    organization: &str,
+    node: &str,
+    workspace: &str,
+) -> Result<Value, String> {
+    let mut form = veg_publisher::connect::manifest(origin, state, organization)?;
+    if !workspace.is_empty() {
+        crate::workspace::validate_name(workspace)?;
+        if !veg_common::validation::valid_team(node) {
+            return Err("invalid callback node".into());
+        }
+        form["manifest"]["redirect_url"] = json!(format!(
+            "{origin}/workspaces/{node}/{workspace}/settings?github_callback=1"
+        ));
+    }
+    // App installation links outlive workspaces; the existing root callback resumes on Workspaces.
+    Ok(form)
+}
 pub(crate) fn request(body: &str) -> Result<Value, String> {
     let input: Value = serde_json::from_str(body).map_err(|_| "invalid GitHub request")?;
     let directory = Path::new(DIRECTORY);
@@ -149,18 +169,27 @@ pub(crate) fn request(body: &str) -> Result<Value, String> {
             if Path::new(LEGACY_KEY).exists() {
                 return Err("a manually provisioned GitHub App key exists; migrate it instead of creating a second App".into());
             }
-            absent(directory)?;
-            remove_pending(directory)?;
             let mut bytes = [0; 32];
             ring::rand::SystemRandom::new()
                 .fill(&mut bytes)
                 .map_err(|_| "GitHub state unavailable")?;
             let state = veg_common::identity::hex(&bytes);
-            let form = veg_publisher::connect::manifest(
+            let workspace = input["workspace"].as_str().unwrap_or_default();
+            let node = if workspace.is_empty() {
+                String::new()
+            } else {
+                crate::approve::node_identity(Path::new("/var/lib/vegetableos/tls/local.json"))?
+            };
+            let form = connect_manifest(
                 &origin,
                 &state,
                 input["organization"].as_str().unwrap_or(""),
+                &node,
+                workspace,
             )?;
+            // Validate the complete destination before replacing an outstanding flow.
+            absent(directory)?;
+            remove_pending(directory)?;
             write(
                 directory,
                 "publisher-connect.json",
@@ -758,5 +787,35 @@ mod regression_tests {
                     .contains("does not prove")
             );
         });
+    }
+
+    #[test]
+    fn callback_manifest_accepts_absent_workspace_and_pins_workspace_conversion() {
+        let state = "a".repeat(64);
+        let legacy = connect_manifest("https://fleet.example.com", &state, "", "", "").unwrap();
+        assert_eq!(
+            legacy["manifest"]["redirect_url"],
+            "https://fleet.example.com/?github_callback=1"
+        );
+        let current =
+            connect_manifest("https://fleet.example.com", &state, "", "node-one", "demo").unwrap();
+        assert_eq!(
+            current["manifest"]["redirect_url"],
+            "https://fleet.example.com/workspaces/node-one/demo/settings?github_callback=1"
+        );
+        assert_eq!(
+            current["manifest"]["setup_url"],
+            "https://fleet.example.com/?github_installed=1"
+        );
+        assert!(
+            connect_manifest(
+                "https://fleet.example.com",
+                &state,
+                "",
+                "node-one",
+                "../outside"
+            )
+            .is_err()
+        );
     }
 }

@@ -1,21 +1,17 @@
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
 import { type Assertion, api, type Queue, request } from "@/lib/api";
-import { useMachines } from "@/lib/machines";
-import { saveCredentialId } from "@/lib/passkey";
+import { storedCredentialId } from "@/lib/passkey";
+import { SettingsNavigation } from "./settings-navigation";
 import { scrollToHashOnce } from "@/lib/scroll-once";
 import { getUnknownOutcomeAdvisory } from "@/lib/unknown-advisory";
 import { Adoption } from "@/routes/adopt/-adopt";
 import { ApprovalScreen, affectedResourceLink } from "./approval";
-import { Authentication } from "./authentication";
 import { Instructions } from "./instructions";
 import { Nodes } from "./nodes";
 import { Notifications } from "./notifications";
 import { Panic } from "./panic";
-import { LedgerExport } from "./records";
 import { Icon } from "./shell";
-import { StartWork } from "./start-work";
-import { Today } from "./today";
 import { Button } from "./ui/button";
 import { Updates } from "./updates";
 import { approvalTitle, useMachineNames } from "./vegetables";
@@ -51,39 +47,21 @@ export function approvalQueueStatus(row: Queue[number], now: number): string {
   if (row?.expired || (op?.expires ?? Infinity) * 1000 <= now) return "Expired";
   return op?.expires ? `Pending · ${approvalTimeLeft(op.expires, now)}` : "Pending";
 }
-export function Home({ area = "today" }: { area?: "today" | "approvals" | "machines" | "settings" }) {
-  // Keep the callback result visible after GitHubConnect removes its code from the URL.
-  const [connectionsInitiallyOpen] = useState(
-    () =>
-      location.hash === "#start-work" ||
-      ["github_callback", "github_installed"].some((key) => new URLSearchParams(location.search).has(key)),
-  );
+export function Home({ area = "approvals" }: { area?: "approvals" | "machines" | "agents" | "safety" }) {
   const client = useQueryClient();
   const [now, setNow] = useState(Date.now);
   const [dismissed, setDismissed] = useState<string[]>([]);
   useEffect(() => {
+    if (area !== "approvals") return;
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, []);
+  }, [area]);
   const machineName = useMachineNames();
-  const machines = useMachines();
-  const [credentialId, updateCredentialId] = useState(() => {
-    try {
-      return localStorage.getItem("veg-public-credential-id") ?? "";
-    } catch {
-      return "";
-    }
-  });
-  const setCredentialId = (id: string) => {
-    updateCredentialId(id);
-    saveCredentialId(id);
-  };
+  const credentialId = storedCredentialId();
   const [approvalStatus, setApprovalStatus] = useState("");
   const [approvalDiagnostics, setApprovalDiagnostics] = useState<string | null>(null);
   const [approvalLink, setApprovalLink] = useState<{ href: string; label: string } | null>(null);
   const [selectedApproval, setSelectedApproval] = useState<string | null>(null);
-  const [node, setNode] = useState("");
-  const [error, setError] = useState("");
 
   const queue = useQuery({
     queryKey: ["approvals"],
@@ -115,13 +93,6 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
     window.addEventListener("hashchange", selectHash);
     return () => window.removeEventListener("hashchange", selectHash);
   }, [queue.data, selectedApproval]);
-  const paused = useQuery({
-    queryKey: ["paused-tasks", node],
-    queryFn: () => api.get("/owner/nodes/{node}/paused-tasks", node),
-    enabled: !!node,
-    refetchInterval: 30000,
-    retry: false,
-  });
   const rows = Array.isArray(queue.data) ? queue.data.filter((row) => !dismissed.includes(rowKey(row))) : [];
   const detailBackRef = useRef<HTMLButtonElement>(null);
   const detailRef = useRef<HTMLElement>(null);
@@ -157,67 +128,9 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
     }
   }, [selectedApproval, rows, area]);
 
-  useEffect(() => {
-    if (Array.isArray(machines.data) && machines.data.length === 1 && !node) {
-      setNode(machines.data[0]?.node ?? "");
-    }
-  }, [machines.data, node]);
-
-  useEffect(() => {
-    if (area !== "settings") return;
-    const openSection = () => {
-      const hash = window.location.hash;
-      if (["#advanced-recovery", "#owner", "#records"].includes(hash)) {
-        const details = document.getElementById("advanced-recovery") as HTMLDetailsElement | null;
-        if (details) details.open = true;
-      }
-      if (hash === "#start-work") {
-        const details = document.getElementById("connections") as HTMLDetailsElement | null;
-        if (details) details.open = true;
-      }
-      if (["#advanced-recovery", "#owner", "#records", "#start-work"].includes(hash)) {
-        const target = document.getElementById(hash.slice(1));
-        target?.scrollIntoView?.({ behavior: "smooth" });
-        target?.focus();
-      }
-    };
-    openSection();
-    window.addEventListener("hashchange", openSection);
-    return () => window.removeEventListener("hashchange", openSection);
-  }, [area]);
-
-  const [preparingTask, setPreparingTask] = useState("");
-  async function prepareUnpause(task: string) {
-    setError("");
-    setPreparingTask(task);
-    try {
-      await api.post("/owner/nodes/{node}/tasks/{task}/clear-pause", node, task);
-      await client.invalidateQueries({ queryKey: ["approvals"] });
-      setApprovalStatus("Ready to review in Approvals.");
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setPreparingTask("");
-    }
-  }
-  const [busy, setBusy] = useState(false);
-  async function prepare(thaw: boolean) {
-    if (busy) return;
-    setError("");
-    setBusy(true);
-    try {
-      if (thaw) await api.post("/owner/nodes/{node}/thaw", node);
-      await client.invalidateQueries({ queryKey: ["approvals"] });
-      setApprovalStatus("Ready to review in Approvals.");
-    } catch (e) {
-      setError(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
-    <main className={area === "settings" ? "settings-page" : undefined}>
-      {area === "today" && <Today />}
+    <main className="settings-page">
+      <SettingsNavigation area={area} />
       {area === "machines" && (
         <>
           <header className="fleet-header">
@@ -240,6 +153,7 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
               </section>
             }
           />
+          <Updates />
         </>
       )}
       {area === "approvals" && (
@@ -357,267 +271,23 @@ export function Home({ area = "today" }: { area?: "today" | "approvals" | "machi
           </div>
         </section>
       )}
-      {area === "settings" && (
+      {area === "agents" && <Instructions />}
+      {area === "safety" && (
         <>
-          <header>
-            <h1>Settings</h1>
-            <p className="subtitle">Manage your machines and shared settings.</p>
-          </header>
+          <h1>Safety &amp; account</h1>
           <section>
             <h2>Passkey</h2>
-            <p>Every approval needs your passkey. Your machines verify it themselves.</p>
+            <a href="/help/passkey-replacement">Replace my passkey</a>
+            <p>Read how replacement works with your current passkey and trusted local access.</p>
           </section>
-          <nav className="settings-links" aria-label="Settings">
-            <a href="/settings/machines">Machines and adoption</a>
-            <a href="/settings/approvals">Approvals</a>
-            <a href="#connections-title">Connections</a>
-            <a href="#instructions">Fleet Skills and AGENTS.md</a>
-            <a href="#updates">Updates</a>
-            <a href="/settings/activity">Activity and monitoring</a>
-            <a href="#records">Records and ledger</a>
-            <a href="#advanced-recovery">Recovery and passkeys</a>
-          </nav>
-          <details id="connections" open={connectionsInitiallyOpen}>
-            <summary>Set up connections</summary>
-            <StartWork />
-          </details>
-          <ConnectionsOverview />
-          <div id="instructions">
-            <Instructions />
-          </div>
-          <Updates />
           <Notifications />
-
-          {approvalStatus && (
-            <div role="status" className="delivery-status">
-              <p>
-                {approvalStatus}
-                {approvalLink && (
-                  <>
-                    {" "}
-                    <a href={approvalLink.href} className="underline font-medium">
-                      {approvalLink.label} &rarr;
-                    </a>
-                  </>
-                )}
-              </p>
-              {approvalDiagnostics && (
-                <details className="delivery-diagnostics">
-                  <summary>Delivery diagnostics</summary>
-                  <pre>{approvalDiagnostics}</pre>
-                </details>
-              )}
-            </div>
-          )}
-          <label>
-            Machine identity
-            <select value={node} onChange={(e) => setNode(e.target.value)}>
-              <option value="">Select a machine</option>
-              {Array.isArray(machines.data) &&
-                machines.data.map((m) => (
-                  <option key={m.node} value={m.node}>
-                    {machineName(m.node)} ({m.node})
-                  </option>
-                ))}
-            </select>
-          </label>
-          <details id="advanced-recovery" className="card advanced-recovery">
-            <summary id="advanced-recovery-title">Advanced · Recovery and passkeys</summary>
-            <div className="actions" style={{ marginTop: "1rem" }}>
-              <Button variant="outline" disabled={busy || !node} onClick={() => prepare(true)}>
-                Prepare thaw (passkey required)
-              </Button>
-            </div>
-            <h3>Paused tasks</h3>
-            <p>
-              Clearing a pause requires a fresh passkey approval. Workspaces remain paused until explicitly
-              cleared.
-            </p>
-            {paused.isFetching && <p role="status">Loading paused tasks…</p>}
-            {paused.error && <p role="alert">Paused tasks unavailable: {String(paused.error)}</p>}
-            {Array.isArray(paused.data) &&
-              paused.data
-                .filter((task): task is string => typeof task === "string")
-                .map((task) => (
-                  <div key={task} className="actions">
-                    <span>{task} — paused</span>
-                    <Button disabled={busy || !!preparingTask} onClick={() => prepareUnpause(task)}>
-                      {preparingTask === task ? "Preparing…" : `Prepare clear pause for ${task}`}
-                    </Button>
-                  </div>
-                ))}
-            {error && <p role="alert">{error}</p>}
-            <h3>Containment</h3>
-            <p>Frost stops work immediately. Thaw is a separate passkey-approved action.</p>
-            <div className="actions">
-              {node && <Panic node={node} run={() => api.post("/owner/nodes/{node}/panic", node)} />}
-              <Panic run={() => api.post("/owner/panic")} />
-            </div>
-            <p>
-              Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any
-              prepared restore in Approvals.
-            </p>
-            <div id="records">
-              <LedgerExport />
-            </div>
-            <div id="owner">
-              <Authentication credentialId={credentialId} setCredentialId={setCredentialId} />
-            </div>
-          </details>
+          <section>
+            <h2>Stop all work</h2>
+            <Panic run={() => api.post("/owner/panic")} />
+          </section>
         </>
       )}
     </main>
-  );
-}
-
-function ConnectionsOverview() {
-  const machines = useMachines();
-  const rows = Array.isArray(machines.data) ? machines.data.filter((m) => m?.node) : [];
-  const connections = useQueries({
-    queries: rows.map((m) => ({
-      queryKey: ["start-work", m.node],
-      queryFn: () =>
-        request("GET", `/owner/nodes/${encodeURIComponent(m.node)}/start-work`) as Promise<{
-          chatgpt?: { state: string; reason?: string };
-          github?: { state: string; reason?: string };
-          t3?: { state: string; reason?: string };
-        }>,
-      retry: false,
-      refetchInterval: 30_000,
-      refetchIntervalInBackground: false,
-    })),
-  });
-  function status(service: "chatgpt" | "github" | "t3") {
-    if (machines.isError) return "Status unavailable";
-    if (machines.isPending) return "Checking…";
-    if (!rows.length) return "No machines connected";
-    if (connections.every((q) => q.isPending)) return "Checking…";
-    if (connections.every((q) => q.isError)) return "Status unavailable";
-    return connections
-      .map((q, i) => {
-        const machineLabel = rows[i]?.name || rows[i]?.node || "Machine";
-        if (q.isPending) return `${machineLabel}: Checking…`;
-        if (q.isError) return `${machineLabel}: Offline / unavailable`;
-        const state = q.data?.[service]?.state;
-        const stateLabel =
-          service === "t3"
-            ? state === "done"
-              ? "Ready to connect"
-              : state === "in progress"
-                ? "Desktop setup required"
-                : state
-                  ? "Create a workspace first"
-                  : "Status unknown"
-            : state === "done"
-              ? "Configured"
-              : state === "in progress"
-                ? "Setup in progress"
-                : state
-                  ? "Needs setup"
-                  : "Unknown";
-        return `${machineLabel}: ${stateLabel}`;
-      })
-      .join(" · ");
-  }
-  function details(service: "chatgpt" | "github" | "t3") {
-    return connections.map((query, i) => (
-      <div key={rows[i]?.node} className="connection-check text-sm">
-        <p className="muted">
-          {rows[i]?.name || rows[i]?.node}:{" "}
-          {query.isError
-            ? "The latest check failed. Check this machine’s connection and try again."
-            : query.data?.[service]?.reason ||
-              (query.isPending ? "Checking this machine…" : "No additional service status reported.")}
-        </p>
-        {query.dataUpdatedAt > 0 && (
-          <small className="muted">
-            {query.isError ? "Last successful check: " : "Last checked: "}
-            <time dateTime={new Date(query.dataUpdatedAt).toISOString()}>
-              {new Date(query.dataUpdatedAt).toLocaleString()}
-            </time>
-          </small>
-        )}
-      </div>
-    ));
-  }
-  const checking = machines.isFetching || connections.some((query) => query.isFetching);
-  const chatGptStatus = status("chatgpt");
-  const githubStatus = status("github");
-  const t3Status = status("t3");
-
-  return (
-    <section aria-labelledby="connections-title" className="connections-overview card">
-      <div className="actions justify-between">
-        <h2 id="connections-title">Connections overview</h2>
-        <Button
-          variant="outline"
-          disabled={checking}
-          onClick={() => {
-            void Promise.all([machines.refetch(), ...connections.map((query) => query.refetch())]);
-          }}
-        >
-          {checking ? "Checking connections…" : "Check connections"}
-        </Button>
-      </div>
-      <p>
-        See which services are ready on each machine. Vej can flag items for your attention; it cannot approve
-        changes. Its current status is not reported here.
-      </p>
-      <ul className="connections-list">
-        <li>
-          <div className="connection-info">
-            <strong>ChatGPT</strong>
-            <span className="state-pill">{chatGptStatus}</span>
-            <p className="muted">
-              Configured services do not confirm an active subscription. Canopy does not check subscription
-              availability.
-            </p>
-            {details("chatgpt")}
-          </div>
-          <a href="/models" className="connection-link">
-            Manage ChatGPT
-          </a>
-        </li>
-        <li>
-          <div className="connection-info">
-            <strong>GitHub</strong>
-            <span className="state-pill">{githubStatus}</span>
-            <p className="muted">Authorize a GitHub App for repositories where agents can propose PRs.</p>
-            {details("github")}
-          </div>
-          <a href="#start-work" className="connection-link">
-            Set up GitHub
-          </a>
-        </li>
-        <li>
-          <div className="connection-info">
-            <strong>T3 Code &amp; T3 Connect</strong>
-            <span className="state-pill">{t3Status}</span>
-            <p className="muted">
-              Desktop connection is not tested by Canopy. Open workspaces in T3 Code via SSH or optional T3
-              Connect tunnel.
-            </p>
-            {details("t3")}
-            <div className="t3-client-checklist mt-2 text-xs text-muted-foreground">
-              <p className="font-semibold text-foreground">Desktop connection checklist:</p>
-              <ul className="list-disc pl-4 space-y-1 mt-1">
-                <li>
-                  Run <code>veg workspace ssh-config &lt;workspace&gt; --write</code> on your computer to
-                  safely install the workspace in <code>~/.ssh/config</code>.
-                </li>
-                <li>
-                  On that computer, open T3 Code and connect via SSH to{" "}
-                  <code>veg-workspace-&lt;workspace&gt;</code>.
-                </li>
-              </ul>
-            </div>
-          </div>
-          <a href="/workspaces" className="connection-link">
-            View in Workspaces
-          </a>
-        </li>
-      </ul>
-    </section>
   );
 }
 

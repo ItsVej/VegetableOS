@@ -11,12 +11,15 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as ApprovalsIndexRouteImport } from './routes/approvals/index'
+import { Route as HelpPasskeyReplacementRouteImport } from './routes/help/passkey-replacement'
 import { Route as MachinesIndexRouteImport } from './routes/machines/index'
 import { Route as ModelsIndexRouteImport } from './routes/models/index'
 import { Route as SettingsIndexRouteImport } from './routes/settings/index'
 import { Route as SettingsActivityRouteImport } from './routes/settings/activity'
+import { Route as SettingsAgentDefaultsRouteImport } from './routes/settings/agent-defaults'
 import { Route as SettingsApprovalsRouteImport } from './routes/settings/approvals'
 import { Route as SettingsMachinesRouteImport } from './routes/settings/machines'
+import { Route as SettingsSafetyRouteImport } from './routes/settings/safety'
 import { Route as WorkspacesIndexRouteImport } from './routes/workspaces/index'
 import { Route as WorkspacesNodeWorkspaceRouteImport } from './routes/workspaces/$node.$workspace'
 import { Route as WorkspacesNodeWorkspaceIndexRouteImport } from './routes/workspaces/$node.$workspace.index'
@@ -33,6 +36,11 @@ const IndexRoute = IndexRouteImport.update({
 const ApprovalsIndexRoute = ApprovalsIndexRouteImport.update({
   id: '/approvals/',
   path: '/approvals/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HelpPasskeyReplacementRoute = HelpPasskeyReplacementRouteImport.update({
+  id: '/help/passkey-replacement',
+  path: '/help/passkey-replacement',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MachinesIndexRoute = MachinesIndexRouteImport.update({
@@ -55,6 +63,11 @@ const SettingsActivityRoute = SettingsActivityRouteImport.update({
   path: '/settings/activity',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SettingsAgentDefaultsRoute = SettingsAgentDefaultsRouteImport.update({
+  id: '/settings/agent-defaults',
+  path: '/settings/agent-defaults',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const SettingsApprovalsRoute = SettingsApprovalsRouteImport.update({
   id: '/settings/approvals',
   path: '/settings/approvals',
@@ -63,6 +76,11 @@ const SettingsApprovalsRoute = SettingsApprovalsRouteImport.update({
 const SettingsMachinesRoute = SettingsMachinesRouteImport.update({
   id: '/settings/machines',
   path: '/settings/machines',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsSafetyRoute = SettingsSafetyRouteImport.update({
+  id: '/settings/safety',
+  path: '/settings/safety',
   getParentRoute: () => rootRouteImport,
 } as any)
 const WorkspacesIndexRoute = WorkspacesIndexRouteImport.update({
@@ -108,9 +126,12 @@ const WorkspacesNodeWorkspaceSetupRoute =
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/help/passkey-replacement': typeof HelpPasskeyReplacementRoute
   '/settings/activity': typeof SettingsActivityRoute
+  '/settings/agent-defaults': typeof SettingsAgentDefaultsRoute
   '/settings/approvals': typeof SettingsApprovalsRoute
   '/settings/machines': typeof SettingsMachinesRoute
+  '/settings/safety': typeof SettingsSafetyRoute
   '/approvals/': typeof ApprovalsIndexRoute
   '/machines/': typeof MachinesIndexRoute
   '/models/': typeof ModelsIndexRoute
@@ -125,9 +146,12 @@ export interface FileRoutesByFullPath {
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/help/passkey-replacement': typeof HelpPasskeyReplacementRoute
   '/settings/activity': typeof SettingsActivityRoute
+  '/settings/agent-defaults': typeof SettingsAgentDefaultsRoute
   '/settings/approvals': typeof SettingsApprovalsRoute
   '/settings/machines': typeof SettingsMachinesRoute
+  '/settings/safety': typeof SettingsSafetyRoute
   '/approvals': typeof ApprovalsIndexRoute
   '/machines': typeof MachinesIndexRoute
   '/models': typeof ModelsIndexRoute
@@ -142,9 +166,12 @@ export interface FileRoutesByTo {
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/help/passkey-replacement': typeof HelpPasskeyReplacementRoute
   '/settings/activity': typeof SettingsActivityRoute
+  '/settings/agent-defaults': typeof SettingsAgentDefaultsRoute
   '/settings/approvals': typeof SettingsApprovalsRoute
   '/settings/machines': typeof SettingsMachinesRoute
+  '/settings/safety': typeof SettingsSafetyRoute
   '/approvals/': typeof ApprovalsIndexRoute
   '/machines/': typeof MachinesIndexRoute
   '/models/': typeof ModelsIndexRoute
@@ -161,9 +188,12 @@ export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
   fullPaths:
     | '/'
+    | '/help/passkey-replacement'
     | '/settings/activity'
+    | '/settings/agent-defaults'
     | '/settings/approvals'
     | '/settings/machines'
+    | '/settings/safety'
     | '/approvals/'
     | '/machines/'
     | '/models/'
@@ -178,9 +208,12 @@ export interface FileRouteTypes {
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
+    | '/help/passkey-replacement'
     | '/settings/activity'
+    | '/settings/agent-defaults'
     | '/settings/approvals'
     | '/settings/machines'
+    | '/settings/safety'
     | '/approvals'
     | '/machines'
     | '/models'
@@ -194,9 +227,12 @@ export interface FileRouteTypes {
   id:
     | '__root__'
     | '/'
+    | '/help/passkey-replacement'
     | '/settings/activity'
+    | '/settings/agent-defaults'
     | '/settings/approvals'
     | '/settings/machines'
+    | '/settings/safety'
     | '/approvals/'
     | '/machines/'
     | '/models/'
@@ -212,9 +248,12 @@ export interface FileRouteTypes {
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  HelpPasskeyReplacementRoute: typeof HelpPasskeyReplacementRoute
   SettingsActivityRoute: typeof SettingsActivityRoute
+  SettingsAgentDefaultsRoute: typeof SettingsAgentDefaultsRoute
   SettingsApprovalsRoute: typeof SettingsApprovalsRoute
   SettingsMachinesRoute: typeof SettingsMachinesRoute
+  SettingsSafetyRoute: typeof SettingsSafetyRoute
   ApprovalsIndexRoute: typeof ApprovalsIndexRoute
   MachinesIndexRoute: typeof MachinesIndexRoute
   ModelsIndexRoute: typeof ModelsIndexRoute
@@ -237,6 +276,13 @@ declare module '@tanstack/react-router' {
       path: '/approvals'
       fullPath: '/approvals/'
       preLoaderRoute: typeof ApprovalsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/help/passkey-replacement': {
+      id: '/help/passkey-replacement'
+      path: '/help/passkey-replacement'
+      fullPath: '/help/passkey-replacement'
+      preLoaderRoute: typeof HelpPasskeyReplacementRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/machines/': {
@@ -267,6 +313,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SettingsActivityRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/settings/agent-defaults': {
+      id: '/settings/agent-defaults'
+      path: '/settings/agent-defaults'
+      fullPath: '/settings/agent-defaults'
+      preLoaderRoute: typeof SettingsAgentDefaultsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/settings/approvals': {
       id: '/settings/approvals'
       path: '/settings/approvals'
@@ -279,6 +332,13 @@ declare module '@tanstack/react-router' {
       path: '/settings/machines'
       fullPath: '/settings/machines'
       preLoaderRoute: typeof SettingsMachinesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/safety': {
+      id: '/settings/safety'
+      path: '/settings/safety'
+      fullPath: '/settings/safety'
+      preLoaderRoute: typeof SettingsSafetyRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/workspaces/': {
@@ -358,9 +418,12 @@ const WorkspacesNodeWorkspaceRouteWithChildren =
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  HelpPasskeyReplacementRoute: HelpPasskeyReplacementRoute,
   SettingsActivityRoute: SettingsActivityRoute,
+  SettingsAgentDefaultsRoute: SettingsAgentDefaultsRoute,
   SettingsApprovalsRoute: SettingsApprovalsRoute,
   SettingsMachinesRoute: SettingsMachinesRoute,
+  SettingsSafetyRoute: SettingsSafetyRoute,
   ApprovalsIndexRoute: ApprovalsIndexRoute,
   MachinesIndexRoute: MachinesIndexRoute,
   ModelsIndexRoute: ModelsIndexRoute,

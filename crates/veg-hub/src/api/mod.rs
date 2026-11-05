@@ -1246,7 +1246,7 @@ async fn github_connect(
     if body.action == "prepare" {
         return prepare(s, n, vec!["prepare-github-connect".into()]).await;
     }
-    let input = json!({"action":body.action,"organization":body.organization,"state":body.state,"code":body.code,"owner":owner});
+    let input = json!({"action":body.action,"organization":body.organization,"workspace":body.workspace,"state":body.state,"code":body.code,"owner":owner});
     let value = local_node(n, vec!["github-connect".into(), input.to_string()]).await?;
     if body.action == "convert" {
         return prepare(

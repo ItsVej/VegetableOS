@@ -3,13 +3,16 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
 import { useMachines } from "@/lib/machines";
-import { Gauge, NodeMetrics } from "@/routes/monitoring/-metrics";
+import { Gauge } from "./machine-metrics";
+import { MachineRecovery } from "./machine-recovery";
 import { relativeTime } from "./records";
 import { RepositoryBinding } from "./repository-binding";
 import { Icon } from "./shell";
 import type { Setup } from "./start-work";
 import { type Machine, VegIcon } from "./vegetables";
 import { StatusPill } from "./workspace-status";
+
+const machineState = (state: string) => (state.toLowerCase() === "ready" ? "Online" : state);
 
 export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; welcome?: ReactNode }) {
   const [selected, setSelected] = useState(() =>
@@ -54,7 +57,8 @@ export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; wel
       )}
       {fleetView && nodes.data && (
         <p className="subtitle">
-          {nodes.data.length} machines · <FleetCounts nodes={nodes.data.map((n) => n.node)} />
+          {nodes.data.length} {nodes.data.length === 1 ? "machine" : "machines"} ·{" "}
+          <FleetCounts nodes={nodes.data.map((n) => n.node)} />
         </p>
       )}
       {nodes.isPending && <p role="status">Checking on your machines…</p>}
@@ -73,7 +77,7 @@ export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; wel
                     {n.role === "hub" && <span className="state-pill">Hub</span>}
                   </p>
                 )}
-                <p className="state-pill">{n.state}</p>
+                <p className="state-pill">{machineState(n.state)}</p>
                 <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
                 <button
                   type="button"
@@ -122,7 +126,7 @@ export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; wel
                 <h2>{nodes.data?.find((n) => n.node === selected)?.name ?? "Machine"}</h2>
 
                 <span className="state-pill">
-                  {nodes.data?.find((n) => n.node === selected)?.state ?? "Unknown"}
+                  {machineState(nodes.data?.find((n) => n.node === selected)?.state ?? "Unknown")}
                 </span>
                 <p className="muted">
                   Seen {relativeTime(seen.data?.find((n) => n.node === selected)?.last_seen ?? 0)}
@@ -137,16 +141,14 @@ export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; wel
                 <Icon name="close" />
               </button>
             </div>
-            <NodeMetrics
+            <Workspaces key={selected} node={selected} />
+            <MachineWork node={selected} />
+            <MachineHealthDetails node={selected} />
+            <MachineRecovery
+              key={selected + "-recovery"}
               node={selected}
-              name={nodes.data?.find((n) => n.node === selected)?.name ?? "Machine"}
-              lastSeen={
-                Array.isArray(seen.data) ? (seen.data.find((n) => n.node === selected)?.last_seen ?? 0) : 0
-              }
-            >
-              <Workspaces key={selected} node={selected} />
-              <MachineWork node={selected} />
-            </NodeMetrics>
+              name={nodes.data?.find((n) => n.node === selected)?.name ?? selected}
+            />
           </aside>
         )}
       </div>
@@ -165,13 +167,7 @@ function useTasks() {
 }
 function MachineWork({ node }: { node: string }) {
   const tasks = useTasks();
-  const paused = useQuery({
-    queryKey: ["paused-tasks", node],
-    queryFn: () => api.get("/owner/nodes/{node}/paused-tasks", node),
-    retry: false,
-  });
   const items = Array.isArray(tasks.data) ? (tasks.data.find((n) => n.node === node)?.items ?? []) : [];
-  const pausedItems = Array.isArray(paused.data) ? paused.data : [];
   return (
     <section className="machine-work">
       {items.length > 0 && (
@@ -182,16 +178,6 @@ function MachineWork({ node }: { node: string }) {
               <li key={`${t.name}-${t.state}`}>
                 {t.name} · {t.state}
               </li>
-            ))}
-          </ul>
-        </>
-      )}
-      {pausedItems.length > 0 && (
-        <>
-          <h3>Paused tasks</h3>
-          <ul>
-            {pausedItems.map((task) => (
-              <li key={task}>{task} — paused</li>
             ))}
           </ul>
         </>
@@ -209,6 +195,7 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
         points: { observed_at: number; metrics: Record<string, number> }[];
         workspaces: string[];
         alerts?: { id: number }[];
+        active_alerts?: { id: number; rule: string }[];
       }>,
     retry: false,
     refetchInterval: 60000,
@@ -228,17 +215,16 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
     : undefined;
   return (
     <div className="machine-meters">
-      {Array.isArray(metrics.data?.points) && (
-        <>
-          <Gauge name="cpu_percent" points={metrics.data.points} />
-          <Gauge name="memory_percent" points={metrics.data.points} />
-          {metrics.data.points.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
-            <Gauge name="battery_percent" points={metrics.data.points} />
-          )}
-          {metrics.data.points.some((p) => Number.isFinite(p.metrics.pool_data_percent)) && (
-            <Gauge name="pool_data_percent" points={metrics.data.points} />
-          )}
-        </>
+      <Gauge name="cpu_percent" points={metrics.data?.points ?? []} />
+      <Gauge name="memory_percent" points={metrics.data?.points ?? []} />
+      <Gauge name="pool_data_percent" points={metrics.data?.points ?? []} />
+      {Boolean(metrics.data?.active_alerts?.length) && (
+        <button type="button" onClick={onAlert}>
+          Needs attention
+        </button>
+      )}
+      {metrics.data?.points?.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
+        <Gauge name="battery_percent" points={metrics.data.points} />
       )}
       <div className="machine-counts">
         {count !== undefined && (
@@ -346,6 +332,44 @@ export function Workspaces({
         ) : (
           <p className="help">No workspaces on this machine yet.</p>
         ))}
+    </section>
+  );
+}
+
+function MachineHealthDetails({ node }: { node: string }) {
+  const query = useQuery({
+    queryKey: ["metrics", node],
+    queryFn: () =>
+      request("GET", `/owner/nodes/${encodeURIComponent(node)}/metrics`) as Promise<{
+        active_alerts?: { id: number; rule: string }[];
+      }>,
+    retry: false,
+  });
+  const active = query.data?.active_alerts ?? [];
+  return (
+    <section>
+      <h3>Needs attention</h3>
+      {query.isError ? (
+        <p>Health details unavailable. Try again when the machine returns.</p>
+      ) : active.length ? (
+        <ul>
+          {active.map((a) => (
+            <li key={`${a.id}-${a.rule}`}>
+              {a.rule.includes("offline")
+                ? "This machine is offline."
+                : a.rule.includes("pool") || a.rule.includes("disk")
+                  ? "Disk space needs attention."
+                  : a.rule.includes("memory")
+                    ? "Memory is under pressure."
+                    : a.rule.includes("cpu")
+                      ? "CPU is busy."
+                      : "Check this machine and its paused work."}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No issues reported.</p>
+      )}
     </section>
   );
 }

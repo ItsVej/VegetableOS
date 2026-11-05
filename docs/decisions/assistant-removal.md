@@ -11,7 +11,7 @@ the owner decides when to run it. No VM or data is automatically deleted.
 Legacy config fields remain parseable but are ignored. Legacy operator MCP tokens are rejected.
 Deny-only fences remain for old VM bridges and do not read old ingress state.
 
-The complete ledger remains available through `sudo veg-node ledger`.
+The complete ledger remains available through `sudo veg-node ledger read <UTC-day-since-1970-01-01>`.
 
 Owners may revoke the old Cloudflare operator service token and its dedicated `/mcp` Service Auth app if no manual fleet MCP clients use it. Remove the former Rakazo guest-domain Access app and DNS route if present. After inspecting retained data, owners may delete the old secrets under `/etc/vegetableos/assistant` and the unused operator Access identity files. No automatic external changes or secret deletion occur. Old verified installation media retain their public fleet MCP route solely to preserve the verified tunnel digest; the retired secret is never imported.
 

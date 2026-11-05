@@ -1,7 +1,7 @@
-import type { McpEntry } from "./workspace-mcp";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useId, useState } from "react";
+import { useState } from "react";
 import { request } from "@/lib/api";
+import type { McpEntry } from "./workspace-mcp";
 import { Button } from "./ui/button";
 export type Skill = {
   name: string;
@@ -22,8 +22,6 @@ export type Configuration = {
   revision: string;
   store_error?: string | null;
 };
-const emptySkill = (): Skill => ({ name: "", repo: "", subpath: "", commit: "", enabled: true });
-
 export function getAddSkillDisabledReason(
   skill: { name: string; repo: string; commit: string },
   existingNames: string[],
@@ -52,47 +50,28 @@ export function getAddSkillDisabledReason(
 }
 
 export function Instructions() {
-  const id = useId();
   const client = useQueryClient();
   const query = useQuery({
     queryKey: ["instructions"],
     queryFn: async () => {
       const value = (await request("GET", "/owner/instructions")) as Configuration;
-      if (!value || typeof value.agents !== "string" || !Array.isArray(value.skills) || !value.machines)
-        throw new Error("Invalid instructions response");
+      if (!value || typeof value.agents !== "string" || !Array.isArray(value.skills))
+        throw new Error("Instructions unavailable");
       return value;
     },
-    refetchInterval: 60000,
   });
-  const [draft, setDraftState] = useState<{
-    agents: string;
-    skills: Skill[];
-    revision?: string | undefined;
-  } | null>(null);
-  function setDraft(value: { agents: string; skills: Skill[] } | null) {
-    setDraftState((previous) =>
-      value ? { ...value, revision: previous?.revision ?? query.data?.revision } : null,
-    );
-  }
-  const [skill, setSkill] = useState(emptySkill);
+  const [draft, setDraft] = useState<Configuration | null>(null);
+  const [repo, setRepo] = useState("");
+  const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
-  const [saving, setSaving] = useState(false);
   const config = draft ?? query.data;
   async function save() {
     if (!config) return;
-    if (
-      new TextEncoder().encode(config.agents).length > 65536 ||
-      config.skills.some((s) => !/^[a-f0-9]{40}$/.test(s.commit))
-    ) {
-      setStatus("Use at most 65536 bytes and exact 40-character commit SHAs.");
-      return;
-    }
-    setSaving(true);
+    setBusy(true);
     setStatus("");
     try {
       await request("POST", "/owner/instructions", {
         agents: config.agents,
-        revision: config.revision,
         skills: config.skills.map(
           ({ name, repo, subpath, commit, enabled, workspaces, excluded_workspaces }) => ({
             name,
@@ -100,254 +79,144 @@ export function Instructions() {
             subpath,
             commit,
             enabled,
-            ...(excluded_workspaces === undefined ? {} : { excluded_workspaces }),
-            ...(workspaces === undefined ? {} : { workspaces }),
+            workspaces,
+            excluded_workspaces,
           }),
         ),
+        revision: config.revision,
       });
       setDraft(null);
       await client.invalidateQueries({ queryKey: ["instructions"] });
       setStatus("Saved. Offline machines sync when they reconnect.");
-    } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not save instructions.");
+    } catch (e) {
+      setStatus(String(e));
     } finally {
-      setSaving(false);
+      setBusy(false);
+    }
+  }
+  function add() {
+    if (!config) return;
+    try {
+      const url = new URL(repo);
+      const name =
+        url.pathname
+          .split("/")
+          .filter(Boolean)
+          .at(-1)
+          ?.replace(/\.git$/, "") ?? "";
+      if (
+        url.protocol !== "https:" ||
+        url.hostname !== "github.com" ||
+        url.username ||
+        url.password ||
+        url.port ||
+        url.search ||
+        url.hash ||
+        url.pathname.split("/").filter(Boolean).length !== 2 ||
+        !name
+      )
+        throw new Error("Enter a GitHub repository URL.");
+      if (config.skills.some((s) => s.name === name)) throw new Error("This skill name is already in use.");
+      setDraft({
+        ...config,
+        skills: [...config.skills, { name, repo, subpath: "", commit: "", enabled: true }],
+      });
+      setRepo("");
+      setStatus("");
+    } catch (e) {
+      setStatus(String(e));
     }
   }
   return (
-    <section aria-labelledby={"instructions-title"}>
-      <h2 id={"instructions-title"}>Agent instructions &amp; skills</h2>
+    <section aria-labelledby="instructions-title">
+      <h1 id="instructions-title">Agent defaults</h1>
       <p>
-        Skills default to all workspaces; chosen targets apply only there. Built-in VegetableOS guidance stays
-        included. Vej provides advisory shadow-scoring and guidance only; models never authorize changes to
-        permissions. Your machines enforce permissions and verify your passkey for changes that grant more
-        access. Your signed-in session can save these instructions without another passkey approval.
+        Default instructions and skills for your workspaces. Change a workspace’s choices in its Agent context
+        tab.
       </p>
-      {query.isError && <p role="alert">Could not load skills and instructions.</p>}
+      {query.isPending && <p role="status">Loading agent defaults…</p>}
+      {query.isError && <p role="alert">Could not load agent defaults. Try again when the hub returns.</p>}
       {query.data?.store_error && <p role="alert">{query.data.store_error}</p>}
       {config && (
-        <fieldset disabled={saving}>
-          <legend>Agent instructions and skills</legend>
-          {
-            <>
-              <label>
-                Agent instructions (Fleet AGENTS.md)
-                <textarea
-                  aria-label="Fleet AGENTS.md"
-                  value={config.agents}
-                  onChange={(e) => setDraft({ agents: e.target.value, skills: config.skills })}
-                />
-              </label>
-              <details open>
-                <summary>Agent instructions preview</summary>
-                <pre className="whitespace-pre-wrap">{config.agents}</pre>
-              </details>
-            </>
-          }
-          <ul>
-            {config.skills.map((row, index) => (
-              <li key={row.name}>
-                <strong>{row.name}</strong>{" "}
-                <span>
-                  {row.repo} / {row.subpath}
-                </span>
-                {Boolean(row.excluded_workspaces?.length) && (
-                  <p>
-                    Excluded workspaces: {row.excluded_workspaces?.join(", ")}{" "}
-                    <Button
-                      variant="outline"
-                      onClick={() =>
-                        setDraft({
-                          agents: config.agents,
-                          skills: config.skills.map((s, i) =>
-                            i === index ? { ...s, excluded_workspaces: [] } : s,
-                          ),
-                        })
-                      }
-                    >
-                      Clear exclusions for {row.name}
-                    </Button>
-                  </p>
-                )}
-                <label>
-                  Target mode for {row.name}
-                  <select
-                    value={row.workspaces == null ? "all" : "selected"}
-                    onChange={(e) =>
-                      setDraft({
-                        agents: config.agents,
-                        skills: config.skills.map((s, i) =>
-                          i === index
-                            ? {
-                                ...s,
-                                workspaces: e.target.value === "all" ? null : [],
-                              }
-                            : s,
-                        ),
-                      })
-                    }
-                  >
-                    <option value="all">All workspaces</option>
-                    <option value="selected">Selected workspaces</option>
-                  </select>
-                </label>
-                <label>
-                  Workspaces for {row.name} (comma-separated node/workspace)
-                  <input
-                    disabled={row.workspaces == null}
-                    value={row.workspaces?.join(", ") ?? ""}
-                    onChange={(e) =>
-                      setDraft({
-                        agents: config.agents,
-                        skills: config.skills.map((s, i) =>
-                          i === index
-                            ? {
-                                ...s,
-                                workspaces: e.target.value.trim()
-                                  ? e.target.value.split(",").map((t) => t.trim())
-                                  : [],
-                              }
-                            : s,
-                        ),
-                      })
-                    }
-                  />
-                </label>
-                <label>
-                  Commit for {row.name}
-                  <input
-                    value={row.commit}
-                    pattern="[a-f0-9]{40}"
-                    aria-invalid={!/^[a-f0-9]{40}$/.test(row.commit)}
-                    onChange={(e) =>
-                      setDraft({
-                        agents: config.agents,
-                        skills: config.skills.map((s, i) =>
-                          i === index ? { ...s, commit: e.target.value } : s,
-                        ),
-                      })
-                    }
-                  />
-                </label>
-                {!/^[a-f0-9]{40}$/.test(row.commit) && (
-                  <p role="alert" className="text-xs text-danger">
-                    Must be an exact 40-character lowercase hex SHA. Branches or tags are not accepted.
-                  </p>
-                )}
+        <fieldset disabled={busy}>
+          <legend>Instructions and skills</legend>
+          <label>
+            Fleet AGENTS.md
+            <textarea
+              aria-label="Fleet AGENTS.md"
+              value={config.agents}
+              onChange={(e) => setDraft({ ...config, agents: e.target.value })}
+            />
+          </label>
+          <h2>Skills</h2>
+          <ul className="default-skills">
+            {config.skills.map((skill, index) => (
+              <li key={skill.name}>
                 <label>
                   <input
                     type="checkbox"
-                    checked={row.enabled}
+                    checked={skill.enabled}
                     onChange={(e) =>
                       setDraft({
-                        agents: config.agents,
+                        ...config,
                         skills: config.skills.map((s, i) =>
                           i === index ? { ...s, enabled: e.target.checked } : s,
                         ),
                       })
                     }
-                  />
-                  Enabled {row.name}
+                  />{" "}
+                  {skill.name}
                 </label>
-                <Button
-                  variant="outline"
-                  onClick={() =>
-                    setDraft({ agents: config.agents, skills: config.skills.filter((_, i) => i !== index) })
-                  }
-                >
-                  Remove {row.name}
-                </Button>
+                <p className="help">{skill.repo}</p>
+                <p className="help">
+                  Commit: <code>{skill.commit || "Resolved to the current commit when saved"}</code>
+                </p>
               </li>
             ))}
           </ul>
-          <div>
-            <label>
-              Folder name
-              <input value={skill.name} onChange={(e) => setSkill({ ...skill, name: e.target.value })} />
-            </label>
-            <label>
-              Repository URL
-              <input
-                type="url"
-                placeholder="https://github.com/owner/repository"
-                value={skill.repo}
-                onChange={(e) => setSkill({ ...skill, repo: e.target.value })}
-              />
-            </label>
-            <label>
-              Subdirectory (optional)
-              <input
-                value={skill.subpath}
-                onChange={(e) => setSkill({ ...skill, subpath: e.target.value })}
-              />
-            </label>
-            <label>
-              Commit SHA
-              <input
-                value={skill.commit}
-                aria-describedby={`${id}-commit-sha-constraint`}
-                aria-invalid={Boolean(skill.commit && !/^[a-f0-9]{40}$/.test(skill.commit))}
-                onChange={(e) => setSkill({ ...skill, commit: e.target.value })}
-              />
-            </label>
-            <p id={`${id}-commit-sha-constraint`} className="text-xs text-muted-foreground my-1">
-              Must be an exact 40-character lowercase hexadecimal Git commit hash (SHA-1). Branch names (e.g.
-              main) and tags are unresolved and not accepted.
-            </p>
-            {(() => {
-              const disabledReason = getAddSkillDisabledReason(
-                skill,
-                config.skills.map((s) => s.name),
-              );
-              return (
-                <div className="my-2">
-                  <Button
-                    variant="outline"
-                    disabled={Boolean(disabledReason)}
-                    aria-describedby={disabledReason ? `${id}-add-skill-disabled-reason` : undefined}
-                    onClick={() => {
-                      setDraft({
-                        agents: config.agents,
-                        skills: [...config.skills, skill],
-                      });
-                      setSkill(emptySkill());
-                    }}
-                  >
-                    Add skill
-                  </Button>
-                  {disabledReason && (
-                    <p id={`${id}-add-skill-disabled-reason`} className="text-xs text-muted-foreground mt-1">
-                      {disabledReason}
-                    </p>
-                  )}
-                </div>
-              );
-            })()}
-          </div>
-          <Button onClick={save}>Save skills and instructions</Button>
+          <label>
+            Repository URL
+            <input
+              type="url"
+              value={repo}
+              placeholder="https://github.com/owner/skill"
+              onChange={(e) => setRepo(e.target.value)}
+            />
+          </label>
+          <Button variant="outline" disabled={!repo.trim()} onClick={add}>
+            Add skill
+          </Button>
+          <p className="help">
+            New skills use the repository’s current commit. The saved commit is shown above.
+          </p>
+          <Button onClick={() => void save()}>{busy ? "Saving…" : "Save agent defaults"}</Button>
         </fieldset>
       )}
-      <Button
-        variant="outline"
-        onClick={async () => {
-          setDraft(null);
-          await query.refetch();
-          setStatus("Reloaded saved instructions.");
-        }}
-      >
-        Reload saved instructions
-      </Button>
-      <p role="status">{saving ? "Fetching pinned skills and syncing machines…" : status}</p>
-      <h3>Machine sync</h3>
-      <ul>
-        {Object.entries(query.data?.machines ?? {}).map(([node, result]) => (
-          <li key={node}>
-            {node}:{" "}
-            {result.error ??
-              (result.revision === query.data?.revision ? (result.status ?? "Synced") : "Pending sync")}
-          </li>
-        ))}
-      </ul>
+      {draft && (
+        <Button
+          variant="outline"
+          disabled={busy}
+          onClick={() => {
+            setDraft(null);
+            setStatus("Unsaved changes discarded.");
+          }}
+        >
+          Discard unsaved changes
+        </Button>
+      )}
+      <p role="status">{status}</p>
+      <details>
+        <summary>Machine sync</summary>
+        <ul>
+          {Object.entries(query.data?.machines ?? {}).map(([node, result]) => (
+            <li key={node}>
+              {node}:{" "}
+              {result.error ??
+                (result.revision === query.data?.revision ? (result.status ?? "Synced") : "Pending sync")}
+            </li>
+          ))}
+        </ul>
+      </details>
     </section>
   );
 }

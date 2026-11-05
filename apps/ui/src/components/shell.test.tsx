@@ -43,58 +43,13 @@ it("deep links, marks navigation current, and supports Back without chat fetchin
   expect(await screen.findByRole("heading", { name: "Models" })).toBeVisible();
   expect(fetcher.mock.calls.some(([url]) => url.includes("approvals"))).toBe(false);
   fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByText("Settings"));
-  expect(await screen.findByRole("heading", { name: "Settings" })).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Approvals" })).toBeVisible();
   expect(within(screen.getByRole("navigation", { name: "Main" })).getByText("Settings")).toHaveAttribute(
     "aria-current",
     "page",
   );
   router.history.back();
   expect(await screen.findByRole("heading", { name: "Models" })).toBeVisible();
-});
-it("orders Needs you as approvals, monitoring alerts, then paused tasks", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async (url: string) => ({
-      ok: true,
-      json: async () => {
-        if (url === "/owner/metrics") return [{ node: "one", last_seen: Date.now() / 1000 }];
-        if (url === "/owner/approvals") return [{}];
-        if (url.endsWith("/metrics"))
-          return {
-            points: [],
-            workspaces: [],
-            active_alerts: [{ id: 1, rule: "pool", workspace: "work", metrics: {} }],
-          };
-        if (url.endsWith("/paused-tasks")) return ["task-one"];
-        return [];
-      },
-    })),
-  );
-  mount("/settings/activity");
-  await screen.findByText("task-one is paused");
-  const needs = screen.getByRole("region", { name: "Needs you" });
-  await waitFor(() => expect(within(needs).getAllByRole("link")).toHaveLength(3));
-  expect(
-    within(needs)
-      .getAllByRole("link")
-      .map((a) => a.textContent),
-  ).toEqual([
-    expect.stringContaining("your passkey"),
-    expect.stringContaining("disk"),
-    expect.stringContaining("task-one is paused"),
-  ]);
-});
-it("retains the public credential identifier on Settings remount", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
-  localStorage.setItem("veg-public-credential-id", "AQ");
-  for (let i = 0; i < 2; i++) {
-    mount("/settings");
-    await screen.findByRole("heading", { name: "Settings" });
-    fireEvent.click(screen.getByText("Advanced · Recovery and passkeys"));
-    expect(screen.getByLabelText(/Pinned public credential ID/)).toHaveValue("AQ");
-    cleanup();
-  }
-  localStorage.clear();
 });
 
 it("keeps emergency controls reachable during a hub outage", async () => {
@@ -137,7 +92,7 @@ it("uses the real setup-code flow on protected deep links before any dashboard r
 it("keeps the redesigned shell mounted and inert while renewing a session", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
   const router = mount("/settings");
-  await screen.findByRole("heading", { name: "Settings" });
+  await screen.findByRole("heading", { name: "Approvals" });
   const home = screen.getByTestId("home");
   const navigation = screen.getByRole("navigation", { name: "Main" });
   const client = router.options.context!.queryClient;
@@ -173,13 +128,13 @@ it("hands off focus to main-content on ordinary route change and browser back", 
 
   // Navigate to settings via Main nav
   fireEvent.click(within(screen.getByRole("navigation", { name: "Main" })).getByText("Settings"));
-  await screen.findByRole("heading", { name: "Settings" });
-  expect(document.activeElement).toBe(main);
+  await screen.findByRole("heading", { name: "Approvals" });
+  expect(main?.contains(document.activeElement)).toBe(true);
 
   // Navigate Back
   router.history.back();
   await screen.findByRole("heading", { name: "Models" });
-  expect(document.activeElement).toBe(main);
+  expect(main?.contains(document.activeElement)).toBe(true);
 });
 
 it("shows only Models, Workspaces and Settings and preserves old approval deep links", async () => {
@@ -233,28 +188,15 @@ it("opens a single workspace with T3 Code first and reports missing workspaces",
 it("keeps the monitoring notification pointed at activity", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
   const router = mount("/#monitoring");
-  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/activity"));
+  await waitFor(() => expect(router.state.location.pathname).toBe("/settings/machines"));
   expect(router.state.location.hash).toBe("monitoring");
-});
-it("opens recovery and records from Settings hash links", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
-  mount("/settings");
-  await screen.findByRole("heading", { name: "Settings" });
-  for (const hash of ["#records", "#advanced-recovery"]) {
-    const details = document.getElementById("advanced-recovery") as HTMLDetailsElement;
-    details.open = false;
-    window.location.hash = hash;
-    window.dispatchEvent(new HashChangeEvent("hashchange"));
-    expect(details.open).toBe(true);
-  }
-  window.location.hash = "";
 });
 
 it("preserves opaque GitHub callback bytes through the old root redirect", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
+  sessionStorage.setItem("veg-github-return", "/workspaces/one/demo/settings");
   const search = "?github_callback=1&code=12345678901234567890&state=1e400";
   const router = mount(`/${search}`);
-  await screen.findByRole("heading", { name: "Settings" });
-  expect(router.state.location.pathname).toBe("/settings");
+  await waitFor(() => expect(router.state.location.pathname).toBe("/workspaces/one/demo/settings"));
   expect(router.state.location.searchStr).toBe(search);
 });

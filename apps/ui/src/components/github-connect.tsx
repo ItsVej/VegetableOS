@@ -10,7 +10,15 @@ type Status = {
   refresh_error?: string;
   installations?: { id: number; note?: string; repositories: { name: string; default_branch: string }[] }[];
 };
-export function GitHubConnect({ node, status }: { node: string; status: Status }) {
+export function GitHubConnect({
+  node,
+  status,
+  workspace,
+}: {
+  node: string;
+  status: Status;
+  workspace?: string;
+}) {
   const client = useQueryClient();
   const [organization, setOrganization] = useState("");
   const [form, setForm] = useState<{ action: string; manifest: unknown }>();
@@ -42,20 +50,30 @@ export function GitHubConnect({ node, status }: { node: string; status: Status }
     if ((!params.has("github_callback") && !params.has("github_installed")) || called.current) return;
     if (params.has("github_installed")) {
       called.current = true;
-      history.replaceState(null, "", location.pathname);
+      history.replaceState(null, "", location.pathname + (workspace ? "#repository-title" : location.hash));
+      if (workspace) {
+        const row = document.getElementById("repository-title");
+        row?.focus();
+        row?.scrollIntoView?.();
+      }
       void act({ action: "status" });
       return;
     }
     called.current = true;
     const state = params.get("state");
     const code = params.get("code");
-    history.replaceState(null, "", location.pathname);
+    history.replaceState(null, "", location.pathname + (workspace ? "#repository-title" : location.hash));
+    if (workspace) {
+      const row = document.getElementById("repository-title");
+      row?.focus();
+      row?.scrollIntoView?.();
+    }
     if (state && code)
       void act({ action: "convert", state, code }).then((result) => {
         if (result) setMessage("App created. Approve the host credential in Approvals with your passkey.");
       });
     else setMessage("GitHub callback is incomplete. Start a new App flow.");
-  }, [act]);
+  }, [act, workspace]);
   return (
     <div>
       <p>{status.reason}</p>
@@ -123,7 +141,7 @@ export function GitHubConnect({ node, status }: { node: string; status: Status }
             type="button"
             disabled={busy}
             onClick={() =>
-              void act({ action: "start", organization }).then((result) => {
+              void act({ action: "start", organization, workspace }).then((result) => {
                 if (result) setForm(result as { action: string; manifest: unknown });
               })
             }
@@ -131,7 +149,15 @@ export function GitHubConnect({ node, status }: { node: string; status: Status }
             Create GitHub App
           </button>
           {form && (
-            <form action={form.action} method="post">
+            <form
+              action={form.action}
+              method="post"
+              onSubmit={() => {
+                try {
+                  sessionStorage.setItem("veg-github-return", location.pathname);
+                } catch {}
+              }}
+            >
               <input type="hidden" name="manifest" value={JSON.stringify(form.manifest)} />
               <button type="submit">Continue on GitHub</button>
             </form>

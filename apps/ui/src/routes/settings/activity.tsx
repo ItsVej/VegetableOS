@@ -1,3 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { Home } from "@/components/home";
-export const Route = createFileRoute("/settings/activity")({ component: () => <Home area="today" /> });
+import { createFileRoute, redirect } from "@tanstack/react-router";
+export const Route = createFileRoute("/settings/activity")({
+  beforeLoad: () => {
+    throw redirect({ to: "/settings/machines", replace: true });
+  },
+});

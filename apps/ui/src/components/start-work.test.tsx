@@ -656,3 +656,40 @@ it.each([true, false])("creates with T3 Connect %s bound into the request", asyn
     vi.unstubAllGlobals();
   }
 });
+
+it("consumes an old GitHub callback on Workspaces without a saved return path", async () => {
+  const before = location.pathname + location.search + location.hash;
+  history.replaceState(null, "", "/workspaces?github_callback=1&state=public-state&code=public-code");
+  const fetcher = vi.fn(async (path: string, options?: RequestInit) => ({
+    ok: true,
+    json: async () =>
+      options?.method === "POST"
+        ? {}
+        : path === "/owner/nodes"
+          ? [{ node: "hub", name: "Basil", state: "ready", role: "hub" }]
+          : path.endsWith("/start-work")
+            ? setup
+            : [],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StartWork compact />
+      </QueryClientProvider>,
+    );
+    await waitFor(() =>
+      expect(
+        fetcher.mock.calls.some(
+          ([path, options]) =>
+            path === "/owner/nodes/hub/github-connect" &&
+            JSON.parse(String(options?.body ?? "{}")).action === "convert",
+        ),
+      ).toBe(true),
+    );
+    expect(location.search).toBe("");
+  } finally {
+    history.replaceState(null, "", before);
+    vi.unstubAllGlobals();
+  }
+});

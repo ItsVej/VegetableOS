@@ -27,7 +27,7 @@ export function UpdateNotice() {
   const plan = useQuery({ queryKey: ["updates"], queryFn: updatePlan, retry: false, staleTime: 300000 });
   return plan.data?.some(selectableUpdate) ? (
     <li>
-      <a className="setup-update-notice" href="/settings/#updates">
+      <a className="setup-update-notice" href="/settings/machines#updates">
         <strong>Update available</strong>
         <span>Review the latest VegetableOS release in Settings.</span>
       </a>
@@ -62,6 +62,15 @@ export function Updates() {
   const [busy, setBusy] = useState(false);
   const [workspace, setWorkspace] = useState("");
   const [node, setNode] = useState("");
+  const workspaceRows = useQuery({
+    queryKey: ["start-work", node],
+    queryFn: () =>
+      request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<{
+        workspaces: { name: string }[];
+      }>,
+    enabled: !!node,
+    retry: false,
+  });
   async function act(packages = false) {
     setBusy(true);
     setStatus("");
@@ -111,51 +120,54 @@ export function Updates() {
           ))}
         </div>
       )}
-      <div className="update-machines">
-        {plan.data?.map((row) => (
-          <article className="update-machine" key={row.node}>
-            <input
-              type="checkbox"
-              aria-label={row.name}
-              disabled={!available.includes(row.node) || busy}
-              checked={selected.includes(row.node)}
-              onChange={(event) =>
-                setSelected(
-                  event.target.checked ? [...selected, row.node] : selected.filter((id) => id !== row.node),
-                )
-              }
-            />
-            <VegIcon name={row.name} />
-            <div className="update-identity">
-              <strong>{row.name}</strong>
-              <p className="muted">
-                {machines.data?.find((m) => m.node === row.node)?.model ||
-                  hardware.data?.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === row.node)?.model ||
-                  "Hardware details unavailable"}
-              </p>
-            </div>
-            <div className="update-state">
-              {row.error ? (
-                <p role="alert">{row.error}</p>
-              ) : (
-                row.result && (
-                  <>
-                    <span>{row.result.current_version}</span>
-                    <span className="state-pill">{updateStatus(row.result)}</span>
-                    {!["available", "healthy"].includes(row.result.progress.state) && (
-                      <p className="muted">{progressText(row.result.progress.state)}</p>
-                    )}
-                  </>
-                )
-              )}
-              {row.result?.progress.error && <p role="alert">{row.result.progress.error}</p>}
-            </div>
-          </article>
-        ))}
-      </div>
+      <details>
+        <summary>Choose machines</summary>
+        <div className="update-machines">
+          {plan.data?.map((row) => (
+            <article className="update-machine" key={row.node}>
+              <input
+                type="checkbox"
+                aria-label={row.name}
+                disabled={!available.includes(row.node) || busy}
+                checked={selected.includes(row.node)}
+                onChange={(event) =>
+                  setSelected(
+                    event.target.checked ? [...selected, row.node] : selected.filter((id) => id !== row.node),
+                  )
+                }
+              />
+              <VegIcon name={row.name} />
+              <div className="update-identity">
+                <strong>{row.name}</strong>
+                <p className="muted">
+                  {machines.data?.find((m) => m.node === row.node)?.model ||
+                    hardware.data?.find((m) => `node-${m.fingerprint?.slice(0, 58)}` === row.node)?.model ||
+                    "Hardware details unavailable"}
+                </p>
+              </div>
+              <div className="update-state">
+                {row.error ? (
+                  <p role="alert">{row.error}</p>
+                ) : (
+                  row.result && (
+                    <>
+                      <span>{row.result.current_version}</span>
+                      <span className="state-pill">{updateStatus(row.result)}</span>
+                      {!["available", "healthy"].includes(row.result.progress.state) && (
+                        <p className="muted">{progressText(row.result.progress.state)}</p>
+                      )}
+                    </>
+                  )
+                )}
+                {row.result?.progress.error && <p role="alert">{row.result.progress.error}</p>}
+              </div>
+            </article>
+          ))}
+        </div>
+      </details>
       <div className="update-actions">
         <Button disabled={busy || selected.length === 0} onClick={() => void act()}>
-          Update garden
+          {selection === null ? "Update all machines" : "Update selected machines"}
         </Button>
         {release && (
           <a
@@ -177,7 +189,13 @@ export function Updates() {
         </p>
         <label>
           Machine
-          <select value={node} onChange={(event) => setNode(event.target.value)}>
+          <select
+            value={node}
+            onChange={(event) => {
+              setNode(event.target.value);
+              setWorkspace("");
+            }}
+          >
             <option value="">Choose a machine</option>
             {plan.data?.map((row) => (
               <option value={row.node} key={row.node}>
@@ -188,7 +206,15 @@ export function Updates() {
         </label>
         <label>
           Workspace
-          <input value={workspace} onChange={(event) => setWorkspace(event.target.value)} />
+          <select value={workspace} onChange={(event) => setWorkspace(event.target.value)}>
+            <option value="">Choose a workspace</option>
+            {Array.isArray(workspaceRows.data?.workspaces) &&
+              workspaceRows.data.workspaces.map((w) => (
+                <option key={w.name} value={w.name}>
+                  {w.name}
+                </option>
+              ))}
+          </select>
         </label>
         <Button disabled={busy || !node || !workspace} onClick={() => void act(true)}>
           Update workspace packages (system refresh)

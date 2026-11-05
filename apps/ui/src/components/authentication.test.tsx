@@ -22,7 +22,7 @@ it.each(["cancelled", "failed"])("keeps the code when WebAuthn is %s", async (fa
   vi.stubGlobal("fetch", fetch);
   const create = vi.fn().mockRejectedValue(new Error(failure));
   Object.defineProperty(navigator, "credentials", { configurable: true, value: { create } });
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   fireEvent.change(screen.getByLabelText("Setup code"), {
     target: { value: "DEAD-BEEF-0123-4567-89AB-CDEF-0123-4567" },
   });
@@ -74,7 +74,7 @@ it("signs in automatically after node-verified registration", async () => {
   const create = vi.fn().mockResolvedValue(null);
   Object.defineProperty(navigator, "credentials", { configurable: true, value: { create } });
   const onSignedIn = vi.fn();
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} onSignedIn={onSignedIn} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} onSignedIn={onSignedIn} />);
   fireEvent.change(screen.getByLabelText("Setup code"), {
     target: { value: "0123456789abcdef0123456789abcdef" },
   });
@@ -119,7 +119,7 @@ it("offers sign in after finish succeeds but sign in fails", async () => {
     value: { create: vi.fn().mockResolvedValue(null) },
   });
   const done = vi.fn();
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} onSignedIn={done} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} onSignedIn={done} />);
   fireEvent.change(screen.getByLabelText("Setup code"), {
     target: { value: "0123456789abcdef0123456789abcdef" },
   });
@@ -144,7 +144,7 @@ it("explains a failed start with the remaining attempts", async () => {
       return { ok: true, json: async () => ({ attempts_left: attempts }) };
     }),
   );
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   await screen.findByText("5 attempts left");
   fireEvent.change(screen.getByLabelText("Setup code"), {
     target: { value: "00000000000000000000000000000000" },
@@ -165,7 +165,7 @@ it.each(["locked", "expired", "refused"])("offers root-console recovery when %s"
           },
     ),
   );
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   expect(await screen.findByRole("alert")).toHaveTextContent("Automatic setup is unavailable");
   expect(screen.getByRole("link", { name: "root-console recovery guide" })).toHaveAttribute(
     "href",
@@ -189,7 +189,7 @@ it.each(["network", "503"])("a transient %s status failure is retried without re
       return { ok: true, json: async () => ({ attempts_left: 1 }) };
     }),
   );
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   await act(() => vi.advanceTimersByTimeAsync(1_000));
   expect(screen.getByText("1 attempt left")).toBeInTheDocument();
   expect(screen.queryByText(/Automatic setup is unavailable/)).toBeNull();
@@ -205,7 +205,7 @@ it("a failed request during start is not reported as a wrong code", async () => 
       return { ok: true, json: async () => ({ attempts_left: 5 }) };
     }),
   );
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   await screen.findByText("5 attempts left");
   fireEvent.change(screen.getByLabelText("Setup code"), {
     target: { value: "0123456789abcdef0123456789abcdef" },
@@ -219,7 +219,7 @@ it("a 502 from the tunnel during a hub restart does not switch to recovery", asy
   vi.stubGlobal("location", { origin: "https://owner.example.test", hostname: "owner.example.test" });
   const fetch = vi.fn().mockResolvedValue({ ok: false, status: 502 });
   vi.stubGlobal("fetch", fetch);
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   expect(await screen.findByText("Couldn't reach your garden — try again")).toBeInTheDocument();
   expect(screen.queryByText(/Automatic setup is unavailable/)).toBeNull();
   // Cloudflare 5xx gets exactly one retry, not the 503 startup window.
@@ -233,7 +233,7 @@ it("a single 502 is retried once and then shows the attempts left", async () => 
     .mockResolvedValueOnce({ ok: false, status: 502 })
     .mockResolvedValue({ ok: true, json: async () => ({ attempts_left: 4 }) });
   vi.stubGlobal("fetch", fetch);
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   expect(await screen.findByText("4 attempts left")).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledTimes(2);
 });
@@ -242,7 +242,7 @@ it("sustained 503 status shows startup unavailable with Check again and rechecks
   vi.useFakeTimers();
   const fetch = vi.fn().mockResolvedValue({ ok: false, status: 503 });
   vi.stubGlobal("fetch", fetch);
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   await act(() => vi.advanceTimersByTimeAsync(59_999));
   expect(screen.getByText(/still starting/)).toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "root-console recovery guide" })).toBeNull();
@@ -277,7 +277,7 @@ it("confirmed expired or 0 attempts definitively offers root-console recovery wi
       json: async () => ({ expired: true, attempts_left: 0 }),
     }),
   );
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Automatic setup is unavailable or the code has expired",
   );
@@ -293,7 +293,7 @@ it("bootstrap recovers after a prolonged startup within the retry window", async
   vi.useFakeTimers();
   const fetch = vi.fn().mockResolvedValue({ ok: false, status: 503 });
   vi.stubGlobal("fetch", fetch);
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   await act(() => vi.advanceTimersByTimeAsync(30_000));
   fetch.mockResolvedValue({ ok: true, json: async () => ({ attempts_left: 5 }) });
   await act(() => vi.advanceTimersByTimeAsync(8_000));
@@ -321,7 +321,7 @@ it("checks owner status after a lost registration response instead of promising 
       return { ok: true, json: async () => (action === "status" ? { attempts_left: 5 } : { publicKey: {} }) };
     }),
   );
-  render(<Authentication welcome credentialId="" setCredentialId={vi.fn()} />);
+  render(<Authentication credentialId="" setCredentialId={vi.fn()} />);
   fireEvent.change(screen.getByLabelText("Setup code"), {
     target: { value: "0123456789abcdef0123456789abcdef" },
   });

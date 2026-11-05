@@ -1,8 +1,13 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
-import { Home } from "@/components/home";
 export const Route = createFileRoute("/settings/")({
   beforeLoad: ({ location }) => {
-    if (location.hash === "models-title") throw redirect({ to: "/models", replace: true });
+    const path = ["instructions", "skills"].includes(location.hash)
+      ? "/settings/agent-defaults"
+      : ["owner", "advanced-recovery"].includes(location.hash)
+        ? "/settings/safety"
+        : location.hash === "updates"
+          ? "/settings/machines"
+          : "/settings/approvals";
+    throw redirect({ href: path + (location.hash === "updates" ? "#updates" : ""), replace: true });
   },
-  component: () => <Home area="settings" />,
 });

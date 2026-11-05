@@ -30,7 +30,7 @@ it("prepares a batch only for selected machines and sends no assertion", async (
     </QueryClientProvider>,
   );
   expect(await screen.findByLabelText("XPS")).toBeChecked();
-  fireEvent.click(screen.getByRole("button", { name: "Update garden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Update all machines" }));
   await waitFor(() =>
     expect(fetch.mock.calls.some(([url, opts]) => url === "/owner/updates" && opts?.method === "POST")).toBe(
       true,
@@ -88,6 +88,7 @@ it("shows stopped rollout errors and prevents selecting a kept staged image", as
       </>
     </QueryClientProvider>,
   );
+  fireEvent.click(screen.getByText("Choose machines"));
   expect(await screen.findByText("Needs inspection: staged image kept")).toBeVisible();
   expect(screen.getByText("Rollout: stopped")).toBeVisible();
   expect(screen.getAllByText(/^Rollout:/)).toHaveLength(1);
@@ -95,6 +96,6 @@ it("shows stopped rollout errors and prevents selecting a kept staged image", as
   expect(screen.getByText("Inspect staged deployment")).toBeVisible();
   expect(screen.getByLabelText("Carrot")).toBeDisabled();
   expect(screen.getByLabelText("Carrot")).not.toBeChecked();
-  expect(screen.getByRole("button", { name: "Update garden" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Update all machines" })).toBeDisabled();
   expect(screen.queryByRole("link", { name: /Update available/ })).toBeNull();
 });

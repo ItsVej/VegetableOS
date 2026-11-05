@@ -825,3 +825,18 @@ it("repository binding describes host staging without blanket publication author
     await screen.findByText(/Enables host staging after quota and configuration validation/),
   ).toHaveTextContent("this does not approve every push");
 });
+it("shows the exact local-disk scope wording on a restore approval", async () => {
+  const operation = { ...op, kind: "restore", target: "demo", parameters: { snapshot: "clean-1" } };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByText(
+      "Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any prepared restore in Approvals.",
+    ),
+  ).toBeVisible();
+});

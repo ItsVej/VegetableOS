@@ -83,7 +83,7 @@ it("fleet drafts retain their original revision across cache refreshes", async (
   );
   fireEvent.change(await screen.findByLabelText("Fleet AGENTS.md"), { target: { value: "draft" } });
   client.setQueryData(["instructions"], { ...initial, revision: "newer" });
-  fireEvent.click(screen.getByRole("button", { name: "Save skills and instructions" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
   await waitFor(() => expect(fetch.mock.calls.some(([, o]) => o?.method === "POST")).toBe(true));
   expect(JSON.parse(String(fetch.mock.calls.find(([, o]) => o?.method === "POST")?.[1]?.body)).revision).toBe(
     "original",

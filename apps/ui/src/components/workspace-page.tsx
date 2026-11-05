@@ -156,7 +156,12 @@ export function WorkspacePage({
         <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
       )}
       {listing.isSuccess && Array.isArray(listing.data?.workspaces) && !found && (
-        <p role="status">Workspace not found on this machine. Return to Workspaces to check its name.</p>
+        <div>
+          <p role="status">Workspace not found on this machine. Return to Workspaces to check its name.</p>
+          {/github_(callback|installed)/.test(location.search) && (
+            <a href={`/workspaces${location.search}`}>Continue GitHub setup in Workspaces</a>
+          )}
+        </div>
       )}
       {found && workspace && (
         <>

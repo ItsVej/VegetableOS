@@ -49,7 +49,6 @@ export function FirstRun({ onSuccess }: { onSuccess: () => Promise<void> }) {
         <Icon />
       </div>
       <Authentication
-        welcome
         credentialId=""
         setCredentialId={(id) => {
           saveCredentialId(id);
@@ -168,8 +167,9 @@ function ShellContent() {
       {areas.map(([to, label, icon]) => (
         <Link
           key={to}
-          to={to}
+          to={to === "/settings" ? "/settings/approvals" : to}
           aria-label={to === "/workspaces" ? label : undefined}
+          aria-current={to === "/settings" && pathname.startsWith("/settings") ? "page" : undefined}
           activeProps={{ "aria-current": "page" }}
         >
           <Icon name={icon} />
@@ -206,10 +206,6 @@ function ShellContent() {
           </div>
           <nav aria-label="Main">{navigation}</nav>
           <div className="sidebar-foot">
-            <div className="owner-row">
-              <span className="avatar">O</span>
-              <span>Owner · signed in with passkey</span>
-            </div>
             <Panic run={() => api.post("/owner/panic")} />
           </div>
         </div>

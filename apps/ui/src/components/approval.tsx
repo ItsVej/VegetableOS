@@ -626,7 +626,10 @@ export function ApprovalScreen({
           Only you can approve.
         </p>
         {op.kind === "restore" && (
-          <p>Restoring brings back the local disk only. It cannot undo pushes, messages or spend.</p>
+          <p>
+            Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any
+            prepared restore in Approvals.
+          </p>
         )}
         {error && (
           <>

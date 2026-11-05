@@ -56,6 +56,22 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         )?;
         return serde_json::to_writer(std::io::stdout(), &records).map_err(|e| e.to_string());
     }
+    if let [command, day] = args
+        && command == "read"
+    {
+        return read_with(
+            day,
+            &crate::init::effective_uid()?,
+            || {
+                authoritative_ledgers(
+                    &FIXED_SOURCES.map(PathBuf::from),
+                    Path::new("/etc/vegetableos/publisher-receivers"),
+                    crate::init::safe_path,
+                )
+            },
+            std::io::stdout(),
+        );
+    }
     run_with(
         args,
         &crate::init::effective_uid()?,
@@ -70,6 +86,40 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     )
 }
 
+fn collect_day(
+    day: u64,
+    sources: (Vec<PathBuf>, Vec<Coverage>),
+) -> Result<(Vec<ExportRecord>, Vec<Coverage>), String> {
+    let is_hub = fs::read_to_string("/etc/vegetableos/role").is_ok_and(|role| role.trim() == "hub");
+    merge(
+        day,
+        sources.0,
+        sources.1,
+        is_hub,
+        export_records,
+        |message| {
+            eprintln!("{message}");
+        },
+    )
+}
+fn read_with(
+    day: &str,
+    uid: &str,
+    sources: impl FnOnce() -> Result<(Vec<PathBuf>, Vec<Coverage>), String>,
+    output: impl Write,
+) -> Result<(), String> {
+    if uid.trim() != "0" {
+        return Err("ledger read requires root".into());
+    }
+    let day = day.parse().map_err(|_| "invalid UTC day")?;
+    let (records, coverage) = collect_day(day, sources()?)?;
+    serde_json::to_writer(
+        output,
+        &serde_json::json!({"records":records,"coverage":coverage}),
+    )
+    .map_err(|e| e.to_string())
+}
+
 fn run_with(
     args: &[String],
     uid: &str,
@@ -78,7 +128,7 @@ fn run_with(
 ) -> Result<(), String> {
     let [command, day, output] = args else {
         return Err(
-            "usage: veg-node ledger export <UTC-day-since-1970-01-01> <absolute-output.jsonl>"
+            "usage: veg-node ledger read <UTC-day-since-1970-01-01>; export <UTC-day-since-1970-01-01> <absolute-output.jsonl>"
                 .into(),
         );
     };
@@ -97,11 +147,7 @@ fn run_with(
     if output.try_exists().map_err(|e| e.to_string())? {
         return Ok(());
     }
-    let is_hub = fs::read_to_string("/etc/vegetableos/role").is_ok_and(|role| role.trim() == "hub");
-    let (paths, gaps) = sources()?;
-    let (records, coverage) = merge(day, paths, gaps, is_hub, export_records, |message| {
-        eprintln!("{message}");
-    })?;
+    let (records, coverage) = collect_day(day, sources()?)?;
     write_records(output, &records, &coverage)
 }
 
@@ -391,6 +437,53 @@ mod tests {
         let row = fs::read_to_string(&first).unwrap();
         assert!(serde_json::from_str::<Record>(row.lines().nth(1).unwrap()).is_err());
         assert_eq!(first.metadata().unwrap().mode() & 0o777, 0o600);
+    }
+    #[test]
+    fn read_command_is_root_only_and_leaves_ledger_bytes_unchanged() {
+        use std::os::unix::fs::PermissionsExt;
+        use veg_common::ledger::{Payload, TaskState, Trust};
+        assert!(
+            read_with(
+                "0",
+                "1000",
+                || panic!("inventory must not be read"),
+                Vec::new()
+            )
+            .is_err()
+        );
+        let dir = secure_test_dir();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let metadata = dir.path().metadata().unwrap();
+        let path = dir.path().join("ledger.sqlite");
+        let mut ledger = Ledger::open_owned(&path, (metadata.uid(), metadata.gid())).unwrap();
+        ledger
+            .append(
+                "node",
+                "node",
+                Trust::Trusted,
+                Payload::Task {
+                    task: "demo".into(),
+                    workspace: "demo".into(),
+                    template: "rust".into(),
+                    state: TaskState::Started,
+                },
+                None,
+            )
+            .unwrap();
+        drop(ledger);
+        let before = fs::read(&path).unwrap();
+        let day = (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            / 86400)
+            .to_string();
+        let mut output = Vec::new();
+        read_with(&day, "0", || Ok((vec![path.clone()], vec![])), &mut output).unwrap();
+        let result: serde_json::Value = serde_json::from_slice(&output).unwrap();
+        assert_eq!(result["records"].as_array().unwrap().len(), 1);
+        assert_eq!(result["coverage"][0]["status"], "present");
+        assert_eq!(fs::read(path).unwrap(), before);
     }
     #[test]
     fn command_round_trip_root_and_path_checks() {

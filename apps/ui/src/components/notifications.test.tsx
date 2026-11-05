@@ -25,7 +25,7 @@ it("registers only after the authenticated key response and permits revocation",
   });
   vi.stubGlobal("fetch", fetch);
   render(<Notifications />);
-  fireEvent.click(screen.getByRole("button", { name: /Enable notifications/ }));
+  fireEvent.click(screen.getByRole("switch", { name: "Notify this device" }));
   await waitFor(() =>
     expect(subscribe).toHaveBeenCalledWith({
       userVisibleOnly: true,
@@ -33,6 +33,7 @@ it("registers only after the authenticated key response and permits revocation",
     }),
   );
   await screen.findByText("Notification settings updated.");
+  expect(screen.getByRole("switch", { name: "Notify this device" })).toHaveAttribute("aria-checked", "true");
   expect(screen.getByText("7 notifications could not be delivered")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
     "/owner/push",
@@ -45,6 +46,7 @@ it("registers only after the authenticated key response and permits revocation",
       }),
     }),
   );
+  fireEvent.click(screen.getByText("Devices"));
   fireEvent.click(screen.getByRole("button", { name: /Revoke device/ }));
   await waitFor(() =>
     expect(fetch).toHaveBeenCalledWith(
@@ -60,7 +62,7 @@ it("does not subscribe without an owner session", async () => {
   vi.stubGlobal("navigator", { serviceWorker: { ready: Promise.resolve({ pushManager: { subscribe } }) } });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 403, text: async () => "" }));
   render(<Notifications />);
-  fireEvent.click(screen.getByRole("button", { name: /Enable notifications/ }));
+  fireEvent.click(screen.getByRole("switch", { name: "Notify this device" }));
   await screen.findByText(/Sign in with your passkey first/);
   expect(subscribe).not.toHaveBeenCalled();
 });
@@ -68,7 +70,7 @@ it("does not subscribe without an owner session", async () => {
 it("shows busy retry on 503", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
   render(<Notifications />);
-  fireEvent.click(screen.getByRole("button", { name: /List subscribed devices/ }));
+  fireEvent.click(screen.getByText("Devices"));
   await screen.findByText("Notification settings busy, retry shortly.");
   expect(screen.queryByText(/Sign in with your passkey first/)).not.toBeInTheDocument();
 });
@@ -76,7 +78,7 @@ it("shows busy retry on 503", async () => {
 it("says plainly when notifications are not set up on this hub", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 404 }));
   render(<Notifications />);
-  fireEvent.click(screen.getByRole("button", { name: /List subscribed devices/ }));
+  fireEvent.click(screen.getByText("Devices"));
   await screen.findByText("Notifications aren’t set up on this hub.");
   expect(screen.queryByText(/Sign in with your passkey first/)).not.toBeInTheDocument();
 });
