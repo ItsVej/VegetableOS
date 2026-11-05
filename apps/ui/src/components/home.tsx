@@ -574,7 +574,7 @@ function ConnectionsOverview() {
               <p className="font-semibold text-foreground">Desktop connection checklist:</p>
               <ul className="list-disc pl-4 space-y-1 mt-1">
                 <li>
-                  Run <code>veg workspace ssh-config &lt;workspace&gt; --install</code> on your computer to
+                  Run <code>veg workspace ssh-config &lt;workspace&gt; --write</code> on your computer to
                   safely install the workspace in <code>~/.ssh/config</code>.
                 </li>
                 <li>

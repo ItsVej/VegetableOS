@@ -1473,6 +1473,10 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
   like a workspace package install; the Apache-compatible rule for VegetableOS code/dependencies is not
   engaged. The observed proprietary bundled Cursor SDK terms are the owner's concern. Decision 51 allows
   only guest-local SSH pairing state; T3 Connect/account/cloud/provider credentials stay forbidden.
+  **Superseded for SSH-mode runtime delivery by #VOBP9T63 (2026-11-05) and its decision-52 clarification:**
+  the owner-triggered CLI now fetches a pinned, hash-verified upstream runtime on the owner's computer
+  and transfers it over SSH without guest download grants; the historical no-pin and guest-download
+  approval instructions above no longer apply to this flow. No archive is baked or redistributed.
   **As built:** hub-local jump-only principal, exact workspace TCP-22 nft exception and guest SSH policy;
   lifecycle refresh, validators, CLI/unit tests and `cargo xtask itest t3-access` are implemented.
   Keep unticked pending ProBook itest, real owner desktop/Access evidence and independent review.
@@ -2634,10 +2638,11 @@ Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2
   - Commit: `#VOBP9T62: Route every T3-supported agent through CLIProxyAPI`
 
 - [ ] #VOBP9T63 Set up T3 Code for a workspace in one step. Depends on #VOBP9T62.
-  - Provide owner-session one-step workspace T3 Code setup under decision 65.
-  - Evidence: behaviour tests for the changed workspace flow and full local gate.
+  - Export a self-contained hub + workspace SSH config; `--write` updates the managed workspace block while preserving existing hub routes. Diagnose local cloudflared/Access prerequisites on stderr.
+  - Fetch pinned, hash-verified T3 0.1.6 on the owner computer and transfer it over SSH into the guest runtime cache; no guest download or policy change. Canopy offers a copyable setup command and SSH host; Connect instructions require existing opt-in.
+  - Evidence: isolated-HOME CLI tests, injectable prerequisite probes, Canopy action tests, and full local gate.
   - PR: `vob/p9/t63-t3-setup`.
-  - Opus review: required before the Phase 9 gate.
+  - Opus review: **CLEAN REVIEW**, round 5; [review record](../reviews/p9/VOBP9T63.md). Full local gate passed (298 UI tests); live desktop/bench validation remains separate.
   - Commit: `#VOBP9T63: Set up T3 Code for a workspace in one step`
 
 - [ ] #VOBP9T64 Let workspaces reach each other by default. Depends on #VOBP9T63.

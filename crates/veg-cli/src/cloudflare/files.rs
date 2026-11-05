@@ -90,7 +90,7 @@ pub(super) fn parse_block(path: &Path, bytes: &[u8]) -> Result<HubBlock, BlockEr
 }
 const BEGIN: &str = "# BEGIN VegetableOS hub ";
 const END: &str = "# END VegetableOS hub ";
-pub(super) fn ssh(
+pub(crate) fn ssh(
     text: &str,
     fleet: &str,
     hostname: &str,

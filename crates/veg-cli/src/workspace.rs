@@ -1,4 +1,5 @@
 //! Local node operations use the fixed installed binary, never PATH or a shell.
+use std::io::Write;
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 
@@ -14,7 +15,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         && !matches!(args, [action,_,flag,_] if action == "create" && flag == "--size")
     {
         return Err(
-            "usage: veg workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshots <project>; list (run as root on the node); ssh-config <project> [--install | --uninstall] [--config <path>]"
+            "usage: veg workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshots <project>; list (run as root on the node); ssh-config <project> [--write | --uninstall] [--hub-config <hub.toml>] [--config <path>]"
                 .into(),
         );
     }
@@ -34,27 +35,33 @@ fn handle_ssh_config(args: &[String]) -> Result<(), String> {
     let mut install = false;
     let mut uninstall = false;
     let mut config_path = None;
+    let mut hub_config = None;
 
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
         match arg.as_str() {
-            "--install" => install = true,
+            "--install" | "--write" => install = true,
             "--uninstall" => uninstall = true,
+            "--hub-config" => {
+                hub_config = Some(PathBuf::from(
+                    iter.next().ok_or("--hub-config needs a path")?,
+                ));
+            }
             "--config" => {
                 let path = iter
                     .next()
-                    .ok_or("usage: veg workspace ssh-config <project> [--install | --uninstall] [--config <path>]")?;
+                    .ok_or("usage: veg workspace ssh-config <project> [--write | --uninstall] [--hub-config <hub.toml>] [--config <path>]")?;
                 config_path = Some(PathBuf::from(path));
             }
             s if s.starts_with("--") => {
                 return Err(format!(
-                    "unknown option: {s}. usage: veg workspace ssh-config <project> [--install | --uninstall] [--config <path>]"
+                    "unknown option: {s}. usage: veg workspace ssh-config <project> [--write | --uninstall] [--hub-config <hub.toml>] [--config <path>]"
                 ));
             }
             p => {
                 if project.is_some() {
                     return Err(
-                        "usage: veg workspace ssh-config <project> [--install | --uninstall] [--config <path>]"
+                        "usage: veg workspace ssh-config <project> [--write | --uninstall] [--hub-config <hub.toml>] [--config <path>]"
                             .into(),
                     );
                 }
@@ -64,10 +71,13 @@ fn handle_ssh_config(args: &[String]) -> Result<(), String> {
     }
 
     let project = project.ok_or(
-        "usage: veg workspace ssh-config <project> [--install | --uninstall] [--config <path>]",
+        "usage: veg workspace ssh-config <project> [--write | --uninstall] [--hub-config <hub.toml>] [--config <path>]",
     )?;
+    if uninstall && hub_config.is_some() {
+        return Err("--hub-config is only used for workspace setup, not --uninstall".into());
+    }
     if install && uninstall {
-        return Err("cannot specify both --install and --uninstall".into());
+        return Err("cannot specify both --write/--install and --uninstall".into());
     }
 
     let config_file = default_ssh_config(config_path)?;
@@ -75,9 +85,9 @@ fn handle_ssh_config(args: &[String]) -> Result<(), String> {
     if uninstall {
         uninstall_workspace_ssh_config(&config_file, project)
     } else if install {
-        install_workspace_ssh_config(&config_file, project)
+        setup_config(&config_file, project, hub_config.as_deref(), true)
     } else {
-        show_workspace_ssh_config(&config_file, project)
+        setup_config(&config_file, project, hub_config.as_deref(), false)
     }
 }
 
@@ -374,44 +384,167 @@ fn query_workspace_address(config_file: &Path, hub: &str, project: &str) -> Resu
     Ok(address.to_string())
 }
 
-fn show_workspace_ssh_config(config_file: &Path, project: &str) -> Result<(), String> {
-    if !valid_project(project) {
-        return Err("invalid workspace name".into());
+// Resolve only public connection metadata. Never print the private hub block.
+fn connection(config: &str, hub_config: Option<&Path>) -> Result<(String, String), String> {
+    if let Some(hub_config) = hub_config {
+        if config.lines().any(|line| {
+            let mut words = line.split_whitespace();
+            words.next().is_some_and(|w| w.eq_ignore_ascii_case("host"))
+                && words.any(|w| w.starts_with("veg-hub-"))
+        }) {
+            hub_alias(config)?;
+        }
+        let block = crate::cloudflare::files::read_block(hub_config)?;
+        let alias = format!("veg-hub-{}", block.fleet_id);
+        if let Ok(existing) = hub_alias(config)
+            && existing != alias
+        {
+            return Err("hub block and SSH config name different fleets".into());
+        }
+        return Ok((alias, block.cloudflare.ssh_hostname));
     }
-    let config = if config_file.exists() {
-        std::fs::read_to_string(config_file)
-            .map_err(|e| format!("cannot read {}: {e}", config_file.display()))?
-    } else {
-        return Err(format!("SSH config not found at {}", config_file.display()));
-    };
-    let hub = hub_alias(&config)?;
-    let address = query_workspace_address(config_file, hub, project)?;
-    print!("{}", stanza(project, hub, &address)?);
-    Ok(())
+    let alias = hub_alias(config)?;
+    let mut selected = false;
+    for line in config.lines() {
+        let words: Vec<_> = line.split_whitespace().collect();
+        if words
+            .first()
+            .is_some_and(|s| s.eq_ignore_ascii_case("host"))
+        {
+            selected = words.get(1) == Some(&alias);
+        } else if selected
+            && let [key, "cloudflared", "access", "ssh", "--hostname", hostname] = words.as_slice()
+            && key.eq_ignore_ascii_case("proxycommand")
+            && veg_common::validation::valid_dns(hostname, true)
+        {
+            return Ok((alias.into(), (*hostname).into()));
+        }
+    }
+    Err("Cannot find the Cloudflare SSH hostname. Use --hub-config /path/to/hub.toml only on the computer that ran veg cloudflare setup (it is secret; do not copy it). With an existing LAN hub entry, run --write directly to preserve it. On a new computer, use the public SSH block printed on the preparation computer as the hub entry; do not add a duplicate hub entry.".into())
 }
 
-fn install_workspace_ssh_config(config_file: &Path, project: &str) -> Result<(), String> {
+fn hub_user(config: &str, alias: &str) -> String {
+    let mut selected = false;
+    for line in config.lines() {
+        let words: Vec<_> = line.split_whitespace().collect();
+        if words
+            .first()
+            .is_some_and(|s| s.eq_ignore_ascii_case("host"))
+        {
+            selected = words.get(1) == Some(&alias);
+        } else if selected
+            && let [key, user] = words.as_slice()
+            && key.eq_ignore_ascii_case("user")
+            && veg_common::install_config::valid_owner_username(user)
+        {
+            return (*user).into();
+        }
+    }
+    veg_common::install_config::default_owner_username()
+}
+
+fn prerequisite_hints(
+    host: &str,
+    macos: bool,
+    mut probe: impl FnMut(&[&str]) -> bool,
+) -> Vec<String> {
+    if !probe(&["--version"]) {
+        return vec![if macos {
+            "Install cloudflared: brew install cloudflared".into()
+        } else {
+            "Install cloudflared using your Linux distro package instructions: https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/downloads/".into()
+        }];
+    }
+    let url = format!("https://{host}");
+    if !probe(&["access", "token", "--app", &url]) {
+        return vec![format!(
+            "Sign in to Cloudflare Access: cloudflared access login {url}"
+        )];
+    }
+    vec![]
+}
+
+fn setup_config(
+    config_file: &Path,
+    project: &str,
+    hub_config: Option<&Path>,
+    write: bool,
+) -> Result<(), String> {
     if !valid_project(project) {
         return Err("invalid workspace name".into());
     }
+    let config = match std::fs::read_to_string(config_file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("cannot read SSH config: {e}")),
+    };
+    let (hub, hostname) = match connection(&config, hub_config) {
+        Ok((hub, hostname)) => (hub, Some(hostname)),
+        Err(_) if write && hub_config.is_none() && hub_alias(&config).is_ok() => {
+            // A LAN-only route needs no Cloudflare metadata. Preserve and use it.
+            (hub_alias(&config)?.to_string(), None)
+        }
+        Err(error) => return Err(error),
+    };
+    if let Some(hostname) = &hostname {
+        for hint in prerequisite_hints(hostname, cfg!(target_os = "macos"), |args| {
+            std::process::Command::new("cloudflared")
+                .args(args)
+                .output()
+                .is_ok_and(|o| o.status.success())
+        }) {
+            eprintln!("{hint}");
+        }
+    }
+    let user = hub_user(&config, &hub);
+    let fleet = hub.strip_prefix("veg-hub-").ok_or("invalid hub alias")?;
+    let portable_hub = if let Some(hostname) = &hostname {
+        crate::cloudflare::files::ssh("", fleet, hostname, &user, config_file)?.0
+    } else {
+        String::new()
+    };
+    // Query through the existing route, including a deliberately edited LAN route.
+    // With no local alias, use a private temporary config and Cloudflare directly.
+    let mut query_config = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
+    query_config
+        .write_all(if hub_alias(&config).is_ok() {
+            config.as_bytes()
+        } else {
+            portable_hub.as_bytes()
+        })
+        .map_err(|e| e.to_string())?;
+    let address = query_workspace_address(query_config.path(), &hub, project)?;
+    if !write {
+        print!("{portable_hub}{}", managed_block(project, &hub, &address)?);
+        return Ok(());
+    }
+    if let Some(parent) = config_file.parent() {
+        let existed = parent.exists();
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        if !existed && parent.file_name().is_some_and(|name| name == ".ssh") {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700))
+                .map_err(|e| e.to_string())?;
+        }
+    }
     let mut output = crate::cloudflare::files::Output::prepare(config_file, true, true)?;
-    let config = output.text()?.to_string();
-    let hub = hub_alias(&config)?;
-    let address = query_workspace_address(config_file, hub, project)?;
-    let (new_config, changed) = merge_workspace_config(&config, project, hub, &address)?;
-    if changed {
+    if output.text()? != config {
+        return Err("SSH config changed during setup; retry".into());
+    }
+    let base = if hub_alias(&config).is_ok() {
+        config.clone()
+    } else {
+        format!("{portable_hub}{config}")
+    };
+    let (new_config, _) = merge_workspace_config(&base, project, &hub, &address)?;
+    if new_config != config {
         output.stage(new_config.as_bytes())?;
         output.publish()?;
-        println!(
-            "Installed workspace '{project}' into {} (Host veg-workspace-{project})",
-            config_file.display()
-        );
-    } else {
-        println!(
-            "Workspace '{project}' is already installed in {} (unchanged)",
-            config_file.display()
-        );
     }
+    crate::workspace_runtime::install(config_file, project)?;
+    eprintln!(
+        "T3 Code setup complete. Choose SSH mode, host veg-workspace-{project}, directory /workspace (desktop version 0.1.6)."
+    );
     Ok(())
 }
 
@@ -448,6 +581,44 @@ fn uninstall_workspace_ssh_config(config_file: &Path, project: &str) -> Result<(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn probes_offer_plain_platform_fixes_without_token_output() {
+        let hints = prerequisite_hints("ssh.example.com", true, |_| false);
+        assert_eq!(hints, ["Install cloudflared: brew install cloudflared"]);
+        assert!(
+            prerequisite_hints("ssh.example.com", false, |_| false)[0].contains("Linux distro")
+        );
+        assert!(prerequisite_hints("ssh.example.com", false, |_| true).is_empty());
+        let mut calls = vec![];
+        let hints = prerequisite_hints("ssh.example.com", false, |args| {
+            calls.push(args.join(" "));
+            args == ["--version"]
+        });
+        assert_eq!(calls[1], "access token --app https://ssh.example.com");
+        assert_eq!(
+            hints,
+            ["Sign in to Cloudflare Access: cloudflared access login https://ssh.example.com"]
+        );
+    }
+
+    #[test]
+    fn portable_hub_rejects_hostname_injection() {
+        let alias = "veg-hub-00000000-0000-0000-0000-000000000001";
+        let absent = None;
+        let config = format!(
+            "Host {alias}\n ProxyCommand cloudflared access ssh --hostname ssh.example.com\n"
+        );
+        assert_eq!(connection(&config, absent).unwrap().1, "ssh.example.com");
+        assert!(connection(&config.replace("ssh.example.com", "$(id)"), absent).is_err());
+        assert!(
+            connection(
+                &config.replace("ssh.example.com", "ssh.example.com extra"),
+                absent
+            )
+            .is_err()
+        );
+    }
 
     #[test]
     fn workspace_ssh_config_rejects_injection_and_uses_actual_address() {

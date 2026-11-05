@@ -429,37 +429,39 @@ export function Workspaces({
                     </p>
                   </>
                 )}
-                <details>
-                  <summary>T3 Connect setup and risks</summary>
-                  <p>
-                    Use a dedicated T3 account for the fleet. A compromised workspace can list devices and
-                    environments, unlink or untunnel them, and link attacker environments to your apps. It
-                    cannot drive other environments according to the upstream T3 source reading on 2026-11-03;
-                    this was not independently verified.
-                  </p>
-                  <p>After passkey approval, start the workspace again, then:</p>
-                  <ol>
-                    <li>SSH or T3 Code into the workspace.</li>
-                    <li>
-                      Install T3 if needed: <code>curl -fsSL https://t3.codes/install.sh | sh</code> (download
-                      access expires after one hour).
-                    </li>
-                    <li>
-                      Run <code>t3 connect login --headless</code> and approve the device code in your
-                      browser.
-                    </li>
-                    <li>
-                      Run <code>t3 up --connect</code> to start the background service.
-                    </li>
-                  </ol>
-                  <p>
-                    Disable with the button and approve with your passkey. This removes the T3 Connect network
-                    exceptions; revoke the T3 login separately in your T3 account.
-                  </p>
-                </details>
+                <p>
+                  Use a dedicated T3 account for the fleet. A compromised workspace can list devices and
+                  environments, unlink or untunnel them, and link attacker environments to your apps. It
+                  cannot drive other environments according to the upstream T3 source reading on 2026-11-03;
+                  this was not independently verified.
+                </p>
+                {workspace.t3_connect && (
+                  <details>
+                    <summary>T3 Connect setup</summary>
+                    <p>After passkey approval, start the workspace again, then:</p>
+                    <ol>
+                      <li>SSH or T3 Code into the workspace.</li>
+                      <li>
+                        Install T3 if needed: <code>curl -fsSL https://t3.codes/install.sh | sh</code>{" "}
+                        (download access expires after one hour).
+                      </li>
+                      <li>
+                        Run <code>t3 connect login --headless</code> and approve the device code in your
+                        browser.
+                      </li>
+                      <li>
+                        Run <code>t3 up --connect</code> to start the background service.
+                      </li>
+                    </ol>
+                    <p>
+                      Disable with the button and approve with your passkey. This removes the T3 Connect
+                      network exceptions; revoke the T3 login separately in your T3 account.
+                    </p>
+                  </details>
+                )}
                 <details>
                   <summary>
-                    <span>Open in T3 Code</span> · Setup instructions
+                    <span>Set up T3 Code</span>
                   </summary>
                   <DesktopConnectionGuide workspaceName={workspace.name} />
                 </details>

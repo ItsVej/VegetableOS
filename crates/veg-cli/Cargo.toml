@@ -32,9 +32,10 @@ ureq = { version = "3", default-features = false, features = ["rustls"] }
 
 textwrap = { version = "0.16", default-features = false, features = ["unicode-width"] }
 
+sha2 = "0.10"
+
 [dev-dependencies]
 percent-encoding = "2"
-sha2 = "0.10"
 
 [lints]
 workspace = true

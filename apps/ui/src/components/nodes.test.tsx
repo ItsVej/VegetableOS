@@ -106,8 +106,8 @@ it("lists stopped and incomplete workspaces and starts an existing workspace", a
   for (const value of ["64GiB", "4", "8GiB", "ubuntu-test"]) expect(screen.getByText(value)).toBeVisible();
   expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
   expect(screen.queryByRole("button", { name: "Start other" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getAllByText("Open in T3 Code")[0]!);
-  expect(screen.getByText("veg workspace ssh-config test --install")).toBeVisible();
+  fireEvent.click(screen.getAllByText("Set up T3 Code")[0]!);
+  expect(screen.getByText("veg workspace ssh-config test --write")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Start workspace test" }));
   expect(await screen.findByText("Workspace test started.")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
@@ -287,8 +287,8 @@ it("lists stopped and incomplete workspaces and starts an existing workspace", a
   for (const value of ["64GiB", "4", "8GiB", "ubuntu-test"]) expect(screen.getByText(value)).toBeVisible();
   expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
   expect(screen.queryByRole("button", { name: "Start other" })).not.toBeInTheDocument();
-  fireEvent.click(screen.getAllByText("Open in T3 Code")[0]!);
-  expect(screen.getByText("veg workspace ssh-config test --install")).toBeVisible();
+  fireEvent.click(screen.getAllByText("Set up T3 Code")[0]!);
+  expect(screen.getByText("veg workspace ssh-config test --write")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Start workspace test" }));
   expect(await screen.findByText("Workspace test started.")).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
@@ -334,9 +334,11 @@ it.each([true, false])("requests a passkey operation for T3 Connect (%s)", async
       <Workspaces node="node-one" />
     </QueryClientProvider>,
   );
-  fireEvent.click(
-    await screen.findByRole("button", { name: enabled ? "Disable T3 Connect" : "Enable T3 Connect" }),
-  );
+  const connectButton = await screen.findByRole("button", {
+    name: enabled ? "Disable T3 Connect" : "Enable T3 Connect",
+  });
+  expect(screen.getByText(/Use a dedicated T3 account/)).toBeVisible();
+  fireEvent.click(connectButton);
   expect(await screen.findByText(/Review T3 Connect in Approvals/)).toBeVisible();
   expect(fetch).toHaveBeenCalledWith(
     "/owner/nodes/node-one/t3-connect",
@@ -347,7 +349,12 @@ it.each([true, false])("requests a passkey operation for T3 Connect (%s)", async
   );
   expect(screen.getByText(/Any process in this workspace/)).toBeVisible();
   expect(screen.getByText(/The T3 hosts are not bound/)).toBeVisible();
-  fireEvent.click(screen.getByText("T3 Connect setup and risks"));
-  expect(screen.getByText("t3 connect login --headless")).toBeVisible();
-  expect(screen.getByText("t3 up --connect")).toBeVisible();
+  if (enabled) {
+    fireEvent.click(screen.getByText("T3 Connect setup"));
+    expect(screen.getByText("t3 connect login --headless")).toBeVisible();
+    expect(screen.getByText("t3 up --connect")).toBeVisible();
+  } else {
+    expect(screen.queryByText("T3 Connect setup")).not.toBeInTheDocument();
+    expect(screen.queryByText("t3 connect login --headless")).not.toBeInTheDocument();
+  }
 });

@@ -562,7 +562,7 @@ it("clarifies external client connection and provides SSH copy tools", async () 
     fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
     expect(screen.getByText(/Workspaces run in isolated virtual machines on your hardware/)).toBeVisible();
     expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
-    expect(screen.getByText(/veg workspace ssh-config demo --install/)).toBeVisible();
+    expect(screen.getByText(/veg workspace ssh-config demo --write/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Copy SSH config snippet" })).toBeNull();
     expect(screen.queryByText(/ssh-proxy|accept-new/)).toBeNull();
   } finally {

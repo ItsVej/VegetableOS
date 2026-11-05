@@ -11,7 +11,7 @@ describe("DesktopConnectionGuide", () => {
   it("renders workspace connection guidance with exact workspace name and host alias", () => {
     render(<DesktopConnectionGuide workspaceName="alpha-project" />);
 
-    expect(screen.getByText("veg workspace ssh-config alpha-project --install")).toBeInTheDocument();
+    expect(screen.getByText("veg workspace ssh-config alpha-project --write")).toBeInTheDocument();
     expect(screen.getByText("veg-workspace-alpha-project")).toBeInTheDocument();
     expect(
       screen.getByText(/Successful CLI output means the configuration was safely installed/i),
@@ -51,10 +51,19 @@ describe("DesktopConnectionGuide", () => {
     const copyBtn = screen.getByRole("button", { name: "Copy command" });
     fireEvent.click(copyBtn);
 
-    expect(writeText).toHaveBeenCalledWith("veg workspace ssh-config my-box --install");
+    expect(writeText).toHaveBeenCalledWith("veg workspace ssh-config my-box --write");
     await waitFor(() => {
       expect(screen.getByRole("button", { name: "Copied" })).toBeInTheDocument();
     });
+  });
+
+  it("copies the exact SSH host", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("navigator", { clipboard: { writeText } });
+    render(<DesktopConnectionGuide workspaceName="my-box" />);
+    fireEvent.click(screen.getByRole("button", { name: "Copy host" }));
+    expect(writeText).toHaveBeenCalledWith("veg-workspace-my-box");
+    expect(await screen.findByRole("button", { name: "Host copied" })).toBeVisible();
   });
 
   it("handles clipboard copy failure truthfully without false success", async () => {

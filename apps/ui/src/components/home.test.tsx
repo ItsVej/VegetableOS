@@ -607,7 +607,7 @@ it("reports T3 status truthfully as Ready to connect and displays connection che
   expect(await screen.findByText("Basil: Ready to connect")).toBeVisible();
   expect(screen.getAllByText("Basil: Configured")).toHaveLength(2); // for chatgpt & github
   expect(screen.getByText("Desktop connection checklist:")).toBeVisible();
-  expect(screen.getByText(/veg workspace ssh-config <workspace> --install/)).toBeVisible();
+  expect(screen.getByText(/veg workspace ssh-config <workspace> --write/)).toBeVisible();
 });
 
 it("shows dated connection checks and preserves uncertainty after a failed manual refresh", async () => {

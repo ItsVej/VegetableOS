@@ -4,6 +4,8 @@ import { readFileSync, writeFileSync, mkdtempSync, mkdirSync, statSync, rmSync }
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 
+mkdirSync(path.resolve("target"), { recursive: true });
+
 // The Rust string-array constants are also valid JSON apart from trailing commas.
 function rustHosts(rust, name) {
   const array = rust.match(new RegExp(`const\\s+${name}\\s*:[^=]+=[\\s]*(\\[[^\\]]+\\])`))?.[1];

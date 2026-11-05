@@ -6,6 +6,7 @@ mod owner;
 mod restore;
 mod update;
 mod workspace;
+mod workspace_runtime;
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();

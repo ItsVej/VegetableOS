@@ -6,6 +6,7 @@ export interface DesktopConnectionGuideProps {
 }
 
 export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuideProps) {
+  const [copiedHost, setCopiedHost] = useState(false);
   const [copiedInstall, setCopiedInstall] = useState(false);
   const [copiedUninstall, setCopiedUninstall] = useState(false);
   const [clipboardError, setClipboardError] = useState("");
@@ -19,7 +20,7 @@ export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuide
     );
   }
 
-  const installCmd = `veg workspace ssh-config ${workspaceName} --install`;
+  const installCmd = `veg workspace ssh-config ${workspaceName} --write`;
   const uninstallCmd = `veg workspace ssh-config ${workspaceName} --uninstall`;
   const hostAlias = `veg-workspace-${workspaceName}`;
 
@@ -49,7 +50,7 @@ export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuide
             The <code>veg</code> CLI and <code>cloudflared</code> installed.
           </li>
           <li>Your owner SSH key available in your SSH agent or default key path.</li>
-          <li>The trusted hub alias configured (from initial setup).</li>
+          <li>The hub SSH entry from setup, or the public SSH block printed on your preparation computer.</li>
         </ul>
       </div>
 
@@ -73,7 +74,8 @@ export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuide
           </div>
           <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
             Note: Successful CLI output means the configuration was safely installed in{" "}
-            <code>~/.ssh/config</code>, not that a connection has succeeded yet.
+            <code>~/.ssh/config</code>, and the pinned T3 Code 0.1.6 server was transferred over SSH. Use
+            desktop version 0.1.6; other versions may try a blocked guest download.
           </p>
         </li>
 
@@ -85,6 +87,14 @@ export function DesktopConnectionGuide({ workspaceName }: DesktopConnectionGuide
           <code className="text-xs bg-muted px-2 py-1 rounded font-mono font-bold block w-fit mb-1.5">
             {hostAlias}
           </code>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => copyText(hostAlias, setCopiedHost)}
+          >
+            {copiedHost ? "Host copied" : "Copy host"}
+          </Button>
         </li>
 
         <li>

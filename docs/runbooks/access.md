@@ -146,7 +146,7 @@ Workspaces run inside isolated virtual machines on your hardware. They are opera
 To configure access to a workspace on your preparation computer:
 ```bash
 # Safe automatic configuration (appends or updates Host veg-workspace-<name> in ~/.ssh/config):
-veg workspace ssh-config <workspace-name> --install
+veg workspace ssh-config <workspace-name> --write
 
 # Connect via standard SSH:
 ssh veg-workspace-<workspace-name>
