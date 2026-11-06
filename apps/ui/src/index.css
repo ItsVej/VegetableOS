@@ -3088,6 +3088,27 @@ button[data-slot="button"][data-size="icon-lg"] {
 .notice strong {
   color: inherit;
 }
+.t3-problem {
+  display: grid;
+  gap: 6px;
+  padding: 14px 16px;
+  margin-bottom: 16px;
+  border-radius: 10px;
+  border-left: 4px solid var(--danger);
+  background: var(--danger-soft);
+  color: var(--text);
+  font-size: var(--fs-sm);
+}
+.t3-problem > strong {
+  color: var(--text);
+  font-size: var(--fs-md);
+}
+.t3-problem > p {
+  margin: 0;
+}
+.t3-problem code {
+  overflow-wrap: anywhere;
+}
 
 .connection-guide .lead {
   font-size: var(--fs-md);
