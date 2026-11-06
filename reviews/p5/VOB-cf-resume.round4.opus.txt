@@ -1,0 +1,39 @@
+**Not a clean review.** All five round-3 findings are addressed in 97253b5, but the fix still leaves one Medium problem from the M-1 class and loosens one round-2 guarantee (Low).
+
+**Tests:** I ran `cargo test -p veg-cli --locked --offline` in this worktree: 104 passed, 0 failed, 2 ignored. The findings below come from reading the code. I wrote no probe tests and didn't run `mise run check`.
+
+## Round-3 findings
+
+| # | Status | Notes |
+|---|---|---|
+| M-1 | Mostly fixed | App bodies are now checked by shape (`name`, `type`, a domain one label below the zone) and policy bodies by shape (`allow` plus one email include). The new test `changed_rotation_restore_shapes_allow_resume_and_restart` (`tests.rs:2469`) covers a changed hostname and email, plus `policies: []`, precedence 7 and older `session_duration`/`mfa_config`, for both resume and `--restart`. Three paths to the same dead end remain; see M-A. |
+| L-1 | Fixed | `trusted_directory` (`files.rs:320-324`) allows group write only when the group is the owner's private primary group, checked against both the group member list and the passwd entries that use that gid. World write is still refused. The error now names the directory and suggests `chmod g-w`. Tests cover the matrix. |
+| L-2 | Fixed | `check_scope` skips `check_old` when `--restart` is set (`provision.rs:586-588`). It still runs in `recheck`, and before the hub write and `retire` (`mod.rs:579`). |
+| L-3 | Fixed | `old` now rejects the new tunnel's own ID and duplicates (`provision.rs:74-78`). Tested (tampers 0 and 1). |
+| L-4 | Fixed | DNS restore bodies must be a proxied CNAME for the same host that points at a tunnel in `old` (`provision.rs:121-129`). Unknown undo targets now return `false` instead of `true`. Tested (tampers 2-6). |
+| Nit | Done | Comment added at `provision.rs:643`. |
+
+## Findings
+
+**Medium**
+
+- **M-A. `provision.rs:99-130` together with `mod.rs:558-565`: some states that pass preflight still produce a checkpoint that can never be resumed or restarted.**
+  - The root cause from round 3 is still there. A fresh run publishes its checkpoint without ever running `validate_paths` on it, and preflight checks less than `valid_restore` does. Three reachable cases:
+    1. **The owner edited the policy in the dashboard.** Preflight only requires prior policies to be *named* "VegetableOS owner" (`provision.rs:394`); it doesn't check their content. Suppose the owner added a second email, an `email_domain`/group include, or any `require`/`exclude` rule (those only narrow access). Setup's PUT at `provision.rs:479` saves that body, and `valid_restore` (`provision.rs:107-120`) then rejects it.
+    2. **A rotation that changes `--zone`.** The old app is found by name across the whole account (`provision.rs:369-370`), so `--force --zone new.example` is allowed. But its saved domain is under the old zone, and `valid_host(host, &self.binding[1])` (`provision.rs:105`) checks it against the new zone.
+    3. **A prior DNS record that isn't proxied.** Preflight (`provision.rs:404-411`) doesn't check `proxied`, but `valid_restore` requires `proxied == true` (`provision.rs:124`).
+  - In each case the redirect check fails, and the message says to rerun or use `--restart`. Both then stop at "Invalid resume resource path" (`mod.rs:381`/`527`). The new tunnel, apps and DNS stay in Cloudflare, and cleanup has to be done by hand.
+  - Fix:
+    - Move the body predicates into helpers that preflight also uses, so these states are refused up front with "Nothing was changed".
+    - Run `state.validate_paths()` on the fresh checkpoint before `resume_output.publish()`. If it fails, roll back right away (`checkpointed` is still false), so a gap like this can never leave a stranded file.
+    - For the app domain, check `valid_dns(host, true)` only, not the zone from this run.
+    - Add tests for an edited policy and for a zone change.
+
+**Low**
+
+- **L-A. `provision.rs:101-106` + `provision.rs:657-664`: the app restore's `policies` field is no longer checked at all.**
+  - `load_undo` still keeps `policies`, but the old `[{"id":policy,"precedence":1}]` check was dropped completely, not relaxed. That loosens the round-2 L-b guarantee. As far as I know, Cloudflare's app PUT accepts inline policy objects in `policies`, not just links; I didn't check this against the API docs. A restore body can then attach an inline `bypass`/`everyone` policy, or any other policy ID, even though the policy-body check right below it forbids exactly that.
+  - Only the shape check had to go for M-1; the ID binding was correct. Setup only ever PUTs back the same policy ID, and `tests.rs:2498` reuses it too.
+  - Fix: require `policies` to be absent, or an array of at most one entry. That entry should have exactly the keys `id` and `precedence`, with `id == self.apps[i].1` and `precedence` an integer. Add a tamper case to `resume_refuses_tampered_undo_targets_and_widened_rotation_restore_bodies`.
+
+No secrets leak through the new code paths, invariants 2 and 3 are unaffected, and the changes stay inside `crates/veg-cli/src/cloudflare/*`. Fix M-A before calling this clean; L-A is a small, contained fix.

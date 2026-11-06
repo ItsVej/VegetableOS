@@ -145,7 +145,7 @@ fn public_state() -> Result<serde_json::Value, String> {
     serde_json::from_str(&text).map_err(|_| "invalid fleet state".into())
 }
 // Route absence/ambiguity is transient; an unsafe selected uplink is fatal.
-fn lan_interface() -> Result<Option<String>, String> {
+pub(crate) fn lan_interface() -> Result<Option<String>, String> {
     let routes = fs::read_to_string("/proc/net/route").map_err(|_| "LAN route unavailable")?;
     select_lan_interface(&routes, |iface| {
         Path::new(&format!("/sys/class/net/{iface}/bridge")).exists()
@@ -175,7 +175,7 @@ fn wait_for_lan_interface(
     }
 }
 // Never join guest bridge multicast, including while waiting for a LAN route.
-fn lan_daemon(iface: &str) -> Result<ServiceDaemon, String> {
+pub(crate) fn lan_daemon(iface: &str) -> Result<ServiceDaemon, String> {
     let daemon = ServiceDaemon::new().map_err(|_| "hub discovery unavailable")?;
     daemon
         .disable_interface(mdns_sd::IfKind::All)
@@ -265,6 +265,29 @@ pub fn serve() -> Result<(), String> {
             Ok(_) => (),
         }
     }
+}
+
+/// Resolve candidate hub addresses on the physical uplink; TLS authenticates them.
+/// # Errors
+/// Missing or ambiguous discovery fails closed.
+pub fn hub_addresses(fleet: &str) -> Result<Vec<std::net::SocketAddr>, String> {
+    let iface = lan_interface()?.ok_or("no LAN uplink")?;
+    let daemon = lan_daemon(&iface)?;
+    let result = if fleet.is_empty() {
+        crate::adopt::fleet::discover_telemetry(&daemon, Duration::from_secs(4))
+    } else {
+        crate::adopt::fleet::discover(&daemon, fleet, Duration::from_secs(4))
+    }
+    .map_err(str::to_owned);
+    let _ = daemon.shutdown();
+    result.map(|v| {
+        v.into_iter()
+            .map(|mut a| {
+                a.set_port(9443);
+                a
+            })
+            .collect()
+    })
 }
 
 #[cfg(test)]

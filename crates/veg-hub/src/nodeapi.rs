@@ -21,7 +21,14 @@ use veg_common::{identity, tls::FleetTls};
 // Fixed-size inboxes: only the latest telemetry and 128 pending requests.
 #[derive(Default, Debug)]
 pub struct Inbox {
+    pub(crate) relay: crate::aggregate::Relay,
+    pub(crate) adoption: Option<crate::adopt::Shared>,
+    pub(crate) monitoring: Option<Arc<std::sync::Mutex<crate::rollup::Store>>>,
+    pub(crate) push: Option<Arc<crate::push::Push>>,
     pub(crate) telemetry: BTreeMap<String, serde_json::Value>,
+    pub(crate) instruction_delivery: BTreeMap<String, (String, i64)>,
+    pub(crate) instruction_status: BTreeMap<String, serde_json::Value>,
+    pub(crate) update_rollout: serde_json::Value,
     pub(crate) requests: Vec<(String, serde_json::Value)>,
 }
 #[derive(Clone, Debug)]
@@ -35,6 +42,12 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
     let routes = match listener {
         Listener::Node => Router::new()
             .route("/nodes/{id}/telemetry", post(telemetry))
+            .route("/nodes/{id}/control", post(control))
+            .route(
+                "/nodes/{id}/ledger",
+                post(ledger).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+            )
+            .route("/nodes/{id}/metrics", post(metrics))
             .route("/nodes/{id}/requests", post(request)),
         Listener::Owner => Router::new().route("/owner/status", get(owner_status)),
     };
@@ -61,8 +74,82 @@ async fn owner_status(State(c): State<Connection>) -> StatusCode {
         StatusCode::FORBIDDEN
     }
 }
+async fn ledger(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+    axum::Json(value): axum::Json<serde_json::Value>,
+) -> StatusCode {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return StatusCode::FORBIDDEN;
+    }
+    let Some(day) = value["day"].as_u64() else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let Some(text) = value["jsonl"].as_str() else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let text = text.to_owned();
+    match crate::rollup::run(&c.inbox, move |s| s.ledger(&id, day, &text)).await {
+        Ok(()) => StatusCode::NO_CONTENT,
+        Err(_) => StatusCode::BAD_REQUEST,
+    }
+}
+async fn control(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+    axum::Json(reply): axum::Json<serde_json::Value>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    axum::Json(crate::aggregate::exchange(
+        &mut *c.inbox.lock().await,
+        &id,
+        &reply,
+    ))
+    .into_response()
+}
 async fn telemetry(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
     submit(c, id, body, false).await
+}
+async fn metrics(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
+    if !authz::permitted(c.listener, &c.principal, Route::Metrics(&id)) {
+        return StatusCode::FORBIDDEN;
+    }
+    let Ok(mut raw) = serde_json::from_slice::<serde_json::Value>(&body) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let Some(workspaces) = raw
+        .get_mut("workspaces")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let entries = std::mem::take(workspaces);
+    let Ok(mut sample) = serde_json::from_value::<veg_common::monitoring::Sample>(raw) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let mut dropped = 0;
+    for (name, entry) in entries {
+        if let Ok(metrics) = serde_json::from_value(entry) {
+            sample.workspaces.insert(name, metrics);
+        } else {
+            dropped += 1;
+        }
+    }
+    dropped += sample.sanitize_workspaces();
+    if dropped > 0 {
+        eprintln!("monitoring: dropped {dropped} invalid workspace entries");
+    }
+    if sample.validate().is_err() {
+        return StatusCode::BAD_REQUEST;
+    }
+    let received = crate::rollup::now();
+    match crate::rollup::run(&c.inbox, move |store| store.ingest(&id, &sample, received)).await {
+        Ok(()) => StatusCode::NO_CONTENT,
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE,
+    }
 }
 async fn request(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
     submit(c, id, body, true).await
@@ -93,8 +180,23 @@ async fn submit(c: Connection, id: String, body: Bytes, request: bool) -> Status
         if inbox.requests.len() >= 128 {
             return StatusCode::TOO_MANY_REQUESTS;
         }
+        let push = inbox.push.clone();
+        let event = crate::push::Event::Approval(op.id);
         inbox.requests.push((id, value));
+        drop(inbox);
+        if let Some(push) = push {
+            tokio::task::spawn_blocking(move || {
+                push.observe_operation(&op);
+                let _ = push.notify(event);
+            });
+        }
     } else {
+        if let Some(hub) = &inbox.adoption
+            && let Ok(h) = hub.lock()
+        {
+            h.seen(&id, &value);
+        }
+        inbox.relay.seen.insert(id.clone(), crate::rollup::now());
         inbox.telemetry.insert(id, value);
     }
     StatusCode::NO_CONTENT
@@ -455,9 +557,21 @@ mod tests {
                         Route::PendingRequest("a"),
                         Listener::Node,
                     ),
+                    (
+                        "POST",
+                        "/nodes/a/metrics",
+                        Route::Metrics("a"),
+                        Listener::Node,
+                    ),
                     ("GET", "/owner/status", Route::OwnerStatus, Listener::Owner),
                 ] {
-                    let app = router(listener, principal.clone(), Arc::default());
+                    let inbox = Arc::new(Mutex::new(Inbox {
+                        monitoring: Some(Arc::new(std::sync::Mutex::new(
+                            crate::rollup::Store::open(FilePath::new(":memory:")).unwrap(),
+                        ))),
+                        ..Default::default()
+                    }));
+                    let app = router(listener, principal.clone(), inbox);
                     let response = app
                         .oneshot(
                             Request::builder()
@@ -468,7 +582,7 @@ mod tests {
                                 .body(Body::from(if path.ends_with("/requests") {
                                 let op = veg_common::authz::Operation {kind:"thaw".into(),node:"a".into(),target:"node".into(),parameters:BTreeMap::new(),id:[1;32],expires:1};
                                 serde_json::json!({"digest":identity::hex(&op.digest()),"operation":op}).to_string()
-                            } else { "{}".into() }))
+                            } else if path.ends_with("/metrics") { r#"{"host":{},"workspaces":{}}"#.into() } else { "{}".into() }))
                                 .unwrap(),
                         )
                         .await
@@ -488,5 +602,56 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod monitoring_tests {
+    use super::*;
+    use tower::ServiceExt;
+    #[tokio::test]
+    async fn metrics_are_typed_and_bound_to_their_certificate() {
+        let inbox = Arc::new(Mutex::new(Inbox {
+            monitoring: Some(Arc::new(std::sync::Mutex::new(
+                crate::rollup::Store::open(FilePath::new(":memory:")).unwrap(),
+            ))),
+            ..Inbox::default()
+        }));
+        for (id, body, expected) in [
+            ("b", r#"{"host":{},"workspaces":{}}"#, 403),
+            ("a", r#"{"host":{"guest_text":1},"workspaces":{}}"#, 400),
+            (
+                "a",
+                r#"{"host":{"pool_metadata_percent":80},"workspaces":{}}"#,
+                204,
+            ),
+        ] {
+            let response = router(Listener::Node, Principal::Node("a".into()), inbox.clone())
+                .oneshot(
+                    axum::http::Request::builder()
+                        .method("POST")
+                        .uri(format!("/nodes/{id}/metrics"))
+                        .body(axum::body::Body::from(body))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), expected);
+        }
+        let guard = inbox.lock().await;
+        let store = guard.monitoring.as_ref().unwrap().lock().unwrap();
+        assert_eq!(
+            store.query("a", None).unwrap()["points"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            store.query("b", None).unwrap()["points"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
     }
 }

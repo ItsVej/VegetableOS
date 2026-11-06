@@ -1,5 +1,6 @@
 //! Explicit, slow integration tests. Never included in the local check gate.
 pub mod containment2;
+pub mod drills;
 pub mod installer;
 
 use std::{
@@ -9,15 +10,94 @@ use std::{
 };
 
 pub const SUITE_IMAGE: &str = "vegetableos-itest:t14";
-const USAGE: &str = "usage: cargo xtask itest <installer [--iso <path>]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access>\n  installer  Build the ISO (or use --iso), then run S1–S19 in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
+const USAGE: &str = "usage: cargo xtask itest <drills-all [--hermetic|--dry-run]|multinode [--hermetic]|adoption-spoofing [--hermetic]|installer [--iso <path>|--dry-run]|smoke|pool|template|workspace|worktree|guest-mcp|restore|containment-1|containment-2|egress|owner-plane|t3-access|monitoring|changeset|recipe-codex|runner-escape [--dry-run]|garm [--dry-run]>\n  installer  Build the ISO (or use --iso), then run S1–S20c in Docker/KVM\n  template   Boot the pinned Ubuntu workspace with no NIC and check its inventory\n  workspace  Check workspace lifecycle and isolation in a disposable dev VM\n  worktree   Check btrfs worktrees and cache relocation in a disposable workspace\n  containment-1  Prove root guest containment with live controls and wire counters\n  restore    Check paired snapshots, restore barriers and interrupted capture recovery\n  pool       Check dedicated LVM-thin provisioning and admission in a disposable dev VM\n  smoke      Check dev VM SSH and nested /dev/kvm (devvm up first)";
 
+#[allow(clippy::too_many_lines)] // Closed suite dispatch stays in one match.
 pub fn run(args: &[String]) -> Result<(), String> {
     match args.first().map(String::as_str) {
+        Some("drills-disk") if args.len() == 1 => super::devvm::offline_test("drills-disk"),
+        Some("drills-restore") if args.len() == 1 => super::devvm::offline_test("drills-restore"),
+        Some("drills-hub") if args.len() == 1 => super::devvm::offline_test("drills-hub"),
+        Some("drills-stopped") if args.len() == 1 => super::devvm::offline_test("drills-stopped"),
+        Some("fleet-update") if args.len() == 2 && args[1] == "--hermetic" => {
+            for package in ["veg-common", "veg-node", "veg-hub"] {
+                execute(Command::new("cargo").args(["test", "-p", package, "fleet_update", "--locked", "--features", "veg-common/authz"]))?;
+            }
+            execute(Command::new("cargo").args(["test", "-p", "veg-hub", "fleet_mcp", "--locked"]))
+        }
+        Some("vej-shadow") if args.len() == 1 => {
+            for package in ["veg-common", "veg-vej"] {
+                execute(Command::new("cargo").args(["test", "-p", package, "vej_shadow", "--all-features", "--locked", "--offline"]))?;
+            }
+            Ok(())
+        },
+        Some("drills-all") => drills::run(&args[1..]),
+        Some("multinode") if args.len() == 2 && args[1] == "--hermetic" => {
+            execute(Command::new("cargo").args(["test", "-p", "veg-hub", "multinode", "--locked"]))?;
+            execute(Command::new("cargo").args(["test", "-p", "veg-node", "activation", "--locked"]))
+        }
+        Some("multinode") => Err("Live multinode requires two installed nodes; see docs/testing/multinode.md. Use --hermetic for the two-node transport and credential suite.".into()),
         None | Some("help" | "--help" | "-h") => {
             println!("{USAGE}");
             Ok(())
         }
+        Some("adoption-spoofing") if args.len()==2 && args[1]=="--hermetic" => {
+            // The full hub adoption module includes round-1 route, expiry and console regressions.
+            for (package,filter) in [("veg-hub","adopt::tests"),("veg-node","adopt"),("veg-common","concurrent_adopters")] {
+                let mut command = Command::new("cargo");
+                command.args(["test","-p",package,filter,"--locked"]);
+                if package == "veg-common" { command.args(["--features","authz"]); }
+                execute(&mut command)?;
+            }
+            Ok(())
+        }
+        Some("adoption-spoofing") if args.len()==1 => {
+            Err("Live adoption-spoofing requires installed nodes and a physical console/passkey; see docs/testing/adoption-spoofing.md. Use --hermetic for the executable protocol suite.".into())
+        }
+        Some("garm") if args.len() == 2 && args[1] == "--dry-run" => {
+            execute(Command::new("cargo").args([
+                "test", "-p", "veg-node", "--bin", "veg-node", "runner", "--locked",
+            ]))?;
+            execute(Command::new("cargo").args([
+                "test", "-p", "veg-node", "--bin", "veg-node", "garm", "--locked",
+            ]))?;
+            execute(
+                Command::new("python3")
+                    .arg(super::image::workspace_root().join("deploy/garm/test_provider.py")),
+            )
+        }
+        Some("garm") if args.len() == 1 => execute(
+            Command::new("python3")
+                .arg(super::image::workspace_root().join("deploy/garm/bench.py")),
+        ),
+        Some("runner-escape") => {
+            let mut command = Command::new("python3");
+            command.arg(super::image::workspace_root().join("templates/runner/bench.py"));
+            command.args(&args[1..]);
+            execute(&mut command)
+        }
+        Some("recipe-codex") if args.len() == 2 && args[1] == "--dry-run" => {
+            println!(
+                "IT recipe codex: fresh disposable node and workspace; verify catalog SHA-256; offline install; assert Codex 0.166.0, launcher refusals and unchanged production egress policy; run egress controls. Requires current ISO, template artifacts and staged recipe. No Incus or VM started."
+            );
+            Ok(())
+        }
+        Some("recipe-codex") if args.len() == 1 => super::devvm::offline_test("recipe-codex"),
+        Some("changeset") if args.len() == 2 && args[1] == "--dry-run" => {
+            execute(
+                Command::new("bash")
+                    .arg("-n")
+                    .arg(super::image::workspace_root().join("xtask/itest/changeset.sh")),
+            )?;
+            println!("{}", include_str!("../../docs/testing/changeset.md"));
+            Ok(())
+        }
+        Some("changeset") if args.len() == 1 => super::devvm::offline_test("changeset"),
         Some("containment-2") => containment2::run(&args[1..]),
+        Some("monitoring") if args.len() == 1 => {
+            println!("{}", include_str!("../../docs/testing/monitoring.md"));
+            Err("monitoring is a bench-only outline, not an executed integration test".into())
+        }
         Some("installer") => installer::run(&args[1..]),
         Some("smoke") if args.len() == 1 => super::devvm::smoke(),
         Some("owner-plane") if args.len() == 1 => super::devvm::owner_plane_test(),
@@ -144,7 +224,7 @@ fn iso_path_in(root: &Path, args: &[String], agent: &Path) -> Result<PathBuf, St
             root.join("target/iso/vegetableos-live.iso")
         }
         [flag, value] if flag == "--iso" && !value.is_empty() => root.join(value),
-        _ => return Err("usage: cargo xtask itest installer [--iso <path>]".into()),
+        _ => return Err("usage: cargo xtask itest installer [--iso <path>|--dry-run]".into()),
     };
     let path = fs::canonicalize(path).map_err(|e| e.to_string())?;
     if !path.starts_with(agent) || !path.is_file() || path.to_string_lossy().contains(',') {
@@ -157,7 +237,7 @@ pub fn validate_iso_args(args: &[String]) -> Result<(), String> {
     if args.is_empty() || matches!(args, [flag, value] if flag == "--iso" && !value.is_empty()) {
         Ok(())
     } else {
-        Err("usage: cargo xtask itest installer [--iso <path>]".into())
+        Err("usage: cargo xtask itest installer [--iso <path>|--dry-run]".into())
     }
 }
 

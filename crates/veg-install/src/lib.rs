@@ -344,9 +344,21 @@ fn finish_selection(
 #[cfg(test)]
 mod tests;
 
+// Swap is released later, after proving all storage belongs to the wipe
+// target. Real mounts and installer media remain ineligible.
+fn allow_swap(device: &mut Device) {
+    device
+        .mountpoints
+        .retain(|m| m.as_deref() != Some("[SWAP]"));
+    for child in &mut device.children {
+        allow_swap(child);
+    }
+}
+
 /// Personal config selection; no fallback to cmdline or automatic mode on error.
 /// # Errors
 /// Rejects invalid snapshots, unsafe targets and any absent/ambiguous match.
+#[allow(clippy::too_many_lines)]
 pub fn select_target(
     snapshot: &Snapshot,
     target: &veg_common::install_config::Target,
@@ -363,6 +375,30 @@ pub fn select_target(
             .cloned()
             .collect(),
     };
+    if matches!(target, Target::Serial(_))
+        || matches!(target, Target::Rule(t) if t.wipe)
+        || matches!(target, Target::Largest(t) if t.wipe)
+    {
+        for disk in &mut candidates.blockdevices {
+            let matches = match target {
+                Target::Serial(t) => disk.serial.as_deref() == Some(t.serial.as_str()),
+                Target::Rule(t) => {
+                    disk.model.as_deref().map(str::trim) == Some(t.rule.model.as_str())
+                        && disk.size >= t.rule.min_size
+                        && disk.size <= t.rule.max_size
+                }
+                Target::Largest(_) => {
+                    let mut probe = disk.clone();
+                    allow_swap(&mut probe);
+                    !known_exclusion(&probe)
+                }
+                Target::Blank(_) => false,
+            };
+            if matches {
+                allow_swap(disk);
+            }
+        }
+    }
     match target {
         Target::Largest(t) => {
             if t.version != 1 || !t.wipe {

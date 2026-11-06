@@ -49,7 +49,7 @@ def destination(target, allowed):
     raise ValueError('IP literals denied')
 
 
-def workspace_policy(identity, allowed):
+def workspace_policy(identity, allowed, address):
     workspace = identity['workspace']
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,39}', workspace):
         raise ValueError('invalid workspace')
@@ -59,6 +59,14 @@ def workspace_policy(identity, allowed):
         if not isinstance(grants, dict) or not all(isinstance(h, str) and type(expiry) is int for h, expiry in grants.items()):
             raise ValueError('invalid workspace grants')
         allowed = allowed + [h for h, expiry in grants.items() if expiry > time.time()]
+    connect_path = POLICIES / 'workspaces' / 't3-connect' / f'{workspace}.json'
+    if connect_path.exists():
+        grant = json.loads(connect_path.read_text())
+        if grant.get('address') != address or type(grant.get('install_until')) is not int or grant['install_until'] < 0:
+            raise ValueError('invalid T3 workspace grant')
+        allowed = allowed + ['clerk.t3.codes', 'relay.t3.codes']
+        if grant['install_until'] > time.time():
+            allowed += ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'api.github.com', 'registry.npmjs.org', 't3.codes']
     return allowed
 
 
@@ -125,7 +133,7 @@ class Guard(socketserver.BaseRequestHandler):
             if not re.fullmatch(r'[a-z0-9.-]+', template):
                 raise ValueError('invalid template')
             allowed = json.loads((POLICIES / f'{template}.json').read_text())
-            allowed = workspace_policy(identity, allowed)
+            allowed = workspace_policy(identity, allowed, self.client_address[0])
             host = destination(target, allowed)
             addresses = resolve(host)
             with socket.create_connection(('127.0.0.1',4751),10) as upstream:

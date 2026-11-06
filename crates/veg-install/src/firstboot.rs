@@ -69,10 +69,54 @@ fn cleanup_staging(root: &Path) -> std::io::Result<()> {
         "var/roothome/.ssh/authorized_keys",
         "etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection",
         "var/lib/vegetableos/adoption.json",
+        "etc/ssh/vegetableos-owner.keys",
+        "etc/sudoers.d/vegetableos-owner",
+        "etc/sudoers.d/vegetableos-owner.pending",
+        "etc/vegetableos/owner-user",
+        "etc/ssh/sshd_config.d/05-vegetableos-root.conf",
+        "run/vegetableos/owner-password",
     ] {
         let dest = root.join(relative);
         no_symlink_ancestors(&dest)?;
         remove_stale(&dest.with_extension("pending"))?;
+        let pending = dest.with_file_name(format!(
+            "{}.pending",
+            dest.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        no_symlink_ancestors(&pending)?;
+        remove_stale(&pending)?;
+    }
+    let identity = root.join("etc/vegetableos/operator-access.pending.json");
+    no_symlink_ancestors(&identity)?;
+    remove_stale(&identity)?;
+    remove_stale(&identity.with_extension("pending"))?;
+    let password = root.join("run/vegetableos/owner-password");
+    no_symlink_ancestors(&password)?;
+    remove_stale(&password)?;
+    let homes = root.join("var/home");
+    no_symlink_ancestors(&homes)?;
+    if homes.exists() {
+        for entry in fs::read_dir(homes)? {
+            let entry = entry?;
+            if veg_common::install_config::valid_owner_username(
+                &entry.file_name().to_string_lossy(),
+            ) {
+                let staging = entry.path().join(".ssh/authorized_keys.pending");
+                no_symlink_ancestors(&staging)?;
+                remove_stale(&staging)?;
+            }
+        }
+    }
+    if let Some(name) = veg_common::owner_user::configured(root) {
+        let dest = root.join(format!("var/home/{name}/.ssh/authorized_keys"));
+        no_symlink_ancestors(&dest)?;
+        remove_stale(&dest.with_extension("pending"))?;
+        let pending = dest.with_file_name(format!(
+            "{}.pending",
+            dest.file_name().unwrap_or_default().to_string_lossy()
+        ));
+        no_symlink_ancestors(&pending)?;
+        remove_stale(&pending)?;
     }
     let cloudflared = root.join("etc/cloudflared");
     no_symlink_ancestors(&cloudflared)?;
@@ -91,7 +135,8 @@ fn path(root: &Path, relative: &str) -> PathBuf {
     root.join(relative)
 }
 fn write(root: &Path, relative: &str, text: &str) -> Result<()> {
-    private_write(&path(root, relative), text).map_err(|_| "write")
+    private_write(&path(root, relative), text).map_err(|_| "write")?;
+    Ok(())
 }
 
 // NetworkManager's keyfile string escaping, including leading/trailing spaces.
@@ -136,12 +181,9 @@ fn apply(
         .iter()
         .map(|key| veg_common::validation::public_key(key).map_err(|_| "owner-keys"))
         .collect::<Result<String>>()?;
-    write(root, "var/roothome/.ssh/authorized_keys", &keys)?;
-    fs::set_permissions(
-        path(root, "var/roothome/.ssh"),
-        fs::Permissions::from_mode(0o700),
-    )
-    .map_err(|_| "owner-keys")?;
+    veg_common::owner_user::provision(root, &c.owner, &keys, run)?;
+    let owner_keys_path = "/etc/ssh/vegetableos-owner.keys";
+    veg_common::owner_user::configure_ssh(root, run)?;
     if let Some(wifi) = &c.network.wifi {
         let text = Zeroizing::new(format!(
             "[connection]\nid=vegetableos-wifi\nuuid=bf665b11-5b77-4ff0-9705-b1c50fa2d017\ntype=wifi\nautoconnect=true\n[wifi]\nmode=infrastructure\nssid={}\n[wifi-security]\nkey-mgmt=wpa-psk\npsk={}\n[ipv4]\nmethod=auto\n[ipv6]\nmethod=auto\n",
@@ -160,12 +202,7 @@ fn apply(
     }
     run(
         "restorecon",
-        &[
-            "-RF",
-            "/etc/hostname",
-            "/etc/vegetableos",
-            "/var/roothome/.ssh",
-        ],
+        &["-RF", "/etc/hostname", "/etc/vegetableos", "/var/home"],
     )?;
     if c.network.wifi.is_some() {
         run(
@@ -184,7 +221,7 @@ fn apply(
             "--hub",
             "--defer-services",
             "--owner-ssh-key",
-            "/var/roothome/.ssh/authorized_keys",
+            owner_keys_path,
             "--hostname",
             &c.machine.hostname,
         ];
@@ -216,9 +253,60 @@ fn apply(
                 &serde_json::to_string(owner).map_err(|_| "owner-access")?,
             )?;
         }
+        if let Some(cf) = &c.cloudflare
+            && let Some(bootstrap) = &cf.owner_bootstrap
+        {
+            write(
+                root,
+                "var/lib/vegetableos/owner-bootstrap.json",
+                &serde_json::to_string(bootstrap).map_err(|_| "bootstrap encoding")?,
+            )?;
+        }
+        // Old verified media include the public fleet MCP ingress in their digest.
+        // Preserve that shared route, but never import the retired Assistant secret.
+        if let Some(identity) = c
+            .cloudflare
+            .as_ref()
+            .and_then(|cf| cf.operator_access.as_ref())
+        {
+            identity
+                .validate()
+                .map_err(|_| "legacy MCP identity is invalid; rerun veg cloudflare setup")?;
+            write(root, "etc/vegetableos/fleet-mcp.json", &serde_json::to_string(&serde_json::json!({"access":identity.access,"service_identity":identity.access_client_id.expose()})).map_err(|_| "legacy MCP configuration")?)?;
+        }
         run("veg-node", &args).map_err(|_| "hub-init")?;
-        // A personalised config is not the owner's T15 Access acknowledgement.
-        // init leaves the tunnel disabled until the owner checks remote policy.
+        if let Some(cf) = &c.cloudflare {
+            let bytes = fs::read(root.join("etc/cloudflared/config.yml")).unwrap_or_default();
+            match veg_common::tunnel::verified(cf, &bytes) {
+                Ok(()) => {
+                    let text = std::str::from_utf8(&bytes).map_err(|_| "tunnel-config")?;
+                    write(root, "etc/cloudflared/ACCESS-POLICY-VERIFIED", text)?;
+                    run("restorecon", &["-RF", "/etc/cloudflared"])?;
+                    run("systemctl", &["enable", "vegetableos-cloudflared.service"])
+                        .map_err(|_| "tunnel-enable")?;
+                    run(
+                        "systemctl",
+                        &["--no-block", "start", "vegetableos-cloudflared.service"],
+                    )
+                    .map_err(|_| "tunnel-enable")?;
+                    write(
+                        root,
+                        "var/lib/vegetableos/tunnel-result",
+                        "Access verified; tunnel enabled\n",
+                    )?;
+                }
+                Err(reason) => {
+                    eprintln!(
+                        "Rerun owner-side setup to obtain a verified hub block, or complete the manual Access checks and run: {ACCESS_CHECK_COMMAND}"
+                    );
+                    write(
+                        root,
+                        "var/lib/vegetableos/tunnel-result",
+                        &format!("{reason}\n"),
+                    )?;
+                }
+            }
+        }
         // init stops SSH while changing policy. Requeue it without waiting on
         // this service's Before=sshd ordering; the result gate opens after commit.
         run("systemctl", &["--no-block", "start", "sshd.service"]).map_err(|_| "hub-init")?;
@@ -330,3 +418,36 @@ pub fn consume(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) ->
 
 #[cfg(test)]
 mod tests;
+
+/// Installer-created partition identity, never a label-only authorization.
+pub const POOL_CREATED: &str = "var/lib/vegetableos/installer-pool";
+/// Run separately after network and firstboot; failure never blocks boot.
+/// The pool command independently refuses signatures or mismatched existing pools.
+/// # Errors
+/// Reports only static step names.
+pub fn automatic_pool(root: &Path, mut run: impl FnMut(&str, &[&str]) -> Result<()>) -> Result<()> {
+    let result = (|| {
+        let marker = root.join(POOL_CREATED);
+        let id = fs::read_to_string(&marker)
+            .map_err(|_| "pool: no installer-created partition marker; use manual commands")?;
+        let id = id.trim();
+        if !veg_common::validation::valid_uuid(id) {
+            return Err("pool: invalid installer partition marker; use manual commands");
+        }
+        let device = format!("/dev/disk/by-partuuid/{id}");
+        run("veg-node", &["incus-fence"]).map_err(|_| "pool: Incus fence validation failed")?;
+        run("systemctl", &["start", "incus.service"]).map_err(|_| "pool: Incus failed to start")?;
+        run("veg-node", &["pool", "ensure", "--device", &device]).map_err(
+            |_| "pool: ensure refused or failed; inspect storage before manual recovery",
+        )?;
+        run("veg-node", &["pool", "admit"])
+            .map_err(|_| "pool: admission failed; inspect storage before manual recovery")
+    })();
+    let status = result.as_ref().map_or_else(|e| *e, |()| "pool: ready");
+    write(
+        root,
+        "var/lib/vegetableos/pool-result",
+        &format!("{status}\n"),
+    )?;
+    result
+}

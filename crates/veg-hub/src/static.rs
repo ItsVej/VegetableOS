@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types veg-worker";
+pub const CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self' https://github.com; frame-ancestors 'none'; object-src 'none'; require-trusted-types-for 'script'; trusted-types veg-worker";
 
 pub async fn headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
@@ -122,6 +122,10 @@ mod tests {
     use tower::ServiceExt;
     #[tokio::test]
     async fn static_shell_is_contained_and_hardened() {
+        assert_eq!(
+            CSP.split("; ").find(|s| s.starts_with("form-action")),
+            Some("form-action 'self' https://github.com")
+        );
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("index.html"), "<main>UI</main>").unwrap();
         std::fs::write(dir.path().join("app.js"), "export {};").unwrap();

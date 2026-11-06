@@ -63,12 +63,43 @@ pub(crate) fn check_jump(text: &str, addresses: &[String]) -> Result<(), String>
     }
     Ok(())
 }
-fn owner_keys() -> Result<String, String> {
-    let home = fs::canonicalize("/root").map_err(|e| e.to_string())?;
-    let path = home.join(".ssh/authorized_keys");
-    crate::init::safe_path(&path)?;
-    let text = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+fn owner_keys(allow_legacy: bool) -> Result<String, String> {
+    owner_keys_at(Path::new("/"), allow_legacy, crate::init::safe_path)
+}
+fn owner_keys_at(
+    root: &Path,
+    allow_legacy: bool,
+    validate: impl FnOnce(&Path) -> Result<(), String>,
+) -> Result<String, String> {
+    let path = if !root.join("etc/ssh/vegetableos-owner.keys").exists()
+        && veg_common::owner_user::configured(root).is_none()
+    {
+        if allow_legacy {
+            root.join("var/roothome/.ssh/authorized_keys")
+        } else {
+            return Err("Legacy root keys are unsupported under ProtectHome; migrate owner access to /etc/ssh/vegetableos-owner.keys before starting workspaces".into());
+        }
+    } else {
+        root.join("etc/ssh/vegetableos-owner.keys")
+    };
+    validate(&path)?;
+    let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
     parse_owner_keys(&text)
+}
+/// Refresh the jump account's public keys immediately after explicit owner rotation.
+/// sshd reads `AuthorizedKeysFile` on each login; no policy reload is needed.
+pub(crate) fn refresh_owner_keys() -> Result<(), String> {
+    if !is_hub() {
+        return Ok(());
+    }
+    let path = Path::new("/etc/ssh/vegetableos-jump.keys");
+    crate::init::write_changed(path, &owner_keys(true)?, 0o644, false)?;
+    crate::workspace::command(
+        "/usr/sbin/restorecon",
+        &["-F", "/etc/ssh/vegetableos-jump.keys"],
+        None,
+    )?;
+    Ok(())
 }
 fn parse_owner_keys(text: &str) -> Result<String, String> {
     if text.len() > 8 * 16384 {
@@ -84,10 +115,23 @@ fn parse_owner_keys(text: &str) -> Result<String, String> {
     }
     Ok(keys.concat())
 }
-/// Write only after stopping SSH. Errors leave it stopped. Bootstrap decides when to start.
-pub(crate) fn configure() -> Result<(), String> {
-    let run = crate::workspace::command;
-    if run("/usr/bin/id", &["-u", "veg-jump"], None).is_err() {
+/// Bootstrap owns snapshots, validation and rollback before restarting SSH.
+pub(crate) fn configure(write: impl FnMut(&str, &str) -> Result<(), String>) -> Result<(), String> {
+    configure_with(
+        // Bootstrap runs outside ProtectHome and must retain generic-media root access.
+        &owner_keys(true)?,
+        &addresses()?,
+        |program, args| crate::workspace::command(program, args, None),
+        write,
+    )
+}
+fn configure_with(
+    keys: &str,
+    addresses: &[String],
+    mut run: impl FnMut(&str, &[&str]) -> Result<String, String>,
+    mut write: impl FnMut(&str, &str) -> Result<(), String>,
+) -> Result<(), String> {
+    if run("/usr/bin/id", &["-u", "veg-jump"]).is_err() {
         run(
             "/usr/sbin/useradd",
             &[
@@ -97,7 +141,6 @@ pub(crate) fn configure() -> Result<(), String> {
                 "/usr/sbin/nologin",
                 "veg-jump",
             ],
-            None,
         )?;
     }
     // An impossible password, but not a locked account: key auth works with UsePAM no too.
@@ -110,16 +153,29 @@ pub(crate) fn configure() -> Result<(), String> {
             "*",
             "veg-jump",
         ],
-        None,
     )?;
     for (path, text) in [
-        ("/etc/ssh/vegetableos-jump.keys", owner_keys()?),
-        (JUMP_PATH, jump_policy(&addresses()?)),
+        ("/etc/ssh/vegetableos-jump.keys", keys.to_owned()),
+        (JUMP_PATH, jump_policy(addresses)),
     ] {
-        crate::init::write_changed(Path::new(path), &text, 0o644, false)?;
-        run("/usr/sbin/restorecon", &["-F", path], None)?;
+        write(path, &text)?;
+        run("/usr/sbin/restorecon", &["-F", path])?;
     }
     Ok(())
+}
+/// Restored pre-hub originals were never hub-compliant: check syntax and the sshd command only.
+pub(crate) fn validate_pre_hub() -> Result<(), String> {
+    let run = crate::workspace::command;
+    run(
+        "/usr/sbin/sshd",
+        &["-t", "-f", "/etc/ssh/sshd_config"],
+        None,
+    )?;
+    crate::init::check_ssh_command(&run(
+        "/usr/bin/systemctl",
+        &["show", "--property=ExecStart", "--value", "sshd.service"],
+        None,
+    )?)
 }
 pub(crate) fn validate() -> Result<(), String> {
     crate::init::check_ssh_layout()?;
@@ -159,6 +215,7 @@ pub(crate) fn sync() -> Result<(), String> {
         Path::new(JUMP_PATH),
         Path::new("/etc/ssh/sshd_config"),
         &addresses,
+        Path::new("/"),
         |program, args| crate::workspace::command(program, args, None),
         |path, text, mode| crate::init::write_changed(path, text, mode, false).map(|_| ()),
     )
@@ -169,6 +226,7 @@ fn sync_policy(
     jump: &Path,
     main: &Path,
     addresses: &[String],
+    owner_root: &Path,
     mut run: impl FnMut(&str, &[&str]) -> Result<String, String>,
     mut write: impl FnMut(&Path, &str, u32) -> Result<(), String>,
 ) -> Result<(), String> {
@@ -193,16 +251,19 @@ fn sync_policy(
         )?;
         run("/usr/sbin/restorecon", &["-F", staged_name, main_name])?;
         run("/usr/sbin/sshd", &["-t", "-f", main_name])?;
-        crate::init::check_effective(&run(
-            "/usr/sbin/sshd",
-            &[
-                "-T",
-                "-f",
-                main_name,
-                "-C",
-                "user=root,host=localhost,addr=127.0.0.1",
-            ],
-        )?)?;
+        crate::init::check_effective_at(
+            &run(
+                "/usr/sbin/sshd",
+                &[
+                    "-T",
+                    "-f",
+                    main_name,
+                    "-C",
+                    "user=root,host=localhost,addr=127.0.0.1",
+                ],
+            )?,
+            owner_root,
+        )?;
         check_jump(
             &run(
                 "/usr/sbin/sshd",
@@ -245,27 +306,104 @@ fn sync_policy(
     result
 }
 
+fn cloud_network_finished(state: &str) -> bool {
+    let value = |key| state.lines().find_map(|line| line.strip_prefix(key));
+    matches!(
+        (value("ActiveState="), value("SubState=")),
+        (Some("active"), Some("exited")) | (Some("failed"), Some("failed"))
+    ) && value("ExecMainExitTimestampMonotonic=")
+        .and_then(|timestamp| timestamp.parse::<u64>().ok())
+        .is_some_and(|timestamp| timestamp > 0)
+}
+
 pub(crate) fn provision(project: &str) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("t3-provision", serde_json::json!(project)) {
+        return result.map(|_| ());
+    }
+    crate::t3_connect::provision(project)?;
     if !is_hub() {
         return Ok(());
     }
-    crate::workspace::command(
-        "/usr/bin/incus",
-        &[
-            "exec",
-            &format!("ws-{project}"),
-            "--",
-            "/bin/bash",
-            "-ec",
-            include_str!("../../../templates/ubuntu-26.04/t3-provision.sh"),
-        ],
-        Some(&owner_keys()?),
-    )?;
-    Ok(())
+    provision_at(
+        project,
+        Path::new("/"),
+        crate::init::safe_path,
+        crate::workspace::command_status,
+    )
+}
+fn provision_at(
+    project: &str,
+    root: &Path,
+    validate: impl FnOnce(&Path) -> Result<(), String>,
+    mut run: impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    // Refuse legacy homes before any guest effects in the sandboxed path.
+    let keys = owner_keys_at(root, false, validate)?;
+    let name = format!("ws-{project}");
+    // The network-stage SSH module deletes host keys. Wait for its oneshot to
+    // exit, including degraded cloud-init runs, before generating fresh keys.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+    let mut last_state = String::new();
+    while std::time::Instant::now() < deadline {
+        last_state = run(
+            "/usr/bin/incus",
+            &[
+                "exec",
+                &name,
+                "--",
+                "systemctl",
+                "show",
+                "cloud-init-network.service",
+                "--property=ActiveState,SubState,ExecMainExitTimestampMonotonic",
+            ],
+            None,
+        )
+        .unwrap_or_else(|error| error);
+        if cloud_network_finished(&last_state) {
+            run(
+                "/usr/bin/incus",
+                &[
+                    "exec",
+                    &name,
+                    "--",
+                    "/bin/bash",
+                    "-ec",
+                    include_str!("../../../templates/ubuntu-26.04/t3-provision.sh"),
+                ],
+                Some(&keys),
+            )?;
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Err(format!(
+        "guest cloud-init network stage did not finish; refusing SSH provisioning: {last_state}"
+    ))
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cloud_network_readiness_requires_a_completed_oneshot() {
+        for (active, sub, exit, ready) in [
+            ("active", "exited", "123", true),
+            ("failed", "failed", "123", true),
+            ("activating", "start", "123", false),
+            ("inactive", "dead", "0", false),
+            ("failed", "failed", "0", false),
+            ("active", "exited", "invalid", false),
+        ] {
+            assert_eq!(
+                cloud_network_finished(&format!(
+                    "ActiveState={active}\nSubState={sub}\nExecMainExitTimestampMonotonic={exit}\n"
+                )),
+                ready
+            );
+        }
+        assert!(!cloud_network_finished(""));
+    }
+
     #[test]
     fn exact_jump_policy_and_effective_validation() {
         let addresses = vec!["10.231.2.3".into(), "10.231.4.5".into()];
@@ -335,6 +473,7 @@ mod tests {
                 &jump,
                 &main,
                 &addresses,
+                dir.path(),
                 |program, args| {
                     calls.push(format!("{program} {}", args.join(" ")));
                     assert!(!args.contains(&"stop") && !args.contains(&"start"));
@@ -399,5 +538,81 @@ mod tests {
             assert!(!jump.with_extension("staged").exists());
             assert!(!main.with_extension("staged").exists());
         }
+    }
+}
+
+#[cfg(test)]
+mod owner_key_fallback_tests {
+    use super::*;
+    #[test]
+    fn generic_media_bootstrap_reads_root_keys_but_workspace_access_fails_closed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("var/roothome/.ssh")).unwrap();
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+        fs::write(root.join("var/roothome/.ssh/authorized_keys"), key).unwrap();
+        assert!(veg_common::owner_user::configured(root).is_none());
+        assert!(!root.join("etc/ssh/vegetableos-owner.keys").exists());
+        assert_eq!(owner_keys_at(root, true, |_| Ok(())).unwrap(), key);
+        assert!(owner_keys_at(root, false, |_| panic!("must not read hidden home")).is_err());
+    }
+
+    #[test]
+    fn legacy_root_keys_allow_configure_but_require_migration_for_provision() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("var/roothome/.ssh")).unwrap();
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA\n";
+        fs::write(root.join("var/roothome/.ssh/authorized_keys"), key).unwrap();
+        assert!(veg_common::owner_user::configured(root).is_none());
+        assert!(!root.join("etc/ssh/vegetableos-owner.keys").exists());
+        let keys = owner_keys_at(root, true, |_| Ok(())).unwrap();
+        let mut writes = Vec::new();
+        configure_with(
+            &keys,
+            &[],
+            |_, _| Ok(String::new()),
+            |path, text| {
+                writes.push((path.to_owned(), text.to_owned()));
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert!(
+            writes
+                .iter()
+                .any(|(path, text)| path.ends_with("jump.keys") && text == key)
+        );
+        assert!(
+            provision_at(
+                "test",
+                root,
+                |_| panic!("must not read hidden home"),
+                |_, _, _| panic!("must not touch guest before migration")
+            )
+            .unwrap_err()
+            .contains("Legacy root keys are unsupported")
+        );
+        assert!(
+            owner_keys_at(root, false, |_| panic!("must not read hidden home"))
+                .unwrap_err()
+                .contains("Legacy root keys are unsupported")
+        );
+        fs::create_dir_all(root.join("etc/ssh")).unwrap();
+        fs::write(
+            root.join("etc/ssh/vegetableos-owner.keys"),
+            format!("{key}{key}"),
+        )
+        .unwrap();
+        assert_eq!(
+            owner_keys_at(root, false, |_| Ok(())).unwrap(),
+            format!("{key}{key}")
+        );
+        fs::remove_file(root.join("etc/ssh/vegetableos-owner.keys")).unwrap();
+        fs::create_dir_all(root.join("etc/vegetableos")).unwrap();
+        fs::write(root.join(veg_common::owner_user::MARKER), "owner").unwrap();
+        assert!(owner_keys_at(root, false, |_| Ok(())).is_err());
     }
 }

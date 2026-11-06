@@ -1,0 +1,22 @@
+[Unit]
+Description=Host-only GARM runner controller
+After=network-online.target veg-runner-sweep.service
+
+[Service]
+ExecStart=/usr/bin/python3 /usr/libexec/veg-runner-host/controller.py
+User=root
+Group=root
+RuntimeDirectory=vegetableos/garm-runner
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+LoadCredential=github-token:/etc/vegetableos/garm/github-token
+LoadCredential=github-token-expires:/etc/vegetableos/garm/github-token-expires
+KillMode=control-group
+TimeoutStopSec=660
+Restart=on-failure
+RestartSec=30
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

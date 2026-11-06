@@ -28,5 +28,11 @@ export default defineConfig({
     },
   ],
   build: { modulePreload: false },
-  test: { environment: "jsdom", globals: true, setupFiles: ["./src/test-setup.ts"] },
+  test: {
+    // Keep parallel workspace suites within the local gate CPU budget.
+    maxWorkers: 2,
+    environment: "jsdom",
+    globals: true,
+    setupFiles: ["./src/test-setup.ts"],
+  },
 });

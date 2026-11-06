@@ -1,0 +1,73 @@
+**Verdict: not a clean review.** I found 1 Medium regression, 1 Medium state-machine gap and 4 Low items. Seven of the eight round-1 findings are fixed. L3 is only partly fixed, and L8 can't be fixed without rewriting history. I found nothing that breaks invariant 2 or 3. No secret reaches argv, env, logs or error text.
+
+**Tests:** `cargo test -p veg-cli --locked --offline` in this worktree: 96 passed, 0 failed, 2 ignored. I didn't run `mise run check`.
+
+## Round-1 findings
+
+| # | Status | Notes |
+|---|---|---|
+| M1 | Fixed | The poll is now limited by a 180 s deadline (`api.rs:16-20, 362-401`). Each request gets `min(remaining, 20 s)` and each sleep is cut to what's left. The DoH lookup is capped at 3 s per query and respects `NextTimeout`. If it falls back to the system resolver, only the remaining time is passed on (`api.rs:118-149`). Worst case is about 5 + 180 s plus small overruns, well inside the 15-minute token floor. |
+| L2 | Fixed | `append_answers` and `succeeded` keep the A answers when the AAAA query fails. Answers also have to match the record type and IP family. A non-zero DoH `Status` counts as a failed query. |
+| L3 | Partly fixed | App, DNS, policy, `old` and tunnel-undo paths now have shape checks (`provision.rs:39-92`). `check_scope` ties the account and zone to the API and checks the tunnel name before `--restart`. The remaining gaps are in L-b below. |
+| L4 | Fixed | The message now names the resume file to delete (`mod.rs:539-542`), and the test asserts it. |
+| L5 | Fixed, with a new gap | A definite mismatch now rolls back (`mod.rs:570-578`). See M-b and L-c. |
+| L6 | Fixed, but over-tightened | Ancestors must not be world-writable, and the resume file must be owned by the current user (`files.rs:283-317`). The ancestor check is now too strict; see M-a. |
+| L7 | Fixed | New tests cover the deadline, retrying on HostNotFound, the transport labels, partial DoH answers, an expired `NextTimeout`, 12 local-tamper cases × `--restart`, remote `config_src`/`deleted_at`/name changes, a second policy, resuming after publish with `--force`, and a resumed security mismatch. |
+| L8 | Unchanged | 76dfba5 still has no body and no trailer. 89e5aea has both. It goes away if the stack is squashed. |
+
+## New findings
+
+**Medium**
+
+- **M-a. `files.rs:288-292`: refusing any symlinked ancestor blocks setup on Fedora Atomic and bootc hosts.**
+  - Scenario: on Silverblue, Kinoite or Bluefin, `/home` is a symlink to `var/home`. `resume_output` runs for every invocation (`mod.rs:252`), and the default `--hub-out` is `./hub.toml`.
+  - So running `veg cloudflare setup` from anywhere under `~` fails with "no symlink parent directories", even on a first run.
+  - The symlink check adds little: the checks on the canonical path already catch world-writable real directories.
+  - Fix: drop the check on lexical ancestors, or refuse a symlink only when its parent directory is writable by someone other than root or the current user.
+  - The same rule makes the tests depend on the environment: every test that calls `perform` now fails if the checkout sits under a symlinked path.
+
+- **M-b. `mod.rs:621-626`: after a security mismatch, the resume file is deleted even if the remote rollback failed.**
+  - Scenario: a resumed run gets a definite mismatch, and one of the restore PUTs or DELETEs fails (HTTP 5xx, token expired).
+  - `remote == false`, but `remove_file` still runs. The only record of the saved objects and undo list is gone, so `--restart` can no longer retry the cleanup.
+  - This breaks the rule round 1 credited: the file is kept until cleanup succeeds. Replaying the undo list is idempotent (a DELETE that returns 404 counts as clean, and the PUTs restore the same bodies), so keeping the file is safe.
+  - Fix: `let local_resume = if security_mismatch { remote && remove_file(..).is_ok() } else { … }`. Mention the kept file in the "Rollback incomplete" text.
+  - Test gap: no test combines `redirect_bad` with `fail_cleanup`.
+
+**Low**
+
+- **L-a. `provision.rs:76-79` and `provision.rs:792-797`: `old` tunnels get a shape check but no ownership check.**
+  - `retire` DELETEs every path in `old` after a successful resume.
+  - A tampered `old` holding any tunnel UUID in the account passes `validate_paths`. `recheck` and `check_scope` never read `old`, so an idle unrelated tunnel would be deleted.
+  - Round 1 asked for the `vegetableos-{fleet}-hub-` prefix check, and it was applied only to the new tunnel. Fix: GET each `old` tunnel in `recheck` and require that name prefix.
+
+- **L-b. `provision.rs:80-86`: undo targets and bodies aren't bound to this setup.**
+  - The `child(&undo.path, &app_root)` check accepts any app in the account, not only those in `state.apps`. A tampered undo path can therefore aim a DELETE at an unrelated Access app.
+  - `undo.body` isn't validated at all. In a rotation, `--restart`, and now a security-mismatch rollback, PUT whatever body the file holds onto an app or policy. A tampered body such as `include: everyone` would widen Access with the owner's token.
+  - This needs write access as the owner, so it is hardening, like round-1 L3. Fix: require app undo paths to be in `state.apps`. For PUT bodies, check that a policy still requires the owner and a security key, or drop the restore-body fields not needed for a restore.
+
+- **L-c. `api.rs:390-395`: every non-redirect status counts as a definite security mismatch.**
+  - That includes 429 and 403 challenge pages from Bot Fight Mode or WAF rules.
+  - Since this change, a rate limit or a challenge page during a resumed rotation rolls back the whole setup and deletes the checkpoint. That fails closed, but the owner loses a setup that was otherwise valid.
+  - Fix: treat 429 as transient; consider doing the same for 403 without a `location` header.
+
+- **L-d. `files.rs:288-296`: the ancestor check covers only world-writable directories.**
+  - It doesn't catch group-writable directories, or directories owned by another non-root user. For example, `--hub-out /home/other/shared/hub.toml` where `other` can rename entries.
+  - This is minor. Mention it if you rework M-a anyway.
+
+## What holds up
+
+- **Deadline and DoH:** the loop can't spin forever, and it can't overrun the deadline by more than one capped request. The test-only `attempts` cap keeps the loopback tests fast. TLS, SNI and hostname checks are unchanged. The DoH body is read at most 64 KiB + 1 and rejected if it's larger.
+- **Resume ordering:**
+  - `matches` and `validate_paths` run before any network call.
+  - `check_scope` (GET only) runs before `restart`, and `recheck` runs before the saved credential is used.
+  - The test asserts that only GET requests are made for every tamper case, including `--restart`.
+  - A forged account that keeps the paths consistent is refused by the zone-account binding.
+- **`load_undo`:**
+  - On a fresh run it reloads the same undo list that went into the checkpoint.
+  - On a resumed run it is used only when `checkpointed` was cleared by a security mismatch.
+  - Transient failures still keep everything.
+  - Resuming after publish with `--force` keeps the same tunnel and makes only GET requests.
+- **Secrets:** `SavedAccount` borrows from the `expose()`d credential and is never logged. Error strings are fixed text.
+- **Scope:** the changes stay inside `cloudflare/*`, plus the `rustix` `process` feature, which is needed for `geteuid`.
+
+Fix M-a and M-b, ideally with L-a, before this can be called clean. L-b to L-d are hardening.

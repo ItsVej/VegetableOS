@@ -1,6 +1,6 @@
 //! Direct device writes: whole block devices only, no mounted descendants, with
 //! exclusive kernel open and a second probe under the lock after confirmation.
-use super::{check_interrupted, personalize_text};
+use super::{check_interrupted, personalize_text_deferred};
 use rustix::fs::{Mode, OFlags};
 use serde::Deserialize;
 use std::{
@@ -37,6 +37,30 @@ struct Disk {
 }
 fn mounted(d: &Disk) -> bool {
     d.mountpoints.iter().flatten().any(|s| !s.is_empty()) || d.children.iter().any(mounted)
+}
+pub(super) fn preflight(path: &Path, input: Option<&Path>) -> Result<(), String> {
+    if cfg!(not(target_os = "linux")) {
+        return Err("Writing a stick needs Linux or the in-browser configurator. On this computer, use --out <file>.".into());
+    }
+    if !rustix::process::geteuid().is_root() {
+        return Err("Writing a stick needs root: rerun with sudo, or use --out <file> and write it with dd.".into());
+    }
+    let probe = probe()?;
+    let disk = chosen(&probe, path)?;
+    if let Some(input) = input {
+        // Personalisation replaces the fixed-size VEGCONFIG partition in place;
+        // the finished image has exactly the validated input ISO's byte length.
+        let size = fs::metadata(input)
+            .map_err(|_| "cannot inspect input ISO")?
+            .len();
+        if disk.size < size {
+            return Err(format!(
+                "{} is too small: the image needs {size} bytes.",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 fn probe() -> Result<Probe, String> {
     let out = Command::new("lsblk")
@@ -142,6 +166,11 @@ fn open_device(
     scrub: Option<bool>,
     saved: Option<&Path>,
 ) -> Result<Option<(File, u64)>, String> {
+    // Device discovery and cache bypass are Linux-specific; the macOS owner CLI never
+    // writes raw devices (use the in-browser configurator or a Linux computer).
+    if cfg!(not(target_os = "linux")) {
+        return Err("Writing USB devices needs Linux or the in-browser configurator.".into());
+    }
     let path = fs::canonicalize(path).map_err(|_| {
         format!(
             "No disk named {}. Check lsblk -o NAME,MODEL,SIZE,TRAN.",
@@ -175,8 +204,8 @@ fn open_device(
         .map_err(|_| "Cannot read device identity.")?;
     let id = format!(
         "{}:{}",
-        rustix::fs::major(meta.rdev()),
-        rustix::fs::minor(meta.rdev())
+        rustix::fs::major(meta.rdev() as _),
+        rustix::fs::minor(meta.rdev() as _)
     );
     if !meta.file_type().is_block_device()
         || id != disk.identity
@@ -192,14 +221,21 @@ fn open_device(
 pub fn prepare(
     input: &Path,
     text: &str,
-) -> Result<(tempfile::TempDir, std::path::PathBuf), String> {
+) -> Result<
+    (
+        tempfile::TempDir,
+        std::path::PathBuf,
+        Option<Zeroizing<String>>,
+    ),
+    String,
+> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let image = dir.path().join("fleet.iso");
-    personalize_text(input, text, &image)?;
-    Ok((dir, image))
+    let (_, next) = personalize_text_deferred(input, text, &image, |_, _| {})?;
+    Ok((dir, image, next))
 }
 pub fn personalize(input: &Path, text: &str, device: &Path, confirmed: bool) -> Result<(), String> {
-    let (_dir, image) = prepare(input, text)?;
+    let (_dir, image, next) = prepare(input, text)?;
     if write_image(&image, device, confirmed, None, |phase, done, total| {
         let interval = if phase == "Scanning for previous config" {
             256
@@ -211,6 +247,9 @@ pub fn personalize(input: &Path, text: &str, device: &Path, confirmed: bool) -> 
             eprintln!("{phase}: {done}/{total} bytes");
         }
     })? {
+        if let Some(next) = next {
+            println!("{}", next.as_str());
+        }
         Ok(())
     } else {
         Err("Device write cancelled. Nothing was written.".into())
@@ -274,6 +313,7 @@ pub(super) fn write_prepared(
             progress("Writing and verifying", done, len * 2);
         }
         dest.sync_all().map_err(|_| "Device sync failed")?;
+        #[cfg(target_os = "linux")]
         rustix::fs::fadvise(&dest, 0, None, rustix::fs::Advice::DontNeed)
             .map_err(|_| "Device cache eviction failed")?;
         source.rewind().map_err(|_| "ISO seek failed")?;

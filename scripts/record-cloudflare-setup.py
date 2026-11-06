@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+
+raise SystemExit("Retired for decision 53: inline setup and single-use passkey bootstrap changed the prompts; record the current CLI manually.")
 """Local-only 80x40 PTY evidence. Run with the veg Rust TEST binary and output dir.
 Uses only fake tokens, a loopback mock, temporary HOME and synthetic ISO geometry.
 The endpoint override and session entrance exist only in #[cfg(test)] builds.

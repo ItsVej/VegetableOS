@@ -1,9 +1,13 @@
 //! The veg command-line interface.
 mod cloudflare;
 mod fat;
+mod instructions;
 mod iso;
+mod owner;
 mod restore;
+mod update;
 mod workspace;
+mod workspace_runtime;
 
 fn main() {
     let args = std::env::args().skip(1).collect::<Vec<_>>();
@@ -14,6 +18,11 @@ fn main() {
             "TLS root certificate data (webpki-roots):\n{}",
             include_str!("../../../docs/licenses/webpki-roots.txt")
         );
+    } else if args.first().map(String::as_str) == Some("update") {
+        if let Err(e) = update::run(&args[1..]) {
+            eprintln!("veg: {e}");
+            std::process::exit(1);
+        }
     } else if args.first().map(String::as_str) == Some("cloudflare") {
         // Cloudflare setup renders its own diagnostics and closes the wizard frame.
         if cloudflare::run(&args[1..]).is_err() {
@@ -26,6 +35,11 @@ fn main() {
         }
     } else if args.first().map(String::as_str) == Some("workspace") {
         if let Err(e) = workspace::run(&args[1..]) {
+            eprintln!("veg: {e}");
+            std::process::exit(1);
+        }
+    } else if args.first().map(String::as_str) == Some("owner") {
+        if let Err(e) = owner::run(&args[1..]) {
             eprintln!("veg: {e}");
             std::process::exit(1);
         }

@@ -38,4 +38,54 @@ pub mod tls;
 #[cfg(feature = "authz")]
 pub mod authz;
 
+pub mod bootstrap;
 pub mod tunnel;
+
+pub mod monitoring;
+
+pub mod release;
+
+pub mod adoption_control;
+
+pub mod updates;
+
+pub mod owner_user;
+
+pub mod operator_access;
+
+/// Owner-approved default for the fleet ChatGPT subscription route.
+pub const DEFAULT_MODEL: &str = "gpt-6.1-sol";
+/// Exact Claude model enabled by the T70 passkey-approved route.
+pub const CLAUDE_MODEL: &str = "claude-sonnet-4-5-20250929";
+
+pub mod instructions;
+pub mod workspace_access;
+
+pub mod scoring;
+
+pub mod termination;
+
+/// Fleet prompts are data, bounded in UTF-8 bytes. Ordinary multiline text is allowed.
+#[must_use]
+pub fn valid_work_prompt(prompt: &str) -> bool {
+    !prompt.trim().is_empty()
+        && prompt.len() <= 8192
+        && !prompt
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+}
+#[test]
+fn work_prompt_bounds_and_controls() {
+    assert!(valid_work_prompt("hello\nworld\t🫛"));
+    for prompt in ["", "  ", "nul\0byte", "escape\u{1b}", "delete\u{7f}"] {
+        assert!(!valid_work_prompt(prompt));
+    }
+    assert!(valid_work_prompt(&"x".repeat(8192)));
+    assert!(!valid_work_prompt(&"x".repeat(8193)));
+}
+
+pub mod workspace_mcp;
+
+pub mod workspace_ssh;
+
+pub mod t3_runtime;

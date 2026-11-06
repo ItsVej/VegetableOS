@@ -17,7 +17,7 @@ const SSH_PATH: &str = "/etc/ssh/sshd_config.d/00-vegetableos-hub.conf";
 const SSH_SERVICE_PATH: &str = "/etc/systemd/system/sshd.service.d/00-vegetableos-hub.conf";
 const SSH_SERVICE: &str =
     "[Service]\nExecStart=\nExecStart=/usr/sbin/sshd -D -f /etc/ssh/sshd_config\n";
-const SSH: &str = "# Managed by veg-node init --hub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nPermitRootLogin prohibit-password\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nAuthorizedKeysFile /root/.ssh/authorized_keys\nAuthorizedKeysCommand none\nTrustedUserCAKeys none\nAllowUsers root veg-jump\nHostbasedAuthentication no\nGSSAPIAuthentication no\nDisableForwarding yes\nAllowAgentForwarding no\nAllowTcpForwarding no\nAllowStreamLocalForwarding no\nX11Forwarding no\nPermitTunnel no\nPermitUserEnvironment no\n";
+const SSH: &str = "# Managed by veg-node init --hub\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nAuthenticationMethods publickey\nPubkeyAuthentication yes\nAuthorizedKeysFile .ssh/authorized_keys\nAuthorizedKeysCommand none\nTrustedUserCAKeys none\nAllowUsers root veg-jump owner\nHostbasedAuthentication no\nGSSAPIAuthentication no\nDisableForwarding yes\nAllowAgentForwarding no\nAllowTcpForwarding no\nAllowStreamLocalForwarding no\nX11Forwarding no\nPermitTunnel no\nPermitUserEnvironment no\n";
 const SERVICE: &str = include_str!("../../../deploy/cloudflared/vegetableos-cloudflared.service");
 
 #[derive(Debug, PartialEq, Eq)]
@@ -184,16 +184,21 @@ fn installed_tunnel(
             }
         })
         .map_err(|e| e.to_string())?
-        .contains("http://127.0.0.1:9080")
+        .lines()
+        .filter(|line| !line.trim_start().starts_with('#'))
+        .any(|line| line.contains("http://127.0.0.1:9080"))
     {
         return Err("refusing to drop existing owner ingress without owner-access.json".into());
     }
-    Ok(veg_common::tunnel::render(
+    let mcp_path = owner_path.with_file_name("fleet-mcp.json");
+    let mcp = veg_common::tunnel::installed_mcp(&mcp_path, owner.as_ref())?;
+    Ok(veg_common::tunnel::render_with_mcp(
         id,
         hostname,
         team,
         aud,
         owner.as_ref(),
+        mcp.as_deref(),
     ))
 }
 
@@ -238,6 +243,10 @@ pub(crate) fn safe_path(path: &Path) -> Result<()> {
 
 fn needs_change(path: &Path, content: &str, mode: u32) -> Result<bool> {
     safe_path(path)?;
+    needs_change_unchecked(path, content, mode)
+}
+
+fn needs_change_unchecked(path: &Path, content: &str, mode: u32) -> Result<bool> {
     let old = fs::read_to_string(path);
     if old.as_ref().is_ok_and(|s| s == content)
         && fs::metadata(path).is_ok_and(|m| m.mode() & 0o777 == mode)
@@ -253,7 +262,12 @@ fn needs_change(path: &Path, content: &str, mode: u32) -> Result<bool> {
 }
 
 pub(crate) fn write_changed(path: &Path, content: &str, mode: u32, dry: bool) -> Result<bool> {
-    if !needs_change(path, content, mode)? {
+    safe_path(path)?;
+    write_changed_unchecked(path, content, mode, dry)
+}
+
+fn write_changed_unchecked(path: &Path, content: &str, mode: u32, dry: bool) -> Result<bool> {
+    if !needs_change_unchecked(path, content, mode)? {
         return Ok(false);
     }
     println!(
@@ -366,6 +380,24 @@ fn check_ssh_text(text: &str) -> Result<()> {
 }
 
 pub(crate) fn check_effective(text: &str) -> Result<()> {
+    check_effective_at(text, Path::new("/"))
+}
+pub(crate) fn check_effective_at(text: &str, root: &Path) -> Result<()> {
+    let root_policy = if veg_common::owner_user::configured(root).is_some() {
+        "no"
+    } else {
+        "prohibit-password"
+    };
+    if !text.lines().any(|line| {
+        line.split_once(' ').is_some_and(|(key, value)| {
+            key.eq_ignore_ascii_case("PermitRootLogin")
+                && (value == root_policy
+                    || root_policy == "prohibit-password" && value == "without-password")
+        })
+    }) {
+        return Err("effective sshd policy differs: PermitRootLogin".into());
+    }
+
     for line in SSH.lines().filter(|s| !s.starts_with('#')) {
         let (name, value) = line.split_once(' ').ok_or("invalid built-in SSH policy")?;
         let mut actual = text
@@ -377,8 +409,12 @@ pub(crate) fn check_effective(text: &str) -> Result<()> {
             })
             .collect::<Vec<_>>();
         // OpenSSH dump_cfg_strarray prints one AllowUsers entry per line.
+        let allow = veg_common::owner_user::configured(root).map_or_else(
+            || "root veg-jump owner".into(),
+            |name| format!("{name} veg-jump"),
+        );
         let expected = if name == "AllowUsers" {
-            value.split_whitespace().collect::<Vec<_>>()
+            allow.split_whitespace().collect::<Vec<_>>()
         } else {
             if name == "PermitRootLogin" && actual == ["without-password"] {
                 actual = vec!["prohibit-password"];
@@ -483,7 +519,7 @@ pub fn run(args: &[String]) -> Result<()> {
     bootstrap(&options)
 }
 
-#[allow(clippy::too_many_lines)] // Keep the ordered fail-closed transaction visible in one place.
+#[allow(clippy::too_many_lines)] // Keep stop, snapshot/write, validation and rollback-before-start ordered together.
 fn bootstrap(options: &Options) -> Result<()> {
     require_root(&effective_uid()?)?;
     let key = read_owner_keys(&options.keys)?;
@@ -495,9 +531,13 @@ fn bootstrap(options: &Options) -> Result<()> {
     }
     let loader = esp.join("loader/loader.conf");
     let editor = editor_config(&read_optional(&loader)?);
-    let home = fs::canonicalize("/root").map_err(|e| e.to_string())?;
-    safe_path(&home)?;
-    let keys = home.join(".ssh/authorized_keys");
+    let keys = PathBuf::from(
+        if veg_common::owner_user::configured(Path::new("/")).is_some() {
+            "/etc/ssh/vegetableos-owner.keys"
+        } else {
+            "/var/roothome/.ssh/authorized_keys"
+        },
+    );
     let main = fs::read_to_string("/etc/ssh/sshd_config").map_err(|e| e.to_string())?;
     let main = main
         .trim_end()
@@ -521,7 +561,17 @@ fn bootstrap(options: &Options) -> Result<()> {
             0o644,
         ),
         (keys.clone(), key, 0o600),
-        (PathBuf::from(SSH_PATH), SSH.into(), 0o600),
+        (
+            PathBuf::from(SSH_PATH),
+            SSH.replace(
+                "AllowUsers root veg-jump owner",
+                &veg_common::owner_user::configured(Path::new("/")).map_or_else(
+                    || "AllowUsers root veg-jump owner".into(),
+                    |name| format!("AllowUsers {name} veg-jump"),
+                ),
+            ),
+            0o600,
+        ),
         (PathBuf::from(SSH_SERVICE_PATH), SSH_SERVICE.into(), 0o644),
         (
             loader.clone(),
@@ -531,6 +581,7 @@ fn bootstrap(options: &Options) -> Result<()> {
     ];
     if let Some((id, host, team, aud)) = &options.tunnel {
         safe_path(Path::new("/etc/vegetableos/owner-access.json"))?;
+        safe_path(Path::new("/etc/vegetableos/fleet-mcp.json"))?;
         safe_path(Path::new("/etc/cloudflared/config.yml"))?;
         files.push((
             PathBuf::from("/etc/cloudflared/config.yml"),
@@ -573,74 +624,67 @@ fn bootstrap(options: &Options) -> Result<()> {
         );
         return Ok(());
     }
-    if changed {
-        output("systemctl", &["stop", "sshd.service"])?;
-        // Never start a tunnel from bootstrap, even when credentials already exist.
-        if Path::new("/etc/systemd/system/vegetableos-cloudflared.service").exists() {
-            output(
-                "systemctl",
-                &["disable", "--now", "vegetableos-cloudflared.service"],
-            )?;
-        }
-        for (path, text, mode) in &files {
-            write_changed(path, text, *mode, false)?;
-        }
-    }
-    let ssh_dir = home.join(".ssh");
-    if fs::metadata(&ssh_dir).map_err(|e| e.to_string())?.mode() & 0o777 != 0o700 {
-        fs::set_permissions(&ssh_dir, fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
-    }
-    // /etc/hostname is written exactly once by the atomic transaction above.
-    // Relabel even unchanged files and their created parents, excluding the ESP.
-    for (path, _, _) in &files {
-        if path != &loader {
-            for part in path.ancestors().take_while(|p| *p != Path::new("/")) {
-                output("restorecon", &["-F", part.to_str().ok_or("invalid path")?])?;
+    with_ssh_restart(
+        options.defer_services,
+        output,
+        |snapshots| {
+            if changed {
+                // Never start a tunnel from bootstrap, even when credentials already exist.
+                if Path::new("/etc/systemd/system/vegetableos-cloudflared.service").exists() {
+                    output(
+                        "systemctl",
+                        &["disable", "--now", "vegetableos-cloudflared.service"],
+                    )?;
+                }
+                for (path, text, mode) in &files {
+                    snapshots.write(path, text, *mode)?;
+                }
             }
-        }
-    }
-    // Static hostname alone need not change the running kernel hostname.
-    if output("hostname", &[])?.trim() != options.hostname {
-        output(
-            "hostnamectl",
-            &["set-hostname", "--transient", &options.hostname],
-        )?;
-    }
-    // Reload even on a no-op so an un-reloaded conflicting override cannot pass
-    // verification now and silently change the daemon's command on next boot.
-    output("systemctl", &["daemon-reload"])?;
-    output("systemctl", &["stop", "sshd.service"])?;
-    crate::t3_access::configure()?;
-    let validation = crate::t3_access::validate()
-        .and_then(|()| output("/usr/sbin/sshd", &["-t", "-f", "/etc/ssh/sshd_config"]))
-        .and_then(|_| {
-            output(
-                "/usr/sbin/sshd",
-                &[
-                    "-T",
-                    "-f",
-                    "/etc/ssh/sshd_config",
-                    "-C",
-                    "user=root,host=localhost,addr=127.0.0.1",
-                ],
-            )
-        })
-        .and_then(|text| check_effective(&text))
-        .and_then(|()| {
-            output(
-                "systemctl",
-                &["show", "--property=ExecStart", "--value", "sshd.service"],
-            )
-        })
-        .and_then(|text| check_ssh_command(&text));
-    if let Err(error) = validation {
-        output("systemctl", &["stop", "sshd.service"])?;
-        return Err(error);
-    }
-    if !options.defer_services {
-        output("systemctl", &["start", "sshd.service"])?;
-    }
+            if veg_common::owner_user::configured(Path::new("/")).is_none() {
+                eprintln!(
+                    "Legacy root key access retained; migrate with veg-node owner-user <name>"
+                );
+            }
+            // This helper also rewrites the hub policy and the owner policy.
+            snapshots.capture(Path::new(SSH_PATH))?;
+            snapshots.capture(&Path::new("/").join(veg_common::owner_user::SSH_POLICY))?;
+            veg_common::owner_user::configure_ssh(Path::new("/"), &mut |cmd, args| {
+                output(cmd, args)
+                    .map(|_| ())
+                    .map_err(|_| "owner ssh policy failed")
+            })
+            .map_err(str::to_owned)?;
+            // /etc/hostname is written exactly once by the atomic transaction above.
+            // Relabel even unchanged files and their created parents, excluding the ESP.
+            for (path, _, _) in &files {
+                if path != &loader {
+                    for part in path.ancestors().take_while(|p| *p != Path::new("/")) {
+                        output("restorecon", &["-F", part.to_str().ok_or("invalid path")?])?;
+                    }
+                }
+            }
+            // Static hostname alone need not change the running kernel hostname.
+            if output("hostname", &[])?.trim() != options.hostname {
+                output(
+                    "hostnamectl",
+                    &["set-hostname", "--transient", &options.hostname],
+                )?;
+            }
+            // Reload even on a no-op so an un-reloaded conflicting override cannot pass
+            // verification now and silently change the daemon's command on next boot.
+            output("systemctl", &["daemon-reload"])?;
+            crate::t3_access::configure(|path, text| {
+                snapshots.write(Path::new(path), text, 0o644)
+            })?;
+            // A rejected candidate must be rolled back and re-validated before SSH starts.
+            Ok(())
+        },
+        |check| match check {
+            // A node that was never a hub is restored to non-hub files.
+            SshCheck::Restored { pre_hub: true } => crate::t3_access::validate_pre_hub(),
+            _ => crate::t3_access::validate(),
+        },
+    )?;
     println!(
         "{}",
         if changed {
@@ -650,6 +694,125 @@ fn bootstrap(options: &Options) -> Result<()> {
         }
     );
     Ok(())
+}
+
+// Preserve every SSH and hub file's original once, including files changed again by
+// owner/jump setup. Rollback restores files only; the transient hostname, a disabled
+// cloudflared unit and a created veg-jump user are not undone (none affects SSH).
+struct FileSnapshots {
+    files: Vec<(PathBuf, Option<(String, u32)>)>,
+    check_path: fn(&Path) -> Result<()>,
+    hub_policy: PathBuf,
+}
+impl Default for FileSnapshots {
+    fn default() -> Self {
+        Self {
+            files: Vec::new(),
+            check_path: safe_path,
+            hub_policy: PathBuf::from(SSH_PATH),
+        }
+    }
+}
+/// What a validation pass is checking: the new candidate, or the restored originals.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum SshCheck {
+    Candidate,
+    /// `pre_hub` is true when the hub policy did not exist before this bootstrap: the
+    /// restored files were never hub-compliant, so only syntax and the sshd command apply.
+    Restored {
+        pre_hub: bool,
+    },
+}
+impl FileSnapshots {
+    fn capture(&mut self, path: &Path) -> Result<()> {
+        if self.files.iter().any(|(saved, _)| saved == path) {
+            return Ok(());
+        }
+        (self.check_path)(path)?;
+        let old = match fs::read_to_string(path) {
+            Ok(text) => Some((
+                text,
+                fs::metadata(path).map_err(|e| e.to_string())?.mode() & 0o777,
+            )),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e.to_string()),
+        };
+        self.files.push((path.to_owned(), old));
+        Ok(())
+    }
+    fn write(&mut self, path: &Path, text: &str, mode: u32) -> Result<()> {
+        (self.check_path)(path)?;
+        if needs_change_unchecked(path, text, mode)? {
+            self.capture(path)?;
+            write_changed_unchecked(path, text, mode, false)?;
+        }
+        Ok(())
+    }
+    fn restored_pre_hub(&self) -> bool {
+        self.files
+            .iter()
+            .any(|(path, old)| *path == self.hub_policy && old.is_none())
+    }
+    fn restore(&self, run: &mut impl FnMut(&str, &[&str]) -> Result<String>) -> Result<()> {
+        for (path, old) in self.files.iter().rev() {
+            if let Some((text, mode)) = old {
+                (self.check_path)(path)?;
+                write_changed_unchecked(path, text, *mode, false)?;
+                // The ESP has no SELinux labels; all other restored files need relabeling.
+                if path.file_name().is_none_or(|name| name != "loader.conf") {
+                    run("restorecon", &["-F", path.to_str().ok_or("invalid path")?])?;
+                }
+            } else {
+                (self.check_path)(path)?;
+                match fs::remove_file(path) {
+                    Ok(()) => (),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+                    Err(e) => return Err(e.to_string()),
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+const SSH_RECOVERY: &str = "sshd left stopped. From the local console, repair /etc/ssh/sshd_config, /etc/ssh/sshd_config.d and /etc/systemd/system/sshd.service.d; run systemctl daemon-reload, /usr/sbin/sshd -t -f /etc/ssh/sshd_config, verify sshd -T policy and systemctl show -p ExecStart sshd.service, then systemctl start sshd.service only after validation succeeds.";
+
+// Deferred firstboot must return immediately: its Before=sshd ordering and
+// sshd ExecCondition own service startup. Interactive failures restore first.
+fn with_ssh_restart(
+    defer_services: bool,
+    mut run: impl FnMut(&str, &[&str]) -> Result<String>,
+    configure: impl FnOnce(&mut FileSnapshots) -> Result<()>,
+    mut validate: impl FnMut(SshCheck) -> Result<()>,
+) -> Result<()> {
+    let mut snapshots = FileSnapshots::default();
+    let result = run("systemctl", &["stop", "sshd.service"])
+        .and_then(|_| configure(&mut snapshots))
+        .and_then(|()| validate(SshCheck::Candidate));
+    if defer_services {
+        return result;
+    }
+    if let Err(original) = &result
+        && !snapshots.files.is_empty()
+    {
+        let recovery = snapshots
+            .restore(&mut run)
+            .and_then(|()| run("systemctl", &["daemon-reload"]).map(|_| ()))
+            .and_then(|()| {
+                validate(SshCheck::Restored {
+                    pre_hub: snapshots.restored_pre_hub(),
+                })
+            });
+        if let Err(error) = recovery {
+            eprintln!("{SSH_RECOVERY}");
+            return Err(format!(
+                "{original}; rollback/validation failed: {error}; {SSH_RECOVERY}"
+            ));
+        }
+    }
+    run("systemctl", &["start", "sshd.service"])
+        .map_err(|error| format!("{result:?}; restarting sshd failed: {error}"))?;
+    result
 }
 
 #[cfg(test)]

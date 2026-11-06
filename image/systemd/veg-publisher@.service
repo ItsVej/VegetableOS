@@ -1,11 +1,13 @@
 [Unit]
 Description=VegetableOS host staging Git remote
 After=local-fs.target
-ConditionPathExists=/etc/vegetableos/publisher/%i.json
+RequiresMountsFor=/var/lib/private/vegetableos-publisher-%i
+ConditionPathExists=/etc/vegetableos/publisher-receivers/%i.json
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/veg-publisher serve /etc/vegetableos/publisher/%i.json /run/vegetableos-publisher-%i/receive.sock
+ExecStartPre=/usr/bin/veg-publisher initialize /etc/vegetableos/publisher-receivers/%i.json
+ExecStart=/usr/bin/veg-publisher serve /etc/vegetableos/publisher-receivers/%i.json /run/vegetableos-publisher-%i/receive.sock
 DynamicUser=yes
 User=veg-publisher-%i
 ProtectProc=invisible
@@ -19,6 +21,8 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+# Stat the expected LV; device permissions prohibit receiver I/O.
+BindReadOnlyPaths=-/dev/veg-workspaces/veg-publisher-%i
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes

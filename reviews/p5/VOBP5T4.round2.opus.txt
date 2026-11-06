@@ -1,0 +1,44 @@
+**Verdict: not clean, but close. There are no Critical, High or Medium findings, and M1–M4 and L1–L7 are all fixed with no regressions I could find. I found two new Low findings: a test fixture that makes the hub suite slow enough to expose flaky tests, and stale review and docs text.**
+
+I applied AGENTS.md and the four review skills myself, without spawning their sub-agents. I could not compare the two diffs directly because `git diff 65e40dc~1 65e40dc -- …` needed approval. Instead I checked the HEAD code against each round-1 point.
+
+## Round-1 items
+
+| Item | Status | Evidence |
+|---|---|---|
+| **M1** Hostile guest labels/values | Fixed | Quoted label parser with escapes, duplicate-key and trailing-comma rejection (`crates/veg-node/src/monitoring.rs:57-94`). Each bad line is skipped (`:105-151`). Non-UTF-8 input drops only its own line (`incus.rs` `metrics_text`). A failed scrape no longer marks VMs missing (`:283-297`). The fixture covers `a,b\"=x`, NaN, negatives, 1e308 and 10k-repeat labels, and neighbours survive. |
+| **M2** Guest data can't invalidate host | Fixed | Each value and each sum saturates at 1e20 (`:160`). `memory_percent` is clamped and used memory can't exceed total, so no guest-derived value can fail `validate()`. Node `validate_name` is a strict subset of `valid_team`. On the hub, bad workspace entries and wrong value types are dropped one by one (`nodeapi.rs` `metrics`, `Sample::sanitize_workspaces`). Host values stay strictly validated. |
+| **M3** Dedicated route | Fixed | `POST /nodes/{id}/metrics` with `Route::Metrics` own-node authorization; the full matrix is in `authz.rs`. `/telemetry`/`submit` are unchanged. `production_monitoring_preserves_task_completion_telemetry` exercises both routes against a real store. |
+| **M4** Fleet MCP `metrics` | Fixed | Correct parent (`a2c178b`). `fleet_mcp/mod.rs:316-325` calls `Store::query(&node, None)` through `rollup::run`, never the relay. It still goes through bearer/Access auth, admission, rate limit and audit. `bounded_metrics` drops the oldest halves (points come back in ascending order) to fit 48 KiB, sets `truncated`, and keeps `trust: "untrusted"`. The test uses a real store with two nodes and seven days of data, SQLite write triggers on all five tables, a byte-identical DB check, a relay that panics if called, and rejection of extra arguments. The old node-side stub is removed. |
+| **L1** Best-effort spend | Fixed | `if let Ok(Some(..)) = spend()`. Nonblocking connect, a 2 s deadline across the whole read, and a 1 KiB cap. |
+| **L2** One `node_offline` per outage; node ageing | Fixed | A persistent `offline` table gives one offline and one recovered event per outage. `age_nodes` runs before the 16-node cap check. `outage_tests` covers restart, recovery, a repeat outage and the cap being released. |
+| **L3** Network totals | Fixed | Only physical sysfs `device` interfaces are counted (`:181-187`). The policy is documented. |
+| **L4/L5** Accessible charts | Fixed | Real minimum/maximum rounded to 2 places, a fixed 0–100 scale for percentages, and `<meter>` low/high/optimum set to 80/10/90. |
+| **L6** Error vs empty state | Fixed | Empty states are hidden on error. A regression test covers it. |
+| **L7** SQLite off the async runtime | Fixed | `rollup::run` clones the handle under the inbox lock, then runs `spawn_blocking` under its own `std::sync::Mutex`. |
+
+## Low
+
+**L-a: the new M4 fixture makes the hub suite slow enough to expose minute-window flakiness.**
+- **What I saw:** in my first full run, two T1 tests failed: `signed_access_and_bearer_matrix_revocation_limits_and_ledger` (`crates/veg-hub/src/fleet_mcp/tests.rs:195`) and `panic_bypasses_held_ordinary_call_budget_and_failed_audit` (`:438`). Both passed when run alone, and on a full re-run (31/31).
+- **Cause:** both tests assert counts inside wall-clock minute windows (`tokens.rs:102-106`), so they fail when a run crosses a minute boundary. That fragility comes from T1.
+- **How T4 makes it worse:** the new fixture loop (`tests.rs:472`, `for bucket in 0..2016 { store.ingest(..) }`) commits about 4,000 transactions to a file-backed database. It takes about 41 s alone and stretches the suite to 40–50 s, which makes crossing a boundary much more likely.
+- **Fix:** build the fixture in one transaction (or one bulk `INSERT` into `samples`/`alerts`) before installing the write triggers. Separately, give the T1 window tests an injectable clock.
+
+**L-b: stale text about M4 being deferred.**
+- `reviews/p5/VOBP5T4.md:3,6,23,70` still describe branch `t4-monitoring-r1`, "M4 explicitly deferred" and "Parent must wire the fleet MCP tool". The appended "Restack and M4" section contradicts these lines.
+- `docs/testing/monitoring.md:55-57` still says the fleet MCP integration is "the parent's restack work".
+- **Fix:** update both to describe the shipped integration.
+
+## Advisory (no change needed in T4)
+
+- The hub's maintenance timer fires its first tick immediately at startup (`main.rs`). After any hub outage longer than 180 s, that tick records `node_offline` for every node, including the hub's own local node, and the next sample records `node_recovered`. That is what the hub observed, but #VOBP5T5 push delivery should probably suppress pairs that start just after a hub restart.
+- The accessible history table prints raw, unrounded floats (`-metrics.tsx:163`). This is cosmetic.
+
+## Tests run (db-xps-02, this worktree)
+
+- `cargo test -p veg-hub -p veg-node -p veg-common --locked`: common 84 + 2 passed. The first hub run failed 29/31 (the two tests above). Re-runs then passed: `-p veg-hub fleet_mcp` 5/5, then full `-p veg-hub` 31/31. The node results were cut off by my output filter in that run.
+- `pnpm --filter ./apps/ui test`: **not run**, because the command needed approval, which wasn't available in this session. I reviewed the UI code and tests by reading them only.
+- Live ProBook Incus/LVM/mTLS evidence and real browser/phone accessibility checks are still outstanding, as the handoffs say.
+
+**Not CLEAN REVIEW:** L-a and L-b are small fixes. Re-run the UI suite before merging.

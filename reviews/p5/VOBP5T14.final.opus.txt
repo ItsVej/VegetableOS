@@ -1,0 +1,48 @@
+# Opus review: #VOBP5T14 (commit `1744295`)
+
+I reviewed the whole task diff against its plan entry, CLAUDE.md and the invariants. I used code-review, security-review and tdd, read-only, with no builds run.
+
+I could not read the Phase 5 gate file `/home/lode/.t3/vob-review-archive/VOBP5.gate.opus.txt` because permission was not granted. So its findings for this task have not been checked against this review.
+
+## High / Medium
+
+None.
+
+## Low (non-blocking)
+
+**L1. Early-denial close can still reset a client that is still sending: `crates/veg-broker/src/frontend.rs:162-165`**
+- `shutdown(Shutdown::Write)` sends FIN after the response. The request's reader is then dropped while body bytes are still unread, so the kernel still sends an RST.
+- A client that has already sent the whole body (test 1) reads the 401 fine.
+- A client that is still writing (a real codex/hyper upload larger than the socket buffers) can get EPIPE or ECONNRESET on its write and report a reset instead of the 401.
+- `early_denial_does_not_wait_for_a_stalled_post_body` never writes the body, so this case is untested.
+- The denial still fails closed, so this is a reliability issue, not a security one.
+- Possible fix: a short, bounded drain of the body after the half-close (for example ≤64 KiB or ≤250 ms), or record this limit in the bench doc.
+
+**L2. Undocumented relaxation in `crates/veg-node/src/t3_access.rs:287-298`**
+- `t3-provision.sh` now runs through `command_status`, which accepts stderr, instead of `command`, which failed on any stderr.
+- Exit status is still enforced (`bash -ec` plus the `status.success()` check in `command_inner`), so a failed provision is still an error.
+- The change is reasonable, but the task requires a justification for each corrected assertion, and this one has none in the commit or `phase5-bench.md`.
+
+**L3. Wait bound is looser than it reads: `crates/veg-node/src/t3_access.rs:268-302`**
+- Each `systemctl show` probe has its own 30 s `timeout`, so the "120 s" deadline can actually run to about 150 s.
+- `failed/failed` deliberately counts as finished, and the code comment says so. That is acceptable: the per-instance SSH module will not rerun this boot.
+- Optional: name the effective bound in the error message.
+
+## Checked and fine
+
+- **Release seam (`crates/veg-hub/src/owner.rs:216-239`):** the loopback JWKS seam is `#[cfg(debug_assertions)]` only. It also requires a root-owned marker file with mode `0600` or stricter (symlinks are rejected), plus a `QEMU` DMI vendor. `image/checks/units.sh` greps the release `veg-hub` for both seam strings. Release authentication is unchanged (invariant 3).
+- **Owner-plane suite:** it now uses a real RS256 Access JWT plus a passkey sign-in. It proves that a JWT alone gets 403, that bad and replayed ceremonies are refused, and that a forged signature gets 403. This is stricter than the old static session file.
+- **Credential scanners:**
+  - Exceptions are exact path plus whole-file SHA-256.
+  - Forbidden-filename and cloud-state checks run before the digest skip, so a pin cannot exempt `auth.json`.
+  - Diagnostics print only the path and digest, never the candidate bytes.
+  - `test-credential-scan.py` checks changed bytes, unlisted paths, account JSON and pinned forbidden names. It also checks each pin's provenance against the committed manifests; the codex tgz and the Rust and Node archives all match.
+- **Spend accounting (`containment2.py:244-259`):** the stopped-adapter case changed from committed to released. That is justified, because a refused connection sends zero bytes. A new ambiguous-disconnect case (bytes received, no usage) still requires the full worst-case 139264 commit, so the property is not weakened.
+- **Containment attribution:** in production, a measured drop by the adjacent, unchanged Incus rule now counts. The observer must have no verdict, and its pinned tap and selector must match the case exactly. Every case still needs the scratch `fenced` phase to prove the veg drop on its own. The old flag-based "equivalence" pass for production positives is replaced by measured drops, which is stricter. There are 12 new self-test negatives.
+- **PID probe:** exclusion is by process ancestry and descendants, never by name. A PID-namespace identity assertion was added.
+- **Snapshot count parser:** it is strict (exactly one header, typed rows).
+- **Network readiness:** the network script now waits until the exact `inet <addr>/16` address is present, and a unit test covers it.
+- **Intermediate state:** the `.dockerignore` and `Containerfile` changes add the `recipes/rakazo/manifest.json` that `bot.rs` and `recipe.rs` `include_bytes!`, so this commit builds on its own. That means image builds for the earlier commits between where that include was added and this fix may fail. I could not confirm which commit added it, because the `git log -S` lookup needed approval.
+- **Scope:** Phase 6 `changeset` is excluded. CAP64, credential policy and release authentication are unchanged. The renumbering (T13 retired, gate moved to T15) is consistent with the PR order.
+
+CLEAN REVIEW

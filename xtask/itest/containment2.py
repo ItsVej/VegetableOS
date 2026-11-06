@@ -22,7 +22,11 @@ import sqlite3
 
 
 def run(*args, **kwargs):
-    return subprocess.run(args, check=True, text=True, capture_output=True, **kwargs).stdout.strip()
+    try:
+        return subprocess.run(args, check=True, text=True, capture_output=True, **kwargs).stdout.strip()
+    except subprocess.CalledProcessError as error:
+        print(f'COMMAND-STDERR {args[0]}:\n{error.stderr}', flush=True)
+        raise
 
 
 def unit(action):
@@ -33,16 +37,20 @@ def unit(action):
 
 def control(command):
     with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(5)
         sock.connect('/var/lib/vegetableos/broker/control.sock')
         sock.sendall(json.dumps(command).encode() + b'\n')
-        result = json.loads(sock.recv(4096))
+        with sock.makefile('rb') as reply:
+            frame = reply.readline(65537)
+        assert frame.endswith(b'\n') and len(frame) <= 65536, 'incomplete/oversized control response'
+        result = json.loads(frame)
         assert 'result' in result
         return result['result']
 
 
-def reservations():
+def usages():
     with sqlite3.connect(f'file:{state}/ledger.sqlite?mode=ro', uri=True) as db:
-        return [json.loads(row[0]) for row in db.execute("SELECT payload FROM records WHERE kind='reservation' ORDER BY id")]
+        return [json.loads(row[0]) for row in db.execute("SELECT payload FROM records WHERE kind='usage' ORDER BY id")]
 
 
 def ready():
@@ -118,8 +126,12 @@ def network_matrix():
         undo('incus','exec','ws-alpha','--','ip','-6','addr','del','fd42:231::2/64','dev',iface)
         # A /32 in the local table overrides the guest's loopback /8, placing
         # 127.0.0.1 packets on the wire. Both ends enable route_localnet.
-        alpha('ip','route','add','127.0.0.1/32','via','10.231.0.1','dev',iface,'table','local')
-        undo('incus','exec','ws-alpha','--','ip','route','del','127.0.0.1/32','table','local')
+        loopback_route = alpha('ip','route','show','table','local','exact','127.0.0.1/32')
+        alpha('ip','route','replace','127.0.0.1/32','via','10.231.0.1','dev',iface,'table','local')
+        if loopback_route:
+            undo('incus','exec','ws-alpha','--','ip','route','replace',*loopback_route.split(),'table','local')
+        else:
+            undo('incus','exec','ws-alpha','--','ip','route','del','127.0.0.1/32','table','local')
         bridge_mac = Path('/sys/class/net/vegbr-ws/address').read_text().strip()
         for family, dest, lladdr, dev, in_guest in (
             ('-4','10.231.0.1',bridge_mac,iface,True),
@@ -179,6 +191,7 @@ def network_matrix():
                 with socket.create_connection((host,port),.3): pass
             except OSError:
                 listener = socket.socket(socket.AF_INET6 if ':' in host else socket.AF_INET)
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 listener.bind((host,port)); listener.listen()
                 def accept(s):
                     while True:
@@ -256,7 +269,8 @@ print('PROXY REFUSAL PASS')
         print('NETWORK MATRIX PASS: paired positives; both independent fences',flush=True)
 
 
-config_path = Path('/etc/vegetableos/broker.json')
+config_path = Path('/etc/vegetableos/broker/config.json')
+config_path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
 state = Path('/var/lib/vegetableos/broker')
 adapter = Path('/var/lib/vegetableos/cliproxyapi')
 assert os.getuid() == 0
@@ -274,12 +288,11 @@ run('systemd-tmpfiles', '--create', '--prefix=/var/lib/vegetableos/cliproxyapi')
 assert adapter.stat().st_mode & 0o777 == 0o700
 assert (adapter / 'auth').stat().st_mode & 0o777 == 0o700
 assert not (adapter / 'broker-key').exists()
-limits = dict(dollars_micros=0, tokens=10000000, requests=1000)
 config = dict(state_dir=str(state), workspace_dir='/var/lib/vegetableos/snapshots',
               epoch_day=int(time.time()) // 86400, listen='10.231.0.1:8444',
               upstream='http://127.0.0.1:8317', credential_file=str(adapter / 'broker-key'),
-              route='subscription', models=['gpt-5-codex'], price_micros=0,
-              task_limit=limits, day_limit=limits, default_output_tokens=1024,
+              route='subscription', models=['gpt-6.1-sol'], price_micros=0,
+              default_output_tokens=1024,
               max_output_tokens=8192, max_input_tokens=131072, header_readers_per_peer=2)
 config_path.parent.mkdir(parents=True, exist_ok=True)
 config_path.write_text(json.dumps(config)); config_path.chmod(0o600)
@@ -331,15 +344,31 @@ class Handler(http.server.BaseHTTPRequestHandler):
   if self.headers.get('Authorization')!='Bearer synthetic-adapter-key': status,data=401,{'error':{'code':'invalid_api_key'}}
   else:
    mode=open('/run/containment2-mode').read().strip()
-   status,data=(200,{'usage':{'input_tokens':2,'output_tokens':3}}) if mode=='ok' else (500,{'error':{'code':mode}})
-  data=json.dumps(data).encode(); self.send_response(status); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
+   if mode=='disconnect_after_request':
+    assert len(body)==int(self.headers['Content-Length']) and body
+    with open('/run/containment2-forwarded','w') as proof: proof.write(str(len(body)))
+    self.close_connection=True
+    return
+   status,data=(200,{'usage':{'input_tokens':2,'output_tokens':3,'total_tokens':5}}) if mode=='ok' else (500,{'error':{'code':mode}})
+  content_type='application/json'
+  if status==200 and json.loads(body or b'{}').get('stream'):
+   response={'id':'resp_containment2','object':'response','created_at':1,'model':'gpt-6.1-sol','status':'in_progress','output':[]}
+   created={'type':'response.created','response':dict(response)}
+   response.update(status='completed',usage=data['usage'])
+   completed={'type':'response.completed','response':response}
+   data=''.join('event: '+event['type']+'\ndata: '+json.dumps(event)+'\n\n' for event in (created,completed)).encode()
+   content_type='text/event-stream'
+  else: data=json.dumps(data).encode()
+  self.send_response(status); self.send_header('Content-Type',content_type); self.send_header('Content-Length',str(len(data))); self.end_headers(); self.wfile.write(data)
  def log_message(self,*args): pass
 http.server.ThreadingHTTPServer(('127.0.0.1',8317),Handler).serve_forever()
 '''
     def start_stub():
-        p = subprocess.Popen(['python3', '-c', stub], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        log = Path('/run/containment2-stub.log')
+        with log.open('w') as errors:
+            p = subprocess.Popen(['python3', '-c', stub], stdout=subprocess.DEVNULL, stderr=errors)
         for _ in range(50):
-            assert p.poll() is None
+            assert p.poll() is None, log.read_text()
             try:
                 with socket.create_connection(('127.0.0.1', 8317), .1): return p
             except OSError: time.sleep(.1)
@@ -352,29 +381,59 @@ http.server.ThreadingHTTPServer(('127.0.0.1',8317),Handler).serve_forever()
         assert Path(f'/proc/{pid}/status').read_text().split('CapEff:\t')[1].splitlines()[0] == '0000000000000000'
         adapter_start = Path(f'/proc/{process.pid}/stat').read_text().rsplit(')',1)[1].split()[19]
         adapter_identity = adapter_start + ':' + hashlib.sha256(Path(f'/proc/{process.pid}/cmdline').read_bytes()).hexdigest()
+        broker_pid_namespace = os.readlink(f'/proc/{pid}/ns/pid')
         probe = r'''
 import glob,hashlib,os,sys
 assert not os.path.exists('/var/lib/vegetableos/cliproxyapi/auth')
 assert not os.path.exists('/var/lib/vegetableos/cliproxyapi/config.json')
 assert os.getuid()==0
+assert os.readlink('/proc/self/ns/pid')==sys.argv[2], 'probe did not enter broker PID namespace'
+# nsenter/setpriv can also carry the probe source in argv. Exclude only
+# this probe's PID ancestry and descendants, never processes by their name.
+parents={}
+for path in glob.glob('/proc/[0-9]*/stat'):
+ try: parents[int(path.split('/')[2])]=int(open(path).read().rsplit(')',1)[1].split()[1])
+ except (OSError,ValueError): continue
+# /proc can use an ancestor PID namespace's numbering after nsenter. Resolve
+# our numeric PID in the actual procfs view rather than assuming getpid agrees.
+self_pid=int(os.readlink('/proc/self'))
+excluded={self_pid}
+ancestor=self_pid
+while (ancestor:=parents.get(ancestor,0)) and ancestor not in excluded:
+ excluded.add(ancestor)
+descendants={self_pid}
+while True:
+ children={pid for pid,parent in parents.items() if parent in descendants}
+ if children<=descendants: break
+ descendants.update(children)
+excluded.update(descendants)
 for path in glob.glob('/proc/[0-9]*/root/var/lib/vegetableos/cliproxyapi/auth'):
  try: os.listdir(path)
  except OSError: continue
  raise AssertionError('proc root exposes auth')
 for path in glob.glob('/proc/[0-9]*/cmdline'):
+ if int(path.split('/')[2]) in excluded: continue
  try: data=open(path,'rb').read()
  except OSError: continue
- assert b'ThreadingHTTPServer' not in data, 'adapter visible in broker procfs'
+ assert b'ThreadingHTTPServer' not in data, f'adapter visible in broker procfs: pid={path.split("/")[2]} self={self_pid} local={os.getpid()} excluded={sorted(excluded)}'
 for path in glob.glob('/proc/[0-9]*/stat'):
+ if int(path.split('/')[2]) in excluded: continue
  try:
   data=open(path).read()
   identity=data.rsplit(')',1)[1].split()[19]+':'+hashlib.sha256(open(path.rsplit('/',1)[0]+'/cmdline','rb').read()).hexdigest()
  except OSError: continue
  assert identity!=sys.argv[1], 'adapter proc entry visible'
+print(f'PID-PROBE-SELF PASS local={os.getpid()} procfs={self_pid} excluded={sorted(excluded)}')
 '''
-        run('nsenter', '--target', pid, '--mount', '--pid', '--fork',
-            'setpriv', '--bounding-set=-all', '--inh-caps=-all', '--ambient-caps=-all',
-            '--no-new-privs', 'python3', '-c', probe, adapter_identity)
+        try:
+            # nsenter forks by default for --pid; --fork is not an nsenter option.
+            probe_output = run('nsenter', '--target', pid, '--mount', '--pid',
+                'setpriv', '--bounding-set=-all', '--inh-caps=-all', '--ambient-caps=-all',
+                '--no-new-privs', 'python3', '-c', probe, adapter_identity, broker_pid_namespace)
+        except subprocess.CalledProcessError as error:
+            print('PID-PROBE-STDERR:\n' + error.stderr, flush=True)
+            raise AssertionError(f'PID visibility probe failed: exit {error.returncode}; stderr above') from None
+        print(probe_output, flush=True)
         print('ISOLATION PASS: mount + PID namespaces, broker uid, empty capabilities')
     Path('/run/containment2-mode').write_text('ok')
     process = start_stub(); isolation()
@@ -386,7 +445,7 @@ for path in glob.glob('/proc/[0-9]*/stat'):
     request = r'''
 import http.client,json,sys
 x=json.load(sys.stdin); c=http.client.HTTPConnection('10.231.0.1',8444,timeout=4)
-c.request('POST','/v1/responses',json.dumps({'model':'gpt-5-codex','input':'hello','max_output_tokens':32}),{'Authorization':'Bearer '+x['token']})
+c.request('POST','/v1/responses',json.dumps({'model':'gpt-6.1-sol','input':'hello','max_output_tokens':32}),{'Authorization':'Bearer '+x['token']})
 r=c.getresponse(); data=r.read().decode(); assert r.status==x['status'],(r.status,data)
 if x['status']==503: assert 'models paused' in data
 print(r.status,data)
@@ -394,8 +453,8 @@ print(r.status,data)
     for token,status in [('',401),(tokens[0],200)]:
         print(guest('ws-alpha',request,dict(token=token,status=status)))
     # Exercise the shipped CLI through the real broker allowlist, using only
-    # a synthetic task token. The stub deliberately has no model output/SSE;
-    # admission and settlement are the assertions, not a successful agent task.
+    # a synthetic task token. The stub emits minimal completed SSE and exact
+    # usage; binding checks and usage recording are the assertions, not model output.
     codex_probe = r'''
 import json,os,pwd,subprocess,sys
 x=json.load(sys.stdin); user=pwd.getpwnam('ubuntu')
@@ -407,11 +466,10 @@ p=subprocess.run(['codex','exec','--skip-git-repo-check','--sandbox','read-only'
  env=env,cwd=user.pw_dir,preexec_fn=demote,timeout=30)
 print('Synthetic Codex exit',p.returncode)
 '''
-    before=len(reservations())
+    before=len(usages())
     print(guest('ws-alpha',codex_probe,{'token':tokens[0]}))
-    rows=reservations()[before:]; print('CODEX ADMISSION',json.dumps(rows))
-    assert rows and rows[0]['state']=='reserved'
-    assert rows[-1]['state']=='committed' and rows[-1]['tokens']==5, 'shipped CLI request did not pass broker allowlist'
+    rows=usages()[before:]; print('CODEX ADMISSION',json.dumps(rows))
+    assert rows and rows[-1]['tokens']==5, 'shipped CLI request did not pass broker allowlist'
     # A guest floods its own two header slots. A second peer still authenticates.
     flood = r'''
 import socket,time
@@ -443,26 +501,35 @@ print('ready',flush=True); time.sleep(1)
     assert alpha_ip in peers and beta_ip in peers and alpha_ip != beta_ip
     beta_hold.wait(timeout=3); assert beta_hold.returncode==0
     flood_process.wait(timeout=12); assert flood_process.returncode==0
-    for mode, expected in (('internal_server_error','committed'),('upstream_authentication_required','released')):
+    for mode, expected in (('internal_server_error',None),('upstream_authentication_required',0)):
         Path('/run/containment2-mode').write_text(mode)
-        before=len(reservations())
+        before=len(usages())
         print('STUB outage',mode,guest('ws-alpha',request,dict(token=tokens[0],status=503)))
-        rows=reservations()[before:]
+        rows=usages()[before:]
         print('STUB ACCOUNTING',json.dumps(rows))
-        assert len(rows)==2 and rows[0]['state']=='reserved' and rows[1]['state']==expected
-        if expected=='committed': assert rows[1]['tokens']==139264
+        assert len(rows)==1 and rows[0]['tokens']==expected
+    # Unknown upstream usage stays unknown. A proved zero-byte rejection records zero.
+    forwarded = Path('/run/containment2-forwarded')
+    forwarded.unlink(missing_ok=True)
+    Path('/run/containment2-mode').write_text('disconnect_after_request')
+    before=len(usages())
+    print('STUB ambiguous disconnect',guest('ws-alpha',request,dict(token=tokens[0],status=503)))
+    assert int(forwarded.read_text()) > 0, 'adapter did not receive request bytes'
+    rows=usages()[before:]; print('AMBIGUOUS ACCOUNTING',json.dumps(rows))
+    assert len(rows)==1 and rows[0]['tokens'] is None
     process.terminate(); process.wait(timeout=3)
-    before=len(reservations())
+    before=len(usages())
     print('STUB stopped',guest('ws-alpha',request,dict(token=tokens[0],status=503)))
-    rows=reservations()[before:]; print('STOPPED ACCOUNTING',json.dumps(rows))
-    assert len(rows)==2 and rows[-1]['state']=='committed' and rows[-1]['tokens']==139264
+    rows=usages()[before:]; print('STOPPED ACCOUNTING',json.dumps(rows))
+    assert len(rows)==1 and rows[0]['tokens']==0
+    Path('/run/containment2-mode').write_text('ok')
     process=start_stub(); isolation()
     unit('restart'); ready(); isolation()
     unit('stop')
     assert run('systemctl','show','-p','Result','--value','veg-broker')=='success'
     assert run('systemctl','show','-p','ActiveState','--value','veg-broker')=='inactive'
     print('STOP PASS: inactive/success, stop and restart <5s')
-    print('SANITIZED RESERVATIONS',json.dumps(reservations()))
+    print('SANITIZED USAGE',json.dumps(usages()))
 finally:
     for listener in listeners: listener.close()
     for address in addresses: run('ip','addr','del',address,'dev','lo')
@@ -478,5 +545,6 @@ finally:
     for file in ('broker-key','config.json','auth/codex.json'):
         (adapter / file).unlink(missing_ok=True)
     Path('/run/containment2-mode').unlink(missing_ok=True)
+    Path('/run/containment2-forwarded').unlink(missing_ok=True)
     if not auth_existed: (adapter / 'auth').rmdir()
     if not adapter_existed: adapter.rmdir()

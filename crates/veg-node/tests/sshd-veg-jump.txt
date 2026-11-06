@@ -80,6 +80,7 @@ AuthorizedKeysFile /etc/ssh/vegetableos-jump.keys
 HostKey /fixture/hostkey
 AllowUsers root
 AllowUsers veg-jump
+AllowUsers owner
 AuthenticationMethods publickey
 ChannelTimeout none
 MaxStartups 10:30:100

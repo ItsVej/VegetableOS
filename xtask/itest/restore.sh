@@ -15,8 +15,10 @@ cd /run/restore-input
 while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r 'to_entries[] | "\(.value) \(.key)"' test-binaries.json)
 mkdir /run/restore-bin
 install -m 755 veg-node veg veg-node-release restore-authenticator /run/restore-bin/
+chcon --reference=/usr/bin/veg-node /run/restore-bin/veg-node /run/restore-bin/veg-node-release
 mount --bind /run/restore-bin/veg-node /usr/bin/veg-node
 export PATH=/run/restore-bin:/usr/sbin:/usr/bin
+VEG_ITEST_NODE=restore-test-node source ./broker-fixture.sh
 # Synthetic host-only test credentials; never installed in the image or guest VM.
 umask 077
 install -d -m 700 /var/lib/vegetableos/tls
@@ -51,10 +53,36 @@ ready() {
         timeout 5 incus exec ws-alpha -- mountpoint -q /workspace 2>/dev/null && return 0
         sleep 1
     done
+    timeout 15 incus exec ws-alpha -- journalctl -b -u veg-workspace-volume.service --no-pager || :
+    timeout 15 incus exec ws-alpha -- systemctl status veg-workspace-volume.service --no-pager || :
+    timeout 15 incus exec ws-alpha -- lsblk -o NAME,SIZE,FSTYPE,SERIAL || :
+    timeout 15 incus exec ws-alpha -- ls -l /dev/disk/by-id/ || :
     incus info ws-alpha --show-log || :
     return 1
 }
-veg-node workspace create alpha
+veg-node workspace create alpha --size 2GiB
+# Build an old-version pair explicitly as root, simulating a template bump.
+# The production capture path must refuse old-version workspaces.
+old=ubuntu-26.04-3.1.0
+legacy=clean-1-1
+incus config set ws-alpha user.vegetableos.template "$old"
+incus snapshot create ws-alpha "$legacy"
+incus storage volume snapshot create workspaces custom/ws-alpha "$legacy"
+install -d -m 700 /var/lib/vegetableos/snapshots/alpha
+printf '{"snapshot":{"name":"%s","kind":"clean","created":1,"template":"%s"},"ready":true,"mutation_started":true}\n' "$legacy" "$old" > "/var/lib/vegetableos/snapshots/alpha/$legacy.json"
+chmod 600 "/var/lib/vegetableos/snapshots/alpha/$legacy.json"
+incus config set ws-alpha user.vegetableos.template "ubuntu-26.04-$version"
+if approved_restore alpha "$legacy" > /run/template-refused 2>&1; then exit 1; fi
+grep 'upgrade alpha' /run/template-refused
+veg-node workspace upgrade alpha
+approved_restore alpha "$legacy"
+veg-node workspace verify alpha
+[[ $(incus storage volume get workspaces custom/ws-alpha size) == 2GiB ]]
+# Remove this ancient pair before scheduled expiry/cap fixtures.
+incus snapshot delete ws-alpha "$legacy"
+incus storage volume snapshot delete workspaces custom/ws-alpha "$legacy"
+rm "/var/lib/vegetableos/snapshots/alpha/$legacy.json"
+echo 'RESTORE-TEMPLATE-UPGRADE PASS'
 veg-node workspace start alpha
 ready
 # The fixture has deny-all networking. Record its boot delays, then mask only
@@ -145,6 +173,15 @@ test ! -e "$journal/restore.json"
 incus exec ws-alpha -- sha256sum /root/current /workspace/current > /run/target-policy-hashes
 cmp /run/current-hashes /run/target-policy-hashes
 echo 'RESTORE-TARGET-POLICY PASS: injected unsafe saved config refused before stop; disks unchanged'
+# Host-only synthetic token; never log it or write it into Incus configuration.
+python3 - <<'TOKENS'
+import json, socket, pathlib
+with socket.socket(socket.AF_UNIX) as s:
+    s.connect('/var/lib/vegetableos/broker/control.sock')
+    s.sendall(b'{"command":"issue","workspace":"alpha","task":"restore-test","ttl":3600}\n')
+    token = json.loads(s.makefile().readline())['result']
+pathlib.Path('/run/old-task-token').write_text(token)
+TOKENS
 approved_restore alpha "$clean" | tee /run/restored
 grep -q "Restore rolls back this workspace's local disks and the instance's own Incus configuration and devices to the snapshot." /run/restored
 grep -q 'does not undo pushes, messages, spend or anything outside the VM' /run/restored
@@ -152,7 +189,44 @@ pre=$(awk '/PRE-RESTORE-SNAPSHOT:/ {print $2}' /run/restored)
 [[ -n $pre && $(incus list ws-alpha --format json | jq -r '.[0].status') == Stopped ]]
 incus query "/1.0/instances/ws-alpha/snapshots/$pre"
 incus query "/1.0/storage-pools/workspaces/volumes/custom/ws-alpha/snapshots/$pre"
-test -f "$journal/broker-refresh-required"
+test ! -e "$journal/broker-refresh-required"
+test "$(stat -c %a "$journal/broker-tokens.json")" == 600
+python3 - <<'TOKENS'
+import json, pathlib, urllib.request, urllib.error
+old = pathlib.Path('/run/old-task-token').read_text()
+import subprocess
+new = json.loads(subprocess.check_output(['veg-node','workspace','take-broker-tokens','alpha']))['restore-test']
+assert not pathlib.Path('/var/lib/vegetableos/snapshots/alpha/broker-tokens.json').exists()
+assert old != new
+for token, expected in [(old, 401), (new, 200)]:
+    req = urllib.request.Request('http://127.0.0.1:8444/v1/models', headers={'Authorization': 'Bearer ' + token})
+    try:
+        status = urllib.request.urlopen(req, timeout=5).status
+    except urllib.error.HTTPError as e:
+        status = e.code
+    assert status == expected, (status, expected)
+pathlib.Path('/run/new-task-token').write_text(new)
+TOKENS
+# Durably pause the task with the same broker library while stopped (budgets were removed in #VOBP9T61).
+kill "$fixture_broker"
+wait "$fixture_broker" || :
+restore-authenticator pause /etc/vegetableos/broker/config.json /run/new-task-token
+/run/itest-broker/veg-broker /etc/vegetableos/broker/config.json > /run/itest-broker/broker.log 2>&1 &
+fixture_broker=$!
+for _ in {1..50}; do
+    veg-node control paused-tasks > /run/paused-tasks.json 2>/dev/null && break
+    sleep .1
+done
+jq -e 'index("restore-test") != null' /run/paused-tasks.json
+echo 'RESTORE-TOKEN PASS: old token refused; new token works; private host delivery file'
+veg-node control prepare-clear-pause restore-test > /run/unpause-pending.json
+restore-authenticator sign /run/test-owner.pem /run/unpause-pending.json > /run/unpause-assertion.json
+jq -n --slurpfile p /run/unpause-pending.json --slurpfile a /run/unpause-assertion.json '{operation:$p[0].operation,assertion:$a[0].assertion}' > /run/unpause-body.json
+veg-node control apply "$(cat /run/unpause-body.json)"
+veg-node control paused-tasks > /run/paused-tasks.json
+jq -e 'index("restore-test") == null' /run/paused-tasks.json
+if veg-node control apply "$(cat /run/unpause-body.json)" >/run/unpause-replay-refused 2>&1; then exit 1; fi
+echo 'RESTORE-UNPAUSE PASS: node-issued passkey operation accepted once; replay refused'
 test ! -e "$journal/restore.json"
 veg-node workspace start alpha
 ready
@@ -253,11 +327,18 @@ done
 echo 'RESTORE-CAPTURE-BLOCK PASS: uncertain frozen capture alerted and blocked start'
 veg-node workspace stop alpha
 # Exercise the real 64-pair production cap, not a reduced test cap.
+snapshot_count() {
+    awk '
+        $1 == "NAME" && $2 == "KIND" && $3 == "CREATED_UNIX" { headers++; next }
+        headers && NF { if (NF < 4 || $2 !~ /^(Clean|Crash)$/ || $3 !~ /^[0-9]+$/ || $4 !~ /^[0-9]+$/) bad=1; count++ }
+        END { if (headers != 1 || bad) exit 1; print count+0 }
+    '
+}
 now=$(date +%s)
 for i in {1..65}; do
     echo $((now+i)) > /run/vegetableos/snapshot-test-clock
     veg-node workspace snapshot alpha > /run/cap-output
-    count=$(veg-node workspace snapshots alpha | tail -n +2 | wc -l)
+    count=$(veg-node workspace snapshots alpha | snapshot_count)
     (( count <= 64 ))
  done
 [[ $count == 64 ]]
@@ -273,7 +354,7 @@ veg-node workspace start alpha
 ready
 fire_timer
 veg-node workspace snapshots alpha | tee /run/expired
-[[ $(tail -n +2 /run/expired | wc -l) == 2 ]]
+[[ $(snapshot_count < /run/expired) == 2 ]]
 grep -q "^$newest Clean " /run/expired
 echo 'RESTORE-EXPIRY PASS: scheduled tick pruned aged pairs; newest expired clean protected; one fresh crash'
 rm /run/vegetableos/snapshot-test-clock
@@ -328,11 +409,29 @@ rm /run/vegetableos/snapshot-test-clock "$journal/restore.json"
 approved_restore alpha "$pre_fault"
 test ! -e "$journal/restore.json"
 echo 'RESTORE-BARRIER-CLEAR PASS: successful rollback clears barrier'
+# Fail token persistence at the real filesystem boundary after rollback.
+mkdir /var/lib/vegetableos/broker/tokens.new
+if veg restore alpha "$pre_fault" --break-glass >/run/reissue-failed 2>&1; then exit 1; fi
+grep -q 'broker token re-issue failed; workspace stays blocked' /run/reissue-failed
+test -f "$journal/broker-refresh-required"
+test -f "$journal/restore.json"
+if veg-node workspace start alpha >/run/reissue-start-refused 2>&1; then exit 1; fi
+[[ $(incus list ws-alpha --format json | jq -r '.[0].status') == Stopped ]]
+echo 'RESTORE-REISSUE-FAIL PASS: failed persistence keeps workspace stopped and blocked'
+rmdir /var/lib/vegetableos/broker/tokens.new
+# Disposable fixture cleanup only, after retaining failure evidence.
+rm "$journal/restore.json" "$journal/broker-refresh-required"
 veg-node workspace delete alpha
 [[ $(incus list --format json | jq length) == 0 ]]
 [[ $(incus storage volume list workspaces --format json | jq '[.[] | select(.type != "image")] | length') == 0 ]]
 incus image delete "ubuntu-26.04-$version"
 incus network delete vegbr-ws
+# Retained receiver ledgers are outside disposable workspace fixtures.
+publisher_lvs=$(lvs --noheadings -o lv_name,lv_tags 2>/dev/null) || exit 1
+if printf '%s' "$publisher_lvs" | grep -Eq 'veg-publisher-|vegetableos[.]publisher'; then
+  echo 'REFUSED: retained publisher storage; export and manually remove it first' >&2
+  exit 1
+fi
 incus storage delete workspaces
 ! vgs veg-workspaces >/dev/null 2>&1
 nft delete table bridge veg_workspace

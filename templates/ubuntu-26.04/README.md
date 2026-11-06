@@ -1,8 +1,8 @@
 # Ubuntu 26.04 workspace template
 
-Version **3.2.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **3.5.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
-Codex uses only the host broker; other harnesses remain separate tasks.
+Codex and OpenCode are installed by default and use only the host broker and tenant MCP.
 
 ```sh
 cargo xtask template
@@ -229,7 +229,6 @@ policy. Node hosts do not gain Docker. The dev bench's existing Docker is used
 only as the privileged build/QEMU namespace. Only `docker.socket` is enabled at boot;
 `docker.service` and `containerd.service` remain disabled and inactive until the first
 Docker daemon request starts them through socket activation.
-Recipes needing published ports (for example Rakazo's Compose stack) must override `daemon.json` deliberately.
 
 This is Moby Engine plus CLI plugins, with no Docker Desktop, Scout, subscription,
 update service or telemetry agent. Distro updates remain masked and apt has no
@@ -471,12 +470,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-3.2.0.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-3.5.0.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-3.2.0.metadata.tar.xz \
-  target/template/ubuntu-26.04-3.2.0.qcow2 --alias ubuntu-26.04-3.2.0
+incus image import target/template/ubuntu-26.04-3.5.0.metadata.tar.xz \
+  target/template/ubuntu-26.04-3.5.0.qcow2 --alias ubuntu-26.04-3.5.0
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -694,8 +693,8 @@ is SHA-256 locked in `downloads.json`; offline assembly extracts only its static
 `codex` binary. No npm install script, optional dependency resolver, voice runtime,
 or download runs in the guest. The npm package metadata declares Apache-2.0;
 [upstream licence](https://github.com/openai/codex/blob/rust-v0.166.0/LICENSE)
-is retained in `assets/codex.LICENSE`. The same tag's upstream NOTICE is
-retained in `assets/codex.NOTICE`; both install under
+is retained in [`recipes/codex/codex.LICENSE`](../../recipes/codex/codex.LICENSE). The same tag's upstream NOTICE is
+retained in [`recipes/codex/codex.NOTICE`](../../recipes/codex/codex.NOTICE); both install under
 `/usr/share/doc/vegetableos/codex/`. All licence/notice/copyright files in the
 pinned npm archive (including its voice NOTICE and licences) are also retained
 there under `npm/`, even though those voice binaries are not installed.
@@ -706,7 +705,9 @@ Rust and JS repository dependencies are unchanged.
 
 `/usr/local/bin/codex` applies the root-owned `/etc/vegetableos/codex.toml`
 as CLI overrides so non-login launches also get the broker provider. It reads
-only the host-issued `VEG_TASK_TOKEN` capability; it ships no auth store, API key,
+only the host-issued task capability (read from `/run/veg-task-token` when
+`VEG_TASK_TOKEN` is absent, delivered at node task start with mode 0600 for
+UID/GID 1000); it ships no auth store, API key,
 ChatGPT login or provider secret. Provider/profile overrides and login are refused
 by the launcher. The VM firewall remains authoritative even if root bypasses it.
 `no_proxy` and `NO_PROXY` explicitly exclude the broker; inherited egress proxy
@@ -714,8 +715,8 @@ settings remain available for approved tool downloads. Hosted web search, image
 generation, plugins, telemetry, remote discovery and update checks are disabled.
 Select a host-allowlisted model with `--model` when the task template requires it.
 
-Run `python3 templates/ubuntu-26.04/test_codex.py` for config/pin checks and
-`python3 templates/ubuntu-26.04/test_codex.py --binary PATH` for the real CLI
+Run `python3 recipes/codex/test_codex.py` for config/pin checks and
+`python3 recipes/codex/test_codex.py --binary PATH` for the real CLI
 no-fallback test. The latter uses Linux x86-64 ptrace (including forked threads),
 a clean environment/home, a synthetic token and a fake broker returning 401.
 Other explicit IPv4/IPv6 destinations in connect, sendto, sendmsg and
@@ -726,6 +727,16 @@ pinned binary, not a replacement for the VM firewall. Only the broker
 address is substituted with loopback; the shipped provider options remain intact.
 This must pass on the pinned extracted binary before a version bump is accepted.
 
-Template **3.2.0** combines Codex 0.166.0 and its fixed broker provider with the
+Template **3.5.0** combines Codex 0.166.0 and its fixed broker provider with the
 tenant MCP, generated workspace instructions, sshd and T3 prerequisites. Both proxy
 bypass variables include the broker and loopback addresses.
+
+Codex installation is now defined in the [verified recipe catalog](../../recipes/README.md).
+The default image consumes that catalog offline; version, launcher protections and
+3.5.0 egress policy remain unchanged.
+
+
+Template 3.5.0 upgrades the workspace harness to OpenCode 2.2.5. See the
+[config migration and T3 0.1.6 compatibility evidence](../../docs/decisions/t3-workspace-agents.md#opencode-2-migration-t73).
+The signed refresh path supports workspaces from 3.3.0 and 3.4.0; their host
+configuration policies remain installed. The operator recipe is unchanged.

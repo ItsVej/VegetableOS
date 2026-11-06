@@ -314,6 +314,10 @@ fn unused(path: &Path) -> Result<(), String> {
         &["--no-act", "--json", path.to_str().ok_or("invalid path")?],
     )?)
     .map_err(|e| format!("wipefs: {e}"))?;
+    validate_signatures(&signatures)
+}
+
+fn validate_signatures(signatures: &serde_json::Value) -> Result<(), String> {
     if !signatures["signatures"]
         .as_array()
         .ok_or("wipefs signatures unavailable")?
@@ -454,7 +458,18 @@ fn usage() -> Result<(f64, f64), String> {
             "thin-pool metadata is smaller than the required 1 GiB reserve allocation".into(),
         );
     }
-    let metrics = (parse(&pool.data_percent)?, parse(&pool.metadata_percent)?);
+    // Reserve the full receiver ceilings, conservatively in addition to allocated extents.
+    let reserve: f64 = volumes
+        .iter()
+        .filter(|v| v.lv_name.trim().starts_with("veg-publisher-"))
+        .map(|v| parse(&v.lv_size))
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .sum();
+    let metrics = (
+        parse(&pool.data_percent)? + reserve / parse(&pool.lv_size)? * 100.0,
+        parse(&pool.metadata_percent)?,
+    );
     admission::evaluate(metrics.0, metrics.1)?;
     Ok(metrics)
 }
@@ -522,6 +537,27 @@ fn admit() -> Result<(), String> {
     Ok(())
 }
 
+// OpenOptions sets CLOEXEC atomically; explicit unlock also covers fork-before-exec.
+#[derive(Debug)]
+struct FileLock(fs::File);
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+fn file_lock(path: &Path) -> Result<FileLock, String> {
+    let lock = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| e.to_string())?;
+    lock.try_lock()
+        .map_err(|e| format!("pool operation already running: {e}"))?;
+    Ok(FileLock(lock))
+}
+
 pub fn run(args: &[String]) -> Result<(), String> {
     if crate::init::effective_uid()? != "0" {
         return Err("pool requires effective uid 0".into());
@@ -535,15 +571,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
     let dir = crate::workspace::runtime_directory()?;
     let lock = dir.join("pool.lock");
     crate::init::safe_path(&lock)?;
-    let lock = OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .write(true)
-        .mode(0o600)
-        .open(lock)
-        .map_err(|e| e.to_string())?;
-    lock.try_lock()
-        .map_err(|e| format!("pool operation already running: {e}"))?;
+    let _lock = file_lock(&lock)?;
     if args[0] == "ensure" {
         ensure(args.get(2).map(String::as_str))
     } else {
@@ -555,6 +583,23 @@ pub fn run(args: &[String]) -> Result<(), String> {
 /// metadata, in addition to P2T1's live gate. Snapshot data extents are shared.
 /// As for VM admission, unrelated running writers can consume space later.
 pub(crate) fn snapshot_admit() -> Result<(), String> {
+    headroom_admit(256.0 * 1024.0 * 1024.0)
+}
+
+// Reserve the requested data volume and config headroom, not the virtual root
+// ceiling. Roots are thin-provisioned; charging another 15 GiB would reject small
+// pools despite no corresponding allocation. Live usage gates remain authoritative.
+pub(crate) fn workspace_admit(size_gib: u64) -> Result<(), String> {
+    let size = u32::try_from(size_gib).map_err(|_| "workspace size overflow")?;
+    headroom_admit(f64::from(size) * 1024.0 * 1024.0 * 1024.0 + 256.0 * 1024.0 * 1024.0)
+}
+fn headroom_admit(data_bytes: f64) -> Result<(), String> {
+    storage_size(Some(data_bytes)).map(|_| ())
+}
+pub(crate) fn whole_machine_size() -> Result<u64, String> {
+    storage_size(None)
+}
+fn storage_size(requested: Option<f64>) -> Result<u64, String> {
     run(&["admit".into()])?;
     let v: serde_json::Value = serde_json::from_str(&output(
         "/usr/sbin/lvs",
@@ -565,7 +610,7 @@ pub(crate) fn snapshot_admit() -> Result<(), String> {
             "b",
             "--nosuffix",
             "--options",
-            "lv_name,lv_size,lv_metadata_size,data_percent,metadata_percent",
+            "lv_name,lv_size,lv_metadata_size,data_percent,metadata_percent,chunk_size",
             VG,
         ],
     )?)
@@ -590,18 +635,161 @@ pub(crate) fn snapshot_admit() -> Result<(), String> {
     if !data_size.is_finite() || !meta_size.is_finite() || data_size <= 0.0 || meta_size <= 0.0 {
         return Err("invalid pool size".into());
     }
-    admission::evaluate(n("data_percent")?, n("metadata_percent")?)?;
-    let data = n("data_percent")? + 256.0 * 1024.0 * 1024.0 / data_size * 100.0;
-    let meta = n("metadata_percent")? + 32.0 * 1024.0 * 1024.0 / meta_size * 100.0;
-    if admission::evaluate(data, meta)? == Admission::Refused {
-        return Err("POOL-REFUSED: snapshot pair headroom would reach 85%".into());
+    let data = n("data_percent")?;
+    let meta = n("metadata_percent")?;
+    let receivers = rows
+        .iter()
+        .filter(|v| {
+            v["lv_name"]
+                .as_str()
+                .is_some_and(|s| s.trim().starts_with("veg-publisher-"))
+        })
+        .map(|v| {
+            v["lv_size"]
+                .as_str()
+                .ok_or("missing receiver size")
+                .and_then(|s| s.trim().parse::<f64>().map_err(|_| "invalid receiver size"))
+        })
+        .collect::<Result<Vec<_>, _>>()?
+        .iter()
+        .sum::<f64>();
+    let chunk = row["chunk_size"]
+        .as_str()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| {
+            s.trim()
+                .parse::<f64>()
+                .map_err(|_| "invalid pool chunk size")
+        })
+        .transpose()?
+        .unwrap_or(65536.0);
+    let fits = |bytes| {
+        projected_admission(data, meta, data_size, meta_size, bytes + receivers, chunk)
+            .map(|v| v != Admission::Refused)
+    };
+    if let Some(bytes) = requested {
+        if !fits(bytes)? {
+            return Err("POOL-REFUSED: requested storage headroom would reach 85%".into());
+        }
+        return Ok(0);
     }
-    Ok(())
+    largest_workspace(fits)
+}
+fn largest_workspace(fits: impl Fn(f64) -> Result<bool, String>) -> Result<u64, String> {
+    let gib = 1024.0_f64.powi(3);
+    let mut low = 0_u32;
+    // Same representable ceiling as workspace_admit; every candidate uses the live projection.
+    let mut high = u32::MAX;
+    while low < high {
+        let mid = low + (high - low).div_ceil(2);
+        if fits(f64::from(mid) * gib + 256.0 * 1024.0 * 1024.0)? {
+            low = mid;
+        } else {
+            high = mid - 1;
+        }
+    }
+    if low == 0 {
+        return Err("Host reserve leaves less than the minimum 1 GiB workspace disk.".into());
+    }
+    Ok(u64::from(low))
+}
+
+fn projected_admission(
+    data: f64,
+    meta: f64,
+    data_size: f64,
+    meta_size: f64,
+    bytes: f64,
+    chunk_size: f64,
+) -> Result<Admission, String> {
+    admission::evaluate(data, meta)?;
+    if !chunk_size.is_finite() || chunk_size < 512.0 {
+        return Err("invalid pool chunk size".into());
+    }
+    if ![data_size, meta_size, bytes]
+        .iter()
+        .all(|v| v.is_finite() && *v > 0.0)
+    {
+        return Err("invalid pool projection".into());
+    }
+    // Charge all requested extents at 64 bytes per mapping, plus a 32 MiB floor.
+    // Unknown chunk sizes use 64 KiB, the conservative LVM default minimum.
+    let metadata_bytes = (bytes / chunk_size).ceil() * 64.0 + 32.0 * 1024.0 * 1024.0;
+    admission::evaluate(
+        (data + bytes / data_size * 100.0).min(100.0),
+        (meta + metadata_bytes / meta_size * 100.0).min(100.0),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    // lsblk normally rejects known filesystems earlier. Exercise the final
+    // wipefs guard independently, including unknown/malformed reports.
+    #[test]
+    fn wipefs_signatures_refuse_erasure() {
+        assert_eq!(
+            validate_signatures(&serde_json::json!({"signatures": []})),
+            Ok(())
+        );
+        assert_eq!(
+            validate_signatures(&serde_json::json!({"signatures": [{"type": "ext4"}]})),
+            Err("partition contains signatures; refusing to erase it".into())
+        );
+        for report in [
+            serde_json::json!({}),
+            serde_json::json!({"signatures": null}),
+        ] {
+            assert_eq!(
+                validate_signatures(&report),
+                Err("wipefs signatures unavailable".into())
+            );
+        }
+    }
+
+    #[test]
+    fn file_lock_releases_with_inherited_description_and_is_cloexec() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("test.lock");
+        let held = file_lock(&path).unwrap();
+        assert!(
+            rustix::io::fcntl_getfd(&held.0)
+                .unwrap()
+                .contains(rustix::io::FdFlags::CLOEXEC)
+        );
+        let inherited = held.0.try_clone().unwrap();
+        let probe = fs::File::open(&path).unwrap();
+        assert!(matches!(
+            probe.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(held);
+        assert!(probe.try_lock().is_ok());
+        drop(inherited);
+    }
+
+    #[test]
+    fn large_workspace_metadata_scales_with_chunk_size() {
+        let gib = 1024.0 * 1024.0 * 1024.0;
+        assert_eq!(
+            projected_admission(0.0, 40.0, 4096.0 * gib, 2.0 * gib, 1024.0 * gib, 65536.0).unwrap(),
+            Admission::Refused
+        );
+        assert_eq!(
+            projected_admission(0.0, 40.0, 4096.0 * gib, 2.0 * gib, 1024.0 * gib, 262_144.0)
+                .unwrap(),
+            Admission::Ready
+        );
+    }
+    #[test]
+    fn requested_size_counts_against_admission() {
+        let gib = 1024.0 * 1024.0 * 1024.0;
+        let project =
+            |size| projected_admission(70.0, 0.0, 100.0 * gib, gib, f64::from(size) * gib, 65536.0);
+        assert_eq!(project(4).unwrap(), Admission::Ready);
+        assert_eq!(project(15).unwrap(), Admission::Refused);
+        assert_eq!(project(1024).unwrap(), Admission::Refused);
+    }
     #[test]
     fn explicit_identity_only() {
         for bad in [
@@ -760,4 +948,25 @@ mod discovery_tests {
         d.blockdevices[0].children.push(duplicate);
         assert!(reserved(&d.blockdevices).is_err());
     }
+}
+
+/// Full receiver ceiling is admitted before creating any node-owned LV.
+pub(crate) fn publisher_admit() -> Result<(), String> {
+    headroom_admit(4.0 * 1024.0 * 1024.0 * 1024.0)
+}
+
+#[test]
+fn whole_size_is_maximal_below_both_thresholds() {
+    let gib = 1024.0_f64.powi(3);
+    let fits = |size| {
+        projected_admission(10.0, 0.0, 100.0 * gib, gib, size, 65536.0)
+            .map(|a| a != Admission::Refused)
+    };
+    let size = largest_workspace(fits).unwrap();
+    assert_eq!(size, 74);
+    assert!(fits(f64::from(u32::try_from(size).unwrap()) * gib + 256.0 * 1024.0 * 1024.0).unwrap());
+    assert!(
+        !fits(f64::from(u32::try_from(size + 1).unwrap()) * gib + 256.0 * 1024.0 * 1024.0).unwrap()
+    );
+    assert!(largest_workspace(|_| Ok(false)).is_err());
 }

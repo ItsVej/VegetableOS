@@ -1,0 +1,73 @@
+# Review of #VOBP7T2 (`d061e30` on `957ddc2`): not clean, two High findings to fix before merge
+
+The `vegbr-ci` fence generator itself is sound. The two High findings are both about proof: the controller can't show that a registration belongs to the allowed private repository, and the live `IT runner-escape` test can pass without ever testing the fence.
+
+**Tests I ran:** `CARGO_INCREMENTAL=0 cargo test -p veg-node --locked --offline` on this host. Everything passed: 131 unit tests plus 2 in `tests/fleet.rs`, including `net::runner_tests::fixed_runner_contract`. I did not run the Python tests or `bench.py`, because only cargo and read-only git were authorised. No live VM was run, so containment on real hardware is still unproven.
+
+## High
+
+1. **The registration credential is not tied to the repository that was checked** (`templates/runner/lifecycle.py:89-106`, `:108-109`).
+   - `repository_allowed(repository)` checks the `repository` argument the caller passes in. `validate_jit` never checks which repository the JIT config actually registers against.
+   - So a GARM org-level or public-repo pool (a misconfiguration, or T1 passing the wrong argument) passes the private-only refusal as long as the caller names an allowed repo. The handoff says this layer "enforces the repository refusal independently"; as written, it doesn't.
+   - **Fix:** require that the `.runner` settings' `gitHubUrl` equals `https://github.com/{repository}` exactly, so org-level URLs are rejected. Add a test where the JIT is for a different repo or the org.
+
+2. **The live denial checks can pass without touching the fence** (`templates/runner/bench.py:46-58`, `lifecycle.py:136`).
+   - The guest only gets `addr/24` on eth0, with no default route and DHCP off. A connection to a workspace, LAN or fleet-MCP address therefore fails in the guest's own routing table ("network unreachable") before any nftables rule is involved. `IT runner-escape` would report PASS even with no `veg_ci` tables at all.
+   - The existing itests add routes before probing (`xtask/itest/workspace.sh:162,243,262`, `egress.sh:236,283`).
+   - **Fix:** in the probe, as root, run `ip route replace default via 10.233.0.1` (and an IPv6 default via the device) before the denials. Read the `veg_ci` drop counters before and after to prove the drops happened there.
+   - The live check is also missing targets the contract asks for: another CI VM, host ports other than 4750/8444 on 10.233.0.1, the hub node API, 10.231.0.1:4750 and :8444, IPv6, a spoofed source address, and the proxy refusing a CONNECT to a host not on the allowlist or to an IP literal.
+
+## Medium
+
+3. **The host has no `gh`, and the GitHub credential behind it isn't specified** (`lifecycle.py:46`). `/usr/bin/gh` isn't in `image/Containerfile`, so every run fails closed on a real node. The authenticated `gh api` also means a new GitHub credential on whichever node runs Incus, with no stated location, scope or owner. Either specify it (host-only, read-only metadata), or move the repository check to the hub/GARM side and pass the node a verified result.
+
+4. **Two concurrent jobs can be given the same address** (`lifecycle.py:108-131`). The controller trusts the caller to pick an unused address, and nothing checks that live `ci-*` VMs aren't already using it. If Incus doesn't refuse a duplicate static `ipv4.address` on a bridge with DHCP off (I haven't verified either way), the host's ARP entry decides which VM receives proxy and broker replies. That could leak another job's broker bearer token. Check this under a lock against `incus list`, or let the controller allocate the address.
+
+## Low
+
+5. **The JIT credential lingers in the guest** (`guest.py:26`). Unlinking `/run/veg-runner-jit` doesn't remove the credential:
+   - It sits in the listener's argv (`/proc/<pid>/cmdline`) for the whole job.
+   - `Runner.Listener` also writes the decoded `.runner`, `.credentials` and `.credentials_rsaparams` files into `/opt/actions-runner`, owned by uid 1000, which is the same uid the job steps run as.
+
+   Because the credential is ephemeral (one job), the impact is limited, but the README's "consumes and unlinks" overstates it. Document that it stays readable by the job until the VM is destroyed.
+
+6. **Teardown edge cases** in `lifecycle.py`:
+   - `finally: destroy(name)` (`:163`) runs even when `incus init` failed. On a name collision, that would delete another runner's VM. The 48-bit name makes this negligible, but only destroy a VM this call created.
+   - A SIGTERM arriving during the `finally` aborts teardown. Ignore SIGTERM and SIGHUP while destroying.
+   - `created > now` treats a VM as expired (`:74`). If the clock steps backwards, the sweeper kills live jobs.
+   - The sweeper selects VMs by name pattern only. Also requiring `type == virtual-machine` and an eth0 on `vegbr-ci` would be a cheap guard against ever deleting a non-runner VM. Workspaces are named `ws-*`, so I see no current collision.
+
+7. **The NIC isn't configured like the workspace NIC** (`lifecycle.py:129-131`). The workspace NIC sets `security.port_isolation=true` and `ipv6.address=none` (`workspace.rs:112`); the runner NIC doesn't. The bridge `forward` drop already covers runner-to-runner traffic, so this is defence in depth only.
+
+8. **Runner service settings:**
+   - `veg-runner.service:8-11` sets proxy variables but no `NO_PROXY=10.233.0.1`. Broker calls from jobs will go to the CONNECT proxy, which denies IP literals. This matters for T3.
+   - The runner is pinned to 2.333.0 with updates disabled. GitHub stops assigning jobs to runners older than its supported window, so bumping the pin needs a documented cadence.
+
+9. **Test gaps:**
+   - The sweeper test uses Python's `isoformat()`, not Incus's nanosecond `...Z` timestamps. It parses on Python ≥ 3.11 but deserves a test using the real Incus format.
+   - The fixture mutation test only removes rules or expressions. Adding an extra accept rule is caught by the existing length check, but no test exercises that case.
+
+## Checked and fine
+
+- **Fence** (`net.rs:709-850`):
+  - It is generated from the workspace generator with no SSH exception.
+  - All 10 accept rules gained a `10.233.0.0/24` source/destination guard, and the fixture contains no leftover workspace names or addresses.
+  - It drops all bridge and inet `forward` traffic, and has drops on the `ci-*` tap names for traffic that bypasses the bridge chains.
+  - Only `10.233.0.1:{4750,8444}` and gateway ARP are admitted, so the real 10.231.0.1 services, the hub, the tunnel and the LAN aren't reachable.
+  - The bridge config and kernel addresses are pinned exactly, forwarding is off, and the table swap is one atomic nft transaction.
+  - The fixture is a real kernel-listing shape, and the mutation tests reject every removed rule or expression.
+- **Egress** (`host-egress.py`):
+  - It reuses the guard's exact-hostname matching, public-IPv4-only checks and numeric CONNECT, so DNS rebinding can't select a LAN or host service.
+  - The broker relay has a fixed destination and adds no credentials. The broker still authenticates with bearer tokens (`proxy.rs:164`).
+  - There's no fleet MCP route.
+- **Delivery and limits:**
+  - The JIT config goes over stdin via `incus file push` (mode 0600, root); none of it appears in instance config, cloud-init or the environment.
+  - Errors don't echo the payload, and the guest service's output goes to `null`.
+  - The six-hour cap matches GitHub's maximum job length.
+- **Artifacts and licences:** the runner tarball is SHA-256 pinned and fetched over HTTPS only, and the base template version is asserted. Assembly runs offline in Docker with `--network none` and `--pull=never`, and `extractall(filter='data')` is used. Actions runner is MIT, built into the owner's own image and not redistributed (decision 52).
+- **Deferred to T3:** job-token scope (`contents: read`, no OIDC, `persist-credentials: false`) is enforced by T3's workflow policy, which matches the plan.
+
+**Process:**
+- The commit also touches `main.rs`, `xtask/src/itest.rs` and `scripts/runner-vm.test.mjs`, which are outside the plan's "Changed" list; these are small and justified.
+- `reviews/p7/VOBP7T2.md` doesn't exist yet.
+- The live `IT runner-escape` and the VM-is-gone check are still outstanding, and the live run only proves anything once finding 2 is fixed.

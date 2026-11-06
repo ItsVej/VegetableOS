@@ -1,0 +1,67 @@
+[Unit]
+Description=Vej consent-gated shadow scoring and attention routing
+After=network.target veg-broker.service vegetableos-hub-prepare.service
+ConditionKernelCommandLine=!veg.install
+ConditionPathExists=/etc/vegetableos/vej/key
+ConditionPathExists=/etc/vegetableos/vej/config.json
+ConditionPathExists=/etc/vegetableos/vej/consent
+StartLimitIntervalSec=60
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=veg-vej
+Group=veg-vej
+LoadCredential=key:/etc/vegetableos/vej/key
+SupplementaryGroups=veg-hub
+ExecStart=/usr/bin/veg-vej serve
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=2s
+StateDirectory=vegetableos-vej
+StateDirectoryMode=0700
+RuntimeDirectory=vegetableos-vej
+RuntimeDirectoryMode=0750
+ExecStartPre=+/usr/bin/chown veg-vej:veg-hub /run/vegetableos-vej
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivatePIDs=yes
+PrivateIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Owner supplies literal Pea addresses in an explicit IPAddressAllow drop-in.
+IPAddressDeny=any
+MemoryMax=128M
+TasksMax=16
+LimitNOFILE=128
+# Only filtered export directories; no live SQLite inode or WAL mounts.
+TemporaryFileSystem=/run:ro /etc:ro /var/lib:ro
+BindPaths=/run/vegetableos-vej /var/lib/vegetableos-vej
+BindReadOnlyPaths=%d /etc/vegetableos/vej
+BindReadOnlyPaths=/etc/passwd /etc/hosts -/etc/nsswitch.conf -/etc/pki -/etc/ssl/certs
+BindReadOnlyPaths=-/var/lib/vegetableos-vej-spool
+InaccessiblePaths=/etc/vegetableos/vej/key -/etc/cloudflared -/run/incus -/run/dbus -/run/vegetableos-node-control -/run/vegetableos-node-tenant
+
+[Install]
+WantedBy=multi-user.target
+
+# The live directory is public configuration; the secret key is credential-only.

@@ -67,6 +67,270 @@
         },
         "type": "array"
       },
+      "InstructionEdit": {
+        "additionalProperties": false,
+        "properties": {
+          "agents": {
+            "maxLength": 65536,
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "additionalProperties": false,
+              "properties": {
+                "commit": {
+                  "pattern": "^[a-f0-9]{40}$",
+                  "type": "string"
+                },
+                "enabled": {
+                  "type": "boolean"
+                },
+                "excluded_workspaces": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 256,
+                  "type": "array"
+                },
+                "name": {
+                  "maxLength": 64,
+                  "type": "string"
+                },
+                "repo": {
+                  "type": "string"
+                },
+                "subpath": {
+                  "type": "string"
+                },
+                "workspaces": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "maxItems": 256,
+                  "type": ["array", "null"]
+                }
+              },
+              "required": ["name", "repo", "subpath", "commit", "enabled"],
+              "type": "object"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "workspace_agents": {
+            "additionalProperties": {
+              "maxLength": 65536,
+              "type": "string"
+            },
+            "maxProperties": 256,
+            "type": "object"
+          },
+          "workspace_mcp": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "env_names": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 1,
+                        "type": "array"
+                      },
+                      "sse": {
+                        "type": "boolean"
+                      },
+                      "type": {
+                        "const": "remote"
+                      },
+                      "url": {
+                        "maxLength": 512,
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "url"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "args": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      "command": {
+                        "maxLength": 240,
+                        "type": "string"
+                      },
+                      "env_names": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      "type": {
+                        "const": "stdio"
+                      }
+                    },
+                    "required": ["type", "command"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "package": {
+                        "enum": ["clock", "workspace-info"],
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "catalog"
+                      }
+                    },
+                    "required": ["type", "package"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "maxProperties": 16,
+              "type": "object"
+            },
+            "maxProperties": 256,
+            "type": "object"
+          }
+        },
+        "required": ["agents", "skills"],
+        "type": "object"
+      },
+      "Instructions": {
+        "properties": {
+          "agents": {
+            "type": "string"
+          },
+          "machines": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "mcp_catalog": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "skills": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "store_error": {
+            "type": ["string", "null"]
+          },
+          "workspace_agents": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object"
+          },
+          "workspace_mcp": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "oneOf": [
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "env_names": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 1,
+                        "type": "array"
+                      },
+                      "sse": {
+                        "type": "boolean"
+                      },
+                      "type": {
+                        "const": "remote"
+                      },
+                      "url": {
+                        "maxLength": 512,
+                        "type": "string"
+                      }
+                    },
+                    "required": ["type", "url"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "args": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      "command": {
+                        "maxLength": 240,
+                        "type": "string"
+                      },
+                      "env_names": {
+                        "items": {
+                          "type": "string"
+                        },
+                        "maxItems": 32,
+                        "type": "array"
+                      },
+                      "type": {
+                        "const": "stdio"
+                      }
+                    },
+                    "required": ["type", "command"],
+                    "type": "object"
+                  },
+                  {
+                    "additionalProperties": false,
+                    "properties": {
+                      "package": {
+                        "enum": ["clock", "workspace-info"],
+                        "type": "string"
+                      },
+                      "type": {
+                        "const": "catalog"
+                      }
+                    },
+                    "required": ["type", "package"],
+                    "type": "object"
+                  }
+                ]
+              },
+              "maxProperties": 16,
+              "type": "object"
+            },
+            "maxProperties": 256,
+            "type": "object"
+          }
+        },
+        "required": ["agents", "skills", "machines", "revision"],
+        "type": "object"
+      },
       "OpenAPI": {
         "properties": {
           "components": {
@@ -172,6 +436,9 @@
             "canonical": {
               "$ref": "#/components/schemas/Pending"
             },
+            "expired": {
+              "type": "boolean"
+            },
             "node": {
               "type": "string"
             }
@@ -199,11 +466,6 @@
         },
         "required": ["status"],
         "type": "object"
-      },
-      "Template": {
-        "additionalProperties": true,
-        "description": "Owner-defined JSON task template; the entire object is passkey-bound",
-        "type": "object"
       }
     },
     "securitySchemes": {
@@ -220,7 +482,7 @@
     }
   },
   "info": {
-    "description": "Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens.",
+    "description": "Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. Adopted nodes use a certificate-bound polling relay; unknown and offline nodes fail closed. Thaw retains revoked tokens.",
     "title": "VegetableOS owner API",
     "version": "0.1.0"
   },
@@ -354,6 +616,1160 @@
         "summary": "GET /owner/completions"
       }
     },
+    "/owner/instructions": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instructions"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/instructions"
+      },
+      "post": {
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstructionEdit"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Instructions"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/instructions"
+      }
+    },
+    "/owner/ledgers": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/ledgers"
+      }
+    },
+    "/owner/metrics": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "properties": {
+                      "last_seen": {
+                        "type": "integer"
+                      },
+                      "node": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["node", "last_seen"],
+                    "type": "object"
+                  },
+                  "maxItems": 16,
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/metrics"
+      }
+    },
+    "/owner/models": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Redacted hub-only provider accounts and live model discovery; never credentials.",
+                  "properties": {
+                    "accounts": {
+                      "items": {
+                        "properties": {
+                          "health": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "provider": {
+                            "enum": [
+                              "codex",
+                              "claude",
+                              "anthropic",
+                              "antigravity",
+                              "kimi",
+                              "kimi-ai",
+                              "xai",
+                              "meta"
+                            ]
+                          },
+                          "quota": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["provider", "name"],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "models": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "models_available": {
+                      "type": "boolean"
+                    },
+                    "providers": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": ["accounts", "models", "models_available", "providers"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/models"
+      }
+    },
+    "/owner/models/remove": {
+      "post": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "state": {
+                      "const": "signed-out"
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/models/remove"
+      }
+    },
+    "/owner/nodes": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "additionalProperties": true,
+                    "type": "object"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes"
+      }
+    },
+    "/owner/nodes/{node}/github-connect": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "action": {
+                    "enum": ["start", "convert", "prepare", "status", "bind", "unbind"],
+                    "type": "string"
+                  },
+                  "code": {
+                    "type": "string"
+                  },
+                  "organization": {
+                    "maxLength": 39,
+                    "type": "string"
+                  },
+                  "repository": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "workspace": {
+                    "type": "string"
+                  }
+                },
+                "required": ["action"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Public manifest form, canonical pending operation, or redacted connection status. Never contains App credentials or tokens.",
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/Pending"
+                    },
+                    {
+                      "properties": {
+                        "action": {
+                          "type": "string"
+                        },
+                        "manifest": {
+                          "additionalProperties": true,
+                          "type": "object"
+                        }
+                      },
+                      "required": ["action", "manifest"],
+                      "type": "object"
+                    },
+                    {
+                      "additionalProperties": true,
+                      "properties": {
+                        "connection": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "state": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["state", "connection", "reason"],
+                      "type": "object"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/github-connect"
+      }
+    },
+    "/owner/nodes/{node}/metrics": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "active_alerts": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": ["integer", "null"]
+                          },
+                          "last_seen": {
+                            "description": "Last reporting time at the start of an active outage.",
+                            "type": ["integer", "null"]
+                          },
+                          "metrics": {
+                            "additionalProperties": {
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "type": "object"
+                          },
+                          "node": {
+                            "type": "string"
+                          },
+                          "observed_at": {
+                            "description": "Start time; null for legacy active alerts whose history has expired.",
+                            "type": ["integer", "null"]
+                          },
+                          "rule": {
+                            "description": "Includes historical retired rules; spending alerts are no longer generated (decision 64)",
+                            "enum": [
+                              "snapshots_stale",
+                              "on_battery",
+                              "battery_low",
+                              "pool",
+                              "memory_pressure",
+                              "spend_near_ceiling",
+                              "stuck_vm",
+                              "node_offline"
+                            ],
+                            "type": "string"
+                          },
+                          "workspace": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "node",
+                          "workspace",
+                          "rule",
+                          "observed_at",
+                          "metrics",
+                          "last_seen"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "alerts": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "node": {
+                            "type": "string"
+                          },
+                          "observed_at": {
+                            "type": "integer"
+                          },
+                          "rule": {
+                            "enum": [
+                              "snapshots_stale",
+                              "on_battery",
+                              "battery_low",
+                              "snapshots_stale_recovered",
+                              "on_battery_recovered",
+                              "battery_low_recovered",
+                              "pool",
+                              "memory_pressure",
+                              "spend_near_ceiling",
+                              "stuck_vm",
+                              "node_offline",
+                              "node_recovered",
+                              "pool_recovered",
+                              "memory_pressure_recovered",
+                              "spend_near_ceiling_recovered",
+                              "stuck_vm_recovered"
+                            ],
+                            "type": "string"
+                          },
+                          "workspace": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["id", "node", "workspace", "rule", "observed_at"],
+                        "type": "object"
+                      },
+                      "maxItems": 256,
+                      "type": "array"
+                    },
+                    "node": {
+                      "type": "string"
+                    },
+                    "points": {
+                      "items": {
+                        "properties": {
+                          "metrics": {
+                            "additionalProperties": {
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "type": "object"
+                          },
+                          "observed_at": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": ["observed_at", "metrics"],
+                        "type": "object"
+                      },
+                      "maxItems": 2016,
+                      "type": "array"
+                    },
+                    "trust": {
+                      "const": "untrusted"
+                    },
+                    "workspace": {
+                      "type": ["string", "null"]
+                    },
+                    "workspaces": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 32,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "node",
+                    "workspace",
+                    "trust",
+                    "points",
+                    "workspaces",
+                    "alerts",
+                    "active_alerts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes/{node}/metrics"
+      }
+    },
+    "/owner/nodes/{node}/model-login": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Ephemeral owner-session-only device code. Never persist, cache or log.",
+                  "properties": {
+                    "callback": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": ["idle", "waiting", "verified", "failed", "expired"]
+                    },
+                    "url": {
+                      "description": "Allowlisted provider authorization URL",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes/{node}/model-login"
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "provider",
+            "schema": {
+              "default": "codex",
+              "enum": ["codex", "claude", "antigravity", "kimi", "kimi-ai", "xai", "meta"]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Ephemeral owner-session-only device code. Never persist, cache or log.",
+                  "properties": {
+                    "callback": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": ["idle", "waiting", "verified", "failed", "expired"]
+                    },
+                    "url": {
+                      "description": "Allowlisted provider authorization URL",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/model-login"
+      }
+    },
+    "/owner/nodes/{node}/model-login/callback": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "url": {
+                    "maxLength": 4096,
+                    "type": "string"
+                  }
+                },
+                "required": ["url"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Ephemeral owner-session-only device code. Never persist, cache or log.",
+                  "properties": {
+                    "callback": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": ["idle", "waiting", "verified", "failed", "expired"]
+                    },
+                    "url": {
+                      "description": "Allowlisted provider authorization URL",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/model-login/callback"
+      }
+    },
+    "/owner/nodes/{node}/model-login/cancel": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "Ephemeral owner-session-only device code. Never persist, cache or log.",
+                  "properties": {
+                    "callback": {
+                      "type": "boolean"
+                    },
+                    "code": {
+                      "type": "string"
+                    },
+                    "expires_in": {
+                      "type": "integer"
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "state": {
+                      "enum": ["idle", "waiting", "verified", "failed", "expired"]
+                    },
+                    "url": {
+                      "description": "Allowlisted provider authorization URL",
+                      "type": "string"
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/model-login/cancel"
+      }
+    },
+    "/owner/nodes/{node}/model-route": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pending"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/model-route"
+      }
+    },
     "/owner/nodes/{node}/panic": {
       "post": {
         "parameters": [
@@ -420,7 +1836,7 @@
         "summary": "POST /owner/nodes/{node}/panic"
       }
     },
-    "/owner/nodes/{node}/templates": {
+    "/owner/nodes/{node}/paused-tasks": {
       "get": {
         "parameters": [
           {
@@ -437,8 +1853,82 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "additionalProperties": {
-                    "$ref": "#/components/schemas/Template"
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes/{node}/paused-tasks"
+      }
+    },
+    "/owner/nodes/{node}/start-work": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "description": "Host-computed defaults, capacity, workspaces and setup guidance. Contains no credentials.",
+                  "properties": {
+                    "frozen": {
+                      "description": "Read-only node containment state. Null or missing means unknown; keep Thaw reachable.",
+                      "type": ["boolean", "null"]
+                    }
                   },
                   "type": "object"
                 }
@@ -486,23 +1976,15 @@
             "OwnerSession": []
           }
         ],
-        "summary": "GET /owner/nodes/{node}/templates"
+        "summary": "GET /owner/nodes/{node}/start-work"
       }
     },
-    "/owner/nodes/{node}/templates/{name}": {
+    "/owner/nodes/{node}/t3-connect": {
       "post": {
         "parameters": [
           {
             "in": "path",
             "name": "node",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "name",
             "required": true,
             "schema": {
               "type": "string"
@@ -513,7 +1995,17 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/Template"
+                "additionalProperties": false,
+                "properties": {
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "workspace": {
+                    "type": "string"
+                  }
+                },
+                "required": ["workspace", "enabled"],
+                "type": "object"
               }
             }
           },
@@ -553,17 +2045,79 @@
             },
             "description": "Node rejected operation or containment incomplete"
           },
-          "413": {
-            "description": "JSON extraction rejected request"
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/t3-connect"
+      }
+    },
+    "/owner/nodes/{node}/tasks/{task}/clear-pause": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
           },
-          "415": {
-            "description": "JSON extraction rejected request"
+          {
+            "in": "path",
+            "name": "task",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pending"
+                }
+              }
+            },
+            "description": "Success"
           },
-          "422": {
-            "description": "JSON extraction rejected request"
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
           },
-          "429": {
-            "description": "Pending queue full"
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
           },
           "503": {
             "content": {
@@ -582,7 +2136,7 @@
             "OwnerSession": []
           }
         ],
-        "summary": "POST /owner/nodes/{node}/templates/{name}"
+        "summary": "POST /owner/nodes/{node}/tasks/{task}/clear-pause"
       }
     },
     "/owner/nodes/{node}/thaw": {
@@ -652,6 +2206,1097 @@
           }
         ],
         "summary": "POST /owner/nodes/{node}/thaw"
+      }
+    },
+    "/owner/nodes/{node}/workspace-delete": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "workspace": {
+                    "type": "string"
+                  }
+                },
+                "required": ["workspace"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pending"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/workspace-delete"
+      }
+    },
+    "/owner/nodes/{node}/workspaces": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "memory_gib": {
+                    "maximum": 256,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "name": {
+                    "pattern": "^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$",
+                    "type": "string"
+                  },
+                  "size_gib": {
+                    "maximum": 1024,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "t3_connect": {
+                    "description": "Explicit owner choice; checked by default in Canopy. Bound into the creation passkey approval.",
+                    "type": "boolean"
+                  },
+                  "template": {
+                    "type": "string"
+                  },
+                  "vcpu": {
+                    "maximum": 64,
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "whole_machine": {
+                    "default": false,
+                    "description": "Node computes fixed sizes, reserves host headroom and binds them into the creation approval.",
+                    "type": "boolean"
+                  }
+                },
+                "required": ["name", "template", "size_gib", "vcpu", "memory_gib", "t3_connect"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pending"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/workspaces"
+      }
+    },
+    "/owner/nodes/{node}/workspaces/{name}/network": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "policy": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "internet": {
+                          "type": "boolean"
+                        },
+                        "local_network": {
+                          "type": "boolean"
+                        },
+                        "other_workspaces": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["other_workspaces", "local_network", "internet"],
+                      "type": "object"
+                    },
+                    "restart_required": {
+                      "type": "boolean"
+                    },
+                    "rules": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "workspace": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["workspace", "policy"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes/{node}/workspaces/{name}/network"
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "internet": {
+                    "type": "boolean"
+                  },
+                  "local_network": {
+                    "type": "boolean"
+                  },
+                  "other_workspaces": {
+                    "type": "boolean"
+                  }
+                },
+                "required": ["other_workspaces", "local_network", "internet"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "policy": {
+                      "additionalProperties": false,
+                      "properties": {
+                        "internet": {
+                          "type": "boolean"
+                        },
+                        "local_network": {
+                          "type": "boolean"
+                        },
+                        "other_workspaces": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["other_workspaces", "local_network", "internet"],
+                      "type": "object"
+                    },
+                    "restart_required": {
+                      "type": "boolean"
+                    },
+                    "rules": {
+                      "items": {
+                        "additionalProperties": true,
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "workspace": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["workspace", "policy"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/workspaces/{name}/network"
+      }
+    },
+    "/owner/nodes/{node}/workspaces/{name}/start": {
+      "post": {
+        "description": "Owner session only. Operates an existing approved workspace without widening its envelope. Not available through fleet MCP.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "const": "ok"
+                    },
+                    "workspace": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["status", "workspace"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "404": {
+            "description": "Workspace not found"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Closed owner-safe message: busy, already running, or refused"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/workspaces/{name}/start"
+      }
+    },
+    "/owner/nodes/{node}/workspaces/{name}/stop": {
+      "post": {
+        "description": "Owner session only. Operates an existing approved workspace without widening its envelope. Not available through fleet MCP.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "status": {
+                      "const": "ok"
+                    },
+                    "workspace": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["status", "workspace"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "404": {
+            "description": "Workspace not found"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Closed owner-safe message: busy, already running, or refused"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/workspaces/{name}/stop"
+      }
+    },
+    "/owner/nodes/{node}/workspaces/{name}/t3-login": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "description": "Ephemeral initiating-owner-session-only T3 login. Never cache, persist or log.",
+                  "properties": {
+                    "code": {
+                      "type": ["string", "null"]
+                    },
+                    "reason": {
+                      "type": ["string", "null"]
+                    },
+                    "state": {
+                      "enum": ["idle", "waiting", "connected", "failed", "expired", "cancelling"]
+                    },
+                    "url": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes/{node}/workspaces/{name}/t3-login"
+      },
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "description": "Ephemeral initiating-owner-session-only T3 login. Never cache, persist or log.",
+                  "properties": {
+                    "code": {
+                      "type": ["string", "null"]
+                    },
+                    "reason": {
+                      "type": ["string", "null"]
+                    },
+                    "state": {
+                      "enum": ["idle", "waiting", "connected", "failed", "expired", "cancelling"]
+                    },
+                    "url": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/workspaces/{name}/t3-login"
+      }
+    },
+    "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel": {
+      "post": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "description": "Ephemeral initiating-owner-session-only T3 login. Never cache, persist or log.",
+                  "properties": {
+                    "code": {
+                      "type": ["string", "null"]
+                    },
+                    "reason": {
+                      "type": ["string", "null"]
+                    },
+                    "state": {
+                      "enum": ["idle", "waiting", "connected", "failed", "expired", "cancelling"]
+                    },
+                    "url": {
+                      "type": ["string", "null"]
+                    }
+                  },
+                  "required": ["state"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/nodes/{node}/workspaces/{name}/t3-login/cancel"
+      }
+    },
+    "/owner/nodes/{node}/workspaces/{workspace}/metrics": {
+      "get": {
+        "parameters": [
+          {
+            "in": "path",
+            "name": "node",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "workspace",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "active_alerts": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": ["integer", "null"]
+                          },
+                          "last_seen": {
+                            "description": "Last reporting time at the start of an active outage.",
+                            "type": ["integer", "null"]
+                          },
+                          "metrics": {
+                            "additionalProperties": {
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "type": "object"
+                          },
+                          "node": {
+                            "type": "string"
+                          },
+                          "observed_at": {
+                            "description": "Start time; null for legacy active alerts whose history has expired.",
+                            "type": ["integer", "null"]
+                          },
+                          "rule": {
+                            "description": "Includes historical retired rules; spending alerts are no longer generated (decision 64)",
+                            "enum": [
+                              "snapshots_stale",
+                              "on_battery",
+                              "battery_low",
+                              "pool",
+                              "memory_pressure",
+                              "spend_near_ceiling",
+                              "stuck_vm",
+                              "node_offline"
+                            ],
+                            "type": "string"
+                          },
+                          "workspace": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "node",
+                          "workspace",
+                          "rule",
+                          "observed_at",
+                          "metrics",
+                          "last_seen"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
+                    },
+                    "alerts": {
+                      "items": {
+                        "properties": {
+                          "id": {
+                            "type": "integer"
+                          },
+                          "node": {
+                            "type": "string"
+                          },
+                          "observed_at": {
+                            "type": "integer"
+                          },
+                          "rule": {
+                            "enum": [
+                              "snapshots_stale",
+                              "on_battery",
+                              "battery_low",
+                              "snapshots_stale_recovered",
+                              "on_battery_recovered",
+                              "battery_low_recovered",
+                              "pool",
+                              "memory_pressure",
+                              "spend_near_ceiling",
+                              "stuck_vm",
+                              "node_offline",
+                              "node_recovered",
+                              "pool_recovered",
+                              "memory_pressure_recovered",
+                              "spend_near_ceiling_recovered",
+                              "stuck_vm_recovered"
+                            ],
+                            "type": "string"
+                          },
+                          "workspace": {
+                            "type": "string"
+                          }
+                        },
+                        "required": ["id", "node", "workspace", "rule", "observed_at"],
+                        "type": "object"
+                      },
+                      "maxItems": 256,
+                      "type": "array"
+                    },
+                    "node": {
+                      "type": "string"
+                    },
+                    "points": {
+                      "items": {
+                        "properties": {
+                          "metrics": {
+                            "additionalProperties": {
+                              "minimum": 0,
+                              "type": "number"
+                            },
+                            "type": "object"
+                          },
+                          "observed_at": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": ["observed_at", "metrics"],
+                        "type": "object"
+                      },
+                      "maxItems": 2016,
+                      "type": "array"
+                    },
+                    "trust": {
+                      "const": "untrusted"
+                    },
+                    "workspace": {
+                      "type": ["string", "null"]
+                    },
+                    "workspaces": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "maxItems": 32,
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "node",
+                    "workspace",
+                    "trust",
+                    "points",
+                    "workspaces",
+                    "alerts",
+                    "active_alerts"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/nodes/{node}/workspaces/{workspace}/metrics"
       }
     },
     "/owner/openapi.json": {
@@ -728,6 +3373,219 @@
         "summary": "POST /owner/panic"
       }
     },
+    "/owner/passkey": {
+      "post": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/passkey"
+      }
+    },
+    "/owner/push": {
+      "get": {
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "deliveryFailures": {
+                      "minimum": 0,
+                      "type": "integer"
+                    },
+                    "devices": {
+                      "items": {
+                        "type": "string"
+                      },
+                      "type": "array"
+                    },
+                    "publicKey": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["publicKey", "devices", "deliveryFailures"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Push settings"
+          },
+          "400": {
+            "description": "Invalid subscription"
+          },
+          "403": {
+            "description": "Owner passkey session required"
+          },
+          "503": {
+            "description": "Busy, retry"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ]
+      },
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "endpoint": {
+                    "type": "string"
+                  },
+                  "keys": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "auth": {
+                        "type": "string"
+                      },
+                      "p256dh": {
+                        "type": "string"
+                      }
+                    },
+                    "required": ["p256dh", "auth"],
+                    "type": "object"
+                  }
+                },
+                "required": ["endpoint", "keys"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Push settings"
+          },
+          "400": {
+            "description": "Invalid subscription"
+          },
+          "403": {
+            "description": "Owner passkey session required"
+          },
+          "503": {
+            "description": "Busy, retry"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ]
+      }
+    },
+    "/owner/push/revoke": {
+      "post": {
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  }
+                },
+                "required": ["id"],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Push settings"
+          },
+          "400": {
+            "description": "Invalid subscription"
+          },
+          "403": {
+            "description": "Owner passkey session required"
+          },
+          "503": {
+            "description": "Busy, retry"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ]
+      }
+    },
     "/owner/status": {
       "get": {
         "parameters": [],
@@ -780,6 +3638,145 @@
           }
         ],
         "summary": "GET /owner/tasks"
+      }
+    },
+    "/owner/updates": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/updates"
+      },
+      "post": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/updates"
+      }
+    },
+    "/owner/updates/packages": {
+      "post": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Result"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/updates/packages"
       }
     }
   },

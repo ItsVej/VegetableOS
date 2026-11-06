@@ -1,0 +1,14 @@
+[Unit]
+Description=Retire removed Assistant host adapters without deleting data
+# Only the hub needs this first. Ordering it before the node-control socket created a
+# cycle with basic.target (sockets start before basic.target), and systemd then dropped jobs.
+Before=vegetableos-hub.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/veg-retire-assistant
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

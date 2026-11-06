@@ -80,6 +80,7 @@ incus file push downloads.json template-smoke/run/
 while IFS= read -r archive; do
     incus file push "$archive" template-smoke/run/
 done < <(jq -r '.artifacts[] | select(.browser == "playwright" or .browser == "playwright-core") | .name' downloads.json)
+incus file push public-credential-artifacts.json template-smoke/run/
 incus exec template-smoke -- python3 - < smoke.py
 # No persistent task data: deterministic teardown does not depend on guest ACPI.
 incus stop template-smoke --force
@@ -88,6 +89,12 @@ incus image delete "$alias"
 incus profile delete template-offline
 cd /
 umount /run/template-input
+# Retained receiver ledgers are outside disposable workspace fixtures.
+publisher_lvs=$(lvs --noheadings -o lv_name,lv_tags 2>/dev/null) || exit 1
+if printf '%s' "$publisher_lvs" | grep -Eq 'veg-publisher-|vegetableos[.]publisher'; then
+  echo 'REFUSED: retained publisher storage; export and manually remove it first' >&2
+  exit 1
+fi
 incus storage delete workspaces
 ! vgs veg-workspaces >/dev/null 2>&1
 systemctl stop incus.service incus.socket

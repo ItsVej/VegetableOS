@@ -36,8 +36,9 @@ processes cannot authenticate; guests never receive either credential class.
 Management secret is empty, remote management and the panel are disabled. No
 management password/environment is passed to the container. No alternate API-key
 providers are configured, and non-Codex OAuth channels exclude every model.
-Before every start the checker verifies the entire config against the immutable
-template and rejects any credential file whose type is not Codex. The no-plugin
+Before every start the checker regenerates the config from the immutable template
+plus the local key when it differs (for example after an OS update ships a new
+template; a running adapter picks it up on its next restart) and rejects any credential file whose type is not Codex. The no-plugin
 binary prevents provider plugins. Do not import other providers' stores. Root
 can change policy and is outside the guest threat boundary.
 
@@ -62,6 +63,11 @@ Tmpfiles creates both adapter directories root:root 0700 before service startup.
 The mandatory key bind intentionally refuses broker startup before owner login; it injects and redacts only the local
 proxy client key. Its ledger contains route decisions/reservations, never keys
 or provider output. Embedded catalogs avoid background catalog downloads.
+CLIProxyAPI writes per-request error logs, including request headers (with the
+`Authorization` key) and bodies, under `WRITABLE_PATH`, or otherwise into the
+token store, where they also fail the boot check. The container sets
+`WRITABLE_PATH=/tmp` on its read-only root (`--read-only-tmpfs=false`), so error
+logs are never persisted; image checks pin all three settings.
 
 ## Owner device login on the hub
 
@@ -94,17 +100,19 @@ justify the v8 layout and empty-secret management disablement. JSON is used as
 valid YAML to make deterministic template verification possible with host jq.
 
 After successful login, edit the existing root:root 0600 broker configuration
-`/etc/vegetableos/broker.json` locally, retaining all quota and workspace settings:
+`/etc/vegetableos/broker/config.json` locally, retaining all quota and workspace settings:
 
 ```json
 {
   "route": "subscription",
   "upstream": "http://127.0.0.1:8317",
   "credential_file": "/var/lib/vegetableos/cliproxyapi/broker-key",
-  "models": ["gpt-5-codex"],
+  "models": ["gpt-6.1-sol"],
   "price_micros": 0
 }
 ```
+
+The broker’s configured models must include `gpt-6.1-sol` for fleet runner reviews.
 
 This is a field fragment, not a complete broker config. Select only models the
 subscription actually supports. The broker restricts models to OpenAI names,

@@ -1,0 +1,29 @@
+[default]
+callback_url = "http://127.0.0.1:9997"
+metadata_url = "http://127.0.0.1:9997"
+enable_webhook_management = false
+debug_server = false
+[logging]
+enable_log_streamer = false
+log_level = "info"
+[jwt_auth]
+secret = "REPLACE_WITH_RANDOM_SECRET"
+time_to_live = "1h"
+[apiserver]
+bind = "127.0.0.1"
+port = 9997
+use_tls = false
+[apiserver.webui]
+enable = false
+[database]
+backend = "sqlite3"
+passphrase = "REPLACE_WITH_32_RANDOM_CHARACTERS"
+[database.sqlite3]
+db_file = "/state/garm.db"
+[[provider]]
+name = "incus-admitted"
+provider_type = "external"
+disable_jit_config = false
+[provider.external]
+provider_executable = "/opt/provider.sh"
+config_file = "" # custom host adapter; no Incus config in GARM

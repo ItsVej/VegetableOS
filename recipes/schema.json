@@ -1,0 +1,276 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "VegetableOS recipe",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.-]+$"
+    },
+    "version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.-]+$"
+    },
+    "egress": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9.-]+:[1-9][0-9]{0,4}$"
+      }
+    },
+    "ports": {
+      "type": "array",
+      "items": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 65535
+      }
+    },
+    "credential_types": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.-]+$"
+      }
+    },
+    "skills": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "mcp": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128,
+        "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.-]+$"
+      }
+    },
+    "installer": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.-]+$"
+    },
+    "artifacts": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "url", "sha256"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "^(?!\\.{1,2}$)[A-Za-z0-9_.-]+$"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "string",
+                "pattern": "^https://[^/@#?\\s]+(?:/[^#?\\s]*)?$"
+              }
+            ]
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          }
+        }
+      }
+    },
+    "licenses": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["component", "license"],
+        "properties": {
+          "component": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "PostgreSQL",
+              "Apache-2.0",
+              "MIT",
+              "BSD-2-Clause",
+              "BSD-3-Clause",
+              "ISC",
+              "0BSD",
+              "Unlicense",
+              "MPL-2.0",
+              "MPL-1.1",
+              "LGPL-2.0-only",
+              "LGPL-2.0-or-later",
+              "LGPL-2.1-only",
+              "LGPL-2.1-or-later",
+              "LGPL-3.0-only",
+              "LGPL-3.0-or-later",
+              "GPL-2.0-only",
+              "GPL-2.0-or-later",
+              "GPL-3.0-only",
+              "GPL-3.0-or-later",
+              "AGPL-3.0-only",
+              "AGPL-3.0-or-later",
+              "Zlib",
+              "BSL-1.0",
+              "Artistic-2.0",
+              "EPL-2.0"
+            ]
+          }
+        }
+      }
+    },
+    "runtime": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "vcpu",
+            "memory_gib",
+            "disk_gib",
+            "bridge",
+            "reserved_address",
+            "ingress_ports",
+            "guest_docker_override"
+          ],
+          "properties": {
+            "vcpu": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 64
+            },
+            "memory_gib": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256
+            },
+            "disk_gib": {
+              "type": "integer",
+              "minimum": 12,
+              "maximum": 2048
+            },
+            "bridge": {
+              "enum": ["workspace", "operator", "bot"]
+            },
+            "reserved_address": {
+              "enum": [null, "10.231.0.2", "10.232.0.2"]
+            },
+            "ingress_ports": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              }
+            },
+            "guest_docker_override": {
+              "type": "boolean"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "bridge": {
+                    "const": "workspace"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "reserved_address": {
+                    "const": null
+                  },
+                  "guest_docker_override": {
+                    "const": false
+                  },
+                  "ingress_ports": {
+                    "const": []
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "bridge": {
+                    "const": "operator"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "reserved_address": {
+                    "const": "10.232.0.2"
+                  },
+                  "guest_docker_override": {
+                    "const": false
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "bridge": {
+                    "const": "bot"
+                  }
+                }
+              },
+              "then": {
+                "properties": {
+                  "reserved_address": {
+                    "const": "10.231.0.2"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "required": [
+    "schema_version",
+    "name",
+    "version",
+    "egress",
+    "ports",
+    "credential_types",
+    "skills",
+    "mcp",
+    "installer",
+    "artifacts",
+    "licenses",
+    "runtime"
+  ]
+}

@@ -6,11 +6,14 @@ import pathlib
 import subprocess
 import tomllib
 
+assert 'VEG_TASK_TOKEN' not in os.environ
+assert pathlib.Path('/run/veg-task-token').is_file()
 home = pathlib.Path.home()
-names = {'worktree', 'status', 'checkpoint', 'request_egress', 'request_publish', 'ask_owner', 'budget', 'metrics'}
+names = {'worktree', 'status', 'checkpoint', 'request_egress', 'request_publish', 'ask_owner', 'usage', 'metrics', 'list_workspace_peers', 'run_in_workspace'}
 registrations = {
     'Codex': tomllib.loads((home / '.codex/config.toml').read_text())['mcp_servers']['veg-mcp'],
-    'OpenCode': json.loads((home / '.config/opencode/opencode.json').read_text())['mcp']['veg-mcp'],
+    'OpenCode': json.loads((home / '.config/opencode/opencode.json').read_text())['mcp']['servers']['veg-mcp'],
+    'Claude Code config only': json.loads((home / '.claude.json').read_text())['mcpServers']['veg-mcp'],
     'generic': json.loads((home / '.mcp.json').read_text())['mcpServers']['veg-mcp'],
 }
 for label, config in registrations.items():
@@ -20,7 +23,7 @@ for label, config in registrations.items():
     result = subprocess.run(command, input=json.dumps(dict(jsonrpc='2.0', id=1, method='tools/list'))+'\n', text=True, capture_output=True, check=True)
     tools = json.loads(result.stdout)['result']['tools']
     assert {t['name'] for t in tools} == names, (label, tools)
-    print(label, 'registered veg-mcp lists all eight tools')
+    print(label, 'registered veg-mcp lists all ten tools')
 
 subprocess.run(['veg-guest', 'worktree', 'init', 'mcp-fixture'], check=True)
 os.chdir('/workspace/mcp-fixture/main')
@@ -32,6 +35,12 @@ def call(name, arguments):
     return json.loads(p.stdout.readline())['result']
 assert not call('worktree', {'name':'mcp-copy'})['isError']
 assert pathlib.Path('/workspace/mcp-fixture/mcp-copy/.git').is_file()
+model_usage = call('usage', {})
+assert not model_usage['isError'], model_usage
+model_usage = json.loads(model_usage['content'][0]['text'])
+assert set(model_usage) == {'used'} and set(model_usage['used']) == {'dollars_micros', 'tokens', 'requests'}
+assert all(isinstance(n, int) and n >= 0 for n in model_usage['used'].values())
+assert call('usage', {'workspace':'beta'})['isError']
 usage = call('metrics', {})
 assert not usage['isError'], usage
 usage = json.loads(usage['content'][0]['text'])

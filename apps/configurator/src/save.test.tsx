@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import keys from "../../../fixtures/releases/keys.json";
 import { App } from "./app";
 
+vi.mock("./release", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./release")>()),
+  verifyRelease: async () => "v-test",
+}));
 vi.mock("@vegetableos/install-config", () => ({ configPartition: async () => new Uint8Array(1) }));
 vi.mock("@vegetableos/install-config/media", () => ({
   locate: async () => 0,
@@ -9,9 +14,13 @@ vi.mock("@vegetableos/install-config/media", () => ({
 }));
 afterEach(() => vi.restoreAllMocks());
 async function prepare() {
-  const { container } = render(<App />);
+  const { container } = render(
+    <App releaseKeys={keys} initialVerifiedRelease={{ version: "v-test", isoName: "generic.iso" }} />,
+  );
   const data = new FormData();
   data.set("config", new File(["fake config"], "config.toml"));
+  data.set("manifest", new File(["fixture"], "manifest.json"));
+  data.set("signature", new File(["fixture"], "manifest.json.sig"));
   data.set("iso", new File(["fake iso"], "generic.iso"));
   // jsdom does not transfer synthetic input.files into FormData or implement File.text.
   const config = data.get("config") as File;

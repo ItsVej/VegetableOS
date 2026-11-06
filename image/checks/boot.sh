@@ -3,7 +3,7 @@
 set -eu
 fail() { echo "boot check: $*" >&2; exit 1; }
 # Protect the runtime contract when changing DNF transactions or the base.
-rpm -q bootc composefs systemd-boot-unsigned incus incus-client curl kmod iproute lvm2 \
+rpm -q bootc composefs systemd-boot-unsigned incus incus-client curl kmod iproute lvm2 e2fsprogs \
     device-mapper cryptsetup nftables podman openssh-server NetworkManager \
     tmux btop ripgrep fd-find bat eza fish fastfetch \
     chrony avahi jq pciutils dracut-live selinux-policy-targeted audit linux-firmware \

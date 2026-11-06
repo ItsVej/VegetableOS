@@ -1,0 +1,8 @@
+[Unit]
+Description=Clear an unstaged VegetableOS update approval
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/veg-node update-worker undo
+TimeoutStartSec=15min
+UMask=0077

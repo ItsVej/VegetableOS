@@ -2,6 +2,10 @@
 Description=Show the VegetableOS overview at the console login prompt
 # Reads facts.json only; never triggers the privileged facts probe itself.
 After=vegetableos-facts.service NetworkManager.service
+# A 1-minute timer drives this cheap oneshot, and boot can start it several times in a
+# second; allow that burst without dropping the safety limit entirely.
+StartLimitIntervalSec=10s
+StartLimitBurst=20
 
 [Service]
 Type=oneshot

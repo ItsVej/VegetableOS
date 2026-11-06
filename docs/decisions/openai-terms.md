@@ -51,4 +51,5 @@ device flow; it does not claim that flow is the sanctioned SIWC integration.
 
 See [the deployment runbook](../../deploy/cliproxyapi/README.md) for provenance,
 pinning, headless owner login and explicit enablement. Only Codex OAuth files are
-accepted. No Claude, Gemini or other provider credentials may be provisioned.
+accepted. Decision 57 supersedes this provider restriction: supported provider credentials
+stay on the hub, never in guests. T70 implements the initial multi-provider route.

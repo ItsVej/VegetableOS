@@ -102,28 +102,10 @@ install_debs(Path('/work/cache'), Path('/work/root'), json.load(open('/definitio
 PY
 python3 /definition/install.py /work/root
 mkdir -p root/usr/local/libexec
-python3 - <<'CODEX'
-import sys
-from pathlib import Path
-sys.path.insert(0, '/definition')
-from runtimes import executable
-import tarfile
-executable(Path('/work/cache/codex-0.166.0-linux-x64.tgz'), 'codex', Path('/work/root/usr/local/libexec/codex'))
-# Preserve every supplied licence/notice without installing unused voice libraries.
-with tarfile.open('/work/cache/codex-0.166.0-linux-x64.tgz') as archive:
-    for member in archive:
-        name = Path(member.name)
-        if member.isfile() and any(word in part.lower() for part in name.parts for word in ('license', 'licence', 'notice', 'copyright')):
-            assert not name.is_absolute() and '..' not in name.parts
-            dest = Path('/work/root/usr/share/doc/vegetableos/codex/npm') / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(archive.extractfile(member).read())
-CODEX
-install -D -m 644 /definition/assets/codex.NOTICE root/usr/share/doc/vegetableos/codex/NOTICE
-install -D -m 644 /definition/assets/codex.LICENSE root/usr/share/doc/vegetableos/codex/LICENSE
-install -D -m 644 /definition/codex.toml root/etc/vegetableos/codex.toml
-install -D -m 755 /definition/codex-launch.py root/usr/local/bin/codex
-python3 /definition/test_codex.py --binary /work/root/usr/local/libexec/codex
+python3 /recipe/install.py /work/root
+python3 /recipe/test_codex.py --binary /work/root/usr/local/libexec/codex
+python3 /definition/install-opencode.py /work/root /work/cache/opencode-linux-x64-2.2.5.tar.gz /definition/downloads.json
+install -D -m 0644 /definition/opencode.LICENSE root/usr/share/doc/vegetableos/opencode/LICENSE
 # All refresh paths stay disabled, even if the guest later gains proxy egress.
 # Discover the complete installed family as well as masking known absent units.
 updater_pattern=$(cat /definition/updater-pattern.txt)
@@ -174,7 +156,7 @@ install -D -m 644 /definition/veg-workspace-volume.service root/etc/systemd/syst
 # The unmounted path must never silently accept agent data on the root disk.
 install -d -m 0555 -o root -g root root/workspace
 mkdir -p 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d'
-printf '[Unit]\nJobRunningTimeoutSec=10s\n' > 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d/timeout.conf'
+printf '[Unit]\nJobRunningTimeoutSec=120s\n' > 'root/etc/systemd/system/dev-disk-by\x2did-virtio\x2dincus_workspace.device.d/timeout.conf'
 chroot root systemctl enable veg-workspace-volume.service
 (cd /work && sha256sum -c veg-guest.sha256)
 install -m 755 /work/veg-guest root/usr/local/bin/veg-guest
@@ -191,7 +173,8 @@ BASE_PACKAGES
 mkdir -p root/usr/share/vegetableos
 cp /definition/tools.json /definition/updater-pattern.txt /definition/THIRD_PARTY_NOTICES.md root/usr/share/vegetableos/
 python3 /definition/agents-md.py /work/root /toolkit.md
-chroot root chown -R ubuntu:ubuntu /home/ubuntu/.codex /home/ubuntu/.config/opencode /home/ubuntu/.mcp.json
+chroot root install -d -o ubuntu -g ubuntu /home/ubuntu/.agents /home/ubuntu/.agents/skills /home/ubuntu/.codex /home/ubuntu/.codex/skills
+chroot root chown -R ubuntu:ubuntu /home/ubuntu/.codex /home/ubuntu/.config/opencode /home/ubuntu/.mcp.json /home/ubuntu/.claude.json
 umount root/dev root/proc root/sys
 umount root
 losetup -d "$loop"; loop=''

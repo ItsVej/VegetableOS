@@ -1,6 +1,8 @@
+> Decision 64 supersedes all historical spending ceilings, reservations, settlement and overrun-pause instructions below. The broker now rechecks bindings before dispatch and records per-workspace `usage` after requests. Missing usage is unknown; no cost is reserved or inferred. Request size/time/concurrency, authentication, panic, restore and update-pause checks remain enforced. Legacy ceiling configuration is ignored.
+
 # Host model broker
 
-`veg-broker [config-path]` defaults to `/etc/vegetableos/broker.json`. The
+`veg-broker [config-path]` defaults to `/etc/vegetableos/broker/config.json`. The
 configuration, optional upstream credential file, and ancestors must be root-owned,
 private and free of symlinks (files 0600, ancestors not writable by group/other).
 State lives in a root:root 0700 directory, never mounted into a workspace. There
@@ -19,7 +21,7 @@ The bridge address cannot be unspecified, multicast, broadcast or loopback.
 The host must configure that address to the guest bridge, never the LAN.
 Broker state is confined to `/var/lib/vegetableos/broker`; workspace markers
 are read-only. Private read-only temporary filesystems hide all other fleet state
-and configuration, including files created after startup. Only snapshots, broker.json
+and configuration, including files created after startup. Only snapshots, broker/config.json
 and `/var/lib/vegetableos/cliproxyapi/broker-key` are bound read-only;
 `StateDirectory=` binds broker state writable. `PrivatePIDs=yes` also hides host/adapter processes and their `/proc` roots and
 memory from the broker. The CLIProxyAPI auth directory must
@@ -31,7 +33,54 @@ An explicitly configured future remote upstream also requires a reviewed systemd
 network policy change. Root owns policy; changing limits is a node passkey change
 set in the later owner API, never a task-token operation.
 
-Example configuration (contains no secret):
+## Canopy opt-in and bootstrap defaults
+
+On a fresh install, Canopy's Review ChatGPT settings creates the complete broker
+configuration after device login and a separate node-verified passkey approval.
+No hand-written config is required. The operation binds previous state **absent**
+with a domain-separated digest; a config appearing before apply is refused.
+The node rebuilds the exact config before consuming approval. Crossing a UTC day
+before approval requires preparing again, so the initial epoch is today's UTC day.
+An existing config keeps all quotas, paths and other non-route settings; only
+route, upstream, credential reference, model allowlist and price change.
+Legacy `/etc/vegetableos/broker.json` must be migrated first, never reset.
+
+The bootstrap adopts the documented example's limits as the decision-56 setup
+defaults: **1,000,000 tokens and 100 requests per task; 10,000,000 tokens and
+1,000 requests per UTC day across all tasks**. Dollar limits and subscription
+price are zero. Per request, maximum input and output are each 131,072 tokens;
+default requested output is 8,192. Subscription admission reserves the full input
+plus output maximum (262,144 tokens) even for a smaller requested output, because
+the adapter strips the upstream output cap. These bounds cover the configured
+`gpt-6.1-sol` route; review bounds before changing the model allowlist.
+Header readers per peer are 4, maximum workspaces 16, concurrency per workspace 4,
+and upstream total timeout 1,800 seconds (the broker's existing default).
+
+State and workspace paths are `/var/lib/vegetableos/broker` and
+`/var/lib/vegetableos/snapshots`. The listener is `10.231.0.1:8444`, with
+`guest_bridge_address` `10.231.0.1`, matching `vegbr-ws` and the nft fence's exact
+broker endpoint. It never binds the LAN or a wildcard address. The unchanged
+containment check must pass before approval is consumed; guests still reach only
+the broker and allowlisting proxy, never the loopback adapter at port 8317.
+Upstream is `http://127.0.0.1:8317`, credential reference is
+`/var/lib/vegetableos/cliproxyapi/broker-key`, models are `["gpt-6.1-sol"]`, and
+route is `subscription`. Credentials remain host-only.
+
+Approval shows limits plainly and the exact config under Technical details.
+Apply stages root:root 0600 in the tmpfiles-created root:root 0700 broker directory,
+validates policy and upstream, rechecks drift, consumes the passkey, atomically
+installs and fsyncs file/directory, then runs daemon-reload, adapter start, broker
+start and broker restart. Explicit start re-evaluates the unit's
+`ConditionPathExists` after creation. No service is enabled for future boots.
+
+To change limits later, use the node-verified owner change-set flow; there is no
+limit editor in this Canopy opt-in and fleet MCP cannot raise quotas. Local root
+maintenance can edit the root-private config and restart `veg-broker.service`;
+retain `epoch_day` and accounting state so spend is never reset. Re-running
+Review ChatGPT settings preserves those limits.
+
+Example configuration (contains no secret; bootstrap replaces the paused route
+fields below and sets `epoch_day` to today):
 
 ```json
 {
@@ -48,8 +97,6 @@ Example configuration (contains no secret):
   "route": "subscription",
   "models": ["gpt-5"],
   "price_micros": 0,
-  "task_limit": {"dollars_micros": 0, "tokens": 1000000, "requests": 100},
-  "day_limit": {"dollars_micros": 0, "tokens": 10000000, "requests": 1000},
   "default_output_tokens": 8192,
   "max_output_tokens": 131072,
   "max_input_tokens": 131072
@@ -104,10 +151,66 @@ per connection and replies with `{"result":...}` or a generic error:
 - `{"command":"issue","workspace":"project","task":"task-1","ttl":3600}`
   returns a random 256-bit token once; only its SHA-256 hash is stored.
 - `{"command":"revoke","token":"..."}` durably revokes that token.
-- `{"command":"clear_pause","task":"task-1"}` durably clears an overrun pause.
-  This is root-only for now; Phase 4 must add node-verified passkey approval.
+- `clear_pause` accepts only a verified node-issued `operation` on the root-only
+  socket. The node first verifies and consumes the fresh passkey assertion using
+  its pinned owner store, which remains inaccessible to the broker. Bare commands
+  and bearer credentials fail. Prepare through Canopy's paused-task control or
+  `POST /owner/nodes/{node}/tasks/{task}/clear-pause` (local root:
+  `veg-node control prepare-clear-pause TASK`); then approve in Canopy's queue.
+  The operation binds kind, node, task, current pause reservation ID (`pause`), ID
+  and expiry. Prepare refuses unpaused tasks; the broker rejects a changed pause
+  and records the verified operation digest before clearing it.
 - `{"command":"invalidate_workspace","workspace":"project"}` durably revokes
   every binding for that workspace, without issuing any replacement.
+
+- `{"command":"reissue_workspace","workspace":"project"}` revokes all old
+  bindings durably before issuing replacements with the same tasks and remaining
+  TTL. Returns a JSON-encoded task-to-token map. Requires the node restore barrier
+  throughout rotation; do not call manually on a running workspace.
+
+Restore writes `broker-refresh-required` before rollback, then automatically
+calls re-issue and saves the map to the root-only host snapshot journal's
+`broker-tokens.json` (outside both restored disks). Only then does it clear the
+broker marker and restore journal. The VM stays stopped. Its next node workspace
+start delivers the replacement to `/run/veg-task-token` through Incus file push
+with stdin, mode 0600 and UID/GID 1000, then deletes/fsyncs the host map. Fresh
+workspace starts issue a 24-hour token for task ID equal to the workspace name
+through the root-only broker socket. Fleet MCP and hub template starts use this
+same node lifecycle. The MCP and Codex launcher read the file when their
+`VEG_TASK_TOKEN` environment variable is absent. Stop/delete invalidates all
+workspace bindings and removes the guest file; `/run` is guest tmpfs. Start
+failure removes the guest copy and stops the VM, reporting cleanup failures.
+Before successful restored-token delivery, it preserves the private host map and
+live broker bindings so retries retain the original task ID and absolute expiry.
+Fresh-start failures revoke workspace bindings. Before delivery, the node checks
+the restored token's live broker scope. A dead or expired binding is replaced
+with a fresh 24-hour token under the original task ID; paused tasks still refuse
+issuance. Only successful delivery deletes/fsyncs the map. Starting an already
+running workspace re-runs network and T3 provisioning, keeps a live token
+("already running; token unchanged") and replaces a dead or expired one under the
+same task ID ("already running; token replaced"); a provisioning or token-check
+failure revokes and stops the VM. Restart clients after a replacement or any other
+rotation; an explicit environment token takes precedence.
+Deleting an absent VM and volume skips broker revocation and works while the
+broker is down. Deleting an existing workspace requires successful revocation;
+if the broker is down, deletion refuses and leaves the workspace intact.
+Only one restored task can be delivered to the current single-user launcher;
+multiple restored tasks fail closed and require explicit host provisioning.
+`veg-node workspace take-broker-tokens WORKSPACE` remains a root-only recovery
+escape hatch, deleting/fsyncing the host map before returning its bytes. Never
+log those bytes. No Incus configuration, cloud-init or `environment.*` carries a
+token. Re-issue failure retains barriers and reports that the workspace is
+blocked. Keep it stopped: inspect the restored disks and
+broker state before local recovery; never simply remove the barriers. If issuance
+partially failed, revoke every workspace binding and explicitly re-provision its
+known tasks under the barrier before completing recovery. Expired bindings have
+no replacement; restore never extends TTL, clears pauses or resets quotas.
+Paused task bindings are replaced too, but remain denied at admission. Multiple
+bindings for a task preserve the longest remaining TTL. Each rotation is ledgered.
+The node allows 120 seconds for control replies, covering the ledger's 5-second
+SQLite lock wait and per-task fsyncs under normal disk latency. Disk stalls are
+unbounded: a timeout is an indeterminate result; retain barriers and inspect the
+ledger before recovery, never retry by clearing barriers.
 
 This socket is not an HTTP route and must never be forwarded or mounted into guests.
 Revocation is synchronous for admission. A stopped task loses access within
@@ -116,13 +219,6 @@ barrier; a one-second watchdog also checks while the upstream is silent and clos
 the request's upstream sockets. Aborted streams settle at worst case.
 The `revoke` command also accepts `hash`, or `workspace` plus `task`,
 so the node need not retain the raw token. Expired bindings are pruned on writes.
-
-P2T8 leaves a restored VM stopped with `broker-refresh-required` in its workspace
-state directory. That marker blocks admission even before the node calls control.
-Before clearing it or starting the VM, the node must call `invalidate_workspace`,
-wait for success, issue and deliver a fresh task token through its host provisioning
-channel, then durably remove the marker. This task exposes that API; automatic node
-provisioning is left to the live-Codex integration. Never remove the marker first.
 
 ## Accounting and failures
 
@@ -221,3 +317,7 @@ when the configured bounds cover the upstream model limits. Actual usage settles
 normally; the durable overrun pause remains a tripwire for a misconfigured limit,
 not the mechanism that enforces the budget.
 See the [source evidence and containment-2 checks](../../deploy/cliproxyapi/README.md).
+
+After upgrading, refresh existing guest templates/veg-guest to advertise the read-only `usage` tool. Older guests still advertise the removed `budget` tool, which is refused; their model requests remain supported. Prompt records use one untrusted `work_prompt` row per successful workspace start, storing the full UTF-8 prompt as bounded hex data.
+
+Work prompts must be nonempty, at most 8192 UTF-8 bytes, and contain no control characters except tabs and line breaks. Remote node dispatch sends their JSON on stdin, never as process arguments. The root-only stdin entry point applies the same closed fleet control validation.

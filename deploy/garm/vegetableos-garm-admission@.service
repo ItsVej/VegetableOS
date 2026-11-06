@@ -1,0 +1,35 @@
+[Unit]
+Description=Host-only GARM admission
+
+[Service]
+Type=exec
+User=root
+ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role
+StandardInput=socket
+ExecStart=/usr/bin/veg-node garm-admit
+LoadCredential=github-token-expires:/etc/vegetableos/garm/github-token-expires
+LoadCredential=github-token:/etc/vegetableos/garm/github-token
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=no
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictRealtime=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadWritePaths=/run/vegetableos /run/lock/lvm -/run/lvm
+TimeoutStartSec=90
+RuntimeMaxSec=90

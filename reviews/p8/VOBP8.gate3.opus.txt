@@ -1,0 +1,26 @@
+**Phase 8 gate (#VOBP8T5), confirmation round: your previous Medium is fixed in the stack and I found nothing new that blocks.**
+
+The access controls blocked me from reading `VOBP8.gate2.opus.txt` and `/tmp/vob-gate-fixes-final7-handoff.md`, so I worked from your summary. `48f51ad..658635c` holds only the three P8 commits (`1eb0b31` P8T1, `9b04c4b` P8T2, `658635c` P8T3). This round therefore checks the Phase 8 Medium only. The P6 and P7 fixes you listed are outside this range and I did not re-verify them here. I loaded both skills but ran their checks myself instead of fanning out to subagents, because the change being confirmed is small. Everything was read-only. I ran no tests or gates and relied on the per-commit and full-gate results you reported.
+
+**P8 G-M1 (mDNS flood): fixed in P8T2**
+- The node-advert handling is now in T2 (`9b04c4b`). It listens only on the operator-chosen LAN interface, refusing `lo`, bridges and names with `/`. It checks that each advert's key and fingerprint match, and accepts only private IPv4 addresses on port 4761 (`crates/veg-hub/src/adopt.rs:1224-1284`).
+- Unverified "Discovered" rows have their own first-in, first-out limit of 32, and verified rows are never removed. The insert and the trim happen in one transaction (`crates/veg-hub/src/adopt.rs:286-300`). Owner-submitted discoveries go through the same limit via `remember_discovery`.
+- The regression test `discovery_flood_cannot_block_join_or_evict_real_machines` is in T2's `crates/veg-hub/src/adopt/tests.rs:1157`.
+- T3 makes no changes to the hub's discovery or flood code. Its `adopt.rs` diff only:
+  - adds `enrolled()`;
+  - marks a node Ready when it heartbeats;
+  - sets `last_seen` when a node becomes Ready;
+  - adds `adoption_public_key` to the issued credential.
+
+  T3's other "discovery" code is the node finding its hub (`discover_hubs`), which belongs in T3.
+
+**T3 security check**
+- The heartbeat that sets Ready (`Hub::seen`) runs only after `authz::permitted(c.listener, &c.principal, Route::Telemetry(&id))` passes (`crates/veg-hub/src/nodeapi.rs:160`). It also only matches enrolled rows (`client IS NOT NULL`). A machine that was only discovered cannot promote itself.
+- No new exploitable injection, authentication bypass or credential exposure.
+
+**Findings**
+- **Low (record accuracy, not blocking):** the `9b04c4b` commit message still says "defer discovery/test dependencies … to P8T3", but the flood fix and its test now ship in T2. You might reword it so it isn't read as the fix still sitting in T3.
+
+The live-only evidence (physical mDNS/DHCP, hardware passkeys, the multi-node bench) and the founder decisions are still open, as you scoped them.
+
+APPROVED-PENDING-LIVE-EVIDENCE

@@ -41,6 +41,16 @@ fn parse(request: &str) -> Result<(&str, Option<&str>), String> {
     Ok((action, Some(workspace)))
 }
 fn dispatch(request: &str) -> Result<Value, String> {
+    if let Some(body) = request.strip_prefix("workspace-run ") {
+        let (source, body) = body.split_once(' ').ok_or("source required")?;
+        return crate::workspace_access::run(
+            source,
+            &serde_json::from_str(body).map_err(|e| e.to_string())?,
+        );
+    }
+    if let Some(source) = request.strip_prefix("workspace-peers ") {
+        return crate::workspace_access::peers(source);
+    }
     let (action, workspace) = parse(request)?;
     if action == "identity" {
         let path = std::path::Path::new("/var/lib/vegetableos/tls/local.json");
@@ -90,10 +100,10 @@ pub fn serve() -> Result<(), String> {
     let result = (|| {
         let mut bytes = Vec::new();
         (&mut socket)
-            .take(257)
+            .take(4097)
             .read_to_end(&mut bytes)
             .map_err(|e| e.to_string())?;
-        if bytes.len() > 256 {
+        if bytes.len() > 4096 {
             return Err("tenant request too large".into());
         }
         let text = std::str::from_utf8(&bytes).map_err(|_| "invalid tenant request")?;

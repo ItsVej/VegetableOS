@@ -1,0 +1,9 @@
+[Unit]
+Description=Bound orphan runner VM lifetime
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=30s
+AccuracySec=1s
+Persistent=true
+[Install]
+WantedBy=timers.target

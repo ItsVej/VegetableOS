@@ -12,24 +12,65 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use std::io::{Read, Write};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+mod passkey;
+mod updates;
+
 pub const ROUTES: &[(&str, &str)] = &[
+    ("get", "/owner/models"),
+    ("post", "/owner/models/remove"),
+    ("get", "/owner/instructions"),
+    ("post", "/owner/instructions"),
+    ("get", "/owner/nodes/{node}/workspaces/{name}/t3-login"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/t3-login"),
+    (
+        "post",
+        "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel",
+    ),
+    ("get", "/owner/nodes/{node}/model-login"),
+    ("post", "/owner/nodes/{node}/model-login"),
+    ("post", "/owner/nodes/{node}/model-login/cancel"),
+    ("post", "/owner/nodes/{node}/model-login/callback"),
+    ("post", "/owner/nodes/{node}/model-route"),
+    ("post", "/owner/nodes/{node}/github-connect"),
     ("get", "/owner/status"),
+    ("get", "/owner/nodes/{node}/start-work"),
+    ("post", "/owner/nodes/{node}/t3-connect"),
+    ("get", "/owner/nodes/{node}/workspaces/{name}/network"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/network"),
+    ("post", "/owner/nodes/{node}/workspace-delete"),
+    ("post", "/owner/nodes/{node}/workspaces"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/stop"),
+    ("post", "/owner/passkey"),
+    ("get", "/owner/updates"),
+    ("post", "/owner/updates"),
+    ("post", "/owner/updates/packages"),
+    ("get", "/owner/nodes"),
+    ("get", "/owner/ledgers"),
+    ("get", "/owner/metrics"),
+    ("get", "/owner/nodes/{node}/metrics"),
+    ("get", "/owner/nodes/{node}/workspaces/{workspace}/metrics"),
     ("get", "/owner/approvals"),
     ("post", "/owner/approvals"),
     ("get", "/owner/tasks"),
+    ("get", "/owner/nodes/{node}/paused-tasks"),
     ("get", "/owner/completions"),
-    ("get", "/owner/nodes/{node}/templates"),
-    ("post", "/owner/nodes/{node}/templates/{name}"),
     ("post", "/owner/nodes/{node}/panic"),
     ("post", "/owner/panic"),
     ("post", "/owner/nodes/{node}/thaw"),
+    ("post", "/owner/nodes/{node}/tasks/{task}/clear-pause"),
     ("get", "/owner/openapi.json"),
 ];
 type Shared = Arc<Mutex<Inbox>>;
 type Result<T> = std::result::Result<Json<T>, (StatusCode, String)>;
+/// Local node commands, panic included, keep their full budget. The fleet panic response is
+/// bounded by its own short wait; the unit keeps running so `panic_node` can wait out the
+/// 60 s workspace lock and then freeze or force-stop every VM.
+const NODE_COMMAND_RUNTIME_SECS: u64 = 900;
 #[allow(clippy::needless_pass_by_value)] // map_err consumes errors.
 fn error(e: impl ToString) -> (StatusCode, String) {
     (StatusCode::BAD_REQUEST, e.to_string())
@@ -42,16 +83,52 @@ fn routes(inbox: Shared) -> Router {
     // ROUTES is also the router's source of truth: undocumented routes cannot be mounted.
     for (method, path) in ROUTES {
         let handler = match (*method, *path) {
+            ("get", "/owner/models") => get(models),
+            ("post", "/owner/models/remove") => post(models_remove),
+            ("get", "/owner/instructions") => get(crate::instructions::read),
+            ("post", "/owner/instructions") => {
+                post(crate::instructions::edit).layer(DefaultBodyLimit::max(1024 * 1024))
+            }
+            ("get", "/owner/nodes/{node}/workspaces/{name}/t3-login") => get(t3_login_poll),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/t3-login") => post(t3_login_start),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel") => {
+                post(t3_login_cancel)
+            }
+            ("get", "/owner/nodes/{node}/model-login") => get(model_login_poll),
+            ("post", "/owner/nodes/{node}/model-login") => post(model_login_start),
+            ("post", "/owner/nodes/{node}/model-login/cancel") => post(model_login_cancel),
+            ("post", "/owner/nodes/{node}/model-login/callback") => post(model_login_callback),
+            ("post", "/owner/nodes/{node}/model-route") => post(model_route),
+            ("post", "/owner/nodes/{node}/github-connect") => post(github_connect),
+            ("get", "/owner/nodes/{node}/start-work") => get(start_work),
+            ("post", "/owner/nodes/{node}/t3-connect") => post(t3_connect),
+            ("get", "/owner/nodes/{node}/workspaces/{name}/network") => get(workspace_network_show),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/network") => {
+                post(workspace_network_set)
+            }
+            ("post", "/owner/nodes/{node}/workspace-delete") => post(delete_workspace),
+            ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/stop") => post(stop_workspace),
+            ("post", "/owner/passkey") => post(passkey::action),
+            ("get", "/owner/updates") => get(updates::plan),
+            ("post", "/owner/updates") => post(updates::prepare),
+            ("post", "/owner/updates/packages") => post(updates::packages),
             ("get", "/owner/status") => get(|| async { Json(json!({"status":"ok"})) }),
+            ("get", "/owner/nodes") => get(nodes),
+            ("get", "/owner/ledgers") => get(ledgers),
+            ("get", "/owner/metrics") => get(metric_nodes),
+            ("get", "/owner/nodes/{node}/metrics") => get(node_metrics),
+            ("get", "/owner/nodes/{node}/workspaces/{workspace}/metrics") => get(workspace_metrics),
             ("get", "/owner/approvals") => get(approvals),
             ("post", "/owner/approvals") => post(approve),
             ("get", "/owner/tasks") => get(tasks),
+            ("get", "/owner/nodes/{node}/paused-tasks") => get(paused_tasks),
             ("get", "/owner/completions") => get(completions),
-            ("get", "/owner/nodes/{node}/templates") => get(templates),
-            ("post", "/owner/nodes/{node}/templates/{name}") => post(template),
             ("post", "/owner/nodes/{node}/panic") => post(panic_node),
             ("post", "/owner/panic") => post(panic_fleet),
             ("post", "/owner/nodes/{node}/thaw") => post(thaw),
+            ("post", "/owner/nodes/{node}/tasks/{task}/clear-pause") => post(clear_pause),
             ("get", "/owner/openapi.json") => get(|| async { Json(crate::openapi::spec()) }),
             _ => unreachable!("route without a handler"),
         };
@@ -71,11 +148,126 @@ fn routes(inbox: Shared) -> Router {
                 if !authz::permitted(Listener::Owner, &Principal::Owner, route) {
                     return StatusCode::FORBIDDEN.into_response();
                 }
-                next.run(request).await
+                let mut response = next.run(request).await;
+                response.headers_mut().insert(
+                    axum::http::header::CACHE_CONTROL,
+                    axum::http::HeaderValue::from_static("no-store"),
+                );
+                response
             },
         ))
         .with_state(inbox)
 }
+fn hub_name<'a>(
+    id: &'a str,
+    adopted: Option<&'a str>,
+    identity: Option<&'a str>,
+    hostname: &'a str,
+) -> &'a str {
+    [adopted, identity, Some(hostname)]
+        .into_iter()
+        .flatten()
+        .map(str::trim)
+        .find(|name| !name.is_empty())
+        .unwrap_or(id)
+}
+
+fn hub_row(id: &str, adopted: Option<&str>, identity: Option<&str>, hostname: &str) -> Value {
+    json!({"node":id,"name":hub_name(id, adopted, identity, hostname),"role":"hub","state":"Ready"})
+}
+
+#[cfg(test)]
+mod hub_name_tests {
+    use super::*;
+    #[test]
+    fn fallback_skips_each_blank_candidate_and_keeps_role_separate() {
+        for (adopted, identity, hostname, expected) in [
+            (Some("Carrot"), Some("Broccoli"), "host", "Carrot"),
+            (Some("  "), Some("Broccoli"), "host", "Broccoli"),
+            (None, Some("Broccoli"), "host", "Broccoli"),
+            (Some(""), Some("  "), "host\n", "host"),
+            (None, None, "host", "host"),
+            (Some(" "), Some(""), " \n", "node-id"),
+        ] {
+            assert_eq!(hub_name("node-id", adopted, identity, hostname), expected);
+            let row = hub_row("node-id", adopted, identity, hostname);
+            assert_eq!(row["name"], expected);
+            assert_eq!(row["role"], "hub");
+        }
+    }
+}
+
+async fn nodes(State(s): State<Shared>) -> Result<Value> {
+    fleet_nodes(&s).await
+}
+
+// Shared owner/API discovery: only public identity, adoption state and heartbeat data.
+pub(crate) async fn fleet_nodes(s: &Shared) -> Result<Value> {
+    let inbox = s.lock().await;
+    let mut rows = std::collections::BTreeMap::new();
+    if let Some(hub) = &inbox.adoption {
+        let hub = hub.lock().map_err(error)?;
+        let enrolled = hub.enrolled().map_err(error)?;
+        for machine in hub.list().map_err(error)? {
+            let id = format!("node-{}", &machine.fingerprint[..58]);
+            rows.insert(
+                id.clone(),
+                json!({"node":id,"name":machine.name,"role":"node","state":if enrolled.contains(&id) && !matches!(machine.state.as_str(), "Ready" | "Offline") { "Offline" } else { machine.state.as_str() }}),
+            );
+        }
+    }
+    if let Ok(bytes) = std::fs::read(local_paths().0)
+        && let Ok(identity) = serde_json::from_slice::<Value>(&bytes)
+        && let Some(id) = identity["node_id"].as_str()
+    {
+        let hostname = std::fs::read_to_string("/etc/hostname").unwrap_or_default();
+        let adopted = rows.get(id).and_then(|r| r["name"].as_str());
+        rows.insert(
+            id.into(),
+            hub_row(id, adopted, identity["name"].as_str(), &hostname),
+        );
+    }
+    for (id, seen) in &inbox.relay.seen {
+        let row = rows
+            .entry(id.clone())
+            .or_insert_with(|| json!({"node":id,"name":id,"role":"node"}));
+        row["last_seen"] = json!(seen);
+        row["state"] = json!(if crate::rollup::now().saturating_sub(*seen) >= 120 {
+            "Offline"
+        } else {
+            "Ready"
+        });
+    }
+    Ok(Json(json!(rows.into_values().collect::<Vec<_>>())))
+}
+async fn ledgers(State(s): State<Shared>) -> Result<Value> {
+    crate::rollup::run(&s, |store| store.ledgers())
+        .await
+        .map(Json)
+        .map_err(error)
+}
+async fn metric_nodes(State(s): State<Shared>) -> Result<Value> {
+    crate::rollup::run(&s, |store| store.nodes())
+        .await
+        .map(Json)
+        .map_err(error)
+}
+async fn node_metrics(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    metrics_query(s, n, None).await
+}
+async fn workspace_metrics(
+    State(s): State<Shared>,
+    Path((n, w)): Path<(String, String)>,
+) -> Result<Value> {
+    metrics_query(s, n, Some(w)).await
+}
+async fn metrics_query(s: Shared, n: String, w: Option<String>) -> Result<Value> {
+    crate::rollup::run(&s, move |store| store.query(&n, w.as_deref()))
+        .await
+        .map(Json)
+        .map_err(error)
+}
+
 #[cfg(test)]
 fn router_session(inbox: Shared, _path: std::path::PathBuf, _uid: u32) -> Router {
     let auth = crate::owner::test_session();
@@ -88,94 +280,173 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         ("GET", "/owner/status") => Route::OwnerStatus,
         (
             "GET",
-            "/owner/approvals"
+            "/owner/models"
+            | "/owner/instructions"
+            | "/owner/nodes/{node}/workspaces/{name}/t3-login"
+            | "/owner/nodes/{node}/model-login"
+            | "/owner/nodes/{node}/start-work"
+            | "/owner/updates"
+            | "/owner/approvals"
+            | "/owner/nodes"
+            | "/owner/ledgers"
+            | "/owner/metrics"
+            | "/owner/nodes/{node}/workspaces/{name}/network"
+            | "/owner/nodes/{node}/metrics"
+            | "/owner/nodes/{node}/workspaces/{workspace}/metrics"
             | "/owner/tasks"
+            | "/owner/nodes/{node}/paused-tasks"
             | "/owner/completions"
-            | "/owner/nodes/{node}/templates"
             | "/owner/openapi.json",
         ) => Route::OwnerRead,
-        ("POST", "/owner/approvals") => Route::RelayAssertion,
-        ("POST", "/owner/nodes/{node}/templates/{name}" | "/owner/nodes/{node}/thaw") => {
-            Route::PrepareOperation
-        }
+        ("POST", "/owner/passkey" | "/owner/approvals") => Route::RelayAssertion,
+        (
+            "POST",
+            "/owner/models/remove"
+            | "/owner/instructions"
+            | "/owner/nodes/{node}/workspaces/{name}/t3-login"
+            | "/owner/nodes/{node}/model-login"
+            | "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel"
+            | "/owner/nodes/{node}/model-login/cancel"
+            | "/owner/nodes/{node}/model-login/callback"
+            | "/owner/nodes/{node}/model-route"
+            | "/owner/nodes/{node}/github-connect"
+            | "/owner/nodes/{node}/t3-connect"
+            | "/owner/nodes/{node}/workspaces/{name}/network"
+            | "/owner/nodes/{node}/workspace-delete"
+            | "/owner/nodes/{node}/workspaces"
+            | "/owner/nodes/{node}/workspaces/{name}/start"
+            | "/owner/nodes/{node}/workspaces/{name}/stop"
+            | "/owner/updates"
+            | "/owner/updates/packages"
+            | "/owner/nodes/{node}/thaw"
+            | "/owner/nodes/{node}/tasks/{task}/clear-pause",
+        ) => Route::PrepareOperation,
         ("POST", "/owner/panic" | "/owner/nodes/{node}/panic") => Route::Panic,
         _ => Route::Unknown,
     }
 }
+#[cfg(test)]
+tokio::task_local! { pub(crate) static LOCAL_PATHS: (std::path::PathBuf, std::path::PathBuf); }
+fn local_paths() -> (std::path::PathBuf, std::path::PathBuf) {
+    #[cfg(test)]
+    if let Ok(paths) = LOCAL_PATHS.try_with(Clone::clone) {
+        return paths;
+    }
+    (
+        "/var/lib/vegetableos-hub-public/identity.json".into(),
+        "/run/vegetableos/node-control.sock".into(),
+    )
+}
 /// P4T1 enrolls only the local node. Never derive SSH destinations from request data.
-async fn node(node: String, args: Vec<String>) -> Result<Value> {
+pub(crate) async fn node(inbox: Shared, node: String, args: Vec<String>) -> Result<Value> {
+    let local = std::fs::read(local_paths().0)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok());
+    if local.as_ref().and_then(|v| v["node_id"].as_str()) != Some(node.as_str()) {
+        return crate::aggregate::dispatch(inbox, node, args).await;
+    }
+    local_node(node, args).await
+}
+// Local-only control transport, also used before the first owner is registered.
+pub(crate) async fn local_node(node: String, args: Vec<String>) -> Result<Value> {
+    let (identity_path, socket_path) = local_paths();
     tokio::task::spawn_blocking(move || {
-        let identity: Value = serde_json::from_slice(
-            &std::fs::read("/var/lib/vegetableos/tls/local.json").map_err(error)?,
-        )
-        .map_err(error)?;
+        let identity: Value =
+            serde_json::from_slice(&std::fs::read(identity_path).map_err(error)?).map_err(error)?;
         if identity["node_id"] != node {
             return Err((
                 StatusCode::SERVICE_UNAVAILABLE,
                 "no enrolled transport for node".into(),
             ));
         }
-        // Passing the hub's pipe FDs through D-Bus/PID 1 crosses SELinux
-        // domains. Let PID 1 open private result files instead; the hub keeps
-        // its capability-free sandbox and never supplies a program to run.
-        let results = tempfile::tempdir_in("/var/lib/vegetableos").map_err(error)?;
-        let stdout = results.path().join("stdout");
-        let stderr = results.path().join("stderr");
-        let output = std::process::Command::new("/usr/bin/systemd-run")
-            // The hub unit has no capabilities and a read-only host filesystem.
-            // PID 1 runs the fixed node executable with node privileges, never
-            // request-supplied programs or shell text.
-            .args([
-                "--quiet",
-                "--wait",
-                "--collect",
-                "--property=UMask=0077",
-                "--property=RuntimeMaxSec=900",
-            ])
-            .arg(format!(
-                "--property=StandardOutput=file:{}",
-                stdout.display()
-            ))
-            .arg(format!(
-                "--property=StandardError=file:{}",
-                stderr.display()
-            ))
-            .args(["/usr/bin/veg-node", "control"])
-            .args(args)
-            .output()
+        let mut socket = std::os::unix::net::UnixStream::connect(socket_path).map_err(error)?;
+        socket
+            .set_read_timeout(Some(std::time::Duration::from_secs(
+                NODE_COMMAND_RUNTIME_SECS,
+            )))
             .map_err(error)?;
-        if !output.status.success() {
-            return Err((
-                StatusCode::CONFLICT,
-                format!(
-                    "{}{}",
-                    String::from_utf8_lossy(&output.stderr),
-                    std::fs::read_to_string(stderr).unwrap_or_default()
-                ),
-            ));
+        socket
+            .set_write_timeout(Some(std::time::Duration::from_secs(5)))
+            .map_err(error)?;
+        let bytes = serde_json::to_vec(&args).map_err(error)?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(error("control request too large"));
         }
-        // Restore may emit progress before control prints its final JSON result.
-        let stdout = std::fs::read_to_string(stdout).map_err(error)?;
+        socket.write_all(&bytes).map_err(error)?;
+        socket.shutdown(std::net::Shutdown::Write).map_err(error)?;
+        let bytes = control_response(&mut socket)?;
+        if bytes.len() > 1024 * 1024 {
+            return Err(error("control response too large"));
+        }
+        let response: Value = serde_json::from_slice(&bytes).map_err(error)?;
+        if let Some(e) = response["error"].as_str() {
+            return Err((StatusCode::CONFLICT, e.to_owned()));
+        }
         Ok(Json(
-            serde_json::from_str(
-                stdout
-                    .lines()
-                    .last()
-                    .ok_or_else(|| error("missing node result"))?,
-            )
-            .map_err(error)?,
+            response
+                .get("result")
+                .ok_or_else(|| error("missing control result"))?
+                .clone(),
         ))
     })
     .await
     .map_err(error)?
 }
+fn control_response(
+    socket: &mut std::os::unix::net::UnixStream,
+) -> std::result::Result<Vec<u8>, (StatusCode, String)> {
+    let mut bytes = Vec::new();
+    socket
+        .take(1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| outcome_unknown())?;
+    if bytes.is_empty() {
+        return Err(outcome_unknown());
+    }
+    Ok(bytes)
+}
+#[test]
+fn local_timeout_and_killed_command_have_unknown_outcome() {
+    use std::os::unix::net::UnixStream;
+    let (mut client, server) = UnixStream::pair().unwrap();
+    client
+        .set_read_timeout(Some(std::time::Duration::from_millis(10)))
+        .unwrap();
+    assert_eq!(
+        control_response(&mut client).unwrap_err(),
+        outcome_unknown()
+    );
+    drop(server);
+    assert_eq!(
+        control_response(&mut client).unwrap_err(),
+        outcome_unknown()
+    );
+}
+fn outcome_unknown() -> (StatusCode, String) {
+    (
+        StatusCode::GATEWAY_TIMEOUT,
+        "outcome unknown; do not automatically retry".into(),
+    )
+}
 async fn approvals(State(s): State<Shared>) -> Json<Value> {
+    let mut inbox = s.lock().await;
+    updates::prune(&mut inbox);
+    let mut rows = inbox.requests.clone();
+    let push = inbox.push.clone();
+    drop(inbox);
+    if let Some(push) = push {
+        let original = rows.clone();
+        rows = tokio::task::spawn_blocking(move || {
+            push.order(&mut rows);
+            rows
+        })
+        .await
+        .unwrap_or(original);
+    }
     Json(json!(
-        s.lock()
-            .await
-            .requests
+        rows
             .iter()
-            .map(|(node, body)| json!({"node":node,"canonical":body}))
+            .map(|(node, body)| json!({"node":node,"canonical":body,"expired":body["operation"]["expires"].as_i64().is_none_or(|e| e <= crate::rollup::now())}))
             .collect::<Vec<_>>()
     ))
 }
@@ -188,6 +459,16 @@ struct Approval {
 async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Value> {
     let canonical = json!({"operation":a.operation,"assertion":a.assertion});
     let op = &a.operation;
+    updates::prune(&mut *s.lock().await);
+    if op.expires <= u64::try_from(crate::rollup::now()).unwrap_or(0) {
+        return Err((
+            StatusCode::CONFLICT,
+            veg_common::validation::approval_message(
+                &op.kind,
+                "operation expired or expiry exceeds fifteen minutes",
+            ),
+        ));
+    }
     if !s
         .lock()
         .await
@@ -197,7 +478,34 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
     {
         return Err(error("operation is not pending"));
     }
-    let result = node(op.node.clone(), vec!["apply".into(), canonical.to_string()]).await?;
+    if updates::is_batch(&canonical["operation"]) {
+        let result = updates::approve(s.clone(), a).await;
+        s.lock()
+            .await
+            .requests
+            .retain(|(_, v)| v["operation"] != canonical["operation"]);
+        return result;
+    }
+    let result = node(
+        s.clone(),
+        op.node.clone(),
+        vec!["apply".into(), canonical.to_string()],
+    )
+    .await
+    .map_err(|(status, message)| {
+        if status == StatusCode::CONFLICT {
+            (
+                status,
+                veg_common::validation::approval_message(&op.kind, &message),
+            )
+        } else {
+            (
+                status,
+                "The machine did not confirm the result. Check its state before trying again."
+                    .into(),
+            )
+        }
+    })?;
     s.lock()
         .await
         .requests
@@ -205,50 +513,107 @@ async fn approve(State(s): State<Shared>, Json(a): Json<Approval>) -> Result<Val
     Ok(result)
 }
 async fn prepare(s: Shared, node_id: String, args: Vec<String>) -> Result<Value> {
-    let pending = node(node_id.clone(), args).await?;
+    let deletion = args
+        .first()
+        .is_some_and(|a| a == "prepare-workspace-delete");
+    let workspace = args.first().is_some_and(|a| a == "prepare-workspace");
+    let pending = node(s.clone(), node_id.clone(), args)
+        .await
+        .map_err(|(status, message)| {
+            if deletion {
+                (
+                    status,
+                    veg_common::validation::approval_message("workspace-delete", &message),
+                )
+            } else if workspace {
+                (
+                    status,
+                    veg_common::validation::workspace_prepare_message(&message).to_owned(),
+                )
+            } else {
+                (status, message)
+            }
+        })?;
     let mut inbox = s.lock().await;
+    // Re-preparation must not fill the bounded inbox with expired requests.
+    inbox.requests.retain(|(_, body)| {
+        body["operation"]["expires"]
+            .as_i64()
+            .is_some_and(|e| e > crate::rollup::now())
+    });
     if inbox.requests.len() >= 128 {
         return Err((StatusCode::TOO_MANY_REQUESTS, "queue full".into()));
     }
+    let operation: veg_common::authz::Operation =
+        serde_json::from_value(pending.0["operation"].clone()).map_err(error)?;
+    let push = inbox.push.clone();
     inbox.requests.push((node_id, pending.0.clone()));
+    drop(inbox);
+    if let Some(push) = push {
+        tokio::task::spawn_blocking(move || {
+            push.observe_operation(&operation);
+            let _ = push.notify(crate::push::Event::Approval(operation.id));
+        });
+    }
     Ok(pending)
 }
-async fn templates(Path(n): Path<String>) -> Result<Value> {
-    node(n, vec!["templates".into()]).await
+async fn paused_tasks(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    node(s, n, vec!["paused-tasks".into()]).await
 }
-async fn template(
+async fn clear_pause(
     State(s): State<Shared>,
-    Path((n, name)): Path<(String, String)>,
-    Json(v): Json<Value>,
+    Path((n, task)): Path<(String, String)>,
 ) -> Result<Value> {
-    if !v.is_object() {
-        return Err(error("template must be an object"));
-    }
-    prepare(s, n, vec!["prepare-template".into(), name, v.to_string()]).await
+    prepare(s, n, vec!["prepare-clear-pause".into(), task]).await
 }
 async fn thaw(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
     prepare(s, n, vec!["prepare-thaw".into()]).await
 }
-async fn panic_node(Path(n): Path<String>) -> Result<Value> {
-    node(n, vec!["panic".into()]).await
+async fn panic_node(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    node(s, n, vec!["panic".into()]).await
 }
 async fn panic_fleet(State(s): State<Shared>) -> Result<Value> {
     let identity: Value = serde_json::from_slice(
-        &std::fs::read("/var/lib/vegetableos/tls/local.json").map_err(error)?,
+        &std::fs::read("/var/lib/vegetableos-hub-public/identity.json").map_err(error)?,
     )
     .map_err(error)?;
     let mut nodes: std::collections::BTreeSet<String> =
         s.lock().await.telemetry.keys().cloned().collect();
+    if let Some(hub) = &s.lock().await.adoption {
+        nodes.extend(hub.lock().map_err(error)?.enrolled().map_err(error)?);
+    }
     nodes.insert(
         identity["node_id"]
             .as_str()
             .ok_or_else(|| error("identity"))?
             .into(),
     );
+    panic_nodes(s, nodes).await
+}
+async fn panic_nodes(s: Shared, nodes: std::collections::BTreeSet<String>) -> Result<Value> {
     let mut results = Vec::new();
     let mut failed = false;
+    let mut pending = tokio::task::JoinSet::new();
     for n in nodes {
-        match node(n.clone(), vec!["panic".into()]).await {
+        let s = s.clone();
+        pending.spawn(async move {
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(9),
+                node(s, n.clone(), vec!["panic".into()]),
+            )
+            .await
+            .unwrap_or_else(|_| {
+                Err((
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "outcome unknown; do not automatically retry".into(),
+                ))
+            });
+            (n, result)
+        });
+    }
+    while let Some(result) = pending.join_next().await {
+        let (n, result) = result.map_err(error)?;
+        match result {
             Ok(v) => results.push(json!({"node":n,"result":v.0})),
             Err((_, e)) => {
                 failed = true;
@@ -283,6 +648,79 @@ async fn completions(State(s): State<Shared>) -> Json<Value> {
 mod tests {
     use super::*;
     use tower::ServiceExt;
+    #[tokio::test]
+    async fn production_monitoring_preserves_task_completion_telemetry() {
+        let inbox = Arc::new(Mutex::new(Inbox {
+            monitoring: Some(Arc::new(std::sync::Mutex::new(
+                crate::rollup::Store::open(std::path::Path::new(":memory:")).unwrap(),
+            ))),
+            ..Default::default()
+        }));
+        let ingress =
+            crate::nodeapi::router(Listener::Node, Principal::Node("a".into()), inbox.clone());
+        for (route, payload) in [
+            (
+                "telemetry",
+                json!({"tasks":[{"id":"task"}],"completions":[{"id":"done"}]}),
+            ),
+            (
+                "metrics",
+                json!({"host":{"cpu_percent":10},"workspaces":{"bad":{"cpu_percent":101},"malformed":{"cpu_seconds":"text"},"good":{"cpu_seconds":1}}}),
+            ),
+        ] {
+            let response = ingress
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/nodes/a/{route}"))
+                        .body(axum::body::Body::from(payload.to_string()))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::NO_CONTENT);
+        }
+        assert_eq!(
+            tasks(State(inbox.clone())).await.0[0]["items"][0]["id"],
+            "task"
+        );
+        assert_eq!(
+            completions(State(inbox.clone())).await.0[0]["items"][0]["id"],
+            "done"
+        );
+        let result = crate::rollup::run(&inbox, |store| store.query("a", None))
+            .await
+            .unwrap();
+        assert_eq!(result["workspaces"], json!(["good"]));
+    }
+    #[tokio::test]
+    #[ignore = "owner-plane VM only: real veg-hub UID and node control socket required"]
+    async fn bench_http_socket_relay() {
+        assert!(!rustix::process::geteuid().is_root());
+        // Synthetic session exists only in this test executable, never veg-hub.
+        let app = router_session(Arc::default(), "/unused".into(), 0);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        tokio::task::spawn_blocking(move || {
+            let path = "/owner/status";
+            let mut response = ureq::get(format!("http://{address}{path}"))
+                .header("Cookie", &format!("__Host-veg-owner={}", "ab".repeat(32)))
+                .call()
+                .unwrap();
+            assert_eq!(response.status().as_u16(), 200);
+            let body = response.body_mut().read_to_string().unwrap();
+            let value: Value = serde_json::from_str(&body).unwrap();
+            assert!(value.is_object());
+            if path == "/owner/status" {
+                assert_eq!(value["status"], "ok");
+            }
+        })
+        .await
+        .unwrap();
+        server.abort();
+    }
     #[tokio::test]
     async fn merged_owner_router_keeps_api_denial_and_static_shell() {
         use std::os::unix::fs::PermissionsExt;
@@ -343,7 +781,9 @@ mod tests {
         for (method, pattern) in ROUTES {
             assert_ne!(classify(&method.to_uppercase(), pattern), Route::Unknown);
             let uri = pattern.replace("{node}", "a").replace("{name}", "template");
-            let response = router_session(Arc::default(), path.clone(), uid)
+            let inbox: Shared = Arc::default();
+            inbox.lock().await.relay.seen.insert("a".into(), 0);
+            let response = router_session(inbox, path.clone(), uid)
                 .oneshot(
                     axum::http::Request::builder()
                         .method(method.to_uppercase().as_str())
@@ -456,4 +896,1082 @@ mod tests {
             assert_eq!(response.status(), StatusCode::FORBIDDEN);
         }
     }
+}
+
+#[cfg(test)]
+mod multinode_remediation {
+    use super::*;
+    async fn next(s: &Shared, node: &str) -> Value {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let command = crate::aggregate::exchange(&mut *s.lock().await, node, &Value::Null);
+                if !command.is_null() {
+                    return command;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap()
+    }
+    #[tokio::test]
+    async fn local_workspace_prepare_preserves_closed_messages_and_creates_no_approval() {
+        for message in [
+            "versioned template is not imported",
+            "The workspace template is not installed on this machine yet.",
+            "The configured model broker is unreachable. Start veg-broker.service before continuing.",
+            "The model broker configuration is malformed or unreadable. Repair it before continuing.",
+            "Move /etc/vegetableos/broker.json to /etc/vegetableos/broker/config.json before continuing.",
+            "Frost is active on this machine. Use your passkey to thaw it before creating a workspace.",
+            "private /internal/path token=secret",
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let identity = dir.path().join("identity.json");
+            let socket = dir.path().join("node.sock");
+            std::fs::write(&identity, json!({"node_id":"local"}).to_string()).unwrap();
+            let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let server = std::thread::spawn(move || {
+                let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+                let (mut stream, _) = loop {
+                    match listener.accept() {
+                        Ok(connection) => break connection,
+                        Err(e)
+                            if e.kind() == std::io::ErrorKind::WouldBlock
+                                && std::time::Instant::now() < deadline =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
+                        Err(e) => panic!("local control transport not reached: {e}"),
+                    }
+                };
+                let mut bytes = Vec::new();
+                stream.read_to_end(&mut bytes).unwrap();
+                assert_eq!(
+                    serde_json::from_slice::<Value>(&bytes).unwrap()[0],
+                    "prepare-workspace"
+                );
+                stream
+                    .write_all(json!({"error":message}).to_string().as_bytes())
+                    .unwrap();
+            });
+            let state: Shared = Arc::default();
+            let result = LOCAL_PATHS
+                .scope(
+                    (identity, socket),
+                    create_workspace(State(state.clone()), Path("local".into()), Json(json!({}))),
+                )
+                .await;
+            server.join().unwrap();
+            let (status, body) = result.unwrap_err();
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(
+                body,
+                veg_common::validation::workspace_prepare_message(message)
+            );
+            assert!(state.lock().await.requests.is_empty());
+        }
+    }
+    #[tokio::test]
+    async fn workspace_prepare_preserves_safe_refusals_and_redacts_diagnostics() {
+        for message in [
+            "A workspace with this name already exists. Choose another name.",
+            "This machine cannot provide the requested CPU or memory.",
+            "Workspace storage is unavailable. Check this machine's storage pool and try again.",
+            "There is not enough safe storage capacity for this workspace. Free space or choose a smaller size.",
+            "Frost is active on this machine. Use your passkey to thaw it before creating a workspace.",
+            "The configured model broker is unreachable. Start veg-broker.service before continuing.",
+            "The model broker configuration is malformed or unreadable. Repair it before continuing.",
+            "Move /etc/vegetableos/broker.json to /etc/vegetableos/broker/config.json before continuing.",
+            "private /internal/path token=secret",
+        ] {
+            let s: Shared = Arc::default();
+            s.lock()
+                .await
+                .relay
+                .seen
+                .insert("remote".into(), crate::rollup::now());
+            let state = s.clone();
+            let task = tokio::spawn(async move {
+                create_workspace(State(state), Path("remote".into()), Json(json!({}))).await
+            });
+            let cmd = next(&s, "remote").await;
+            crate::aggregate::exchange(
+                &mut *s.lock().await,
+                "remote",
+                &json!({"id":cmd["id"],"result":{"error":message}}),
+            );
+            let (status, body) = task.await.unwrap().unwrap_err();
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(
+                body,
+                veg_common::validation::workspace_prepare_message(message)
+            );
+            assert!(s.lock().await.requests.is_empty());
+        }
+    }
+    #[tokio::test]
+    async fn multinode_panic_does_not_wait_for_stale_online_peer() {
+        let s: Shared = Arc::default();
+        for n in ["a-stale", "z-live"] {
+            s.lock()
+                .await
+                .relay
+                .seen
+                .insert(n.into(), crate::rollup::now() - 60);
+        }
+        let state = s.clone();
+        let started = std::time::Instant::now();
+        let task = tokio::spawn(async move {
+            panic_nodes(state, ["a-stale".into(), "z-live".into()].into()).await
+        });
+        let cmd = next(&s, "z-live").await;
+        assert_eq!(cmd["args"], json!(["panic"]));
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+        crate::aggregate::exchange(
+            &mut *s.lock().await,
+            "z-live",
+            &json!({"id":cmd["id"],"result":{"contained":true}}),
+        );
+        let result = tokio::time::timeout(std::time::Duration::from_secs(10), task)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap_err();
+        let rows: Value = serde_json::from_str(&result.1).unwrap();
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["node"] == "z-live" && v["result"]["contained"] == true)
+        );
+        assert!(
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["node"] == "a-stale"
+                    && v["error"] == "outcome unknown; do not automatically retry")
+        );
+    }
+    #[tokio::test]
+    async fn multinode_prepare_approve_forwards_and_verifier_refuses() {
+        for kind in ["thaw", "model-route", "workspace-create"] {
+            let s: Shared = Arc::default();
+            let n = "remote";
+            s.lock()
+                .await
+                .relay
+                .seen
+                .insert(n.into(), crate::rollup::now());
+            let operation = veg_common::authz::Operation {
+                kind: kind.into(),
+                node: n.into(),
+                target: "node".into(),
+                parameters: std::collections::BTreeMap::default(),
+                id: [9; 32],
+                expires: u64::MAX,
+            };
+            let state = s.clone();
+            let task = tokio::spawn(async move {
+                prepare(state, n.into(), vec![format!("prepare-{kind}")]).await
+            });
+            let cmd = next(&s, n).await;
+            assert_eq!(cmd["args"], json!([format!("prepare-{kind}")]));
+            assert!(crate::aggregate::exchange(&mut *s.lock().await, n, &Value::Null).is_null());
+            crate::aggregate::exchange(
+                &mut *s.lock().await,
+                n,
+                &json!({"id":cmd["id"],"result":{"operation":operation}}),
+            );
+            let _ = task.await.unwrap().unwrap();
+            let state = s.clone();
+            let expected = operation.clone();
+            let task = tokio::spawn(async move {
+                approve(
+                    State(state),
+                    Json(Approval {
+                        operation: expected,
+                        assertion: json!({}),
+                    }),
+                )
+                .await
+            });
+            let cmd = next(&s, n).await;
+            assert_eq!(cmd["args"][0], "apply");
+            let forwarded: Value = serde_json::from_str(cmd["args"][1].as_str().unwrap()).unwrap();
+            assert_eq!(forwarded, json!({"operation":operation,"assertion":{}}));
+            // Exercise the same deterministic verifier used by node control.
+            let dir = tempfile::tempdir().unwrap();
+            let mut verifier =
+                veg_common::authz::Store::open(&dir.path().join("authorization"), n).unwrap();
+            let assertion = serde_json::from_value(json!({
+            "id":"AQID", "rawId":[1,2,3], "type":"public-key",
+            "response":{"clientDataJSON":[1], "authenticatorData":[1], "signature":[1]}, "extensions":{}
+        })).unwrap();
+            assert!(verifier.consume(&operation, &assertion).is_err());
+            crate::aggregate::exchange(
+                &mut *s.lock().await,
+                n,
+                &json!({"id":cmd["id"],"result":{"error":"verifier refused"}}),
+            );
+            assert_eq!(
+                task.await.unwrap().unwrap_err().1,
+                veg_common::validation::approval_message(kind, "verifier refused")
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod runtime_budget {
+    #[test]
+    fn local_panic_unit_outlives_the_workspace_lock_wait() {
+        // panic_node waits up to 60 s for the workspace lock before freezing or force-stopping.
+        const _: () = assert!(super::NODE_COMMAND_RUNTIME_SECS >= 60 + 120);
+    }
+}
+
+async fn start_work(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    node(s, n, vec!["start-work-status".into()]).await
+}
+async fn create_workspace(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    // Root performs the closed typed validation and all resource admission.
+    prepare(s, n, vec!["prepare-workspace".into(), v.to_string()]).await
+}
+
+async fn login_action(
+    s: Shared,
+    n: String,
+    headers: axum::http::HeaderMap,
+    action: &str,
+) -> Result<Value> {
+    let token =
+        crate::owner::session_token(&headers).ok_or_else(|| error("owner session required"))?;
+    let owner = veg_common::identity::digest_hex(token.as_bytes());
+    let value = node(s, n, vec!["model-login".into(), action.into(), owner]).await?;
+    if value.0.get("error").is_some() {
+        return Err(error("login busy or unavailable"));
+    }
+    Ok(value)
+}
+async fn models_action(s: Shared, headers: axum::http::HeaderMap, action: &str) -> Result<Value> {
+    let identity: Value =
+        serde_json::from_slice(&std::fs::read(local_paths().0).map_err(error)?).map_err(error)?;
+    let hub = identity["node_id"]
+        .as_str()
+        .ok_or_else(|| error("hub unavailable"))?;
+    login_action(s, hub.into(), headers, action).await
+}
+async fn models(State(s): State<Shared>, headers: axum::http::HeaderMap) -> Result<Value> {
+    models_action(s, headers, "list").await
+}
+async fn models_remove(State(s): State<Shared>, headers: axum::http::HeaderMap) -> Result<Value> {
+    models_action(s, headers, "remove").await
+}
+async fn model_login_poll(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    login_action(s, n, headers, "poll").await
+}
+async fn model_login_start(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Result<Value> {
+    let provider = params.get("provider").map_or("codex", String::as_str);
+    if ![
+        "codex",
+        "claude",
+        "antigravity",
+        "kimi",
+        "kimi-ai",
+        "xai",
+        "meta",
+    ]
+    .contains(&provider)
+    {
+        return Err(error("provider login unavailable at this pin"));
+    }
+    let action = if provider == "codex" {
+        "start".into()
+    } else {
+        format!("start:{provider}")
+    };
+    login_action(s, n, headers, &action).await
+}
+async fn model_login_callback(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    let url = v["url"]
+        .as_str()
+        .filter(|v| v.len() <= 4096 && v.bytes().all(|b| b.is_ascii_graphic()))
+        .ok_or_else(|| error("invalid callback"))?;
+    login_action(s, n, headers, &format!("callback:{url}")).await
+}
+async fn model_login_cancel(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    login_action(s, n, headers, "cancel").await
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GitHubConnect {
+    action: String,
+    #[serde(default)]
+    organization: String,
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    code: String,
+    #[serde(default)]
+    workspace: String,
+    #[serde(default)]
+    repository: String,
+}
+async fn github_connect(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+    Json(body): Json<GitHubConnect>,
+) -> Result<Value> {
+    // Credentials belong only to the local hub, never a remote fleet node.
+    let local: Value = serde_json::from_slice(
+        &std::fs::read(local_paths().0).map_err(|_| error("hub unavailable"))?,
+    )
+    .map_err(|_| error("hub unavailable"))?;
+    if local["node_id"] != n {
+        return Err(error("Connect GitHub on the hub"));
+    }
+    let token =
+        crate::owner::session_token(&headers).ok_or_else(|| error("owner session required"))?;
+    let owner = veg_common::identity::digest_hex(token.as_bytes());
+    if matches!(body.action.as_str(), "bind" | "unbind") {
+        return prepare(s,n,vec!["prepare-repository-binding".into(),json!({"workspace":body.workspace,"repository":body.repository,"enabled":body.action=="bind"}).to_string()]).await;
+    }
+    if body.action == "prepare" {
+        return prepare(s, n, vec!["prepare-github-connect".into()]).await;
+    }
+    let input = json!({"action":body.action,"organization":body.organization,"workspace":body.workspace,"state":body.state,"code":body.code,"owner":owner});
+    let value = local_node(n, vec!["github-connect".into(), input.to_string()]).await?;
+    if body.action == "convert" {
+        return prepare(
+            s,
+            local["node_id"]
+                .as_str()
+                .ok_or_else(|| error("hub unavailable"))?
+                .into(),
+            vec!["prepare-github-connect".into()],
+        )
+        .await;
+    }
+    Ok(value)
+}
+
+async fn model_route(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
+    prepare(s, n, vec!["prepare-model-route".into()]).await
+}
+#[cfg(test)]
+mod login_transport_tests {
+    use super::*;
+    use axum::{body::Body, http::Request};
+    use tower::ServiceExt;
+    #[tokio::test]
+    async fn t3_routes_are_session_bound_ephemeral_and_not_cached() {
+        for (method, suffix, action, fail) in [
+            ("GET", "", "poll", false),
+            ("POST", "", "start", false),
+            ("POST", "/cancel", "cancel", false),
+            ("POST", "", "start", true),
+        ] {
+            let inbox: Shared = Arc::default();
+            inbox
+                .lock()
+                .await
+                .relay
+                .seen
+                .insert("a".into(), crate::rollup::now());
+            let app = router_session(inbox.clone(), "/unused".into(), 0);
+            let uri = format!("/owner/nodes/a/workspaces/demo/t3-login{suffix}");
+            let task = tokio::spawn(async move {
+                app.oneshot(
+                    Request::builder()
+                        .method(method)
+                        .uri(uri)
+                        .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap()
+            });
+            let command = loop {
+                let mut i = inbox.lock().await;
+                let c = crate::aggregate::exchange(&mut i, "a", &json!({}));
+                if !c.is_null() {
+                    break c;
+                }
+                drop(i);
+                tokio::task::yield_now().await;
+            };
+            assert_eq!(
+                command["args"],
+                json!([
+                    "t3-login",
+                    "demo",
+                    action,
+                    veg_common::identity::digest_hex("ab".repeat(32).as_bytes())
+                ])
+            );
+            let result = if fail {
+                json!({"error":"busy"})
+            } else {
+                json!({"state":"waiting","url":"https://clerk.t3.codes/device","code":"BCDF-GHJK"})
+            };
+            crate::aggregate::exchange(
+                &mut *inbox.lock().await,
+                "a",
+                &json!({"id":command["id"],"result":result}),
+            );
+            let response = task.await.unwrap();
+            assert_eq!(
+                response.status(),
+                if fail {
+                    StatusCode::CONFLICT
+                } else {
+                    StatusCode::OK
+                }
+            );
+            assert_eq!(response.headers()["cache-control"], "no-store");
+            let i = inbox.lock().await;
+            assert!(i.requests.is_empty() && i.telemetry.is_empty() && i.relay.pending.is_empty());
+        }
+    }
+    #[tokio::test]
+    async fn login_is_session_scoped_ephemeral_and_not_cached() {
+        let inbox: Shared = Arc::default();
+        inbox
+            .lock()
+            .await
+            .relay
+            .seen
+            .insert("a".into(), crate::rollup::now());
+        let app = router_session(inbox.clone(), "/unused".into(), 0);
+        let task = tokio::spawn(async move {
+            app.oneshot(
+                Request::builder()
+                    .uri("/owner/nodes/a/model-login")
+                    .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        });
+        let command = loop {
+            let mut i = inbox.lock().await;
+            let c = crate::aggregate::exchange(&mut i, "a", &json!({}));
+            if !c.is_null() {
+                break c;
+            }
+            drop(i);
+            tokio::task::yield_now().await;
+        };
+        assert_eq!(
+            command["args"],
+            json!([
+                "model-login",
+                "poll",
+                veg_common::identity::digest_hex("ab".repeat(32).as_bytes())
+            ])
+        );
+        crate::aggregate::exchange(
+            &mut *inbox.lock().await,
+            "a",
+            &json!({"id":command["id"],"result":{"state":"waiting","code":"SYNTHETIC-CODE"}}),
+        );
+        let response = task.await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()["cache-control"], "no-store");
+        let i = inbox.lock().await;
+        assert!(i.requests.is_empty());
+        assert!(i.telemetry.is_empty());
+        assert!(i.relay.pending.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod approval_expiry_tests {
+    use super::*;
+    #[tokio::test]
+    async fn local_apply_diagnostics_are_closed_before_reaching_the_browser() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let identity = dir.path().join("identity.json");
+        let socket = dir.path().join("node.sock");
+        std::fs::write(&identity, r#"{"node_id":"local"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let state: Shared = Arc::default();
+        let operation = veg_common::authz::Operation {
+            kind: "workspace-create".into(),
+            node: "local".into(),
+            target: "demo".into(),
+            parameters: std::collections::BTreeMap::default(),
+            id: [2; 32],
+            expires: u64::try_from(crate::rollup::now()).unwrap() + 300,
+        };
+        state
+            .lock()
+            .await
+            .requests
+            .push(("local".into(), json!({"operation":operation})));
+        let server = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap()[0], "apply");
+            stream
+                .write_all(br#"{"error":"private /etc/secret token=hidden"}"#)
+                .await
+                .unwrap();
+        };
+        let client = LOCAL_PATHS.scope(
+            (identity, socket),
+            approve(
+                State(state),
+                Json(Approval {
+                    operation,
+                    assertion: json!({}),
+                }),
+            ),
+        );
+        let ((), result) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            tokio::join!(server, client)
+        })
+        .await
+        .unwrap();
+        let (status, message) = result.unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(message.starts_with("The workspace could not be created:"));
+        assert!(!message.contains("secret"));
+        assert!(!message.contains("hidden"));
+    }
+    #[tokio::test]
+    async fn marks_expired_inbox_items_and_refuses_before_transport() {
+        let state: Shared = Arc::default();
+        let mut operation = veg_common::authz::Operation {
+            kind: "workspace-create".into(),
+            node: "local".into(),
+            target: "demo".into(),
+            parameters: std::collections::BTreeMap::default(),
+            id: [1; 32],
+            expires: 1,
+        };
+        state
+            .lock()
+            .await
+            .requests
+            .push(("local".into(), json!({"operation": operation})));
+        operation.expires = u64::try_from(crate::rollup::now()).unwrap() + 300;
+        state
+            .lock()
+            .await
+            .requests
+            .push(("local".into(), json!({"operation": operation})));
+        let rows = approvals(State(state.clone())).await.0;
+        assert_eq!(rows[0]["expired"], true);
+        assert_eq!(rows[1]["expired"], false);
+        operation.expires = 1;
+        let (status, message) = approve(
+            State(state),
+            Json(Approval {
+                operation,
+                assertion: json!({}),
+            }),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert!(message.contains("approval expired"));
+    }
+}
+
+async fn start_workspace(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+) -> Result<Value> {
+    workspace_action(s, n, name, "start").await
+}
+async fn stop_workspace(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+) -> Result<Value> {
+    workspace_action(s, n, name, "stop").await
+}
+async fn workspace_action(s: Shared, n: String, name: String, action: &str) -> Result<Value> {
+    if !veg_common::validation::valid_dns(&name, false)
+        || name.contains('.')
+        || name.len() > 40
+        || !name.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+    {
+        return Err(error("invalid workspace name"));
+    }
+    let value = node(s, n, vec![format!("workspace-{action}"), name])
+        .await
+        .map_err(|(code, _)| {
+            (
+                code,
+                "Workspace result unknown. Refresh its state before trying again.".into(),
+            )
+        })?;
+    workspace_result(value)
+}
+fn workspace_result(value: Json<Value>) -> Result<Value> {
+    let (code, message) = match value["status"].as_str() {
+        Some("ok") => return Ok(value),
+        Some("busy") => (
+            StatusCode::CONFLICT,
+            "This machine is busy with another workspace operation. Try again shortly.",
+        ),
+        Some("not_found") => (
+            StatusCode::NOT_FOUND,
+            "Workspace not found. Refresh the workspace list.",
+        ),
+        Some("already_running") => (StatusCode::CONFLICT, "This workspace is already running."),
+        _ => (
+            StatusCode::CONFLICT,
+            "Workspace operation refused. Check this machine and its approved workspace configuration.",
+        ),
+    };
+    Err((code, message.into()))
+}
+
+#[cfg(test)]
+mod workspace_lifecycle_tests {
+    use super::*;
+    use axum::{
+        body::{Body, to_bytes},
+        http::Request,
+    };
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn owner_workspace_actions_relay_closed_results() {
+        for action in ["start", "stop"] {
+            for (status, expected) in [
+                ("ok", 200),
+                ("busy", 409),
+                ("not_found", 404),
+                ("already_running", 409),
+                ("private secret", 409),
+            ] {
+                let inbox: Shared = Arc::default();
+                inbox
+                    .lock()
+                    .await
+                    .relay
+                    .seen
+                    .insert("a".into(), crate::rollup::now());
+                let app = router_session(inbox.clone(), "/unused".into(), 0);
+                let uri = format!("/owner/nodes/a/workspaces/demo/{action}");
+                let call = tokio::spawn(async move {
+                    app.oneshot(
+                        Request::builder()
+                            .method("POST")
+                            .uri(uri)
+                            .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap()
+                });
+                let command = loop {
+                    let mut i = inbox.lock().await;
+                    let c = crate::aggregate::exchange(&mut i, "a", &json!({}));
+                    if !c.is_null() {
+                        break c;
+                    }
+                    drop(i);
+                    tokio::task::yield_now().await;
+                };
+                assert_eq!(
+                    command["args"],
+                    json!([format!("workspace-{action}"), "demo"])
+                );
+                crate::aggregate::exchange(
+                    &mut *inbox.lock().await,
+                    "a",
+                    &json!({"id":command["id"],"result":{"status":status,"workspace":"demo"}}),
+                );
+                let response = call.await.unwrap();
+                assert_eq!(response.status().as_u16(), expected);
+                let body = to_bytes(response.into_body(), 16384).await.unwrap();
+                assert!(!String::from_utf8_lossy(&body).contains("secret"));
+            }
+        }
+    }
+    #[tokio::test]
+    async fn workspace_actions_require_owner_session_and_strict_names() {
+        for action in ["start", "stop"] {
+            let app = router_session(Arc::default(), "/unused".into(), 0);
+            let response = app
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri(format!("/owner/nodes/a/workspaces/demo/{action}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+            for name in ["Demo", "demo-", "a.b"] {
+                assert_eq!(
+                    workspace_action(Arc::default(), "a".into(), name.into(), action)
+                        .await
+                        .unwrap_err()
+                        .0,
+                    StatusCode::BAD_REQUEST
+                );
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod github_route_tests {
+    use super::*;
+    #[tokio::test]
+    async fn github_is_hub_only_session_bound_and_convert_prepares_approval() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let d = tempfile::tempdir().unwrap();
+        let identity = d.path().join("identity.json");
+        let socket = d.path().join("node.sock");
+        std::fs::write(&identity, r#"{"node_id":"local"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let state: Shared = Arc::default();
+        let body = || GitHubConnect {
+            action: "convert".into(),
+            organization: String::new(),
+            state: "state".into(),
+            code: "code".into(),
+            workspace: String::new(),
+            repository: String::new(),
+        };
+        LOCAL_PATHS.scope((identity, socket), async {
+            assert!(github_connect(State(state.clone()),Path("remote".into()),axum::http::HeaderMap::new(),Json(body())).await.is_err());
+            assert!(github_connect(State(state.clone()),Path("local".into()),axum::http::HeaderMap::new(),Json(body())).await.is_err());
+            let server = async {
+                for verb in ["github-connect","prepare-github-connect"] {
+                    let (mut stream,_) = listener.accept().await.unwrap();
+                    let mut bytes=Vec::new();
+                    stream.read_to_end(&mut bytes).await.unwrap();
+                    let input: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(input[0],verb);
+                    if verb == "github-connect" {
+                        let body: Value = serde_json::from_str(input[1].as_str().unwrap()).unwrap();
+                        assert_eq!(body["action"],"convert");
+                        assert_eq!(body["owner"],veg_common::identity::digest_hex(b"session"));
+                    }
+                    let response = if verb == "github-connect" { json!({"status":"needs approval"}) }
+                        else { json!({"operation":veg_common::authz::Operation { kind:"github-connect".into(),node:"local".into(),target:"node".into(), parameters:std::collections::BTreeMap::new(),id:[0;32],expires:u64::try_from(crate::rollup::now()).unwrap()+300 }}) };
+                    stream.write_all(json!({"result":response}).to_string().as_bytes()).await.unwrap();
+                }
+            };
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert("cookie","__Host-veg-owner=session".parse().unwrap());
+            let client = github_connect(State(state),Path("local".into()),headers,Json(body()));
+            let ((),result) = tokio::time::timeout(std::time::Duration::from_secs(3), async { tokio::join!(server,client) }).await.unwrap();
+            assert!(result.is_ok(),"{result:?}");
+        }).await;
+    }
+}
+
+async fn workspace_network_show(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+) -> Result<Value> {
+    node(s, n, vec!["workspace-network-show".into(), name]).await
+}
+async fn workspace_network_set(
+    State(s): State<Shared>,
+    Path((n, name)): Path<(String, String)>,
+    Json(policy): Json<Value>,
+) -> Result<Value> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Policy {
+        other_workspaces: bool,
+        local_network: bool,
+        internet: bool,
+    }
+    let parsed: Policy =
+        serde_json::from_value(policy.clone()).map_err(|_| error("invalid network policy"))?;
+    let policy = json!({"other_workspaces":parsed.other_workspaces,"local_network":parsed.local_network,"internet":parsed.internet});
+    let identity: Value =
+        serde_json::from_slice(&std::fs::read(local_paths().0).map_err(error)?).map_err(error)?;
+    let hub = identity["node_id"]
+        .as_str()
+        .ok_or_else(|| error("hub identity unavailable"))?;
+    let controls = local_node(hub.into(), vec!["network-control-addresses".into()]).await?;
+    let addresses = controls["addresses"]
+        .as_array()
+        .ok_or_else(|| error("hub control addresses unavailable"))?;
+    node(
+        s,
+        n,
+        vec![
+            "workspace-network-set".into(),
+            json!({"workspace":name,"policy":policy,"control_addresses":addresses}).to_string(),
+        ],
+    )
+    .await
+}
+
+async fn t3_connect(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    prepare(s, n, vec!["prepare-t3-connect".into(), v.to_string()]).await
+}
+
+async fn delete_workspace(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    Json(v): Json<Value>,
+) -> Result<Value> {
+    prepare(s, n, vec!["prepare-workspace-delete".into(), v.to_string()]).await
+}
+
+#[cfg(test)]
+mod workspace_delete_tests {
+    use super::*;
+    use tower::ServiceExt;
+    #[tokio::test]
+    async fn delete_prepare_requires_owner_session() {
+        let response = router_session(Arc::default(), "/unused".into(), 0)
+            .oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/owner/nodes/a/workspace-delete")
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(r#"{"workspace":"demo"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    }
+    #[tokio::test]
+    async fn delete_prepare_relays_only_to_owner_control_and_closes_errors() {
+        let inbox: Shared = Arc::default();
+        inbox
+            .lock()
+            .await
+            .relay
+            .seen
+            .insert("a".into(), crate::rollup::now());
+        let app = router_session(inbox.clone(), "/unused".into(), 0);
+        let call = tokio::spawn(async move {
+            app.oneshot(
+                axum::http::Request::builder()
+                    .method("POST")
+                    .uri("/owner/nodes/a/workspace-delete")
+                    .header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)))
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(r#"{"workspace":"demo"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        });
+        let command = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                let mut i = inbox.lock().await;
+                let command = crate::aggregate::exchange(&mut i, "a", &json!({}));
+                if !command.is_null() {
+                    break command;
+                }
+                drop(i);
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            command["args"],
+            json!(["prepare-workspace-delete", r#"{"workspace":"demo"}"#])
+        );
+        crate::aggregate::exchange(
+            &mut *inbox.lock().await,
+            "a",
+            &json!({"id":command["id"],"result":{"error":"token=secret /etc/private"}}),
+        );
+        let response = call.await.unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), 16384)
+            .await
+            .unwrap();
+        let text = String::from_utf8_lossy(&body);
+        assert!(
+            text.contains("The workspace could not be deleted"),
+            "{text}"
+        );
+        assert!(!text.contains("secret") && !text.contains("/etc/private"));
+    }
+    #[test]
+    fn delete_errors_never_expose_node_diagnostics() {
+        let safe = veg_common::validation::approval_message(
+            "workspace-delete",
+            "token=secret /etc/private",
+        );
+        assert_eq!(
+            safe,
+            "The workspace could not be deleted: the machine could not complete the operation. Check its state before creating another request."
+        );
+    }
+}
+
+#[cfg(test)]
+mod models_tests {
+    use super::*;
+    #[tokio::test]
+    async fn account_operations_target_the_hub_and_redact_transport() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let identity = dir.path().join("identity.json");
+        let socket = dir.path().join("control.sock");
+        std::fs::write(&identity, r#"{"node_id":"hub"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        let server = async {
+            for action in ["list", "remove"] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut bytes = Vec::new();
+                stream.read_to_end(&mut bytes).await.unwrap();
+                let args: Vec<String> = serde_json::from_slice(&bytes).unwrap();
+                assert_eq!(
+                    args,
+                    vec![
+                        "model-login".to_string(),
+                        action.into(),
+                        veg_common::identity::digest_hex("ab".repeat(32).as_bytes())
+                    ]
+                );
+                stream
+                    .write_all(
+                        br#"{"result":{"accounts":[],"models":[],"models_available":false}}"#,
+                    )
+                    .await
+                    .unwrap();
+            }
+        };
+        let client = LOCAL_PATHS.scope((identity, socket), async {
+            let mut headers = axum::http::HeaderMap::new();
+            headers.insert(
+                "cookie",
+                format!("__Host-veg-owner={}", "ab".repeat(32))
+                    .parse()
+                    .unwrap(),
+            );
+            for action in ["list", "remove"] {
+                let response = models_action(Arc::default(), headers.clone(), action)
+                    .await
+                    .unwrap();
+                assert_eq!(response.0["accounts"], json!([]));
+            }
+        });
+        tokio::join!(server, client);
+    }
+}
+
+#[cfg(test)]
+mod workspace_network_tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    #[tokio::test]
+    async fn network_mutation_pins_root_addresses_and_refuses_browser_overrides() {
+        let dir = tempfile::tempdir().unwrap();
+        let identity = dir.path().join("identity.json");
+        std::fs::write(&identity, r#"{"node_id":"hub"}"#).unwrap();
+        let socket = dir.path().join("control.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        LOCAL_PATHS.scope((identity,socket), async {
+            let server = async {
+                for verb in ["network-control-addresses","workspace-network-set"] {
+                    let (mut stream,_) = listener.accept().await.unwrap();
+                    let mut bytes = Vec::new();
+                    stream.read_to_end(&mut bytes).await.unwrap();
+                    let args: Value = serde_json::from_slice(&bytes).unwrap();
+                    assert_eq!(args[0],verb);
+                    if verb == "workspace-network-set" {
+                        let body: Value = serde_json::from_str(args[1].as_str().unwrap()).unwrap();
+                        assert_eq!(body["control_addresses"],json!(["192.168.1.2","93.184.216.34"]));
+                        assert_eq!(body["workspace"],"demo");
+                    }
+                    let result = if verb == "network-control-addresses" {json!({"addresses":["192.168.1.2","93.184.216.34"]})} else {json!({"policy":{"other_workspaces":false,"local_network":true,"internet":true},"restart_required":true})};
+                    stream.write_all(json!({"result":result}).to_string().as_bytes()).await.unwrap();
+                }
+            };
+            let client = workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Json(json!({"other_workspaces":false,"local_network":true,"internet":true})));
+            let ((),result) = tokio::time::timeout(std::time::Duration::from_secs(3), async {tokio::join!(server,client)}).await.unwrap();
+            assert!(result.is_ok(),"{result:?}");
+            assert!(workspace_network_set(State(Arc::default()),Path(("hub".into(),"demo".into())),Json(json!({"other_workspaces":false,"local_network":true,"internet":true,"control_addresses":[]}))).await.is_err());
+        }).await;
+    }
+}
+
+async fn t3_login_action(
+    s: Shared,
+    n: String,
+    workspace: String,
+    headers: axum::http::HeaderMap,
+    action: &str,
+) -> Result<Value> {
+    let token =
+        crate::owner::session_token(&headers).ok_or_else(|| error("owner session required"))?;
+    let owner = veg_common::identity::digest_hex(token.as_bytes());
+    let value = node(
+        s,
+        n,
+        vec!["t3-login".into(), workspace, action.into(), owner],
+    )
+    .await?;
+    if value.0.get("error").is_some() {
+        return Err(error("T3 login busy or unavailable"));
+    }
+    Ok(value)
+}
+async fn t3_login_poll(
+    State(s): State<Shared>,
+    Path((n, workspace)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    t3_login_action(s, n, workspace, headers, "poll").await
+}
+async fn t3_login_start(
+    State(s): State<Shared>,
+    Path((n, workspace)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    t3_login_action(s, n, workspace, headers, "start").await
+}
+async fn t3_login_cancel(
+    State(s): State<Shared>,
+    Path((n, workspace)): Path<(String, String)>,
+    headers: axum::http::HeaderMap,
+) -> Result<Value> {
+    t3_login_action(s, n, workspace, headers, "cancel").await
 }

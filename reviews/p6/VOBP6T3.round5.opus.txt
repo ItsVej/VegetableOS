@@ -1,0 +1,18 @@
+CLEAN REVIEW apart from the manual fleet session.
+
+The Low from round 4 is fixed.
+
+**What I ran:** `pnpm --filter ./apps/ui test` in this worktree at 063be67. All 57 tests in 11 files passed, one more than round 4's 56.
+
+**The fix** (`apps/ui/src/routes/assistant/-chat.tsx:37-50`, `:160-226`):
+- `mergeHistory` takes a new optional `live` set. When no part on screen matches the snapshot, it puts the parts from before the disconnect above the snapshot and this stream's parts below it. When parts do overlap, it behaves exactly as before.
+- `connect()` starts a new `live` set on each successful open (`:206`). It then records the `part.id` of every incoming event (`:226`).
+- `history()` captures that set when it starts (`:162`). Events that arrive while the fetch is running still go into the same set, so the no-overlap case puts them below the snapshot. Without that, the first load and reconnects would order those parts wrongly.
+- The only other places that change the transcript are the reset at `:155` and the event handler, so nothing gets added locally without going through `live`.
+- Ids from other sessions can end up in `live`, but that's harmless because only ids already in `current` matter.
+
+**The test** (`-chat.test.tsx:392-402`): it covers both cases the round-4 report asked for.
+- With only parts from before the disconnect, `[b,c]` plus `[a]` gives `[a,b,c]`. The old code produced `[b,c,a]`, so this test would have failed before the fix.
+- With old and live parts mixed, `[a]` stays above the snapshot and `[d]` goes below it.
+
+**One note, not a finding.** This is the same narrow race round 4 mentioned. If an earlier connection's history fetch resolves after a reconnect, it still holds the earlier connection's `live` set. If nothing overlaps at that moment, it would put parts from the new stream above the snapshot. That needs a stream to die and reconnect after at least a second of backoff while a slow fetch is still running, and also no overlap at all, so I'm not counting it.

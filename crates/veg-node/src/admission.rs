@@ -57,3 +57,50 @@ mod tests {
         }
     }
 }
+
+/// Conservative memory gate: reserve configured VM commitments even before boot.
+/// Missing metrics never become zero. Overflow queues instead of wrapping.
+pub fn runner_memory(
+    available: u64,
+    total: u64,
+    committed: u64,
+    requested: u64,
+    reserve: u64,
+) -> bool {
+    requested > 0
+        && available <= total
+        && requested.checked_add(reserve).is_some_and(|need| {
+            available >= need && committed.checked_add(need).is_some_and(|sum| total >= sum)
+        })
+}
+
+/// Lower priority numbers are fallback nodes. Identity is owner configuration.
+pub fn runner_priority(node: &str, preferred: Option<&str>) -> u32 {
+    if preferred == Some(node) { 10 } else { 1 }
+}
+
+#[cfg(test)]
+mod runner_tests {
+    use super::*;
+    #[test]
+    fn memory_queues_and_preference_is_configured() {
+        let gib = 1024_u64.pow(3);
+        // 16GiB hub: 4GiB existing commitments + 4GiB reserve + 4GiB runner.
+        assert!(runner_memory(8 * gib, 16 * gib, 4 * gib, 4 * gib, 4 * gib));
+        assert!(!runner_memory(7 * gib, 16 * gib, 4 * gib, 4 * gib, 4 * gib));
+        assert!(runner_memory(8 * gib, 16 * gib, 4 * gib, 4 * gib, 4 * gib));
+        assert!(!runner_memory(7, 16, 4, 4, 4));
+        assert!(!runner_memory(
+            12 * gib,
+            16 * gib,
+            9 * gib,
+            4 * gib,
+            4 * gib
+        ));
+        assert!(!runner_memory(16, 16, 0, u64::MAX, 1));
+        assert!(!runner_memory(17, 16, 0, 1, 1));
+        assert_eq!(runner_priority("future-node", Some("future-node")), 10);
+        assert_eq!(runner_priority("current-node", Some("future-node")), 1);
+        assert_eq!(runner_priority("future-node", None), 1);
+    }
+}

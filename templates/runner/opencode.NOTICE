@@ -1,0 +1,6 @@
+OpenCode 1.14.19 — https://github.com/anomalyco/opencode/tree/v1.14.19
+MIT. Copyright (c) 2025 opencode.
+Release: opencode-linux-x64.tar.gz, SHA-256 recorded in runner.json.
+CLI installed at image build time; no runtime Action installer.
+Action environment contract: github/action.yml at
+17b79f4e0c16dcff200b0417567ed22aeb2d7166.

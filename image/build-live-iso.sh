@@ -21,6 +21,25 @@ tar --xattrs --xattrs-include=security.capability --numeric-owner -xf /output/ro
 printf 'ISO-LIVE-CAPS-PASS: four RPM capabilities preserved after Docker export\n'
 # docker create adds runtime markers; this tree will boot on real hardware.
 rm -f "$root/.dockerenv" "$root/run/.containerenv"
+# Live root only: never assemble storage from a previous installation. The
+# installed OCI payload below remains unchanged. Apply before generating initrd.
+mkdir -p "$root/etc/lvm" "$root/etc/udev/rules.d" "$root/etc/systemd/system"
+# Deliberately replace the live-only file; compiled LVM defaults fill omitted settings.
+cat > "$root/etc/lvm/lvm.conf" <<'LVM'
+global { event_activation = 0 }
+activation { auto_activation_volume_list = [] }
+LVM
+printf 'AUTO -all\n' > "$root/etc/mdadm.conf"
+# mdadm's incremental udev path must also stay off in the live root.
+for rule in 64-md-raid-assembly.rules 65-md-incremental.rules; do
+    ln -sf /dev/null "$root/etc/udev/rules.d/$rule"
+done
+for unit in lvm2-monitor.service lvm2-pvscan@.service mdmonitor.service systemd-gpt-auto-generator systemd-fstab-generator; do
+    case "$unit" in
+        *generator) mkdir -p "$root/etc/systemd/system-generators"; ln -sf /dev/null "$root/etc/systemd/system-generators/$unit" ;;
+        *) ln -sf /dev/null "$root/etc/systemd/system/$unit" ;;
+    esac
+done
 # Docker export does not retain SELinux xattrs. Label the live tree with its own
 # policy before compression, so the live system can boot with SELinux enabled.
 # The base's OSTree cache shares hardlinks with /usr. Do not relabel those
@@ -40,7 +59,7 @@ mount -t proc proc "$root/proc"
 mount --rbind /sys "$root/sys"
 mount --make-rslave "$root/sys"
 chroot "$root" dracut --force --no-hostonly --no-hostonly-cmdline \
-    --add 'dmsquash-live qemu' --omit 'ostree bootc plymouth' --add-drivers vmd \
+    --add 'dmsquash-live qemu' --omit 'ostree bootc plymouth lvm mdraid resume' --add-drivers vmd \
     /tmp/veg-live-initramfs.img "$kernel"
 cp "$root/tmp/veg-live-initramfs.img" "$esp/images/initrd.img"
 rm "$root/tmp/veg-live-initramfs.img"
@@ -87,7 +106,7 @@ cat > "$esp/loader/entries/veg-install.conf" <<'ENTRY'
 title Install VegetableOS (blank disk; e + veg.disk=SERIAL)
 linux /images/vmlinuz
 initrd /images/initrd.img
-options root=live:CDLABEL=VEGOS-LIVE rd.live.image veg.install systemd.wants=veg-install.service console=tty0 console=ttyS0,115200
+options root=live:CDLABEL=VEGOS-LIVE rd.live.image rd.lvm=0 rd.md=0 rd.dm=0 rd.luks=0 rd.auto=0 noresume systemd.gpt_auto=0 veg.install systemd.wants=veg-install.service console=tty0 console=ttyS0,115200
 ENTRY
 # systemd-boot can only read the ESP: include the kernel and live initramfs there.
 cp "$root/usr/lib/systemd/boot/efi/systemd-bootx64.efi" "$esp/EFI/BOOT/BOOTX64.EFI"

@@ -138,3 +138,40 @@ fn fleet_storage_and_machine_override_are_strict_and_roundtrip() {
         assert!(FleetConfig::parse(&bad).is_err());
     }
 }
+
+#[test]
+fn claim_scrubs_operator_service_secret_with_entire_hub_block() {
+    let mut c = FleetConfig::parse(CONFIG).unwrap();
+    let hub = c.hub.as_mut().unwrap();
+    hub.operator_access = Some(crate::operator_access::Identity {
+        access: crate::install_config::OwnerAccess {
+            hostname: "vegos.example.com".into(),
+            team: "test".into(),
+            audience: "a".repeat(64),
+            email: "owner@example.com".into(),
+        },
+        access_client_id: "synthetic.access".to_owned().into(),
+        access_client_secret: "b".repeat(64).into(),
+    });
+    let original = toml::to_string(&c).unwrap();
+    assert!(
+        FleetConfig::parse(&original)
+            .unwrap()
+            .hub
+            .unwrap()
+            .operator_access
+            .is_some()
+    );
+    let (_, public) = crate::identity::generate().unwrap();
+    let claimed = c
+        .claimed_text(Claim {
+            dmi_uuid: None,
+            serial: "FAKE-A".into(),
+            claimed_at: 1,
+            hub_public_key: public,
+        })
+        .unwrap();
+    assert!(!claimed.contains("operator_access"));
+    assert!(!claimed.contains("synthetic.access"));
+    assert!(!claimed.contains(&"b".repeat(64)));
+}

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "version": "3.2.0",
+  "version": "3.5.0",
   "architecture": "x86_64",
   "source_date_epoch": 1793232000,
   "tools": [
@@ -989,6 +989,15 @@
       "pattern": "^codex-cli 0\\.166\\.0$",
       "license": "Apache-2.0",
       "source_url": "https://github.com/openai/codex/tree/rust-v0.166.0"
+    },
+    {
+      "name": "opencode",
+      "version": "2.2.5",
+      "purpose": "T3 Code workspace harness, fixed broker provider and tenant MCP.",
+      "command": ["opencode", "--version"],
+      "pattern": "^opencode v2\\.2\\.5$",
+      "license": "MIT",
+      "source_url": "https://github.com/anomalyco/opencode"
     }
   ],
   "hello_world": {

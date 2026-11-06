@@ -216,7 +216,7 @@ mod tests {
     #[test]
     fn codex_provider_is_broker_only() {
         let status = Command::new("python3")
-            .arg(crate::image::workspace_root().join("templates/ubuntu-26.04/test_codex.py"))
+            .arg(crate::image::workspace_root().join("recipes/codex/test_codex.py"))
             .env("PYTHONDONTWRITEBYTECODE", "1")
             .status()
             .unwrap();
@@ -240,7 +240,7 @@ mod tests {
         let actual: Inventory =
             serde_json::from_str(include_str!("../../templates/ubuntu-26.04/tools.json")).unwrap();
         assert_eq!(actual, expected);
-        assert_eq!(actual.tools.len(), 95);
+        assert_eq!(actual.tools.len(), 96);
         assert_eq!(
             include_str!("../../templates/ubuntu-26.04/THIRD_PARTY_NOTICES.md"),
             notices(d).unwrap()
@@ -294,6 +294,7 @@ mod tests {
             "libreoffice-calc",
             "libreoffice-impress",
             "llama.cpp",
+            "opencode",
         ] {
             assert!(actual.tools.iter().any(|t| t.name == name));
         }

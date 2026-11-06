@@ -279,7 +279,7 @@ fn printed_saved_answers_command_passes_the_cli_parser() {
     let dir = tempfile::tempdir_in(".").unwrap();
     let iso = dir.path().join("generic source's.iso");
     let saved = dir.path().join("saved answer's.toml");
-    // A missing input stops execution before any device can be inspected/written.
+    // Root/input preflight stops before any device can be inspected/written.
     fs::write(&saved, CONFIG).unwrap();
     let command = wizard::saved_device_command(&iso, &saved);
     assert!(!command.contains('\n'), "{command}");
@@ -312,7 +312,13 @@ fn printed_saved_answers_command_passes_the_cli_parser() {
         ]
     );
     let error = run(&argv[2..]).unwrap_err();
-    assert_eq!(error, File::open(&iso).unwrap_err().to_string());
+    let expected = if rustix::process::geteuid().is_root() {
+        File::open(&iso).unwrap_err().to_string()
+    } else {
+        "Writing a stick needs root: rerun with sudo, or use --out <file> and write it with dd."
+            .into()
+    };
+    assert_eq!(error, expected);
 }
 
 #[test]
@@ -679,4 +685,127 @@ fn interrupted_scan_reports_each_mib_and_writes_nothing_even_after_finding_an_ex
         assert_eq!(total, before.len() as u64);
     }
     assert_eq!(fs::read(&old).unwrap(), before);
+}
+
+#[test]
+fn personalize_next_steps_are_one_short_block() {
+    let text = next_steps("vegos.example.com", "ABCD-EFGH-IJKL");
+    assert_eq!(
+        text,
+        "Next: boot this stick on your machine. When it's done, open https://vegos.example.com and enter your setup code: ABCD-EFGH-IJKL\nThis code is shown once. Keep it until you have signed in (expires in 14 days)."
+    );
+    assert!(!text.contains("First login"));
+}
+
+#[test]
+fn personalized_image_contains_only_bootstrap_hash_and_expiry() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("generic.iso");
+    fixture(&input);
+    let output = dir.path().join("personal.iso");
+    let mut config = InstallConfig::parse(CONFIG).unwrap();
+    // Use the same validated Cloudflare fixture as the installer drills.
+    let fixture = include_str!("../../../../xtask/itest/installer/fixture-s9.toml");
+    let fleet = MediaConfig::parse(fixture).unwrap();
+    let mut cf = match fleet {
+        MediaConfig::Fleet(c) => c.hub.unwrap(),
+        MediaConfig::Single(c) => c.cloudflare.unwrap(),
+    };
+    cf.owner_access = Some(veg_common::install_config::OwnerAccess {
+        hostname: "owner.example.test".into(),
+        team: cf.access_team.clone(),
+        audience: cf.access_aud.clone(),
+        email: "owner@example.test".into(),
+    });
+    config.cloudflare = Some(cf);
+    let text = toml::to_string(&config).unwrap();
+    let (partition, next) = personalize_text_deferred(&input, &text, &output, |_, _| {}).unwrap();
+    let next = next.unwrap();
+    let code = next
+        .split("setup code: ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap();
+    let bytes = fs::read(&output).unwrap();
+    assert!(!bytes.windows(code.len()).any(|b| b == code.as_bytes()));
+    let canonical = code.replace('-', "");
+    assert!(
+        !bytes
+            .windows(canonical.len())
+            .any(|b| b == canonical.as_bytes())
+    );
+    let text = read_config(&mut File::open(&output).unwrap(), &partition)
+        .unwrap()
+        .unwrap();
+    let config = InstallConfig::parse(&text).unwrap();
+    let bootstrap = config.cloudflare.unwrap().owner_bootstrap.unwrap();
+    assert_eq!(bootstrap.hash, veg_common::bootstrap::hash(code).unwrap());
+    assert!(
+        bootstrap.expires
+            > std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+    );
+}
+
+#[test]
+fn device_without_root_returns_actionable_hint_before_local_or_remote_work() {
+    if rustix::process::geteuid().is_root() {
+        return;
+    }
+    let args = [
+        "personalize",
+        "--device",
+        "/dev/nonexistent",
+        "--iso",
+        "missing.iso",
+        "--config",
+        "missing.toml",
+    ]
+    .map(str::to_owned);
+    assert_eq!(
+        run_inner(&args).unwrap_err(),
+        "Writing a stick needs root: rerun with sudo, or use --out <file> and write it with dd."
+    );
+}
+
+#[test]
+fn config_at_limit_fails_before_setup_adds_hub_and_bootstrap() {
+    let base = CONFIG.split("[cloudflare]").next().unwrap();
+    let mut text = base.to_owned();
+    text.push_str("\n#");
+    text.push_str(&"x".repeat(1024 * 1024 - text.len()));
+    assert_eq!(text.len(), 1024 * 1024);
+    assert!(fat::image(&text).is_ok());
+    let error = setup_missing_hub(&text, false, |_| panic!("size must fail before setup"))
+        .err()
+        .unwrap();
+    assert!(error.contains("exceeds 1 MiB"), "{error}");
+}
+
+#[test]
+fn maximum_hub_block_reserves_escaped_assistant_identity() {
+    for key in ["hub", "cloudflare"] {
+        let block = maximum_hub_block(key).unwrap();
+        let parsed: toml::Value = toml::from_str(&block).unwrap();
+        let identity = &parsed[key]["operator_access"];
+        assert_eq!(
+            identity["access_client_secret"].as_str().unwrap(),
+            "\"".repeat(512)
+        );
+        assert_eq!(identity["access_client_id"].as_str().unwrap().len(), 256);
+        assert_eq!(
+            identity["access"]["email"].as_str().unwrap(),
+            "\u{7f}".repeat(254)
+        );
+        let mut without = parsed.clone();
+        without[key]
+            .as_table_mut()
+            .unwrap()
+            .remove("operator_access");
+        assert!(block.len() > toml::to_string(&without).unwrap().len() + 2000);
+    }
 }

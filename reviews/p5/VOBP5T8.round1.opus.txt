@@ -1,0 +1,57 @@
+I'm deciding severities and writing up the review now. The full test run passed.
+
+# Review: #VOBP5T8 (d946824 on da709d4)
+
+**Verdict: not clean.** One high-severity security finding blocks merge. Most of the restore barrier work is sound.
+
+**Tests:** I ran `cargo test -p veg-node -p veg-broker -p veg-hub -p veg-common --locked --offline` locally. It exited 0 with no failures. I did not run `mise run check` or the Incus itest (`xtask/itest/restore.sh`).
+
+## High
+
+**H1. The guest-facing broker can now write the owner passkey store, so a broker compromise becomes a passkey bypass for the whole node.**
+- **Where:** `image/rootfs/usr/lib/systemd/system/veg-broker.service:27` (`BindPaths=-/var/lib/vegetableos/authorization`), used by `crates/veg-broker/src/lib.rs:532-561`. The image checks were loosened to match (`image/checks/units.sh:142`, `image/checks/cliproxyapi.sh:42-45`).
+- **What's exposed:** the broker runs as root and serves HTTP to `10.231.0.0/16`, which makes it the host process most exposed to guests. Before this change its sandbox could not see the authorization directory. Now it has read-write access to `owner.sqlite3`. That file holds the pinned owner credential (`owner` table), the `pending` table and the `consumed` table.
+- **Why it matters:** if the broker is compromised (say, a parsing bug reachable from a guest), the attacker can replace the owner pin or insert pending operations. They can then approve `thaw`, `restore`, `template-edit`, `egress`, `publish` and `rotate-owner` on that node. The "node verifies" guarantee in invariant 3 then rests on the broker, which is a much weaker boundary.
+- **Fix:**
+  - Do what `template-edit` and `thaw` already do: the node calls `consume(op, assertion)` in `panic.rs::apply`.
+  - Then send the broker a root-only command that carries only the verified operation, with its digest recorded in the ledger.
+  - Remove the `BindPaths` line, revert the two image checks, and drop the "restart broker after enrollment" note from the docs.
+- This still meets the contract. Approval is node-verified, and bearer tokens, Access sessions and the fleet MCP still can't reach it. It matches how every other widening operation works.
+
+## Medium
+
+**M1. Restoring a workspace that has a paused task always fails after rollback, and a retry silently drops that task.**
+- **Where:** `crates/veg-broker/src/lib.rs:714-725`. `reissue_workspace` revokes everything, then calls `issue()`, which returns `Err("paused")` for a paused task (`lib.rs:635`).
+- **Effect:** an overrun-paused task is exactly when an owner is likely to restore. In that case the restore errors out after the disks were rolled back, leaving `restore.json` and the barrier in place.
+  - Tasks that come earlier in hash order already hold replacement tokens behind the barrier.
+  - On a manual retry, `reissue_workspace` finds only those replacements. The paused task's binding is gone without any error.
+- The doc comment ("including when a task is paused") says this case is handled, but it isn't.
+- **Fix:** issue replacements for paused tasks without the pause check; they stay blocked at `binding()` because of the pause. Alternatively, refuse before rollback.
+- **Missing tests:** re-issue with a paused task, and with several tasks.
+
+**M2. Test gaps (TDD skill).**
+- There is no node unit test for `prepare-clear-pause` or for `apply` with `"clear-pause"` (wrong node, non-empty parameters, exact relay body), at `panic.rs:681-692` and `740-744`.
+- The `main.rs:373-376` test for a bare `clear_pause` fails for the wrong reason. It errors on "node identity unavailable", not on the missing operation or assertion. It would still pass if the operation check were removed.
+- The itest unpause step (`restore.sh:186-191`) clears a task that was never paused. It proves single use, not that a real overrun pause gets cleared.
+
+## Low
+
+- **L1. Canopy can't start an unpause.** There is no UI control and paused tasks aren't shown. `home.tsx:65` has a thaw button but nothing for clear-pause, so the owner can only use the raw API or local root. The handoff's "no UI component change is needed" covers approving the operation, not starting it.
+- **L2. The `clear-pause` operation isn't tied to a specific pause.**
+  - Prepare doesn't check that the task is actually paused (`panic.rs:740`), and the operation has no pause epoch or ledger-event parameter, unlike thaw's `epoch`.
+  - An approval prepared before a new overrun could clear that new pause within the 300 s window.
+  - Fix: add the pause record as a parameter and verify it in the broker.
+- **L3. Timeout mismatch.** `broker_request` has a 3 s read timeout (`panic.rs:101-105`), while the broker can wait up to 5 s on the SQLite lock plus per-issue fsyncs. The node can report failure after the broker has succeeded. It fails closed, but the result is misleading: tokens get issued but never delivered (workspace blocked), or an unpause is reported as failed when it actually happened.
+- **L4. Plaintext tokens stay on disk.** No code ever deletes `broker-tokens.json`, so raw tokens (TTL up to 24 h) remain on the host until the next restore overwrites them (`snapshot.rs:681-685`). Deletion is only a runbook instruction.
+- **Nits:**
+  - Re-issue keeps the TTL of whichever binding sorts first by hash, not the longest one (`lib.rs:721`).
+  - The node's `validate_name` is stricter than the broker's `id()`, so some broker-valid task IDs can't be unpaused.
+  - Token rotation writes no ledger event.
+
+## Verified OK
+
+- **Barrier ordering:** `restore.json`, then the durable `broker-refresh-required` marker, then rollback, then re-issue, then the durable `broker-tokens.json`, then the marker is removed, then `restore.json` is removed. A crash or failure at any step leaves the workspace stopped and blocked. No old token works at any point: `binding()` and now `tenant_scope` check the marker on every request, and old bindings are revoked durably before any new token is issued.
+- **Delivery path:** host-only file, mode 0600, outside the restored disks. Nothing goes through Incus config, cloud-init or `environment.*`.
+- **Passkey checks:** the operation digest covers kind, node, target, parameters, ID and expiry. The pending entry must match exactly. Replay is blocked by the `consumed` table, expiry and `MAX_TTL` are enforced, and the destination node is checked in both `apply` and `Store::consume`.
+- **Hub:** the new route is classified as `PrepareOperation`, so it needs an owner session. The fleet MCP has no path to it.
+- **Docs:** they match the implementation, apart from the H1 sandbox note.

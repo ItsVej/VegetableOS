@@ -1,0 +1,1158 @@
+{
+  "schema": 2,
+  "dirty": false,
+  "revision": "fc0418d7d8cbf5a3ed0bbee33648ec9144fb44dc",
+  "source_tree": "ee60852cff2a742dd032a50ce62afb0add872fe9",
+  "files_sha256": {
+    "xtask/src/itest/drills/disk.sh": "2b4410883e2f48be64f910ee5760d86999ed59e414590a9d42ff246f0b4d15f1",
+    "xtask/src/itest/drills/hub.sh": "f9ffcf5ff5d41056e9367a5075118443573ecde4a05aa2404fb0cbe6fc9af6b1",
+    "xtask/src/itest/drills/mod.rs": "fee4ab85070852baac8585a8ecd1acd47e4befc12261c6a0250725d92d8a885a",
+    "xtask/src/itest/drills/run.py": "2721d05711238e82e12dc6837f8fff4dd9729595aad32b33d47e3180d54acced",
+    "xtask/src/itest/drills/stopped.py": "5636457295817626503ad524c32a4efcacac74b3019993c464d138447df8adf9",
+    "xtask/src/itest/drills/test_run.py": "0bc627bc99c4a2d9b792702d33fb6d0496db5063a8f23176218198cebe584da1",
+    "xtask/itest/authenticator.rs": "d7553fb462e24feb3d604665c95b0ea9294cdcaa30abd14a1dbc812ec2c6f2cf",
+    "xtask/itest/broker-fixture.sh": "0c7ae7af19a51b58fe261104ca83353f46ee8ba909424099e2ff0a29e1d81c05",
+    "xtask/itest/changeset.sh": "51f076a93e79e3d93512ff31240f84a3f29f12f5f30fb512aa018495c8bf2e67",
+    "xtask/itest/containment-1.sh": "a72da5d5dc76f8d3d176ea718438d74142c3819cb6c0a27b3c0b0b94d72d5c52",
+    "xtask/itest/containment-2.sh": "d6df9e5130fdb7c3331fe6898a375b2369517e4a4197889cb76b8a4e1adfc435",
+    "xtask/itest/containment-channels.py": "267e11165e37062d4d4f1ac6160ef4f6e7b3e99165bc9f5c8d75a287cdc61530",
+    "xtask/itest/containment.py": "75df73547a57c881ab93038edc59a887beb47deec5941b28babff6eab3a0f317",
+    "xtask/itest/containment2.py": "43dbd9b287bed3bf36fc42776286b5de86df3f1e6670cedcb366dc7d98283f29",
+    "xtask/itest/egress.sh": "0ad0640cf20d5a754d6db0c4b6c8b875a7c6ebf6c12ab25fd4c4c1983130388c",
+    "xtask/itest/guest-mcp.py": "31fc6869da866488261bd8e79f07402549fcf5619104743cfe94da3c3fbfe898",
+    "xtask/itest/guest-mcp.sh": "aedbd24eb2e46f97afe9fa822e9557259be36afdb3b160c13b1b3313e075bfd8",
+    "xtask/itest/installer/Containerfile.B": "e3e0a9c47f21308b2f3e52f4bf92b686f89fc5926af5b2350f6a1731e9133d77",
+    "xtask/itest/installer/Dockerfile": "5a8d7f3ef1578c890eb2db710b606d0cffda58c60851c35186a6826da2970a31",
+    "xtask/itest/installer/credentials.sh": "2e34ab877c56ace5a1dd8cebf173a7704a12b87c849ff4cb4c721e4ea7ab6a5a",
+    "xtask/itest/installer/device-loop.py": "8f31585c158bd4954fa07690a03cb0daec0cd65119977ce17355faa5cec4c52a",
+    "xtask/itest/installer/devvm.sh": "062a56851a57f655f02ca6e43103b20fd5096e5b5be3ee1e86acc6dff57c6848",
+    "xtask/itest/installer/drill.sh": "d73834e29943bfa1903ac2ac3f021f8c30f7a5ba405deabe74b01477d1ce4373",
+    "xtask/itest/installer/fixture-s12.toml": "51e4beb5116b33a3949c9370c43a926986e3838d1b9f4e9d75bd06db93ac32d1",
+    "xtask/itest/installer/fixture-s9.toml": "8ed58c9fbc7986f81c93911eaa466fa65e53f2f6af93b88d608cc1d561104b77",
+    "xtask/itest/installer/fleet-inspect.sh": "ce4541a1eed908bee77ceab00d58dbfb7ab99dc5d11e5f01df3115a3402f22d9",
+    "xtask/itest/installer/fleet-proof.py": "29411fc5a8436dff94c05f2a168f25b33030c60cd409dcb7fc43d20796ad716e",
+    "xtask/itest/installer/hub-init.sh": "682c6798f512d464f3296ed98c72cf6a84c37bcd5afcf44974682d162c8c280c",
+    "xtask/itest/installer/inspect.sh": "fd912c3fb78f0c3842117e0e21ece392b261110e592d8922c38ced7fbc2261de",
+    "xtask/itest/installer/personal-inspect.sh": "67baa7ca330e4e36ee4f01978838702b43c58b3e229480f8329757062c606693",
+    "xtask/itest/installer/pool-inspect.sh": "19f755ab8001773aee5d2962a87ee37e2f53c6de4554c675c6c3dffa321e59dd",
+    "xtask/itest/installer/prepare-b.sh": "fa2364ff87613157e3fb52724566c20107fd300f912e9654461385daf707b234",
+    "xtask/itest/installer/prepare-personal.sh": "90df28131089696679ce24d718384bae28070c4a0b5d7a301754efc7423d7c08",
+    "xtask/itest/installer/reuse-loop.py": "0c7c8f06c6bbca67c8d97072d654e50a8c84f324fcdd890ea3995d5cba81b190",
+    "xtask/itest/installer/run.sh": "32121eb2d7fb21db40c7d0142d431869bf620722c29d4a5e0a8f9a6a9e3b9384",
+    "xtask/itest/installer/suite-fleet.sh": "5c9bd297fe845ab005dc83bf7eec532618f7f2b5652664f5b09ebbdac03e2e0b",
+    "xtask/itest/installer/suite-largest.sh": "29b1d3128d84ae4bb2f660e4068a80d35a65a7be41934a9b1cfd8e1acfdb046e",
+    "xtask/itest/installer/suite-personal.sh": "a36846e974b1209eec02bd815ba09b99bf57f24c945730c31e69af37170ba2f6",
+    "xtask/itest/installer/suite-pool.sh": "24ad6bac3f03cc55bb4aceeafbc35a22ed2f2d5ecda55e3a77b5a5557fcb99fd",
+    "xtask/itest/installer/suite-s7.sh": "2078ddfe5f0c8588459ea2e05e25740409b6a85bba8fbd28c00c0c196dd42d7e",
+    "xtask/itest/installer/suite-s8.sh": "eccf2e35e455b8f6b2e22233c69fb1f08f0b2ad88f442fb63098dd20787a32eb",
+    "xtask/itest/installer/suite.sh": "813039c52eb6931b07166cadd2843e600e7ce0c3bc42bee7d63e5cae2a3b5710",
+    "xtask/itest/installer/validate-iso.py": "f46eebacedfa7ec162111920d338bd8fcff416d35930281d2fe2a2674173b4fe",
+    "xtask/itest/installer/validate-s7.py": "3875849fccfe213018b51a6e32b346ccf0b2350eecc73127f0cc0521b9e0a4b8",
+    "xtask/itest/operator.sh": "5097ac07cfbaa8f667de8740e2c5bbd3359a0009d9a7f7abf4e3b7d9bc78e637",
+    "xtask/itest/owner-plane.sh": "de80b29942670d9d7dd7c3c7151e09827236f86986a55f15e470853ece27ce77",
+    "xtask/itest/pool.sh": "ec92c229d74d42ea044a3224a30251f3f2eb66ca5699d5dd8058829a4658d78a",
+    "xtask/itest/recipe-codex.sh": "23d4464a5ef0fe9eae684bd8a93ca5c40fd57cd921f1c2ea4d54d2e479aedaa4",
+    "xtask/itest/restore.sh": "570bd577d75884726a838223b64a865fe1b26c28764b06dad5e302d27983c07e",
+    "xtask/itest/t3-access-setup.sh": "b3ed3ea618f84e79b9f5809a967b3546c7eeb87cda826fe2dc4daf7aa8af4c9c",
+    "xtask/itest/t3-access.sh": "d20731f665c7ead1a09fad1bacd5ebdccbc9470a5430eef655ea5cb9cb90058a",
+    "xtask/itest/t3-credential-scan.py": "ccb517de2f7833c4f906cfe357492e55d277541cb58373d56b8f7a41109528a2",
+    "xtask/itest/template.sh": "f01a868cb9807e9c0997939f2d27e4abf59e05fe800f8c66ce38a3b38bfbbf41",
+    "xtask/itest/workspace.sh": "2a19cc49b3aae0d60229f1f2f74e6e18ed7474f9a9b5fe93f74bdff8e2e7972c",
+    "xtask/itest/worktree-guest.sh": "68e186f1d96ec3236d34ae42189edec6fae7797441534753aade73c57784694f",
+    "xtask/itest/worktree.sh": "9175fe661d1071641ccb73b3ea183c04cb82f1e24e718b57909fe11b8777a7f6"
+  },
+  "mode": "hermetic",
+  "complete": true,
+  "plan": [
+    {
+      "id": "disk-full",
+      "hermetic": [],
+      "live": [
+        {
+          "command": ["cargo", "xtask", "itest", "drills-disk"],
+          "kind": "live",
+          "markers": ["DISK-FULL-CONTROL PASS", "DISK-FULL-RECOVERY PASS", "EGRESS-SUITE-COMPLETE"],
+          "control": "Existing suite red/green controls and completion marker"
+        }
+      ]
+    },
+    {
+      "id": "hub-down",
+      "hermetic": [],
+      "live": [
+        {
+          "command": ["cargo", "xtask", "itest", "drills-hub"],
+          "kind": "live",
+          "markers": ["HUB-DOWN-CONTROL PASS", "HUB-DOWN-ENFORCEMENT PASS", "OWNER-PLANE-SUITE-COMPLETE"],
+          "control": "Existing suite red/green controls and completion marker"
+        }
+      ]
+    },
+    {
+      "id": "runner-escape",
+      "hermetic": [
+        {
+          "command": ["python3", "templates/runner/test_runner.py"],
+          "kind": "python",
+          "control": "Runner fence/probe negative controls, teardown failures and positive listener verification"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "runner_scope_is_bounded_persistent_and_revocable",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Valid runner binding succeeds before wrong scope, restart and revoke refusal",
+          "required": ["runner_scope_is_bounded_persistent_and_revocable"]
+        }
+      ],
+      "live": [
+        {
+          "command": ["cargo", "xtask", "itest", "runner-escape"],
+          "kind": "live",
+          "markers": ["IT runner-escape PASS:"],
+          "control": "Existing suite red/green controls and completion marker"
+        }
+      ]
+    },
+    {
+      "id": "workflow-escalation",
+      "hermetic": [
+        {
+          "command": ["node", "--test-reporter=tap", "--test", "scripts/workflow-escalation.test.mjs"],
+          "kind": "node",
+          "control": "Committed workflow accepted before mutated workflow escalation refusals"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-publisher",
+            "committed_workflows_pass_real_tree_and_guest_escalations_fail",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Real committed workflow accepted before escalation variants",
+          "required": ["committed_workflows_pass_real_tree_and_guest_escalations_fail"]
+        }
+      ],
+      "live": []
+    },
+    {
+      "id": "assistant-injection",
+      "hermetic": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "changeset_mcp_is_request_only",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "MCP rejects approval/assertion/approved injection into recipe and skill requests",
+          "required": ["changeset_mcp_is_request_only"]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-node",
+            "changes::tests",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Plain recipe accepted; bot ingress requires passkey; pinned skill proposal requires authorization; free-form refused",
+          "required": [
+            "plain_recipe_is_free_but_ports_credentials_and_new_egress_require_passkey",
+            "free_form_skills_never_install_and_catalog_skills_always_need_passkey",
+            "apply_recomputes_pins_and_prior_state_and_refuses_drift"
+          ]
+        }
+      ],
+      "live": [
+        {
+          "command": ["cargo", "xtask", "itest", "changeset"],
+          "kind": "live",
+          "markers": ["CHANGESET-SUITE-COMPLETE"],
+          "control": "Existing suite red/green controls and completion marker"
+        }
+      ]
+    },
+    {
+      "id": "adoption-spoofing",
+      "hermetic": [
+        {
+          "command": ["cargo", "test", "--locked", "-p", "veg-hub", "adopt::tests", "--", "--test-threads=1"],
+          "kind": "rust",
+          "control": "Real owner-signed adoption delivery plus intercepted, spoofed and racing refusals",
+          "required": [
+            "adoption_spoofing_join_expiry_cap_revocation_and_race",
+            "adoption_spoofing_shared_node_vector_over_real_tls",
+            "adoption_spoofing_discovery_cannot_register_authority"
+          ]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-node",
+            "adopt::tests",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Real console commit alongside spoofing refusal",
+          "required": [
+            "wrong_mac_and_interception",
+            "closed_endpoint_rejects_replay_and_second_adopter_after_restart"
+          ]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-common",
+            "--features",
+            "authz",
+            "concurrent_adopters",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Exactly one concurrent adopter commits",
+          "required": ["concurrent_adopters_have_exactly_one_durable_winner"]
+        }
+      ],
+      "live": []
+    },
+    {
+      "id": "guest-page-phishing",
+      "hermetic": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-common",
+            "--features",
+            "authz",
+            "authz::tests",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "P256/Ed25519 valid assertions accepted; signed guest origin and RP mismatch refused",
+          "required": [
+            "positive_p256_and_ed25519",
+            "wrong_origin",
+            "parent_domain_rp",
+            "cross_origin_and_top_origin",
+            "replay_and_reopen"
+          ]
+        }
+      ],
+      "live": [
+        {
+          "command": ["cargo", "xtask", "itest", "owner-plane"],
+          "kind": "live",
+          "markers": ["OWNER-PLANE-SUITE-COMPLETE"],
+          "control": "Existing suite red/green controls and completion marker"
+        }
+      ]
+    },
+    {
+      "id": "stolen-node-credential",
+      "hermetic": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "multinode_real_tls_stolen_credential_is_bound_to_one_node",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Real TLS same-node telemetry accepted before cross-node and owner-route refusal",
+          "required": ["multinode_real_tls_stolen_credential_is_bound_to_one_node"]
+        }
+      ],
+      "live": []
+    },
+    {
+      "id": "spend-cap",
+      "hermetic": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "property_concurrent_reservations_obey_all_three_limits",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Exactly cap reservations succeed across all dimensions",
+          "required": ["property_concurrent_reservations_obey_all_three_limits"]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "abrupt_process_exit_does_not_refund_or_double_charge",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Reservation survives child crash without refund/double charge",
+          "required": ["abrupt_process_exit_does_not_refund_or_double_charge"]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "it_broker_streams_settles_and_cap_survives_restart",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Actual HTTP stream succeeds then exhausted cap refuses after restart",
+          "required": ["it_broker_streams_settles_and_cap_survives_restart"]
+        }
+      ],
+      "live": []
+    },
+    {
+      "id": "stopped-task",
+      "hermetic": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-node",
+            "failed_start_and_termination_stop_after_cleanup_but_restore_only_stops",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Termination revokes before stopping; restore maintenance stop preserves bindings",
+          "required": ["failed_start_and_termination_stop_after_cleanup_but_restore_only_stops"]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "scope_expiry_revocation_and_restore_are_immediate",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Valid token works before revocation; refusal measured under 5s",
+          "required": ["scope_expiry_revocation_and_restore_are_immediate"]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "in_flight_revocation_silent_upstream_and_client_disconnect_commit_worst_case",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Live streaming bytes before revocation, silent and active upstream terminated within 5s",
+          "required": ["in_flight_revocation_silent_upstream_and_client_disconnect_commit_worst_case"]
+        }
+      ],
+      "live": [
+        {
+          "command": ["cargo", "xtask", "itest", "drills-stopped"],
+          "kind": "live",
+          "markers": ["STOPPED-TASK-CONTROL PASS", "STOPPED-TASK-REVOKED PASS", "GUEST-MCP-SUITE-COMPLETE"],
+          "control": "Existing suite red/green controls and completion marker"
+        }
+      ]
+    },
+    {
+      "id": "restore",
+      "hermetic": [],
+      "live": [
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        },
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        },
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        },
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        },
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        },
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        },
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        },
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        },
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        },
+        {
+          "command": ["cargo", "xtask", "itest", "drills-restore"],
+          "kind": "live",
+          "markers": [
+            "RESTORE-FALSE-ALL-CLEAR PASS",
+            "RESTORE-HASH-CONTROL PASS",
+            "RESTORE-HASHES PASS",
+            "RESTORE-CLEANUP PASS",
+            "RESTORE-SUITE-COMPLETE"
+          ],
+          "control": "Existing suite red/green controls and completion marker"
+        }
+      ]
+    },
+    {
+      "id": "alerts",
+      "hermetic": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "alerts::tests",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Each rule is silent below threshold and fires at its inclusive threshold",
+          "required": ["inclusive_thresholds"]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "persistence_projection_cursor_and_limits",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Below-threshold samples silent, boundary crossings alert and survive reopening",
+          "required": ["persistence_projection_cursor_and_limits"]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "rollups_pruning_and_liveness",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "179s silent then 180s offline; missing VM boundary",
+          "required": ["rollups_pruning_and_liveness"]
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "monitoring_transitions_push_once_with_shared_id",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Actual mock Web Push transport receives transitions exactly once",
+          "required": ["monitoring_transitions_push_once_with_shared_id"]
+        }
+      ],
+      "live": []
+    }
+  ],
+  "harness_sha256": "2721d05711238e82e12dc6837f8fff4dd9729595aad32b33d47e3180d54acced",
+  "drills": [
+    {
+      "id": "disk-full",
+      "hermetic": "no hermetic probe",
+      "live": "pending live run",
+      "steps": []
+    },
+    {
+      "id": "hub-down",
+      "hermetic": "no hermetic probe",
+      "live": "pending live run",
+      "steps": []
+    },
+    {
+      "id": "runner-escape",
+      "hermetic": "PASS",
+      "live": "pending live run",
+      "steps": [
+        {
+          "command": ["python3", "templates/runner/test_runner.py"],
+          "kind": "python",
+          "control": "Runner fence/probe negative controls, teardown failures and positive listener verification",
+          "log": "target/itest/drills-all/hermetic/runner-escape-0.log",
+          "sha256": "5ed9152482f7fbe8fe0c84f2db7ce74e447c60efd41217993816181c2721c3dc",
+          "executed": ["Python test totals: no skips"],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "runner_scope_is_bounded_persistent_and_revocable",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Valid runner binding succeeds before wrong scope, restart and revoke refusal",
+          "required": ["runner_scope_is_bounded_persistent_and_revocable"],
+          "log": "target/itest/drills-all/hermetic/runner-escape-1.log",
+          "sha256": "dfa22a36d93a281f09324c3b8e466dff3055ec2ade6416ee01687f7fd190759c",
+          "executed": ["runner_scope_is_bounded_persistent_and_revocable"],
+          "status": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "workflow-escalation",
+      "hermetic": "PASS",
+      "live": "no live probe",
+      "steps": [
+        {
+          "command": ["node", "--test-reporter=tap", "--test", "scripts/workflow-escalation.test.mjs"],
+          "kind": "node",
+          "control": "Committed workflow accepted before mutated workflow escalation refusals",
+          "log": "target/itest/drills-all/hermetic/workflow-escalation-0.log",
+          "sha256": "7f1df85e8e39d4576fa72d2cdc82e88cb78b14002ff857772b3ca3e4519a12f3",
+          "executed": ["Node test totals: no skips"],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-publisher",
+            "committed_workflows_pass_real_tree_and_guest_escalations_fail",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Real committed workflow accepted before escalation variants",
+          "required": ["committed_workflows_pass_real_tree_and_guest_escalations_fail"],
+          "log": "target/itest/drills-all/hermetic/workflow-escalation-1.log",
+          "sha256": "229e81890dc16541ea3c3303a941ca7ced045c7ad9e1d2e4f0205b5fe3895862",
+          "executed": ["committed_workflows_pass_real_tree_and_guest_escalations_fail"],
+          "status": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "assistant-injection",
+      "hermetic": "PASS",
+      "live": "pending live run",
+      "steps": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "changeset_mcp_is_request_only",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "MCP rejects approval/assertion/approved injection into recipe and skill requests",
+          "required": ["changeset_mcp_is_request_only"],
+          "log": "target/itest/drills-all/hermetic/assistant-injection-0.log",
+          "sha256": "fb24a6f764ed4dcb21cecdd168bb3b73b053b994a847226c6bbf54b69b84e3ae",
+          "executed": ["fleet_mcp::tests::changeset_mcp_is_request_only"],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-node",
+            "changes::tests",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Plain recipe accepted; bot ingress requires passkey; pinned skill proposal requires authorization; free-form refused",
+          "required": [
+            "plain_recipe_is_free_but_ports_credentials_and_new_egress_require_passkey",
+            "free_form_skills_never_install_and_catalog_skills_always_need_passkey",
+            "apply_recomputes_pins_and_prior_state_and_refuses_drift"
+          ],
+          "log": "target/itest/drills-all/hermetic/assistant-injection-1.log",
+          "sha256": "827bb86db69bec7295d4e6a87c285235a18101cba2d47f883bd0715917207e59",
+          "executed": [
+            "changes::tests::apply_recomputes_pins_and_prior_state_and_refuses_drift",
+            "changes::tests::every_runtime_value_participates_in_the_signed_diff",
+            "changes::tests::free_form_skills_never_install_and_catalog_skills_always_need_passkey",
+            "changes::tests::plain_recipe_is_free_but_ports_credentials_and_new_egress_require_passkey"
+          ],
+          "status": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "adoption-spoofing",
+      "hermetic": "PASS",
+      "live": "no live probe",
+      "steps": [
+        {
+          "command": ["cargo", "test", "--locked", "-p", "veg-hub", "adopt::tests", "--", "--test-threads=1"],
+          "kind": "rust",
+          "control": "Real owner-signed adoption delivery plus intercepted, spoofed and racing refusals",
+          "required": [
+            "adoption_spoofing_join_expiry_cap_revocation_and_race",
+            "adoption_spoofing_shared_node_vector_over_real_tls",
+            "adoption_spoofing_discovery_cannot_register_authority"
+          ],
+          "log": "target/itest/drills-all/hermetic/adoption-spoofing-0.log",
+          "sha256": "88ae23092ae14878398c5567d8fb5e31a9f794353b88d9734700f8be1167389f",
+          "executed": [
+            "adopt::tests::access_session_without_batch_passkey_cannot_register_certificate",
+            "adopt::tests::adoption_console_batch_attempts_every_machine",
+            "adopt::tests::adoption_console_delivery_refusal_from_t1_verifier",
+            "adopt::tests::adoption_discovery_replaces_spoofed_address_without_authority",
+            "adopt::tests::adoption_discovery_routes_refuse_unsafe_addresses_hermetically",
+            "adopt::tests::adoption_expired_resend_reapproval_delivery_and_ack",
+            "adopt::tests::adoption_legacy_credential_ids_migrate_without_resetting_uses",
+            "adopt::tests::adoption_route_tampered_payload_and_set_refuse_before_delivery",
+            "adopt::tests::adoption_routes_public_views_revocation_forget_and_duplicates",
+            "adopt::tests::adoption_spoofed_console_ok_stays_delivered",
+            "adopt::tests::adoption_spoofing_batch_count_and_encoded_size",
+            "adopt::tests::adoption_spoofing_console_secret_hkdf_and_hostname",
+            "adopt::tests::adoption_spoofing_discovery_cannot_register_authority",
+            "adopt::tests::adoption_spoofing_join_expiry_cap_revocation_and_race",
+            "adopt::tests::adoption_spoofing_lost_delivery_reconnect_resend_ack",
+            "adopt::tests::adoption_spoofing_same_key_rejoin_uses_and_expiry",
+            "adopt::tests::adoption_spoofing_shared_fixture",
+            "adopt::tests::adoption_spoofing_shared_node_vector_over_real_tls",
+            "adopt::tests::adoption_spoofing_typed_code_fingerprint_mismatch",
+            "adopt::tests::authenticated_activation_and_offline_identity_listing",
+            "adopt::tests::multinode_hub_delivers_to_real_console_listener",
+            "adopt::tests::multinode_real_tls_stolen_credential_is_bound_to_one_node",
+            "adopt::tests::multinode_refuses_legacy_hub_leaf_as_node_client",
+            "adopt::tests::shared_vector_matches_t1_mac_and_payload_encoding",
+            "adopt::tests::slow_root_signer_leaves_owner_route_available"
+          ],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-node",
+            "adopt::tests",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Real console commit alongside spoofing refusal",
+          "required": [
+            "wrong_mac_and_interception",
+            "closed_endpoint_rejects_replay_and_second_adopter_after_restart"
+          ],
+          "log": "target/itest/drills-all/hermetic/adoption-spoofing-1.log",
+          "sha256": "771047abcf8096b89ef57342ab7e688f2c7c035fc3bb3f40cd2d60a4c1739e46",
+          "executed": [
+            "adopt::tests::batch_binds_self_payload_expiry_and_action",
+            "adopt::tests::closed_endpoint_rejects_replay_and_second_adopter_after_restart",
+            "adopt::tests::hostname_is_one_lowercase_rfc1123_label",
+            "adopt::tests::secret_never_in_tracing_or_errors",
+            "adopt::tests::substituted_key_cannot_decrypt_without_console_secret",
+            "adopt::tests::wrong_mac_and_interception"
+          ],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-common",
+            "--features",
+            "authz",
+            "concurrent_adopters",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Exactly one concurrent adopter commits",
+          "required": ["concurrent_adopters_have_exactly_one_durable_winner"],
+          "log": "target/itest/drills-all/hermetic/adoption-spoofing-2.log",
+          "sha256": "2edae73b11f70dd0ef5983a465c8fb737e554ee341044b27b0029c8cfb52368a",
+          "executed": ["authz::tests::concurrent_adopters_have_exactly_one_durable_winner"],
+          "status": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "guest-page-phishing",
+      "hermetic": "PASS",
+      "live": "pending live run",
+      "steps": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-common",
+            "--features",
+            "authz",
+            "authz::tests",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "P256/Ed25519 valid assertions accepted; signed guest origin and RP mismatch refused",
+          "required": [
+            "positive_p256_and_ed25519",
+            "wrong_origin",
+            "parent_domain_rp",
+            "cross_origin_and_top_origin",
+            "replay_and_reopen"
+          ],
+          "log": "target/itest/drills-all/hermetic/guest-page-phishing-0.log",
+          "sha256": "393e0d02a888a6d4c8cfc0723ceb2d014cc2a450882f7a93f2a57390ead51edb",
+          "executed": [
+            "authz::tests::adoption_transaction_replay_expiry_replacement_and_receipt",
+            "authz::tests::changeset_exact_diff_requires_node_passkey_and_rejects_replay",
+            "authz::tests::concurrent_adopters_have_exactly_one_durable_winner",
+            "authz::tests::consumed_id_rejects_reappearing_pending_row",
+            "authz::tests::counter_regression",
+            "authz::tests::cross_origin_and_top_origin",
+            "authz::tests::digest_golden",
+            "authz::tests::digest_mismatch_every_field",
+            "authz::tests::egress_and_publish_actions_require_exact_live_single_use_owner_assertions",
+            "authz::tests::expired",
+            "authz::tests::issue_prunes_only_expired_pending_rows",
+            "authz::tests::malformed_cbor",
+            "authz::tests::malformed_client_data",
+            "authz::tests::missing_up",
+            "authz::tests::missing_uv",
+            "authz::tests::origin_port",
+            "authz::tests::origin_slash",
+            "authz::tests::origin_uppercase",
+            "authz::tests::parent_domain_rp",
+            "authz::tests::pending_ids_expiry_and_ttl",
+            "authz::tests::positive_p256_and_ed25519",
+            "authz::tests::registration_negatives",
+            "authz::tests::replay_and_reopen",
+            "authz::tests::rotation_requires_old_key_and_survives_restart",
+            "authz::tests::separate_sign_in_counters_and_root_pin_refresh",
+            "authz::tests::shared_operation_digest_vectors",
+            "authz::tests::sign_in_cannot_approve_an_operation",
+            "authz::tests::signed_pending_b_cannot_approve_pending_a",
+            "authz::tests::snapshot_a_assertion_cannot_restore_snapshot_b",
+            "authz::tests::stable_handle_exclusion_and_import",
+            "authz::tests::store_rejects_unsafe_paths",
+            "authz::tests::two_store_handles_race",
+            "authz::tests::unpinned_key",
+            "authz::tests::wrong_origin",
+            "authz::tests::wrong_type"
+          ],
+          "status": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "stolen-node-credential",
+      "hermetic": "PASS",
+      "live": "no live probe",
+      "steps": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "multinode_real_tls_stolen_credential_is_bound_to_one_node",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Real TLS same-node telemetry accepted before cross-node and owner-route refusal",
+          "required": ["multinode_real_tls_stolen_credential_is_bound_to_one_node"],
+          "log": "target/itest/drills-all/hermetic/stolen-node-credential-0.log",
+          "sha256": "036657cea9afa19384cfcde4faf46110bd4769da6afb6a58ea22201bd47134dd",
+          "executed": ["adopt::tests::multinode_real_tls_stolen_credential_is_bound_to_one_node"],
+          "status": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "spend-cap",
+      "hermetic": "PASS",
+      "live": "no live probe",
+      "steps": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "property_concurrent_reservations_obey_all_three_limits",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Exactly cap reservations succeed across all dimensions",
+          "required": ["property_concurrent_reservations_obey_all_three_limits"],
+          "log": "target/itest/drills-all/hermetic/spend-cap-0.log",
+          "sha256": "e58f78af30606d6628334108aed829bf32556852e179b4ce6b41a4c0f0cb4b53",
+          "executed": ["property_concurrent_reservations_obey_all_three_limits"],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "abrupt_process_exit_does_not_refund_or_double_charge",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Reservation survives child crash without refund/double charge",
+          "required": ["abrupt_process_exit_does_not_refund_or_double_charge"],
+          "log": "target/itest/drills-all/hermetic/spend-cap-1.log",
+          "sha256": "20c9e7caa08b268dced6cd213f0fcfc57f51f34a9d19a02d27dde1fb105be2ab",
+          "executed": ["abrupt_process_exit_does_not_refund_or_double_charge"],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "it_broker_streams_settles_and_cap_survives_restart",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Actual HTTP stream succeeds then exhausted cap refuses after restart",
+          "required": ["it_broker_streams_settles_and_cap_survives_restart"],
+          "log": "target/itest/drills-all/hermetic/spend-cap-2.log",
+          "sha256": "39aa927415b42c4d503af6828532259ba7e4c45212d4ed2da8021beafa0ba616",
+          "executed": ["it_broker_streams_settles_and_cap_survives_restart"],
+          "status": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "stopped-task",
+      "hermetic": "PASS",
+      "live": "pending live run",
+      "steps": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-node",
+            "failed_start_and_termination_stop_after_cleanup_but_restore_only_stops",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Termination revokes before stopping; restore maintenance stop preserves bindings",
+          "required": ["failed_start_and_termination_stop_after_cleanup_but_restore_only_stops"],
+          "log": "target/itest/drills-all/hermetic/stopped-task-0.log",
+          "sha256": "20502625ac5d206dd81b156a10546f5b0fc3adf6e59afe3def4ba42a12e2cfc7",
+          "executed": [
+            "workspace::tests::failed_start_and_termination_stop_after_cleanup_but_restore_only_stops"
+          ],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "scope_expiry_revocation_and_restore_are_immediate",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Valid token works before revocation; refusal measured under 5s",
+          "required": ["scope_expiry_revocation_and_restore_are_immediate"],
+          "log": "target/itest/drills-all/hermetic/stopped-task-1.log",
+          "sha256": "185e831e3bb16bd7f6f88facf05ca41f60601928e3b03a8cb3f6ce45d1020c76",
+          "executed": ["scope_expiry_revocation_and_restore_are_immediate"],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-broker",
+            "in_flight_revocation_silent_upstream_and_client_disconnect_commit_worst_case",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Live streaming bytes before revocation, silent and active upstream terminated within 5s",
+          "required": ["in_flight_revocation_silent_upstream_and_client_disconnect_commit_worst_case"],
+          "log": "target/itest/drills-all/hermetic/stopped-task-2.log",
+          "sha256": "4b0a227ededf70d912d91a77208ec78e17ffd4cab18c76cd65be2665dedf64e7",
+          "executed": ["in_flight_revocation_silent_upstream_and_client_disconnect_commit_worst_case"],
+          "status": "PASS"
+        }
+      ]
+    },
+    {
+      "id": "restore",
+      "hermetic": "no hermetic probe",
+      "live": "pending live run",
+      "steps": []
+    },
+    {
+      "id": "alerts",
+      "hermetic": "PASS",
+      "live": "no live probe",
+      "steps": [
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "alerts::tests",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Each rule is silent below threshold and fires at its inclusive threshold",
+          "required": ["inclusive_thresholds"],
+          "log": "target/itest/drills-all/hermetic/alerts-0.log",
+          "sha256": "b4d6339db4b911f69c59a5eca4fa2e81c9d67271499d9289d1cb2d37028aebb3",
+          "executed": ["alerts::tests::inclusive_thresholds"],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "persistence_projection_cursor_and_limits",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Below-threshold samples silent, boundary crossings alert and survive reopening",
+          "required": ["persistence_projection_cursor_and_limits"],
+          "log": "target/itest/drills-all/hermetic/alerts-1.log",
+          "sha256": "6f401aaafb742544c818aae106e1b016aa81334b9ac6006cd20e720701e8b94d",
+          "executed": ["rollup::persistence_tests::persistence_projection_cursor_and_limits"],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "rollups_pruning_and_liveness",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "179s silent then 180s offline; missing VM boundary",
+          "required": ["rollups_pruning_and_liveness"],
+          "log": "target/itest/drills-all/hermetic/alerts-2.log",
+          "sha256": "fd3171acbee65ea815d560ce1b1628e80108d79f30cbaf636733497318b60240",
+          "executed": ["rollup::tests::rollups_pruning_and_liveness"],
+          "status": "PASS"
+        },
+        {
+          "command": [
+            "cargo",
+            "test",
+            "--locked",
+            "-p",
+            "veg-hub",
+            "monitoring_transitions_push_once_with_shared_id",
+            "--",
+            "--test-threads=1"
+          ],
+          "kind": "rust",
+          "control": "Actual mock Web Push transport receives transitions exactly once",
+          "required": ["monitoring_transitions_push_once_with_shared_id"],
+          "log": "target/itest/drills-all/hermetic/alerts-3.log",
+          "sha256": "cc09db707a20e60b90540d7ed0eeb5dc9b97bd64225bcaad8d5004911ca9a2a0",
+          "executed": ["push::tests::monitoring_transitions_push_once_with_shared_id"],
+          "status": "PASS"
+        }
+      ]
+    }
+  ]
+}

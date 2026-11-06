@@ -1,0 +1,44 @@
+# No credentials. The host delivers a short-lived, task-scoped capability.
+model = "gpt-6.1-sol"
+model_provider = "vegetableos"
+forced_login_method = "api"
+cli_auth_credentials_store = "ephemeral"
+check_for_update_on_startup = false
+web_search = "disabled"
+
+[model_providers.vegetableos]
+name = "VegetableOS broker"
+base_url = "http://10.231.0.1:8444/v1"
+wire_api = "responses"
+env_key = "VEG_TASK_TOKEN"
+requires_openai_auth = false
+request_max_retries = 0
+stream_max_retries = 0
+
+[analytics]
+enabled = false
+[feedback]
+enabled = false
+[otel]
+exporter = "none"
+trace_exporter = "none"
+log_user_prompt = false
+[features]
+image_generation = false
+apps = false
+api_key_model_discovery = false
+plugins = false
+recommended_plugins = false
+plugin_discovery_prefetch = false
+remote_plugin = false
+remote_models = false
+remote_control = false
+skill_mcp_dependency_install = false
+
+[mcp_servers.veg-mcp]
+# The node enforces owner policy on every call; Codex never asks per call.
+default_tools_approval_mode = "approve"
+tool_timeout_sec = 930
+command = "/usr/local/bin/veg-guest"
+args = ["mcp"]
+env_vars = ["VEG_TASK_TOKEN"]

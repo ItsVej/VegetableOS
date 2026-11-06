@@ -1,0 +1,34 @@
+[Unit]
+Requires=vegetableos-ledger-migrate.service
+After=vegetableos-ledger-migrate.service
+Description=Publish filtered %i journal events for Vej
+After=local-fs.target
+ConditionKernelCommandLine=!veg.install
+
+[Service]
+Type=oneshot
+TimeoutStopSec=2s
+User=root
+Group=root
+UMask=0077
+ExecStartPre=+/usr/bin/veg-vej-export prepare %i
+ExecStart=/usr/bin/veg-vej-export %i
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivatePIDs=yes
+PrivateIPC=yes
+PrivateNetwork=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+ReadOnlyPaths=-/var/lib/vegetableos
+InaccessiblePaths=-/var/lib/vegetableos/authorization -/var/lib/vegetableos/tls -/var/lib/vegetableos/hub-identity.pkcs8 -/var/lib/vegetableos/cliproxyapi -/etc/vegetableos
+ReadWritePaths=/var/lib/vegetableos-vej-spool/%i
+MemoryMax=64M
+TasksMax=4

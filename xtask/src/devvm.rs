@@ -2,11 +2,18 @@
 use crate::itest::{self, SUITE_IMAGE, execute, output};
 use std::{fs, os::unix::fs::PermissionsExt, path::Path, process::Command, thread, time::Duration};
 
-fn container_name(dir: &Path) -> &'static str {
-    if dir.file_name().is_some_and(|n| n == "pool-devvm") {
-        "vegetableos-devvm-pool"
+fn offline(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| n == "pool-devvm")
+}
+
+fn container_name(dir: &Path) -> String {
+    if offline(dir) {
+        format!(
+            "vegetableos-devvm-pool-{}",
+            &veg_common::identity::digest_hex(dir.as_os_str().as_encoded_bytes())[..12]
+        )
     } else {
-        "vegetableos-devvm-t14"
+        "vegetableos-devvm-t14".into()
     }
 }
 const USAGE: &str = "usage: cargo xtask devvm <up [--iso <path>]|down|status|ssh [command ...]>\n  up      Install once, then boot in Docker/KVM (11 GiB, 4 vCPUs, SSH 127.0.0.1:2222)\n  down    Shut down the VM; retain disk, firmware, key and logs\n  status  Show container state, disk path and host nested-KVM setting\n  ssh     Open an SSH session or run a command in the dev VM";
@@ -88,7 +95,7 @@ fn container(root: &Path, dir: &Path, iso: Option<&Path>, owner: &str) -> Comman
         "--env",
         "TINI_KILL_PROCESS_GROUP=1",
         "--name",
-        container_name(dir),
+        &container_name(dir),
         "--device",
         "/dev/kvm",
         "--label",
@@ -105,8 +112,15 @@ fn container(root: &Path, dir: &Path, iso: Option<&Path>, owner: &str) -> Comman
     ))
     .arg("--env")
     .arg(format!("OWNER={owner}"));
-    if container_name(dir) == "vegetableos-devvm-pool" {
+    if offline(dir) {
         cmd.args(["--env", "POOL_DISK=1", "--network", "none"]);
+        if dir
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == "operator")
+        {
+            cmd.args(["--env", "OPERATOR_SUITE=1"]);
+        }
     }
     if let Some(iso) = iso {
         cmd.arg("--mount").arg(format!(
@@ -115,7 +129,7 @@ fn container(root: &Path, dir: &Path, iso: Option<&Path>, owner: &str) -> Comman
         ));
     } else {
         cmd.arg("--detach");
-        if container_name(dir) != "vegetableos-devvm-pool" {
+        if !offline(dir) {
             cmd.args(["--publish", "127.0.0.1:2222:2222"]);
         }
     }
@@ -171,6 +185,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
             || n == "egress"
             || n == "owner-plane"
             || n == "t3-access"
+            || n == "operator"
     }) {
         // Only the offline worktree suite requires the prebuilt image.
         output(Command::new("docker").args([
@@ -185,7 +200,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
     }
     fs::write(dir.join(".devvm-output"), root.to_string_lossy().as_bytes())
         .map_err(|e| e.to_string())?;
-    if container_name(dir) != "vegetableos-devvm-pool" && !dir.join("id_ed25519").exists() {
+    if !offline(dir) && !dir.join("id_ed25519").exists() {
         execute(
             Command::new("ssh-keygen")
                 .args([
@@ -210,7 +225,7 @@ fn up(dir: &Path, args: &[String]) -> Result<(), String> {
         execute(&mut container(&root, dir, Some(&iso), &owner))?;
     }
     execute(&mut container(&root, dir, None, &owner))?;
-    if container_name(dir) != "vegetableos-devvm-pool" {
+    if !offline(dir) {
         ready(dir)?;
     }
     println!(
@@ -378,7 +393,18 @@ pub fn containment2_test() -> Result<(), String> {
     offline_test("containment-2")
 }
 
-fn offline_test(suite: &str) -> Result<(), String> {
+pub(super) fn offline_test(drill: &str) -> Result<(), String> {
+    let suite = match drill {
+        "drills-disk" => "egress",
+        "drills-hub" => "owner-plane",
+        "drills-restore" => "restore",
+        "drills-stopped" => "guest-mcp",
+        other => other,
+    };
+    offline_drill(suite, drill)
+}
+
+fn offline_drill(suite: &str, drill: &str) -> Result<(), String> {
     let root = itest::workspace()?;
     let template = matches!(
         suite,
@@ -392,6 +418,9 @@ fn offline_test(suite: &str) -> Result<(), String> {
             | "containment-2"
             | "owner-plane"
             | "t3-access"
+            | "recipe-codex"
+            | "operator"
+            | "changeset"
     );
     let dir = itest::directory(
         &root.join(format!("target/itest/{suite}/pool-devvm")),
@@ -405,7 +434,7 @@ fn offline_test(suite: &str) -> Result<(), String> {
         ));
     }
     let iso = root.join("target/iso/vegetableos-live.iso");
-    prepare_offline_test(&root, &dir, suite, template)?;
+    prepare_offline_test(&root, &dir, suite, template, drill)?;
     let result = up(&dir, &["--iso".into(), iso.to_string_lossy().into_owned()]);
     // The existing offline boot-drill service runs the real CLI and powers off
     // even on assertion failure. QEMU also has a 20-minute outer deadline.
@@ -444,7 +473,13 @@ fn offline_test(suite: &str) -> Result<(), String> {
             "{suite} VM did not confirm graceful poweroff; inspect serial logs"
         ));
     }
-    let marker = if suite == "containment-2" {
+    let marker = if suite == "changeset" {
+        "CHANGESET-SUITE-COMPLETE"
+    } else if suite == "operator" {
+        "OPERATOR-SUITE-COMPLETE"
+    } else if suite == "recipe-codex" {
+        "RECIPE-CODEX-SUITE-COMPLETE"
+    } else if suite == "containment-2" {
         "CONTAINMENT-2-SUITE-COMPLETE"
     } else if suite == "owner-plane" {
         "OWNER-PLANE-SUITE-COMPLETE"
@@ -482,12 +517,33 @@ fn prepare_offline_test(
     dir: &Path,
     suite: &str,
     template: bool,
+    drill: &str,
 ) -> Result<(), String> {
+    let drill_script = itest::drills::script(drill)?;
+    let recipe_script = format!(
+        "{}\n{}",
+        include_str!("../itest/egress.sh"),
+        include_str!("../itest/recipe-codex.sh")
+    );
     let combined = String::from_utf8_lossy(include_bytes!("../itest/egress.sh")).replace(
         "echo EGRESS-SUITE-COMPLETE",
-        "bash /run/workspace-input/containment-2.sh",
+        concat!(
+            // The next fixture refuses pre-existing broker state. Stop only the
+            // broker launched by broker-fixture.sh in this disposable VM.
+            "kill \"$fixture_broker\"\n",
+            "wait \"$fixture_broker\" || [[ $? == 143 ]]\n",
+            "rm -f /etc/vegetableos/broker/config.json\n",
+            "rm -rf /var/lib/vegetableos/broker\n",
+            "bash /run/workspace-input/containment-2.sh"
+        ),
     );
-    let script: &[u8] = if suite == "containment-2" {
+    let script: &[u8] = if let Some(script) = drill_script.as_ref() {
+        script.as_bytes()
+    } else if suite == "changeset" {
+        include_bytes!("../itest/changeset.sh")
+    } else if suite == "recipe-codex" {
+        recipe_script.as_bytes()
+    } else if suite == "containment-2" {
         combined.as_bytes()
     } else if suite == "owner-plane" {
         include_bytes!("../itest/owner-plane.sh")
@@ -539,14 +595,28 @@ fn prepare_offline_test(
             | "containment-2"
             | "owner-plane"
             | "t3-access"
+            | "recipe-codex"
+            | "operator"
+            | "changeset"
     ) {
         execute(Command::new("cargo").args(["build", "--locked", "--offline", "-p", "veg-node"]))?;
     }
-    if suite == "egress"
-        || suite == "owner-plane"
-        || suite == "guest-mcp"
-        || suite == "containment-2"
-    {
+    // Every suite that starts a real broker (or hub) needs the current binaries, not the ISO's.
+    if matches!(
+        suite,
+        "egress"
+            | "restore"
+            | "workspace"
+            | "worktree"
+            | "containment-1"
+            | "containment-2"
+            | "owner-plane"
+            | "guest-mcp"
+            | "t3-access"
+            | "recipe-codex"
+            | "operator"
+            | "changeset"
+    ) {
         execute(Command::new("cargo").args([
             "build",
             "--locked",
@@ -557,7 +627,41 @@ fn prepare_offline_test(
             "veg-hub",
         ]))?;
     }
-    if suite == "restore" || suite == "owner-plane" {
+    if suite == "owner-plane" {
+        let output = Command::new("cargo")
+            .args([
+                "test",
+                "--no-run",
+                "--locked",
+                "--offline",
+                "-p",
+                "veg-hub",
+                "--message-format=json",
+            ])
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .map_err(|e| e.to_string())?;
+        if !output.status.success() {
+            return Err("hub HTTP test build failed".into());
+        }
+        let executable = String::from_utf8(output.stdout)
+            .map_err(|e| e.to_string())?
+            .lines()
+            .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
+            .find_map(|v| {
+                if v["reason"] == "compiler-artifact"
+                    && v["target"]["name"] == "veg-hub"
+                    && v["profile"]["test"] == true
+                {
+                    v["executable"].as_str().map(str::to_owned)
+                } else {
+                    None
+                }
+            })
+            .ok_or("hub HTTP test artifact missing")?;
+        fs::write(dir.join("hub-http-test-path"), executable).map_err(|e| e.to_string())?;
+    }
+    if matches!(suite, "restore" | "owner-plane" | "changeset") {
         execute(Command::new("cargo").args([
             "build",
             "--locked",
@@ -597,16 +701,24 @@ fn prepare_offline_test(
                             | "containment-2"
                             | "owner-plane"
                             | "t3-access"
+                            | "recipe-codex"
+                            | "operator"
+                            | "changeset"
                     ) {
-                        vec![if suite == "guest-mcp" {
+                        vec![if suite == "operator" {
+                            "--operator"
+                        } else if suite == "guest-mcp" {
                             "--guest-mcp"
                         } else if suite == "containment-1" {
                             "--containment"
                         } else if suite == "t3-access" {
                             "--t3-access"
-                        } else if suite == "egress" || suite == "containment-2" {
+                        } else if suite == "egress"
+                            || suite == "containment-2"
+                            || suite == "recipe-codex"
+                        {
                             "--egress"
-                        } else if suite == "owner-plane" {
+                        } else if suite == "owner-plane" || suite == "changeset" {
                             "--owner-plane"
                         } else if suite == "restore" {
                             "--restore"
@@ -706,7 +818,7 @@ mod tests {
         let script = include_str!("../itest/installer/devvm.sh");
         for expected in [
             "-cpu host",
-            "-m 11264",
+            "memory=11264",
             "-smp 4",
             "ssh.authorized_keys.root",
             "id_ed25519.pub",
@@ -714,9 +826,23 @@ mod tests {
             assert!(script.contains(expected));
         }
         assert!(!script.contains("base64 -w0 id_ed25519)"));
+        assert!(script.contains("memory=8192"));
+        assert!(script.contains("-m \"$memory\""));
     }
     #[test]
     fn pool_profile_publishes_no_network_or_ssh_credentials() {
+        let first = Path::new("/first/target/itest/pool/pool-devvm");
+        let second = Path::new("/second/target/itest/pool/pool-devvm");
+        assert_eq!(
+            container_name(first),
+            format!(
+                "vegetableos-devvm-pool-{}",
+                &veg_common::identity::digest_hex(first.as_os_str().as_encoded_bytes())[..12]
+            )
+        );
+        assert_ne!(container_name(first), container_name(second));
+        assert_ne!(container_name(first), "vegetableos-devvm-pool");
+        assert_eq!(container_name(Path::new("/bench")), "vegetableos-devvm-t14");
         let cmd = container(
             Path::new("/repo"),
             Path::new("/repo/target/pool-devvm"),
@@ -731,6 +857,20 @@ mod tests {
                 .iter()
                 .any(|s| s == "--publish" || s.contains("id_ed25519"))
         );
+    }
+
+    #[test]
+    fn operator_profile_reserves_memory_without_network_publication() {
+        let cmd = container(
+            Path::new("/repo"),
+            Path::new("/repo/target/itest/operator/pool-devvm"),
+            None,
+            "1000:1000",
+        );
+        let args: Vec<_> = cmd.get_args().map(|s| s.to_string_lossy()).collect();
+        assert!(args.windows(2).any(|p| p == ["--env", "OPERATOR_SUITE=1"]));
+        assert!(args.windows(2).any(|p| p == ["--network", "none"]));
+        assert!(!args.iter().any(|s| s == "--publish"));
     }
 
     #[test]

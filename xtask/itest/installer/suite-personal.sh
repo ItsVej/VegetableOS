@@ -75,14 +75,15 @@ for attempt in $(seq 1 240); do
 done
 [[ $ready = 1 ]] || { tail -80 s9.drill.log; false; }
 sshargs=(-p 2229 -o BatchMode=yes -o ConnectTimeout=3 -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=/work/s9-known-hosts)
-ssh "${sshargs[@]}" -i s9-owner root@127.0.0.1 'test "$(hostname)" = veg-fake-t18 && echo S9-OWNER-KEY-ACCEPTED' | tee -a s9.ssh.log
+if ssh "${sshargs[@]}" -i s9-owner root@127.0.0.1 true; then echo "FAIL: root SSH accepted"; exit 1; fi
+ssh "${sshargs[@]}" -i s9-owner owner@127.0.0.1 'test "$(hostname)" = veg-fake-t18 && echo S9-OWNER-KEY-ACCEPTED' | tee -a s9.ssh.log
 for method in password keyboard-interactive; do
-  if ssh "${sshargs[@]}" -vv -o PubkeyAuthentication=no -o PreferredAuthentications="$method" root@127.0.0.1 true >"s9-$method.ssh.log" 2>&1; then false; fi
+  if ssh "${sshargs[@]}" -vv -o PubkeyAuthentication=no -o PreferredAuthentications="$method" owner@127.0.0.1 true >"s9-$method.ssh.log" 2>&1; then false; fi
   grep -q 'Authentications that can continue: publickey' "s9-$method.ssh.log"
   grep -q 'Permission denied (publickey)' "s9-$method.ssh.log"
   echo "S9-$method-REFUSED" | tee -a s9.ssh.log
 done
-ssh "${sshargs[@]}" -i s9-owner root@127.0.0.1 'touch /run/s9-ssh-pass'
+ssh "${sshargs[@]}" -i s9-owner owner@127.0.0.1 'sudo touch /run/s9-ssh-pass'
 wait "$qp"; qp=
 grep -q '^S9-HUB-ASSERTIONS-PASS' s9.drill.log
 grep -q 'firstboot: ok' s9-boot.serial.log

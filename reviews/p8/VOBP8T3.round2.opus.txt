@@ -1,0 +1,51 @@
+**Not a clean review.** Round 2 found one high-severity regression and one low-severity finding. Every other round 1 item checks out.
+
+## High
+
+**1. The hub's own panic is now killed after 8 seconds: `crates/veg-hub/src/api/mod.rs:217-221`.**
+- On the hub's own node, a panic now runs as a systemd unit with an 8-second runtime limit (`RuntimeMaxSec=8`, previously 900).
+- `panic_node` needs much longer than that in the case that matters. It waits up to 60 s for the workspace lock (`crates/veg-node/src/panic.rs:405-418`). Only then does it freeze each VM, or fall back to force-stopping them all.
+- Example: a checkpoint holds the lock and the owner presses panic. The barriers, fence and revoke steps run, then systemd kills the unit while it waits for the lock. The hub node's VMs are neither frozen nor stopped, and the force-stop fallback never runs.
+- Remote nodes are not affected: their panic runs with the 880 s timeout (`telemetry.rs` `execute`), and only the hub stops waiting. Before round 1 the hub's own node had the same full budget.
+- The 9 s response limit in `panic_nodes` (`api/mod.rs:388-399`) already keeps the fleet response quick. Dropping that future does not stop `systemd-run`, so the unit keeps running.
+- **Fix:** put the panic unit back on a runtime limit of at least 60 s plus freeze time (or 900). Add a test that checks the panic unit's runtime limit is not shorter than the lock wait.
+
+## Low
+
+**2. The legacy-receipt guard does not catch legacy receipts, and the docs say it does: `crates/veg-hub/src/adopt.rs:260-266`, `docs/testing/multinode.md` (the "Legacy receipt reissuance" section).**
+- The new check rejects a *client* certificate that contains `veg-hub.local`. Client leaves never contain that name, legacy ones included: `issue_named_leaves` always gives them the `<node_id>.nodes.vegetableos.invalid` SAN (`veg-common/src/tls.rs:86-90`).
+- So the check only rejects the hub's own server leaf, and the client verifier's EKU check would probably refuse that anyway. A previously registered legacy node still connects.
+- The real risk from round 1's L10 is a legacy node using its `veg-hub.local` *server* leaf to impersonate the hub to other nodes. The hub cannot see that. Discovery now also accepts several `role=hub` advertisements and uses any one that passes TLS, where before it failed closed (`adopt/fleet.rs:206-214`). That widens the same gap a little.
+- Nothing is deployed, so this stays low. Either correct the doc sentence and rely on reissuance, or have nodes pin the hub's server leaf or key from the receipt.
+
+## Round 1 fixes verified
+- **H1, panic concurrency and pre-emption:**
+  - The hub sends panic to all nodes at once (JoinSet, 9 s limit), and the dispatch wait for panic is 8 s.
+  - Each poll on the hub hands out panic first, then the rest in FIFO order by `u64` sequence.
+  - On the node, panic runs on its own thread, so a busy worker cannot hold it up. Ordinary commands go to one serial worker, as before.
+  - The fleet MCP releases the panic gate before relaying.
+- **No duplicate runs from the worker/poll split:**
+  - `exchange` clears the command's args when it hands it out, so a command is handed out once.
+  - A reply is cleared only after a successful send; a resend is harmless because the id is already gone.
+  - A reply from another node is still ignored.
+  - If a response is lost, the operation is reported as outcome unknown; it is never replayed.
+  - Command results queue on an mpsc channel, one per poll.
+  - The control endpoint answers immediately rather than long-polling, so the new 3 s read timeout is fine.
+- **M2:**
+  - Any bootstrap failure deletes `adoption.json`.
+  - The 443 listener needs fleet media, plus a check through a fixed `systemd-run nft list table` that the `veg_adoption` table exists. The table is not kept across reboots, so it must come from this boot.
+  - The hub unit now uses `Wants=`. The `0.0.0.0:9443` node listener was already unfenced on hubs without fleet media, so this is no worse than that existing case.
+- **M3:** `safe_error` passes only the four known messages and replaces everything else. A test covers injected stderr.
+- **M4:** the hub address is cached only after a successful TLS handshake, and discovery runs again when a connection fails.
+- **M5:** the agent no longer calls `monitoring::run()`.
+- **Lows:**
+  - L6 (timeouts reported as outcome unknown), L7 (FIFO), L8 (activation and both adoption paths bind the issued `node_id` to the node's own adoption key) and L9 (ledger upload skips missing days and remembers acknowledged ones) are fixed.
+  - L11: the hub's own row now falls back to the display name "This machine (hub)" (shown in the UI only, invariant 6).
+- **Cross-node authorization:** no regressions. The exact-certificate principal, routes scoped to a node's own ID, and the `op.node` check are unchanged. The new prepare/approve forwarding test passes approvals through unchanged and shows the node's verifier refusing them.
+
+## Validation (local, this worktree, read-only)
+- `CARGO_INCREMENTAL=0 cargo test --workspace --all-features --locked --offline`: **passed**, every suite ok, with 3 tests ignored that were already ignored.
+- `pnpm --filter ./apps/ui test`: **passed** (12 files, 49 tests).
+- `cargo xtask itest multinode --hermetic`: **passed** (8 hub tests and 2 activation tests). It ran without `CARGO_INCREMENTAL=0` because the prefixed form was refused permission.
+
+Nothing else was run. I made no file changes and no review record. Finding 1 needs fixing before merge. Finding 2 can be a fix to the doc wording.

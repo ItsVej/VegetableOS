@@ -1,0 +1,42 @@
+**Round 2 verdict for #VOBP5T8 (cc61d07): not a clean review, but nothing blocks merge.** Every Round 1 finding is fixed and I found no regressions. Two new Low defects and one nit are below.
+
+## Tests
+
+Both ran locally in the task worktree and both passed:
+- `cargo test -p veg-node -p veg-broker -p veg-hub -p veg-common --locked --offline`: exit 0, 0 failures.
+- `pnpm --filter ./apps/ui test`: 38 of 38 passed.
+
+I did not run `mise run check`, the Incus restore drill or a real browser passkey ceremony.
+
+## Round 1 findings
+
+- **H1 (broker could write the passkey store): fixed.**
+  - `git diff da709d4 cc61d07 -- image/` is empty, so the service unit, `units.sh` and `cliproxyapi.sh` are back to the base.
+  - Nothing in `crates/veg-broker/src` refers to `authorization` or `Store::open`.
+  - The node checks the destination node (`panic.rs:650`), the task and the exact parameters (`panic.rs:691-696`). It then consumes the assertion (`:697`), and only after that sends `{command:"clear_pause", operation}` with no assertion in it (`:698`).
+  - A test asserts that consume happens before the relay and checks the exact relay body (`panic.rs:1662-1707`).
+- **No bearer, Access or fleet MCP path can clear a pause.** The hub route is classified `PrepareOperation` (`veg-hub/src/api/mod.rs:134-139`), so it can only queue a pending operation. Applying it needs a passkey assertion verified on the node. The fleet MCP has no tool for it, and a bare `clear_pause` on the broker socket fails to decode (`main.rs:82-86`, test at `:372`).
+- **M1 (paused task dropped on re-issue): fixed.** Rotation now goes through `issue_replacement`, which skips the pause check. Normal `issue` and `binding` still refuse paused tasks. The crash-recovered pause case is covered by `reissue_preserves_paused_and_multiple_tasks_and_longest_ttl`.
+- **M2 (tests): fixed.** There are new node tests for prepare and apply (wrong node, extra or missing parameters, consume before relay). The bare-command test now fails on decoding, which is the right reason. The itest now creates a real overrun before unpausing.
+- **L1 (no Canopy unpause control): fixed.** Canopy lists paused tasks per node and prepares an approval from each row; UI tests cover it.
+- **L2 (clear-pause not tied to a specific pause): fixed.** The operation carries the pause's reservation ID as its `pause` parameter, and the broker re-checks it against the current pause (`lib.rs:556-562`). A new overrun writes a new ID, so a stale approval is rejected.
+- **L3 (timeout mismatch): fixed.** The node now waits 120 s for broker replies, and the docs say a timeout result is indeterminate.
+- **L4 (plaintext tokens left on disk): fixed.** `take-broker-tokens` deletes and fsyncs the file before returning its contents, it is root-only, and it is tested.
+- **Nits:** the longest remaining TTL is now kept (and can't be extended), node task-ID validation matches the broker's, and each rotation writes a ledger row.
+
+## New findings
+
+**Low 1. The new paused-tasks poll takes the node-wide workspace lock.**
+- **Where:** `crates/veg-node/src/panic.rs:768-770`, polled every 30 s from `apps/ui/src/components/home.tsx:61-66`.
+- **Problem:** `paused-tasks` is only a read, but `run` takes the shared, non-blocking `ws::operation_lock()` before handling it, and it then waits on `broker_request`.
+- **Effect:** a scheduled snapshot, a restore, a workspace start or `start_task` that collides with the poll fails with "workspace operation already running". Every open Canopy tab adds more of these collisions.
+- **Worst case:** if the broker stalls, one poll can hold the lock for up to 120 s. That is longer than panic's 60 s lock wait (`panic.rs:407`), so panic would fall back to its force-stop path. That still fails safe, but it degrades panic.
+- **Fix:** answer `paused-tasks` before taking the lock, the way `panic` and `fleet` are handled (`panic.rs:760-767`), and give read-only broker queries a short timeout.
+
+**Low 2. The runbook claims the passkey is required even for local root, which isn't true.**
+- **Where:** `docs/runbooks/codex-live.md` says unpause needs "fresh passkey approval in Canopy, even for local root socket callers".
+- **Problem:** the broker trusts any `operation` sent over its root-only socket and does no check of its own. A local root user can write an operation with the current `pause` value and the pause clears. The ledger then records that operation's digest (`lib.rs:563`), which looks exactly like a passkey-verified one.
+- **Why it's Low:** root is the trusted host, so this isn't a bypass across a security boundary. The docs and the audit trail overstate the guarantee, though.
+- **Fix:** say that the passkey requirement applies to the hub, bearer, Access and fleet MCP paths, and that root on the host socket is trusted. Optionally, record a field that distinguishes node-relayed operations in the ledger.
+
+**Nit.** `crates/veg-broker/Cargo.toml:16` turns on veg-common's `authz` feature for the production broker just for the `Operation` type and its digest. That links webauthn-rs-core and openssl into the guest-facing broker binary. The broker never uses them, but moving `Operation` out from behind the feature would keep that binary smaller.

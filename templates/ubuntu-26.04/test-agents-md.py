@@ -4,7 +4,6 @@ import importlib.util
 import json
 import pathlib
 import tempfile
-import tomllib
 import unittest
 
 HERE = pathlib.Path(__file__).parent
@@ -25,17 +24,14 @@ class Instructions(unittest.TestCase):
                 self.assertIn(name, text)
             for home in ('etc/skel', 'root', 'home/ubuntu'):
                 base = root / home
-                codex = tomllib.loads((base / '.codex/config.toml').read_text())
-                self.assertEqual(codex['model_provider'], 'vegetableos')
-                self.assertEqual(codex['model_providers']['vegetableos']['env_key'], 'VEG_TASK_TOKEN')
-                self.assertEqual(codex['mcp_servers']['veg-mcp']['args'], ['mcp'])
                 opencode = json.loads((base / '.config/opencode/opencode.json').read_text())
-                self.assertEqual(opencode['mcp']['veg-mcp']['command'], ['/usr/local/bin/veg-guest', 'mcp'])
+                self.assertEqual(opencode['mcp']['servers']['veg-mcp']['command'], ['/usr/local/bin/veg-guest', 'mcp'])
+                claude = json.loads((base / '.claude.json').read_text())
+                self.assertEqual(claude['mcpServers']['veg-mcp']['command'], '/usr/local/bin/veg-guest')
                 generic = json.loads((base / '.mcp.json').read_text())
                 self.assertIn('veg-mcp', generic['mcpServers'])
-                self.assertEqual(codex['mcp_servers']['veg-mcp']['env_vars'], ['VEG_TASK_TOKEN'])
-                self.assertEqual(opencode['mcp']['veg-mcp']['environment']['VEG_TASK_TOKEN'], '{env:VEG_TASK_TOKEN}')
-                self.assertEqual(generic['mcpServers']['veg-mcp']['env']['VEG_TASK_TOKEN'], '${VEG_TASK_TOKEN}')
+                self.assertNotIn('environment', opencode['mcp']['servers']['veg-mcp'])
+                self.assertNotIn('env', generic['mcpServers']['veg-mcp'])
                 self.assertEqual((base / 'CLAUDE.md').readlink(), pathlib.Path('AGENTS.md'))
             self.assertNotIn('VEG_TASK_TOKEN', text)
 

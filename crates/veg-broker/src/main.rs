@@ -10,7 +10,7 @@ fn run() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
     let config = Config::load(Path::new(
         args.get(1)
-            .map_or("/etc/vegetableos/broker.json", String::as_str),
+            .map_or("/etc/vegetableos/broker/config.json", String::as_str),
     ))?;
     let listen = config.listen;
     let socket = config.state_dir.join("control.sock");
@@ -56,11 +56,31 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                     b.set_panic(false)?;
                     Ok("ok".into())
                 }
+                Some("issue_runner") => b.issue_runner(
+                    v["job"].as_str().ok_or("job")?,
+                    v["ttl"].as_u64().ok_or("ttl")?,
+                ),
                 Some("issue") => b.issue(
                     v["workspace"].as_str().ok_or("workspace")?,
                     v["task"].as_str().ok_or("task")?,
                     v["ttl"].as_u64().ok_or("ttl")?,
                 ),
+                Some("binding_live") => {
+                    let workspace = v["workspace"].as_str().ok_or("workspace")?;
+                    let task = v["task"].as_str().ok_or("task")?;
+                    let token = v["token"].as_str().ok_or("token")?;
+                    Ok(b.authenticate(token)
+                        .is_ok_and(|scope| scope == (workspace.into(), task.into()))
+                        .to_string())
+                }
+                Some("binding_hash_live") => Ok(b
+                    .binding_hash(
+                        v["hash"].as_str().ok_or("hash")?,
+                        v["workspace"].as_str().ok_or("workspace")?,
+                        v["task"].as_str().ok_or("task")?,
+                    )
+                    .is_ok()
+                    .to_string()),
                 Some("revoke") => {
                     if let Some(token) = v["token"].as_str() {
                         b.revoke(token)?;
@@ -74,8 +94,22 @@ fn control_loop(admin: &UnixListener, control: &proxy::Shared, count: usize) {
                     }
                     Ok("ok".into())
                 }
+                Some("paused_tasks") => {
+                    serde_json::to_string(&b.paused_tasks()).map_err(|e| e.to_string())
+                }
+                Some("pause_epoch") => b.pause_epoch(v["task"].as_str().ok_or("task")?),
                 Some("clear_pause") => {
-                    b.clear_pause(v["task"].as_str().ok_or("task")?)?;
+                    let operation = serde_json::from_value(v["operation"].clone())
+                        .map_err(|_| "verified operation required")?;
+                    b.clear_pause(&operation, v["node_relayed"].as_bool().unwrap_or(false))?;
+                    Ok("ok".into())
+                }
+                Some("reissue_workspace") => Ok(serde_json::to_string(
+                    &b.reissue_workspace(v["workspace"].as_str().ok_or("workspace")?)?,
+                )
+                .map_err(|e| e.to_string())?),
+                Some("pause_workspace") => {
+                    b.pause_workspace(v["workspace"].as_str().ok_or("workspace")?)?;
                     Ok("ok".into())
                 }
                 Some("invalidate_workspace") => {
@@ -254,16 +288,10 @@ mod tests {
         os::unix::{fs::MetadataExt, net::UnixStream},
         time::Duration,
     };
+    use veg_common::DEFAULT_MODEL;
     fn broker(dir: &Path) -> proxy::Shared {
         let m = dir.metadata().unwrap();
-        let c = Config::test(
-            dir,
-            veg_broker::Limits {
-                dollars_micros: 100_000,
-                tokens: 100_000,
-                requests: 100,
-            },
-        );
+        let c = Config::test(dir);
         Arc::new(Mutex::new(
             Broker::open_owned(c, (m.uid(), m.gid())).unwrap(),
         ))
@@ -317,12 +345,13 @@ mod tests {
     fn control_socket_issues_and_revokes_by_scope_and_hash() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let b = broker(dir.path());
+        b.lock().unwrap().config.models.push(DEFAULT_MODEL.into());
         let path = dir.path().join("control.sock");
         let listener = UnixListener::bind(&path).unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(path.metadata().unwrap().permissions().mode() & 0o777, 0o600);
         std::thread::scope(|s| {
-            s.spawn(|| control_loop(&listener, &b, 9));
+            s.spawn(|| control_loop(&listener, &b, 17));
             let command = |v: serde_json::Value| {
                 let mut socket = UnixStream::connect(&path).unwrap();
                 writeln!(socket, "{v}").unwrap();
@@ -330,6 +359,23 @@ mod tests {
                 BufReader::new(socket).read_line(&mut line).unwrap();
                 serde_json::from_str::<serde_json::Value>(&line).unwrap()
             };
+            let runner = command(
+                serde_json::json!({"command":"issue_runner","job":"ci-control","ttl":1200}),
+            )["result"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            assert_eq!(
+                b.lock().unwrap().authenticate(&runner).unwrap(),
+                ("ci-control".into(), "ci-control".into())
+            );
+            assert!(!b.lock().unwrap().model_allowed(&runner, "gpt-other"));
+            assert!(
+                command(
+                    serde_json::json!({"command":"issue_runner","job":"ci-control","ttl":1201})
+                )["error"]
+                    .is_string()
+            );
             let t = command(
                 serde_json::json!({"command":"issue","workspace":"ws","task":"task","ttl":60}),
             )["result"]
@@ -337,6 +383,27 @@ mod tests {
                 .unwrap()
                 .to_owned();
             assert!(b.lock().unwrap().authenticate(&t).is_ok());
+            let digest = veg_common::identity::digest_hex(t.as_bytes());
+            for (workspace, expected) in [("ws", "true"), ("other", "false")] {
+                assert_eq!(
+                    command(
+                        serde_json::json!({"command":"binding_hash_live","workspace":workspace,"task":"task","hash":digest})
+                    )["result"],
+                    expected
+                );
+            }
+            assert_eq!(
+                command(
+                    serde_json::json!({"command":"binding_live","workspace":"ws","task":"task","token":t})
+                )["result"],
+                "true"
+            );
+            assert_eq!(
+                command(
+                    serde_json::json!({"command":"binding_live","workspace":"other","task":"task","token":t})
+                )["result"],
+                "false"
+            );
             assert_eq!(
                 command(serde_json::json!({"command":"panic_revoke"}))["result"],
                 "ok"
@@ -353,13 +420,25 @@ mod tests {
                 command(serde_json::json!({"command":"panic_status"}))["result"],
                 "clear"
             );
+            assert_eq!(
+                command(
+                    serde_json::json!({"command":"binding_live","workspace":"ws","task":"task","token":t})
+                )["result"],
+                "false"
+            );
+            assert_eq!(
+                command(
+                    serde_json::json!({"command":"binding_hash_live","workspace":"ws","task":"task","hash":digest})
+                )["result"],
+                "false"
+            );
             command(serde_json::json!({"command":"revoke","workspace":"ws","task":"task"}));
             assert!(b.lock().unwrap().authenticate(&t).is_err());
             assert!(command(serde_json::json!({"command":"invalid"}))["error"].is_string());
             command(serde_json::json!({"command":"revoke","hash":"missing"}));
             assert_eq!(
-                command(serde_json::json!({"command":"clear_pause","task":"task"}))["result"],
-                "ok"
+                command(serde_json::json!({"command":"clear_pause","task":"task"}))["error"],
+                "control failed"
             );
         });
     }

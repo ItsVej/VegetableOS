@@ -1,0 +1,16 @@
+[Unit]
+Description=Enable IPv4 routing behind the VegetableOS workspace fence
+After=incus.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/vegetableos-workspace-routing
+User=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictAddressFamilies=AF_UNIX

@@ -63,6 +63,21 @@ fn usage(v: &Value) -> Option<u64> {
     let sum = a.checked_add(b)?;
     (u["total_tokens"].as_u64() == Some(sum)).then_some(sum)
 }
+fn anthropic_input(u: &Value) -> Option<u64> {
+    u["input_tokens"]
+        .as_u64()?
+        .checked_add(
+            u.get("cache_creation_input_tokens")
+                .map_or(Some(0), Value::as_u64)?,
+        )?
+        .checked_add(
+            u.get("cache_read_input_tokens")
+                .map_or(Some(0), Value::as_u64)?,
+        )
+}
+fn anthropic_usage(v: &Value) -> Option<u64> {
+    anthropic_input(&v["usage"])?.checked_add(v["usage"]["output_tokens"].as_u64()?)
+}
 fn text_only(v: &Value) -> bool {
     text_only_context(v, false, true)
 }
@@ -75,9 +90,15 @@ fn text_only_context(v: &Value, tool: bool, root: bool) -> bool {
             false
         }
         Value::Object(o) => o.iter().all(|(k, v)| {
+            // Tool inputs are opaque text data replayed by the client, never hosted tools.
+            if o.get("type").is_some_and(|v| v == "tool_use") && k == "input" {
+                return true;
+            }
             // Only declarations carry opaque schemas; input items cannot hide media
             // behind arbitrary keys named parameters/properties.
-            if tool && k == "parameters" || root && k == "client_metadata" {
+            if tool && ["parameters", "input_schema"].contains(&k.as_str())
+                || root && k == "client_metadata"
+            {
                 return true;
             }
             ![
@@ -126,6 +147,17 @@ fn text_only_context(v: &Value, tool: bool, root: bool) -> bool {
                             "local_shell_call",
                             "local_shell_call_output",
                             "shell",
+                            "tool_use",
+                            "tool_result",
+                            "thinking",
+                            "redacted_thinking",
+                            "enabled",
+                            "disabled",
+                            "adaptive",
+                            "auto",
+                            "any",
+                            "tool",
+                            "ephemeral",
                             "text",
                             "input_text",
                             "function",
@@ -197,7 +229,11 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         shared: shared.clone(),
         workspace,
     };
-    let path = request.url().to_owned();
+    let path = if request.url() == "/v1/messages?beta=true" {
+        "/v1/messages".to_owned()
+    } else {
+        request.url().to_owned()
+    };
     if path == "/tenant" && request.method() == &tiny_http::Method::Post {
         let result = request.body().and_then(|bytes| {
             tenant_request(shared, &token, &bytes, crate::tenant::node).map_err(io::Error::other)
@@ -211,10 +247,11 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         }
         return Ok(());
     }
+    let anthropic = path == "/v1/messages";
     let models = path == "/v1/models" && request.method() == &tiny_http::Method::Get;
     if !(models
         || request.method() == &tiny_http::Method::Post
-            && ["/v1/chat/completions", "/v1/responses"].contains(&path.as_str()))
+            && ["/v1/chat/completions", "/v1/responses", "/v1/messages"].contains(&path.as_str()))
     {
         shared
             .lock()
@@ -261,6 +298,11 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         }))
     };
     let allowed = [
+        "system",
+        "thinking",
+        "metadata",
+        "top_k",
+        "stop_sequences",
         "store",
         "include",
         "prompt_cache_key",
@@ -293,12 +335,21 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
                 .as_object()
                 .is_some_and(|o| o.keys().all(|k| allowed.contains(&k.as_str())))
             || !text_only(&body)
+            || (anthropic
+                && (!body["model"]
+                    .as_str()
+                    .is_some_and(|m| m.starts_with("claude-"))
+                    || !["", "2023-06-01"]
+                        .contains(&header(&request, "anthropic-version").as_str())))
             || body.get("store").is_some_and(|v| v != false)
             || body.get("include").is_some_and(|v| {
                 !v.as_array()
                     .is_some_and(|a| a.iter().all(|v| v == "reasoning.encrypted_content"))
             })
-            || !config.models.iter().any(|m| body["model"] == *m)
+            || !shared
+                .lock()
+                .map_err(|_| "lock")?
+                .model_allowed(&token, body["model"].as_str().unwrap_or(""))
             || max.is_none_or(|n| n == 0 || n > config.max_output_tokens)
             || body.get("n").is_some_and(|n| n != 1)
             || body.get("stream").is_some_and(|s| !s.is_boolean()))
@@ -310,25 +361,12 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         reply(request, 400, "invalid request");
         return Ok(());
     }
-    // Reserve the host-configured full input context, including upstream-added
-    // instructions, rather than trusting guest/model token estimates.
-    // The subscription adapter strips guest output limits, so reserve the host
-    // maximum even when the guest asks for less (including hidden reasoning).
-    let reserved_out =
-        if !models && config.route == veg_common::ledger::ReservationRoute::Subscription {
-            config.max_output_tokens
-        } else {
-            max.unwrap_or(0)
-        };
-    let worst = (if models { 0 } else { config.max_input_tokens })
-        .checked_add(reserved_out)
-        .ok_or("overflow")?;
     let admission =
         shared
             .lock()
             .map_err(|_| "lock")?
-            .reserve(&token, &slot.workspace, &task, worst);
-    let reservation = match admission {
+            .begin_request(&token, &slot.workspace, &task);
+    let request_id = match admission {
         Ok(id) => id,
         Err(e) => {
             reply(
@@ -356,9 +394,9 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
             return Ok(());
         }
     };
-    let mut guard = Settlement {
+    let mut guard = UsageRecord {
         shared: shared.clone(),
-        id: reservation,
+        id: request_id,
         usage: None,
         rejected: false,
         done: false,
@@ -366,7 +404,7 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     if models {
         guard.usage = Some(0);
         guard.finish()?;
-        let data = json!({"object":"list","data":config.models.iter().map(|m| json!({"id":m,"object":"model","owned_by":"host"})).collect::<Vec<_>>()});
+        let data = json!({"object":"list","data":config.models.iter().filter(|m| shared.lock().is_ok_and(|b| b.model_allowed(&token, m))).map(|m| json!({"id":m,"object":"model","owned_by":"host"})).collect::<Vec<_>>()});
         request
             .respond(Response::from_string(data.to_string()).with_header(json_header()))
             .map_err(|_| "downstream")?;
@@ -404,6 +442,8 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         body.as_object_mut()
             .ok_or("body")?
             .remove("max_completion_tokens");
+    } else if anthropic {
+        body["max_tokens"] = json!(max);
     } else {
         body.as_object_mut()
             .ok_or("body")?
@@ -439,6 +479,9 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     let mut outbound = agent
         .post(format!("{}{path}", base.trim_end_matches('/')))
         .header("Content-Type", "application/json");
+    if anthropic {
+        outbound = outbound.header("anthropic-version", "2023-06-01");
+    }
     if !credential.is_empty() {
         outbound = outbound.header("Authorization", format!("Bearer {credential}"));
     }
@@ -496,6 +539,8 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
             guard,
             secret: credential,
             completed: false,
+            anthropic_input: None,
+            anthropic,
         };
         let h = Header::from_bytes("Content-Type", "text/event-stream").map_err(|()| "header")?;
         request
@@ -513,7 +558,11 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
             return Err("upstream body too large".into());
         }
         let mut v: Value = serde_json::from_slice(&data).map_err(|_| "upstream json")?;
-        guard.usage = usage(&v);
+        guard.usage = if anthropic {
+            anthropic_usage(&v)
+        } else {
+            usage(&v)
+        };
         guard.finish()?;
         redact(&mut v, &credential);
         request
@@ -522,26 +571,27 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     }
     Ok(())
 }
-struct Settlement {
+struct UsageRecord {
     shared: Shared,
     id: String,
     usage: Option<u64>,
     rejected: bool,
     done: bool,
 }
-impl Settlement {
+impl UsageRecord {
     fn finish(&mut self) -> Result<()> {
         if !self.done {
-            self.shared
-                .lock()
-                .map_err(|_| "lock")?
-                .settle(&self.id, self.usage, self.rejected)?;
+            self.shared.lock().map_err(|_| "lock")?.finish_request(
+                &self.id,
+                self.usage,
+                self.rejected,
+            )?;
             self.done = true;
         }
         Ok(())
     }
 }
-impl Drop for Settlement {
+impl Drop for UsageRecord {
     fn drop(&mut self) {
         if !self.done {
             self.usage = None;
@@ -553,9 +603,11 @@ struct Events<R: Read> {
     upstream: BufReader<R>,
     token: String,
     pending: Cursor<Vec<u8>>,
-    guard: Settlement,
+    guard: UsageRecord,
     secret: String,
     completed: bool,
+    anthropic_input: Option<u64>,
+    anthropic: bool,
 }
 impl<R: Read> Read for Events<R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
@@ -618,7 +670,18 @@ impl<R: Read> Read for Events<R> {
             } else if !data.is_empty() {
                 let mut v: Value =
                     serde_json::from_str(&data).map_err(|_| io::Error::other("invalid event"))?;
-                if let Some(n) = usage(&v) {
+                if self.anthropic {
+                    if v["type"] == "message_start" {
+                        self.anthropic_input = anthropic_input(&v["message"]["usage"]);
+                    } else if v["type"] == "message_delta" {
+                        self.guard.usage = self
+                            .anthropic_input
+                            .and_then(|n| n.checked_add(v["usage"]["output_tokens"].as_u64()?));
+                    }
+                }
+                if !self.anthropic
+                    && let Some(n) = usage(&v)
+                {
                     self.guard.usage = Some(n);
                 }
                 let completed = [
@@ -627,7 +690,8 @@ impl<R: Read> Read for Events<R> {
                     "response.failed",
                 ]
                 .iter()
-                .any(|t| v["type"] == *t);
+                .any(|t| v["type"] == *t)
+                    || (self.anthropic && v["type"] == "message_stop");
                 redact(&mut v, &self.secret);
                 data = v.to_string();
                 if completed {
@@ -770,7 +834,7 @@ mod review_tests {
     use super::*;
     #[test]
     #[allow(clippy::unwrap_used)]
-    fn failed_watchdog_spawn_replies_503_releases_reservation_and_workspace_slot() {
+    fn failed_watchdog_spawn_replies_503_records_usage_and_workspace_slot() {
         use std::{
             io::Write,
             net::{TcpListener, TcpStream},
@@ -780,14 +844,7 @@ mod review_tests {
         let meta = dir.path().metadata().unwrap();
         let upstream = TcpListener::bind("127.0.0.1:0").unwrap();
         upstream.set_nonblocking(true).unwrap();
-        let mut config = crate::Config::test(
-            dir.path(),
-            crate::Limits {
-                tokens: 10_000,
-                dollars_micros: 10_000,
-                requests: 1,
-            },
-        );
+        let mut config = crate::Config::test(dir.path());
         config.upstream = Some(format!("http://{}", upstream.local_addr().unwrap()));
         config.workspace_concurrency = 1;
         let mut broker = Broker::open_owned(config, (meta.uid(), meta.gid())).unwrap();
@@ -811,18 +868,12 @@ mod review_tests {
             io::ErrorKind::WouldBlock
         );
         let mut b = shared.lock().unwrap();
-        assert_eq!(b.task_totals["task"].tokens, 0);
-        assert_eq!(b.task_totals["task"].requests, 0);
-        assert_eq!(b.task_totals["task"].dollars_micros, 0);
-        assert!(
-            b.reservations
-                .values()
-                .all(|r| r.state == veg_common::ledger::ReservationState::Released)
-        );
+        assert_eq!(b.workspace_usage["ws"].tokens, 0);
+        assert!(b.requests.is_empty());
         assert!(b.enter("ws"));
         b.leave("ws");
-        // The request budget is available immediately, without a restart.
-        assert!(b.reserve(&token, "ws", "task", 4106).is_ok());
+        // Request tracking and the concurrency slot are available immediately.
+        assert!(b.begin_request(&token, "ws", "task").is_ok());
     }
     #[test]
     fn schemas_metadata_and_codex_history_are_text_compatible() {

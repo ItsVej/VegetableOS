@@ -1053,7 +1053,7 @@ PR order: `vob/p2/t1-pool` -> `vob/p2/t2-template` -> `vob/p2/t3-runtimes` -> `v
 ## Phase 3: Ledger, broker, egress, publisher, live Codex (week 3)
 
 **Completion criteria:**
-- The broker is the only path to models, with spent plus reserved never exceeding the ceiling.
+- The broker is the only path to models. Historical spent-plus-reserved ceiling criteria are superseded by decision 64; workspace usage stays recorded.
 - CLIProxyAPI is enabled, or its fallback is recorded.
 - Egress allows only the broker and the proxy.
 - Publishing is bound to the exact operation, and the workflow guards hold.
@@ -1094,6 +1094,8 @@ PR order: `vob/p3/t7-brave` -> `vob/p3/t8-largest-disk` -> `vob/p3/t9-real-hardw
       ```
   - Opus review: OPUS(#VOBP3T1; `code-review`, `tdd`; schema, permissions, trusted and untrusted tagging).
   - Commit: `#VOBP3T1: Add per-node ledger with JSONL export`
+
+The spending ceiling, reservation, crash-charge and overrun-pause requirements in #VOBP3T2 below are historical and superseded by decision 64. Request safety, authentication, restore barriers and usage recording remain required.
 
 - [ ] #VOBP3T2 Add `veg-broker`. It is an OpenAI-compatible reverse proxy that issues guest-scoped task tokens and routes to the host-only subscription adapter (#VOBP3T3). Decision 47 removed the metered OpenAI key: there is no metered upstream, and models pause when the subscription is unavailable. It enforces a **reservation-based spend cap**: spent plus reserved must stay at or below the ceiling, per task and per day, in dollars and in token/request quotas. Every decision is written to the ledger.
   - Evidence:
@@ -1471,6 +1473,10 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
   like a workspace package install; the Apache-compatible rule for VegetableOS code/dependencies is not
   engaged. The observed proprietary bundled Cursor SDK terms are the owner's concern. Decision 51 allows
   only guest-local SSH pairing state; T3 Connect/account/cloud/provider credentials stay forbidden.
+  **Superseded for SSH-mode runtime delivery by #VOBP9T63 (2026-11-05) and its decision-52 clarification:**
+  the owner-triggered CLI now fetches a pinned, hash-verified upstream runtime on the owner's computer
+  and transfers it over SSH without guest download grants; the historical no-pin and guest-download
+  approval instructions above no longer apply to this flow. No archive is baked or redistributed.
   **As built:** hub-local jump-only principal, exact workspace TCP-22 nft exception and guest SSH policy;
   lifecycle refresh, validators, CLI/unit tests and `cargo xtask itest t3-access` are implemented.
   Keep unticked pending ProBook itest, real owner desktop/Access evidence and independent review.
@@ -1540,9 +1546,11 @@ PR order: `vob/p4/t1-roles` -> `vob/p4/t2-webauthn` -> `vob/p4/t3-hub-api` -> `v
 - Daily dogfooding has started.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p5-fleet`  
+Stack: `vob-p5-p9-integrated` (Phase 5 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 4 tip  
-PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-bench-fixes` -> `vob/p5/t7-workspace-size` -> `vob/p5/t8-token-reissue` -> `vob/p5/t9-ledger-export` -> `vob/p5/t10-cloudflare-resume` -> `vob/p5/t11-go-live` -> `vob/p5/t12-dogfood` -> `vob/p5/t13-gate`
+PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> `vob/p5/t4-monitoring` -> `vob/p5/t5-webpush` -> `vob/p5/t6-bench-fixes` -> `vob/p5/t7-workspace-size` -> `vob/p5/t8-token-reissue` -> `vob/p5/t9-ledger-export` -> `vob/p5/t10-cloudflare-resume` -> `vob/p5/t14-bench4-fixes` -> `vob/p5/t16-auto-setup` -> `vob/p5/t18-release-storage`
+
+Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-routing-week-9).
 
 - [ ] #VOBP5T1 Add the fleet MCP on the hub. Every tool takes a `node` argument. The tools are `nodes`, `status`, `list_tasks`, `start_task` (template only), `stop_task`, `checkpoint`, `ledger_query`, `metrics` (stub) and `panic`. It has no approve, budget, policy, restore or thaw capability. Clients authenticate with an Access service token plus a per-client bearer token.
   - Evidence:
@@ -1624,6 +1632,8 @@ PR order: `vob/p5/t1-fleet-mcp` -> `vob/p5/t2-catalog` -> `vob/p5/t3-rakazo` -> 
   - Opus review: OPUS(#VOBP5T3; `code-review`, `security-review`; bypass scope, domain separation, sign-up off, egress capture).
   - Commit: `#VOBP5T3: Add Rakazo recipe on guest domain`
 
+Spend-near-ceiling alerts in #VOBP5T4 are superseded by decision 64.
+
 - [ ] #VOBP5T4 Add monitoring. Node agents collect host CPU, memory and pressure, disk, network and the LVM pool, and read the Incus OpenMetrics endpoint for each VM. The hub keeps 7-day rollups in SQLite. The UI shows gauges and sparklines. The `metrics` fleet-MCP tool is read-only. Alert rules cover pool ≥80%, memory pressure, a node offline, a stuck VM, and spend near its ceiling.
   - Evidence:
     - `RUST` passes.
@@ -1669,14 +1679,14 @@ Tasks #VOBP5T6–#VOBP5T11 come from: the ProBook bench runs 2–3 (#VOBP5T6, wh
 their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 carry-overs (#VOBP5T7–#VOBP5T9 and
 #VOBP5T11; see `reviews/p3/gate.md`), and the founder's live Cloudflare setup on 2026-11-01 (#VOBP5T10).
 
-- [ ] #VOBP5T6 Fix the bench findings from ProBook runs 2 and 3. Squash the `bench:` commits those runs made (test-harness robustness on a loaded nested VM, SELinux labels on transported test binaries, node control output without cross-domain pipes, T3 provisioning in the image build, Fedora's `/var/roothome`, a commented owner route in the tunnel template) into this task, with the bench reports.
-  - Evidence: the bench reports in `reviews/p5/VOBP5T6.bench.txt`; `mise run check` passes; the suites listed there pass on the ProBook.
+- [ ] #VOBP5T6 Fix the bench findings from ProBook runs 2 and 3. Squash the `bench:` commits those runs made (test-harness robustness on a loaded nested VM, SELinux labels on transported test binaries, pending Incus operation waits, workspace device discovery timeout, and a commented owner route in the tunnel template), plus the publisher, broker, hub and pool lock-lifetime fixes, into this task with the bench reports. T3 provisioning, Fedora's `/var/roothome` and cross-domain pipe fixes belong to #VOBP4T10.
+  - Evidence: the bench reports in `reviews/p5/VOBP5T6.bench.txt`; `mise run check` passes; the suites listed there pass on the ProBook where recorded (run 3's disk-capacity skips remain explicit).
   - PR: parent `vob/p5/t5-webpush`.
-    - **What:** the fixes the real bench needed.
-    - **Changed:** `xtask/{src/devvm.rs,itest/**}`, `crates/veg-node/src/{incus,init,init/tests,t3_access}.rs`,
-      `crates/veg-hub/{Cargo.toml,src/api/mod.rs}`, `image/{Containerfile,checks/cliproxyapi.sh,checks/units.sh}`,
-      `image/rootfs/usr/lib/systemd/system/veg-broker.service`, `image/rootfs/usr/lib/tmpfiles.d/vegetableos.conf`,
-      `templates/ubuntu-26.04/{build.sh,test-input.py}`, `.dockerignore` (every file the `bench:` commits touch).
+    - **What:** the fixes the real bench needed, lock guards that release despite inherited descriptors, and deterministic refusal and recipe tests.
+    - **Changed:** `crates/veg-publisher/src/lib.rs`, `crates/veg-broker/{Cargo.toml,src/lib.rs,tests/broker.rs}`,
+      `crates/veg-hub/src/main.rs`, `crates/veg-node/src/{incus,init,init/tests,pool,recipe}.rs`, `Cargo.lock`,
+      `templates/ubuntu-26.04/{build.sh,test-input.py}`, `xtask/**`, `plans/beta-phased-plan.md`,
+      `reviews/p5/VOBP5T6.bench.txt`.
     - **Not changed:** product behaviour beyond the listed fixes.
     - **Risks:** harness changes that hide a real failure; each fix is reviewed for that.
     - **Mermaid:**
@@ -1794,7 +1804,61 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
   - Opus review: OPUS(#VOBP5T12; `code-review`; whether the metrics support §6 and §7).
   - Commit: `#VOBP5T12: Start dogfood log and kill test 10 tracker`
 
-- [ ] #VOBP5T13 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T12.
+- #VOBP5T13 retired, never used: the gate moved to #VOBP5T15 so the gate stays the highest task.
+
+- [ ] #VOBP5T14 Fix the ProBook bench run 4 findings. Fold the 19 bench commits on `83db426` and the RUN5 fixes into one task commit. Keep all security properties strict and record each corrected assertion's justification.
+  - Evidence: RUN5 results in `reviews/p5/VOBP5T14.bench.txt`; `IT template`, `IT containment-2`, `IT t3-access`, `IT owner-plane`, `IT restore` and `IT containment-1` pass twice, including the ordered final rerun; `mise run check` and `mise run deny` pass, with `check` repeated on the final commit. `changeset` belongs to Phase 6 and is excluded from the Phase 5 bench list.
+  - PR: parent `vob/p5/t10-cloudflare-resume` (T12 live dogfood is outside this stack).
+    - **What:** digest-bound public-artifact scanner exceptions, PID probe isolation, framed control replies, correct adapter streaming and spend stimuli, reliable early HTTP denials, offline signed Access and passkey sessions, exact snapshot counts, and measured link-local drop attribution with independent veg-fence controls.
+    - **Changed:** the inherited run-4 changes in `.dockerignore`, `image/Containerfile`, `crates/veg-node/src/**`, `xtask/**` and `templates/ubuntu-26.04/**`; the HTTP response close fix and regressions in `crates/veg-broker/{src/frontend.rs,tests/frontend.rs}`; the debug-only JWKS seam in `crates/veg-hub/src/owner.rs`; offline local gates in `mise.toml`; bench regression checks, `docs/testing/phase5-bench.md`, this plan, and the RUN5 evidence.
+    - **Not changed:** release authentication, CAP64, credential policy, or Phase 6 scope.
+    - **Risks:** a harness correction hiding a real security failure; digest mutation negatives and fence controls must stay red-capable.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        B[Run 4 findings] --> F[Measured fixes] --> R[RUN5 suites twice] --> C[Local gates] --> T[One task commit]
+      ```
+  - Opus review: OPUS(#VOBP5T14; `code-review`, `security-review`; no weakened assertions).
+  - Commit: `#VOBP5T14: Fix the ProBook bench run 4 findings`
+
+- #VOBP5T15 retired, never used: the gate moved again, to #VOBP5T17, when #VOBP5T16 was added.
+
+- [ ] #VOBP5T16 Make first-run setup automatic. Implements founder decision 53: installing the OS makes the dashboard appear.
+  - Evidence: hermetic Rust fake-API tests cover the minimal token permissions, the additive one-time-PIN login, owner-only email Access with MFA disabled on the VegetableOS apps, the exact tunnel-config digest that activates the tunnel at first boot, the installer-created pool marker, and the single-use first-owner setup code (hash-only on the stick, rate-limited, consumed with the owner pin); Canopy shows only welcome or sign-in screens before an owner session; `mise run check` and `mise run deny` pass. Live: a personalised stick installs a hub whose dashboard is reachable with the email code, the setup code and a passkey.
+  - PR: parent `vob/p5/t14-bench4-fixes`.
+    - **What:** `veg iso personalize` runs Cloudflare setup inline; first boot activates the verified tunnel and creates the pool; the console shows the dashboard URL and a QR code; Canopy's first run registers the owner passkey with the setup code.
+    - **Changed:** Cloudflare and ISO CLI, the install schema and tunnel renderer, installer and firstboot, the pool and owner-bootstrap units, node bootstrap verification, the hub bootstrap relay, Canopy entry screens, owner docs and decision 53.
+    - **Not changed:** the passkey approval boundary, guest credentials, node-side Cloudflare management.
+    - **Risks:** org changes must stay additive; the setup code must only ever let its holder become owner; config changes must invalidate tunnel activation; existing storage must refuse.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        O[personalize + one token] --> S[Verified stick: config digest, code hash]
+        S --> H[First boot: tunnel on, pool created, URL + QR]
+        H --> C[Email code -> setup code -> passkey] --> D[Dashboard]
+      ```
+  - Opus review: OPUS(#VOBP5T16; `code-review`, `security-review`, `ui-ux-pro-max`; additive settings, exact-byte activation, first-owner bootstrap).
+  - Commit: `#VOBP5T16: Make first-run setup automatic`
+
+- #VOBP5T17 retired, never used: the gate moved to #VOBP5T19 after #VOBP5T18.
+
+- [ ] #VOBP5T18 Release old storage on reinstall. Disable automatic storage assembly in live media and release only storage wholly contained on an explicitly authorised wipe target. The gate is #VOBP5T19.
+  - Evidence: installer scenario S20-reinstall-existing-pool passes on the bench (pending bench execution); `mise run check` and `mise run deny` pass locally.
+  - PR: parent `vob/p5/t16-auto-setup` (restacked in the delivery stack).
+    - **What:** reinstall over an existing VegetableOS LVM thin pool without touching other disks.
+    - **Changed:** live ISO builder, installer storage preflight and unit tests, installer suite S20 and dry run.
+    - **Not changed:** installed system activation policy or disk selection consent.
+    - **Risks:** cross-disk storage must refuse before any release; mounted targets and unknown holders remain forbidden.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        D[Selected wipe target] --> P[Prove all PVs and holders local] --> R[Release swap and LVM] --> E[Exclusive probe] --> I[Reinstall and boot]
+        P --> F[Refuse shared or mounted storage]
+      ```
+  - Opus review: OPUS(#VOBP5T18; `code-review`, `security-review`; confirmation review remains required; no clean verdict is claimed by this plan edit).
+  - Commit: `#VOBP5T18: Release old storage on reinstall`
+
+- [ ] #VOBP5T19 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP5T1–#VOBP5T12, #VOBP5T14, #VOBP5T16 and #VOBP5T18.
   - Review:
     - Inspect the full stack. The security focus is the fleet MCP capability set, the Rakazo bypass and domain separation, and the catalog.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1808,10 +1872,10 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P5 T1..T12] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 6 base]
+        S[P5 T1..T12 + T14 + T16 + T18] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 6 base]
       ```
-  - Opus review: OPUS(#VOBP5T13; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP5T13: Record independent Phase 5 review`
+  - Opus review: OPUS(#VOBP5T19; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP5T19: Record independent Phase 5 review`
 
 ## Phase 6: Operator assistant, change sets, Vej shadow scoring (week 6)
 
@@ -1823,9 +1887,11 @@ their bench evidence), the Phase 3 gate findings M1, M2 and M3 and the Phase 2 c
 - Kill test 10 is evaluated.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p6-assistant`  
+Stack: `vob-p5-p9-integrated` (Phase 6 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 5 tip  
-PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` -> `vob/p6/t4-vej-shadow` -> `vob/p6/t5-killtest10` -> `vob/p6/t6-hub-privilege` -> `vob/p6/t7-gate`
+PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` -> `vob/p6/t6-hub-privilege`
+
+Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-routing-week-9).
 
 - [ ] #VOBP6T1 Add the operator VM recipe in `recipes/opencode-operator/`. OpenCode Server runs on the `vegbr-op` bridge, where the host proxies only the fleet MCP and the broker's model endpoint. The **fleet MCP is pre-registered** in the operator's OpenCode configuration, so the web UI agent speaks to the OS out of the box. Verify the OpenCode server API version (the founder's "v2") and record it in `docs/decisions/opencode-api.md`.
   - Evidence:
@@ -1893,7 +1959,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Evidence:
     - `RUST` passes. Tests show that raw commands and transcripts never appear in records.
     - `IT vej-shadow` passes: scores appear in the ledger and nothing is blocked.
-  - PR: parent `vob/p6/t3-chat`.
+  - PR: parent `vob/p9/t55-workspace-exec` (delivery deferred to Phase 9).
     - **What:** Vej dataset collection.
     - **Changed:** `crates/veg-broker/src/vej/**`, `docs/decisions/vej-consent.md`.
     - **Not changed:** attention routing (P9).
@@ -1908,12 +1974,12 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Opus review: OPUS(#VOBP6T4; `code-review`, `security-review`, `tdd`; data minimisation, no policy influence).
   - Commit: `#VOBP6T4: Add Vej Pea shadow scoring`
 
-- [ ] #VOBP6T5 Evaluate **kill test 10**. Check whether Rakazo is reliable: models via the broker only, skills from the catalog only, the egress allowlist holding, and its app working through the bypass. Record the decision, keep Rakazo or switch to OpenClaw, in `reviews/p6/kill-test-10.md`.
-  - Evidence: a decision record with dogfood-log data and the founder's sign-off.
+- [ ] #VOBP6T5 Install Rakazo through the change-set executor and evaluate **kill test 10**. Publication prerequisites carried from the P5 gate M2–M4: rerun the node’s public-suffix/registrable-domain check with the owner RP immediately before prepare and publish; create and verify the required WAF and rate-limit rules on the Access-bypassed origin; prove that every enabled sign-up path (including OIDC/social implicit account creation) refuses registration, extending the probe beyond email as needed. #VOBP6T2 deferred Rakazo's end-to-end adapter here: Rakazo is installed on the reinstalled `veg-xps-01` by an owner-approved change set (its runtime, egress and guest-domain ingress all in the signed diff), with the broker credential and source binding the adapter needs. Then check whether Rakazo is reliable: models via the broker only, skills from the catalog only, the egress allowlist holding, and its app working through the bypass. Record the decision, keep Rakazo or switch to OpenClaw, in `reviews/p6/kill-test-10.md`.
+  - Evidence: `IT changeset` installs Rakazo end to end through one passkey-approved change set; a decision record with dogfood-log data and the founder's sign-off.
   - PR: parent `vob/p6/t4-vej-shadow`.
     - **What:** a pre-registered pivot check.
-    - **Changed:** `reviews/p6/kill-test-10.md`.
-    - **Not changed:** code. If OpenClaw is chosen, a remediation task is added to this phase.
+    - **Changed:** the Rakazo change-set adapter (`crates/veg-node/src/changes_*.rs`, `recipes/rakazo/**`) and `reviews/p6/kill-test-10.md`.
+    - **Not changed:** the change-set approval contract. If OpenClaw is chosen, a remediation task is added to this phase.
     - **Risks:** none.
     - **Mermaid:**
       ```mermaid
@@ -1923,11 +1989,11 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
         D -->|no| O[OpenClaw recipe remediation]
       ```
   - Opus review: OPUS(#VOBP6T5; `code-review`; evidence sufficiency).
-  - Commit: `#VOBP6T5: Record kill test 10 evaluation`
+  - Commit: `#VOBP6T5: Install Rakazo by change set and record kill test 10`
 
 - [ ] #VOBP6T6 Run the hub unprivileged (Phase 4 gate H2). `veg-hub` runs as its own system user with no write access to `/var/lib/vegetableos/authorization`; passkey sign-in reads a read-only copy of the pinned owner credential and keeps sign counters in its own store; node control goes through a root, socket-activated `veg-node control` service with a fixed argument grammar instead of `systemd-run`. This restores beta-conclusion row 19 on the hub's own node: a compromised hub cannot forge an approval.
   - Evidence: `RUST` passes; tests show the hub user cannot open the owner store for writing or start arbitrary units, and that thaw resumes nothing before the passkey operation is consumed (Phase 4 gate L3); `IT owner-plane` passes on the bench.
-  - PR: parent `vob/p6/t5-killtest10`.
+  - PR: parent `vob/p6/t3-chat` (T5 remains outstanding).
     - **What:** a compromised hub can misrepresent but cannot approve.
     - **Changed:** `crates/veg-hub/**`, `crates/veg-node/src/control.rs`, `image/rootfs/usr/lib/systemd/system/vegetableos-{hub,node-control}*`, `docs/owner-authorisation.md`.
     - **Not changed:** what the node verifies.
@@ -1942,7 +2008,7 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
   - Opus review: OPUS(#VOBP6T6; `code-review`, `security-review`; privilege separation, invariant 3).
   - Commit: `#VOBP6T6: Run the hub unprivileged`
 
-- [ ] #VOBP6T7 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP6T1–#VOBP6T6.
+- [ ] #VOBP6T7 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP6T1–#VOBP6T6. #VOBP6T4 is delivered after #VOBP9T55 in the Phase 9 stack because it depends on Phase 9 hub code; this gate must record that deviation and cannot claim Phase 6 completion before its evidence and #VOBP6T5 are complete.
   - Review:
     - Inspect the full stack. The security focus is operator isolation, the change-set boundary and Vej data minimisation.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -1970,9 +2036,11 @@ PR order: `vob/p6/t1-operator-vm` -> `vob/p6/t2-changesets` -> `vob/p6/t3-chat` 
 - Kill tests 3, 7 and 8 are evaluated.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p7-runners`  
+Stack: `vob-p5-p9-integrated` (Phase 7 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 6 tip  
-PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-policy` -> `vob/p7/t4-killtests` -> `vob/p7/t5-releases` -> `vob/p7/t6-gate`
+PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-policy` -> `vob/p7/t5-releases`
+
+Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-routing-week-9).
 
 - [ ] #VOBP7T1 Run GARM on the hub as a podman quadlet with the Incus provider, scoped to the `ItsVej` org and private repos only. Runner admission respects node headroom: queue the job when memory is short, and prefer the ProBook from P8.
   - Evidence:
@@ -2055,7 +2123,7 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
   - Opus review: OPUS(#VOBP7T4; `code-review`; evidence sufficiency).
   - Commit: `#VOBP7T4: Record kill tests 3, 7 and 8 evaluations`
 
-- [ ] #VOBP7T5 Publish signed releases and enable the configurator download (founder decision to make the repository public; Phase 4 gate M2). Release builds run on the fleet's own runners; the generic ISO, image digest and a manifest are signed offline with an Ed25519 release key whose public half ships in the configurator; GitHub Releases and GHCR host them. The configurator downloads the ISO from the exact release origin, verifies the manifest signature and the ISO checksum in the browser before writing, with CSP `connect-src` limited to that origin, and test vectors cover a bad signature, a wrong key and a swapped ISO.
+- [ ] #VOBP7T5 Publish signed releases and enable the configurator download (founder decision to make the repository public; Phase 4 gate M2; making it public is deferred to beta exit by decision 62, so until then releases are distributed through an owner-supplied update source). Implemented deviations, all **pending founder confirmation**: release builds use GitHub-hosted runners; the configurator verifies owner-selected files with `connect-src` remaining `'self'`; fleet CI is private-only with no forks. The original design called for fleet runners; the generic ISO, image digest and a manifest are signed offline with an Ed25519 release key whose public half ships in the configurator; GitHub Releases and GHCR host them. The configurator downloads the ISO from the exact release origin, verifies the manifest signature and the ISO checksum in the browser before writing, with CSP `connect-src` limited to that origin, and test vectors cover a bad signature, a wrong key and a swapped ISO.
   - Evidence: a signed release exists; configurator tests pass for the good and every bad vector; the release key's private half never touches a runner.
   - PR: parent `vob/p7/t4-killtests`.
     - **What:** owners can trust a downloaded ISO without trusting the website.
@@ -2102,9 +2170,11 @@ PR order: `vob/p7/t1-garm` -> `vob/p7/t2-runner-vm` -> `vob/p7/t3-workflow-polic
 - Kill test 6 is evaluated.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p8-adoption`  
+Stack: `vob-p5-p9-integrated` (Phase 8 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 7 tip  
-PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinode` -> `vob/p8/t4-probook` -> `vob/p8/t5-gate`
+PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinode`
+
+Stack notes: see the [Phase 9 delivery stack](#phase-9-soak-drills-attention-routing-week-9).
 
 - [ ] #VOBP8T1 Add the node side of adoption (generic ISO: console path; fleet media: join credential, decision 40):
   - fleet media: find the hub by mDNS fleet ID, authenticate it by the hub identity key pinned from the stick, prove the
@@ -2146,6 +2216,7 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
   - fingerprint comparison and secret entry;
   - a passkey bound to the fingerprint and the payload digest;
   - an encrypted provisioning blob containing the node credential, the owner's SSH public key and the owner's COSE key.
+  - Owner rotation must call `sync_owner` after pin replacement so hub sign-in uses the new key.
   - owner-key rotation (`rotate-owner`) shows the new key's RP ID and origin, not only a hash (Phase 4 gate L2).
   - Evidence:
     - `UI` and `RUST` pass.
@@ -2230,9 +2301,11 @@ PR order: `vob/p8/t1-adopt-node` -> `vob/p8/t2-adopt-hub` -> `vob/p8/t3-multinod
 - The soak is logged.
 - Every PR is clean under Opus, and the gate has approved the phase.
 
-Stack: `vob-p9-soak`  
+Stack: `vob-p5-p9-integrated` (Phase 9 segment; actual delivered task order below)  
 Base: `master` at the approved Phase 8 tip  
-PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vob/p9/t4-gate`
+PR order: `vob/p9/t1-drills` -> `vob/p9/t5-canopy-redesign` -> `vob/p9/t7-fleet-update` -> `vob/p9/t9-owner-user` -> `vob/p9/t11-incus-boot` -> `vob/p9/t12-start-work` -> `vob/p9/t14-keep-awake` -> `vob/p9/t16-battery` -> `vob/p9/t48-assistant-auto` -> `vob/p9/t49-assistant-access` -> `vob/p9/t50-connect-github` -> `vob/p9/t52-github-binding` -> `vob/p9/t51-t3-connect` -> `vob/p9/t53-workspaces` -> `vob/p9/t54-skills-agents` -> `vob/p9/t55-workspace-exec` -> `vob/p6/t4-vej-shadow` (#VOBP6T4) -> `vob/p9/t2-attention` -> `vob/p9/t56-busy-timers` -> `vob/p9/t59-release-key` -> `vob/p9/t60-iso-cap` -> `vob/p9/t57-plain-canopy` -> `vob/p9/t58-guided-install` -> `vob/p9/t61-no-templates` -> `vob/p9/t64-peer-default` -> `vob/p9/t62-agents-cliproxy` -> `vob/p9/t63-t3-setup` -> `vob/p9/t65-workspace-skills` -> `vob/p9/t66-workspace-agents-md` -> `vob/p9/t67-workspace-mcp` -> `vob/p9/t68-egress-boxes-v2` -> `vob/p9/t18-multi-provider-design-v2` -> `vob/p9/t70-simple-multi-provider-v2` -> `vob/p9/t69-simple-canopy` -> `vob/p9/t71-workspace-page` -> `vob/p9/t72-cliproxy-config` -> `vob/p9/t74-workspace-host-keys` -> `vob/p9/t73-opencode-v2` -> `vob/p9/t75-macos-cli` -> `vob/p9/t76-workspace-root-size` -> `vob/p9/t77-t3-connect-default` -> `vob/p9/t80-restore-itest` -> `vob/p9/t78-scrap-assistant-rakazo-v2` -> `vob/p9/t79-simple-settings-v2` -> `vob/p9/t81-settings-polish` -> `vob/p9/t82-managed-t3-connect` -> `vob/p9/t83-whole-machine` -> `vob/p9/t85-configurator-focus-test` -> `vob/p9/t86-boot-units` -> `vob/p9/t84-replace-passkey` -> `vob/p9/t87-guest-boot-wait` -> `vob/p9/t88-no-downgrade-v2` -> `vob/p9/t90-hub-t3-runtime` -> `vob/p9/t89-models-redesign`
+
+Stack notes: The integrated stack delivers 13 Phase 5 tasks, then Phase 6 T1, T2, T3, T6; Phase 7 T1, T2, T3, T5; Phase 8 T1, T2, T3; and the Phase 9 sequence above. **Plan deviation:** #VOBP6T4 (Vej shadow scoring) is delivered in the Phase 9 stack after #VOBP9T55 because it depends on Phase 9 hub code; #VOBP9T2 follows it. Phase gates record final squashed SHAs separately. P5T11, P5T12, P6T5, P7T4, P8T4 and P9T3 remain outstanding with their task-specific live-evidence requirements.
 
 - [ ] #VOBP9T1 Add the itest suite `drills-all`, which automates:
   - disk-full;
@@ -2268,7 +2341,7 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Evidence:
     - `RUST` passes. A test shows authorisation paths have no dependency on Vej.
     - The comparison metrics are logged in the ledger.
-  - PR: parent `vob/p9/t1-drills`.
+  - PR: parent `vob/p6/t4-vej-shadow`.
     - **What:** Vej's active, safe role.
     - **Changed:** `crates/veg-hub/src/{push.rs,attention.rs}`.
     - **Not changed:** gating.
@@ -2303,7 +2376,815 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
   - Opus review: OPUS(#VOBP9T3; `code-review`; whether the data supports the §6 "Use" criteria).
   - Commit: `#VOBP9T3: Record soak summary`
 
-- [ ] #VOBP9T4 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3.
+- #VOBP9T4 Retired (never used). The Phase 9 gate is #VOBP9T38.
+
+- [ ] #VOBP9T5 Redesign Canopy. Implement the approved owner-dashboard mockup in `apps/ui`, with Today, Approvals, Garden, Assistant and Settings routes. Preserve all API and passkey security paths.
+  - Exit: every existing feature remains reachable; responsive light/dark UI and sign-in-only state match the mockup.
+  - Evidence: UI tests plus visual review against `/home/lode/.t3/vob-design/canopy-mockup.html`; screenshots in `/home/lode/.t3/vob-design/build/`.
+  - PR: after T3, before the gate.
+    - **What:** owner dashboard redesign.
+    - **Changed:** UI presentation, routes and tests; machine discovery adds role and improves display-name fallback.
+    - **Not changed:** signing bytes or security policy.
+    - **Risks:** presentation regressions; covered by UI tests and visual review.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Owner session] --> S[App shell] --> R[Five routed areas]
+        R --> P[Existing passkey verification]
+      ```
+  - Opus review: OPUS(#VOBP9T5; `code-review`; feature reachability, accessibility and unchanged signing paths).
+  - Commit: `#VOBP9T5: Redesign Canopy`
+
+- #VOBP9T6 Retired (never used). The Phase 9 gate is #VOBP9T38.
+
+- [ ] #VOBP9T7 Add fleet updates. Implement decision 54: signed digest-only OS updates,
+  node-verified batch approval, rolling apply with hub last, checkpointed workspace packages,
+  CLI self-update and Canopy Settings → Updates.
+  - Evidence: `mise run check`, `mise run deny`, `cargo xtask itest fleet-update --hermetic`;
+    responsive Updates screenshots. Real bootc upgrade/rollback remains hardware evidence.
+  - PR: parent `vob/p9/t5-canopy-redesign`, before T8.
+    - **What:** owner-controlled fleet maintenance.
+    - **Changed:** node, hub, CLI, release tooling, dashboard and update documentation.
+    - **Not changed:** egress policy, guest credentials or host toolkit.
+    - **Risks:** reboot availability, boot health and release trust.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        R[Signed release] --> V[Node verification] --> A[Batch passkey]
+        A --> S[Stage digest] --> N[Rolling reboot, hub last] --> H[Health or rollback]
+      ```
+  - Opus review: OPUS(#VOBP9T7; `code-review`, `security-review`; node authority, digest binding, rollback).
+  - Commit: `#VOBP9T7: Add fleet updates`
+  - **Round 1 remediation:** separate fleet-wide approval consumption from staging;
+    track health before deployment creation; undo partial stages and record cleanup
+    failures; recognize bootloader fallback without flipping deployments. Expired
+    inbox entries and failed requests no longer block batches. Added orchestration,
+    lifecycle, MCP denial and unusual-approval regressions; corrected independent CLI
+    self-update and per-node package failure reporting. Hardware-only checks remain
+    explicitly listed in `docs/updates.md`.
+
+- #VOBP9T8 Retired (never used). The Phase 9 gate is #VOBP9T38.
+
+- [ ] #VOBP9T9 Owner user and operator shell. Depends on #VOBP9T7.
+  - Evidence: config, firstboot, SSH policy and migration hermetic tests; local `mise run check`. Installed boot and migration remain bench checks.
+  - PR: owner account, SSH migration, local shell and completions.
+    - **Changed:** config, installer, node, CLI, configurator, image, installer drills and runbook.
+    - **Risks:** account provisioning, remote access and SSH policy ordering.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        C[Owner config] --> U[User and keys] --> P[Validated SSH policy]
+        R[Existing root keys] --> M[Local migration] --> U
+      ```
+  - Opus review: pending parent review; no review was run by this implementation child.
+  - Commit: `#VOBP9T9: Add the owner user and operator shell`
+
+- #VOBP9T10 Retired (never used). The Phase 9 gate is #VOBP9T38.
+
+- [ ] #VOBP9T11 Start Incus at boot behind the fence and keep monitoring alive. Depends on #VOBP9T9. Found on the first real hub install: after a reboot nothing started Incus (disabled by design), so monitoring failed and the hub reported itself offline.
+  - Evidence: boot unit ordering and refusal-before-start tests; monitoring host-only samples with unknown workspaces; hub rollup does not mark the node offline or raise missing-workspace alerts; local `mise run check`. Live boot under SELinux remains a bench check.
+  - PR: fenced Incus boot start and resilient monitoring.
+    - **Changed:** `vegetableos-incus-boot.service`, `veg-node incus-fence` and boot start, firstboot pool gate, node monitoring, hub rollup tests, image checks and docs.
+    - **Not changed:** `incus.service` and `incus.socket` stay disabled; VMs never autostart; start admission and policy are unchanged.
+    - **Risks:** fence ordering before the daemon; boot ordering of dependent units.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        B[Boot] --> F[Install and validate nft fences] -->|valid| I[Start incus.service] --> N[Ensure workspace bridge]
+        F -->|invalid| X[Incus stays stopped, logged]
+        I --> M[Monitoring, snapshots, broker, updates]
+      ```
+  - Opus review: OPUS(#VOBP9T11; `code-review`, `security-review`; fence-before-daemon ordering and no new start path for VMs).
+  - Commit: `#VOBP9T11: Start Incus at boot behind the fence and fix machine alert copy`
+
+- [ ] #VOBP9T12 Start work from Canopy. Depends on #VOBP9T11.
+  - Exit: Today has a live checklist; owners connect ChatGPT, connect GitHub,
+    create appropriately sized workspaces, open T3 Code and start owner templates.
+    Every widening operation retains node-verified passkey approval.
+  - Evidence: endpoint/authentication/control grammar tests, UI state tests,
+    `mise run check`, desktop and mobile screenshots; real-hub checks recorded separately.
+  - PR: parent `vob/p9/t9-owner-user`, before the gate.
+    - **What:** Canopy as the place to start work (decision 56).
+    - **Changed:** owner API, closed node control, workspace defaults, UI and docs.
+    - **Not changed:** fleet MCP authority or guest credentials. The route model is the shared `DEFAULT_MODEL` (`gpt-6.1-sol` since 2026-11-03); a stale installed model shows **Update ChatGPT**, applied through the same passkey-approved model-route operation.
+    - **Risks:** root-control scope, secret output and resource admission.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        C[Canopy checklist] --> H[Owner session API] --> N[Closed node control]
+        N --> P[Passkey verification] --> W[Workspace creation]
+        N --> T[Existing owner template start]
+      ```
+  - Implemented: session-scoped in-memory browser device login, polling/cancel and
+    separate exact-config/previous-digest node-passkey route opt-in; independent
+    setup statuses, responsive numbered checklist and collapsed completion.
+    GitHub manifest provisioning and live T3 detection remain deferred.
+    See `docs/start-work.md`; live-hub acceptance remains a deployment check.
+  - Round 1 fixes: closed approval grammar, bounded asynchronous login, narrow broker
+    config writes, plain approval summaries and inline three-step setup with optional
+    T3/GitHub; running tasks are not described as completed work. Re-review pending.
+  - Opus review: pending parent re-review after round 1 fixes.
+  - Commit: `#VOBP9T12: Start work from Canopy`
+
+- #VOBP9T13 Retired (never used). The Phase 9 gate is #VOBP9T38.
+
+- [ ] #VOBP9T14 Keep nodes awake. Depends on #VOBP9T12. Nodes are always-on appliances, often spare laptops with the lid closed; Fedora's default suspends on lid close, which took the first real hub offline. The same PR stops the serial login prompt from restarting every few seconds on laptops without a UART.
+  - Evidence: image checks read the merged logind and sleep configuration (`systemd-analyze cat-config`) for all eight `Handle*`/`IdleAction` keys and the four `Allow*=no` keys, require the masked sleep targets and the serial-getty UART guard; on the real hub the guard skipped a typeless ttyS0 with result `exec-condition` and no restarts; local `mise run check`. A lid-close test on the real hub remains a live check.
+  - PR: always-on power policy.
+    - **Changed:** `image/rootfs/usr/lib/systemd/logind.conf.d/50-vegetableos-always-on.conf`, `sleep.conf.d/50-vegetableos-never-sleep.conf`, `serial-getty@.service.d/50-vegetableos-real-uart.conf`, `image/Containerfile`, `image/checks/units.sh`.
+    - **Not changed:** power-button handling (a deliberate physical shutdown still works).
+    - **Risks:** none beyond battery drain on unplugged laptops, which an appliance accepts.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        L[Lid close, sleep key or idle] --> D[logind: ignore] --> U[Node stays up]
+        T[Any tool requesting sleep] --> M[Masked sleep targets] --> U
+        S[Sleep service started directly] --> P[sleep.conf: Allow*=no] --> U
+        G[Serial getty on a typeless ttyS0] --> C[ExecCondition skips it, no restarts]
+      ```
+  - Opus review: OPUS(#VOBP9T14; `code-review`; no path left that suspends a node).
+  - Commit: `#VOBP9T14: Keep nodes awake`
+
+- #VOBP9T15 Retired (never used). The Phase 9 gate is #VOBP9T38.
+
+- [ ] #VOBP9T16 Warn when a node runs on battery. Depends on #VOBP9T14.
+  - Evidence: fixture sysfs parsing, inclusive alert thresholds, firing values and recovery, push payloads and UI copy tests; local `mise run check`. Live charger and phone push checks remain required.
+  - PR: advisory battery monitoring.
+    - **Changed:** node sysfs collection, monitoring metric allowlist, hub battery alerts and push routing, Canopy alert copy and machine battery percentage, monitoring docs.
+    - **Not changed:** control operations and power policy.
+    - **Risks:** unavailable sysfs readings retain active battery alerts. Discharging warns even with an online charger; low-charge recovery uses hysteresis (above 25% if fired on battery, above 15% if fired and still charging).
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        S[Host power supply sysfs] --> M[Optional battery metrics] --> R[Hub advisory rules]
+        R --> A[Active alerts and recovery] --> U[Canopy and push]
+      ```
+  - Opus review: OPUS(#VOBP9T16; `code-review`; battery readings and alerts remain advisory).
+  - Commit: `#VOBP9T16: Warn when a node runs on battery`
+
+- [ ] #VOBP9T48 Set up the Assistant from Canopy. Depends on #VOBP6T1–#VOBP6T3 and #VOBP9T12.
+  - One node-verified change-set approval installs the pinned operator, checks its API and fence, generates a host-only root-0600 password, enables the channel and reloads the hub credential with a delayed restart. Today and Assistant poll closed setup states; repeat approval repairs partial installs.
+  - Keep the recipe's broker task-token path and the single ChatGPT route model (`veg_common::DEFAULT_MODEL`, `gpt-6.1-sol` since 2026-11-03; `gpt-5-codex` was retired from the subscription). #VOBP9T20 must formalise this as the **first-party OpenCode on Codex** grant; this task does not implement decision 57's route model.
+  - The fleet MCP/Cloudflare Access service identity comes from owner-side Cloudflare setup (#VOBP9T49); a node cannot mint that Cloudflare token. Live containment acceptance remains a bench gate.
+  - Evidence: exact signed binding/drift, password mode and non-disclosure, service/reload and UI state tests; `mise run check`. Real hub acceptance remains required.
+  - Commit: `#VOBP9T48: Set up the Assistant from Canopy`
+
+- [ ] #VOBP9T49 Provision the Assistant's Access identity during Cloudflare setup.
+  - Owner-machine setup and inline personalisation reconcile a dedicated operator service token and a path-scoped `/mcp` Access application. UI and SSH retain owner-only policies.
+  - Carry the identity only in the private hub block; hub firstboot consumes it and creates the root-owned 0600 operator recipe config and a dedicated fleet MCP bearer.
+  - Existing hubs: `veg cloudflare setup --operator-access` sends the identity through SSH stdin to the root-only importer. No Cloudflare API credentials reach the hub or guest.
+  - The tunnel gets a separate owner-verified `/mcp` ingress rule bound only to the MCP app AUD. Fleet MCP accepts Cloudflare's service-token JWT form (`aud` as one string) and its forwarded `CF_Authorization` cookie, and still refuses any other cookie and any `Origin` (both observed on the live hub).
+  - Validate mocked Cloudflare rotation, secret transport/scrubbing, import validation and bearer scope; run the full local gate.
+  - Depends on #VOBP9T48. Commit: `#VOBP9T49: Provision the Assistant's Access identity during Cloudflare setup`.
+
+- [ ] #VOBP9T50 Connect GitHub from Canopy. Depends on #VOBP9T12 and #VOBP4T2–#VOBP4T3.
+  - Create the App through a session-bound manifest callback; convert and stage secrets on the hub only. Node-verified passkey approval binds the exact credential digest before installation.
+  - Discover installations and repositories with host-signed App JWTs. Fail closed on broken keys, missing permissions and incomplete inventories.
+  - Workspace repository provisioning remains explicitly unavailable in Canopy; preserve the publisher runbook and all repository/publication passkey guards.
+  - Commit: `#VOBP9T50: Connect GitHub from Canopy`
+
+- [ ] #VOBP9T52 Bind a GitHub repository to a workspace. Depends on #VOBP9T50 and #VOBP3T5.
+  - Prepare a canonical node passkey operation from fresh App discovery, binding repository and installation IDs, default branch, workspace and exact receiver/publication configuration digests. Re-discover before consumption and refuse drift.
+  - Provision receiver state inside its DynamicUser namespace, separate public receiver and root-private publication configs, real ledger paths, locks and root-owned publication repositories. Preserve every publisher guard; enable only after quota and configuration validation and daemon-reload.
+  - Unbind with an exact-operation passkey, disable the receiver and preserve repositories and ledgers. Rebinding to a different repository requires a new explicit approval.
+  - Report per-workspace readiness only after configuration validation and receiver enablement. Document the host-mediated Git bundle staging fallback and guarded publication; direct guest transport and a Canopy publish button remain separate work.
+  - Implementation status: owner-only node prepare/apply, fresh-discovery drift refusal, separate configs, namespace provisioning, bounded-filesystem validation, lifecycle, unbind, readiness and Canopy controls are implemented. Live first-publish acceptance remains for the parent on the hub; this entry stays open until that evidence is recorded.
+  - Evidence required: loopback discovery, operation drift, provisioning modes/owners/configuration, unexpected-state refusal, service lifecycle, status and UI; full local gate and live first-publish acceptance.
+  - Commit: `#VOBP9T52: Bind a GitHub repository to a workspace`
+
+- [ ] #VOBP9T51 Allow T3 Connect in approved workspaces. Depends on #VOBP4T2, #VOBP4T9 and #VOBP9T12.
+  - Decision 58 permits owner-managed T3 OAuth in individually approved workspaces; recommend a dedicated fleet account and display the account-management risk.
+  - Node passkey approval binds workspace address, previous grant, exact hosts, install expiry, firewall and guest environment. Stop before applying or removing access.
+  - Exact source-bound IPv4 TCP 7844 Cloudflare edge exceptions, restricted argotunnel DNS and per-workspace proxy policy; all other fences remain fail closed.
+  - Provision service.env through Incus on start; Canopy requests approval and explains owner login and disable steps.
+  - Evidence: binding/drift, firewall/removal, DNS, proxy, provisioning and UI tests; full local gate. Live cloudflared acceptance remains a bench gate.
+  - Commit: `#VOBP9T51: Allow T3 Connect in approved workspaces`
+
+- [ ] #VOBP9T53 Add a workspaces overview and delete in Canopy. Depends on #VOBP9T12 and #VOBP9T51.
+  - List workspaces across machines with independent loading/error states, shared machine cards, lifecycle and T3 Connect actions, SSH setup and a create entry point.
+  - Require typed-name confirmation followed by a node-verified, single-use, 300-second passkey approval bound to node, workspace, Incus creation/config identity and disk configuration before stopping and permanently deleting through the existing cleanup routine.
+  - State plainly that deletion removes the VM, /workspace disk and all snapshots irreversibly; restore cannot recover it and external effects remain. Fleet MCP tools remain unchanged.
+  - Test identity drift, stop/delete ordering, panic/restore barriers, owner-only routing, closed diagnostics, confirmation and partial-machine failure. Run the full local gate; no image build.
+  - Commit: `#VOBP9T53: Add a workspaces overview and delete in Canopy`
+
+- [ ] #VOBP9T54 Manage fleet skills and AGENTS.md from Canopy. Depends on #VOBP9T12 and #VOBP4T3.
+  - Decision 59: owner-session settings manage exact Git commit skill pins and fleet instructions without a passkey; fleet MCP and Assistant cannot mutate them.
+  - Host fetch validates HTTPS repositories, bounded skill trees and SKILL.md; nodes sync running workspaces and refresh all CLI locations on start.
+  - Tests: hostile URLs/trees, pinning, owner-only routes, MCP exclusion, delivery/removal and Canopy flows; full local gate.
+  - Commit: `#VOBP9T54: Manage fleet skills and AGENTS.md from Canopy`
+
+- [ ] #VOBP9T55 Let workspaces run commands in other workspaces through the VegetableOS MCP. Depends on #VOBP4T2, #VOBP4T5 and #VOBP9T12.
+  - Decision 60: standing directed workspace pairs; one node-verified passkey binds all pairs, limits, previous policy and workspace incarnations. No per-call grants.
+  - Tenant capability establishes source; root-local node endpoint rechecks policy and live workspace state before Incus exec as ubuntu. Same node only; no network or SSH changes.
+  - Default MCP registrations, peer discovery, bounded command execution, append-only host audit, and Canopy access editor/activity.
+  - Evidence: policy, binding/drift, capability spoofing, limits, argv/environment, panic, audit and UI tests; full offline local gate. Live Incus acceptance remains a bench gate.
+  - Commit: `#VOBP9T55: Let workspaces run commands in other workspaces through the VegetableOS MCP`
+
+- [ ] #VOBP9T56 Skip busy timers and migrate the node ledger at boot. Depends on #VOBP9T2 and #VOBP6T4.
+  - Migrate the host node ledger before readers start; older ledgers remain actionable and newer schemas are refused without losing node reachability.
+  - Audit every timer and periodic node entry point; skip only lifecycle contention, log once per cycle, and preserve real failures. Update workers and boot health wait briefly for short operations.
+  - Evidence: held-lock and lock-I/O-error regression tests; timer audit and full offline local gate in the implementation handoff.
+  - Tick older-template workspaces whose recorded isolation validates; report upgrade available without failing stopped workspaces, and refuse drift or newer templates. Snapshots cover local disk only.
+  - PR: `vob/p9/t56-busy-timers` (stacks on `vob/p9/t2-attention`).
+  - Opus review: pending; independent review required before the Phase 9 gate.
+  - Commit: `#VOBP9T56: Skip busy timers and migrate the node ledger at boot`
+
+- [ ] #VOBP9T59 Pin the owner's production release key. Depends on #VOBP7T5. Implements decision 61.
+  - Pin only the founder's public Ed25519 key in `releases/keys.json`; the private key stays offline with the founder. The TEST fixture key is never pinned.
+  - Production verification (Rust, CLI, node updates and the configurator) accepts only releases signed with the pinned key and refuses fixture-signed releases.
+  - Evidence: tests assert the production list is exactly the owner's key, excludes the fixture key, refuses a fixture-signed release, and that `publish` allows only the owner's key. Still required: the founder's first signed release verifying with `release verify` and on the hub through a local update source (decision 62); that proves the pinned hex is a usable Ed25519 key.
+  - PR: `vob/p9/t59-release-key` (stacks on `vob/p9/t56-busy-timers`).
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T59: Pin the owner's production release key`
+
+- [ ] #VOBP9T60 Allow release ISOs up to 4 GiB. Depends on #VOBP9T59. Implements decision 63.
+  - The generic ISO measured 2,541,252,608 bytes on 2026-11-05 (hub36 build), above the old 2 GiB format cap, so `release manifest` refused it. Raise `MAX_ISO_SIZE` to 4 GiB minus one byte in `veg_common::release` and the configurator's `release.ts`; do not slim the image.
+  - GitHub's per-asset limit (under 2 GiB) still applies to GitHub Releases: `release.yml` keeps its check, `publish` refuses an ISO of 2 GiB or more before signing, and while the repository is private the media and manifest come from the owner-supplied source (decision 62). Hosting larger public media is decided at beta exit.
+  - Evidence: Rust and configurator tests accept 2,541,252,608 bytes, exactly 2 GiB and the new maximum, and refuse zero and the maximum plus one; an xtask test shows `publish` refuses 2 GiB and today's ISO before signing.
+  - PR: `vob/p9/t60-iso-cap` (stacks on `vob/p9/t59-release-key`).
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T60: Allow release ISOs up to 4 GiB`
+
+- [ ] #VOBP9T57 Make Canopy usable for non-technical owners. Depends on #VOBP9T60.
+  - Improve first-task setup, approvals, workspace navigation, connections, feedback and accessibility through independent UX review rounds.
+  - Preserve node-verified passkeys, exact-name deletion, signed parameters and local-disk-only restore scope.
+  - Evidence: full local gate, behaviour tests, comparable mobile/desktop screenshots and two independent Sol UX reviews per round.
+  - PR: `vob/p9/t57-plain-canopy` (stacks on `vob/p9/t59-release-key`).
+  - Commit: `#VOBP9T57: Make Canopy usable for non-technical owners`
+
+- [ ] #VOBP9T58 Guide owners through the install. Depends on #VOBP9T57.
+  - Explain prerequisites and guide local installer preparation, boot, dashboard and passkey handoff in plain language.
+  - Block unavailable browser preparation before collecting settings; production release-key pinning remains a founder decision with no verification bypass.
+  - Preserve generic secret-free release media, local personalisation, explicit disk erasure consent and node-verified joining.
+  - Evidence: install behaviour tests, full local gate and mobile/desktop configurator screenshots with independent UX reviews.
+  - PR: `vob/p9/t58-guided-install` (stacks on `vob/p9/t57-plain-canopy`).
+  - Commit: `#VOBP9T58: Guide owners through the install`
+
+- [ ] #VOBP9T61 Remove task templates and budgets. Depends on #VOBP9T58.
+  - Remove template stores, approvals, API/UI and fleet grammar; start existing workspaces with normal lifecycle checks. Migrate old mappings by logged, idempotent removal. Remove spending ceilings and reservations while preserving request safety and read-only workspace usage.
+  - Evidence: workspace lifecycle/prompt/migration tests; streaming broker usage, overflow/restart and restore-scope tests; updated bench scripts; full local gate. Review record: `reviews/p9/VOBP9T61.md`.
+  - PR: `vob/p9/t61-no-templates`.
+  - Opus review: CLEAN REVIEW in round 4; `reviews/p9/VOBP9T61.md`. Full local gate passed; live bench execution remains with the parent.
+  - Commit: `#VOBP9T61: Remove task templates and budgets`
+
+- [ ] #VOBP9T62 Route every T3-supported agent through CLIProxyAPI. Depends on #VOBP9T61.
+  - Template 3.4.0 installs Codex and OpenCode by default with the workspace broker endpoint/token and auto-approved tenant MCP. Existing workspaces use the signed template update path; old egress configs remain supported.
+  - Settings → Models lists redacted hub ChatGPT accounts and live CLIProxyAPI models, reuses the session-bound device login, and signs out accounts. Account sign-in/out needs only the owner session; model-route enablement still needs a node-verified passkey. Management API stays disabled.
+  - Scope conflict: decisions 23–25/47 still prohibit Claude and non-ChatGPT subscriptions. Cursor requires its own credential; Grok Build/fx require TLS (fx permits HTTP only on localhost); Antigravity needs a Gemini-compatible endpoint. The existing bridge broker offers OpenAI-compatible HTTP. Excluded pending founder direction; no guest provider credentials are introduced.
+  - Prompts remain bounded untrusted ledger data: no supervised default-agent job/selection exists, and launching an unmanaged second agent alongside T3 risks concurrent workspace edits. The API states this limit explicitly.
+  - Evidence: config/token isolation, account redaction, hub owner API, Models component tests and full local gate. Parent bench evidence is mandatory before #VOBP9T38: signed 3.4.0 refresh, a live T3 → OpenCode → broker turn with tenant MCP, a long peer command, and compaction/byte-admission verification. See `docs/decisions/t3-workspace-agents.md`.
+  - PR: `vob/p9/t62-agents-cliproxy`.
+  - Opus review: **CLEAN REVIEW** after three rounds; record `reviews/p9/VOBP9T62.md`. Live bench acceptance remains required before the Phase 9 gate.
+  - Commit: `#VOBP9T62: Route every T3-supported agent through CLIProxyAPI`
+
+- [ ] #VOBP9T63 Set up T3 Code for a workspace in one step. Depends on #VOBP9T62.
+  - Export a self-contained hub + workspace SSH config; `--write` updates the managed workspace block while preserving existing hub routes. Diagnose local cloudflared/Access prerequisites on stderr.
+  - Fetch pinned, hash-verified T3 0.1.6 on the owner computer and transfer it over SSH into the guest runtime cache; no guest download or policy change. Canopy offers a copyable setup command and SSH host; Connect instructions require existing opt-in.
+  - Evidence: isolated-HOME CLI tests, injectable prerequisite probes, Canopy action tests, and full local gate.
+  - PR: `vob/p9/t63-t3-setup`.
+  - Opus review: **CLEAN REVIEW**, round 5; [review record](../reviews/p9/VOBP9T63.md). Full local gate passed (298 UI tests); live desktop/bench validation remains separate.
+  - Commit: `#VOBP9T63: Set up T3 Code for a workspace in one step`
+
+- [x] #VOBP9T64 Let workspaces reach each other by default. Depends on #VOBP9T61.
+  - Decision 67: default same-node tenant MCP execution without stored pairs or passkey. Reuse peer discovery with plain names and running status; remove policy APIs, approval and Canopy configuration.
+  - Keep live instance checks, operator exclusion, self/stopped refusal, limits, typed BUSY, audit and retention. Migrate the legacy SQLite policy table once with a removal audit; preserve command history.
+  - Evidence: default access in both directions, cross-node refusal, discovery, idempotent migration and command/refusal audit tests; `mise run check` PASS on db-xps-02 (155.32 s); narrow peer-access suite PASS (17 tests).
+  - PR: `vob/p9/t64-peer-default` (stacks directly on `vob/p9/t61-no-templates`; independent of T62/T63).
+  - Opus review: **CLEAN REVIEW**, round 2; [record](../reviews/p9/VOBP9T64.md).
+  - Commit: `#VOBP9T64: Let workspaces reach each other by default`
+
+- [x] #VOBP9T65 Deploy skills per workspace. Depends on #VOBP9T64.
+  - Deploy pinned host-fetched skills to all workspaces by default or explicit node/workspace targets. Canopy Set up and owner-session CLI list/add/update/remove reuse the hub API; fleet editor stays under Settings.
+  - Evidence: shared targeting/exclusion/migration tests, existing guest managed-skill removal tests, stale API and Canopy draft tests, CLI mutation tests, Canopy targeting tests, and `mise run check`.
+  - PR: `vob/p9/t65-workspace-skills`.
+  - Opus review: CLEAN REVIEW, round 2; `reviews/p9/VOBP9T65.md`.
+  - Commit: `#VOBP9T65: Deploy skills per workspace`
+
+- [x] #VOBP9T66 Edit AGENTS.md per workspace. Depends on #VOBP9T65.
+  - Edit optional workspace AGENTS.md in Canopy Set up or owner-computer `veg workspace agents-md show|set|clear`. Preserve Settings fleet text and built-ins; push on save and start in built-in → fleet → workspace order.
+  - Evidence: merge/clear and hostile-path guest script tests, scoped shared validation and migration, hub replacement/conflict tests, CLI show/set/clear and size tests, Canopy save/clear/stale/UTF-8 tests, and full `mise run check`.
+  - PR: `vob/p9/t66-workspace-agents-md`.
+  - Opus review: CLEAN REVIEW, round 1; `reviews/p9/VOBP9T66.md`.
+  - Commit: `#VOBP9T66: Edit AGENTS.md per workspace`
+
+- [x] #VOBP9T67 Manage MCP servers per workspace. Depends on #VOBP9T66.
+  - Owner-session Canopy/API and CLI add/remove/list, scoped root node controls, revisioned guest push on save/start, mandatory veg-mcp and per-harness managed entries. Static Apache-2.0 offline reference catalog with host-side SHA-256 verification; custom installed commands and remote HTTP/SSE endpoints never open guest egress. Environment names only; T3 Code supplies secrets (decision 66). See `docs/decisions/workspace-mcp.md`.
+  - Evidence: per-harness generation/removal/idempotence, builtin protection, secret-literal and catalog-pin validation, workspace scoping, owner authorization, CLI and Canopy tests; full `mise run check`.
+  - PR: `vob/p9/t67-workspace-mcp`.
+  - Opus review: CLEAN REVIEW, round 3; `reviews/p9/VOBP9T67.md`.
+  - Commit: `#VOBP9T67: Manage MCP servers per workspace`
+
+- [x] #VOBP9T68 Add simple egress checkboxes per workspace. Depends on #VOBP9T67.
+  - Expose owner-session peer, private LAN and public IPv4 checkboxes, default off. Direct routed egress and NAT use the existing atomic nftables fence; host INPUT/OUTPUT stays fixed and forwarded control ports stay excluded. Stop before durable changes; boot/start reapply and delete removes settings. No MCP or Assistant mutation.
+  - Evidence: all eight rule combinations, host fence and port exclusions, default/persistence/removal, owner-route authorization and MCP refusal tests; generated JSON from the Network show API/CLI; full local gate. Real nftables load/list tests cover all eight combinations in isolated namespaces. The parent performs bench packet validation, including NetworkManager reconnect and revocation.
+  - PR: `vob/p9/t68-egress-boxes-v2`.
+  - Opus review: CLEAN REVIEW (original 4 rounds; restacked confirmation 1 round); [record](../reviews/p9/VOBP9T68.md).
+  - Commit: `#VOBP9T68: Add simple egress checkboxes per workspace`
+
+- [x] #VOBP9T69 Simplify Canopy to models and workspaces. Depends on #VOBP9T68.
+  - Primary navigation contains Models, Workspaces and Settings. Models retains T62 component boundaries. Workspace links open Set up with T3 Code first, skills/AGENTS.md/MCP, Network, existing agent controls and read-only daily usage. Creation keeps its passkey.
+  - Settings retains machines/adoption, fleet instructions, updates, records/monitoring, Assistant, connections, approvals and recovery. Old routes redirect with query/hash intact. Existing runtime, repository and deletion controls remain available.
+  - Evidence: route/navigation/focus, workspace lifecycle/deletion/network and scoped delayed usage behaviour tests; full local gate. Before/after Models, workspace list and Set up screenshots at 390/1280 px: `/home/lode/.t3/vob-ux-iterations/t69/` (mock API fixture, no live connection or passkey claim).
+  - PR: `vob/p9/t69-simple-canopy`.
+  - Opus review: CLEAN REVIEW (3 rounds); [record](../reviews/p9/VOBP9T69.md).
+  - Commit: `#VOBP9T69: Simplify Canopy to models and workspaces`
+
+- [x] #VOBP9T71 Redesign the workspace page. Depends on #VOBP9T69. Implements the workspace page audit (`vob-ux-iterations/t71/AUDIT.md`): the founder's verdict on the live page was that it was unusable.
+  - The workspace page has a real header (name, status pill with a dot and a word, machine) with one primary action (Start when stopped, Open in T3 Code when running) and an actions menu for Stop and Delete. Four deep-linkable tabs: Set up (three numbered T3 Code steps with copy buttons, a security and troubleshooting disclosure, agent status, and a summary rail), Agent context (skills, AGENTS.md, MCP servers), Network (the three boxes), Settings (resources, repository row with a Connect flow, T3 Connect with its risks at the decision point, read-only usage, danger zone with exact-name delete). The old workspace URL redirects to Set up.
+  - Shell polish: full-height sidebar, one type scale, semantic status tokens, buttons for actions and links for navigation. The list page shows workspace cards. No new runtime dependencies; no fonts or analytics.
+  - Evidence: route, header action, menu keyboard, tab deep-link, settings, T3 Connect confirmation, guide and card tests; full local gate. Screenshots at 390/1280 px for every tab in the running and stopped states plus browser checks (no horizontal overflow, 44 px targets, 4.5:1 text, skip link first, sticky sidebar) in `/home/lode/.t3/vob-ux-iterations/t71/` (mock API fixture, no live connection or passkey claim).
+  - PR: `vob/p9/t71-workspace-page`.
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T71: Redesign the workspace page`
+
+### Multi-provider design and queued follow-up
+
+T19–T47 are queued, not in this round, superseded in part by #VOBP9T70.
+T38 remains the existing Phase 9 gate; T39–T47 were unused on this base and
+retain their original IDs. No ID was reused or renumbered. Retired IDs stay retired.
+Original queued task text below is historical scope, not authorization to add budgets
+or require passkeys for owner-session account sign-in/sign-out. Proprietary CLIs
+remain runtime-only; existing Apache-licensed template tools remain permitted.
+
+- [ ] #VOBP9T18 Design multi-provider fleet models. Depends on #VOBP9T16, #VOBP9T61 and #VOBP9T62.
+  - Scope: Record founder decision 57 and the hub-only architecture, pinned provider inventory, protocol accounting, licence-safe installs and implementation plan in docs/design/multi-provider.md.
+  - Evidence: Documentation links and full local gate; distinguish verified support from integration blockers.
+  - PR: `vob/p9/t18-multi-provider-design-v2`.
+    - **Changed:** Decision 57 and design docs.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** policy and implementation claims diverge.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Founder decision] --> B[Design] --> C[Scoped tasks]
+      ```
+  - Opus review: OPUS(#VOBP9T18; `code-review`; policy and implementation claims diverge; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T18: Design multi-provider fleet models`
+
+### Multi-provider stack 1: Codex and Claude end to end
+
+Historical proposal, queued and superseded in part by T70; not this round.
+The original review order below is not an
+artificial dependency chain: T27 needs T19 contracts, and T36 needs policy/adapter;
+they need no deferred protocol work. The gate remains last in this stack.
+
+- [ ] #VOBP9T19 Pin Codex and Claude compatibility contracts. Depends on #VOBP9T18.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Audit Codex and Claude Code only: exact versions, upstream URLs/digests, licences/notices, endpoint overrides, auth carriers and retry/telemetry controls. Pin CLI-specific header values (including anthropic-version/beta), request-byte input bounds plus fixed injection allowance, and cancellation propagation. Defer other providers to stack 2; do not change the no-plugin pin.
+  - Evidence: Mock endpoint capture for Codex and Claude, complete artifact dependency locks, licence evidence; incompatible clients remain blocked.
+  - PR: pin codex and claude compatibility contracts.
+    - **Changed:** Compatibility manifests and protocol fixtures.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** vendor CLI needs guest OAuth or has no custom endpoint.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Pinned source] --> B[CLI audit] --> C[Compatibility fixtures]
+      ```
+  - Opus review: OPUS(#VOBP9T19; `code-review`; vendor CLI needs guest OAuth or has no custom endpoint; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T19: Pin Codex and Claude compatibility contracts`
+
+- [ ] #VOBP9T20 Bind task tokens to approved provider routes. Depends on #VOBP9T19.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add versioned provider/CLI/protocol/model route records and scoped child tokens sharing task/day budgets. Extend exact prior/proposed digest passkey operations to each node; the hub independently verifies the same assertion for every node portion and stores per-node grants. Define and store the hub-side narrowing day/concurrency limits and hub-coordinated passkey-approved allocation transfers; the hub ingress relay enforces them from #VOBP9T22. Include per-pinned-CLI header allowlists and approved expansion values. Preserve Codex quotas and explicit first-party OpenCode on Codex grants for Rakazo, the OpenCode operator/Assistant and CI reviews; no new providers for these consumers.
+  - Evidence: Wrong vendor/model/protocol, alias collision, stale revision, replay, partial batch and restore tests; forged spoke grants, stored hub limit records (enforced in #VOBP9T22) and allocation-transfer crash tests. Test all named first-party consumers keep working with UI copy “ChatGPT/Codex only; other providers require a separate decision”.
+  - PR: bind task tokens to approved provider routes.
+    - **Changed:** Broker policy and approval types.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** profile tokens cannot attest guest executables.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Passkey] --> B[Node policy] --> C[Scoped tokens]
+      ```
+  - Opus review: OPUS(#VOBP9T20; `code-review`; profile tokens cannot attest guest executables; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T20: Bind task tokens to approved provider routes`
+
+- [ ] #VOBP9T21 Centralize and harden the hub model adapter. Depends on #VOBP9T20.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Keep one adapter on hub loopback, validate approved multi-provider stores/config, separate root management secret, disable panel/retries/fallbacks. Add staging/atomic pool reload. Preserve spoke adapters until T22 proves their replacement relay; no credential copying. No key is readable by veg-hub.
+  - Evidence: Root ownership, symlink, store-schema, config drift, wrong key, migration and secret namespace tests.
+  - PR: centralize and harden the hub model adapter.
+    - **Changed:** Adapter deployment and host control.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** reload or migration interrupts active requests.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Approved policy] --> B[Hub adapter] --> C[Vendor pools]
+      ```
+  - Opus review: OPUS(#VOBP9T21; `code-review`; reload or migration interrupts active requests; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T21: Centralize and harden the hub model adapter`
+
+- [ ] #VOBP9T22 Stream broker requests over fleet mTLS. Depends on #VOBP9T21.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add bounded streams on the existing node listener: veg-hub checks certificate/node ID only, then hands off over a peer-checked Unix socket to a separate root-owned or dedicated-user model-ingress relay. Only that relay reads the adapter key and enforces independently stored grants/day/concurrency limits. Bind route revision and reservation context; keep streams separate from command polling. Propagate cancellation through relay request context to CLIProxyAPI and its upstream HTTP call. Retire each spoke adapter/key only after a working relay cutover, with draining and atomic switch; never copy OAuth stores.
+  - Evidence: Two-node fixtures, wrong certificate/path, revocation, backpressure, cancellation and hub-down charging; panic remains responsive. Prove veg-hub cannot read the key, compromised spokes cannot exceed grants, upstream calls abort, and Codex works before/after spoke retirement.
+  - PR: stream broker requests over fleet mtls.
+    - **Changed:** Fleet model transport and root relay.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** ambiguous disconnect must retain reservation.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Node broker] --> B[Fleet mTLS veg-hub] --> C[Unix socket ingress relay] --> D[Hub adapter]
+      ```
+  - Opus review: OPUS(#VOBP9T22; `code-review`; ambiguous disconnect must retain reservation; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T22: Stream broker requests over fleet mTLS`
+
+- [ ] #VOBP9T23 Add Anthropic Messages admission and accounting. Depends on #VOBP9T22.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add bounded Messages/count_tokens and CLI-required model reads; profile-specific auth/header/body validators, tools and SSE. Count cache and cumulative output correctly; reserve counted admitted body bytes plus fixed injection allowance and maximum output, never model context capacity. Reject unknown header values; require route approval for cost/reach expansion. Release count_tokens token reservations only after proven non-generating completion, retain request charges and ambiguous reservations.
+  - Evidence: Pinned Claude fixtures for JSON/SSE, cache, reasoning, duplicate events, missing usage, count calls, overflow and abort; parallel Claude main/small/subagent reservations use actual admitted sizes without context-window starvation.
+  - PR: add anthropic messages admission and accounting.
+    - **Changed:** Broker Messages protocol.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** cache or stream totals undercount spend.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Scoped token] --> B[Messages admission] --> C[Durable settlement]
+      ```
+  - Opus review: OPUS(#VOBP9T23; `code-review`; cache or stream totals undercount spend; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T23: Add Anthropic Messages admission and accounting`
+
+- [ ] #VOBP9T25 Add approved Codex and Claude sign-ins. Depends on #VOBP9T23.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Combine Codex device codes and the Claude callback in one session-bound in-memory login task with fresh hub-node passkey approval, bounded parsers and atomic staged store commit. Preserve working credentials on failure. Bind Claude state/PKCE, exact loopback redirect and expiry; paste over the session, never fetch pasted URLs or accept raw tokens. Isolate callback listeners; defer other provider sign-ins.
+  - Evidence: Session/CSRF/replay, concurrency, timeout/cancel, regional mismatch, unexpected account, false-success and no-secret-log tests; wrong state/port/provider, duplicate callback params, malicious URLs and wildcard-listener isolation.
+  - PR: add approved codex and claude sign-ins.
+    - **Changed:** Hub node login control and owner API.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** upstream output and key minting contain secrets.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Passkey session] --> B[Device consent] --> C[Hub store]
+      ```
+  - Opus review: OPUS(#VOBP9T25; `code-review`; upstream output and key minting contain secrets; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T25: Add approved Codex and Claude sign-ins`
+
+- [ ] #VOBP9T27 Hydrate workspace CLI artifacts from node-local pins. Depends on #VOBP9T19; ordered after #VOBP9T25 in this stack.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Implement upstream-only digest-verified fetch/cache and journaled workspace install mechanism. Fetch enabled Claude Code and Codex only through one path; remove baked Codex and bake no vendor CLI, Apache-licensed ones included. Disabled providers show unavailable without blocking readiness. Verify digest first, then extract as an unprivileged sandboxed user with path, expanded-size and file-count limits; no network or installer execution. Publish the shared task-private config and loopback relay mechanism, not every vendor launcher.
+  - Evidence: Digest-before-extract, sandbox, oversized archive, disabled-provider outage, traversal/tamper, local cache, interrupted install, restore inventory and no-redistribution tests.
+  - PR: hydrate workspace cli artifacts from node-local pins.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Node fetch] --> B[Verified cache] --> C[Workspace install]
+      ```
+  - Opus review: OPUS(#VOBP9T27; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T27: Hydrate workspace CLI artifacts from node-local pins`
+
+- [ ] #VOBP9T28 Configure Claude Code with task-scoped broker access. Depends on #VOBP9T23, #VOBP9T25 and #VOBP9T27.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add pinned Claude runtime manifest and launcher, exact primary/small/subagent models and isolated config. Retain Codex behavior and clear inherited vendor credentials.
+  - Evidence: Mock Claude Messages/auth/base URL, login refusal, updater/telemetry egress and wrong-profile tests.
+  - PR: configure claude code with task-scoped broker access.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Claude Code] --> B[Task profile] --> C[Messages broker]
+      ```
+  - Opus review: OPUS(#VOBP9T28; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T28: Configure Claude Code with task-scoped broker access`
+
+- [ ] #VOBP9T36 Show read-only subscription state in Canopy. Depends on #VOBP9T20 and #VOBP9T21; ordered after #VOBP9T28 in this stack.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add hub-only closed model-status verb, fixed v8 credential/health/catalog GETs and allowlisted DTO. Show passive quota freshness separately from local budgets; VegetableOS sign-in/route approval actions never proxy management. Label per-CLI cross-vendor settings explicitly, disclose token/executable identity limits, show installed-but-unavailable blockers and first-party OpenCode on Codex-only status. New routes outside this slice stay unavailable.
+  - Evidence: Secret canaries, hostile metadata/errors, unavailable/stale quotas, fixed-path enforcement, session access and UI state tests.
+  - PR: show read-only subscription state in canopy.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Loopback status] --> B[Closed DTO] --> C[Canopy]
+      ```
+  - Opus review: OPUS(#VOBP9T36; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T36: Show read-only subscription state in Canopy`
+
+- [ ] #VOBP9T37 Verify multi-provider accounting and containment. Depends on #VOBP9T19–#VOBP9T23, #VOBP9T25, #VOBP9T27, #VOBP9T28 and #VOBP9T36.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Run two-node model relay and guest isolation drills, concurrent task/day/fleet-allocation budgets, restore/restart, protocol-drift and hub-down cases. Verify Codex/Claude only, first-party consumer continuity, hub key isolation, independent grants, header allowlists, request-sized parallel reservations, count-call release and upstream cancellation. New Codex/Claude routes stay inactive until this evidence passes; other providers remain deferred/unavailable.
+  - Evidence: Full mise run check plus real guest scans, five-second revocation, no-secret evidence and one owner-consented live turn per newly enabled provider; no invented live evidence.
+  - PR: verify multi-provider accounting and containment.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Protocol fixtures] --> B[Two-node drills] --> C[Activation evidence]
+      ```
+  - Opus review: OPUS(#VOBP9T37; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T37: Verify multi-provider accounting and containment`
+
+
+### Multi-provider stack 2: deferred follow-up, outside the week-9 slice
+
+Not required for the soak or Phase 10. Base this separate stack on the approved
+T38 tip. Review order: T39 → T40 → T41 → T42 → T43 → T44 → T45 → T46 → T47.
+T42–T45 share prerequisites and need not depend on each other. Each enabled CLI
+uses the common fetch path; installed but unsafe integrations stay unavailable.
+No provider activation before T46; T47 is this stack's final gate.
+
+- [ ] #VOBP9T39 Pin deferred CLI contracts and sign-ins. Depends on #VOBP9T38.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Audit Gemini, Qwen, Antigravity, Kimi, Grok, Devin and Muse artifacts, licences, endpoint overrides and safe hub sign-ins. Extend the merged login worker to audited device/callback flows, with regional pool isolation and Meta key minting host-only. Use the common enabled-only fetch path. Preserve first-party Codex-only consumers.
+  - Evidence: Exact digest/licence and mock endpoint evidence; login state/session/CSRF/cancel tests. Installed clients without safe login or endpoint override show unavailable; credentials never enter a VM.
+  - PR: pin deferred cli contracts and sign-ins.
+    - **Changed:** Deferred provider integration and evidence only.
+    - **Risks:** Credential-free compatibility or upstream drift; unavailable routes stay blocked.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Pinned artifacts] --> B[Hub sign-ins] --> C[Unavailable or reviewed route]
+      ```
+  - Opus review: OPUS(#VOBP9T39; `code-review`; decision 57, credential isolation, exact route grants and conservative accounting).
+  - Commit: `#VOBP9T39: Pin deferred CLI contracts and sign-ins`
+
+- [ ] #VOBP9T40 Add Gemini generation admission and accounting. Depends on #VOBP9T39 and #VOBP9T23.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add bounded generateContent, streamGenerateContent and countTokens plus filtered model reads. Define thought/cache usage semantics and conservative unknown-usage settlement. Keep Interactions/media/remote tools disabled.
+  - Evidence: Pinned Gemini fixtures for query/path validation, stream boundaries, thought/cache totals, malformed usage and cancellation.
+  - PR: add gemini generation admission and accounting.
+    - **Changed:** Broker Gemini protocol.
+    - **Not changed:** unrelated phase work; security invariants.
+    - **Risks:** translation changes token semantics.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Scoped token] --> B[Gemini admission] --> C[Durable settlement]
+      ```
+  - Opus review: OPUS(#VOBP9T40; `code-review`; translation changes token semantics; decision 57 and design acceptance criteria).
+  - Commit: `#VOBP9T40: Add Gemini generation admission and accounting`
+
+- [ ] #VOBP9T41 Integrate Gemini Qwen and Antigravity routes. Depends on #VOBP9T39 and #VOBP9T40.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Merge former Google/Qwen gap and profile tasks. Close Gemini/Qwen gaps only through a reviewed digest-pinned CLIProxyAPI integration; no dynamic plugins. Install enabled CLIs with credential-free endpoint settings and fixed loopback relay if needed. Gemini/Qwen default to their vendors; Antigravity permits any signed-in subscription, including Claude/OpenAI, through explicit per-CLI approved cross-vendor settings and exact pools/models.
+  - Evidence: Mock all three CLIs, safe login, header allowlists, URL/auth handling, cross-vendor on/off approval, telemetry/updater negatives; unresolved integrations installed but unavailable.
+  - PR: integrate gemini qwen and antigravity routes.
+    - **Changed:** Deferred provider integration and evidence only.
+    - **Risks:** Credential-free compatibility or upstream drift; unavailable routes stay blocked.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Reviewed adapter] --> B[CLI route settings] --> C[Exact subscription pools]
+      ```
+  - Opus review: OPUS(#VOBP9T41; `code-review`; decision 57, credential isolation, exact route grants and conservative accounting).
+  - Commit: `#VOBP9T41: Integrate Gemini Qwen and Antigravity routes`
+
+- [ ] #VOBP9T42 Configure Kimi Code with regional task profiles. Depends on #VOBP9T39, #VOBP9T40 and #VOBP9T41; ordered here for review.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add the audited current Kimi CLI artifact/licence, task-private custom provider config and regional pool binding. Block newer incompatible proprietary replacements until reviewed.
+  - Evidence: Mock Kimi config/token transport, region mismatch, missing endpoint override and updater negatives.
+  - PR: configure kimi code with regional task profiles.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Kimi CLI] --> B[Regional profile] --> C[Hub pool]
+      ```
+  - Opus review: OPUS(#VOBP9T42; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T42: Configure Kimi Code with regional task profiles`
+
+- [ ] #VOBP9T43 Configure the official Grok CLI task profile. Depends on #VOBP9T39, #VOBP9T40 and #VOBP9T41; ordered here for review.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Install only the audited official xAI artifact, licence and notices; implement its proven custom-endpoint configuration. No unrelated third-party grok package or guest OAuth substitute.
+  - Evidence: Mock CLI endpoint/key capture, xAI-only allowlist, zero vendor credentials and retry/telemetry checks.
+  - PR: configure the official grok cli task profile.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Grok CLI] --> B[Scoped profile] --> C[xAI pool]
+      ```
+  - Opus review: OPUS(#VOBP9T43; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T43: Configure the official Grok CLI task profile`
+
+- [ ] #VOBP9T44 Configure credential-free local Devin CLI access. Depends on #VOBP9T39, #VOBP9T40 and #VOBP9T41; ordered here for review.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add pinned upstream artifact and local-only broker configuration if supported. Disable cloud handoff and guest login; keep unavailable if mandatory account tokens or endpoint constraints prevent integration. Allow any signed-in subscription through explicit per-CLI cross-vendor settings, including Claude/OpenAI; test approval and exact model/pool scope.
+  - Evidence: Mock local CLI turn, cloud/credential negatives, exact model allowlist and blocked integration state.
+  - PR: configure credential-free local devin cli access.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Devin CLI] --> B[Local broker profile] --> C[Approved pool]
+      ```
+  - Opus review: OPUS(#VOBP9T44; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T44: Configure credential-free local Devin CLI access`
+
+- [ ] #VOBP9T45 Configure Muse Code with scoped broker access. Depends on #VOBP9T39, #VOBP9T40 and #VOBP9T41; ordered here for review.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Add pinned Meta upstream artifact and licence notices, META_API_KEY task token and verified base URL override in isolated settings. No Meta OAuth store or hosted tool bypass in guest.
+  - Evidence: Mock Muse request/auth/endpoint, Meta-only allowlist, no-secret inventory and updater negatives.
+  - PR: configure muse code with scoped broker access.
+    - **Changed:** task-specific manifests, integration and evidence above.
+    - **Not changed:** unrelated provider profiles and security invariants.
+    - **Risks:** vendor protocol/licence drift; unsupported routes must stay disabled.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Muse Code] --> B[Scoped profile] --> C[Meta pool]
+      ```
+  - Opus review: OPUS(#VOBP9T45; `code-review`; decision 57, scope isolation, no guest credentials and conservative accounting).
+  - Commit: `#VOBP9T45: Configure Muse Code with scoped broker access`
+
+- [ ] #VOBP9T46 Verify deferred provider accounting and containment. Depends on #VOBP9T39–#VOBP9T45.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Repeat T37 containment/accounting drills for every proposed deferred route and protocol. Keep routes inactive until verified; prove first-party bot/operator/Assistant/CI consumers still use Codex only.
+  - Evidence: Full local gate, independent review, real two-node/guest scans, count release, headers, cancellation and owner-consented smoke evidence for each activated route. Unresolved routes remain unavailable.
+  - PR: verify deferred provider accounting and containment.
+    - **Changed:** Deferred provider integration and evidence only.
+    - **Risks:** Credential-free compatibility or upstream drift; unavailable routes stay blocked.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Deferred fixtures] --> B[Two-node containment] --> C[Activation evidence]
+      ```
+  - Opus review: OPUS(#VOBP9T46; `code-review`; decision 57, credential isolation, exact route grants and conservative accounting).
+  - Commit: `#VOBP9T46: Verify deferred provider accounting and containment`
+
+- [ ] #VOBP9T47 Record independent deferred-stack review. Depends on #VOBP9T39–#VOBP9T46.
+  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Scope: Fresh read-only Opus reviewer gates stack 2 last; list every PR/SHA and clean per-task review in reviews/p9/stack2-gate.md. No expansion for first-party consumers.
+  - Evidence: All blocking findings resolved, checks passed and clean reviews recorded; unavailable routes explicitly listed.
+  - PR: record independent deferred-stack review.
+    - **Changed:** Deferred provider integration and evidence only.
+    - **Risks:** Credential-free compatibility or upstream drift; unavailable routes stay blocked.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        A[Deferred stack] --> B[Independent Opus gate] --> C[Approved routes]
+      ```
+  - Opus review: OPUS(#VOBP9T47; `code-review`; decision 57, credential isolation, exact route grants and conservative accounting).
+  - Commit: `#VOBP9T47: Record independent deferred-stack review`
+
+Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
+
+- #VOBP9T24 Retired in the design revision; never reuse. Gemini accounting moved to T40.
+- #VOBP9T26 Retired in the design revision; never reuse. Callback sign-in merged into T25.
+- #VOBP9T29 Retired in the design revision; never reuse. Google/Qwen gaps merged into T41.
+- #VOBP9T30 Retired in the design revision; never reuse. Google profiles merged into T41.
+- #VOBP9T31 Retired in the design revision; never reuse. Qwen profile merged into T41.
+- #VOBP9T32 Retired in the design revision; never reuse. Kimi moved to T42.
+- #VOBP9T33 Retired in the design revision; never reuse. Grok moved to T43.
+- #VOBP9T34 Retired in the design revision; never reuse. Devin moved to T44.
+- #VOBP9T35 Retired in the design revision; never reuse. Muse moved to T45.
+
+
+- [ ] #VOBP9T70 Sign in any provider and add Claude Code. Depends on #VOBP9T18, #VOBP9T62 and #VOBP9T67.
+  - Scope: Extend hub owner-session sign-in to the pinned adapter's audited device/callback flows; add bounded Anthropic Messages forwarding and per-workspace usage; fetch pinned Claude Code on the node at workspace start, without guest egress or proprietary template binaries. Register veg-mcp and fleet instructions for T3 SSH mode.
+  - Evidence: Broker forwarding and usage fixtures, callback/session negatives, artifact integrity and launcher tests, Models UI tests, full local gate. Gemini/Qwen lack login in the no-plugin pin. Devin's manual token flow remains unavailable pending review. Parent bench must verify the real T3 Claude provider, login callbacks and one Claude turn with tenant MCP before activation. Remote node relay remains queued in T22; remote routes must stay unavailable rather than start a second adapter.
+  - PR: `vob/p9/t70-simple-multi-provider-v2`.
+    - **Changed:** Hub sign-in, broker Messages, node-local runtime Claude install and Models view.
+    - **Risks:** Provider protocol drift and proprietary artifact availability; unknown health/quota stays unknown.
+    - **Mermaid:**
+      ```mermaid
+      flowchart LR
+        C[Claude in workspace] --> B[Broker admission and ledger] --> P[Hub CLIProxyAPI]
+        N[Node verified artifact] --> C
+        O[Owner session] --> L[Hub login worker] --> P
+      ```
+  - Opus review: OPUS(#VOBP9T70; `code-review`; guest credential isolation, callback containment, artifact integrity and usage).
+  - Commit: `#VOBP9T70: Sign in any provider and add Claude Code`
+
+- [ ] #VOBP9T72 Restore the CLIProxyAPI config after updates. Depends on #VOBP9T70.
+  - Found live on 2026-11-05 (hub40): #VOBP9T70 changed the immutable CLIProxyAPI template, the stored config still matched the old one, and the preflight failed closed, so the model route, CLIProxyAPI and the broker stayed down after the update until the next sign-in.
+  - `deploy/cliproxyapi/check.sh` now regenerates `config.json` from the image template plus the validated local key when they differ, and logs it. The served config is still exactly the template plus the key; credential-store checks still fail closed.
+  - Evidence: `scripts/cliproxyapi.test.mjs` shows drift is repaired and leaves no `expected.json`; the other fail-closed fixtures are unchanged. Live: after regenerating on veg-hub-01, the preflight passed and CLIProxyAPI and the broker started.
+  - PR: `vob/p9/t72-cliproxy-config` (stacks on `vob/p9/t71-workspace-page`).
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T72: Restore the CLIProxyAPI config after updates`
+
+- [ ] #VOBP9T74 Pin workspace host keys through the hub. Depends on #VOBP9T72.
+  - Evidence: versioned node identity and strict key validation; CLI known-hosts replacement/removal, isolated HOME setup and SSH stanza tests; full local gate.
+  - PR: `vob/p9/t74-workspace-host-keys` (stacks on `vob/p9/t72-cliproxy-config`).
+  - Opus review: CLEAN REVIEW, round 2; see [review record](../reviews/p9/t74-workspace-host-keys.md).
+  - Commit: `#VOBP9T74: Pin workspace host keys through the hub`
+
+- [ ] #VOBP9T75 Build the veg CLI for macOS. Depends on #VOBP9T73 and #VOBP9T74.
+  - Founder request (2026-11-05): a `veg` build for the MacBook, so `veg workspace ssh-config NAME --write` runs on the owner's Mac.
+  - `veg-common`'s install-media writer used Linux-only `fadvise` and `O_DIRECT`. On other systems, regular image files now verify through buffered reads, and raw device writes fail closed before anything is written, because a page-cache bypass cannot be guaranteed there. The CLI says "Writing a stick needs Linux or the in-browser configurator. On this computer, use --out <file>."; docs say macOS cannot write sticks. Linux behaviour is unchanged.
+  - Build: `cargo zigbuild --locked --release -p veg-cli --target universal2-apple-darwin` in the digest-pinned `ghcr.io/rust-cross/cargo-zigbuild@sha256:3abe26afb5537ea225c223c6790c1bf056271ef51ea52d2c4e343c569c8f129a` container on the bench, with Rust 1.98.0. No Actions minutes are used.
+  - Evidence: Linux media tests unchanged and passing; `buffered_only` (the non-Linux decision) is unit-tested on Linux; the universal binary builds; the founder's first run on macOS is the live check.
+  - PR: `vob/p9/t75-macos-cli` (stacks on `vob/p9/t73-opencode-v2`).
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T75: Build the veg CLI for macOS`
+
+- [ ] #VOBP9T76 Give workspaces a larger system disk. Depends on #VOBP9T75.
+  - Founder decision (2026-11-05): 15 GiB is enough for the system disk.
+  - New workspaces use a thin-provisioned 15 GiB root with config version 3.5.0; explicit stopped upgrades grow older roots, never shrink, and keep every other isolation key/device exact. Snapshot restore reapplies authorized growth, including same-version snapshots.
+  - Evidence: desired/profile sizing, stopped grow-only upgrade, drift refusal, pool admission and snapshot compatibility tests; full local gate. Parent validates real partition/filesystem growth on the bench and live; no image build in this task. Cache defaults stay unchanged to avoid cross-harness state migration.
+  - PR: `vob/p9/t76-workspace-root-size` (stacks on `vob/p9/t75-macos-cli`).
+    ```mermaid
+    flowchart LR
+      S[Stopped workspace] --> V[Exact config and snapshot validation]
+      V --> G[Grow root to 15 GiB]
+      G --> B[Boot: growpart and resizefs]
+    ```
+  - Opus review: round 3 accepts as CLEAN after its sole docs correction, now applied; see [review record](../reviews/p9/t76-workspace-root-size.md).
+  - Commit: `#VOBP9T76: Give workspaces a larger system disk`
+
+- [ ] #VOBP9T77 Make T3 Connect the default connection. Depends on #VOBP9T76.
+  - Decision 68: creation defaults to T3 Connect with an explicit opt-out. The node binds the flag and policy into its passkey operation; existing workspaces retain their separate enablement approval.
+  - Evidence: checked/unchecked creation, flag/policy tampering refusal, scoped grants and T3-first Set up tests; full local gate. Live T3 pairing remains a bench check.
+  - PR: `vob/p9/t77-t3-connect-default` (stacks on `vob/p9/t76-workspace-root-size`).
+  - Opus review: [review record](../reviews/p9/t77-t3-connect-default.md).
+  - Commit: `#VOBP9T77: Make T3 Connect the default connection`
+
+- [ ] #VOBP9T80 Repair the restore integration test after budget removal. Depends on #VOBP9T61.
+  - #VOBP9T61 removed broker reservations, but the bench-only `restore-authenticator` binary (feature `itest-authenticator`, not built by the local gate) still called `reserve` and `settle` to force a budget overrun, so `cargo check --all-features` failed.
+  - Its `overrun` step becomes `pause`, which durably pauses the task through `Broker::pause_workspace` (the OS-update pause), and `xtask/itest/restore.sh` calls it. The rest of the scenario (passkey clear-pause, replay refusal) is unchanged.
+  - Evidence: `cargo check --workspace --all-features --all-targets` passes and `bash -n` passes; the restore itest itself runs on the bench.
+  - PR: `vob/p9/t80-restore-itest` (stacks on `vob/p9/t77-t3-connect-default`).
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T80: Repair the restore integration test after budget removal`
+
+- [ ] #VOBP9T78 Remove the Assistant and Rakazo. Depends on #VOBP9T80.
+  - Evidence: remove UI, API and host adapters; retain shared workspace OpenCode and deny-only legacy fences. Never auto-delete VM data; report exact deletion commands from workspace list.
+  - PR: `vob/p9/t78-scrap-assistant-rakazo-v2` (stacks on `vob/p9/t80-restore-itest`).
+  - Opus review: `reviews/p9/t78.md` (raw output in the delivery review archive).
+  - Commit: `#VOBP9T78: Remove the Assistant and Rakazo`
+
+- [ ] #VOBP9T79 Simplify Settings. Depends on #VOBP9T78.
+  - Evidence: Approvals, Machines, Agent defaults and Safety & account; contextual GitHub callbacks and machine recovery; CLI ledger read; desktop/mobile screenshots. Passkey replacement transport is a separate follow-up; retain the console/library procedure link.
+  - PR: `vob/p9/t79-simple-settings-v2` (stacks on `vob/p9/t78-scrap-assistant-rakazo-v2`).
+  - Opus review: `reviews/p9/t79.md`.
+  - Commit: `#VOBP9T79: Simplify Settings`
+
+- [ ] #VOBP9T81 Polish Settings after the council review. Depends on #VOBP9T79.
+  - Evidence: update status and badge, contextual signed workspace refresh, read-only frozen status with a fail-safe thaw path, visible machine actions and paused counts, plain agent-default sync status, deliberate focus and conditional welcome panel; desktop/mobile captures and full local gate.
+  - Package refresh keeps the existing signed-release verification and checkpoint path, without a passkey flow. Decision 71 confirms that no passkey approval is required.
+  - PR: `vob/p9/t81-settings-polish` (stacks on `vob/p9/t79-simple-settings-v2`).
+  - Opus review: `reviews/p9/t81.md` (raw output in the delivery review archive).
+  - Commit: `#VOBP9T81: Polish Settings after the council review`
+
+- [ ] #VOBP9T85 Fix the configurator's focus-after-validation race. Depends on #VOBP4T8, which introduced the focus code.
+  - `keeps help and errors out of accessible names` failed once in the full gate at `bd7972a6`, with focus left on the consent checkbox.
+  - Cause, found in review: `report()` and release verification focused fields inside `requestAnimationFrame`. React commits `busy=false`, which re-enables the fieldsets, on its own scheduler. If the animation frame ran first, `focus()` on a control in a still-disabled fieldset was silently ignored and never retried. That can also happen in a real browser, so it is a small accessibility bug, not only a test flake.
+  - Fix: `useFocusWhenIdle(busy)` applies a focus request (id plus sequence number) in a `useEffect` once `busy` is false, so focus moves only after the enabled form has rendered. Each request is applied exactly once, so later busy cycles (a successful submit, a save) never pull focus back. All three former animation-frame focus moves use it. The test keeps its default timeout, and no assertion changed.
+  - Evidence: `focus.test.tsx` covers a request made while busy, no re-application after a later busy cycle, and repeat requests. The configurator suite passed 5 sequential runs and 12 runs as 4 concurrent copies (simulated load), plus the full gate.
+  - PR: `vob/p9/t85-configurator-focus-test` (stacks on `vob/p9/t83-whole-machine`).
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T85: Fix the configurator focus-after-validation race`
+
+- [ ] #VOBP9T86 Fix two boot-time unit problems found live. Depends on #VOBP9T78.
+  - **Live (2026-11-05, hub42 on veg-hub-01):** `vegetableos-retire-assistant.service` (#VOBP9T78) had default dependencies (after `basic.target`) and `Before=vegetableos-node-control.socket`. Sockets start before `basic.target`, so systemd found an ordering cycle and dropped jobs. `vegetableos-hub` never started, the update health check failed, and the hub rolled back to hub41 automatically. The unit is now ordered only before `vegetableos-hub.service`.
+  - `vegetableos-console.service` is a oneshot driven by a 1-minute timer. Boot fired it 5 times in about a second and hit systemd's default start limit on every boot (seen on hub40–hub42), marking the system degraded. It now allows a burst of 20 starts within 10 s, instead of the default 5, while keeping a limit.
+  - `image/checks/units.sh` now also runs `systemd-analyze verify multi-user.target` once and fails on any "ordering cycle". Per-unit verification cannot see cycles that only exist in the full boot job set.
+  - Evidence: a negative bench test, where the old retire unit inside the built image makes the new check fail; the bench image build passes with the fixed unit; the hub boots healthy and `systemctl is-system-running` reports running; the console unit settles to about one start per minute.
+  - PR: `vob/p9/t86-boot-units` (stacks on `vob/p9/t85-configurator-focus-test`).
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T86: Fix two boot-time unit problems found live`
+
+- [ ] #VOBP9T87 Wait for the guest boot before provisioning a workspace. Depends on #VOBP9T63 and #VOBP9T77.
+  - Live (2026-11-05, hub43): the first `veg-node workspace start snoepje` after an upgrade failed with "Failed to connect to system scope bus via local transport", and the workspace was stopped again. `provision_start` ran `t3_access::provision`, whose guest scripts call `systemctl`, before `wait_guest_ready`. The readiness wait itself only checked the Incus agent and the `/workspace` mount, which can be ready before the guest's systemd has a system bus.
+  - `wait_guest_ready` now also waits, within the same 60 s budget, for the guest's system bus (`systemctl show-environment` succeeds), not for the whole boot. That way slow unrelated units, such as wait-online, never refuse a start or stop a running VM on a repeat start. Each probe has a 2 s inner timeout. `provision_start` waits before T3 provisioning.
+  - Evidence: veg-node tests (381) pass, with the start-order tests updated to the new order; live, a fresh start after a hub reboot provisions without the bus error.
+  - PR: `vob/p9/t87-guest-boot-wait` (stacks on `vob/p9/t84-replace-passkey`).
+  - Opus review: required before the Phase 9 gate.
+  - Commit: `#VOBP9T87: Wait for the guest boot before provisioning a workspace`
+
+- [ ] #VOBP9T88 Refuse older signed releases as updates. Depends on #VOBP9T7.
+  - Live (2026-11-05): the hub's local update source held `v0.1.0-beta.2`, whose image is hub38. On hub43, the update check offered it as available because the digest differed. The owner pressed "Update all machines", which approved and tried to stage a downgrade. It failed only because the registry is private, and left a pending-health marker that would have rolled back the next boot. The parent cleared the marker after inspection and paused the update source.
+  - A verified release whose digest is booted establishes a root-only, fsynced installed-release record `{tag, image_digest, created}`; healthy blessed updates also record it. For that digest, only a strictly greater signed v-prefixed SemVer 2.0 tag is offered, consumed or staged; invalid versions refuse. Without a matching record, retain the fail-closed signed-created versus booted-image-time fallback. Identical digests always refuse. The node checks before spending the passkey assertion and before `bootc switch`; Canopy shows plain refusal reasons.
+  - Evidence: SemVer precedence and malformed identifiers; installed-record persistence/permissions; check reasons for older/equal tags and missing time; refusal before passkey consumption and staging; newer-target end-to-end stage and health. Full local gate and security-focused Opus review.
+  - PR: `vob/p9/t88-no-downgrade-v2` (stacks on `vob/p9/t87-guest-boot-wait`).
+  - Opus review: CLEAN REVIEW in round 2 (zero Standards/Spec findings), recorded in `reviews/p9/VOBP9T88.md`; raw rounds archived as `/home/lode/.t3/vob-review-archive/VOBP9T88.round*.opus.txt`.
+  - Commit: `#VOBP9T88: Refuse older signed releases as updates`
+
+- [ ] #VOBP9T90 Deliver the T3 runtime from the hub. Depends on #VOBP9T63, #VOBP9T82 and #VOBP9T88.
+  - Owner-triggered node download of the shared pinned T3 0.1.6 artifact, verified root-only cache and Incus delivery as ubuntu on managed login and enabled workspace starts. No guest download fallback.
+  - Evidence: checksum refusal, guest install paths/ownership, missing/present runtime, sanitised diagnostics and Canopy reason tests; full local gate.
+  - PR: `vob/p9/t90-hub-t3-runtime` (stacks on `vob/p9/t88-no-downgrade-v2`).
+  - Opus review: archived as `VOBP9T90.*` in the delivery review archive; required CLEAN REVIEW before handoff.
+  - Commit: `#VOBP9T90: Deliver the T3 runtime from the hub`
+
+- [ ] #VOBP9T89 Redesign the Models page. Depends on #VOBP9T90.
+  - Evidence: category-based Sol/Terra/Opus screenshot rounds 0–3 (whole-app mean 8.52/10); committed 390px/1280px before/after captures; account, route, provider identity and recovery regression tests; full local gate after rebase.
+  - PR: `vob/p9/t89-models-redesign` (stacks on `vob/p9/t90-hub-t3-runtime`).
+  - Opus review: CLEAN REVIEW after three code-review passes; see `reviews/p9/VOBP9T89.md`.
+  - Commit: `#VOBP9T89: Redesign the Models page`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, plus #VOBP9T18 and #VOBP9T70.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
@@ -2317,10 +3198,10 @@ PR order: `vob/p9/t1-drills` -> `vob/p9/t2-attention` -> `vob/p9/t3-soak` -> `vo
     - **Mermaid:**
       ```mermaid
       flowchart LR
-        S[P9 T1..T3] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
+        S[P9 T1..T3, T5, T7, T9, T11, T12, T14, T16 and T48] --> O[Opus CLEAN] --> G[Opus gate] --> N[Phase 10 base]
       ```
-  - Opus review: OPUS(#VOBP9T4; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
-  - Commit: `#VOBP9T4: Record independent Phase 9 review`
+  - Opus review: OPUS(#VOBP9T38; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
+  - Commit: `#VOBP9T38: Record independent Phase 9 review`
 
 ## Phase 10: Vej report, exit evidence, next step (week 10)
 
@@ -2413,3 +3294,13 @@ PR order: `vob/p10/t1-vej-report` -> `vob/p10/t2-exit-evidence` -> `vob/p10/t3-n
       ```
   - Opus review: OPUS(#VOBP10T4; `code-review`; review record is complete and accurate: every PR in the stack is listed with SHA, its Opus command and skills, and its CLEAN REVIEW verdict).
   - Commit: `#VOBP10T4: Record final independent beta review`
+
+Phase 7 gate carry-overs: kill test 8 exercises GARM through the custom host
+adapter, not the upstream Incus provider. Row 17’s exception must explicitly
+name the single-job JIT runner registration capability entering the runner
+guest and destroyed with its VM; this wording is pending founder confirmation.
+Public-repository versus private-only fleet-review evidence also needs a founder
+decision. Phase 8 gate G-L1/G-L2 remain accepted beta availability risks pending
+founder confirmation: discovery has a 32-entry unauthenticated budget, owner
+candidates can be evicted during a flood, and node-side hub candidates are
+unbounded with first TCP acceptance winning. These paths fail closed.

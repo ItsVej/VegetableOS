@@ -1,0 +1,15 @@
+# TYPE incus_cpu_seconds_total counter
+incus_cpu_seconds_total{cpu="0",mode="system",name="vm",project="default",type="virtual-machine"} 3
+incus_cpu_seconds_total{cpu="0",mode="user",name="vm",project="default",type="virtual-machine"} 2
+incus_cpu_seconds_total{cpu="0",mode="idle",name="vm",project="default",type="virtual-machine"} 100
+incus_memory_MemTotal_bytes{name="vm",project="default",type="virtual-machine"} 1000
+incus_memory_MemAvailable_bytes{name="vm",project="default",type="virtual-machine"} 250
+incus_memory_MemTotal_bytes{name="ignored",project="other",type="virtual-machine"} 999
+incus_network_receive_bytes_total{device="a,b\"=x",name="hostile",project="default",type="virtual-machine"} 1.8e19
+incus_network_receive_bytes_total{device="other",name="hostile",project="default",type="virtual-machine"} 1e308
+incus_network_receive_bytes_total{device="bad,=\"",name="hostile",project="default",type="virtual-machine"} NaN
+incus_network_receive_bytes_total{device="bad",name="hostile",project="default",type="virtual-machine"} -2
+incus_network_receive_bytes_total{device="bad",name="hostile",project="default",type="virtual-machine"} nope
+incus_cpu_seconds_total{broken label} 1
+incus_memory_MemTotal_bytes{name="neighbor",project="default",type="virtual-machine"} 1000
+incus_cpu_seconds_total{name="neighbor",project="default",type="virtual-machine"} 1

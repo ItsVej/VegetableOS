@@ -15,7 +15,7 @@ cleanup() {
     fi
 }
 trap cleanup EXIT
-[[ ! -e /etc/vegetableos/broker.json && ! -e /var/lib/vegetableos/broker ]]
+[[ ! -e /etc/vegetableos/broker/config.json && ! -e /var/lib/vegetableos/broker ]]
 [[ $(systemctl show -p ActiveState --value veg-broker) == inactive ]]
 for guest in ws-alpha ws-beta; do incus info "$guest" >/dev/null; done
 # The offline runner supplies the current binary; appliance uses its installed one.

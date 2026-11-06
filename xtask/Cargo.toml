@@ -16,18 +16,20 @@ workspace = true
 openssl = { version = "0.10", features = ["vendored"], optional = true }
 webauthn-rs-core = { version = "=0.5.5", optional = true }
 serde_cbor_2 = { version = "0.13", optional = true }
-ring = { version = "0.17", optional = true }
+ring = "0.17"
+rustix = { version = "1", features = ["fs"] }
 veg-common.workspace = true
+veg-publisher = { path = "../crates/veg-publisher", optional = true }
+veg-broker = { path = "../crates/veg-broker", optional = true }
+tempfile = "3"
+zeroize = "1"
 serde.workspace = true
 serde_json.workspace = true
 
 [features]
-itest-authenticator = ["veg-common/authz", "dep:openssl", "dep:webauthn-rs-core", "dep:serde_cbor_2", "dep:ring"]
+itest-authenticator = ["dep:veg-publisher", "dep:veg-broker", "veg-common/authz", "dep:openssl", "dep:webauthn-rs-core", "dep:serde_cbor_2"]
 
 [[bin]]
 name = "restore-authenticator"
 path = "itest/authenticator.rs"
 required-features = ["itest-authenticator"]
-
-[dev-dependencies]
-tempfile = "3"

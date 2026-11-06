@@ -1,0 +1,13 @@
+**CLEAN REVIEW** for round 4 of #VOBP5T9. All three items from round 3 are fixed and I found nothing new.
+
+**Tests:** I ran `cargo test -p veg-node --locked --offline export` in this worktree, and all 6 export tests passed. I also tried clippy and `cargo fmt --check`, but the permission system wanted approval for them, so they didn't run. `mise run check` didn't run either.
+
+**What I reviewed:** `git diff 02a2cef HEAD`, which is the single commit `c5a4424` and only touches `crates/veg-node/src/export.rs`.
+
+| Round 3 item | Status | Evidence |
+|---|---|---|
+| Low 1: a relative ledger path stops the export | Fixed | `export.rs:160-168`: a config that parses but names a relative `ledger` path now becomes a `Missing` gap with the error "publisher config names a relative ledger path: …". It no longer reaches the check at `export.rs:221-222` that stops the whole run. The fixed sources are absolute constants, so that check now only guards against programmer error. |
+| Low 2: no test passes a gap into `merge` | Fixed | `export.rs:470-488` passes both gaps into `merge` and checks that the coverage has 2 entries, all `Missing`, in the right order, and that both were reported. Deleting the gap loop at `export.rs:212-219` would now fail this test. |
+| Nit: gap order | Fixed | `export.rs:186` sorts the gaps by `source_ledger`. The test at `export.rs:454-462` checks the order `broken.json` < `relative.json`. |
+
+The `merge` test doesn't check that each gap's `error` text survives into the coverage. That isn't a finding: the gap is moved into the coverage unchanged (`export.rs:218`), so the text can't be lost without someone writing code to drop it.

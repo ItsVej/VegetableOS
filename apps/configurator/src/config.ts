@@ -1,3 +1,4 @@
+import { passwordHash } from "./password";
 import { encodeConfig, importHub, type Table, ValidationError } from "@vegetableos/install-config";
 export async function buildConfig(
   data: FormData,
@@ -15,6 +16,13 @@ export async function buildConfig(
   ])
     n(key);
   const owner: Table = { ssh_keys: s("ssh_keys").split("\n").filter(Boolean) };
+  if (s("username")) owner.username = s("username");
+  const password = String(data.get("console_password") ?? "");
+  if (password) {
+    if (password !== data.get("console_password_confirm"))
+      throw new ValidationError("console_password", "Passwords differ.");
+    owner.password_hash = await passwordHash(password);
+  }
   if (s("github")) owner.github = s("github");
   let installTarget: unknown = "blank";
   if (target === "serial") installTarget = { serial: s("serial") };

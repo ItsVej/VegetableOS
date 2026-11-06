@@ -1,0 +1,14 @@
+[
+  {
+    "name": "clock",
+    "version": "1.0.0",
+    "sha256": "5c5cbaa744c7f1585b7e391efe6eaebe4c31759413a7872f7ff59585344b72b5",
+    "license": "Apache-2.0"
+  },
+  {
+    "name": "workspace-info",
+    "version": "1.0.0",
+    "sha256": "5c5cbaa744c7f1585b7e391efe6eaebe4c31759413a7872f7ff59585344b72b5",
+    "license": "Apache-2.0"
+  }
+]

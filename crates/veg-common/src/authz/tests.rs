@@ -136,8 +136,23 @@ fn replay_and_reopen() {
         let mut f = Fixture::new(ed);
         let o = f.issue();
         let a = f.good(&o, 0);
+        assert_eq!(
+            f.store
+                .consume_checked(&o, &a, || Err("state drift".into()))
+                .unwrap_err()
+                .to_string(),
+            "state drift"
+        );
         f.store.consume_at(&o, &a, 100).unwrap();
-        assert!(f.store.consume_at(&o, &a, 100).is_err());
+        assert_eq!(
+            f.store
+                .consume_checked(&o, &a, || panic!(
+                    "replay must fail before drift validation"
+                ))
+                .unwrap_err()
+                .to_string(),
+            "approval already consumed"
+        );
         drop(f.store);
         f.store = Store::open(f.dir.path(), "node-a").unwrap();
         assert!(f.store.consume_at(&o, &a, 100).is_err());
@@ -230,6 +245,8 @@ fn rotation_requires_old_key_and_survives_restart() {
         let response = registration(&mut f.store, &new.key, ed);
         assert!(f.store.registration_finish(&response, None).is_err());
         let rotation = f.store.rotation_operation(&response).unwrap();
+        assert_eq!(rotation.parameters["rp_id"], RP);
+        assert_eq!(rotation.parameters["origin"], ORIGIN);
         let forged = new.good(&rotation, 1);
         assert!(
             f.store
@@ -268,6 +285,14 @@ fn digest_golden() {
 }
 
 fn registration(store: &mut Store, key: &PKey<Private>, ed: bool) -> RegisterPublicKeyCredential {
+    let challenge = store.registration_start(RP, ORIGIN).unwrap();
+    registration_response(key, ed, &challenge)
+}
+fn registration_response(
+    key: &PKey<Private>,
+    ed: bool,
+    challenge: &CreationChallengeResponse,
+) -> RegisterPublicKeyCredential {
     let cose = if ed {
         BTreeMap::from([
             (Cbor::Integer(1), Cbor::Integer(1)),
@@ -293,7 +318,6 @@ fn registration(store: &mut Store, key: &PKey<Private>, ed: bool) -> RegisterPub
             (Cbor::Integer(-3), Cbor::Bytes(bytes[33..].to_vec())),
         ])
     };
-    let challenge = store.registration_start(RP, ORIGIN).unwrap();
     let client=serde_json::to_vec(&json!({"type":"webauthn.create","challenge":challenge.public_key.challenge,"origin":ORIGIN})).unwrap();
     let mut a = auth_data(RP, 0x45, 0);
     a.extend_from_slice(&[0; 16]);
@@ -646,4 +670,717 @@ fn sign_in_cannot_approve_an_operation() {
     assert!(f.store.consume_at(&op, &assertion, 100).is_err());
     let approval = f.good(&op, 2);
     f.store.consume_at(&op, &approval, 100).unwrap();
+}
+
+#[test]
+fn media_bootstrap_registers_once_and_refuses_wrong_expired_locked_and_replayed_codes() {
+    let capture = TraceCapture::default();
+    let _guard = tracing::subscriber::set_default(capture.clone());
+    let code = "dead-beef-0123-4567-89ab-cdef-0123-4567";
+    for mode in 0..4 {
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mut store = Store::open(dir.path(), "hub").unwrap();
+        let config = crate::bootstrap::Bootstrap {
+            hash: crate::bootstrap::hash(code).unwrap(),
+            expires: if mode == 1 { 1 } else { now().unwrap() + 1000 },
+        };
+        if mode == 1 {
+            assert!(store.bootstrap_start(&config, code, RP, ORIGIN).is_err());
+            continue;
+        }
+        if mode == 2 {
+            for _ in 0..5 {
+                let error = store
+                    .bootstrap_start(&config, "00000000000000000000000000000000", RP, ORIGIN)
+                    .unwrap_err()
+                    .to_string();
+                assert!(!error.contains("00000000000000000000000000000000"));
+                assert!(!error.contains(code));
+            }
+            drop(store);
+            let mut store = Store::open(dir.path(), "hub").unwrap();
+            assert!(store.bootstrap_start(&config, code, RP, ORIGIN).is_err());
+            continue;
+        }
+        let options = store.bootstrap_start(&config, code, RP, ORIGIN).unwrap();
+        let key = PKey::generate_ed25519().unwrap();
+        if mode == 3 {
+            // Root-console registration wins; media bootstrap cannot replace it.
+            let local = store.registration_start(RP, ORIGIN).unwrap();
+            let response = registration_response(&key, true, &local);
+            store.registration_finish(&response, None).unwrap();
+            assert!(store.bootstrap_start(&config, code, RP, ORIGIN).is_err());
+            assert!(store.bootstrap_finish(&response).is_err());
+            continue;
+        }
+        let stale = registration_response(&key, true, &options);
+        let options = store.bootstrap_start(&config, code, RP, ORIGIN).unwrap();
+        assert!(store.bootstrap_finish(&stale).is_err());
+        let response = registration_response(&key, true, &options);
+        store.bootstrap_finish(&response).unwrap();
+        assert!(store.has_owner().unwrap());
+        assert!(store.bootstrap_finish(&response).is_err());
+        assert!(store.bootstrap_start(&config, code, RP, ORIGIN).is_err());
+    }
+    let logs = capture.0.lock().unwrap();
+    assert!(!logs.contains(code));
+    assert!(!logs.contains("00000000000000000000000000000000"));
+}
+
+// Capture all tracing fields, including WebAuthn library diagnostics.
+#[derive(Clone, Default)]
+struct TraceCapture(std::sync::Arc<std::sync::Mutex<String>>);
+impl tracing::Subscriber for TraceCapture {
+    fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        struct Visitor<'a>(&'a mut String);
+        impl tracing::field::Visit for Visitor<'_> {
+            fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                use std::fmt::Write;
+                write!(self.0, "{value:?}").unwrap();
+            }
+        }
+        event.record(&mut Visitor(&mut self.0.lock().unwrap()));
+    }
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+}
+
+#[test]
+fn bootstrap_canonicalization_and_malformed_input_do_not_burn_attempts() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut store = Store::open(dir.path(), "hub").unwrap();
+    let code = "deadbeef0123456789abcdef01234567";
+    let config = crate::bootstrap::Bootstrap {
+        hash: crate::bootstrap::hash(code).unwrap(),
+        expires: now().unwrap() + 1000,
+    };
+    let local = store.registration_start(RP, ORIGIN).unwrap();
+    let key = PKey::generate_ed25519().unwrap();
+    assert!(
+        store
+            .bootstrap_finish(&registration_response(&key, true, &local))
+            .is_err()
+    );
+    for malformed in ["", "bad", "z".repeat(32).as_str(), &"a".repeat(33)] {
+        assert!(
+            store
+                .bootstrap_start(&config, malformed, RP, ORIGIN)
+                .is_err()
+        );
+        assert_eq!(store.bootstrap_attempts_left().unwrap(), 5);
+    }
+    for valid in [
+        code.to_uppercase(),
+        "dead-beef-0123-4567-89ab-cdef-0123-4567".into(),
+        "dead beef 0123 4567 89ab cdef 0123 4567".into(),
+        format!("{code}\n"),
+    ] {
+        let options = store.bootstrap_start(&config, &valid, RP, ORIGIN).unwrap();
+        assert!(serde_json::to_value(options).unwrap()["publicKey"]["challenge"].is_string());
+    }
+    assert_eq!(store.bootstrap_attempts_left().unwrap(), 5);
+}
+
+#[test]
+fn concurrent_bootstrap_starts_only_latest_can_finish() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let jobs: Vec<_> = (0..2)
+        .map(|_| {
+            let mut store = Store::open(dir.path(), "hub").unwrap();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                let config = crate::bootstrap::Bootstrap {
+                    hash: crate::bootstrap::hash("0123456789abcdef0123456789abcdef").unwrap(),
+                    expires: now().unwrap() + 1000,
+                };
+                barrier.wait();
+                store
+                    .bootstrap_start(&config, "0123456789abcdef0123456789abcdef", RP, ORIGIN)
+                    .unwrap()
+            })
+        })
+        .collect();
+    let options: Vec<_> = jobs.into_iter().map(|j| j.join().unwrap()).collect();
+    let mut store = Store::open(dir.path(), "hub").unwrap();
+    let state: String = store
+        .db
+        .query_row("SELECT value FROM registration WHERE id=1", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let key = PKey::generate_ed25519().unwrap();
+    let latest = options
+        .iter()
+        .position(|o| {
+            state.contains(
+                &serde_json::to_value(o).unwrap()["publicKey"]["challenge"]
+                    .as_str()
+                    .unwrap()
+                    .to_string(),
+            )
+        })
+        .unwrap();
+    assert!(
+        store
+            .bootstrap_finish(&registration_response(&key, true, &options[1 - latest]))
+            .is_err()
+    );
+    store
+        .bootstrap_finish(&registration_response(&key, true, &options[latest]))
+        .unwrap();
+}
+
+#[test]
+fn changeset_exact_diff_requires_node_passkey_and_rejects_replay() {
+    let mut f = Fixture::new(false);
+    let parameters = BTreeMap::from([(
+        "canonical_diff".into(),
+        "{\"ports\":[8080],\"recipe_digest\":\"pinned\"}".into(),
+    )]);
+    let o = f
+        .store
+        .issue_at("change-set", "bot", parameters, 100, 100)
+        .unwrap();
+    let assertion = f.good(&o, 1);
+    let mut drifted = o.clone();
+    drifted
+        .parameters
+        .insert("canonical_diff".into(), "{\"ports\":[22]}".into());
+    assert!(f.store.consume_at(&drifted, &assertion, 100).is_err());
+    f.store.consume_at(&o, &assertion, 100).unwrap();
+    assert!(f.store.consume_at(&o, &assertion, 100).is_err());
+}
+
+#[test]
+fn separate_sign_in_counters_and_root_pin_refresh() {
+    let f = Fixture::new(false);
+    let tmp = tempfile::tempdir().unwrap();
+    let mut sign_in = Store::open(&tmp.path().join("sign-in"), "hub-sign-in").unwrap();
+    let pin = f.store.export_owner().unwrap();
+    sign_in.sync_sign_in_owner(&pin).unwrap();
+    let challenge = [42; 48];
+    sign_in.verify_sign_in(RP, ORIGIN, &challenge, serde_json::to_value(f.sign_client(&serde_json::to_vec(&json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(challenge.to_vec()),"origin":ORIGIN})).unwrap(), RP, 5, 1)).unwrap()).unwrap();
+    let after = serde_json::to_value(sign_in.export_owner().unwrap()).unwrap();
+    assert_eq!(
+        serde_json::to_value(f.store.export_owner().unwrap()).unwrap(),
+        serde_json::to_value(&pin).unwrap()
+    );
+    sign_in.sync_sign_in_owner(&pin).unwrap();
+    assert_eq!(
+        serde_json::to_value(sign_in.export_owner().unwrap()).unwrap(),
+        after
+    );
+    let other = Fixture::new(false);
+    let next = other.store.export_owner().unwrap();
+    sign_in.sync_sign_in_owner(&next).unwrap();
+    assert_eq!(
+        serde_json::to_value(sign_in.export_owner().unwrap()).unwrap(),
+        serde_json::to_value(next).unwrap()
+    );
+}
+
+#[test]
+fn adoption_transaction_replay_expiry_replacement_and_receipt() {
+    for ed in [false, true] {
+        let f = Fixture::new(ed);
+        let pin = f.store.export_owner().unwrap();
+        let mut media = pin.media_pin().unwrap();
+        pin.matches_media(&media).unwrap();
+        media.origin = "https://other.lodekennes.com".into();
+        assert!(pin.matches_media(&media).is_err());
+        let other = Fixture::new(ed).store.export_owner().unwrap();
+        assert!(other.matches_media(&pin.media_pin().unwrap()).is_err());
+        let dir = tempfile::tempdir().unwrap();
+        fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        let mut store = Store::open(dir.path(), "node-b").unwrap();
+        let mut batch = op();
+        batch.kind = "adopt".into();
+        batch.node = "batch".into();
+        batch.target = "fleet".into();
+        let assertion = serde_json::to_value(f.good(&batch, 1)).unwrap();
+        assert!(
+            store
+                .adopt(&pin, &batch, assertion.clone(), b"receipt", 200)
+                .is_err()
+        );
+        assert!(!store.has_owner().unwrap());
+        store
+            .adopt(&pin, &batch, assertion.clone(), b"receipt", 100)
+            .unwrap();
+        drop(store);
+        let mut store = Store::open(dir.path(), "node-b").unwrap();
+        assert!(
+            store
+                .adopt(&pin, &batch, assertion.clone(), b"receipt", 100)
+                .is_err()
+        );
+        assert!(
+            store
+                .adopt(&other, &batch, assertion.clone(), b"receipt", 100)
+                .is_err()
+        );
+        let receipt: Vec<u8> = store
+            .db
+            .query_row("SELECT payload FROM adoption_receipt", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(receipt, b"receipt");
+        // Even a damaged/recreated owner row cannot revive the consumed ID.
+        store.db.execute("DELETE FROM owner", []).unwrap();
+        assert!(
+            store
+                .adopt(&pin, &batch, assertion, b"receipt", 100)
+                .is_err()
+        );
+        assert!(!store.has_owner().unwrap());
+    }
+}
+
+#[test]
+fn concurrent_adopters_have_exactly_one_durable_winner() {
+    let first = Fixture::new(true);
+    let second = Fixture::new(true);
+    let dir = tempfile::tempdir().unwrap();
+    fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
+    let mut one = Store::open(dir.path(), "node-b").unwrap();
+    let mut two = Store::open(dir.path(), "node-b").unwrap();
+    let mut batch = op();
+    batch.kind = "adopt".into();
+    batch.node = "batch".into();
+    batch.target = "fleet".into();
+    let pin1 = first.store.export_owner().unwrap();
+    let pin2 = second.store.export_owner().unwrap();
+    let assertion1 = serde_json::to_value(first.good(&batch, 1)).unwrap();
+    let assertion2 = serde_json::to_value(second.good(&batch, 1)).unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| {
+            barrier.wait();
+            one.adopt(&pin1, &batch, assertion1, b"first", 100).is_ok()
+        });
+        let b = scope.spawn(|| {
+            barrier.wait();
+            two.adopt(&pin2, &batch, assertion2, b"second", 100).is_ok()
+        });
+        assert_ne!(a.join().unwrap(), b.join().unwrap());
+    });
+    drop(one);
+    drop(two);
+    let store = Store::open(dir.path(), "node-b").unwrap();
+    let winner = store.export_owner().unwrap();
+    let receipt = store.adoption_receipt().unwrap().unwrap();
+    match receipt.as_slice() {
+        b"first" => winner.matches_media(&pin1.media_pin().unwrap()).unwrap(),
+        b"second" => winner.matches_media(&pin2.media_pin().unwrap()).unwrap(),
+        _ => panic!("unexpected receipt"),
+    }
+}
+
+#[test]
+fn fleet_update_batch_verified_independently_and_replay_refused() {
+    let mut first = Fixture::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let mut second = Store::open(&dir.path().join("auth"), "node-b").unwrap();
+    second
+        .pin_owner(&first.store.export_owner().unwrap())
+        .unwrap();
+    let op = first
+        .store
+        .issue_update(BTreeMap::from([
+            ("nodes".into(), "[\"node-a\",\"node-b\"]".into()),
+            ("version".into(), "v1".into()),
+            ("image_digest".into(), "a".repeat(64)),
+            ("manifest_digest".into(), "b".repeat(64)),
+        ]))
+        .unwrap();
+    let assertion = first.good(&op, 1);
+    first.store.consume_update(&op, &assertion).unwrap();
+    second.consume_update(&op, &assertion).unwrap();
+    assert!(first.store.consume_update(&op, &assertion).is_err());
+    assert!(second.consume_update(&op, &assertion).is_err());
+    let other = tempfile::tempdir().unwrap();
+    let mut excluded = Store::open(&other.path().join("auth"), "node-c").unwrap();
+    excluded
+        .pin_owner(&first.store.export_owner().unwrap())
+        .unwrap();
+    assert!(excluded.consume_update(&op, &assertion).is_err());
+}
+
+#[test]
+fn fleet_update_expiry_between_nodes_refuses_the_same_signed_batch() {
+    let mut first = Fixture::new(false);
+    let dir = tempfile::tempdir().unwrap();
+    let mut second = Store::open(&dir.path().join("auth"), "node-b").unwrap();
+    second
+        .pin_owner(&first.store.export_owner().unwrap())
+        .unwrap();
+    let op = first
+        .store
+        .issue_update(BTreeMap::from([(
+            "nodes".into(),
+            "[\"node-a\",\"node-b\"]".into(),
+        )]))
+        .unwrap();
+    let assertion = first.good(&op, 1);
+    first
+        .store
+        .consume_update_at(&op, &assertion, || Ok(op.expires - 1))
+        .unwrap();
+    assert!(
+        second
+            .consume_update_at(&op, &assertion, || Ok(op.expires))
+            .is_err()
+    );
+}
+
+#[test]
+fn fleet_rotation_binds_candidate_and_retries_partial_failure() {
+    let mut old = Fixture::new(false);
+    let new = Fixture::new(false);
+    let response = registration(&mut old.store, &new.key, false);
+    let candidate = old.store.rotation_candidate(&response).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut remote = Store::open(&dir.path().join("auth"), "node-b").unwrap();
+    remote
+        .pin_owner(&old.store.export_owner().unwrap())
+        .unwrap();
+    let op = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into(), "node-b".into()])
+        .unwrap();
+    let signed = old.good(&op, 1);
+    assert!(
+        old.store
+            .finish_rotation(&candidate, &op, &new.good(&op, 1), &new.good(&op, 1))
+            .is_err()
+    );
+    for field in ["credential", "rp_id", "origin", "nodes"] {
+        let mut changed = op.clone();
+        changed.parameters.insert(field.into(), "changed".into());
+        assert_ne!(op.digest(), changed.digest());
+        assert!(
+            remote
+                .finish_rotation(&candidate, &changed, &signed, &new.good(&changed, 1))
+                .is_err()
+        );
+    }
+    old.store
+        .finish_rotation(&candidate, &op, &signed, &new.good(&op, 1))
+        .unwrap();
+    assert!(
+        old.store
+            .finish_rotation(&candidate, &op, &signed, &new.good(&op, 1))
+            .is_err()
+    );
+    // Remote was offline; it still accepts its old pin, even after hub rotated.
+    assert_ne!(
+        remote.export_owner().unwrap().credential.cred_id,
+        candidate.credential.cred_id
+    );
+    let retry = old
+        .store
+        .issue_rotation(&candidate, &["node-b".into()])
+        .unwrap();
+    remote
+        .finish_rotation(
+            &candidate,
+            &retry,
+            &old.good(&retry, 2),
+            &new.good(&retry, 1),
+        )
+        .unwrap();
+    assert!(
+        remote
+            .finish_rotation(
+                &candidate,
+                &retry,
+                &old.good(&retry, 3),
+                &new.good(&retry, 1)
+            )
+            .is_err()
+    );
+    let next = old
+        .store
+        .issue_rotation(&new.store.export_owner().unwrap(), &["node-b".into()])
+        .unwrap();
+    assert!(
+        remote
+            .finish_rotation(
+                &new.store.export_owner().unwrap(),
+                &next,
+                &old.good(&next, 4),
+                &new.good(&next, 1)
+            )
+            .is_err()
+    );
+    // New key signs in after the atomic swap; the old one cannot.
+    let challenge = [9; 48];
+    let client = serde_json::to_vec(&json!({"type":"webauthn.get","challenge":Base64UrlSafeData::from(challenge.to_vec()),"origin":ORIGIN})).unwrap();
+    remote
+        .verify_sign_in(
+            RP,
+            ORIGIN,
+            &challenge,
+            serde_json::to_value(new.sign_client(&client, RP, 5, 2)).unwrap(),
+        )
+        .unwrap();
+    assert!(
+        remote
+            .verify_sign_in(
+                RP,
+                ORIGIN,
+                &challenge,
+                serde_json::to_value(old.sign_client(&client, RP, 5, 5)).unwrap()
+            )
+            .is_err()
+    );
+}
+
+#[test]
+fn fleet_rotation_candidate_provenance_membership_expiry_and_history() {
+    let mut old = Fixture::new(false);
+    let new = Fixture::new(false);
+    let unrelated = Fixture::new(false).store.export_owner().unwrap();
+    let old_pin = old.store.export_owner().unwrap().media_pin().unwrap();
+    assert!(
+        old.store
+            .issue_rotation(&unrelated, &["node-a".into()])
+            .is_err()
+    );
+    let response = registration(&mut old.store, &new.key, false);
+    let candidate = old.store.rotation_candidate(&response).unwrap();
+    assert!(
+        old.store
+            .issue_rotation(&unrelated, &["node-a".into()])
+            .is_err()
+    );
+    let operation = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into()])
+        .unwrap();
+    let assertion = old.good(&operation, 1);
+    assert!(old.store.complete_rotation().is_err());
+    assert!(old.store.rotation_candidate(&response).is_err());
+    assert!(
+        old.store
+            .finish_rotation(&unrelated, &operation, &assertion, &new.good(&operation, 1))
+            .is_err()
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let mut excluded = Store::open(&dir.path().join("excluded"), "node-b").unwrap();
+    excluded
+        .pin_owner(&old.store.export_owner().unwrap())
+        .unwrap();
+    assert!(
+        excluded
+            .finish_rotation(&candidate, &operation, &assertion, &new.good(&operation, 1))
+            .is_err()
+    );
+    let mut expired = operation.clone();
+    expired.expires = now().unwrap() - 1;
+    assert!(
+        excluded
+            .finish_rotation(
+                &candidate,
+                &expired,
+                &old.good(&expired, 2),
+                &new.good(&expired, 1)
+            )
+            .is_err()
+    );
+    // An expired, correctly signed selection on its actual member is also refused.
+    assert!(
+        old.store
+            .finish_rotation(
+                &candidate,
+                &expired,
+                &old.good(&expired, 2),
+                &new.good(&expired, 1)
+            )
+            .is_err()
+    );
+    old.store
+        .finish_rotation(&candidate, &operation, &assertion, &new.good(&operation, 1))
+        .unwrap();
+    old.store.matches_bootstrap_media(&old_pin).unwrap();
+    assert!(
+        old.store
+            .matches_bootstrap_media(&unrelated.media_pin().unwrap())
+            .is_err()
+    );
+    let recovered = old.store.rotation_recovery().unwrap();
+    assert_eq!(
+        recovered["candidate"],
+        serde_json::to_value(&candidate).unwrap()
+    );
+    assert_eq!(recovered["nodes"], json!(["node-a"]));
+    let reopened = Store::open(old.dir.path(), "node-a").unwrap();
+    reopened.matches_bootstrap_media(&old_pin).unwrap();
+    assert_eq!(reopened.rotation_recovery().unwrap(), recovered);
+}
+
+#[test]
+fn replacement_requires_both_keys_and_abandonment_preserves_resumable_pins() {
+    let mut old = Fixture::new(false);
+    let new = Fixture::new(false);
+    let attacker = Fixture::new(false);
+    let response = registration(&mut old.store, &new.key, false);
+    let candidate = old.store.rotation_candidate(&response).unwrap();
+    let op = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into()])
+        .unwrap();
+    assert!(
+        old.store
+            .finish_rotation(&candidate, &op, &old.good(&op, 1), &attacker.good(&op, 1))
+            .is_err()
+    );
+    assert!(old.store.prepare_rotation_cancel().is_err());
+    // Simulate expiration of every issued batch, not deletion of replay state.
+    old.store
+        .db
+        .execute(
+            "UPDATE rotation_candidate SET value=json_set(value,'$.expires',0)",
+            [],
+        )
+        .unwrap();
+    let cancel = old.store.prepare_rotation_cancel().unwrap();
+    assert!(
+        old.store
+            .cancel_rotation(&cancel, &new.good(&cancel, 1))
+            .is_err()
+    );
+    old.store
+        .cancel_rotation(&cancel, &old.good(&cancel, 1))
+        .unwrap();
+    assert!(old.store.rotation_recovery().is_err());
+    assert!(
+        old.store
+            .cancel_rotation(&cancel, &old.good(&cancel, 2))
+            .is_err()
+    );
+    let list = old.store.rotation_archives().unwrap();
+    assert_eq!(list.as_array().unwrap().len(), 1);
+    assert_ne!(
+        old.store.export_owner().unwrap().credential.cred_id,
+        candidate.credential.cred_id
+    );
+    old.store
+        .resume_rotation(list[0]["id"].as_str().unwrap())
+        .unwrap();
+    let retry = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into()])
+        .unwrap();
+    old.store
+        .finish_rotation(
+            &candidate,
+            &retry,
+            &old.good(&retry, 2),
+            &new.good(&retry, 1),
+        )
+        .unwrap();
+    assert!(old.store.rotation_active().unwrap());
+    old.store.complete_rotation().unwrap();
+    assert!(!old.store.rotation_active().unwrap());
+    old.store.complete_rotation().unwrap();
+}
+
+#[test]
+fn concurrent_candidate_and_batch_cannot_overwrite_an_issued_replacement() {
+    let mut old = Fixture::new(false);
+    let first = Fixture::new(false);
+    let second = Fixture::new(false);
+    let options = old.store.registration_start(RP, ORIGIN).unwrap();
+    let response_a = registration_response(&first.key, false, &options);
+    let response_b = registration_response(&second.key, false, &options);
+    let candidate = old.store.rotation_candidate(&response_a).unwrap();
+    let mut one = Store::open(old.dir.path(), "node-a").unwrap();
+    let mut two = Store::open(old.dir.path(), "node-a").unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let other = barrier.clone();
+    let issue = std::thread::spawn(move || {
+        barrier.wait();
+        one.issue_rotation(&candidate, &["node-a".into()]).is_ok()
+    });
+    let replace = std::thread::spawn(move || {
+        other.wait();
+        two.rotation_candidate(&response_b).is_ok()
+    });
+    let issued = issue.join().unwrap();
+    let replaced = replace.join().unwrap();
+    assert!(!(issued && replaced));
+}
+
+#[test]
+fn browser_rotation_wire_coordinates_are_base64url_strings() {
+    for ed in [false, true] {
+        let owner = Fixture::new(ed).store.export_owner().unwrap();
+        let wire = serde_json::to_value(&owner).unwrap();
+        assert!(wire["credential"]["cred_id"].is_string());
+        let key = if ed {
+            &wire["credential"]["cred"]["key"]["EC_OKP"]
+        } else {
+            &wire["credential"]["cred"]["key"]["EC_EC2"]
+        };
+        assert!(key["x"].is_string());
+        if !ed {
+            assert!(key["y"].is_string());
+        }
+    }
+}
+
+#[test]
+fn node_rotation_browser_fixture() {
+    let mut old = Fixture::new(false);
+    let mut new = Fixture::new(true);
+    // Public, deterministic software-authenticator test seed; never a real credential.
+    new.key = PKey::private_key_from_raw_bytes(&[6; 32], openssl::pkey::Id::ED25519).unwrap();
+    let response = registration(&mut old.store, &new.key, true);
+    let candidate = old.store.rotation_candidate(&response).unwrap();
+    let saved = old.store.rotation_recovery().unwrap();
+    let candidate_json = saved["candidate_json"].as_str().unwrap();
+    let issued = old
+        .store
+        .issue_rotation(&candidate, &["node-a".into()])
+        .unwrap();
+    assert_eq!(
+        crate::identity::digest_hex(candidate_json.as_bytes()),
+        issued.parameters["credential"]
+    );
+    let operation = Operation {
+        id: [84; 32],
+        expires: 4_000_000_000,
+        ..issued
+    };
+    let assertion = new.good(&operation, 1);
+    assert_eq!(
+        authenticate(candidate, &operation, &assertion)
+            .unwrap()
+            .credential
+            .counter,
+        1
+    );
+    let fixture = json!({"candidate_json":candidate_json,"operation":operation,"digest":crate::identity::hex(&operation.digest()),"assertion":assertion});
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("fixtures/owner-rotation-v1.json");
+    if std::env::var_os("VEG_WRITE_ROTATION_FIXTURE").is_some() {
+        fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap()),
+        )
+        .unwrap();
+    }
+    let expected: serde_json::Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(fixture, expected);
 }

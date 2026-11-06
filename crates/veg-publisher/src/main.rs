@@ -37,6 +37,60 @@ fn configuration_file(path: &Path, serve: bool) -> Result<(), String> {
     }
     Ok(())
 }
+fn initialize(path: &str) -> Result<(), String> {
+    configuration_file(Path::new(path), true)?;
+    let c: Config = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+        .map_err(|_| "invalid config")?;
+    veg_publisher::production_destination(&c)?;
+    veg_publisher::receiver_workspace(&c.workspace)?;
+    let state = std::path::PathBuf::from(format!(
+        "/var/lib/private/vegetableos-publisher-{}",
+        c.workspace
+    ));
+    if c.staging
+        != Path::new(&format!(
+            "/var/lib/vegetableos-publisher-{}/staging.git",
+            c.workspace
+        ))
+        || c.ledger != state.join("ledger/events.sqlite")
+    {
+        return Err("receiver namespace path drift".into());
+    }
+    let parent = state.as_path();
+    // A dedicated persistent filesystem is the capacity quota. Refuse the host root
+    // filesystem and unbounded state; no guessed DynamicUser numeric ownership.
+    let output = std::process::Command::new("/usr/bin/findmnt")
+        .args([
+            "--json",
+            "--bytes",
+            "--output",
+            "SIZE,FSTYPE,MAJ:MIN",
+            "--mountpoint",
+        ])
+        .arg(parent)
+        .output()
+        .map_err(|_| "quota query failed")?;
+    if !output.status.success() {
+        return Err("quota query failed".into());
+    }
+    let expected = c
+        .storage_device
+        .as_ref()
+        .map(|device| {
+            if device
+                != &Path::new("/dev/veg-workspaces").join(format!("veg-publisher-{}", c.workspace))
+            {
+                return Err("receiver device path drift".into());
+            }
+            veg_publisher::provision::block_device_number(device)
+        })
+        .transpose()?;
+    veg_publisher::provision::validate_capacity(&output.stdout, expected.as_deref())?;
+    veg_publisher::provision::initialize_staging(&state.join("staging.git"))?;
+    let owner = fs::metadata(parent).map_err(|e| e.to_string())?;
+    veg_common::ledger::Ledger::open_owned(&c.ledger, (owner.uid(), owner.gid()))?;
+    Ok(())
+}
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().collect();
     if let [_, action, socket] = args.as_slice()
@@ -64,6 +118,12 @@ fn run() -> Result<(), String> {
             ),
         )
         .map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    if let [_, action, path] = args.as_slice()
+        && action == "initialize"
+    {
+        initialize(path)?;
         return Ok(());
     }
     if args.get(1).is_some_and(|a| a == "publish") && !rustix::process::geteuid().is_root() {

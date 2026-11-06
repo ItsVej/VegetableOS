@@ -10,33 +10,256 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as ApprovalsIndexRouteImport } from './routes/approvals/index'
+import { Route as HelpPasskeyReplacementRouteImport } from './routes/help/passkey-replacement'
+import { Route as MachinesIndexRouteImport } from './routes/machines/index'
+import { Route as ModelsIndexRouteImport } from './routes/models/index'
+import { Route as SettingsIndexRouteImport } from './routes/settings/index'
+import { Route as SettingsActivityRouteImport } from './routes/settings/activity'
+import { Route as SettingsAgentDefaultsRouteImport } from './routes/settings/agent-defaults'
+import { Route as SettingsApprovalsRouteImport } from './routes/settings/approvals'
+import { Route as SettingsMachinesRouteImport } from './routes/settings/machines'
+import { Route as SettingsSafetyRouteImport } from './routes/settings/safety'
+import { Route as WorkspacesIndexRouteImport } from './routes/workspaces/index'
+import { Route as WorkspacesNodeWorkspaceRouteImport } from './routes/workspaces/$node.$workspace'
+import { Route as WorkspacesNodeWorkspaceIndexRouteImport } from './routes/workspaces/$node.$workspace.index'
+import { Route as WorkspacesNodeWorkspaceAgentContextRouteImport } from './routes/workspaces/$node.$workspace.agent-context'
+import { Route as WorkspacesNodeWorkspaceNetworkRouteImport } from './routes/workspaces/$node.$workspace.network'
+import { Route as WorkspacesNodeWorkspaceSettingsRouteImport } from './routes/workspaces/$node.$workspace.settings'
+import { Route as WorkspacesNodeWorkspaceSetupRouteImport } from './routes/workspaces/$node.$workspace.setup'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApprovalsIndexRoute = ApprovalsIndexRouteImport.update({
+  id: '/approvals/',
+  path: '/approvals/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const HelpPasskeyReplacementRoute = HelpPasskeyReplacementRouteImport.update({
+  id: '/help/passkey-replacement',
+  path: '/help/passkey-replacement',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const MachinesIndexRoute = MachinesIndexRouteImport.update({
+  id: '/machines/',
+  path: '/machines/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ModelsIndexRoute = ModelsIndexRouteImport.update({
+  id: '/models/',
+  path: '/models/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsIndexRoute = SettingsIndexRouteImport.update({
+  id: '/settings/',
+  path: '/settings/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsActivityRoute = SettingsActivityRouteImport.update({
+  id: '/settings/activity',
+  path: '/settings/activity',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsAgentDefaultsRoute = SettingsAgentDefaultsRouteImport.update({
+  id: '/settings/agent-defaults',
+  path: '/settings/agent-defaults',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsApprovalsRoute = SettingsApprovalsRouteImport.update({
+  id: '/settings/approvals',
+  path: '/settings/approvals',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsMachinesRoute = SettingsMachinesRouteImport.update({
+  id: '/settings/machines',
+  path: '/settings/machines',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SettingsSafetyRoute = SettingsSafetyRouteImport.update({
+  id: '/settings/safety',
+  path: '/settings/safety',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WorkspacesIndexRoute = WorkspacesIndexRouteImport.update({
+  id: '/workspaces/',
+  path: '/workspaces/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WorkspacesNodeWorkspaceRoute = WorkspacesNodeWorkspaceRouteImport.update({
+  id: '/workspaces/$node/$workspace',
+  path: '/workspaces/$node/$workspace',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const WorkspacesNodeWorkspaceIndexRoute =
+  WorkspacesNodeWorkspaceIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
+const WorkspacesNodeWorkspaceAgentContextRoute =
+  WorkspacesNodeWorkspaceAgentContextRouteImport.update({
+    id: '/agent-context',
+    path: '/agent-context',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
+const WorkspacesNodeWorkspaceNetworkRoute =
+  WorkspacesNodeWorkspaceNetworkRouteImport.update({
+    id: '/network',
+    path: '/network',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
+const WorkspacesNodeWorkspaceSettingsRoute =
+  WorkspacesNodeWorkspaceSettingsRouteImport.update({
+    id: '/settings',
+    path: '/settings',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
+const WorkspacesNodeWorkspaceSetupRoute =
+  WorkspacesNodeWorkspaceSetupRouteImport.update({
+    id: '/setup',
+    path: '/setup',
+    getParentRoute: () => WorkspacesNodeWorkspaceRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/help/passkey-replacement': typeof HelpPasskeyReplacementRoute
+  '/settings/activity': typeof SettingsActivityRoute
+  '/settings/agent-defaults': typeof SettingsAgentDefaultsRoute
+  '/settings/approvals': typeof SettingsApprovalsRoute
+  '/settings/machines': typeof SettingsMachinesRoute
+  '/settings/safety': typeof SettingsSafetyRoute
+  '/approvals/': typeof ApprovalsIndexRoute
+  '/machines/': typeof MachinesIndexRoute
+  '/models/': typeof ModelsIndexRoute
+  '/settings/': typeof SettingsIndexRoute
+  '/workspaces/': typeof WorkspacesIndexRoute
+  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRouteWithChildren
+  '/workspaces/$node/$workspace/agent-context': typeof WorkspacesNodeWorkspaceAgentContextRoute
+  '/workspaces/$node/$workspace/network': typeof WorkspacesNodeWorkspaceNetworkRoute
+  '/workspaces/$node/$workspace/settings': typeof WorkspacesNodeWorkspaceSettingsRoute
+  '/workspaces/$node/$workspace/setup': typeof WorkspacesNodeWorkspaceSetupRoute
+  '/workspaces/$node/$workspace/': typeof WorkspacesNodeWorkspaceIndexRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/help/passkey-replacement': typeof HelpPasskeyReplacementRoute
+  '/settings/activity': typeof SettingsActivityRoute
+  '/settings/agent-defaults': typeof SettingsAgentDefaultsRoute
+  '/settings/approvals': typeof SettingsApprovalsRoute
+  '/settings/machines': typeof SettingsMachinesRoute
+  '/settings/safety': typeof SettingsSafetyRoute
+  '/approvals': typeof ApprovalsIndexRoute
+  '/machines': typeof MachinesIndexRoute
+  '/models': typeof ModelsIndexRoute
+  '/settings': typeof SettingsIndexRoute
+  '/workspaces': typeof WorkspacesIndexRoute
+  '/workspaces/$node/$workspace/agent-context': typeof WorkspacesNodeWorkspaceAgentContextRoute
+  '/workspaces/$node/$workspace/network': typeof WorkspacesNodeWorkspaceNetworkRoute
+  '/workspaces/$node/$workspace/settings': typeof WorkspacesNodeWorkspaceSettingsRoute
+  '/workspaces/$node/$workspace/setup': typeof WorkspacesNodeWorkspaceSetupRoute
+  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceIndexRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/help/passkey-replacement': typeof HelpPasskeyReplacementRoute
+  '/settings/activity': typeof SettingsActivityRoute
+  '/settings/agent-defaults': typeof SettingsAgentDefaultsRoute
+  '/settings/approvals': typeof SettingsApprovalsRoute
+  '/settings/machines': typeof SettingsMachinesRoute
+  '/settings/safety': typeof SettingsSafetyRoute
+  '/approvals/': typeof ApprovalsIndexRoute
+  '/machines/': typeof MachinesIndexRoute
+  '/models/': typeof ModelsIndexRoute
+  '/settings/': typeof SettingsIndexRoute
+  '/workspaces/': typeof WorkspacesIndexRoute
+  '/workspaces/$node/$workspace': typeof WorkspacesNodeWorkspaceRouteWithChildren
+  '/workspaces/$node/$workspace/agent-context': typeof WorkspacesNodeWorkspaceAgentContextRoute
+  '/workspaces/$node/$workspace/network': typeof WorkspacesNodeWorkspaceNetworkRoute
+  '/workspaces/$node/$workspace/settings': typeof WorkspacesNodeWorkspaceSettingsRoute
+  '/workspaces/$node/$workspace/setup': typeof WorkspacesNodeWorkspaceSetupRoute
+  '/workspaces/$node/$workspace/': typeof WorkspacesNodeWorkspaceIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/'
+  fullPaths:
+    | '/'
+    | '/help/passkey-replacement'
+    | '/settings/activity'
+    | '/settings/agent-defaults'
+    | '/settings/approvals'
+    | '/settings/machines'
+    | '/settings/safety'
+    | '/approvals/'
+    | '/machines/'
+    | '/models/'
+    | '/settings/'
+    | '/workspaces/'
+    | '/workspaces/$node/$workspace'
+    | '/workspaces/$node/$workspace/agent-context'
+    | '/workspaces/$node/$workspace/network'
+    | '/workspaces/$node/$workspace/settings'
+    | '/workspaces/$node/$workspace/setup'
+    | '/workspaces/$node/$workspace/'
   fileRoutesByTo: FileRoutesByTo
-  to: '/'
-  id: '__root__' | '/'
+  to:
+    | '/'
+    | '/help/passkey-replacement'
+    | '/settings/activity'
+    | '/settings/agent-defaults'
+    | '/settings/approvals'
+    | '/settings/machines'
+    | '/settings/safety'
+    | '/approvals'
+    | '/machines'
+    | '/models'
+    | '/settings'
+    | '/workspaces'
+    | '/workspaces/$node/$workspace/agent-context'
+    | '/workspaces/$node/$workspace/network'
+    | '/workspaces/$node/$workspace/settings'
+    | '/workspaces/$node/$workspace/setup'
+    | '/workspaces/$node/$workspace'
+  id:
+    | '__root__'
+    | '/'
+    | '/help/passkey-replacement'
+    | '/settings/activity'
+    | '/settings/agent-defaults'
+    | '/settings/approvals'
+    | '/settings/machines'
+    | '/settings/safety'
+    | '/approvals/'
+    | '/machines/'
+    | '/models/'
+    | '/settings/'
+    | '/workspaces/'
+    | '/workspaces/$node/$workspace'
+    | '/workspaces/$node/$workspace/agent-context'
+    | '/workspaces/$node/$workspace/network'
+    | '/workspaces/$node/$workspace/settings'
+    | '/workspaces/$node/$workspace/setup'
+    | '/workspaces/$node/$workspace/'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  HelpPasskeyReplacementRoute: typeof HelpPasskeyReplacementRoute
+  SettingsActivityRoute: typeof SettingsActivityRoute
+  SettingsAgentDefaultsRoute: typeof SettingsAgentDefaultsRoute
+  SettingsApprovalsRoute: typeof SettingsApprovalsRoute
+  SettingsMachinesRoute: typeof SettingsMachinesRoute
+  SettingsSafetyRoute: typeof SettingsSafetyRoute
+  ApprovalsIndexRoute: typeof ApprovalsIndexRoute
+  MachinesIndexRoute: typeof MachinesIndexRoute
+  ModelsIndexRoute: typeof ModelsIndexRoute
+  SettingsIndexRoute: typeof SettingsIndexRoute
+  WorkspacesIndexRoute: typeof WorkspacesIndexRoute
+  WorkspacesNodeWorkspaceRoute: typeof WorkspacesNodeWorkspaceRouteWithChildren
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +271,165 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/approvals/': {
+      id: '/approvals/'
+      path: '/approvals'
+      fullPath: '/approvals/'
+      preLoaderRoute: typeof ApprovalsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/help/passkey-replacement': {
+      id: '/help/passkey-replacement'
+      path: '/help/passkey-replacement'
+      fullPath: '/help/passkey-replacement'
+      preLoaderRoute: typeof HelpPasskeyReplacementRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/machines/': {
+      id: '/machines/'
+      path: '/machines'
+      fullPath: '/machines/'
+      preLoaderRoute: typeof MachinesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/models/': {
+      id: '/models/'
+      path: '/models'
+      fullPath: '/models/'
+      preLoaderRoute: typeof ModelsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/': {
+      id: '/settings/'
+      path: '/settings'
+      fullPath: '/settings/'
+      preLoaderRoute: typeof SettingsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/activity': {
+      id: '/settings/activity'
+      path: '/settings/activity'
+      fullPath: '/settings/activity'
+      preLoaderRoute: typeof SettingsActivityRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/agent-defaults': {
+      id: '/settings/agent-defaults'
+      path: '/settings/agent-defaults'
+      fullPath: '/settings/agent-defaults'
+      preLoaderRoute: typeof SettingsAgentDefaultsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/approvals': {
+      id: '/settings/approvals'
+      path: '/settings/approvals'
+      fullPath: '/settings/approvals'
+      preLoaderRoute: typeof SettingsApprovalsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/machines': {
+      id: '/settings/machines'
+      path: '/settings/machines'
+      fullPath: '/settings/machines'
+      preLoaderRoute: typeof SettingsMachinesRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/settings/safety': {
+      id: '/settings/safety'
+      path: '/settings/safety'
+      fullPath: '/settings/safety'
+      preLoaderRoute: typeof SettingsSafetyRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/workspaces/': {
+      id: '/workspaces/'
+      path: '/workspaces'
+      fullPath: '/workspaces/'
+      preLoaderRoute: typeof WorkspacesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/workspaces/$node/$workspace': {
+      id: '/workspaces/$node/$workspace'
+      path: '/workspaces/$node/$workspace'
+      fullPath: '/workspaces/$node/$workspace'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/workspaces/$node/$workspace/': {
+      id: '/workspaces/$node/$workspace/'
+      path: '/'
+      fullPath: '/workspaces/$node/$workspace/'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceIndexRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
+    '/workspaces/$node/$workspace/agent-context': {
+      id: '/workspaces/$node/$workspace/agent-context'
+      path: '/agent-context'
+      fullPath: '/workspaces/$node/$workspace/agent-context'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceAgentContextRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
+    '/workspaces/$node/$workspace/network': {
+      id: '/workspaces/$node/$workspace/network'
+      path: '/network'
+      fullPath: '/workspaces/$node/$workspace/network'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceNetworkRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
+    '/workspaces/$node/$workspace/settings': {
+      id: '/workspaces/$node/$workspace/settings'
+      path: '/settings'
+      fullPath: '/workspaces/$node/$workspace/settings'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceSettingsRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
+    '/workspaces/$node/$workspace/setup': {
+      id: '/workspaces/$node/$workspace/setup'
+      path: '/setup'
+      fullPath: '/workspaces/$node/$workspace/setup'
+      preLoaderRoute: typeof WorkspacesNodeWorkspaceSetupRouteImport
+      parentRoute: typeof WorkspacesNodeWorkspaceRoute
+    }
   }
 }
 
+interface WorkspacesNodeWorkspaceRouteChildren {
+  WorkspacesNodeWorkspaceAgentContextRoute: typeof WorkspacesNodeWorkspaceAgentContextRoute
+  WorkspacesNodeWorkspaceNetworkRoute: typeof WorkspacesNodeWorkspaceNetworkRoute
+  WorkspacesNodeWorkspaceSettingsRoute: typeof WorkspacesNodeWorkspaceSettingsRoute
+  WorkspacesNodeWorkspaceSetupRoute: typeof WorkspacesNodeWorkspaceSetupRoute
+  WorkspacesNodeWorkspaceIndexRoute: typeof WorkspacesNodeWorkspaceIndexRoute
+}
+
+const WorkspacesNodeWorkspaceRouteChildren: WorkspacesNodeWorkspaceRouteChildren =
+  {
+    WorkspacesNodeWorkspaceAgentContextRoute:
+      WorkspacesNodeWorkspaceAgentContextRoute,
+    WorkspacesNodeWorkspaceNetworkRoute: WorkspacesNodeWorkspaceNetworkRoute,
+    WorkspacesNodeWorkspaceSettingsRoute: WorkspacesNodeWorkspaceSettingsRoute,
+    WorkspacesNodeWorkspaceSetupRoute: WorkspacesNodeWorkspaceSetupRoute,
+    WorkspacesNodeWorkspaceIndexRoute: WorkspacesNodeWorkspaceIndexRoute,
+  }
+
+const WorkspacesNodeWorkspaceRouteWithChildren =
+  WorkspacesNodeWorkspaceRoute._addFileChildren(
+    WorkspacesNodeWorkspaceRouteChildren,
+  )
+
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  HelpPasskeyReplacementRoute: HelpPasskeyReplacementRoute,
+  SettingsActivityRoute: SettingsActivityRoute,
+  SettingsAgentDefaultsRoute: SettingsAgentDefaultsRoute,
+  SettingsApprovalsRoute: SettingsApprovalsRoute,
+  SettingsMachinesRoute: SettingsMachinesRoute,
+  SettingsSafetyRoute: SettingsSafetyRoute,
+  ApprovalsIndexRoute: ApprovalsIndexRoute,
+  MachinesIndexRoute: MachinesIndexRoute,
+  ModelsIndexRoute: ModelsIndexRoute,
+  SettingsIndexRoute: SettingsIndexRoute,
+  WorkspacesIndexRoute: WorkspacesIndexRoute,
+  WorkspacesNodeWorkspaceRoute: WorkspacesNodeWorkspaceRouteWithChildren,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

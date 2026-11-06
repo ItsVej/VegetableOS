@@ -1,0 +1,25 @@
+**CLEAN REVIEW apart from the live bench evidence and the T2 adapter merge requirement.**
+
+## What I ran (this host, worktree `t3-52efb647`, commit `9d9e8b5`)
+- `CARGO_INCREMENTAL=0 cargo test -p veg-node --locked --offline` passed: 136 unit tests plus 16 and 2 in other test binaries. That includes the new `garm::tests::github_failures_retry_only_transport_and_server_errors`.
+- `python3 deploy/garm/test_provider.py` passed (1 test).
+- I checked the pinned GARM v0.2.1 source in `/tmp/vob-garm-source` to confirm that `--runner-bootstrap-timeout` exists on `scaleset add`, counts minutes and defaults to 20 (`cmd/garm-cli/cmd/scalesets.go:557`).
+
+## Round 2 items
+| Item | Result |
+|---|---|
+| **H1** | **Fixed.** `crates/veg-node/src/garm.rs:124-131` now accepts `extra_specs` only when it is null, `{}`, or an object whose only key is `runner_install_template`. A second key, any other key, an array or a string is refused, and the unit tests at `garm.rs:409-431` cover each case. The T2 contract in `deploy/garm/README.md:119-125` says the field carries the MetadataURL and **instance token**, and that T2 must drop it and never forward `extra_specs`, run the wrapper or put it in guest startup data. It also says T2 must treat an expired token, or a 401/403 from GARM, as a clean create failure with nothing logged. The admission service logs only the refusal reason (`garm.rs:341`), never the request body, so the token can't leak into the journal. `bench.py:22-23` now requires the live fixture to have the real `runner_install_template` key, so the bench fixture can't hide this bug the way it could before. |
+| **L-a** | **Fixed.** `github_response` (`garm.rs:103-118`) returns `QUEUE:` (429) when the transport fails (status 000), on a 5xx, when the status is missing or unreadable, and when curl fails with a status below 400 (a timeout or the size cap partway through a 200). A 401, 403, 404 or any other non-200 stays a permanent 403. A spawn, stdin or wait failure is also `QUEUE:`. `--fail` together with `--write-out` still prints the status code. Splitting the output on the last newline handles an empty body. |
+| **L-b** | **Fixed.** `provider.sh:18-36` puts a single 300-second limit on the whole retry loop. The lock wait (`flock -w`), the curl `--max-time` and the sleep are all clamped to the time remaining, and the deadline is checked again after each wait. The script runs under `set -euo pipefail` with a bash shebang, so `SECONDS` works and a lock or curl timeout fails closed. The README sets the bootstrap timeout to 20 minutes and makes T2 check token expiry before delivering the JIT config. |
+| **L-c** | **Fixed.** The fake fallback assertion is gone. The new sustained-429 test (`test_provider.py:71-75`) can't pass by accident: if its `"SECONDS + 300"` replacement ever stopped matching, the 10-second subprocess timeout would fail the test. The README wording now matches (`:188-189`, `:212`). |
+
+## Regressions
+None found. Organisation URLs are still refused, and the allowlist, the exact pool ID and JIT check, the image fingerprint and SSH/debug checks, the profile drift check and the memory/storage queueing are unchanged.
+
+## Optional, non-blocking
+- A rate-limit reply from GitHub (403 or 429) is still a permanent refusal. That is what round 2 asked for (keep 403 permanent), but if a burst ever hits the rate limit, treating a GitHub 429 as `QUEUE:` would be nicer.
+- `bench.py:22` raises a `TypeError` if a fixture has `"extra_specs": null`. It still fails closed, just with a stack trace instead of a clear message.
+
+## Still required
+- Live bench evidence: SELinux and Quadlet behaviour, a sustained wait, JIT expiry and cancellation, restart recovery, and the manual fallback, run with a fixture captured from real GARM.
+- The T2 adapter has to meet the README contract, which `check.sh` already blocks on.

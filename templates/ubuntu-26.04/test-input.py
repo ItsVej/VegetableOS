@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 
+
 root = pathlib.Path(__file__).resolve().parents[2]
 artifacts = root / 'target/template'
 out = pathlib.Path(sys.argv[1])
@@ -26,6 +27,7 @@ try:
     shutil.copyfile(artifacts / 'artifacts.json', stage / 'artifacts.json')
     for name in ('smoke.py', 'tools.json', 'THIRD_PARTY_NOTICES.md'):
         shutil.copyfile(root / 'templates/ubuntu-26.04' / name, stage / name)
+    shutil.copyfile(root / 'xtask/itest/public-credential-artifacts.json', stage / 'public-credential-artifacts.json')
     assert hashlib.sha256((stage / 'tools.json').read_bytes()).hexdigest() == record['tools_sha256']
     # Project-local fixture comes from the same committed npm locks, never from
     # the installed global modules. Transport only; not shipped in the image.
@@ -37,6 +39,11 @@ try:
             with source.open('rb') as stream:
                 assert hashlib.file_digest(stream, 'sha256').hexdigest() == artifact['sha256']
             shutil.copyfile(source, stage / artifact['name'])
+    if (artifacts / 'codex-recipe').is_dir():
+        recipe = root / 'recipes/codex'
+        shutil.copytree(root / 'target/template/codex-recipe', stage / 'recipe-input')
+        shutil.copyfile(recipe / 'manifest.json', stage / 'recipe-input/manifest.json')
+        shutil.copyfile(recipe / 'manifest.sha256', stage / 'recipe.sha256')
     if sys.argv[2:] in (['--guest-mcp'], ['--workspace'], ['--restore'], ['--containment'], ['--egress'], ['--owner-plane'], ['--t3-access']):
         shutil.copyfile(root / 'xtask/itest/worktree-guest.sh', stage / 'worktree-guest.sh')
         binaries = {}
@@ -49,6 +56,10 @@ try:
                 source = root / 'image/rootfs/usr/lib/systemd/system' / source_name
                 shutil.copyfile(source, stage / dest)
                 binaries[dest] = hashlib.sha256(source.read_bytes()).hexdigest()
+        if sys.argv[2:] in (['--egress'], ['--restore'], ['--workspace'], ['--containment'], ['--t3-access']):
+            for source in (root / 'target/debug/veg-broker', root / 'xtask/itest/broker-fixture.sh'):
+                shutil.copyfile(source, stage / source.name)
+                binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
         if sys.argv[2:] == ['--guest-mcp']:
             for source in (root / 'target/debug/veg-broker', root / 'xtask/itest/guest-mcp.py'):
                 shutil.copyfile(source, stage / source.name)
@@ -91,12 +102,28 @@ try:
                 source = root / 'target/debug' / name
                 shutil.copyfile(source, stage / name)
                 binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+            source = root / 'image/rootfs/usr/lib/systemd/system-generators/vegetableos-node-control'
+            shutil.copyfile(source, stage / 'node-control-generator')
+            binaries['node-control-generator'] = hashlib.sha256(source.read_bytes()).hexdigest()
+            source = pathlib.Path((out / 'hub-http-test-path').read_text())
+            assert source.is_file() and os.access(source, os.X_OK)
+            shutil.copyfile(source, stage / 'hub-http-tests')
+            binaries['hub-http-tests'] = hashlib.sha256(source.read_bytes()).hexdigest()
+            units = root / 'image/rootfs/usr/lib/systemd/system'
+            for name in ('vegetableos-ledger-export.service', 'vegetableos-hub.service', 'vegetableos-hub-prepare.service',
+                         'vegetableos-node-control.socket', 'vegetableos-node-control@.service'):
+                source = units / name
+                shutil.copyfile(source, stage / name)
+                binaries[name] = hashlib.sha256(source.read_bytes()).hexdigest()
+            source = root / 'image/rootfs/usr/lib/sysusers.d/vegetableos-hub.conf'
+            shutil.copyfile(source, stage / source.name)
+            binaries[source.name] = hashlib.sha256(source.read_bytes()).hexdigest()
         (stage / 'test-binaries.json').write_text(json.dumps(binaries))
     else:
         assert not sys.argv[2:]
     # The runtime image exceeds mke2fs -d's large-file population limit in the
     # pinned suite image. Use a normal filesystem copy inside offline Docker.
-    size = sum(f.stat().st_size for f in stage.iterdir()) + 256 * 1024 * 1024
+    size = sum(f.stat().st_size for f in stage.rglob('*') if f.is_file()) + 256 * 1024 * 1024
     size = (size + 4095) // 4096 * 4096
     with (out / 'template-input.raw').open('xb') as stream:
         stream.truncate(size)
@@ -107,7 +134,7 @@ try:
                     'mkfs.ext4 -q -F -b 4096 /work/template-input.raw; '
                     'mkdir /transport; loop=$(losetup --find --show /work/template-input.raw); '
                     "trap 'umount /transport 2>/dev/null || :; losetup -d \"$loop\"' EXIT; "
-                    'mount "$loop" /transport; cp /work/input-stage/* /transport/; '
+                    'mount "$loop" /transport; cp -a /work/input-stage/. /transport/; '
                     'umount /transport; losetup -d "$loop"; trap - EXIT; '
                     'chown "$OWNER" /work/template-input.raw'], check=True)
 finally:

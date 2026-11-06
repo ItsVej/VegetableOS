@@ -21,7 +21,7 @@ fn hub_runs_once_and_preserves_only_private_destinations() {
     assert_eq!(fs::read_to_string(dir.path().join(RESULT)).unwrap(), "ok\n");
     assert!(!dir.path().join(PENDING).exists());
     for p in [
-        "var/roothome/.ssh/authorized_keys",
+        "var/home/owner/.ssh/authorized_keys",
         "etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection",
     ] {
         assert_eq!(
@@ -47,6 +47,26 @@ fn hub_runs_once_and_preserves_only_private_destinations() {
             .any(|c| c.contains("veg-node") && c.contains("--defer-services"))
     );
     assert!(!commands.join("\n").contains("FAKE-Secret-WIFI"));
+    assert!(
+        !dir.path()
+            .join("var/roothome/.ssh/authorized_keys")
+            .exists()
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c == "usermod [\"--lock\", \"root\"]")
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c.contains("useradd") && c.contains("/usr/bin/fish") && c.contains("wheel"))
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|c| c == "chown [\"-R\", \"owner:owner\", \"/var/home/owner/.ssh\"]")
+    );
     assert!(
         commands
             .iter()
@@ -434,5 +454,222 @@ fn interrupted_fleet_handoff_removes_every_staging_destination_without_reapply()
             assert!(!dir.path().join(PENDING).exists());
             assert_eq!(fs::read_to_string(&dest).unwrap(), "FAKE-published");
         }
+    }
+}
+
+#[test]
+fn verified_setup_config_enables_only_matching_bytes() {
+    for matches in [true, false] {
+        let text = format!(
+            "{CONFIG}\n[cloudflare]\ntunnel_id='00000000-0000-0000-0000-000000000000'\ncredentials_json='{{\"AccountTag\":\"00000000000000000000000000000000\",\"TunnelID\":\"00000000-0000-0000-0000-000000000000\",\"TunnelSecret\":\"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=\"}}'\nssh_hostname='ssh.example.invalid'\naccess_team='fake-team'\naccess_aud='{}'\n",
+            "a".repeat(64)
+        );
+        let mut config = InstallConfig::parse(&text).unwrap();
+        let hub = config.cloudflare.as_mut().unwrap();
+        let rendered = veg_common::tunnel::from_hub(hub);
+        hub.access_verification = Some(veg_common::install_config::AccessVerification {
+            config_sha256: veg_common::tunnel::digest(rendered.as_bytes()),
+            verified_at: 1,
+            owner_policy: true,
+            ui_redirect: true,
+            ssh_redirect: true,
+        });
+        let record = hub.access_verification.as_ref().unwrap();
+        let dir = prepare(&format!(
+            "{text}\n[cloudflare.access_verification]\nconfig_sha256='{}'\nverified_at=1\nowner_policy=true\nui_redirect=true\nssh_redirect=true\n",
+            record.config_sha256
+        ));
+        let mut enabled = false;
+        consume(dir.path(), |cmd, args| {
+            if cmd == "veg-node" {
+                private_write(
+                    &dir.path().join("etc/cloudflared/config.yml"),
+                    if matches { &rendered } else { "changed" },
+                )
+                .unwrap();
+            }
+            enabled |= cmd == "systemctl" && args == ["enable", "vegetableos-cloudflared.service"];
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(enabled, matches);
+        assert_eq!(
+            dir.path()
+                .join("etc/cloudflared/ACCESS-POLICY-VERIFIED")
+                .exists(),
+            matches
+        );
+        if matches {
+            assert_eq!(
+                fs::read(dir.path().join("etc/cloudflared/ACCESS-POLICY-VERIFIED")).unwrap(),
+                rendered.as_bytes()
+            );
+        }
+    }
+}
+
+#[test]
+fn automatic_pool_requires_installer_identity_and_propagates_refusal() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(automatic_pool(dir.path(), |_, _| panic!("no marker")).is_err());
+    private_write(&dir.path().join(POOL_CREATED), "vegetableos-pool").unwrap();
+    assert!(automatic_pool(dir.path(), |_, _| panic!("invalid marker")).is_err());
+    private_write(
+        &dir.path().join(POOL_CREATED),
+        "00000000-0000-4000-8000-000000000001\n",
+    )
+    .unwrap();
+    let mut calls = Vec::new();
+    automatic_pool(dir.path(), |cmd, args| {
+        calls.push(format!("{cmd} {}", args.join(" ")));
+        Ok(())
+    })
+    .unwrap();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(calls[0], "veg-node incus-fence");
+    assert_eq!(calls[1], "systemctl start incus.service");
+    assert!(
+        calls[2].ends_with("--device /dev/disk/by-partuuid/00000000-0000-4000-8000-000000000001")
+    );
+    assert!(
+        automatic_pool(dir.path(), |cmd, args| {
+            assert_eq!((cmd, args), ("veg-node", ["incus-fence"].as_slice()));
+            Err("invalid fence")
+        })
+        .is_err()
+    );
+    let mut admitted = false;
+    assert!(
+        automatic_pool(dir.path(), |_, args| {
+            admitted |= args == ["pool", "admit"];
+            if args.contains(&"ensure") {
+                Err("signatures")
+            } else {
+                Ok(())
+            }
+        })
+        .is_err()
+    );
+    assert!(!admitted);
+}
+
+#[test]
+fn bootstrap_config_is_written_privately() {
+    let fixture = include_str!("../../../../xtask/itest/installer/fixture-s9.toml");
+    let mut config = InstallConfig::parse(fixture).unwrap();
+    let bootstrap = veg_common::bootstrap::Bootstrap {
+        hash: [42; 32],
+        expires: u64::MAX,
+    };
+    config.cloudflare.as_mut().unwrap().owner_bootstrap = Some(bootstrap.clone());
+    let dir = tempfile::tempdir().unwrap();
+    apply(&config, dir.path(), &mut |_, _| Ok(())).unwrap();
+    assert!(
+        !dir.path()
+            .join("etc/vegetableos/owner-bootstrap.json")
+            .exists()
+    );
+    let path = dir.path().join("var/lib/vegetableos/owner-bootstrap.json");
+    assert_eq!(
+        fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let written: veg_common::bootstrap::Bootstrap =
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(written.hash, bootstrap.hash);
+    assert_eq!(written.expires, bootstrap.expires);
+}
+
+fn operator_identity_config() -> String {
+    let text = format!(
+        "{CONFIG}\n[cloudflare.operator_access]\naccess_client_id = 'synthetic.access'\naccess_client_secret = '{}'\n[cloudflare.operator_access.access]\nhostname = 'vegos.example.com'\nteam = 'test'\naudience = '{}'\nemail = 'owner@example.com'\n",
+        "b".repeat(64),
+        "a".repeat(64)
+    );
+    let cloudflare = include_str!("../../../veg-common/tests/fixtures/fleet-v2.toml")
+        .split_once("[hub]")
+        .unwrap()
+        .1;
+    let text = text.replace(
+        "[cloudflare.operator_access]",
+        &format!("[cloudflare]{cloudflare}\n[cloudflare.operator_access]"),
+    );
+    let text = format!(
+        "{}\n[cloudflare.owner_access]\nhostname='vegos.example.com'\nteam='test'\naudience='{}'\nemail='owner@example.com'\n",
+        text.replace("fake-t18-team", "test"),
+        "d".repeat(64)
+    );
+    let mut input = InstallConfig::parse(&text).unwrap();
+    let cf = input.cloudflare.as_mut().unwrap();
+    cf.access_verification = Some(veg_common::install_config::AccessVerification {
+        config_sha256: veg_common::tunnel::digest(veg_common::tunnel::from_hub(cf).as_bytes()),
+        verified_at: 1,
+        owner_policy: true,
+        ui_redirect: true,
+        ssh_redirect: true,
+    });
+    let text = format!(
+        "{text}\n[cloudflare.access_verification]\nconfig_sha256='{}'\nverified_at=1\nowner_policy=true\nui_redirect=true\nssh_redirect=true\n",
+        cf.access_verification.as_ref().unwrap().config_sha256
+    );
+    text
+}
+#[test]
+fn legacy_verified_media_keep_public_mcp_route_without_importing_secret() {
+    let text = operator_identity_config();
+    for verified in [true, false] {
+        let text = if verified {
+            text.clone()
+        } else {
+            text.split("[cloudflare.access_verification]")
+                .next()
+                .unwrap()
+                .to_owned()
+        };
+        let dir = prepare(&text);
+        let mut ssh_requeued = false;
+        let mut tunnel_enabled = false;
+        consume(dir.path(), |cmd, args| {
+            assert!(!args.join(" ").contains(&"b".repeat(64)));
+            if cmd == "veg-node" {
+                let owner: veg_common::install_config::OwnerAccess = serde_json::from_slice(
+                    &fs::read(dir.path().join("etc/vegetableos/owner-access.json")).unwrap(),
+                )
+                .unwrap();
+                let mcp = veg_common::tunnel::installed_mcp(
+                    &dir.path().join("etc/vegetableos/fleet-mcp.json"),
+                    Some(&owner),
+                )
+                .unwrap();
+                assert_eq!(mcp, Some("a".repeat(64)));
+                let input = InstallConfig::parse(&text).unwrap();
+                fs::write(
+                    dir.path().join("etc/cloudflared/config.yml"),
+                    veg_common::tunnel::from_hub(input.cloudflare.as_ref().unwrap()),
+                )
+                .unwrap();
+            }
+            assert_ne!(cmd, "veg-hub", "retired secret must never be imported");
+            if cmd == "systemctl" && args == ["--no-block", "start", "sshd.service"] {
+                ssh_requeued = true;
+            }
+            if cmd == "systemctl" && args == ["enable", "vegetableos-cloudflared.service"] {
+                tunnel_enabled = true;
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert!(ssh_requeued);
+        assert_eq!(tunnel_enabled, verified);
+        assert_eq!(
+            fs::read_to_string(dir.path().join(RESULT)).unwrap().trim(),
+            "ok"
+        );
+        assert!(
+            !dir.path()
+                .join("etc/vegetableos/operator-access.pending.json")
+                .exists()
+        );
+        assert!(!dir.path().join(PENDING).exists());
     }
 }

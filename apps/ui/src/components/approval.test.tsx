@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
 import { webcrypto } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axe from "axe-core";
 import type { Pending } from "@/lib/api";
@@ -23,11 +23,13 @@ async function pending(): Promise<Pending> {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  window.localStorage.clear();
 });
 it("renders canonical fields and hostile strings inert", async () => {
   const value = await pending();
   const { container } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
-  expect(screen.getByText("node-a")).toBeVisible();
+  fireEvent.click(screen.getByText("Technical details"));
+  expect(screen.getAllByText("node-a")[0]).toBeVisible();
   expect(await screen.findByText(value.digest)).toBeVisible();
   expect(container.querySelector("img,script")).toBeNull();
   expect((await axe.run(container, { rules: { "color-contrast": { enabled: false } } })).violations).toEqual(
@@ -45,8 +47,10 @@ it("refuses a digest mismatch before credentials or relay", async () => {
       submit={submit}
     />,
   );
+  expect(await screen.findByRole("alert")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Digest mismatch");
   fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
-  expect((await screen.findAllByRole("alert"))[0]).toHaveTextContent("Digest mismatch");
+  expect(await screen.findByText(/^Error: Digest mismatch/)).toBeVisible();
   expect(get).not.toHaveBeenCalled();
   expect(submit).not.toHaveBeenCalled();
 });
@@ -77,17 +81,22 @@ beforeAll(() => {
 it("panic is one-way and requires confirmation; cancellation restores focus", async () => {
   const run = vi.fn().mockResolvedValue({ contained: true });
   render(<Panic run={run} />);
-  const trigger = screen.getByRole("button", { name: "Frost entire garden" });
+  const trigger = screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!;
   fireEvent.click(trigger);
   expect(run).not.toHaveBeenCalled();
+  expect(screen.getByRole("alertdialog")).toHaveTextContent("Thawing needs your passkey");
   expect(screen.getByRole("alertdialog")).toHaveTextContent("no automatic rollback");
   await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
+  fireEvent.keyDown(screen.getByRole("button", { name: "Cancel" }), { key: "Tab", shiftKey: true });
+  expect(screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!).toHaveFocus();
+  fireEvent.keyDown(screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!, { key: "Tab" });
+  expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   await waitFor(() => expect(trigger).toHaveFocus());
   fireEvent.click(trigger);
-  fireEvent.click(screen.getByRole("button", { name: "Confirm frost" }));
+  fireEvent.click(screen.getAllByRole("button", { name: "Frost everything" }).at(-1)!);
   await waitFor(() => expect(run).toHaveBeenCalledOnce());
-  expect(await screen.findByRole("status")).toHaveTextContent("contained");
+  expect(await screen.findByRole("status")).toHaveTextContent("Frost requested");
   expect(screen.getByRole("status")).toHaveFocus();
 });
 
@@ -118,8 +127,9 @@ it("makes bidi, zero-width, controls and separators visible without changing the
   const digest = hex(await operationDigest(operation));
   render(<ApprovalScreen pending={{ operation, digest }} credentialId="AQ" submit={vi.fn()} />);
   expect(screen.getByRole("note")).toHaveTextContent("invisible");
-  expect(screen.getByText(String.raw`repo\u{202E}txt\u{200B}`)).toBeVisible();
-  expect(screen.getByText(String.raw`a\u{FEFF}b\u{0001}\u{2028}\u{2065}`)).toBeVisible();
+  expect(screen.getAllByText(/repo\\u\{202E\}txt\\u\{200B\}/)[0]).toBeVisible();
+  expect(screen.getAllByText(/a\\u\{FEFF\}b\\u\{0001\}\\u\{2028\}\\u\{2065\}/)[0]).toBeVisible();
+  fireEvent.click(screen.getByText("Technical details"));
   expect(await screen.findByText(digest)).toBeVisible();
 });
 
@@ -140,8 +150,9 @@ it.each([
     chars,
     (c) => `\\u{${c.codePointAt(0)?.toString(16).toUpperCase().padStart(4, "0")}}`,
   ).join("");
-  expect(screen.getByText(`a${escaped}b`)).toBeVisible();
+  expect(screen.getByText(`value: a${escaped}b`)).toBeVisible();
   expect(screen.getByRole("note")).toHaveTextContent("Warning");
+  fireEvent.click(screen.getByText("Technical details"));
   expect(await screen.findByText(digest)).toBeVisible();
   expect(hex(await operationDigest(operation))).toBe(digest);
 });
@@ -155,10 +166,12 @@ it("escapes every non-printable-ASCII identifier but preserves ordinary Unicode 
   const operation = { ...op, kind: "thawé", node: "node-é", target: "repo-é", parameters: { keyé: "café" } };
   const digest = hex(await operationDigest(operation));
   render(<ApprovalScreen pending={{ operation, digest }} credentialId="AQ" submit={vi.fn()} />);
-  for (const text of ["thaw", "node-", "repo-"]) expect(screen.getByText(`${text}\\u{00E9}`)).toBeVisible();
-  expect(screen.getByText("Parameter: key\\u{00E9}")).toBeVisible();
-  expect(screen.getByText("café")).toBeVisible();
+  const summary = document.querySelector(".change-summary")!;
+  for (const value of ["thaw\\u{00E9}", "repo-\\u{00E9}", "key\\u{00E9}", "café"])
+    expect(summary).toHaveTextContent(value);
+  expect(screen.getAllByText("node-\\u{00E9}")[0]).toBeVisible();
   expect(screen.getByRole("note")).toBeVisible();
+  fireEvent.click(screen.getByText("Technical details"));
   expect(await screen.findByText(digest)).toBeVisible();
 });
 
@@ -182,9 +195,677 @@ it("shows raw expiry, local time and a refreshing remaining-minute count", async
     act(() => vi.advanceTimersByTime(60000));
     expect(expiry).toHaveTextContent("4.0 minutes remaining");
     act(() => vi.advanceTimersByTime(300000));
-    expect(expiry).toHaveTextContent("0.0 minutes remaining");
+    expect(screen.getByRole("status")).toHaveTextContent("This request expired");
+    expect(screen.getByRole("link", { name: "Verify machine node-a" })).toHaveAttribute("href", "/machines");
+    expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
     unmount();
   } finally {
     vi.useRealTimers();
   }
+});
+it("renders the complete node change-set diff and binds every field to the challenge", async () => {
+  const diff = JSON.stringify({
+    recipe: "rakazo",
+    recipe_digest: "a".repeat(64),
+    egress: ["exp.host:443"],
+    egress_expires_utc: 1800000000,
+    ports: [8080],
+    credential_types: ["broker-task-token"],
+    skills: [],
+  });
+  const operation = { ...op, kind: "change-set", target: "bot", parameters: { canonical_diff: diff } };
+  const value = { operation, digest: hex(await operationDigest(operation)) };
+  const { container } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
+  fireEvent.click(screen.getByText("Technical details"));
+  expect(container.textContent).toContain(diff);
+  expect(container.textContent).toContain("Allows outgoing traffic to exp.host:443 until");
+  expect(container.textContent).toContain("Existing shorter grants are kept");
+  await expect(verifiedChallenge(value)).resolves.toHaveLength(32);
+  await expect(
+    verifiedChallenge({
+      ...value,
+      operation: { ...operation, parameters: { canonical_diff: diff.replace("8080", "22") } },
+    }),
+  ).rejects.toThrow("Digest mismatch");
+});
+it("shows the new owner RP ID and origin before rotation", async () => {
+  const operation = {
+    ...op,
+    kind: "rotate-owner",
+    target: "owner",
+    parameters: { credential: "a".repeat(64), rp_id: "new.example.test", origin: "https://new.example.test" },
+  };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("region", { name: "New owner key" })).toBeVisible();
+  expect(screen.getByRole("region", { name: "New owner key" })).toHaveTextContent("new.example.test");
+  expect(screen.getByRole("region", { name: "New owner key" })).toHaveTextContent("https://new.example.test");
+});
+
+it("shows all widening fields and unknown fields above Approve with disclosures closed", async () => {
+  const diff = {
+    egress: ["api.example:443"],
+    egress_expires_utc: 1800000000,
+    ports: [8080],
+    credential_types: ["github-read"],
+    mcp: ["docs"],
+    skills: ["review"],
+    runtime: {
+      vcpu: 4,
+      memory_gib: 8,
+      disk_gib: 40,
+      bridge: "bot",
+      ingress_ports: [8080],
+      guest_docker_override: true,
+      reserved_address: "10.231.0.2",
+    },
+    bot: {
+      revision: 1,
+      manifest_sha256: "a".repeat(64),
+      configuration: {
+        guest_hostname: "bot.example.com",
+        agents: [{ id: "helper", role: "assistant", delegates: [] }],
+      },
+      configuration_sha256: "c".repeat(64),
+    },
+    provisioning: {
+      instance: "bot-shop",
+      template: "workspace",
+      fingerprint: "d".repeat(64),
+      current: null,
+      connector: "10.231.0.1",
+    },
+    future_field: { scope: "new" },
+    recipe: "web-tools",
+    recipe_digest: "a".repeat(64),
+    workspace: "shop",
+    absent: null,
+    empty: [],
+    blank: "",
+    previous: "b".repeat(64),
+  };
+  const operation = { ...op, kind: "change-set", parameters: { canonical_diff: JSON.stringify(diff) } };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  const approve = screen.getByRole("button", { name: "Approve with passkey" });
+  expect(container.querySelector("details")).not.toHaveAttribute("open");
+  for (const label of [
+    "Allows outgoing traffic to api.example:443 until",
+    "Existing shorter grants are kept",
+    "Opens port 8080",
+    "Grants the github-read credential",
+    "Enables MCP server docs",
+    "Installs skill review",
+    "vCPU: 4",
+    "Memory (GiB): 8",
+    "Disk (GiB): 40",
+    "Network bridge: Bot network",
+    "Ingress ports: 8080",
+    "Guest Docker override: Enabled",
+    "Reserved address: 10.231.0.2",
+    "Configures bot (revision: 1, manifest_sha256:",
+    "Provisions workspace (instance: bot-shop, template: workspace",
+    'future_field: {"scope":"new"}',
+    "Installs recipe web-tools (pinned version)",
+    "In workspace shop",
+  ]) {
+    const row = Array.from(container.querySelectorAll(".parameter-summary li")).find((row) =>
+      row.textContent?.includes(label),
+    )!;
+    expect(row).toBeVisible();
+    expect(row.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+  const summary = container.querySelector(".change-summary")!;
+  for (const key of ["absent", "empty", "blank", "previous", "recipe_digest"])
+    expect(summary).not.toHaveTextContent(key);
+  expect(summary.compareDocumentPosition(approve) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  fireEvent.click(screen.getByText("Technical details"));
+  const signed = screen.getByRole("region", { name: "Signed operation" });
+  for (const field of signed.querySelectorAll("dt, dd")) expect(field).toBeVisible();
+});
+
+it.each([
+  ["clear-pause", "task-one", {}, "Clears the pause for task-one"],
+  ["restore", "shop", { snapshot: "backup-1" }, "Restores workspace shop’s local disk"],
+  [
+    "egress",
+    "shop",
+    { host: "api.example.com", port: "443", expiry: "1800000000" },
+    "Allows outgoing traffic to api.example.com:443 until",
+  ],
+  [
+    "publish",
+    "shop",
+    { repo: "org/shop", branch: "refs/heads/main", expected_head: "a".repeat(40), new_head: "b".repeat(40) },
+    `Pushes ${"b".repeat(40)} to refs/heads/main on org/shop`,
+  ],
+  [
+    "publish",
+    "shop",
+    {
+      repo: "org/shop",
+      branch: "refs/heads/feature",
+      expected_head: "0".repeat(40),
+      new_head: "c".repeat(40),
+    },
+    `Creates refs/heads/feature at ${"c".repeat(40)} on org/shop, only if it does not exist yet`,
+  ],
+  [
+    "publish",
+    "shop",
+    { repo: "org/shop", branch: "refs/heads/main", expected_head: "a".repeat(40), new_head: "0".repeat(40) },
+    "Deletes refs/heads/main on org/shop",
+  ],
+] as const)("summarizes %s in the default view", async (kind, target, parameters, expected) => {
+  const operation = { ...op, kind, target, parameters: parameters as Record<string, string> };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(container.querySelector("details")).not.toHaveAttribute("open");
+  const summary = container.querySelector(".change-summary")!;
+  expect(summary).toHaveTextContent(expected);
+  expect(summary).toBeVisible();
+  if (kind === "publish") {
+    if (parameters.expected_head !== "0".repeat(40))
+      expect(summary).toHaveTextContent(`Only if the branch is still at ${"a".repeat(40)}`);
+    else expect(summary).not.toHaveTextContent("still at");
+    // The sentence covers every publish field; no duplicate raw key rows.
+    expect(summary).not.toHaveTextContent("expected_head:");
+  }
+});
+it("only hides integrity fields in canonical change sets and thaw epoch", async () => {
+  const parameters = {
+    id: "future-id",
+    digest: "future-digest",
+    previous: "prior",
+    recipe_digest: "recipe",
+    epoch: "future-epoch",
+  };
+  const operation = { ...op, kind: "future-action", parameters };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  for (const [key, value] of Object.entries(parameters))
+    expect(container.querySelector(".change-summary")).toHaveTextContent(`${key}: ${value}`);
+});
+
+it("flags an unusual thaw target in the default view", async () => {
+  const operation = { ...op, kind: "thaw", target: "everything", parameters: { epoch: "ab".repeat(32) } };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".change-summary")).toHaveTextContent("Unusual target: everything");
+});
+
+it("shows each signed batch member by mapped name with ID fallback and all signed fields before approval", async () => {
+  const operation = {
+    ...op,
+    kind: "os-update",
+    node: "batch",
+    target: "fleet",
+    parameters: {
+      nodes: JSON.stringify(["node-a", "node-b"]),
+      version: "v2",
+      image_digest: `sha256:${"a".repeat(64)}`,
+      manifest_digest: "b".repeat(64),
+    },
+  };
+  const value = { operation, digest: hex(await operationDigest(operation)) };
+  const { container } = render(
+    <ApprovalScreen
+      pending={value}
+      credentialId="AQ"
+      submit={vi.fn()}
+      machineNames={(id) => (id === "node-a" ? "Carrot" : id)}
+    />,
+  );
+  const selection = screen.getByRole("region", { name: "OS update selection" });
+  expect(selection).toHaveTextContent("Carrot");
+  expect(selection).toHaveTextContent("node-a");
+  expect(selection).toHaveTextContent("node-b");
+  expect(selection).not.toHaveTextContent("This machine");
+  expect(screen.getByText("2 selected")).toBeVisible();
+  expect(container.querySelector("details")).toHaveAttribute("open");
+  expect(await screen.findByText(value.digest)).toBeVisible();
+});
+
+it("flags unusual OS update node and target", async () => {
+  const operation = {
+    ...op,
+    kind: "os-update",
+    node: "unexpected-node",
+    target: "unexpected-target",
+    parameters: { nodes: JSON.stringify(["node-a"]) },
+  };
+  const { container } = render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(container.querySelector(".deletion-warning")).toHaveTextContent(
+    "Unusual OS update node or target: unexpected-node / unexpected-target",
+  );
+});
+
+it("handles transport loss after dispatch as OUTCOME UNKNOWN and forbids re-signing", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  const submit = vi.fn().mockRejectedValue(new Error("Network timeout after dispatch"));
+  const value = await pending();
+  const onDismiss = vi.fn();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} onDismiss={onDismiss} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(screen.getByText(/It may have reached the machine and already changed its state/)).toBeVisible();
+  expect(screen.getByRole("link", { name: /Verify machine/ })).toBeVisible();
+  fireEvent.click(screen.getByText("Technical diagnostics"));
+  expect(screen.getByText(/Network timeout after dispatch/)).toBeVisible();
+  // No repeat signing button offered
+  expect(screen.queryByRole("button", { name: /Approve with passkey/ })).toBeNull();
+  // Dismiss is available
+  fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+  expect(onDismiss).toHaveBeenCalledOnce();
+});
+
+it("permits retry when signing is cancelled BEFORE dispatch without claiming outcome unknown", async () => {
+  const passkey = await import("@/lib/passkey");
+  const sign = vi
+    .spyOn(passkey, "signOperation")
+    .mockRejectedValueOnce(new Error("User cancelled passkey dialog"));
+  const submit = vi.fn();
+  const value = await pending();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  await waitFor(() => expect(sign).toHaveBeenCalledOnce());
+  expect(submit).not.toHaveBeenCalled();
+  expect(screen.getByRole("alert")).toHaveTextContent("User cancelled passkey dialog");
+  expect(screen.queryByText("OUTCOME UNKNOWN")).toBeNull();
+  // Re-sign button remains available
+  expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeEnabled();
+});
+
+it("persists outcome unknown advisory across remount/reload and reconciles explicitly", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  const submit = vi.fn().mockRejectedValue(new Error("Response connection reset by peer"));
+  const value = await pending();
+  const { unmount } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  const verifyLink = screen.getByRole("link", { name: /Verify machine/ });
+  expect(verifyLink).toBeVisible();
+
+  // Simulate navigating away / remounting with the same surviving queued request
+  unmount();
+  const freshSubmit = vi.fn();
+  const second = render(<ApprovalScreen pending={value} credentialId="AQ" submit={freshSubmit} />);
+
+  // Should immediately mount in OUTCOME UNKNOWN state; signing button is suppressed
+  expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(screen.queryByRole("button", { name: /Approve with passkey/ })).toBeNull();
+  expect(JSON.stringify(window.localStorage)).not.toContain("Response connection reset by peer");
+
+  // Owner acknowledgement never claims node verification or restores the signed request.
+  expect(screen.getByText("Result unconfirmed")).toBeVisible();
+  expect(screen.queryByText("Needs your passkey")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "I checked the machine’s state" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Canopy has not verified the result");
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+  expect(freshSubmit).not.toHaveBeenCalled();
+  second.unmount();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={freshSubmit} />);
+  expect(screen.getByRole("status")).toHaveTextContent("You marked this as checked");
+  expect(screen.getByRole("button", { name: "I checked the machine’s state" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+});
+
+it("saves the advisory before dispatch so reload during an in-flight request cannot invite re-signing", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  const submit = vi.fn(() => new Promise(() => {}));
+  const value = await pending();
+  const { unmount } = render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+  unmount();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+  const entries = Object.keys(localStorage).filter((key) => key.startsWith("veg-unknown-outcome:"));
+  expect(entries).toHaveLength(1);
+  expect(Object.keys(JSON.parse(localStorage.getItem(entries[0] ?? "") ?? "{}"))).toEqual([
+    "opId",
+    "digest",
+    "destination",
+    "recordedAt",
+  ]);
+});
+
+it("does not poison unrelated or new operations when an operation has an unknown outcome", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  const submitFail = vi.fn().mockRejectedValue(new Error("Timeout"));
+  const op1 = await pending();
+  const { unmount } = render(<ApprovalScreen pending={op1} credentialId="AQ" submit={submitFail} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  unmount();
+
+  // Now render an unrelated/new operation
+  const op2Raw = { ...op, id: Array(32).fill(2) };
+  const op2 = { operation: op2Raw, digest: hex(await operationDigest(op2Raw)) };
+  render(<ApprovalScreen pending={op2} credentialId="AQ" submit={vi.fn()} />);
+
+  // op2 must NOT be poisoned by op1's advisory
+  expect(screen.queryByText("OUTCOME UNKNOWN")).toBeNull();
+  expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeEnabled();
+});
+
+it("reports storage unavailability truthfully without claiming false persistence guarantee", async () => {
+  const passkey = await import("@/lib/passkey");
+  vi.spyOn(passkey, "signOperation").mockResolvedValue({
+    id: "pinned",
+    rawId: "AQ",
+    type: "public-key",
+    clientExtensionResults: {},
+    response: { clientDataJSON: "AA", authenticatorData: "AA", signature: "AA", userHandle: null },
+  });
+  vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    throw new Error("QuotaExceededError or security policy forbids storage");
+  });
+  const submit = vi.fn().mockRejectedValue(new Error("Lost connection"));
+  const value = await pending();
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={submit} />);
+  fireEvent.click(screen.getByRole("button", { name: "Approve with passkey" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(
+    screen.getByText(/Storage unavailable: this warning cannot be saved across browser reloads/),
+  ).toBeVisible();
+});
+
+it("handles corrupt storage safely by suppressing re-signing until verified", async () => {
+  const value = await pending();
+  const opIdHex = value.operation.id.map((b) => b.toString(16).padStart(2, "0")).join("");
+  window.localStorage.setItem(
+    `veg-unknown-outcome:${opIdHex}:${value.digest}:${value.operation.node}`,
+    "corrupt-json{",
+  );
+  render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent("OUTCOME UNKNOWN");
+  expect(screen.getByText(/Advisory storage is corrupt for this operation/)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Approve with passkey/ })).toBeNull();
+});
+
+it.each(["workspace-create", "model-route", "model-route-create"])(
+  "explains %s in plain language with exact technical details",
+  async (kind) => {
+    const workspace = JSON.stringify({
+      name: "shop",
+      size_gib: 64,
+      vcpu: 4,
+      memory_gib: 8,
+      template: "ubuntu-26.04-v1",
+    });
+    const operation = {
+      ...op,
+      kind: kind === "model-route-create" ? "model-route" : kind,
+      target: kind === "workspace-create" ? "shop" : "node",
+      parameters:
+        kind === "workspace-create"
+          ? { workspace, extra_signed_parameter: "Inspect this value too" }
+          : {
+              broker_config:
+                '{"route":"subscription","task_limit":{"tokens":1000000,"requests":100},"day_limit":{"tokens":10000000,"requests":1000},"models":["gpt-6.1-sol","claude-sonnet-4-5-20250929"],"max_input_tokens":131072,"max_output_tokens":131072}',
+              previous_digest: "a".repeat(64),
+              ...(kind === "model-route-create" ? { previous_state: "absent" } : {}),
+            },
+    };
+    const value = { operation, digest: hex(await operationDigest(operation)) };
+    render(<ApprovalScreen pending={value} credentialId="AQ" submit={vi.fn()} machineDisplayName="Carrot" />);
+    expect(
+      screen.getByRole("heading", {
+        name: kind === "workspace-create" ? "Create workspace shop" : "Connect models on Carrot",
+      }),
+    ).toBeVisible();
+    if (kind === "workspace-create") {
+      expect(
+        screen.getByText(
+          "Create workspace shop: 64 GiB disk, 4 CPU cores, 8 GiB memory, 15 GiB root disk, system version ubuntu-26.04-v1. T3 Connect: on",
+        ),
+      ).toBeVisible();
+      expect(screen.getAllByText("shop")[0]).toBeVisible();
+    } else {
+      expect(screen.getByText(/Turn on model routes for agents/)).toBeVisible();
+      expect(screen.getByText(/Models:/)).toHaveTextContent("claude-sonnet-4-5-20250929");
+      expect(screen.getByText(/Per request:/)).toHaveTextContent(
+        "131,072 input tokens and 131,072 output tokens",
+      );
+      if (kind === "model-route-create")
+        expect(
+          screen.getByText("Turn on model routes for agents: creates the model broker with these limits"),
+        ).toBeVisible();
+      else expect(screen.getByText(/Request limits stay in place/)).toBeVisible();
+    }
+    const details = screen.getByText("Technical details").closest("details");
+    if (kind === "workspace-create") {
+      expect(details?.textContent).toContain("Parameter: workspace.size_gib");
+      expect(details?.textContent).toContain(workspace);
+      expect(details?.textContent).toContain("Parameter: extra_signed_parameter");
+      expect(details?.textContent).toContain("Inspect this value too");
+    } else if ("broker_config" in operation.parameters)
+      expect(details?.textContent).toContain(operation.parameters.broker_config);
+  },
+);
+
+it.each([
+  ["{", "Invalid broker configuration"],
+  ["null", "Invalid broker limits"],
+  ['{"task_limit":{"tokens":-1}}', "Invalid broker limits"],
+  ['{"task_limit":{"tokens":"100"}}', "Invalid broker limits"],
+])("refuses invalid broker config %s before signing", async (broker_config, message) => {
+  const operation = { ...op, kind: "model-route", parameters: { broker_config } };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(screen.getByRole("alert")).toHaveTextContent(message);
+  expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
+});
+
+it("shows u64 broker limits exactly from canonical digits", async () => {
+  const broker_config =
+    '{"task_limit":{"tokens":18446744073709551615,"requests":9007199254740993},"day_limit":{"tokens":18446744073709551614,"requests":9007199254740995},"models":["gpt-6.1-sol"],"max_input_tokens":9007199254740997,"max_output_tokens":9007199254740999}';
+  const operation = { ...op, kind: "model-route", parameters: { broker_config } };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  const limits = screen.getByText(/Per request:/);
+  for (const exact of ["9,007,199,254,740,997", "9,007,199,254,740,999"])
+    expect(limits).toHaveTextContent(exact);
+  expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeVisible();
+  expect(screen.getByText("Technical details").closest("details")?.textContent).toContain(broker_config);
+});
+
+it.each([true, false])("explains T3 Connect approval before signing (%s)", async (enabled) => {
+  const operation = { ...op, kind: "t3-connect", target: "demo", parameters: { enabled: String(enabled) } };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByText(new RegExp(`${enabled ? "Enable" : "Disable"} T3 Connect for demo`)),
+  ).toHaveTextContent("Approval stops the workspace; start it again");
+  if (enabled) {
+    for (const text of [
+      "clerk.t3.codes",
+      "relay.t3.codes",
+      "github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com",
+      "api.github.com",
+      "registry.npmjs.org",
+      "t3.codes",
+      "198.41.192.0/24",
+      "198.41.200.0/24",
+      "10.231.0.1:5354",
+    ])
+      expect(screen.getByText(/Opens clerk/)).toHaveTextContent(text);
+    expect(screen.getByText(/Any process in this workspace/)).toBeVisible();
+  } else expect(screen.getByText(/This removes the T3 Connect network exceptions/)).toBeVisible();
+});
+it("explains irreversible workspace deletion and the local disk boundary", async () => {
+  const operation = {
+    ...op,
+    kind: "workspace-delete",
+    target: "demo",
+    parameters: { size: "64GiB", created_at: "2026-01-01T00:00:00Z" },
+  };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+      machineDisplayName="Carrot"
+    />,
+  );
+  expect(
+    screen.getByText(
+      "Permanently deletes workspace demo on Carrot: its VM, its /workspace disk and all its snapshots. This cannot be undone; snapshots and restore cannot bring it back. Pushed code, sent messages and spend are not affected.",
+    ),
+  ).toBeVisible();
+  expect(screen.getByText(/Permanently deletes workspace/)).toHaveClass("deletion-warning");
+  expect(screen.queryByText("workspace-delete: demo")).not.toBeInTheDocument();
+  expect(
+    screen.getByText(
+      new RegExp(`Size: 64GiB · Created: ${new Date("2026-01-01T00:00:00Z").toLocaleString()}`),
+    ),
+  ).toBeVisible();
+  expect(screen.getByText("2026-01-01T00:00:00Z")).toBeInTheDocument();
+});
+
+it("repository binding describes host staging without blanket publication authority", async () => {
+  const operation = {
+    ...op,
+    kind: "repository-bind",
+    target: "demo",
+    parameters: {
+      repository: "owner/repo",
+      repository_id: "42",
+      installation_id: "9",
+      default_branch: "main",
+    },
+  };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(
+    await screen.findByText(/Enables host staging after quota and configuration validation/),
+  ).toHaveTextContent("this does not approve every push");
+});
+it("shows the exact local-disk scope wording on a restore approval", async () => {
+  const operation = { ...op, kind: "restore", target: "demo", parameters: { snapshot: "clean-1" } };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(
+    screen.getByText(
+      "Restore brings back the local disk only. It cannot undo pushes, messages or spend. Review any prepared restore in Approvals.",
+    ),
+  ).toBeVisible();
+});
+
+it("shows whole-machine sizes and fixed creation mode in approval", async () => {
+  const operation = {
+    ...op,
+    kind: "workspace-create",
+    target: "demo",
+    parameters: {
+      workspace: JSON.stringify({
+        name: "demo",
+        template: "ubuntu-26.04-3.5.0",
+        size_gib: 350,
+        vcpu: 14,
+        memory_gib: 25,
+        t3_connect: false,
+        whole_machine: true,
+      }),
+    },
+  };
+  render(
+    <ApprovalScreen
+      pending={{ operation, digest: hex(await operationDigest(operation)) }}
+      credentialId="AQ"
+      submit={vi.fn()}
+    />,
+  );
+  expect(screen.getByText(/350 GiB disk, 14 CPU cores, 25 GiB memory, 15 GiB root disk/)).toHaveTextContent(
+    "whole machine, fixed sizes",
+  );
 });

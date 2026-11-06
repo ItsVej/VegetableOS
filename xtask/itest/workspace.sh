@@ -17,9 +17,11 @@ while read -r sha name; do echo "$sha  $name" | sha256sum -c -; done < <(jq -r '
 # VM's mount namespace changes; no image rebuild or physical-host mount occurs.
 mkdir /run/workspace-bin
 install -m 755 veg-node /run/workspace-bin/
+chcon --reference=/usr/bin/veg-node /run/workspace-bin/veg-node
 mount --bind /run/workspace-bin/veg-node /usr/bin/veg-node
 # Use the current node-local entry point; no owner CLI is installed.
 export PATH=/run/workspace-bin:/usr/sbin:/usr/bin
+source ./broker-fixture.sh
 systemctl start incus.service
 incus admin waitready --timeout=60
 ss --vsock --listen --processes --no-header
@@ -34,8 +36,23 @@ mapfile -t artifacts < <(jq -r '.artifacts[].file' artifacts.json)
 version=$(jq -r .template_version artifacts.json)
 incus image import "${artifacts[1]}" "${artifacts[0]}" --alias "ubuntu-26.04-$version"
 ss --vsock --listen --processes --no-header
-veg-node workspace create alpha
-veg-node workspace create alpha | grep 'already exists'
+veg-node workspace create alpha --size 2GiB
+[[ $(incus storage volume get workspaces custom/ws-alpha size) == 2GiB ]]
+if veg-node workspace create alpha --size 4GiB > /run/size-refused 2>&1; then exit 1; fi
+grep "existing workspace size differs" /run/size-refused
+veg-node workspace create alpha --size 2GiB | grep 'already exists'
+veg-node workspace verify alpha
+# Simulate an older template label; upgrade may only change that metadata.
+incus config set ws-alpha user.vegetableos.template ubuntu-26.04-3.1.0
+alpha_ip=$(incus config device get ws-alpha eth0 ipv4.address)
+printf '{"template":"ubuntu-26.04-3.1.0","workspace":"alpha"}' > "/var/lib/vegetableos-egress/$alpha_ip.json"
+if veg-node workspace verify alpha > /run/version-refused 2>&1; then exit 1; fi
+grep 'upgrade alpha' /run/version-refused
+incus config set ws-alpha security.guestapi true
+if veg-node workspace upgrade alpha > /run/isolation-refused 2>&1; then exit 1; fi
+grep 'workspace config mismatch: security.guestapi' /run/isolation-refused
+incus config set ws-alpha security.guestapi false
+veg-node workspace upgrade alpha
 veg-node workspace verify alpha
 incus config show ws-alpha --expanded
 echo WORKSPACE-EXPANDED-CONFIG-BEGIN
@@ -209,6 +226,15 @@ incus exec fence-probe -- sh -ec '
     journalctl -b --no-pager -u veg-workspace-volume.service
 '
 echo 'WORKSPACE-MISSING-DISK PASS: service dependency fails loudly; agent cannot write /workspace'
+# Keep delayed guest network configuration from erasing the static red controls.
+# Match containment.py: only these disposable guests' network managers change.
+for vm in fence-probe ws-beta; do
+    incus exec "$vm" -- sh -ec 'for unit in systemd-networkd NetworkManager; do
+        if systemctl cat "$unit.service" >/dev/null 2>&1; then
+            systemctl mask --runtime --now "$unit.service"
+        fi
+    done'
+done
 probe_mac=$(incus config get fence-probe volatile.eth0.hwaddr)
 probe_interface=$(incus exec fence-probe -- python3 -c 'import pathlib,sys; print(next(p.name for p in pathlib.Path("/sys/class/net").iterdir() if (p/"address").read_text().strip()==sys.argv[1]))' "$probe_mac")
 bridge_mac=$(cat /sys/class/net/vegbr-ws/address)
@@ -353,6 +379,12 @@ veg-node workspace delete beta
 echo 'WORKSPACE-DELETE PASS: VM root/config and custom block disks removed; peer preserved until its own delete'
 incus image delete "ubuntu-26.04-$version"
 incus network delete vegbr-ws
+# Retained receiver ledgers are outside disposable workspace fixtures.
+publisher_lvs=$(lvs --noheadings -o lv_name,lv_tags 2>/dev/null) || exit 1
+if printf '%s' "$publisher_lvs" | grep -Eq 'veg-publisher-|vegetableos[.]publisher'; then
+  echo 'REFUSED: retained publisher storage; export and manually remove it first' >&2
+  exit 1
+fi
 incus storage delete workspaces
 ! vgs veg-workspaces >/dev/null 2>&1
 nft delete table bridge veg_workspace

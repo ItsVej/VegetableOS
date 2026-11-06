@@ -1,0 +1,32 @@
+**Not a clean review.** I found no Critical or High issues. There are 3 Medium findings and several Low ones. The manual fleet session (plan evidence "a manual session operates the fleet through the chat") still hasn't been done.
+
+**What I ran:** `CARGO_INCREMENTAL=0 cargo test -p veg-hub --locked --offline` passed 49/49, and `pnpm --filter ./apps/ui test` passed 44/44 across 11 files. Everything else is from reading the code.
+
+## The focus areas that hold up
+- **Owner-only access works.** The relay is merged into `authenticated_owner_router` (`main.rs:224`), so Cloudflare Access and the passkey session both apply. The relay also checks for an `Identity` itself and refuses any `Authorization` header and any query string (`opencode_proxy.rs:140-147`). The owner cookie is `SameSite=Strict` (`owner.rs:254`), so cross-site POSTs don't carry it. The fleet MCP has no route to the chat.
+- **The allowlist is exact.** It matches method and path segments, validates the session ID, and rejects `/config`, `/mcp`, `/auth` and permissions. The prompt body must be exactly `{parts:[{type:"text",text}]}`, and `POST /session` must be `{}`. The channel repeats all of this independently (`channel.py:33-78`).
+- **Limits and secrets are in place.** Bodies are capped at 32 KiB, uploads time out after 5 s, responses are capped at 4 MiB with a 240 s limit, redirects are off, there is no proxy and connections stay on loopback. The Basic-auth password is read host-side from a root-owned 0600 file, and the guest never receives it.
+- **Rendering is safe.** All output is React text inside `<pre>`. The global CSP (Trusted Types, `default-src 'none'`) and `nosniff` add defence in depth. I found no HTML-injection path.
+- **Chat can't approve.** It only calls `/owner/assistant/*` and has a fixed `/#approvals-title` link to the existing screen. No assistant-supplied fields go to approvals, and the test asserts this.
+
+## Medium
+1. **The event stream drops routinely and the UI makes you recover by hand.** `opencode_proxy.rs:109` (the 240 s `timeout_global`) and `:186` (the 4 MiB cap) end `/event` on purpose. The guest hop also has a 30 s read timeout (`channel.py:22`). If I remember OpenCode's `/event` heartbeat correctly, it fires every 30 s, which would race that timeout. That part is plausible but needs checking against v1.19.5. Meanwhile the UI shows "Chat stream ended. Reconnect" and disables **Send** until the owner clicks Reconnect (`-chat.tsx:74-78, 186`). In practice the owner would have to reconnect at least every 4 minutes, sometimes mid-response. The fix is to auto-reconnect with backoff and reload history, and to set the guest read timeout well above the heartbeat interval.
+2. **The transcript doesn't show who said what.** `Transcript` (`-chat.tsx:17-27`) renders the owner's prompts, the assistant's text and raw tool-state JSON as identical `<pre>` blocks. A tool result could print "Owner: approved" or imitate assistant text, and nothing would mark it. Saying "untrusted text" in prose doesn't help if the owner can't tell the sources apart. `Part` should carry a role and a type (owner / assistant / tool, with the tool name) and render each with a visible label and distinct styling. Tool output should be collapsed by default.
+3. **The chat is branded "Vej", but Vej is the Pea shadow-scorer.** See `home.tsx:100` ("Talk to Vej") and `-chat.tsx:124`. In this project Vej means the proprietary calibrated models, which only shadow-score and route attention (invariant 1, beta-conclusion §3). This assistant is OpenCode running on ChatGPT through CLIProxyAPI. The current name tells the owner they're talking to the scoring model. Use a neutral name such as "Assistant" or "Operator assistant" with a garden-flavoured subtitle.
+
+## Low
+4. **Part ordering and empty rows (`-stream.ts:51-60`).** Every `message.part.updated` removes the part and re-appends it at the end. Parallel tool calls and late snapshots therefore reshuffle the transcript. Non-text part types (`step-start`, `step-finish`, `reasoning`, `patch`, …) become empty `<pre>` rows, and those count toward the 200-row cap, pushing real content out. Update parts in place and skip the unrendered types.
+5. **A failed history load disables Send even though the stream is fine (`-chat.tsx:100-104`).** The history `catch` sets `connected=false`. A history larger than 4 MiB always gets cut off, so long sessions become permanently unusable in chat.
+6. **One bad event kills the stream (`-stream.ts:16, 27`).** A single malformed `data:` frame makes `JSON.parse` throw, which ends the whole stream. One event over 256 KiB, such as a large tool snapshot, does the same. Skip bad frames instead of throwing.
+7. **Bidi and control characters (`-chat.tsx:21`).** Nothing isolates each part (`dir="auto"` / `unicode-bidi: isolate`), and bidi override and isolate characters (U+202A–202E, U+2066–2069) aren't shown visibly. A tool result could visually reorder text. The approval screen recomputes the digest, so the impact is limited.
+8. **Unhelpful errors (`-chat.tsx:14`).** 400, 408, 413 and 429 all say "Check owner sign-in and operator status". `String(e)` also leaks "SyntaxError:" or "TypeError:" prefixes into the UI. Map the status codes to specific messages.
+9. **Relay slots stay held after reconnects (`opencode_proxy.rs:185-205`).** When the client drops, the blocking thread keeps its permit until the next upstream byte, end of stream, or the 240 s limit. Repeated Reconnects or several open tabs can use up all 8 slots, and prompts then fail with 429, which the UI shows with the misleading message from item 8. Bounded, but confusing.
+10. **The relay itself has no Rust tests.** The upstream URL and secret path are hard-coded (`:97, :113`), so nothing tests the 413, 408 or 429 responses, upstream non-200 handling, the 4 MiB cap or the backpressure abort. Inject the address and secret path so a fake upstream can be used.
+11. **UX and accessibility details.**
+    - There's no "assistant is working" indicator.
+    - Stop is enabled when nothing is running, and it also tears down the stream.
+    - The page is unstyled compared with Canopy.
+    - The textarea has no remaining-characters count.
+    - `role="log"` re-announces the growing `<pre>` on every delta, which will be noisy for screen-reader users. Announce completed parts only.
+
+None of these touch the security boundaries. Items 1–3 are worth fixing before merge; the Low items can be follow-ups or folded into the same pass.

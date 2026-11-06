@@ -1,6 +1,7 @@
 # First boot runs `systemctl preset-all` when /etc/machine-id is missing. Keep units that later tasks
 # configure from being enabled by a distribution preset before VegetableOS sets them up.
 disable incus*
+enable vegetableos-incus-boot.service
 disable NetworkManager-wait-online.service
 disable systemd-homed.service
 disable systemd-homed-activate.service
@@ -18,3 +19,18 @@ enable vegetableos-fleet-discovery.service
 
 # Enable only after private staging and workspace routing have been provisioned.
 disable veg-publisher@.service
+
+enable vegetableos-adoption.service
+enable vegetableos-activation.service
+enable vegetableos-fleet-agent.service
+enable vegetableos-adoption-config.service
+enable vegetableos-adoption-config.timer
+enable vegetableos-activation.path
+
+# Only the gated route restorer is enabled; services remain owner opt-in.
+enable vegetableos-model-route.service
+disable veg-broker.service
+disable cliproxyapi.service
+
+
+disable veg-publisher-init@.service

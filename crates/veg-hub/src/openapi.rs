@@ -19,7 +19,7 @@ pub fn spec() -> Value {
         }
         paths.entry(*path).or_insert_with(|| json!({}))[*method] = operation;
     }
-    let mut spec = json!({"openapi":"3.1.0","info":{"title":"VegetableOS owner API","version":"0.1.0","description":"Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. P4T1 enrolls only local node; remote destinations fail closed until enrollment transport exists. Thaw retains revoked tokens."},"servers":[{"url":"http://127.0.0.1:9080"}],"paths":paths,"components":{"securitySchemes":{"AccessIdentity":{"type":"apiKey","in":"header","name":"Cf-Access-Jwt-Assertion"},"OwnerSession":{"type":"apiKey","in":"cookie","name":"__Host-veg-owner"}},"schemas":{"Approval":{"type":"object","additionalProperties":false,"required":["operation","assertion"],"properties":{"operation":{"type":"object","description":"Exact node-issued Operation: kind, node, target, parameters (string map), id (32 byte array), expires (Unix seconds)"},"assertion":{"type":"object","description":"WebAuthn PublicKeyCredential bound to operation digest"}}}}}});
+    let mut spec = json!({"openapi":"3.1.0","info":{"title":"VegetableOS owner API","version":"0.1.0","description":"Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. Adopted nodes use a certificate-bound polling relay; unknown and offline nodes fail closed. Thaw retains revoked tokens."},"servers":[{"url":"http://127.0.0.1:9080"}],"paths":paths,"components":{"securitySchemes":{"AccessIdentity":{"type":"apiKey","in":"header","name":"Cf-Access-Jwt-Assertion"},"OwnerSession":{"type":"apiKey","in":"cookie","name":"__Host-veg-owner"}},"schemas":{"Approval":{"type":"object","additionalProperties":false,"required":["operation","assertion"],"properties":{"operation":{"type":"object","description":"Exact node-issued Operation: kind, node, target, parameters (string map), id (32 byte array), expires (Unix seconds)"},"assertion":{"type":"object","description":"WebAuthn PublicKeyCredential bound to operation digest"}}}}}});
     spec["components"]["schemas"]["Approval"]["properties"]["operation"] =
         json!({"$ref":"#/components/schemas/Operation"});
     spec["components"]["schemas"]["Operation"] = json!({
@@ -33,34 +33,27 @@ pub fn spec() -> Value {
         }
     });
     let schemas = &mut spec["components"]["schemas"];
-    schemas["Template"] = json!({"type":"object","additionalProperties":true,"description":"Owner-defined JSON task template; the entire object is passkey-bound"});
+    let skill = json!({"type":"object","additionalProperties":false,"required":["name","repo","subpath","commit","enabled"],"properties":{"name":{"type":"string","maxLength":64},"repo":{"type":"string"},"subpath":{"type":"string"},"commit":{"type":"string","pattern":"^[a-f0-9]{40}$"},"enabled":{"type":"boolean"},"excluded_workspaces":{"type":"array","maxItems":256,"items":{"type":"string"}},"workspaces":{"type":["array","null"],"maxItems":256,"items":{"type":"string"}}}});
+    schemas["InstructionEdit"] = json!({"type":"object","additionalProperties":false,"required":["agents","skills"],"properties":{"workspace_agents":{"type":"object","maxProperties":256,"additionalProperties":{"type":"string","maxLength":65536}},"revision":{"type":"string"},"agents":{"type":"string","maxLength":65536},"skills":{"type":"array","maxItems":16,"items":skill}}});
+    schemas["Instructions"] = json!({"type":"object","required":["agents","skills","machines","revision"],"properties":{"workspace_agents":{"type":"object","additionalProperties":{"type":"string"}},"agents":{"type":"string"},"skills":{"type":"array","items":{"type":"object","additionalProperties":true}},"machines":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"revision":{"type":"string"},"store_error":{"type":["string","null"]}}});
+    mcp_schemas(schemas);
+
     schemas["Assertion"] = json!({"type":"object","required":["id","rawId","type","response"],"properties":{"id":{"type":"string"},"rawId":{"type":"string"},"type":{"type":"string","const":"public-key"},"response":{"type":"object","required":["clientDataJSON","authenticatorData","signature"],"properties":{"clientDataJSON":{"type":"string"},"authenticatorData":{"type":"string"},"signature":{"type":"string"},"userHandle":{"type":["string","null"]}}},"extensions":{"type":"object","additionalProperties":true}}});
     schemas["Approval"]["properties"]["assertion"] =
         json!({"$ref":"#/components/schemas/Assertion"});
     schemas["Pending"] = json!({"type":"object","required":["operation","digest"],"properties":{"operation":{"$ref":"#/components/schemas/Operation"},"digest":{"type":"string","pattern":"^[0-9a-f]{64}$"}}});
     schemas["Result"] = json!({"type":"object","required":["status"],"properties":{"status":{"type":"string","enum":["ok","frozen","thawed","updated","restored","applied"]},"egress":{"type":"string"},"tokens":{"type":"string"},"scope":{"type":"string"}}});
-    schemas["Queue"] = json!({"type":"array","items":{"type":"object","required":["node","canonical"],"properties":{"node":{"type":"string"},"canonical":{"$ref":"#/components/schemas/Pending"}}}});
+    schemas["Queue"] = json!({"type":"array","items":{"type":"object","required":["node","canonical"],"properties":{"expired":{"type":"boolean"},"node":{"type":"string"},"canonical":{"$ref":"#/components/schemas/Pending"}}}});
     schemas["Projection"] = json!({"type":"array","items":{"type":"object","required":["node","items"],"properties":{"node":{"type":"string"},"items":{"type":"array","items":{"type":"object","additionalProperties":true}}}}});
     schemas["FleetResult"] = json!({"type":"array","items":{"type":"object","required":["node","result"],"properties":{"node":{"type":"string"},"result":{"$ref":"#/components/schemas/Result"}}}});
     schemas["OpenAPI"] = json!({"type":"object","required":["openapi","info","paths","components"],"properties":{"openapi":{"type":"string"},"info":{"type":"object","additionalProperties":true},"paths":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"components":{"type":"object","additionalProperties":true},"servers":{"type":"array","items":{"type":"object","additionalProperties":true}}}});
     for (method, path) in crate::api::ROUTES {
         let op = &mut spec["paths"][*path][*method];
-        let schema = match (*method, *path) {
-            ("get", "/owner/approvals") => json!({"$ref":"#/components/schemas/Queue"}),
-            (_, "/owner/tasks" | "/owner/completions") => {
-                json!({"$ref":"#/components/schemas/Projection"})
-            }
-            (_, "/owner/openapi.json") => json!({"$ref":"#/components/schemas/OpenAPI"}),
-            (_, "/owner/panic") => json!({"$ref":"#/components/schemas/FleetResult"}),
-            ("get", "/owner/nodes/{node}/templates") => {
-                json!({"type":"object","additionalProperties":{"$ref":"#/components/schemas/Template"}})
-            }
-            ("post", "/owner/nodes/{node}/templates/{name}" | "/owner/nodes/{node}/thaw") => {
-                json!({"$ref":"#/components/schemas/Pending"})
-            }
-            _ => json!({"$ref":"#/components/schemas/Result"}),
-        };
-        let local_read = *method == "get" && !path.contains("{node}");
+        let schema = response_schema(method, path);
+        if *method == "post" && *path == "/owner/instructions" {
+            op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/InstructionEdit"}}}});
+        }
+        let local_read = *method == "get" && !path.contains("{node}") && *path != "/owner/models";
         let mut responses = json!({"200":{"description":"Success","content":{"application/json":{"schema":schema}}},"403":{"description":"Owner session required"}});
         if !local_read {
             for (code, description) in [
@@ -84,9 +77,165 @@ pub fn spec() -> Value {
         }
         op["responses"] = responses;
     }
-
+    let metrics = json!({"type":"object","additionalProperties":{"type":"number","minimum":0}});
+    let mut series = json!({"type":"object","required":["node","workspace","trust","points","workspaces","alerts","active_alerts"],"properties":{
+        "node":{"type":"string"},"workspace":{"type":["string","null"]},"trust":{"const":"untrusted"},
+        "workspaces":{"type":"array","maxItems":32,"items":{"type":"string"}},
+        "points":{"type":"array","maxItems":2016,"items":{"type":"object","required":["observed_at","metrics"],"properties":{"observed_at":{"type":"integer"},"metrics":metrics}}},
+        "alerts":{"type":"array","maxItems":256,"items":{"type":"object","required":["id","node","workspace","rule","observed_at"],"properties":{"id":{"type":"integer"},"node":{"type":"string"},"workspace":{"type":"string"},"rule":{"type":"string","enum":["snapshots_stale","on_battery","battery_low","snapshots_stale_recovered","on_battery_recovered","battery_low_recovered","pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline","node_recovered","pool_recovered","memory_pressure_recovered","spend_near_ceiling_recovered","stuck_vm_recovered"]},"observed_at":{"type":"integer"}}}}
+    }});
+    series["properties"]["active_alerts"] = json!({"type":"array","items":{"type":"object","required":["id","node","workspace","rule","observed_at","metrics","last_seen"],"properties":{
+        "id":{"type":["integer","null"]},"node":{"type":"string"},"workspace":{"type":"string"},
+        "rule":{"type":"string","description":"Includes historical retired rules; spending alerts are no longer generated (decision 64)","enum":["snapshots_stale","on_battery","battery_low","pool","memory_pressure","spend_near_ceiling","stuck_vm","node_offline"]},
+        "observed_at":{"type":["integer","null"],"description":"Start time; null for legacy active alerts whose history has expired."},
+        "metrics":metrics,"last_seen":{"type":["integer","null"],"description":"Last reporting time at the start of an active outage."}
+    }}});
+    for path in [
+        "/owner/nodes/{node}/metrics",
+        "/owner/nodes/{node}/workspaces/{workspace}/metrics",
+    ] {
+        spec["paths"][path]["get"]["responses"]["200"]["content"] =
+            json!({"application/json":{"schema":series}});
+    }
+    spec["paths"]["/owner/metrics"]["get"]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"array","maxItems":16,"items":{"type":"object","required":["node","last_seen"],"properties":{"node":{"type":"string"},"last_seen":{"type":"integer"}}}}}});
+    extend_paths(&mut spec);
     spec
 }
+fn extend_paths(spec: &mut Value) {
+    for (path, methods) in [
+        (
+            "/owner/nodes/{node}/workspaces/{name}/t3-login",
+            vec!["get", "post"],
+        ),
+        (
+            "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel",
+            vec!["post"],
+        ),
+    ] {
+        for method in methods {
+            spec["paths"][path][method]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["state"],"additionalProperties":false,"properties":{"state":{"enum":["idle","waiting","connected","failed","expired","cancelling"]},"url":{"type":["string","null"]},"code":{"type":["string","null"]},"reason":{"type":["string","null"]}},"description":"Ephemeral initiating-owner-session-only T3 login. Never cache, persist or log."}}});
+        }
+    }
+    for action in ["start", "stop"] {
+        let path = format!("/owner/nodes/{{node}}/workspaces/{{name}}/{action}");
+        spec["paths"][&path]["post"]["description"] = json!(
+            "Owner session only. Operates an existing approved workspace without widening its envelope. Not available through fleet MCP."
+        );
+        spec["paths"][&path]["post"]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["status","workspace"],"properties":{"status":{"const":"ok"},"workspace":{"type":"string"}}});
+        spec["paths"][&path]["post"]["responses"]["404"] =
+            json!({"description":"Workspace not found"});
+        spec["paths"][&path]["post"]["responses"]["409"]["description"] =
+            json!("Closed owner-safe message: busy, already running, or refused");
+    }
+    let github = &mut spec["paths"]["/owner/nodes/{node}/github-connect"]["post"];
+    github["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["action"],"properties":{"action":{"type":"string","enum":["start","convert","prepare","status","bind","unbind"]},"workspace":{"type":"string"},"repository":{"type":"string"},"organization":{"type":"string","maxLength":39},"state":{"type":"string"},"code":{"type":"string"}}}}}});
+    github["responses"]["200"]["content"]["application/json"]["schema"] = json!({"description":"Public manifest form, canonical pending operation, or redacted connection status. Never contains App credentials or tokens.","oneOf":[{"$ref":"#/components/schemas/Pending"},{"type":"object","required":["action","manifest"],"properties":{"action":{"type":"string"},"manifest":{"type":"object","additionalProperties":true}}},{"type":"object","required":["state","connection","reason"],"additionalProperties":true,"properties":{"state":{"type":"string"},"connection":{"type":"string"},"reason":{"type":"string"}}}]});
+    let path = "/owner/nodes/{node}/workspaces";
+    spec["paths"][path]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["name","template","size_gib","vcpu","memory_gib","t3_connect"],"properties":{"whole_machine":{"type":"boolean","default":false,"description":"Node computes fixed sizes, reserves host headroom and binds them into the creation approval."},"t3_connect":{"type":"boolean","description":"Explicit owner choice; checked by default in Canopy. Bound into the creation passkey approval."},"name":{"type":"string","pattern":"^[a-z]([a-z0-9-]{0,38}[a-z0-9])?$"},"template":{"type":"string"},"size_gib":{"type":"integer","minimum":1,"maximum":1024},"vcpu":{"type":"integer","minimum":1,"maximum":64},"memory_gib":{"type":"integer","minimum":1,"maximum":256}}}}}});
+    spec["paths"][path]["post"]["responses"]["200"]["content"]["application/json"]["schema"] =
+        json!({"$ref":"#/components/schemas/Pending"});
+    spec["paths"]["/owner/nodes/{node}/start-work"]["get"]["responses"]["200"]["content"]["application/json"]
+        ["schema"] = json!({"type":"object","additionalProperties":true,"properties":{"frozen":{"type":["boolean","null"],"description":"Read-only node containment state. Null or missing means unknown; keep Thaw reachable."}},"description":"Host-computed defaults, capacity, workspaces and setup guidance. Contains no credentials."});
+    for path in [
+        "/owner/nodes/{node}/model-login",
+        "/owner/nodes/{node}/model-login/cancel",
+        "/owner/nodes/{node}/model-login/callback",
+    ] {
+        for method in ["get", "post"] {
+            if spec["paths"][path][method].is_object() {
+                spec["paths"][path][method]["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["state"],"properties":{"state":{"enum":["idle","waiting","verified","failed","expired"]},"url":{"type":"string","description":"Allowlisted provider authorization URL"},"provider":{"type":"string"},"callback":{"type":"boolean"},"code":{"type":"string"},"expires_in":{"type":"integer"}},"description":"Ephemeral owner-session-only device code. Never persist, cache or log."});
+            }
+        }
+    }
+    spec["paths"]["/owner/nodes/{node}/model-login"]["post"]["parameters"] = json!([
+        {"name":"node","in":"path","required":true,"schema":{"type":"string"}},
+        {"name":"provider","in":"query","schema":{"enum":["codex","claude","antigravity","kimi","kimi-ai","xai","meta"],"default":"codex"}}
+    ]);
+    spec["paths"]["/owner/nodes/{node}/model-login/callback"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","required":["url"],"additionalProperties":false,"properties":{"url":{"type":"string","maxLength":4096}}}}}});
+    spec["paths"]["/owner/nodes/{node}/model-route"]["post"]["responses"]["200"]["content"]["application/json"]
+        ["schema"] = json!({"$ref":"#/components/schemas/Pending"});
+    spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace"],"properties":{"workspace":{"type":"string"}}}}}});
+    spec["paths"]["/owner/nodes/{node}/workspace-delete"]["post"]["responses"]["200"]["content"] =
+        json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
+    let network = json!({"type":"object","additionalProperties":false,"required":["other_workspaces","local_network","internet"],"properties":{"other_workspaces":{"type":"boolean"},"local_network":{"type":"boolean"},"internet":{"type":"boolean"}}});
+    spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"]["post"]["requestBody"] =
+        json!({"required":true,"content":{"application/json":{"schema":network.clone()}}});
+    for method in ["get", "post"] {
+        spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"][method]["responses"]["200"]
+            ["content"] = json!({"application/json":{"schema":{"type":"object","required":["workspace","policy"],"properties":{"workspace":{"type":"string"},"policy":network,"rules":{"type":"array","items":{"type":"object","additionalProperties":true}},"restart_required":{"type":"boolean"}}}}});
+    }
+    spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace","enabled"],"properties":{"workspace":{"type":"string"},"enabled":{"type":"boolean"}}}}}});
+    spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["responses"]["200"]["content"] =
+        json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
+    push_paths(spec);
+}
+fn response_schema(method: &str, path: &str) -> Value {
+    match (method, path) {
+        ("get", "/owner/models") => {
+            json!({"type":"object","required":["accounts","models","models_available","providers"],"properties":{"accounts":{"type":"array","items":{"type":"object","required":["provider","name"],"properties":{"provider":{"enum":["codex","claude","anthropic","antigravity","kimi","kimi-ai","xai","meta"]},"name":{"type":"string"},"health":{"type":"string"},"quota":{"type":"string"}}}},"models":{"type":"array","items":{"type":"string"}},"models_available":{"type":"boolean"},"providers":{"type":"array","items":{"type":"string"}}},"description":"Redacted hub-only provider accounts and live model discovery; never credentials."})
+        }
+        ("post", "/owner/models/remove") => {
+            json!({"type":"object","required":["state"],"properties":{"state":{"const":"signed-out"}}})
+        }
+        (_, "/owner/instructions") => json!({"$ref":"#/components/schemas/Instructions"}),
+        ("get", "/owner/nodes" | "/owner/ledgers") => {
+            json!({"type":"array","items":{"type":"object","additionalProperties":true}})
+        }
+        ("get", "/owner/nodes/{node}/paused-tasks") => {
+            json!({"type":"array","items":{"type":"string"}})
+        }
+        ("get", "/owner/approvals") => json!({"$ref":"#/components/schemas/Queue"}),
+        (_, "/owner/tasks" | "/owner/completions") => {
+            json!({"$ref":"#/components/schemas/Projection"})
+        }
+        (_, "/owner/openapi.json") => json!({"$ref":"#/components/schemas/OpenAPI"}),
+        (_, "/owner/panic") => json!({"$ref":"#/components/schemas/FleetResult"}),
+        ("post", "/owner/nodes/{node}/thaw" | "/owner/nodes/{node}/tasks/{task}/clear-pause") => {
+            json!({"$ref":"#/components/schemas/Pending"})
+        }
+        _ => json!({"$ref":"#/components/schemas/Result"}),
+    }
+}
+
+fn push_paths(spec: &mut Value) {
+    for (method, path, schema) in [
+        ("get", "/owner/push", Value::Null),
+        (
+            "post",
+            "/owner/push",
+            json!({"type":"object","required":["endpoint","keys"],"additionalProperties":false,"properties":{"endpoint":{"type":"string"},"keys":{"type":"object","required":["p256dh","auth"],"additionalProperties":false,"properties":{"p256dh":{"type":"string"},"auth":{"type":"string"}}}}}),
+        ),
+        (
+            "post",
+            "/owner/push/revoke",
+            json!({"type":"object","required":["id"],"additionalProperties":false,"properties":{"id":{"type":"string"}}}),
+        ),
+    ] {
+        let mut op = json!({"security":[{"AccessIdentity":[],"OwnerSession":[]}],"responses":{"200":{"description":"Push settings","content":{"application/json":{"schema":{"type":"object","additionalProperties":true}}}},"403":{"description":"Owner passkey session required"},"400":{"description":"Invalid subscription"},"503":{"description":"Busy, retry"}}});
+        if method == "get" {
+            op["responses"]["200"]["content"]["application/json"]["schema"] = json!({"type":"object","required":["publicKey","devices","deliveryFailures"],"properties":{"publicKey":{"type":"string"},"devices":{"type":"array","items":{"type":"string"}},"deliveryFailures":{"type":"integer","minimum":0}}});
+        }
+        if !schema.is_null() {
+            op["requestBody"] =
+                json!({"required":true,"content":{"application/json":{"schema":schema}}});
+        }
+        spec["paths"][path][method] = op;
+    }
+}
+
+fn mcp_schemas(schemas: &mut Value) {
+    let mcp_entry = json!({"oneOf":[
+        {"type":"object","additionalProperties":false,"required":["type","url"],"properties":{"type":{"const":"remote"},"url":{"type":"string","maxLength":512},"sse":{"type":"boolean"},"env_names":{"type":"array","maxItems":1,"items":{"type":"string"}}}},
+        {"type":"object","additionalProperties":false,"required":["type","command"],"properties":{"type":{"const":"stdio"},"command":{"type":"string","maxLength":240},"args":{"type":"array","maxItems":32,"items":{"type":"string"}},"env_names":{"type":"array","maxItems":32,"items":{"type":"string"}}}},
+        {"type":"object","additionalProperties":false,"required":["type","package"],"properties":{"type":{"const":"catalog"},"package":{"type":"string","enum":["clock","workspace-info"]}}}
+    ]});
+    let workspace_mcp = json!({"type":"object","maxProperties":256,"additionalProperties":{"type":"object","maxProperties":16,"additionalProperties":mcp_entry}});
+    schemas["InstructionEdit"]["properties"]["workspace_mcp"] = workspace_mcp.clone();
+    schemas["Instructions"]["properties"]["workspace_mcp"] = workspace_mcp;
+    schemas["Instructions"]["properties"]["mcp_catalog"] =
+        json!({"type":"array","items":{"type":"object","additionalProperties":{"type":"string"}}});
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

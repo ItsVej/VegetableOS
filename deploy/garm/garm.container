@@ -1,0 +1,54 @@
+[Unit]
+Description=Host-only GARM (owner provisioned, private ItsVej repositories)
+After=network-online.target vegetableos-garm-admission.socket veg-garm-runner.service
+Wants=veg-garm-runner.service
+Requires=vegetableos-garm-admission.socket
+StartLimitIntervalSec=60
+StartLimitBurst=3
+ConditionPathExists=/etc/vegetableos/garm-ready
+
+[Container]
+Image=localhost/vegetableos-cliproxyapi-base:44
+Pull=never
+ContainerName=vegetableos-garm
+Network=host
+Exec=/opt/garm -config /run/credentials/config.toml
+Volume=/var/lib/vegetableos/garm/bin/garm:/opt/garm:ro
+Volume=/usr/libexec/veg-garm-runner-provider:/opt/veg-garm-runner-provider:ro
+Volume=/usr/share/vegetableos/garm/provider.sh:/opt/provider.sh:ro
+Volume=%d:/run/credentials:ro
+Volume=/var/lib/vegetableos/garm/state:/state:rw
+Volume=/run/vegetableos/garm:/run/admission:ro
+Volume=/run/vegetableos/garm-runner:/run/runner-controller:ro
+ReadOnly=true
+NoNewPrivileges=true
+DropCapability=all
+# Trusted host controller already holds Incus authority; never relabel Incus sockets.
+SecurityLabelDisable=true
+User=0:0
+LogDriver=journald
+PodmanArgs=--umask=0077 --http-proxy=false --pids-limit=128 --memory=512m --read-only-tmpfs=false
+Tmpfs=/run:rw,nosuid,nodev,noexec,size=8m,mode=0700
+
+[Service]
+ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role
+ExecStartPre=/usr/bin/podman load --input /usr/share/vegetableos/cliproxyapi/base.oci.tar
+ExecStartPre=/usr/share/vegetableos/garm/check.sh
+LoadCredential=config.toml:/etc/vegetableos/garm/config.toml
+Restart=on-failure
+RestartSec=5
+UMask=0077
+ProtectSystem=strict
+ReadWritePaths=-/var/lib/containers -/run/containers /var/lib/vegetableos/garm
+ProtectKernelTunables=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+RestrictRealtime=yes
+LockPersonality=yes
+# No Install: only the owner may start this after provisioning T2 containment.

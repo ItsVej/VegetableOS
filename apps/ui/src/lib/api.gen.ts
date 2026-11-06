@@ -165,6 +165,1024 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/owner/instructions": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/instructions */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Instructions"];
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    /** POST /owner/instructions */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": components["schemas"]["InstructionEdit"];
+        };
+      };
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Instructions"];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/ledgers": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/ledgers */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            }[];
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/metrics": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/metrics */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              last_seen: number;
+              node: string;
+            }[];
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/models": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/models */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              accounts: {
+                health?: string;
+                name: string;
+                /** @enum {unknown} */
+                provider:
+                  | "codex"
+                  | "claude"
+                  | "anthropic"
+                  | "antigravity"
+                  | "kimi"
+                  | "kimi-ai"
+                  | "xai"
+                  | "meta";
+                quota?: string;
+              }[];
+              models: string[];
+              models_available: boolean;
+              providers: string[];
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/models/remove": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/models/remove */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @constant */
+              state: "signed-out";
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/nodes */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            }[];
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/github-connect": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/nodes/{node}/github-connect */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            /** @enum {string} */
+            action: "start" | "convert" | "prepare" | "status" | "bind" | "unbind";
+            code?: string;
+            organization?: string;
+            repository?: string;
+            state?: string;
+            workspace?: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json":
+              | components["schemas"]["Pending"]
+              | {
+                  action: string;
+                  manifest: {
+                    [key: string]: unknown;
+                  };
+                }
+              | ({
+                  connection: string;
+                  reason: string;
+                  state: string;
+                } & {
+                  [key: string]: unknown;
+                });
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/metrics": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/nodes/{node}/metrics */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              active_alerts: {
+                id: number | null;
+                /** @description Last reporting time at the start of an active outage. */
+                last_seen: number | null;
+                metrics: {
+                  [key: string]: number;
+                };
+                node: string;
+                /** @description Start time; null for legacy active alerts whose history has expired. */
+                observed_at: number | null;
+                /**
+                 * @description Includes historical retired rules; spending alerts are no longer generated (decision 64)
+                 * @enum {string}
+                 */
+                rule:
+                  | "snapshots_stale"
+                  | "on_battery"
+                  | "battery_low"
+                  | "pool"
+                  | "memory_pressure"
+                  | "spend_near_ceiling"
+                  | "stuck_vm"
+                  | "node_offline";
+                workspace: string;
+              }[];
+              alerts: {
+                id: number;
+                node: string;
+                observed_at: number;
+                /** @enum {string} */
+                rule:
+                  | "snapshots_stale"
+                  | "on_battery"
+                  | "battery_low"
+                  | "snapshots_stale_recovered"
+                  | "on_battery_recovered"
+                  | "battery_low_recovered"
+                  | "pool"
+                  | "memory_pressure"
+                  | "spend_near_ceiling"
+                  | "stuck_vm"
+                  | "node_offline"
+                  | "node_recovered"
+                  | "pool_recovered"
+                  | "memory_pressure_recovered"
+                  | "spend_near_ceiling_recovered"
+                  | "stuck_vm_recovered";
+                workspace: string;
+              }[];
+              node: string;
+              points: {
+                metrics: {
+                  [key: string]: number;
+                };
+                observed_at: number;
+              }[];
+              /** @constant */
+              trust: "untrusted";
+              workspace: string | null;
+              workspaces: string[];
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/model-login": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/nodes/{node}/model-login */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              callback?: boolean;
+              code?: string;
+              expires_in?: number;
+              provider?: string;
+              /** @enum {unknown} */
+              state: "idle" | "waiting" | "verified" | "failed" | "expired";
+              /** @description Allowlisted provider authorization URL */
+              url?: string;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    put?: never;
+    /** POST /owner/nodes/{node}/model-login */
+    post: {
+      parameters: {
+        query?: {
+          provider?: "codex" | "claude" | "antigravity" | "kimi" | "kimi-ai" | "xai" | "meta";
+        };
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              callback?: boolean;
+              code?: string;
+              expires_in?: number;
+              provider?: string;
+              /** @enum {unknown} */
+              state: "idle" | "waiting" | "verified" | "failed" | "expired";
+              /** @description Allowlisted provider authorization URL */
+              url?: string;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/model-login/callback": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/nodes/{node}/model-login/callback */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            url: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              callback?: boolean;
+              code?: string;
+              expires_in?: number;
+              provider?: string;
+              /** @enum {unknown} */
+              state: "idle" | "waiting" | "verified" | "failed" | "expired";
+              /** @description Allowlisted provider authorization URL */
+              url?: string;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/model-login/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/nodes/{node}/model-login/cancel */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              callback?: boolean;
+              code?: string;
+              expires_in?: number;
+              provider?: string;
+              /** @enum {unknown} */
+              state: "idle" | "waiting" | "verified" | "failed" | "expired";
+              /** @description Allowlisted provider authorization URL */
+              url?: string;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/model-route": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/nodes/{node}/model-route */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Pending"];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/owner/nodes/{node}/panic": {
     parameters: {
       query?: never;
@@ -237,14 +1255,86 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/owner/nodes/{node}/templates": {
+  "/owner/nodes/{node}/paused-tasks": {
     parameters: {
       query?: never;
       header?: never;
       path?: never;
       cookie?: never;
     };
-    /** GET /owner/nodes/{node}/templates */
+    /** GET /owner/nodes/{node}/paused-tasks */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": string[];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/start-work": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/nodes/{node}/start-work */
     get: {
       parameters: {
         query?: never;
@@ -263,7 +1353,10 @@ export interface paths {
           };
           content: {
             "application/json": {
-              [key: string]: components["schemas"]["Template"];
+              /** @description Read-only node containment state. Null or missing means unknown; keep Thaw reachable. */
+              frozen?: boolean | null;
+            } & {
+              [key: string]: unknown;
             };
           };
         };
@@ -311,7 +1404,7 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
-  "/owner/nodes/{node}/templates/{name}": {
+  "/owner/nodes/{node}/t3-connect": {
     parameters: {
       query?: never;
       header?: never;
@@ -320,20 +1413,22 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** POST /owner/nodes/{node}/templates/{name} */
+    /** POST /owner/nodes/{node}/t3-connect */
     post: {
       parameters: {
         query?: never;
         header?: never;
         path: {
           node: string;
-          name: string;
         };
         cookie?: never;
       };
       requestBody: {
         content: {
-          "application/json": components["schemas"]["Template"];
+          "application/json": {
+            enabled: boolean;
+            workspace: string;
+          };
         };
       };
       responses: {
@@ -371,33 +1466,78 @@ export interface paths {
             "text/plain": string;
           };
         };
-        /** @description JSON extraction rejected request */
-        413: {
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/tasks/{task}/clear-pause": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/nodes/{node}/tasks/{task}/clear-pause */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+          task: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Pending"];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
           headers: {
             [name: string]: unknown;
           };
           content?: never;
         };
-        /** @description JSON extraction rejected request */
-        415: {
+        /** @description Node rejected operation or containment incomplete */
+        409: {
           headers: {
             [name: string]: unknown;
           };
-          content?: never;
-        };
-        /** @description JSON extraction rejected request */
-        422: {
-          headers: {
-            [name: string]: unknown;
+          content: {
+            "text/plain": string;
           };
-          content?: never;
-        };
-        /** @description Pending queue full */
-        429: {
-          headers: {
-            [name: string]: unknown;
-          };
-          content?: never;
         };
         /** @description Node transport unavailable */
         503: {
@@ -489,6 +1629,862 @@ export interface paths {
         };
       };
     };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/workspace-delete": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/nodes/{node}/workspace-delete */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            workspace: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Pending"];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/workspaces": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/nodes/{node}/workspaces */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            memory_gib: number;
+            name: string;
+            size_gib: number;
+            /** @description Explicit owner choice; checked by default in Canopy. Bound into the creation passkey approval. */
+            t3_connect: boolean;
+            template: string;
+            vcpu: number;
+            /**
+             * @description Node computes fixed sizes, reserves host headroom and binds them into the creation approval.
+             * @default false
+             */
+            whole_machine?: boolean;
+          };
+        };
+      };
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Pending"];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/workspaces/{name}/network": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/nodes/{node}/workspaces/{name}/network */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              policy: {
+                internet: boolean;
+                local_network: boolean;
+                other_workspaces: boolean;
+              };
+              restart_required?: boolean;
+              rules?: {
+                [key: string]: unknown;
+              }[];
+              workspace: string;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    put?: never;
+    /** POST /owner/nodes/{node}/workspaces/{name}/network */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            internet: boolean;
+            local_network: boolean;
+            other_workspaces: boolean;
+          };
+        };
+      };
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              policy: {
+                internet: boolean;
+                local_network: boolean;
+                other_workspaces: boolean;
+              };
+              restart_required?: boolean;
+              rules?: {
+                [key: string]: unknown;
+              }[];
+              workspace: string;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/workspaces/{name}/start": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * POST /owner/nodes/{node}/workspaces/{name}/start
+     * @description Owner session only. Operates an existing approved workspace without widening its envelope. Not available through fleet MCP.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @constant */
+              status: "ok";
+              workspace: string;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Workspace not found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Closed owner-safe message: busy, already running, or refused */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/workspaces/{name}/stop": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /**
+     * POST /owner/nodes/{node}/workspaces/{name}/stop
+     * @description Owner session only. Operates an existing approved workspace without widening its envelope. Not available through fleet MCP.
+     */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              /** @constant */
+              status: "ok";
+              workspace: string;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Workspace not found */
+        404: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Closed owner-safe message: busy, already running, or refused */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/workspaces/{name}/t3-login": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/nodes/{node}/workspaces/{name}/t3-login */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              code?: string | null;
+              reason?: string | null;
+              /** @enum {unknown} */
+              state: "idle" | "waiting" | "connected" | "failed" | "expired" | "cancelling";
+              url?: string | null;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    put?: never;
+    /** POST /owner/nodes/{node}/workspaces/{name}/t3-login */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              code?: string | null;
+              reason?: string | null;
+              /** @enum {unknown} */
+              state: "idle" | "waiting" | "connected" | "failed" | "expired" | "cancelling";
+              url?: string | null;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/nodes/{node}/workspaces/{name}/t3-login/cancel */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+          name: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              code?: string | null;
+              reason?: string | null;
+              /** @enum {unknown} */
+              state: "idle" | "waiting" | "connected" | "failed" | "expired" | "cancelling";
+              url?: string | null;
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/nodes/{node}/workspaces/{workspace}/metrics": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/nodes/{node}/workspaces/{workspace}/metrics */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path: {
+          node: string;
+          workspace: string;
+        };
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              active_alerts: {
+                id: number | null;
+                /** @description Last reporting time at the start of an active outage. */
+                last_seen: number | null;
+                metrics: {
+                  [key: string]: number;
+                };
+                node: string;
+                /** @description Start time; null for legacy active alerts whose history has expired. */
+                observed_at: number | null;
+                /**
+                 * @description Includes historical retired rules; spending alerts are no longer generated (decision 64)
+                 * @enum {string}
+                 */
+                rule:
+                  | "snapshots_stale"
+                  | "on_battery"
+                  | "battery_low"
+                  | "pool"
+                  | "memory_pressure"
+                  | "spend_near_ceiling"
+                  | "stuck_vm"
+                  | "node_offline";
+                workspace: string;
+              }[];
+              alerts: {
+                id: number;
+                node: string;
+                observed_at: number;
+                /** @enum {string} */
+                rule:
+                  | "snapshots_stale"
+                  | "on_battery"
+                  | "battery_low"
+                  | "snapshots_stale_recovered"
+                  | "on_battery_recovered"
+                  | "battery_low_recovered"
+                  | "pool"
+                  | "memory_pressure"
+                  | "spend_near_ceiling"
+                  | "stuck_vm"
+                  | "node_offline"
+                  | "node_recovered"
+                  | "pool_recovered"
+                  | "memory_pressure_recovered"
+                  | "spend_near_ceiling_recovered"
+                  | "stuck_vm_recovered";
+                workspace: string;
+              }[];
+              node: string;
+              points: {
+                metrics: {
+                  [key: string]: number;
+                };
+                observed_at: number;
+              }[];
+              /** @constant */
+              trust: "untrusted";
+              workspace: string | null;
+              workspaces: string[];
+            };
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    put?: never;
+    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -599,6 +2595,252 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/owner/passkey": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/passkey */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Result"];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/push": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Push settings */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              deliveryFailures: number;
+              devices: string[];
+              publicKey: string;
+            };
+          };
+        };
+        /** @description Invalid subscription */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Owner passkey session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Busy, retry */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            endpoint: string;
+            keys: {
+              auth: string;
+              p256dh: string;
+            };
+          };
+        };
+      };
+      responses: {
+        /** @description Push settings */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Invalid subscription */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Owner passkey session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Busy, retry */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/push/revoke": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody: {
+        content: {
+          "application/json": {
+            id: string;
+          };
+        };
+      };
+      responses: {
+        /** @description Push settings */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": {
+              [key: string]: unknown;
+            };
+          };
+        };
+        /** @description Invalid subscription */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Owner passkey session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Busy, retry */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/owner/status": {
     parameters: {
       query?: never;
@@ -685,6 +2927,173 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/owner/updates": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** GET /owner/updates */
+    get: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Result"];
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+      };
+    };
+    put?: never;
+    /** POST /owner/updates */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Result"];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/owner/updates/packages": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** POST /owner/updates/packages */
+    post: {
+      parameters: {
+        query?: never;
+        header?: never;
+        path?: never;
+        cookie?: never;
+      };
+      requestBody?: never;
+      responses: {
+        /** @description Success */
+        200: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "application/json": components["schemas"]["Result"];
+          };
+        };
+        /** @description Invalid request */
+        400: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Owner session required */
+        403: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content?: never;
+        };
+        /** @description Node rejected operation or containment incomplete */
+        409: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+        /** @description Node transport unavailable */
+        503: {
+          headers: {
+            [name: string]: unknown;
+          };
+          content: {
+            "text/plain": string;
+          };
+        };
+      };
+    };
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -712,6 +3121,91 @@ export interface components {
       node: string;
       result: components["schemas"]["Result"];
     }[];
+    InstructionEdit: {
+      agents: string;
+      revision?: string;
+      skills: {
+        commit: string;
+        enabled: boolean;
+        excluded_workspaces?: string[];
+        name: string;
+        repo: string;
+        subpath: string;
+        workspaces?: string[] | null;
+      }[];
+      workspace_agents?: {
+        [key: string]: string;
+      };
+      workspace_mcp?: {
+        [key: string]: {
+          [key: string]:
+            | {
+                env_names?: string[];
+                sse?: boolean;
+                /** @constant */
+                type: "remote";
+                url: string;
+              }
+            | {
+                args?: string[];
+                command: string;
+                env_names?: string[];
+                /** @constant */
+                type: "stdio";
+              }
+            | {
+                /** @enum {string} */
+                package: "clock" | "workspace-info";
+                /** @constant */
+                type: "catalog";
+              };
+        };
+      };
+    };
+    Instructions: {
+      agents: string;
+      machines: {
+        [key: string]: {
+          [key: string]: unknown;
+        };
+      };
+      mcp_catalog?: {
+        [key: string]: string;
+      }[];
+      revision: string;
+      skills: {
+        [key: string]: unknown;
+      }[];
+      store_error?: string | null;
+      workspace_agents?: {
+        [key: string]: string;
+      };
+      workspace_mcp?: {
+        [key: string]: {
+          [key: string]:
+            | {
+                env_names?: string[];
+                sse?: boolean;
+                /** @constant */
+                type: "remote";
+                url: string;
+              }
+            | {
+                args?: string[];
+                command: string;
+                env_names?: string[];
+                /** @constant */
+                type: "stdio";
+              }
+            | {
+                /** @enum {string} */
+                package: "clock" | "workspace-info";
+                /** @constant */
+                type: "catalog";
+              };
+        };
+      };
+    };
     OpenAPI: {
       components: {
         [key: string]: unknown;
@@ -751,6 +3245,7 @@ export interface components {
     }[];
     Queue: {
       canonical: components["schemas"]["Pending"];
+      expired?: boolean;
       node: string;
     }[];
     Result: {
@@ -759,10 +3254,6 @@ export interface components {
       /** @enum {string} */
       status: "ok" | "frozen" | "thawed" | "updated" | "restored" | "applied";
       tokens?: string;
-    };
-    /** @description Owner-defined JSON task template; the entire object is passkey-bound */
-    Template: {
-      [key: string]: unknown;
     };
   };
   responses: never;

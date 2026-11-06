@@ -13,6 +13,8 @@
     "check": "mise run check"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.3"
+    "@biomejs/biome": "^2.6.3",
+    "js-yaml": "4.3.2",
+    "undici": "8.12.3"
   }
 }

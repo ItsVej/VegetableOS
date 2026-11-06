@@ -12,9 +12,12 @@ publish.workspace = true
 authz = ["dep:webauthn-rs-core", "dep:url", "dep:openssl"]
 
 [dependencies]
+serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
 rusqlite = { version = "0.38", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
+serde_cbor_2 = "0.13"
+ctrlc = { version = "3", features = ["termination"] }
 crc32fast = "1"
 fatfs = { version = "0.3", default-features = false, features = ["std", "alloc"] }
 toml = "0.9"
@@ -28,7 +31,7 @@ ring = "0.17.14"
 rustix = { version = "1", features = ["fs", "process"] }
 
 rustls = { version = "0.23", default-features = false, features = ["std", "ring"] }
-time = "0.3"
+time = { version = "0.3", features = ["parsing"] }
 x509-parser = "0.18"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "ring", "x509-parser"] }
 webauthn-rs-core = { version = "=0.5.5", optional = true }
@@ -36,9 +39,9 @@ url = { version = "2", optional = true }
 openssl = { version = "0.10", features = ["vendored"], optional = true }
 
 [dev-dependencies]
+tracing = "0.1"
 openssl = "0.10"
 rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
-serde_cbor_2 = "0.13"
 sha2 = "0.10"
 tempfile = "3"
 

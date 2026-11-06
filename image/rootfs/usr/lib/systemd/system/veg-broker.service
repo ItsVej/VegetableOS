@@ -3,7 +3,7 @@ Description=Host model broker with task quotas
 After=network.target incus.service
 # Bridge creation is on demand; keep retrying bind until its address exists.
 StartLimitIntervalSec=0
-ConditionPathExists=/etc/vegetableos/broker.json
+ConditionPathExists=/etc/vegetableos/broker/config.json
 
 Requires=vegetableos-node-tenant.socket
 After=vegetableos-node-tenant.socket
@@ -11,7 +11,7 @@ After=vegetableos-node-tenant.socket
 [Service]
 Type=exec
 User=root
-ExecStart=/usr/bin/veg-broker /etc/vegetableos/broker.json
+ExecStart=/usr/bin/veg-broker /etc/vegetableos/broker/config.json
 Restart=on-failure
 RestartSec=2s
 UMask=0077
@@ -23,7 +23,7 @@ ProtectHome=yes
 StateDirectory=vegetableos/broker
 StateDirectoryMode=0700
 TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro
-BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker.json /var/lib/vegetableos/cliproxyapi/broker-key
+BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker/config.json /var/lib/vegetableos/cliproxyapi/broker-key
 # /run is already visible; connecting to its socket needs no writable bind mount.
 PrivateTmp=yes
 PrivateDevices=yes

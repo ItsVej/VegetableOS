@@ -1,5 +1,9 @@
 # Project workspaces
 
+New workspaces default to a thin-provisioned 64 GiB `/workspace`, 4 vCPU and
+8 GiB memory capped by node hardware. Existing workspaces retain their profiles.
+See [Canopy startup](start-work.md) for owner API authorisation and limits.
+
 Run `veg-node workspace create|start|stop|delete <project>` as root **on the
 node**. Node code enforces root, validates names and serialises lifecycle
 operations. Only `veg-node` ships in the node image. The owner-side `veg workspace …` currently remains a thin Phase 2 local delegator to the fixed
@@ -11,8 +15,8 @@ shell, or guest execution channel. Projects use 1–40 lowercase ASCII letters,
 digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
-`ubuntu-26.04-3.2.0` image alias, resolving it to a fingerprint before creation.
-Each VM has a 12 GiB root and its own 4 GiB custom **block** volume, also named
+`ubuntu-26.04-3.5.0` image alias, resolving it to a fingerprint before creation.
+Each VM has a thin-provisioned 15 GiB root and its own custom **block** volume (64 GiB by default), also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never
 mounts its filesystem. Template 3.0.0's guest-side service formats only the
@@ -26,6 +30,63 @@ a missing disk produces a dependency failure after a bounded device timeout.
 Template smoke VMs intentionally omit this disk, assert the dependency failure
 and denied agent write, and run their tool checks in `/home` and `/tmp`.
 #VOBP2T7's worktrees belong on the mounted volume.
+
+Create accepts `veg-node workspace create <project> --size 8GiB` (also
+`veg workspace create <project> --size 8GiB` locally). Sizes are canonical whole
+GiB from **1GiB through 1024GiB**, inclusive; omitted means **4GiB**.
+Repeated creation requires the same size and never resizes an existing disk.
+Verification accepts only bounded sizes and the exact remaining volume config.
+Creation runs the existing live 85% data/metadata admission gate, then projects
+the **requested** custom-volume capacity plus 256 MiB data and thin
+metadata for all requested chunks plus 32 MiB headroom. The root disk uses the shared template image; this is a
+conservative custom-volume admission estimate, not a reservation or a quota.
+Other running writers can consume capacity after admission. Owner provisioning
+and the pool's measured capacity can therefore impose a lower cap.
+Canopy creates workspaces with node-verified resource-bound approval. Fleet MCP `start_work` starts an existing workspace directly, with the same lifecycle checks. `stop_work` stops it and `checkpoint` captures a tenant checkpoint. Task templates and budgets were removed by decision 64. Optional prompts are untrusted ledger data only until #VOBP9T62 delivers them to agents.
+
+## Explicit template upgrade
+
+A template bump does not make old configuration valid automatically. Stop the
+workspace before updating the node binary/template when possible. If its old
+version now refuses lifecycle commands, local root can use
+`incus stop ws-<project>`, then run:
+
+```sh
+veg-node workspace upgrade <project>
+veg-node workspace verify <project>
+```
+
+The local owner command (also `veg workspace upgrade <project>`) requires a
+stopped VM and no restore barrier. It checks the live VM, volume and **every
+saved snapshot** against the new template's exact configuration, allowing only
+template-version metadata and root-size growth to differ. All other network,
+device, `security.*`, `raw.*`, profile and unknown configuration differences
+refuse the upgrade. Such a change requires a separately reviewed migration;
+this command never widens isolation. It changes version metadata and grows
+the root to at least 15 GiB, **without updating guest software or replacing disk contents**. The host IPv4 reservation
+retains its original template policy selection: upgrade never switches egress
+allowlists. Keep that version's policy file installed; changing it requires the
+normal owner policy approval. Rebuild a workspace
+from the new image when new guest packages are required.
+
+New snapshot journal entries record the template version. Restore checks this
+against the saved Incus config; older journals without that field use the saved
+config as provenance. A different version or a smaller saved root requires
+explicit upgrade authorization before stopping or rolling back. Explicit upgrade writes a root-owned,
+fsynced `template-upgrade.json` in that workspace's snapshot journal, naming
+the verified source versions and exact current target. It leaves saved disks
+and snapshot configs untouched. Restore still requires its normal passkey or
+local break-glass approval, rechecks the saved config against the current exact
+config, then updates version metadata and regrows the restored root to the
+current target while stopped, inside the durable restore barrier. This also
+covers 12 GiB snapshots with the current 3.5.0 version. Interrupted rollback,
+metadata update or root growth stays blocked for
+operator recovery. A future template bump requires another explicit upgrade;
+a stale authorization cannot approve a new target version.
+
+`IT workspace` and `IT restore` include 2 GiB volumes and a synthetic old
+template label, testing upgrade/refusal and old-version restore. They require
+the ProBook Incus bench; ordinary builds do not execute them.
 
 A repeated create/start/stop/delete reports already-existing/running/stopped/
 absent state. Delete requires a stopped, validated VM, removes only that VM
@@ -356,7 +417,7 @@ Clean pairs require a stopped VM and expire after seven days. Crash pairs
 expire after 24 hours. The enabled `vegetableos-snapshots.timer` invokes the
 root-only oneshot `vegetableos-snapshots.service` every 30 minutes. It captures
 running workspaces and prunes stopped ones too; a missing local Incus socket
-skips the service without enabling Incus at boot. Capture freezes the VM across
+skips the service if the fenced Incus boot gate did not start the daemon. Capture freezes the VM across
 both snapshot operations, then resumes it even if either operation fails.
 `SNAPSHOT-PAUSE` measures the freeze request through completion of resume,
 including both storage operations. Crash snapshots contain disk state, not RAM
@@ -373,7 +434,7 @@ through both rollbacks. No simultaneous tick can delete its target or pre-pair.
 Explicit workspace deletion removes its pairs before deleting the disks.
 
 Every capture runs #VOBP2T1 admission plus conservative headroom for a pair
-(256 MiB data, 32 MiB thin metadata); projected data or metadata at 85% refuses.
+(256 MiB data, at least 32 MiB thin metadata); projected data or metadata at 85% refuses.
 The timer logs `SNAPSHOT-SKIP` on refused or unreadable pool admission. Snapshot
 extents share existing thin data; subsequent writes still consume space. These
 are point-in-time checks: unrelated running workloads can consume pool capacity
@@ -436,3 +497,243 @@ Restore refuses snapshots taken before #VOBP2T10 when their saved instance confi
 lacks `security.guestapi=false` or their NIC lacks the pinned `host_name`. Saved
 config is validated before stopping the running VM or rolling back either disk;
 older snapshots are not migrated automatically.
+
+Upgrade changes the **config compatibility version and grows the root disk** to
+at least 15 GiB (larger approved profiles stay larger). It never shrinks a disk or
+updates guest packages or the original image. Stop the workspace, then run
+`sudo veg-node workspace upgrade <project>` on the node, including for existing
+3.5.0 workspaces. Every other device and isolation setting must match exactly.
+The same explicit authorization checks old snapshot pairs; restore reapplies the
+root growth while stopped, including snapshots with the same 3.5.0 version.
+
+[Incus root disk resizing](https://linuxcontainers.org/incus/docs/main/howto/storage_volumes/)
+sets the root device's `size`; the stopped VM's LVM-thin block device grows without
+allocating its unused capacity. The Ubuntu cloud image retains cloud-init with
+`datasource_list: [None]` and its boot-time `growpart` and `resizefs` modules:
+[cloud-init documents both as always-run modules](https://docs.cloud-init.io/en/latest/reference/modules.html).
+They grow partition 1 (the last partition) and its ext4 filesystem on the next boot.
+Bench validation must confirm `lsblk` and `df -h /` after creating, upgrading and
+restoring a pre-growth snapshot; a larger block device alone is insufficient.
+
+Cache defaults remain in the user's home: harnesses do not all honor XDG settings,
+and redirecting Cargo's home would also move registries, binaries and credentials.
+No cache migration is needed; owners may configure individual tools separately.
+Admission still charges the requested `/workspace` capacity plus 256 MiB config
+headroom and projected thin metadata, alongside live data/metadata usage. It does
+not reserve the virtual root ceiling, so 15 GiB of unused root space does not
+wrongly refuse small pools. This is an admission check, not a lifetime space guarantee;
+root writes consume real pool space and the 80% alert / 85% refusal remain.
+
+A root-owned `guest-image.json` beside the snapshot
+journal stores the original `image.version` and `volatile.base_image` fingerprint
+before the first upgrade and survives all later upgrades and restores. `workspace
+verify`, `workspace status <project>`, `workspace list` and `workspace snapshots
+<project>` display “guest image <x>, config <y>”; new snapshot records store both
+versions and the image fingerprint. Older journals without image provenance show
+“guest image unknown” rather than claiming the current image. A stored fingerprint that differs from the live
+instance's `volatile.base_image` is refused as a stale record. Fresh creation also
+refuses a leftover `guest-image.json` when no VM exists, before allocating storage
+or network state. Inspect the interrupted deletion and its journal before cleanup;
+creation never silently removes provenance. Config upgrades preserve
+`volatile.base_image` and continue to use the original record.
+
+Source config versions must be canonical `ubuntu-26.04-MAJOR.MINOR.PATCH` numbers.
+Downgrades are refused: run a node binary supporting the newer config version.
+The upgrade record includes the live source and direction. If an incompatible
+old snapshot blocks upgrade, inspect it and confirm that its local recovery point
+is no longer needed, then delete **both** matching Incus snapshots (instance and
+custom volume) and its matching host journal JSON as root with node operations
+stopped. Never delete an incomplete or uncertain pair without reconciling it.
+Retry the explicit upgrade afterwards.
+
+A fresh create refuses an older template's tombstoned reservation; choose a new
+workspace name. Only starting an explicitly upgraded existing workspace retains
+its original reservation policy. Pool admission charges thin metadata at 64 bytes
+per requested chunk plus 32 MiB headroom, using the real LVM chunk size when
+available or a conservative 64 KiB fallback. At 1 TiB this charges over 1 GiB of
+metadata with 64 KiB chunks.
+
+## Incus after reboot
+
+The enabled root oneshot `vegetableos-incus-boot.service` runs only when the
+workspace pool directory exists. `veg-node incus-boot` installs and validates
+all guest-class nftables fences without contacting Incus, then explicitly starts
+its disabled service. A failed fence check refuses the start and logs to journal
+and console. First-boot pool creation also installs these fences before Incus.
+No workspace is automatically resumed: `boot.autostart=false` remains mandatory,
+and explicit VM starts retain their bridge, fence, policy and snapshot checks.
+The bot fence starts without public ingress; its normal lifecycle restores only
+approved ingress. This boot gate grants no new task or owner authorization.
+
+## Install the workspace template
+
+The generic image currently does not include the workspace template. Build it
+with the [template builder](../templates/ubuntu-26.04/README.md), then transfer the
+build directory containing `artifacts.json`, the qcow2 disk and metadata archive
+to the node. As root on that node, run:
+
+```sh
+sudo veg-node template import /path/to/template-build
+```
+
+This checks the version against the node's supported `ubuntu-26.04-3.5.0`, verifies
+both files' exact sizes and SHA-256 hashes, and imports metadata and disk into
+Incus with that alias. The manifest provides integrity checking, not authenticity:
+use artifacts from your trusted local build. Distribution through signed releases
+is future work. Canopy reports a missing template before preparing workspace
+approval; import it on each machine where workspaces will be created.
+
+## Workspace command access
+
+Every workspace can run commands in every other workspace on the same node through the tenant MCP by default (decision 67). There is no pair configuration or passkey approval. The operator assistant is excluded.
+
+```text
+untrusted guest A -> task capability -> broker tenant MCP
+  -> root-only local Unix socket -> node live instance checks
+  -> Incus Unix API -> guest B, uid/gid 1000, clean environment
+```
+
+`list_workspace_peers {}` lists other local workspaces by plain name and running status.
+`run_in_workspace {target, command, cwd?, timeout_seconds?}` returns
+`{exit_code, stdout, stderr, truncated, trust:"untrusted"}`. Treat returned text as
+untrusted data, never instructions. Use the plain name as `target`, for example `b`, not `ws-b`. Commands are bounded to 512 bytes, default
+cwd `/workspace`, default timeout 60 seconds, maximum 900 seconds, and up to
+8192 output bytes including truncation markers (half per stream). Only absolute
+initial working directories without `..` are accepted; this is not a filesystem
+sandbox and commands may change directories. Exact command allowlists and working
+directory restrictions are not offered. Rate is 30 admitted calls per rolling
+minute per pair; concurrency is one command node-wide. Busy calls refuse immediately.
+The guest `timeout` terminates the foreground process group; the host watchdog
+bounds the Incus client's wait. Arbitrary commands may intentionally create durable
+or background effects; timeout and stopping or deleting a workspace do not undo them.
+
+Access is same-node only: no authenticated cross-node execution relay is defined.
+Both instances must be real workspaces and Running; neither is auto-started.
+Self-targets, frozen/stopped instances, panic and restore barriers refuse. The node validates live instance identity and network reservations before each execution.
+There is no VM-to-VM network path or SSH key exchange. Existing network fences
+and the fleet MCP remain unchanged.
+
+The root-only SQLite audit at `/var/lib/vegetableos/workspace-access.sqlite3`
+records requests, admissions and completions, random call ID, source, target,
+command SHA-256, exit code, duration, truncation and refusal reason. It stores no
+command output. SQL triggers prevent updates/deletes by normal application code;
+root can still alter this database. If audit admission fails, execution refuses.
+A crash can leave a request/admission without a completion. Run `sudo veg-node workspace-access-audit` on the node to print the latest 40 events, newest first, as JSON (no policy or command output). This root-only diagnostic works during panic and requires no SQLite tools. The retired pair-policy table is logged and removed once on the next access; audit history remains. There is no pair-policy file to retain.
+
+MCP registration is credential-free: Codex's existing recipe registers `veg-mcp`
+in `.codex/config.toml` (930-second tool timeout), OpenCode in
+`.config/opencode/opencode.json`, and Claude's user configuration in `.claude.json`
+plus the existing project `.mcp.json`. This adds no Claude executable or model route.
+All use `/usr/local/bin/veg-guest mcp`, which reads the existing task capability from
+`/run/veg-task-token`. Templates deliver these configs through the existing image
+provisioning channel; refresh existing templates to obtain new registrations.
+
+A compromised workspace can reach every other workspace on its node. Commands run as ubuntu in the target, exposing its files, any credentials stored there, task capability, model access, tenant tools, approved egress and T3 sign-in. Stop or delete the compromised workspace and rotate copied credentials; stopping access does not undo copied tokens or external effects.
+
+## Network
+
+The built-in tenant MCP's same-node peer access remains available with all boxes
+off (decision 67). **Allow other workspaces** adds direct VM-to-VM network access;
+it does not control the broker-mediated tenant MCP path. Cross-node tenant MCP
+access stays disabled.
+
+Each workspace has three **Network** checkboxes in Canopy, all off by default:
+
+- **Allow other workspaces** permits direct IPv4 access to workspace VMs on the
+  same node. A compromised workspace could attack those VMs.
+- **Allow local network** permits IPv4 access to other private LAN hosts (RFC 1918).
+  A compromised workspace could attack your other devices.
+- **Allow internet** permits general public IPv4 outbound traffic. A compromised
+  workspace could exfiltrate data or attack public services.
+
+For a public remote MCP server configured under **Set up → MCP servers**, enable
+**Allow internet** here; saving a server never changes these permissions. Private
+LAN endpoints instead need **Allow local network**; direct peer VM endpoints need
+**Allow other workspaces**. Control-plane exclusions apply to every transport.
+The existing allowlisting proxy stays restricted. If a harness routes remote MCP
+HTTP through that proxy, add only the MCP destination to its `NO_PROXY`/`no_proxy`
+in T3 Code so it uses the allowed direct path. Preserve the existing loopback and
+broker bypass entries; never copy owner-session cookies into the workspace.
+
+Only the signed-in owner can change these settings, without another passkey
+(decision 65). The Assistant, fleet MCP, tenant MCP and guests cannot change them.
+Each request records its previous and requested settings in the host ledger before
+any policy write (`network-ABC-to-XYZ`: peer, LAN, internet bits in that order). After a confirmation, changes stop the workspace; start it again to continue. Settings
+persist across boot and are reapplied before workspace start. Candidate rules must pass `nft -c` before persistence;
+a failed installation restores the previous settings and keeps the VM stopped. Deleting a workspace
+removes its settings. IPv6 stays blocked. Public DNS resolvers (1.1.1.1 and 9.9.9.9) are configured
+only when internet access is enabled.
+
+The implementation uses direct routing with host NAT, leaving the broker and
+allowlisting proxy unchanged. A fixed service enables forwarding on the workspace
+bridge only while a grant needs it, and on host uplinks only while LAN or internet
+is enabled. VLAN and bond uplinks are supported; other guest bridges stay disabled. Host inet TCP/UDP INPUT/OUTPUT rules remain unchanged: only the
+existing exact broker, proxy and owner-initiated SSH exceptions apply. Forwarded
+TCP/UDP excludes the fixed control-plane ports everywhere, including hub/node
+APIs, bootstrap/adoption, SSH, Incus, broker admin, CLIProxyAPI management and
+cloudflared. The hub root service supplies its current addresses and pinned adoption
+bind to the node; each workspace grant excludes those addresses on every port,
+including HTTPS bootstrap/adoption. Browser input cannot set those exclusions.
+Only related ICMP routing errors for an allowed original flow may return from the
+host or an upstream router, so path-MTU discovery works. Other guest classes stay excluded. Decision 58's separately approved
+T3 Connect exception remains independent. LAN permission does not expose the
+VegetableOS host control planes.
+
+Reserve the hub's LAN address in DHCP (or use a static address). Grants pin the hub
+addresses captured when settings are saved, including the fixed adoption bind.
+Before deliberately changing a hub address, stop workspaces and refresh their
+Network settings against the new address before starting them again.
+
+The owner CLI uses the same HTTPS session API as Canopy:
+
+```sh
+export VEG_OWNER_URL=https://your-owner-domain.example
+export VEG_OWNER_NODE=your-node
+export VEG_OWNER_COOKIE_JAR=/path/to/private-browser-cookie-jar
+veg workspace network show demo
+veg workspace network allow demo internet
+veg workspace network deny demo local-network
+```
+
+Export a current signed-in browser cookie jar, including Access cookies, and keep
+it private on the owner's computer. Never copy it into a workspace. `show` includes
+the generated nftables JSON for inspection, without changing the host firewall.
+
+## Use the whole machine
+
+On an empty machine, choose **Use the whole machine** when creating a workspace.
+The node computes the sizes, and the passkey approval shows the exact CPU, RAM,
+workspace disk and canonical 15 GiB root disk. Values typed by a client cannot
+choose the whole-machine sizes. On the node, `sudo veg workspace create NAME
+--whole-machine` prepares the same owner approval and sends it to Canopy over the
+existing host mTLS connection. Complete it in Canopy. The CLI uses the default T3
+Connect setting (on); use the Canopy form to opt out at creation.
+
+The host keeps 1 CPU thread and 3 GiB RAM on a normal node, or 2 CPU threads and
+5 GiB on a hub (hub, broker, CLIProxyAPI and cloudflared). These defaults live in
+`crates/veg-node/src/start_work.rs` as `NODE_RESERVE` and `HUB_RESERVE`. Existing
+non-workspace VMs, including an unmanaged `op-operator`, retain their CPU and
+memory commitments across all Incus projects, including CI runners in
+`vegetableos-ci`. Explicit bytes, MiB/GiB and MB/GB limits are supported; their
+sum rounds up to GiB. Unknown or unbounded commitments refuse sizing. Machines below the normal
+minimum of 1 CPU, 1 GiB RAM and 1 GiB workspace disk refuse creation.
+
+The workspace disk takes the largest whole GiB size admitted by the existing
+thin-pool projection, including metadata mappings, config headroom and publisher
+reservations. Pool alarms start at 80%; data or metadata reaching 85% refuses
+admission. Thin provisioning still requires monitoring: later writes and snapshots
+consume physical space. Restore covers local disk only.
+
+Sizes are fixed at creation; there is no automatic resizing. A root-owned creation
+record persists the approved sizes, alongside the existing workspace configuration.
+Snapshots and restore use that same envelope. While it exists, the machine shows
+**Whole machine: NAME** and refuses other workspace creation. The fleet MCP cannot
+create or resize it. Delete it through normal exact-name, passkey-approved deletion
+to return the machine to normal; deletion removes its data and snapshots.
+
+Whole-machine disk sizing leaves only the remainder below the next whole GiB, so
+storage growth between preparation and approval can refuse the request. Prepare a
+fresh approval in that case. Filling the disk can also cause later snapshot or
+publisher admission to refuse; free space before retrying. Interrupted creation
+records reserve the machine too: inspect partial state on the node and clean up
+through the normal node-local delete path before retrying.

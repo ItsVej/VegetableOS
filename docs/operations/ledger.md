@@ -1,12 +1,13 @@
 # Node ledger
 
 Host components use `veg_common::ledger::Ledger` to append typed events to
-`/var/lib/vegetableos/ledger.sqlite`. The immediate directory must be root:root
+private component ledgers. The node ledger is `/var/lib/vegetableos/ledger.sqlite`;
+the complete export inventory is documented below. The immediate directory must be root:root
 0700 and the database root:root 0600. Existing insecure paths are rejected rather
 than silently repaired. WAL sidecars inherit the database's private mode. Never
 mount the directory in a workspace or expose a write API to guests.
 
-Every event has an increasing node-local ID, UTC Unix-second timestamp, node,
+Every event has an increasing ledger-local ID, UTC Unix-second timestamp, node,
 component, explicit trust, kind and closed JSON payload. Trust describes the
 source: guest/model-derived observations must be untrusted, even when recorded
 by a host component. Vej scores are always untrusted and shadow-only. Neither a
@@ -44,15 +45,87 @@ utc_day=$(( $(date -u +%s) / 86400 - 1 ))
 veg-node ledger export "$utc_day" "/var/lib/vegetableos/exports/$utc_day.jsonl"
 ```
 
-Provision `exports` root:root 0700 first. Output files are created exclusively,
-0600, one object per line in ascending record-ID order, then synced. Existing
-files are never overwritten. An empty day produces an empty file. Failed writes
-are removed for retry. Export completed days after writers have finished any
-late records; re-export to a different filename if needed.
+The image enables `vegetableos-ledger-export.timer`: 00:10 UTC,
+`Persistent=true`, backfilling missing files for the previous seven UTC days.
+The root oneshot provisions `exports` as root:root 0700; files are exclusively
+created, 0600 and synced. Failed writes are removed for retry. Existing files
+are skipped successfully and never overwritten; re-export late records to another filename.
 
-A future root systemd oneshot and timer should run this command at 00:10 UTC with
-`Persistent=true`. Timer installation and authenticated workstation transfer are
-not part of this task. No service or transfer credentials are stored in the
+The authoritative inventory is `authoritative_ledgers()` in
+`crates/veg-node/src/export.rs`:
+
+| Source | Events |
+| --- | --- |
+| `/var/lib/vegetableos/ledger.sqlite` | Node approvals, egress grants, break-glass restore decisions, root publication decisions/bindings |
+| `/var/lib/vegetableos/broker/ledger.sqlite` | Broker spend, reservations, model and tenant decisions, guest egress requests |
+| `/var/lib/vegetableos-hub/fleet-mcp/ledger.sqlite` | Hub fleet-MCP allow/deny audit |
+| Each `ledger` path in root-owned `/etc/vegetableos/publisher-receivers/*.json` | Per-workspace host Git receiver decisions; normally `/var/lib/private/vegetableos-publisher-<workspace>/ledger/events.sqlite` |
+
+Publication approval enforces the node ledger path, so it is read once. Receiver
+configs must be installed at the service's config path; retain them and their
+ledgers when retiring a workspace if its historical events must remain exported.
+Fixed sources require root ownership; receiver ledgers retain their host service
+uid/gid and private path checks. No guest path or guest-supplied inventory is used.
+The hub's monitoring database is derived telemetry; its clients database contains
+authentication state, not an event ledger. Snapshot lifecycle recovery files,
+approval state and the restore journal retain their existing operational roles;
+they are not SQLite event ledgers and are not included.
+
+The first JSONL object is a coverage header (`{"coverage":[...]}`) listing each
+source's `source_ledger`, `status` (`present`, `missing`, or
+`not_applicable_for_role`) and, for failures, `error`. The fleet-MCP source is
+expected only on a hub (`/etc/vegetableos/role` contains `hub`); on other nodes
+it is not applicable. Missing includes unreadable, unsafe, corrupt or incompatible
+sources: they are reported in the pulled file and journal while other sources
+continue. A present source with no events is distinguishable from a missing one.
+
+Subsequent JSONL objects retain the existing record fields and add `source_ledger`
+(the absolute ledger path). Order is `timestamp_utc`, source path, then local
+record ID; IDs and `corrects` references are scoped to that source. Consumers
+should read the header separately and remove the provenance field before decoding
+with the strict shared `Record` type. Payload schemas remain closed. An empty day
+contains only the coverage header.
+
+Trust labels are preserved, but are only as trustworthy as their source. In
+particular a compromised receiver can self-assert labels in its own ledger;
+`source_ledger` identifies that boundary. Export does not authenticate a label or
+turn it into authority. Typed payload validation retains guest-text bounds
+(tenant body at most 1024 bytes, hex encoded).
+
+Reads use SQLite read-only WAL mode and a 60-second busy timeout, with no schema
+migration or write transaction. The sandbox permits sidecar creation in the fixed
+ledger directories. Receiver directories under `/var/lib/private` remain read-only:
+if their WAL sidecars cannot be opened or recreated, their coverage is `missing`
+with the open error, rather than suppressing every other source. Never use
+`immutable=1` for a live ledger: it could omit committed WAL events. The merged
+result is per-source consistent, not a simultaneous cross-daemon snapshot.
+
+A malformed publisher config is reported the same way: its path appears in the
+coverage header as `missing`, and every other source is still exported.
+
+Daily files are never rewritten. To recover events a `missing` source left out
+(for example a receiver that was stopped at 00:10), start that source, then run a
+manual export as root, outside the timer's sandbox, to a new file name:
+`veg-node ledger export <day> /var/lib/vegetableos/exports/<day>.reexport.jsonl`.
+
+On the owner's workstation, with the existing Access-protected hub SSH alias
+configured (its ProxyCommand uses `cloudflared access ssh`), pull the hub's own export:
+
+```sh
+utc_day=$(( $(date -u +%s) / 86400 - 1 ))
+mkdir -p ./ledger-exports
+chmod 700 ./ledger-exports
+umask 077
+scp veg-hub:/var/lib/vegetableos/exports/"$utc_day".jsonl ./ledger-exports/
+```
+
+The alias selects the owner-authorized root account on the hub. Pull is hub-local
+only for now. In Phase 8 (adoption, second node), the hub will collect non-hub
+nodes' exports over the node mTLS link. Each node keeps its local timer/export so
+its file is ready. No jump-host forwarding policy is widened. No node push,
+outbound transfer job or new credential is installed. Retention is owner-managed.
+
+No service or transfer credentials are stored in the
 ledger. Closed payload schemas reject unknown fields. Identifier-like values,
 including optional decision detail, use `[A-Za-z0-9._-]{1,128}`. Repositories use
 exactly two such components (`owner/name`, excluding `.` and `..`); branches use
@@ -86,7 +159,8 @@ preserves IDs and original records; subsequent kind additions insert into
 `record_kinds` within a versioned migration, without rebuilding `records`.
 
 `Ledger::open_owned(path, (uid, gid))` supports explicit host ownership for
-integrations/tests; node production and export always require `(0, 0)`.
+integrations/tests; node production requires `(0, 0)`. Export uses
+`open_read_only_owned` for receiver service ownership and root for fixed sources.
 
 Guest-authored egress requests and their `egress-host-*` Decision records are
 `Untrusted`, even though the broker authenticates the workspace and writes them.
@@ -95,3 +169,10 @@ schema v3, not a host policy denial. Decision consumers (including rollups and
 Vej scoring) must filter on trust before treating records as host policy decisions.
 The request label identifies the host chunks for preimage recovery; see the
 [egress encoding](../../deploy/smokescreen/README.md).
+
+The root exporter reads the fixed fleet-MCP ledger in a child running as `veg-hub`
+(with supplementary groups cleared), merging its JSON rows into the daily export.
+SQLite therefore creates any WAL sidecars as the hub user. The export unit has
+`CAP_SETUID` and `CAP_SETGID` solely for this drop; it does not use `CAP_CHOWN`.
+The `ledger hub-read <UTC-day>` helper refuses callers other than `veg-hub` and
+can read only that fixed ledger path.

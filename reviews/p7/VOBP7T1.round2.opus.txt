@@ -1,0 +1,57 @@
+I'm not giving this a clean review. One High finding blocks it, and the live bench evidence is still open.
+
+**Tests run (db-xps-02, worktree `t3-52efb647`, commit `0db3b86`):**
+- `CARGO_INCREMENTAL=0 cargo test -p veg-node --locked --offline` passed.
+- `python3 deploy/garm/test_provider.py` passed (1 test).
+
+I checked the claims against the pinned v0.2.1 source in `/tmp/vob-garm-source`.
+
+## High
+
+**H1 (new). Admission refuses every real scale-set create.** `crates/veg-node/src/garm.rs:106-110`
+- **Cause:** `bootstrap_scope` rejects any non-empty `extra_specs`. But v0.2.1 always fills it:
+  - `instance_manager.go:209` calls `garmUtil.MaybeAddWrapperToExtraSpecs` on every scale-set create.
+  - That function (`util/util.go:134-162`) puts `runner_install_template` into `extra_specs`. Its value is the rendered wrapper, with `MetadataURL` and the **instance token** in it.
+  - If no template is set, `instance_manager.go:171-178` requires `runner_install_template` in `extra_specs` instead.
+- **Effect:** every real request returns 403, the instance goes to `error`, and no runner ever starts. It fails closed, so this is not a security hole, but the feature cannot work.
+- **Why the tests missed it:** the unit test at `garm.rs:398-399` treats `{"runner_install_template": …}` as the input that must be refused, and that is exactly what GARM always sends. The bench fixture (`GARM_ITEST_BOOTSTRAP`), if captured from real GARM, would fail the same way.
+- **Fix:**
+  - Allow `extra_specs` only when its sole key is `runner_install_template`, and keep refusing every other key.
+  - In the README's T2 contract (`README.md:116-142`), state that this field carries the instance token, so the T2 adapter must drop it and never forward `extra_specs` to the guest.
+  - Update the unit test to match.
+
+## Medium
+
+None.
+
+## Low
+
+- **L-a. A GitHub outage or timeout gives a permanent refusal, not a retry.** `garm.rs:96-98` and `serve` at `:321`.
+  - When the scope check can't reach GitHub, the error isn't prefixed with `QUEUE:`, so the reply is 403. The wrapper then exits 1 and GARM marks the instance `error`.
+  - A brief GitHub API outage therefore errors every create in flight, instead of waiting the way M2's design intends.
+  - **Fix:** return 429 for transport or 5xx failures, and keep 403 for an expired token, a wrong scope or a 404.
+- **L-b. The 429 retry loop has no upper limit.** `provider.sh:16-26`
+  - The instance token expires after `RunnerBootstrapTimeout` (`instance_manager.go:161-162`), and the loop can outlast it. The T2 adapter would then call loopback GARM with an expired token.
+  - The README already lists "JIT expiry" as bench evidence. Either cap the loop at the bootstrap timeout or have the adapter treat an expired token as a clean failure.
+- **L-c. The "explicit fallback" test doesn't test a fallback.** `test_provider.py:67-69`
+  - `invoke()` just repeats the success case. Either drop the comment and the claim (also in `README.md:175-176` and `:198`) or test something real.
+
+## Round 1 items: verified
+
+| Item | Result |
+| --- | --- |
+| **Scale-set evidence** | Confirmed in v0.2.1. `scaleset_listener.go:189` acquires jobs and `:258-284` long-polls with a 50-second return, all outbound. `pool_id` is the pseudo-ID `<name>-<entity UUID>` (`instance_manager.go:150-153`), `RepoURL` is `entity.ForgeURL()`, and `JitConfigEnabled` is `true`. The bootstrap field names match the vendored `garm-provider-common` params. |
+| **No inbound listener (decision 15, invariant 4)** | Holds. The API and metadata listen on `127.0.0.1:9997`, with webhook management, web UI and debug server off. No tunnel route, Access bypass or published port. Admission is a Unix socket that checks the peer is root. Guests can't reach host loopback. |
+| **Per-repo private allowlist** | Holds. Organisation URLs are refused (they need the `ItsVej/x` form). Admission requires an allowlist key plus the exact `pool_id` and JIT. The live `/repos/` check covers ID, `full_name`, private, visibility and owner, and runs again on every retry. An empty allowlist denies everything. A repo that turns public is refused at its next create. |
+| **M1 (no GARM token in guests)** | Addressed as a T2 merge blocker: `check.sh:16-20` blocks activation until the adapter and host socket exist with root-only permissions. The upstream cloud-init path is never used for create. `metadata.go:123` confirms JIT runners can't fetch registration tokens. The contract still needs the `extra_specs` warning from H1. |
+| **M2 (retry on low memory)** | Addressed: low memory returns 429 and the wrapper releases the lock and retries. Arithmetic tests use real GiB values, and the bench drives reserve from real `MemAvailable`. Apart from L-a. |
+| **M3 (hardening)** | Addressed: `:Z` removed, `ProtectSystem=strict` and the extra hardening added, and the image's tools are checked in the exact offline base. The SELinux and Quadlet checks are still bench evidence. |
+| **M4 (token renewal)** | Addressed: it now uses a fine-grained PAT that expires within 30 days, with an expiry file loaded through `LoadCredential`. Refusals within 60 seconds of expiry are logged to the journal, and a fresh credential snapshot is taken per connection. |
+| **L1** | Reasons are now logged to the journal (`garm.rs:320`). |
+| **L2** | No longer applies (repository scale sets replace the organisation group). |
+| **L3** | Documented (`README.md:163-167`). |
+| **L4** | GB/MB added, percentages refused with a logged reason. |
+| **L5** | The fake `curl` now checks the body; the base-image tools are checked in preflight. |
+| **L6** | Documented as manual-only, with no automatic failover. |
+
+**Verdict:** H1 blocks. Once it's fixed (allow only `runner_install_template`, note it in the T2 contract, update the test), the review would be clean apart from the live bench evidence and the T2 adapter merge requirement. L-a through L-c are optional.

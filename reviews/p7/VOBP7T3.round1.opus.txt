@@ -1,0 +1,78 @@
+# PR #VOBP7T3 review: fleet OpenCode reviews and workflow policy
+
+I reviewed `git diff 1dd3c50 ca3a69a` against the plan entry at `plans/beta-phased-plan.md:2015`, the handoff file, and invariants 1–6 plus row 17. I did the work myself, with no subagents. It ran locally on db-xps-02.
+
+**Tests run:** all four allowed commands pass.
+- `node --test scripts/workflow-escalation.test.mjs`: 27/27
+- `test_runner.py`: 19/19
+- `test_controller.py`: 10/10
+- `cargo test -p veg-broker --locked --offline`: all pass
+
+**Verdict: not clean.** One high and two medium findings need action before the live runs.
+
+## High
+
+### H1. `review.yml` is probably an invalid workflow, so no PR will get a review — `.github/workflows/review.yml:30`
+- **Problem:** `XDG_DATA_HOME: ${{ runner.temp }}/review-data` sits in the job-level `env`. GitHub's context-availability table says job-level `env` can only use `github`, `needs`, `strategy`, `matrix`, `vars`, `secrets` and `inputs`. The `runner` context is not allowed there. GitHub should reject the file ("Unrecognized named-value: 'runner'"), and every PR would show a failed `review` run. That blocks the plan's evidence line "A VegetableOS PR gets an OpenCode review".
+- **Why tests missed it:** the static policy test only parses YAML, so it can't catch this. I'm confident from the documented rules but haven't run it live.
+- **Note:** the step-level `GIT_ASKPASS: ${{ runner.temp }}` is fine, because the `runner` context is allowed in step `env`.
+- **Fix:** in the "Configure broker only" step, add `echo "XDG_DATA_HOME=$RUNNER_TEMP/review-data" >> "$GITHUB_ENV"` and drop the job-level key. Alternatively, set it in the review step's `env`.
+
+## Medium
+
+### M1. The `v*` tag ruleset does not protect the published GHCR image — `docs/runbooks/github-org.md:19-20`, `.github/workflows/image.yml:13-15`, `scripts/workflow-policy.mjs:63-69`
+- **Problem:** the runbook and `image.yml` call the `v*` ruleset "the real release control". A same-repo `pull_request` and a `workflow_dispatch` both run the workflow file from the branch itself. Any workflow on any branch can therefore declare `packages: write`, drop the `if` ref guard, and push any `ghcr.io/itsvej/vegetableos:<tag>`, including `v1.2.3`. Container tags are not git refs, so the ruleset never applies.
+- **Who can do it:** anyone with write access, or any workflow change approved by passkey through the publisher. Guests still need the publisher's passkey gate.
+- **Impact:** latent today, because no node pulls from GHCR yet. It becomes real once the bootc update path consumes the image.
+- **Fix:**
+  - Make the package's repository Actions access read-only.
+  - Publish with a credential stored in an environment that allows only `v*` tags and needs a required reviewer, or sign the image and have nodes verify it.
+  - Correct the runbook wording.
+  - The policy's `job.if` check on `image.yml` only guards the committed copy. Say so explicitly.
+
+### M2. `IT workflow-escalation` does not test the real boundary for guest-authored changes — `scripts/workflow-escalation.test.mjs`
+- **Problem:** the test checks the committed workflows and in-memory mutations of them. A PR author controls both the workflow and this test. The plan's evidence line ("a guest-authored workflow or script change cannot run with write permissions or reach `master`") is actually enforced by two things:
+  - the publisher's guarded-path passkey gate and its Rust `workflow_policy` (`crates/veg-publisher/src/lib.rs:927-964, 1010-1035`);
+  - GitHub rulesets.
+
+  The IT exercises neither.
+- **Fix:** add a publisher-level case. A guest binding that changes `review.yml` to `contents: write` / `packages: write`, or that adds a workflow, must return `pending passkey approval` without a passkey, and the change must fail `workflow_policy` even with one.
+- **Related, pre-existing but now relevant:** the JS policy and the publisher's Rust policy disagree.
+  - The Rust `permissions(…, review=true)` treats `workflow_dispatch` as unprivileged and refuses `packages: write`, so it rejects `master`'s `image.yml`.
+  - `inspect_tree(c, &default_sha)` runs on every publish (`lib.rs:906`), so every guest publish to this repo should fail with `default branch policy denied`.
+  - This fails closed, but there are now two divergent sources of truth. Please confirm the intended behaviour and add a test that runs the publisher policy over `review.yml` and `image.yml`. Only `ci.yml` is tested today (`tests/publish.rs:1133`).
+
+## Low
+
+### L1. The model's tools are limited only by the prompt — `.github/workflows/review.yml:47-69`
+- OpenCode runs with its default bash, edit and webfetch tools and `GITHUB_TOKEN` in its environment. The token scope is the deterministic boundary (invariant 1), but `pull-requests: write` covers every PR in the repo.
+- A prompt injection in a PR diff could edit or close other PRs, post a fake clean review, or add the `ci` label to spend Actions minutes. The setting `can_approve_pull_request_reviews=false` correctly blocks approvals.
+- **Fix:** add `permission: {edit: "deny", bash: "deny", webfetch: "deny"}` (or a narrow bash allowlist) to the generated `OPENCODE_CONFIG`.
+- The askpass pattern `*Password*github.com*` also matches hosts like `github.com.evil.net`. Match `'https://github.com'` exactly.
+
+### L2. A revocation that fails during deletion is never retried — `templates/runner/lifecycle.py:124-131`
+- If `invalidate_workspace` fails but deletion succeeds, the VM is gone. The sweeper only walks live VMs, so it never retries.
+- The token then stays valid until it expires (≤1200 s). The README says the failure "remains visible for retry", which overstates what happens.
+- The expiry bounds the risk. Either correct the README or keep a small root-owned pending-revoke list that the sweeper drains.
+
+### L3. Gaps in the broker and runner tests
+- `policy.rs:673` calls `issue_runner` and `model_allowed` directly. There's no test that:
+  - a runner token is refused for `gpt-other` through the proxy (`proxy.rs:301`);
+  - `/v1/models` is filtered for runner tokens (`proxy.rs:372`);
+  - the 100-request cap is enforced;
+  - `reissue_workspace` skips runner bindings (`lib.rs:762`);
+  - the control-socket `issue_runner` command is handled (`main.rs:60`).
+- The Python tests mock `broker()`, so the real reply validation (hex token, `"ok"`) is only checked on the error-redaction path.
+
+## Checked and OK
+- **Triggers and guards:** `pull_request` only, the private + same-repo guard, top-level `permissions: {}`, and the job grants exactly `contents: read` + `pull-requests: write`. No OIDC, `persist-credentials: false`, and checkout is pinned by SHA.
+- **Policy rules:** they fail closed on string or missing permissions, dynamic or object `runs-on`, reusable jobs, `docker://` and local actions, duplicate keys, schedules and `pull_request_target`.
+- **Broker capability:** `gpt-5-codex` only, TTL ≤1200 s, and the $1 / 1M tokens / 100 requests caps stack with the task and day limits. Runner bindings persist across restart and are never upgraded on reissue.
+- **Issuance and delivery:** the capability is issued after admission and before `incus init`, with `admitted` set first so an uncertain issuance is revoked. It reaches the guest via stdin as uid/gid 1000, mode 0600, before the runner starts. It never appears in argv, environment, logs or diagnostics.
+- **Revocation:** it runs on every teardown path (normal exit, failure, timeout, cancel, controller fallback and sweeper), and deletion still runs if revocation fails.
+- **OpenCode CLI:** the 1.14.19 binary is SHA-256 checked at build time and again at install. It's baked offline into the image, with no runtime installer. `rg` is in the base template, so OpenCode has no reason to download it. The read-only global config directory suppresses plugin installation.
+- **Runbook commands:** the endpoints and verbs are correct, verify (GET) is kept separate from mutate, `master` has no bypass actors, and `v*` covers creation, update and deletion with only the owner-only team as bypass.
+
+**Still to confirm live:** that `OPENCODE_DISABLE_PROJECT_CONFIG` also ignores a repo `.opencode/` directory (plugins, agents) in 1.14.19. I couldn't verify that offline. It matters because a guest can add that directory without a passkey: it isn't on a guarded path.
+
+The live-run items in the handoff stay outstanding, as stated there.

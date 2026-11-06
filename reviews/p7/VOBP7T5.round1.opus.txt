@@ -1,0 +1,58 @@
+I didn't sign this off as clean. One Medium finding needs a code change, and a few Low ones are listed below. I reviewed only `ca3a69a..a523591`, the plan entry, gate M2 and the handoff, against the parent decisions (hosted builds, picking files locally instead of fetching, owner-run publish). No subagents were used.
+
+**Tests I ran, all passing locally:**
+- `CARGO_INCREMENTAL=0 cargo test -p veg-common -p xtask --locked --offline release`: `shared_vectors` and `key_guards` pass.
+- `pnpm --filter configurator test`: 22 of 22 pass.
+- `node --test scripts/workflow-escalation.test.mjs`: 28 of 28 pass.
+
+I also tried to recheck each fixture signature against the pinned key with Node WebCrypto, but that command needed approval and didn't run. So I haven't confirmed independently that the `unknown-key` and `wrong-format` signatures are valid.
+
+## Medium
+
+**M1. Every verifier this revision ships trusts a key whose private half is public.**
+- **Where:** `releases/keys.json:4-5`, `crates/veg-common/src/release.rs:391,517-531`, `apps/configurator/src/release.ts:258,308-317`, `xtask/src/release.rs:1072-1078`.
+- **Problem:** `keys.json` is the production pin list, and the release build bundles it through `include_str!` and the JSON import. It contains only the TEST key, whose seed `fixtures/releases/README.md` publishes (32 bytes of `0x01`).
+- **Scenario:** anyone can produce a schema-valid `manifest.json` and signature for a backdoored ISO. The `url` field only has to match a string, not where the file actually came from. The deployed configurator and `xtask release verify` would both say "Validated" and the stick would get personalised. That breaks the plan's stated goal: "owners can trust a downloaded ISO without trusting the website."
+- **Docs are wrong here:** `docs/releases.md` says "no production release can be authenticated by that key". Verifiers accept it exactly like a production key. Only `publish` refuses it.
+- **The `publish` guard is too narrow:**
+  - It only checks the signing key's label, with `!k.label.contains("TEST")`.
+  - It doesn't refuse when the TEST entry is still in the pin set. The rotation docs say "add the next public key", so after the first production key is added beside the TEST entry, verifiers would keep trusting the public seed.
+  - It matches a label substring, not the actual key.
+- **Fix:**
+  - Ship `releases/keys.json` as `[]`, so verifiers fail closed with "no release key pinned" until the owner pins a production key.
+  - Move the TEST public key into `fixtures/releases/keys.json`, and pass the key set in: `verify_with(keys, …)` in Rust and a `keys` parameter on `verifyRelease` in the UI. Tests use the fixture set; production uses the pinned one.
+  - In `publish`, and ideally in a unit test, refuse whenever the pin set contains the fixture public key, compared by bytes.
+  - Correct the sentence in `docs/releases.md`.
+
+## Low
+
+- **L1. A signature or checksum failure is reported as "Check Local generic ISO."** (`apps/configurator/src/app.tsx:172-178` with `report` at `:107-122`). The message "Release verification failed" is thrown away. Users can't tell a bad signature from a corrupt ISO or a wrong manifest, and no error is attached to the manifest or signature fields. The UI test asserts the generic text, which hides this. Show a specific release-verification message.
+- **L2. `locate(iso)` reads the ISO before it's authenticated** (`app.tsx:166-171`). Nothing is written, so the "verify before any personalisation or write" requirement still holds. Still, running `verifyRelease` first would avoid parsing unauthenticated media at all, and costs nothing.
+- **L3. The test vectors don't pin down why each case is refused.**
+  - Rust `shared_vectors` (`release.rs:560-583`) only asserts `is_ok() == (name == "good")`. The UI only asserts `rejects.toThrow()`. So `unknown-key` and `wrong-format` would still pass if their signatures were broken, and they don't show that schema refusal works on its own.
+  - Missing vectors:
+    - a validly signed non-canonical manifest (whitespace or reordered keys), so the canonical-form check is never exercised;
+    - a signature file with a trailing newline or uppercase hex.
+  - Missing test: `publish` refusing the TEST or an unpinned key. This is a stated focus and has no test.
+  - Fix: assert the error kind ("release signature refused" vs schema or noncanonical), and add the two vectors.
+- **L4. The Rust and browser verifiers can disagree on `created`** (`release.rs:490-495` vs `release.ts:302-303`). Rust accepts any 20-character string the `time` crate parses as RFC 3339, which likely includes a lowercase `t`/`z` and leap second `:60`. The UI requires `^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$`. `publish` always writes the strict form, so this only matters for hand-made manifests. Apply the same regex in Rust so the two verifiers accept exactly the same bytes.
+- **L5. `publish` doesn't confirm the remote tag still points at the local commit** (`xtask/src/release.rs:1079-1094,1144-1153`). The run is matched to the local `refs/tags/{tag}` commit, but `gh release create --verify-tag` attaches the release to whatever the remote tag points at now. If the tag was moved after the build (protection not applied or bypassed), the release lands on a different commit than the one the manifest names. Resolve the remote tag with `gh api repos/{REPO}/git/ref/tags/{tag}`, peel it to a commit, and require it to equal `sha` before creating the release.
+- **L6. "Read buffers zeroized" in the handoff is accurate, but it's only the read buffer.** The ring `Ed25519KeyPair` in `load_key` and the PKCS#8 bytes `keygen` generates (`xtask/src/release.rs:1021-1032`) aren't zeroised. That's acceptable for an owner-run offline tool. Just don't let the docs or PR description claim more than this.
+
+## Checked and found sound
+- **Exact bytes signed and verified:**
+  - Rust verifies the raw input only after `parse` confirms `canonical() == bytes`.
+  - The UI verifies the raw bytes after `JSON.stringify(m) === text` and an exact, ordered key check.
+  - Because the string fields are restricted to plain ASCII patterns, both sides accept the same canonical form.
+  - Duplicate keys are refused on both sides: serde rejects a duplicate field, and in the UI the stringify comparison fails.
+- **Unknown fields and format version:** `deny_unknown_fields` and `exact()` refuse unknown fields, and `format == 1` is required in both. The signature must be exactly 128 lowercase hex characters (enforced in the UI, and by ring's length check in Rust).
+- **ISO hashing:** the full ISO is hashed in 1 MiB pieces, its size is compared first, and verification has to succeed before `setPrepared`. Changing a form field clears `prepared`, and there's no unsigned bypass.
+- **2 GiB limit:** `2^31 - 1` is enforced the same way in the workflow, Rust and UI.
+- **`release.yml`:**
+  - Triggers on `v*` tags only, with `contents: read` at both workflow and job level.
+  - Actions are pinned by SHA, `persist-credentials: false`, and no secrets or signing are involved.
+  - The policy entry plus its seven mutation fixtures lock in the trigger, runner and permissions.
+- **Key file handling:** `keygen` creates the key with `create_new` at 0600. `sign` and `publish` refuse paths inside the repository, symlinks, non-regular files, and keys readable by group or others.
+- **Artifact selection:** `publish` picks the run by workflow, `push` event, success, exact tag name and commit. It downloads into a private tempdir, cross-checks the artifact's own checksum file, and compares the image digest with the one used for the ISO build, failing closed. CSP keeps `connect-src 'self'`.
+
+Fixing M1 is the one code change I'd require before calling this clean. After that, what's left is the live signed release, plus the L items if you want them.

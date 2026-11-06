@@ -1,0 +1,40 @@
+**Not a clean review.** One new Low finding came out of the L-a fix. There is nothing Medium or High, and all three round-2 findings are fixed.
+
+I applied code-review, security-review and tdd myself, with no subagents. I read `git diff c644685 db3680f`, the changed parts of `docs/adoption.md` and the "Round 2 remediation" notes in the handoff. `CARGO_INCREMENTAL=0 cargo test -p veg-node -p veg-common --all-features --locked --offline` passed on db-xps-02: 258 tests, 0 failed.
+
+## Round-2 fixes
+
+- **L-a (no ack or resend rules): fixed.**
+  - The node sends `{"type":"ack"}` only after a durable commit (`fleet.rs:463`). An ack write failure makes it retry, now that the `has_owner` early exits are gone.
+  - On a resend after commit, the signature check, the empty-MAC check, the owner check and decryption all still run first (`fleet.rs:100-114`). Then the node compares the stored owner pin and the exact receipt bytes, and never calls `Store::adopt` again (`fleet.rs:115-132`).
+  - A fresh process has a new key and still refuses at start (`fleet.rs:534`), so a resend can't reopen adoption.
+  - The docs now cover latest-connection-only serving, re-signing on every reconnect and ack as the only success signal.
+  - The TLS test's third connection proves the resend path: a second `adopt` would fail on the existing owner, but the test expects success.
+- **L-b (hostname before secret drop): fixed.** The listener and the secret are dropped and shutdown is attempted before `OK`, and the hostname is applied only after `OK` (`service.rs:131-139`). `hostnamectl` now runs under a 5-second `timeout --signal=KILL`. The test blocks the hostname callback until the client has read `OK`, and checks inside the callback that shutdown ran and the listener refuses connections.
+- **L-c (pre-auth facts and size budget): fixed.**
+  - The hello carries only version, fleet ID and node key. The hardware facts move to the join-proof frame, after the hub's pinned signature is verified. The test checks both sides.
+  - The envelope is now base64. The signature still covers the decoded raw bytes before parsing, so base64 malleability doesn't matter.
+  - The 192,000-byte decoded cap is checked, `write_frame` gained an outer cap, and the batch limit of 1,024 is enforced at `mod.rs:188`.
+  - The budget arithmetic is correct: 137,217 bytes of parameters, 256,000 bytes of base64, 6,144 bytes left over.
+
+I found no regressions in the round-1 properties: console key binding, refusing fleet media, zeroisation, the heartbeat deadline and the key kept across reconnects.
+
+## Findings
+
+**L-1 (Low). A committed node that never gets its ack through exits with an error and never applies its hostname** (`crates/veg-node/src/adopt/fleet.rs:539-547`, `463-467`)
+- **Problem:** dropping the `has_owner` exit from the retry loop means `run()` only returns `Ok` when an ack flushes. On the fleet path, `apply_hostname` now runs only after a successful ack.
+- **Scenario:** the commit succeeds, then the ack write fails, or the hub never resends before the join expires. The loop retries until expiry and returns `Err(ERROR)` even though adoption is durable.
+  - In round 1 this case returned `Ok`.
+  - The hostname is never applied, and the "hostname application requires retry" warning is never printed.
+  - Every later boot also exits with `Err` because of the start check at `fleet.rs:534`, so a supervisor sees a permanently failed unit on an adopted node.
+  - `docs/adoption.md:77` still says the hostname is written "after commit".
+- **Fix:** after the loop, if `store.has_owner()` is true:
+  1. apply the hostname from `store.adoption_receipt()`, printing the fixed warning if it fails;
+  2. print a non-secret "adoption committed; hub ack unconfirmed" warning;
+  3. return `Ok`.
+
+  Add a unit test for "commit, then ack write fails, then expiry gives `Ok` with the receipt present", and note in the docs that on the fleet path the hostname is applied after the ack.
+
+This is safe to fix in place. It doesn't affect security: no secret or authority leaks, and nothing re-adopts.
+
+The live checks are still not run: real LAN and mDNS, hardware passkeys, T2 interoperability, physical power loss and real guest packets. I made no changes.

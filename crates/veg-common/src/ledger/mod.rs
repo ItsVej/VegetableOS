@@ -1,6 +1,7 @@
 //! Host-only append-only journal. Trust describes provenance, never authority.
 //! Root can change SQLite files or drop triggers: this is not tamper-proof storage.
 mod schema;
+pub mod spool;
 mod types;
 pub use types::*;
 
@@ -12,8 +13,38 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+/// Closed status for readers; only a host writer may advance the schema.
+pub const MIGRATION_REQUIRED: &str =
+    "ledger not yet migrated; run sudo veg-node ledger migrate on the ledger host";
+
 pub const DEFAULT_PATH: &str = "/var/lib/vegetableos/ledger.sqlite";
 
+/// Typed open failure for boot migration policy.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OpenError {
+    NewerSchema,
+    Other(String),
+}
+impl From<String> for OpenError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+impl From<&str> for OpenError {
+    fn from(message: &str) -> Self {
+        Self::Other(message.into())
+    }
+}
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NewerSchema => {
+                f.write_str("ledger schema is newer than this binary; refusing downgrade")
+            }
+            Self::Other(message) => f.write_str(message),
+        }
+    }
+}
 #[derive(Debug)]
 pub struct Ledger {
     conn: Connection,
@@ -57,7 +88,15 @@ impl Ledger {
     /// # Errors
     /// Rejects insecure paths and any schema version other than this binary's.
     pub fn open_read_only(path: &Path) -> Result<Self, String> {
-        Self::open_mode(path, (0, 0), true)
+        Self::open_read_only_owned(path, (0, 0))
+    }
+
+    /// Read an existing host-component ledger with an explicit owner.
+    /// Uses normal SQLite read-only WAL handling, never immutable=1 on live files.
+    /// # Errors
+    /// Rejects unsafe paths, ownership, schema versions and database failures.
+    pub fn open_read_only_owned(path: &Path, owner: (u32, u32)) -> Result<Self, String> {
+        Self::open_mode(path, owner, true).map_err(|e| e.to_string())
     }
 
     /// Open host-only state owned by an explicit uid/gid (for host integrations
@@ -65,10 +104,17 @@ impl Ledger {
     /// # Errors
     /// Rejects insecure paths, permission failures and incompatible schemas.
     pub fn open_owned(path: &Path, owner: (u32, u32)) -> Result<Self, String> {
+        Self::open_owned_typed(path, owner).map_err(|e| e.to_string())
+    }
+
+    /// Open a writer with typed schema compatibility errors.
+    /// # Errors
+    /// Refuses insecure paths, incompatible schemas and database failures.
+    pub fn open_owned_typed(path: &Path, owner: (u32, u32)) -> Result<Self, OpenError> {
         Self::open_mode(path, owner, false)
     }
 
-    fn open_mode(path: &Path, owner: (u32, u32), read_only: bool) -> Result<Self, String> {
+    fn open_mode(path: &Path, owner: (u32, u32), read_only: bool) -> Result<Self, OpenError> {
         if !path.is_absolute() {
             return Err("ledger path must be absolute".into());
         }
@@ -83,7 +129,7 @@ impl Ledger {
             match fs::DirBuilder::new().mode(0o700).create(parent) {
                 Ok(()) => {}
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(e.to_string().into()),
             }
         }
         secure_path(parent, owner, 0o700, true)?;
@@ -96,7 +142,7 @@ impl Ledger {
             {
                 Ok(f) => f.sync_all().map_err(|e| e.to_string())?,
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(e.to_string().into()),
             }
         }
         secure_path(path, owner, 0o600, false)?;
@@ -144,7 +190,7 @@ impl Ledger {
                 {
                     std::thread::sleep(Duration::from_millis(10));
                 }
-                Err(e) => return Err(e.to_string()),
+                Err(e) => return Err(e.to_string().into()),
             }
         };
         if mode != "wal" {
@@ -263,6 +309,41 @@ impl Ledger {
     /// Returns database errors; callers serialize check-and-append with their host lock.
     pub fn publisher_request_seen(&self, node: &str, request: &str) -> Result<bool, String> {
         self.conn.query_row("SELECT EXISTS(SELECT 1 FROM records WHERE node=?1 AND actor='publisher' AND trust='trusted' AND kind IN ('decision','publish_binding') AND json_extract(payload,'$.request')=?2)", params![node, request], |r| r.get(0)).map_err(|e| e.to_string())
+    }
+
+    /// Read a bounded page by id, without accepting SQL or loading an entire day.
+    /// # Errors
+    /// Rejects invalid bounds, corrupt rows or database failures.
+    pub fn page(&self, after: i64, limit: u32) -> Result<Vec<serde_json::Value>, String> {
+        if after < 0 || !(1..=50).contains(&limit) {
+            return Err("invalid ledger page bounds".into());
+        }
+        let mut stmt = self.conn.prepare("SELECT id,timestamp_utc,node,actor,trust,kind,payload FROM records WHERE id>?1 ORDER BY id LIMIT ?2").map_err(|e|e.to_string())?;
+        let rows = stmt
+            .query_map(params![after, limit], |r| {
+                Ok(serde_json::json!({
+                    "id":r.get::<_,i64>(0)?, "timestamp_utc":r.get::<_,i64>(1)?,
+                    "node":r.get::<_,String>(2)?, "actor":r.get::<_,String>(3)?,
+                    "trust":r.get::<_,String>(4)?, "kind":r.get::<_,String>(5)?,
+                    "payload":r.get::<_,String>(6)?
+                }))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut page = Vec::new();
+        let mut bytes = 0;
+        for row in rows {
+            let mut row = row.map_err(|e| e.to_string())?;
+            if row.to_string().len() > 48 * 1024 {
+                // Preserve the cursor and trust, without allowing oversized metadata to defeat the cap.
+                row = serde_json::json!({"id":row["id"],"trust":row["trust"],"truncated":true,"notice":"Oversized ledger row omitted"});
+            }
+            bytes += row.to_string().len();
+            if bytes > 48 * 1024 {
+                break;
+            }
+            page.push(row);
+        }
+        Ok(page)
     }
 
     /// Stable id order within a UTC day (days since the Unix epoch).

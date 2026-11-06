@@ -15,6 +15,7 @@ pub enum Principal {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Route<'a> {
     Telemetry(&'a str),
+    Metrics(&'a str),
     PendingRequest(&'a str),
     OwnerStatus,
     OwnerRead,
@@ -31,7 +32,7 @@ pub fn permitted(listener: Listener, principal: &Principal, route: Route<'_>) ->
         (
             Listener::Node,
             Principal::Node(id),
-            Route::Telemetry(target) | Route::PendingRequest(target),
+            Route::Telemetry(target) | Route::Metrics(target) | Route::PendingRequest(target),
         ) => id == target,
         (
             Listener::Owner,
@@ -51,6 +52,21 @@ mod tests {
     use super::*;
     #[test]
     fn exhaustive_matrix() {
+        for listener in [Listener::Node, Listener::Owner] {
+            for principal in [
+                Principal::Anonymous,
+                Principal::Node("a".into()),
+                Principal::Node("b".into()),
+                Principal::Owner,
+            ] {
+                for target in ["a", "b"] {
+                    assert_eq!(
+                        permitted(listener, &principal, Route::Metrics(target)),
+                        listener == Listener::Node && principal == Principal::Node(target.into())
+                    );
+                }
+            }
+        }
         let principals = [
             Principal::Anonymous,
             Principal::Node("a".into()),

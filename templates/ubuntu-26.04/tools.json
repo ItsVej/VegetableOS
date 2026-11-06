@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "template_version": "3.2.0",
+  "template_version": "3.5.0",
   "tools": [
     {
       "name": "uutils",
@@ -987,6 +987,15 @@
       "purpose": "Task-scoped coding client using only the host broker Responses API.",
       "command": ["codex", "--version"],
       "pattern": "^codex-cli 0\\.166\\.0$"
+    },
+    {
+      "name": "opencode",
+      "version": "2.2.5",
+      "license": "MIT",
+      "source_url": "https://github.com/anomalyco/opencode",
+      "purpose": "T3 Code workspace harness, fixed broker provider and tenant MCP.",
+      "command": ["opencode", "--version"],
+      "pattern": "^opencode v2\\.2\\.5$"
     }
   ]
 }

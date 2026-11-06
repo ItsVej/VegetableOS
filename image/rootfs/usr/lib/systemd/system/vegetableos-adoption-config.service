@@ -1,0 +1,16 @@
+[Unit]
+Description=Configure media-backed LAN adoption and guest ingress fence
+After=network-online.target vegetableos-firstboot.service
+Before=vegetableos-hub.service
+Wants=network-online.target
+ConditionPathExists=/var/lib/vegetableos/fleet.json
+ConditionKernelCommandLine=!veg.install
+
+[Service]
+Type=oneshot
+ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role
+ExecStart=/usr/bin/veg-hub bootstrap
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

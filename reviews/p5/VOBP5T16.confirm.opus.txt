@@ -1,0 +1,46 @@
+**CLEAN REVIEW.** I read the whole of commit `4ebba94` (60 files) read-only and found no blocking findings for #VOBP5T16. I found two low-severity items, neither of which reopens an earlier finding. I couldn't open the two archive files (`VOBP5T16.final.opus.txt` and `VOBP5.gate.opus.txt`; read permission was refused), so I checked against the finding list you gave me.
+
+The diff the security-review skill showed me was the whole branch against `master`. I limited the review to this one commit.
+
+## Earlier T16 findings: all fixed
+
+| Finding | Status | Where |
+|---|---|---|
+| Personalize must never rotate a live tunnel | Fixed. The inline run refuses an existing local `hub.toml`. It also refuses when Cloudflare lists any tunnel already named for this fleet, even with no local file. That check runs after reads only, before the first change. Tests at `cloudflare/tests.rs:1185` and `:3205`. | `cloudflare/mod.rs:922-942`, `cloudflare/provision.rs:478-480` |
+| A correct setup code must not use up an attempt on a cancelled ceremony | Fixed. The counter only goes up when the code doesn't match. A correct code starts a new ceremony that replaces the old one. A malformed code is refused before the transaction and never counts. In the UI, a WebAuthn failure after a successful start shows "Passkey wasn't created", keeps the code, and doesn't count an attempt. | `authz/mod.rs:385-431`; `authentication.tsx:153-171` |
+| 503 gets a retry window; recovery only on 403 or after the window | Fixed. On a 503 the status call keeps retrying for 60 s, with the wait growing from 1 s to at most 8 s. A 403 stops it at once. A 503 after the window shows the recovery screen. | `authentication.tsx:49-79` |
+| Any other error is retried once | Fixed. A network error or other non-403/503 failure gets one more try, then "Couldn't reach your garden". | `authentication.tsx:65-68` |
+
+## Earlier T18 findings: correctly left out of this commit
+
+- **Disk-erase refusals and the swap assertion:** none of that code is in this commit. `storage.rs` only changes `reserve` to return the pool partition's UUID. T16 adds no new erase path.
+- **Automatic pool setup:** it only runs `veg-node pool ensure --device` on the installer-created partition, found by its UUID. `pool.rs:556` already accepts `--device` at this commit, so nothing here depends on a later task.
+- **Fleet-unit installer assertions (moved to #VOBP8T3):** none are in this commit.
+- **Startup and setup-code checks:** both new units are wired in without an `[Install]` section:
+  - The owner-bootstrap unit is started through the hub unit's `Wants=`.
+  - The pool unit is enabled through a `.wants` symlink.
+
+  The setup-code socket is root-owned with mode 0600, and the hub runs as root, so the hub can reach it. The hub's Access middleware covers `/auth/bootstrap` and `/auth/status`.
+
+## Low-severity findings (not blocking)
+
+1. **An inline run can finish a rotation that an explicit run started** (`cloudflare/mod.rs:528-560` and `:618`; `cloudflare/provision.rs:478`).
+   - **How:** the live-tunnel refusal is inside `provision`, which is skipped when a `.resume` checkpoint exists. `inline()` only checks for `hub.toml`, not for `hub.toml.resume`.
+   - **Scenario:** an interrupted, explicit `veg cloudflare setup` rotation, run without a local `hub.toml`, leaves a checkpoint whose `old` list names the live tunnel. A later `veg iso personalize` with the same options resumes it and calls `retire(&old)`.
+   - **Impact:** small. The explicit run had already moved DNS to the new tunnel, and Cloudflare refuses to delete a tunnel that still has connections. So the inline run completes an owner-started rotation; it doesn't start one.
+   - **Fix, if you want the rule to hold strictly:** in `inline()`, refuse when the resume file exists, or refuse a checkpoint with a non-empty `old` list while `INLINE_ACTIVE` is set.
+
+2. **A misleading "still starting" message after registering** (`authentication.tsx:170` and `:57`).
+   - **How:** on the success path, `finally` calls `refreshAttempts()`. The node bootstrap service exits as soon as an owner exists, so that status call gets a 503.
+   - **Scenario:** the owner registers, then cancels the sign-in prompt. "Your passkey is set up — sign in" is replaced by "Your garden is still starting — trying again shortly". That message stays until `Entry` refreshes, every 30 s, and shows "Welcome back".
+   - **Fix:** skip the refresh once `registered` is true.
+
+## Other security checks: no issues
+
+- **Setup code:** compared through an HMAC (`authz/mod.rs:413-416`), only its hash goes on the stick, it expires (checked at start), and it's limited to five attempts that persist across restarts.
+- **Owner pinning:** done atomically, and only if no owner exists and the setup code started the ceremony.
+- **Hub relay:** forwards a size-limited request, returns 403 when the node refuses, and never creates a session.
+- **Tunnel activation:** turned on only when the SHA-256 of the exact config bytes matches the verification record from owner-side setup.
+- **sudo file ownership:** files are only handed to the sudo user when the process runs as root; existing files keep their owner.
+
+Nothing I checked depends on a later task.

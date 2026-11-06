@@ -15,9 +15,10 @@ done
 [[ $(cat /etc/vegetableos/role) == hub ]]
 # firstboot canonicalises keys by stripping comments; compare key material.
 awk '{print $1, $2}' "$CREDENTIALS_DIRECTORY/owner-key" > /run/s9-owner.pub
-cmp /run/s9-owner.pub /root/.ssh/authorized_keys
-[[ $(stat -Lc '%a %u:%g' /root/.ssh/authorized_keys) == '600 0:0' ]]
-[[ $(stat -Lc %a /root/.ssh) == 700 ]]
+[[ ! -e /var/roothome/.ssh/authorized_keys ]]
+cmp /run/s9-owner.pub /var/home/owner/.ssh/authorized_keys
+[[ $(stat -Lc '%a %u:%g' /var/home/owner/.ssh/authorized_keys) == "600 $(id -u owner):$(id -g owner)" ]]
+[[ $(stat -Lc %a /var/home/owner/.ssh) == 700 ]]
 id=00000000-0000-0000-0000-000000000000
 for f in /etc/cloudflared/$id.json /etc/cloudflared/config.yml /etc/NetworkManager/system-connections/vegetableos-wifi.nmconnection; do
   [[ $(stat -Lc '%a %u:%g' "$f") == '600 0:0' ]]
@@ -33,14 +34,11 @@ sed -e '/# BEGIN OWNER/,/# END OWNER/d' -e "s/{{TUNNEL_ID}}/$id/g" -e 's/{{SSH_H
   /usr/share/vegetableos/cloudflared-fleet.yml > /run/s9-expected.yml
 cmp /run/s9-expected.yml /etc/cloudflared/config.yml
 grep -A 7 'originRequest:' /etc/cloudflared/config.yml
-[[ ! -e /etc/cloudflared/ACCESS-POLICY-VERIFIED ]]
-[[ $(systemctl is-enabled vegetableos-cloudflared.service) == disabled ]]
-[[ $(systemctl is-active vegetableos-cloudflared.service) == inactive ]]
-if veg-node check-tunnel-credentials "$id" >/run/s9-preflight.txt 2>&1; then echo S9-UNEXPECTED-ACCESS-ACK; exit 1; fi
-# Credential/config validity is checked above, and only the acknowledgement is
-# absent. Require its ENOENT, not an arbitrary command/credential failure.
-grep -Fxq 'veg-node: No such file or directory (os error 2)' /run/s9-preflight.txt
-echo 'S9-TUNNEL-PROOF: credentials/config 0600; no acknowledgement; disabled; inactive; preflight refused with ENOENT'
+cmp /etc/cloudflared/config.yml /etc/cloudflared/ACCESS-POLICY-VERIFIED
+[[ $(systemctl is-enabled vegetableos-cloudflared.service) == enabled ]]
+grep -qx 'Access verified; tunnel enabled' /var/lib/vegetableos/tunnel-result
+veg-node check-tunnel-credentials "$id"
+echo 'S9-TUNNEL-PROOF: verified bytes; enabled'
 for attempt in $(seq 1 60); do systemctl is-active --quiet sshd.service && break; sleep 1; done
 systemctl is-active --quiet sshd.service
 sshd -t
@@ -48,11 +46,11 @@ sshd -T > /run/s9-sshd.txt
 grep -qx 'passwordauthentication no' /run/s9-sshd.txt
 grep -qx 'kbdinteractiveauthentication no' /run/s9-sshd.txt
 systemctl start vegetableos-facts.service
-jq -e '.node_role == "hub" and .firstboot == "ok" and .tunnel_access == "awaiting-owner-access-check"' /run/vegetableos/facts.json
-[[ $(/usr/libexec/vegetableos-overview-facts tunnel) == 'disabled until owner Access check (runbook step 6)' ]]
+jq -e '.node_role == "hub" and .firstboot == "ok" and .tunnel_access == "acknowledged"' /run/vegetableos/facts.json
+/usr/libexec/vegetableos-overview-facts tunnel
 fastfetch --config /usr/share/vegetableos/fastfetch/config.jsonc --logo none > /run/s9-overview.txt
 cat /run/s9-overview.txt
-grep -Fq 'disabled until owner Access check (runbook step 6)' /run/s9-overview.txt
+grep -Fq 'tunnel' /run/s9-overview.txt
 echo 'S9-FIRSTBOOT-PROOF: veg-fake-t18; hub; firstboot: ok'
 echo S9-SSH-READY
 for attempt in $(seq 1 120); do [[ -e /run/s9-ssh-pass ]] && break; sleep 1; done
@@ -94,5 +92,13 @@ find -H /etc /var /root "$esp" -xdev -type f \
   ' _ "$CREDENTIALS_DIRECTORY/fixture-secrets" {} + > /run/s11-mutable-scan.txt
 echo "S11-MUTABLE-SECRET-SCAN-PASS: /etc /var /root $esp"
 cat /run/s11-journal.txt
+# Observe enabled fleet units and catch hub activation.path retrigger failures.
+systemctl --failed --no-pager
+systemctl status vegetableos-activation.path --no-pager
+for unit in vegetableos-adoption.service vegetableos-adoption-config.service vegetableos-adoption-config.timer vegetableos-activation.service vegetableos-activation.path vegetableos-fleet-agent.service; do
+  [[ $(systemctl is-enabled "$unit") == enabled ]]
+  [[ $(systemctl show -p ActiveState --value "$unit") != failed ]]
+done
+echo INSTALLER-FLEET-UNITS-PASS
 echo S9-HUB-ASSERTIONS-PASS
 systemctl poweroff

@@ -48,6 +48,26 @@ fn jwt_security_checks() {
     let mut missing = good.clone();
     missing.as_object_mut().unwrap().remove("sub");
     assert!(verify(&sign(&missing), &keys, &c, 100).is_err());
+    // Service tokens: Cloudflare's single-string `aud` (live format) and the array form pass;
+    // a wrong string, two, empty or non-string audiences, or another service name never do.
+    let service =
+        json!({"iss":issuer(&c),"exp":200,"nbf":90,"common_name":"client.access","sub":""});
+    for (aud, ok) in [
+        (json!(c.audience), true),
+        (json!([c.audience]), true),
+        (json!("wrong"), false),
+        (json!([c.audience, "other"]), false),
+        (json!([]), false),
+        (json!(7), false),
+    ] {
+        let mut claims = service.clone();
+        claims["aud"] = aud.clone();
+        let result = verify_kind(&sign(&claims), &keys, &c, 100, Some("client.access"));
+        assert_eq!(result.is_ok(), ok, "{aud}");
+    }
+    let mut other = service.clone();
+    other["aud"] = json!(c.audience);
+    assert!(verify_kind(&sign(&other), &keys, &c, 100, Some("other.access")).is_err());
     for (field, value, accepted) in [
         ("exp", json!(71), true),
         ("exp", json!(70), false),
@@ -96,7 +116,7 @@ fn jwt_security_checks() {
 async fn access_missing_header_rejects_without_network() {
     let auth = Auth::new(config()).unwrap();
     let app = Router::new()
-        .route("/", axum::routing::get(|| async { "shell" }))
+        .route("/", get(|| async { "shell" }))
         .layer(axum::middleware::from_fn_with_state(auth, access));
     let response = app
         .oneshot(
@@ -122,7 +142,7 @@ async fn session_is_short_lived_identity_bound_and_cannot_replay_challenge() {
         .sessions
         .insert("token".into(), (identity.clone(), now() + 300));
     let app = Router::new()
-        .route("/", axum::routing::get(|| async { "ok" }))
+        .route("/", get(|| async { "ok" }))
         .layer(axum::middleware::from_fn_with_state(auth.clone(), session));
     for (sub, cookie, status) in [
         ("person", "__Host-veg-owner=token", 200),
@@ -306,6 +326,10 @@ async fn composed_owner_router_protects_static_fallback_api_and_auth() {
         ("/assets/missing.js", "GET", 404),
         ("/owner/status", "GET", 200),
         ("/owner/unknown", "GET", 403),
+        // Absent features answer "not configured", still behind Access and the session.
+        ("/owner/adoption", "GET", 404),
+        ("/owner/adoption/prepare", "POST", 404),
+        ("/owner/push", "GET", 404),
         // Invalid bodies reach the auth handler/extractor only with Access.
         ("/auth/start", "GET", 405),
         ("/auth/finish", "POST", 422),
@@ -328,7 +352,10 @@ async fn composed_owner_router_protects_static_fallback_api_and_auth() {
                     .oneshot(req.body(axum::body::Body::from("{}")).unwrap())
                     .await
                     .unwrap();
-                let expected = if !header || (path == "/owner/status" && !session) {
+                let needs_session = path == "/owner/status"
+                    || path.starts_with("/owner/adoption")
+                    || path == "/owner/push";
+                let expected = if !header || (needs_session && !session) {
                     403
                 } else {
                     authorized_status
@@ -353,4 +380,60 @@ async fn composed_owner_router_protects_static_fallback_api_and_auth() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn bootstrap_access_boundary_and_node_errors() {
+    let (key, keys) = signing_key();
+    let time = now();
+    let token = signed_token(&key, time);
+    let auth = Auth::new(config()).unwrap();
+    *auth.keys.lock().await = Cache {
+        keys,
+        expires: time + 3600,
+        last_fetch: Some(time),
+    };
+    let app = Router::new()
+        .route("/auth/bootstrap", post(bootstrap))
+        .layer(axum::middleware::from_fn_with_state(auth, access));
+    // A valid signed service token still cannot act as the owner.
+    let message = format!("{}.{}", B64.encode(br#"{"alg":"RS256","kid":"test"}"#),
+        B64.encode(serde_json::to_vec(&json!({"aud":[config().audience],"iss":issuer(&config()),"exp":time+300,"nbf":time-1,"sub":"service","common_name":"client.access"})).unwrap()));
+    let mut signer = Signer::new(MessageDigest::sha256(), &key).unwrap();
+    let service = format!(
+        "{message}.{}",
+        B64.encode(signer.sign_oneshot_to_vec(message.as_bytes()).unwrap())
+    );
+    for (jwt, authorization) in [
+        (None, false),
+        (Some(token.as_str()), true),
+        (Some(service.as_str()), false),
+    ] {
+        let mut req = Request::builder()
+            .method("POST")
+            .uri("/auth/bootstrap")
+            .header("content-type", "application/json");
+        if let Some(jwt) = jwt {
+            req = req.header("cf-access-jwt-assertion", jwt);
+        }
+        if authorization {
+            req = req.header("authorization", "Bearer forbidden");
+        }
+        assert_eq!(
+            app.clone()
+                .oneshot(
+                    req.body(axum::body::Body::from(r#"{"action":"start"}"#))
+                        .unwrap()
+                )
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::FORBIDDEN
+        );
+    }
+    assert_eq!(
+        bootstrap_response(r#"{"error":"refused"}"#).unwrap_err(),
+        StatusCode::FORBIDDEN
+    );
+    assert!(bootstrap_response(r#"{"registered":true}"#).is_ok());
 }

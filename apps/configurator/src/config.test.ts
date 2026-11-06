@@ -16,3 +16,14 @@ it("form-generated TOML stays identical to the fixture parsed by Rust", async ()
   const path = new URL("../../../crates/veg-common/tests/fixtures/form-generated.toml", import.meta.url);
   expect(text).toBe(readFileSync(path, "utf8"));
 });
+
+it("stores the selected owner username and rejects root", async () => {
+  const data = new FormData();
+  data.set("hostname", "veg-test");
+  data.set("ssh_keys", "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA");
+  data.set("username", "lode");
+  const options = { fleet: false, role: "hub", target: "blank", wifi: false };
+  expect(await buildConfig(data, options)).toContain('username = "lode"');
+  data.set("username", "root");
+  await expect(buildConfig(data, options)).rejects.toThrow();
+});

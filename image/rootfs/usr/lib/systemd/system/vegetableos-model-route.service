@@ -1,0 +1,22 @@
+[Unit]
+Description=Restore the owner-approved ChatGPT model route
+ConditionPathExists=/etc/vegetableos/broker/config.json
+ConditionPathExists=/var/lib/vegetableos/cliproxyapi/ready
+ConditionPathExists=!/var/lib/vegetableos/panic.json
+Requires=vegetableos-incus-boot.service
+Wants=network-online.target
+After=network-online.target vegetableos-incus-boot.service
+Before=vegetableos-update-apply.service vegetableos-update-health.service vegetableos-hub.service
+
+[Service]
+Type=oneshot
+User=root
+ExecCondition=/usr/bin/jq -e ".route == \"subscription\" and .upstream == \"http://127.0.0.1:8317\"" /etc/vegetableos/broker/config.json
+ExecCondition=/usr/libexec/vegetableos-cliproxyapi-check
+ExecStart=/usr/bin/systemctl start cliproxyapi.service
+ExecStart=/usr/bin/systemctl start veg-broker.service
+RemainAfterExit=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

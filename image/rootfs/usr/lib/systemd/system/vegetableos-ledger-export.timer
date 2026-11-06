@@ -1,0 +1,10 @@
+[Unit]
+Description=Export missing daily host ledgers from the past seven UTC days
+
+[Timer]
+OnCalendar=*-*-* 00:10:00 UTC
+Persistent=true
+Unit=vegetableos-ledger-export.service
+
+[Install]
+WantedBy=timers.target

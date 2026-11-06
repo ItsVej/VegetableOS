@@ -6,7 +6,9 @@ exec jq -r --arg field "$1" --arg release "${VERSION_ID:-unknown}" '
     def value: if . == null then "unknown" else tostring end;
     def safe: value | gsub("[[:cntrl:]]"; "");
     def digest: safe | .[:19];
-    if (($field == "pool" and .lvm_ok != true) or
+    if $field == "pool" and (.pool_setup // "") != "" then .pool_setup | safe
+    elif $field == "tunnel" and (.tunnel_setup // "") != "" then .tunnel_setup | safe
+    elif (($field == "pool" and .lvm_ok != true) or
         ((["digest", "built", "staged", "rollback"] | index($field)) != null and .bootc_ok != true)) then "unknown"
     elif $field == "pool" then
         if (.pools | length) == 0 then "not configured"

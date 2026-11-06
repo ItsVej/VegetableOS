@@ -4,6 +4,11 @@
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{collections::BTreeMap, process::Command};
 
+#[cfg(test)]
+type TestApi = Box<dyn FnMut(&str, &str) -> Result<Option<serde_json::Value>, String>>;
+#[cfg(test)]
+thread_local! { pub(crate) static TEST_API: std::cell::RefCell<Option<TestApi>> = const { std::cell::RefCell::new(None) }; }
+
 const SOCKET: &str = "/run/incus/unix.socket";
 
 #[derive(Debug, Deserialize)]
@@ -129,6 +134,10 @@ pub fn api(
     body: Option<&serde_json::Value>,
     missing_ok: bool,
 ) -> Result<Option<serde_json::Value>, String> {
+    #[cfg(test)]
+    if let Some(result) = TEST_API.with(|f| f.borrow_mut().as_mut().map(|f| f(method, path))) {
+        return result;
+    }
     let bytes = raw(method, path, body)?;
     let response: Response = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     if response.kind != "async" {
@@ -140,15 +149,30 @@ pub fn api(
     if id.len() != 36 || !id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-') {
         return Err("invalid Incus operation id".into());
     }
-    let operation: serde_json::Value = request(
-        "GET",
-        &format!("/operations/{id}/wait?timeout=300"),
-        None,
-        false,
-    )?
-    .ok_or("missing Incus operation")?;
+    let wait = || {
+        request::<serde_json::Value>(
+            "GET",
+            &format!("/operations/{id}/wait?timeout=300"),
+            None,
+            false,
+        )?
+        .ok_or_else(|| "missing Incus operation".to_string())
+    };
+    let mut operation = wait()?;
+    // A timed-out wait can return a still-running operation with no error.
+    // Large image clones on a loaded node may need one more bounded wait.
+    if operation["status_code"]
+        .as_u64()
+        .is_some_and(|code| (100..200).contains(&code))
+        && operation["err"].as_str() == Some("")
+    {
+        operation = wait()?;
+    }
     if operation["status_code"] != 200 || operation["err"].as_str().is_none_or(|e| !e.is_empty()) {
-        return Err(format!("Incus operation failed: {}", operation["err"]));
+        return Err(format!(
+            "Incus operation did not succeed (status {}): {}",
+            operation["status_code"], operation["err"]
+        ));
     }
     Ok(Some(operation))
 }
@@ -171,6 +195,44 @@ pub fn create(pool: &NewStoragePool) -> Result<(), String> {
 pub fn resources() -> Result<Resources, String> {
     request("GET", "/storage-pools/workspaces/resources", None, false)?
         .ok_or("Incus storage resources unavailable".into())
+}
+
+/// Raw `OpenMetrics` is not wrapped in an Incus JSON response.
+pub(crate) fn metrics() -> Result<String, String> {
+    let output = Command::new("/usr/bin/curl")
+        .args([
+            "-q",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "--noproxy",
+            "*",
+            "--proxy",
+            "",
+            "--proto",
+            "=http",
+            "--max-time",
+            "10",
+            "--max-filesize",
+            "1048576",
+            "--unix-socket",
+            SOCKET,
+            "http://localhost/1.0/metrics",
+        ])
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() || output.stdout.len() > 1_048_576 {
+        return Err("Incus metrics unavailable".into());
+    }
+    // Reject only the non-UTF-8 line, preserving other VMs in the scrape.
+    Ok(metrics_text(&output.stdout))
+}
+fn metrics_text(bytes: &[u8]) -> String {
+    bytes
+        .split(|b| *b == b'\n')
+        .filter_map(|line| std::str::from_utf8(line).ok())
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 #[cfg(test)]
@@ -202,5 +264,16 @@ mod tests {
         ] {
             assert!(decode::<StoragePool>(bad, false).is_err());
         }
+    }
+}
+
+#[cfg(test)]
+mod metrics_encoding_tests {
+    #[test]
+    fn invalid_utf8_only_drops_its_own_line() {
+        assert_eq!(
+            super::metrics_text(b"good 1\nbad\xff 2\nneighbor 3"),
+            "good 1\nneighbor 3"
+        );
     }
 }

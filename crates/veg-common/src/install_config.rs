@@ -64,6 +64,10 @@ pub enum Role {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Owner {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_hash: Option<Secret>,
     pub ssh_keys: Vec<String>,
     pub github: Option<String>,
 }
@@ -189,6 +193,10 @@ pub struct Wifi {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Cloudflare {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_access: Option<crate::operator_access::Identity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner_bootstrap: Option<crate::bootstrap::Bootstrap>,
     pub tunnel_id: String,
     pub credentials_json: Secret,
     pub ssh_hostname: String,
@@ -196,6 +204,18 @@ pub struct Cloudflare {
     pub access_aud: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub owner_access: Option<OwnerAccess>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub access_verification: Option<AccessVerification>,
+}
+/// Owner-side read-back and unauthenticated redirect checks for these exact bytes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AccessVerification {
+    pub config_sha256: String,
+    pub verified_at: u64,
+    pub owner_policy: bool,
+    pub ui_redirect: bool,
+    pub ssh_redirect: bool,
 }
 /// Public owner-plane settings, produced only by Cloudflare setup.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -253,6 +273,7 @@ impl InstallConfig {
         if !valid_hostname(&self.machine.hostname) {
             return Err("invalid machine hostname");
         }
+        self.owner.validate()?;
         owner_keys(&self.owner.ssh_keys)?;
         if self
             .owner
@@ -358,3 +379,119 @@ fn valid_tunnel_secret(s: &str) -> bool {
 mod tests;
 
 pub mod fleet;
+
+impl Owner {
+    #[must_use]
+    pub fn username(&self) -> &str {
+        self.username.as_deref().unwrap_or("owner")
+    }
+    /// # Errors
+    /// Rejects reserved names and anything except crypt password hashes.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if !valid_owner_username(self.username()) {
+            return Err("invalid owner username");
+        }
+        if self
+            .password_hash
+            .as_ref()
+            .is_some_and(|h| !valid_password_hash(h.expose()))
+        {
+            return Err("invalid owner password hash");
+        }
+        Ok(())
+    }
+}
+#[must_use]
+pub fn valid_owner_username(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 32
+        && s.bytes().enumerate().all(|(i, b)| {
+            b == b'_' || b.is_ascii_lowercase() || i > 0 && (b.is_ascii_digit() || b == b'-')
+        })
+        && !s.starts_with("veg-")
+        && !s.starts_with("vegetableos")
+        && ![
+            "wheel",
+            "users",
+            "kvm",
+            "video",
+            "input",
+            "audio",
+            "disk",
+            "tty",
+            "kmem",
+            "mem",
+            "cdrom",
+            "tape",
+            "dialout",
+            "lock",
+            "utmp",
+            "utempter",
+            "render",
+            "sgx",
+            "tss",
+            "printadmin",
+            "systemd-journal",
+            "systemd-coredump",
+            "systemd-oom",
+            "systemd-timesync",
+            "ssh_keys",
+            "unbound",
+            "nfsnobody",
+            "rpc",
+            "rpcuser",
+            "dnsmasq",
+            "qemu",
+            "libvirt",
+            "libvirt-qemu",
+            "tcpdump",
+            "nm-openconnect",
+            "nm-openvpn",
+            "root",
+            "bin",
+            "daemon",
+            "adm",
+            "lp",
+            "sync",
+            "shutdown",
+            "halt",
+            "mail",
+            "operator",
+            "games",
+            "ftp",
+            "nobody",
+            "dbus",
+            "sshd",
+            "systemd-network",
+            "systemd-resolve",
+            "chrony",
+            "polkitd",
+            "incus",
+            "cloudflared",
+            "garm",
+        ]
+        .contains(&s)
+}
+#[must_use]
+pub fn default_owner_username() -> String {
+    std::env::var("USER")
+        .ok()
+        .filter(|s| valid_owner_username(s))
+        .unwrap_or_else(|| "owner".into())
+}
+#[must_use]
+pub fn valid_password_hash(s: &str) -> bool {
+    let parts: Vec<_> = s.split('$').collect();
+    let safe = |v: &str| {
+        !v.is_empty()
+            && v.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"./".contains(&b))
+    };
+    match parts.as_slice() {
+        ["", "6", salt, hash] => salt.len() <= 16 && safe(salt) && hash.len() == 86 && safe(hash),
+        ["", "y", params, salt, hash] => {
+            safe(params) && safe(salt) && hash.len() == 43 && safe(hash)
+        }
+        _ => false,
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "runner_group": "",
+  "memory_bytes": 4294967296,
+  "reserve_bytes": 4294967296,
+  "disk_gib": 24,
+  "node": "owner-configured-node",
+  "preferred_node": null,
+  "repositories": {
+    "ItsVej/owner-private-repo": {
+      "id": 123,
+      "scale_set_name": "vegetableos-ci",
+      "provider_pool_id": "vegetableos-ci-REPLACE_WITH_GARM_REPOSITORY_UUID"
+    }
+  }
+}

@@ -1,0 +1,48 @@
+**Round 3 review of #VOBP5T8 (HEAD 5c0d26a): not clean.** I found no Critical or High issues. There is one Medium and four Lows, all about failure handling and docs. The security properties hold.
+
+**Tests I ran** (here, in this worktree): the five-crate `cargo test --locked --offline` passed, every suite 0 failed. `test_codex.py` passed (4 tests), `test-agents-md.py` passed (1), and the UI tests passed (38/38). The Incus drill (`guest-mcp.sh`) was not run; it needs the ProBook bench.
+
+## Medium
+
+**M1. A failed start deletes the restored token map, so the documented recovery can't work.** `crates/veg-node/src/workspace.rs:470`, `crates/veg-node/src/task_token.rs:51` and `:100-107`.
+- Any error during start runs the cleanup in `task_token::stop`. That cleanup deletes `broker-tokens.json` and revokes all of the workspace's tokens.
+- This includes the deliberate refusal when a restore left more than one task, a guest agent that isn't ready within 60 s, and failures in `register_network`, `configure_network` or `t3_access::provision`.
+- Result: the multi-task refusal can't be recovered with `take-broker-tokens`, which `docs/operations/broker.md` and `docs/runbooks/codex-live.md` both offer as the escape hatch. The command just fails because the file is gone.
+- A single restored task that hits a transient failure also loses its original task ID and remaining lifetime. The next start issues a fresh 24-hour token under `task = <workspace>`. If a hand-provisioned task (pre-Round-3) had another ID and was paused, that pause no longer applies. Only an owner or host start can trigger this; the guest can't. The design note's claim that a restored task keeps its exact ID and remaining lifetime then doesn't hold.
+- Revoking is the correct fail-closed choice. But either keep the map when the error happens before delivery (still revoking if you like), or fix both docs to say restored bindings are discarded and the workspace gets a fresh token.
+- No test covers more than one restored task, or what happens to the map when a start fails.
+
+## Low
+
+**L1. A dead restored token is delivered and the start reports success.** `crates/veg-node/src/task_token.rs:50-58`, `:84-86`.
+- The restored map is pushed as-is. If a panic happened since the restore, the panic cleared every broker token. If the remaining lifetime has run out, the token is expired.
+- Either way the guest gets a dead token, the node prints "task token delivered", and the map is deleted. The task then fails at the broker until someone stops and starts it again.
+- This fails closed, but it isn't a clean refusal. Fix: when the broker has no live binding for the workspace, fall back to a fresh token, or refuse the start.
+
+**L2. Calling start on a running workspace silently cuts off its Codex session.** `crates/veg-node/src/workspace.rs:457`, `crates/veg-node/src/task_token.rs:43-49`.
+- `start_task` on a running VM prints "already running", yet revokes the live token and pushes a new one.
+- `codex-launch.py:64-67` copies the file's token into the environment, and `codex.toml` (`env_vars`) passes it to the MCP server. So Codex and its MCP keep the revoked token, and the MCP never re-reads the file.
+- This only denies service, and "restart clients" is in the docs. Still, the fleet MCP start looks safe to repeat and isn't. Either skip rotation when the VM is already running, or say plainly in the fleet MCP docs that it revokes the running task.
+
+**L3. Delete fails whenever the broker is down, even for a workspace that's already gone.** `crates/veg-node/src/workspace.rs:501`.
+- Delete calls `task_token::stop(project, false)?` before checking whether the workspace exists. If the broker is unreachable, even an absent workspace can't be cleaned up.
+- This fails closed. Note it in the docs or accept it.
+
+**L4. Test gaps.**
+- The new wiring in `workspace.rs` has no tests: cleanup and VM stop after a failed start, and revoking before the VM stops.
+- Restore's new maintenance stop (`snapshot.rs:638-642`), which must not revoke, is also untested.
+- The unit tests mock `token-guest` and the broker. Real mode, owner and replacement behaviour depends on the drill, which hasn't run.
+
+## Checked and fine
+- **No credential leaks (invariant 2):** the token travels only on the root control socket and Incus stdin. It isn't in argv, Incus instance config, `environment.*`, cloud-init or template content. Delivery errors are generic, and the test counts every call to Incus (`task_token.rs:156`). The generated `.mcp.json` and opencode registrations no longer carry environment placeholders.
+- **Guest exposure:** the file is 0600 with owner 1000. `/run` is root-owned, so only guest root can pre-create the path or plant a symlink there. That would happen inside the guest only, and guest root already outranks the task user. The drill checks the mode, owner, ubuntu can read and nobody can't. The UID 1000 is hard-coded; only the drill confirms it matches the template's user.
+- **No approval path (invariant 3):** starting can't clear a pause, because `issue` refuses paused tasks before anything else. Re-issue requires the restore barrier, and a restored token can't reach status while that barrier is up. Unpause needs the passkey operation, consumed before the relay.
+- **Races:**
+  - Start, stop, delete and restore all hold the workspace operation lock.
+  - Panic revokes everything before it waits for that lock, and the broker refuses to issue during a panic. A start that's mid-delivery when a panic hits can only push a dead token.
+  - Stop revokes before it stops the VM.
+  - Restore no longer calls the normal stop, so restore itself no longer revokes. Its new maintenance stop just stops the VM, keeping the tokens to rotate.
+  - Between VM start and delivery the guest has no token. After a running-VM rotation it briefly has a revoked one.
+- **Round 2's two Lows are fixed:**
+  - `paused-tasks` now runs before the lock is taken, with a 5 s deadline and a regression test (`panic.rs:772`).
+  - The ledger now records whether an unpause was relayed by the node after a passkey or cleared directly by host root. Replay handles both values, and the runbook says root on the broker socket is trusted.

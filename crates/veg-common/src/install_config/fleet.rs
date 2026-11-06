@@ -134,6 +134,16 @@ impl FleetConfig {
     /// # Errors
     /// Only an unclaimed hub block or a complete claim is allowed.
     pub fn validate(&self) -> Result<(), &'static str> {
+        self.validate_media(false)
+    }
+    /// Owner-side incomplete profile validation before provisioning a hub.
+    /// Never use this to accept install media.
+    /// # Errors
+    /// Rejects invalid profile fields; permits only a missing, unclaimed hub.
+    pub fn validate_setup_profile(&self) -> Result<(), &'static str> {
+        self.validate_media(true)
+    }
+    fn validate_media(&self, allow_missing_hub: bool) -> Result<(), &'static str> {
         if self.version != 2 || !valid_uuid(&self.fleet.id) {
             return Err("invalid fleet version or ID");
         }
@@ -145,6 +155,7 @@ impl FleetConfig {
             return Err("invalid fleet naming prefix");
         }
         match (&self.hub, &self.claim) {
+            (None, None) if allow_missing_hub => (),
             (Some(_), None) => (),
             (None, Some(c))
                 if c.dmi_uuid

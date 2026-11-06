@@ -204,3 +204,35 @@ fn optional_storage_is_versioned_strict_and_preserves_old_single_configs() {
         assert!(InstallConfig::parse(&bad).is_err());
     }
 }
+
+#[test]
+fn owner_user_backwards_compatibility_and_validation() {
+    let text = include_str!("../../tests/fixtures/vegos.toml");
+    let mut c = InstallConfig::parse(text).unwrap();
+    assert_eq!(c.owner.username(), "owner");
+    for invalid in [
+        "root",
+        "sshd",
+        "veg-jump",
+        "incus",
+        "-bad",
+        "UPPER",
+        "bad\nname",
+    ] {
+        c.owner.username = Some(invalid.into());
+        assert!(c.validate().is_err());
+    }
+    c.owner.username = Some("lode".into());
+    assert!(c.validate().is_ok());
+    c.owner.password_hash = Some("plaintext".to_owned().into());
+    assert!(c.validate().is_err());
+}
+
+#[test]
+fn group_names_cannot_be_owner_names() {
+    for name in [
+        "wheel", "users", "kvm", "video", "input", "render", "audio", "disk",
+    ] {
+        assert!(!valid_owner_username(name));
+    }
+}

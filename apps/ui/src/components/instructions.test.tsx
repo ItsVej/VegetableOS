@@ -1,0 +1,126 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { Instructions } from "./instructions";
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+it("adds a fleet skill by URL and leaves pin resolution to the host", async () => {
+  const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => ({
+    ok: true,
+    json: async () => ({ agents: "Rules", skills: [], machines: {}, revision: "r1" }),
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Instructions />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText("Repository URL"), {
+    target: { value: "https://github.com/team/review" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add skill" }));
+  expect(screen.getByText("Added. Save to apply.")).toBeVisible();
+  expect(screen.queryByLabelText("Commit SHA")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
+  await waitFor(() => expect(fetcher.mock.calls.some((call) => call[1]?.method === "POST")).toBe(true));
+  const call = fetcher.mock.calls.find((call) => call[1]?.method === "POST")!;
+  expect(JSON.parse(String(call[1]?.body)).skills[0]).toMatchObject({
+    repo: "https://github.com/team/review",
+    commit: "",
+    enabled: true,
+    name: "review",
+  });
+});
+it("toggles an existing skill without changing workspace targeting or its pin", async () => {
+  const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => ({
+    ok: true,
+    json: async () => ({
+      agents: "Rules",
+      skills: [
+        {
+          name: "review",
+          repo: "https://github.com/a/b",
+          subpath: "",
+          commit: "a".repeat(40),
+          enabled: true,
+          workspaces: ["one/demo"],
+          excluded_workspaces: ["one/private"],
+          files: { "SKILL.md": "data" },
+        },
+      ],
+      machines: {},
+      revision: "r1",
+    }),
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Instructions />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("checkbox", { name: "review" }));
+  expect(screen.queryByText("a".repeat(40))).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
+  await waitFor(() => expect(fetcher.mock.calls.some((call) => call[1]?.method === "POST")).toBe(true));
+  const call = fetcher.mock.calls.find((call) => call[1]?.method === "POST")!;
+  const skill = JSON.parse(String(call[1]?.body)).skills[0];
+  expect(skill).toMatchObject({
+    enabled: false,
+    commit: "a".repeat(40),
+    workspaces: ["one/demo"],
+    excluded_workspaces: ["one/private"],
+  });
+  expect(skill.files).toBeUndefined();
+});
+it("can discard a new skill after a failed save without reloading the page", async () => {
+  const fetcher = vi.fn(async (_url: string, options?: RequestInit) =>
+    options?.method === "POST"
+      ? { ok: false, status: 400, text: async () => "Skill unavailable" }
+      : { ok: true, json: async () => ({ agents: "Rules", skills: [], machines: {}, revision: "r1" }) },
+  );
+  vi.stubGlobal("fetch", fetcher);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Instructions />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByLabelText("Repository URL"), {
+    target: { value: "https://github.com/private/skill" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "Add skill" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
+  await screen.findByText(/Skill unavailable/);
+  fireEvent.click(screen.getByRole("button", { name: "Discard unsaved changes" }));
+  expect(screen.queryByRole("checkbox", { name: "skill" })).toBeNull();
+  expect(screen.getByLabelText("Fleet AGENTS.md")).toHaveValue("Rules");
+});
+
+it("only names machines that have not picked up the saved defaults", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url === "/owner/nodes"
+          ? [
+              { node: "raw-a", name: "Basil" },
+              { node: "raw-b", name: "Carrot" },
+            ]
+          : {
+              agents: "Rules",
+              skills: [],
+              revision: "r1",
+              machines: { "raw-a": { revision: "old" }, "raw-b": { revision: "r1" } },
+            },
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Instructions />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("Basil — defaults not picked up yet.")).toBeVisible();
+  expect(screen.queryByText(/Carrot/)).toBeNull();
+  expect(screen.queryByText("Machine sync")).toBeNull();
+});

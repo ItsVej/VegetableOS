@@ -1,5 +1,6 @@
 //! Node-local owner authorization. Callers supply the expected operation, never
-//! an operation selected by the relay. Bootstrap registration is local-only.
+//! an operation selected by the relay. First registration requires either the
+//! trusted console or the node-verified single-use media bootstrap authority.
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -17,6 +18,8 @@ use webauthn_rs_core::{
         UserVerificationPolicy,
     },
 };
+
+pub mod adoption;
 
 pub const DEFAULT_TTL: u64 = 300;
 pub const MAX_TTL: u64 = 900;
@@ -67,6 +70,53 @@ pub struct Owner {
     rp: String,
     origin: String,
     credential: Credential,
+}
+impl Owner {
+    /// Export the standard numeric-label COSE public key used by install media.
+    /// # Errors
+    /// Only the supported WebAuthn ES256 and Ed25519 algorithms are accepted.
+    pub fn media_pin(&self) -> Result<crate::install_config::fleet::OwnerPin> {
+        Ok(crate::install_config::fleet::OwnerPin {
+            cose_key: crate::identity::hex(&serde_cbor_2::to_vec(&self.cose_key()?)?),
+            rp_id: self.rp.clone(),
+            origin: self.origin.clone(),
+        })
+    }
+    fn cose_key(&self) -> Result<serde_cbor_2::Value> {
+        use serde_cbor_2::Value::{Bytes as B, Integer as I, Map};
+        use webauthn_rs_core::proto::{COSEKeyType, ECDSACurve};
+        let fields = match (&self.credential.cred.type_, &self.credential.cred.key) {
+            (COSEAlgorithm::ES256, COSEKeyType::EC_EC2(k)) if k.curve == ECDSACurve::SECP256R1 => {
+                vec![
+                    (I(1), I(2)),
+                    (I(3), I(-7)),
+                    (I(-1), I(1)),
+                    (I(-2), B(k.x.to_vec())),
+                    (I(-3), B(k.y.to_vec())),
+                ]
+            }
+            (COSEAlgorithm::EDDSA, COSEKeyType::EC_OKP(k)) => vec![
+                (I(1), I(1)),
+                (I(3), I(-8)),
+                (I(-1), I(6)),
+                (I(-2), B(k.x.to_vec())),
+            ],
+            _ => return Err("unsupported adoption owner key".into()),
+        };
+        Ok(Map(fields.into_iter().collect()))
+    }
+    /// Compare the media's COSE pin using the credential library's COSE encoding.
+    /// # Errors
+    /// Rejects a different key, RP ID or origin, including malformed pins.
+    pub fn matches_media(&self, pin: &crate::install_config::fleet::OwnerPin) -> Result<()> {
+        pin.validate()?;
+        let pinned: serde_cbor_2::Value =
+            serde_cbor_2::from_slice(&crate::identity::unhex(&pin.cose_key)?)?;
+        if self.cose_key()? != pinned || self.rp != pin.rp_id || self.origin != pin.origin {
+            return Err("owner media pin mismatch".into());
+        }
+        Ok(())
+    }
 }
 fn core(rp: &str, origin: &str) -> Result<WebauthnCore> {
     let url = url::Url::parse(origin)?;
@@ -130,7 +180,22 @@ fn verify(
     if serde_json::from_str::<Operation>(&pending)? != *op {
         return Err("pending operation mismatch".into());
     }
-    let mut pinned = owner(tx)?;
+    let pinned = authenticate(owner(tx)?, op, assertion)?;
+    tx.execute("DELETE FROM pending WHERE id=?1", [op.id.as_slice()])?;
+    tx.execute("INSERT INTO consumed(id) VALUES (?1)", [op.id.as_slice()])?;
+    tx.execute(
+        "UPDATE owner SET value=?1 WHERE id=1",
+        [serde_json::to_string(&pinned)?],
+    )?;
+    Ok(())
+}
+
+// Same library verifier for the current pin and proof of the replacement key.
+fn authenticate(
+    mut pinned: Owner,
+    op: &Operation,
+    assertion: &PublicKeyCredential,
+) -> Result<Owner> {
     exact_client(assertion.response.client_data_json.as_ref(), &pinned.origin)?;
     // Core 0.5.5's pinned serde layout is the narrow adapter for
     // an externally computed challenge; high-level APIs generate random ones.
@@ -142,13 +207,7 @@ fn verify(
     let result = core(&pinned.rp, &pinned.origin)?.authenticate_credential(assertion, &state)?;
     pinned.credential.counter = result.counter();
     pinned.credential.backup_state = result.backup_state();
-    tx.execute("DELETE FROM pending WHERE id=?1", [op.id.as_slice()])?;
-    tx.execute("INSERT INTO consumed(id) VALUES (?1)", [op.id.as_slice()])?;
-    tx.execute(
-        "UPDATE owner SET value=?1 WHERE id=1",
-        [serde_json::to_string(&pinned)?],
-    )?;
-    Ok(())
+    Ok(pinned)
 }
 
 /// SQLite FULL synchronous transactions serialize replay/counter checks across
@@ -199,15 +258,58 @@ impl Store {
         }
         db.busy_timeout(Duration::from_secs(5))?;
         db.execute_batch("PRAGMA synchronous=FULL; PRAGMA journal_mode=DELETE;
+            CREATE TABLE IF NOT EXISTS bootstrap_attempts(id INTEGER PRIMARY KEY CHECK(id=1), attempts INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS bootstrap_registration(id INTEGER PRIMARY KEY CHECK(id=1));
             CREATE TABLE IF NOT EXISTS owner(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS pending(id BLOB PRIMARY KEY NOT NULL, value TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS consumed(id BLOB PRIMARY KEY NOT NULL);
-            CREATE TABLE IF NOT EXISTS registration(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL, expires INTEGER NOT NULL);")?;
+            CREATE TABLE IF NOT EXISTS registration(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL, expires INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS adoption_receipt(id INTEGER PRIMARY KEY CHECK(id=1), payload BLOB NOT NULL);
+            CREATE TABLE IF NOT EXISTS rotation_candidate(id INTEGER PRIMARY KEY CHECK(id=1), value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS owner_history(value TEXT PRIMARY KEY NOT NULL);
+            CREATE TABLE IF NOT EXISTS rotation_archive(id TEXT PRIMARY KEY NOT NULL,value TEXT NOT NULL);")?;
         fs::File::open(dir)?.sync_all()?;
         Ok(Self {
             db,
             node: node.into(),
         })
+    }
+    /// Open a separate sign-in counter store using a root-published public pin.
+    /// # Errors
+    /// Refuses unsafe copies and storage errors. This store has no node pending operations.
+    pub fn open_sign_in(dir: &Path, copy: &Path) -> Result<Self> {
+        let meta = fs::symlink_metadata(copy)?;
+        if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+            return Err("unsafe sign-in owner copy".into());
+        }
+        let pin: Owner = serde_json::from_slice(&fs::read(copy)?)?;
+        let mut store = Self::open(dir, "hub-sign-in")?;
+        store.sync_sign_in_owner(&pin)?;
+        Ok(store)
+    }
+    fn sync_sign_in_owner(&mut self, pin: &Owner) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // The root copy is authoritative on every ceremony. Preserve this store's
+        // counter only while key, credential ID, RP and origin are unchanged.
+        let identity = |p: &Owner| -> Result<serde_json::Value> {
+            let mut v = serde_json::to_value(p)?;
+            if let Some(c) = v["credential"].as_object_mut() {
+                c.remove("counter");
+                c.remove("backup_state");
+            }
+            Ok(v)
+        };
+        let same = owner(&tx).is_ok_and(|old| identity(&old).ok() == identity(pin).ok());
+        if !same {
+            tx.execute(
+                "INSERT OR REPLACE INTO owner(id,value) VALUES(1,?1)",
+                [serde_json::to_string(&pin)?],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
     /// Build sign-in options using a distinct 48-byte challenge, never an operation digest.
     /// # Errors
@@ -309,6 +411,58 @@ impl Store {
         tx.commit()?;
         Ok(op)
     }
+    /// Issue one update selection for independent verification on every member.
+    /// # Errors
+    /// Invalid selections or storage failures.
+    pub fn issue_update(&mut self, parameters: BTreeMap<String, String>) -> Result<Operation> {
+        let mut op = self.issue("os-update", "fleet", parameters, MAX_TTL)?;
+        op.node = "batch".into();
+        self.db.execute(
+            "UPDATE pending SET value=?1 WHERE id=?2",
+            params![serde_json::to_string(&op)?, op.id.as_slice()],
+        )?;
+        Ok(op)
+    }
+    /// Verify a batch update using this node's owner pin and durable replay store.
+    /// The caller must reconstruct release parameters from its verified manifest.
+    /// # Errors
+    /// Wrong selection, expiry, signature, replay or storage failure.
+    pub fn consume_update(
+        &mut self,
+        op: &Operation,
+        assertion: &PublicKeyCredential,
+    ) -> Result<()> {
+        self.consume_update_at(op, assertion, now)
+    }
+    fn consume_update_at(
+        &mut self,
+        op: &Operation,
+        assertion: &PublicKeyCredential,
+        time: impl FnOnce() -> Result<u64>,
+    ) -> Result<()> {
+        let nodes: Vec<String> =
+            serde_json::from_str(op.parameters.get("nodes").ok_or("missing nodes")?)?;
+        if op.kind != "os-update"
+            || op.node != "batch"
+            || op.target != "fleet"
+            || !nodes.contains(&self.node)
+            || nodes.is_empty()
+            || nodes.len() > 64
+            || nodes.windows(2).any(|w| w[0] >= w[1])
+        {
+            return Err("invalid update selection".into());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO pending VALUES (?1,?2)",
+            params![op.id.as_slice(), serde_json::to_string(op)?],
+        )?;
+        verify(&tx, op, assertion, time()?)?;
+        tx.commit()?;
+        Ok(())
+    }
     /// Whether this node already has a pinned owner.
     /// # Errors
     /// Fails on storage errors.
@@ -340,6 +494,52 @@ impl Store {
         )?;
         Ok(())
     }
+    /// Host-only provisioning retained atomically with the verified owner pin.
+    /// # Errors
+    /// Storage errors fail closed; no receipt exists before committed adoption.
+    pub fn adoption_receipt(&self) -> Result<Option<zeroize::Zeroizing<Vec<u8>>>> {
+        let value: Option<Vec<u8>> = self
+            .db
+            .query_row("SELECT payload FROM adoption_receipt WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        Ok(value.map(zeroize::Zeroizing::new))
+    }
+    /// Atomically bootstrap adoption and consume its batch operation. The caller
+    /// reconstructs the complete selected set before invoking this method.
+    /// # Errors
+    /// Rejects replacement, replay, expiry and invalid owner assertions.
+    pub fn adopt(
+        &mut self,
+        pin: &Owner,
+        operation: &Operation,
+        assertion: serde_json::Value,
+        receipt: &[u8],
+        time: u64,
+    ) -> Result<()> {
+        core(&pin.rp, &pin.origin)?;
+        pin.cose_key()?;
+        if operation.kind != "adopt" || operation.node != "batch" || operation.target != "fleet" {
+            return Err("invalid adoption operation".into());
+        }
+        let assertion: PublicKeyCredential = serde_json::from_value(assertion)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        tx.execute(
+            "INSERT INTO owner VALUES (1,?1)",
+            [serde_json::to_string(pin)?],
+        )?;
+        tx.execute(
+            "INSERT INTO pending VALUES (?1,?2)",
+            params![operation.id.as_slice(), serde_json::to_string(operation)?],
+        )?;
+        verify(&tx, operation, &assertion, time)?;
+        tx.execute("INSERT INTO adoption_receipt VALUES (1,?1)", [receipt])?;
+        tx.commit()?;
+        Ok(())
+    }
     /// Local operator only. Registration state stays on the node, expires in 120s.
     /// # Errors
     /// Rejects invalid input, failed verification, unsafe state or storage errors.
@@ -348,23 +548,29 @@ impl Store {
         rp: &str,
         origin: &str,
     ) -> Result<CreationChallengeResponse> {
+        Self::registration_start_on(&self.db, rp, origin)
+    }
+    fn registration_start_on(
+        db: &Connection,
+        rp: &str,
+        origin: &str,
+    ) -> Result<CreationChallengeResponse> {
         let engine = core(rp, origin)?;
         let builder = engine
             .new_challenge_register_builder(OWNER_HANDLE, "owner", "Owner")?
             .exclude_credentials(
-                self.db
-                    .query_row("SELECT value FROM owner WHERE id=1", [], |r| {
-                        r.get::<_, String>(0)
-                    })
-                    .optional()?
-                    .map(|s| serde_json::from_str::<Owner>(&s))
-                    .transpose()?
-                    .map(|o| vec![o.credential.cred_id]),
+                db.query_row("SELECT value FROM owner WHERE id=1", [], |r| {
+                    r.get::<_, String>(0)
+                })
+                .optional()?
+                .map(|s| serde_json::from_str::<Owner>(&s))
+                .transpose()?
+                .map(|o| vec![o.credential.cred_id]),
             )
             .user_verification_policy(UserVerificationPolicy::Required)
             .credential_algorithms(vec![COSEAlgorithm::ES256, COSEAlgorithm::EDDSA]);
         let (challenge, state) = engine.generate_challenge_register(builder)?;
-        self.db.execute(
+        db.execute(
             "INSERT OR REPLACE INTO registration VALUES (1,?1,?2)",
             params![
                 serde_json::to_string(&(rp, origin, state))?,
@@ -372,6 +578,92 @@ impl Store {
             ],
         )?;
         Ok(challenge)
+    }
+    /// Media-authorized first registration; attempts persist until console recovery.
+    /// # Errors
+    /// Refuses existing owners, expired codes, replay and more than five attempts.
+    pub fn bootstrap_start(
+        &mut self,
+        config: &crate::bootstrap::Bootstrap,
+        code: &str,
+        rp: &str,
+        origin: &str,
+    ) -> Result<CreationChallengeResponse> {
+        // Malformed input never consumes an attempt.
+        let hash = crate::bootstrap::hash(code)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let owner: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
+        if owner || now()? >= config.expires {
+            return Err("bootstrap unavailable; use the root-console fallback".into());
+        }
+        tx.execute("INSERT OR IGNORE INTO bootstrap_attempts VALUES(1,0)", [])?;
+        let attempts: u32 = tx.query_row(
+            "SELECT attempts FROM bootstrap_attempts WHERE id=1",
+            [],
+            |r| r.get(0),
+        )?;
+        if attempts >= 5 {
+            return Err("bootstrap locked; use root-console recovery".into());
+        }
+        let key =
+            ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"VegetableOS/bootstrap-compare/v1");
+        let expected = ring::hmac::sign(&key, &config.hash);
+        if ring::hmac::verify(&key, &hash, expected.as_ref()).is_err() {
+            tx.execute(
+                "UPDATE bootstrap_attempts SET attempts=attempts+1 WHERE id=1",
+                [],
+            )?;
+            tx.commit()?;
+            return Err("bootstrap refused".into());
+        }
+        // The code authorizes replacement: only the latest ceremony can finish.
+        let options = Self::registration_start_on(&tx, rp, origin)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO bootstrap_registration VALUES(1)",
+            [],
+        )?;
+        tx.commit()?;
+        Ok(options)
+    }
+    /// Remaining lifetime attempts, including those made before a restart.
+    /// # Errors
+    /// Reports storage failures.
+    pub fn bootstrap_attempts_left(&self) -> Result<u32> {
+        let attempts: u32 = self
+            .db
+            .query_row(
+                "SELECT attempts FROM bootstrap_attempts WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        Ok(5_u32.saturating_sub(attempts))
+    }
+    /// Complete only the media-authorized ceremony; pin insertion is atomic.
+    /// # Errors
+    /// Refuses missing ceremonies, existing owners and invalid WebAuthn responses.
+    pub fn bootstrap_finish(&mut self, response: &RegisterPublicKeyCredential) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
+        let authorized: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM bootstrap_registration)",
+            [],
+            |r| r.get(0),
+        )?;
+        if exists || !authorized {
+            return Err("bootstrap unavailable".into());
+        }
+        let pin = candidate(&tx, response)?;
+        tx.execute("INSERT INTO owner VALUES(1,?1)", [pin])?;
+        tx.execute("DELETE FROM registration", [])?;
+        tx.execute("DELETE FROM bootstrap_registration", [])?;
+        tx.commit()?;
+        Ok(())
     }
     /// Compute the candidate rotation operation locally for owner display/signing.
     /// # Errors
@@ -386,10 +678,7 @@ impl Store {
         self.issue(
             "rotate-owner",
             "owner",
-            BTreeMap::from([(
-                "credential".into(),
-                hex(ring::digest::digest(&ring::digest::SHA256, candidate.as_bytes()).as_ref()),
-            )]),
+            rotation_parameters(&candidate)?,
             DEFAULT_TTL,
         )
     }
@@ -410,18 +699,293 @@ impl Store {
         let exists: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM owner)", [], |r| r.get(0))?;
         if exists {
             let (op, assertion) = rotation.ok_or("rotation requires pinned key approval")?;
-            let digest = ring::digest::digest(&ring::digest::SHA256, candidate.as_bytes());
-            let hex = hex(digest.as_ref());
             if op.node != self.node
                 || op.kind != "rotate-owner"
                 || op.target != "owner"
-                || op.parameters != BTreeMap::from([("credential".into(), hex)])
+                || op.parameters != rotation_parameters(&candidate)?
             {
                 return Err("rotation operation mismatch".into());
             }
+            let previous = owner(&tx)?;
             verify(&tx, op, assertion, now()?)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO owner_history VALUES(?1)",
+                [serde_json::to_string(&previous)?],
+            )?;
         }
         tx.execute("INSERT OR REPLACE INTO owner VALUES (1,?1)", [candidate])?;
+        tx.execute("DELETE FROM registration", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+    /// Validate a node-issued registration and export its public candidate.
+    /// # Errors
+    /// Refuses invalid or expired ceremonies.
+    pub fn rotation_candidate(&mut self, response: &RegisterPublicKeyCredential) -> Result<Owner> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let active: bool = tx.query_row("SELECT EXISTS(SELECT 1 FROM rotation_candidate WHERE json_array_length(json_extract(value,'$.nodes'))>0)",[],|r|r.get(0))?;
+        if active {
+            return Err("finish the saved replacement before creating another".into());
+        }
+        let candidate = candidate(&tx, response)?;
+        let current = owner(&tx)?;
+        let record = serde_json::json!({"candidate":serde_json::from_str::<Owner>(&candidate)?,"oldId":current.credential.cred_id,"nodes":[],"candidate_json":candidate});
+        tx.execute(
+            "INSERT OR REPLACE INTO rotation_candidate VALUES(1,?1)",
+            [serde_json::to_string(&record)?],
+        )?;
+        tx.commit()?;
+        Ok(serde_json::from_str(&candidate)?)
+    }
+    /// Pause adoption while a batch replacement is outstanding.
+    /// # Errors
+    /// Storage failures refuse.
+    pub fn rotation_active(&self) -> Result<bool> {
+        Ok(self.db.query_row("SELECT EXISTS(SELECT 1 FROM rotation_candidate WHERE json_array_length(json_extract(value,'$.nodes'))>0)",[],|r|r.get(0))?)
+    }
+    /// Read the last node-validated public candidate, retained through partial rotation.
+    /// # Errors
+    /// Refuses absent or corrupt recovery state.
+    pub fn rotation_recovery(&self) -> Result<serde_json::Value> {
+        let value: String =
+            self.db
+                .query_row("SELECT value FROM rotation_candidate WHERE id=1", [], |r| {
+                    r.get(0)
+                })?;
+        Ok(serde_json::from_str(&value)?)
+    }
+    /// Clear public recovery metadata after the local pin was replaced. No key changes.
+    /// The owner transport additionally confirms every recorded machine first.
+    /// # Errors
+    /// Refuses clearing before local replacement or on storage errors.
+    pub fn complete_rotation(&mut self) -> Result<()> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let saved: Option<String> = tx
+            .query_row("SELECT value FROM rotation_candidate WHERE id=1", [], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        let Some(saved) = saved else {
+            return Ok(());
+        };
+        let record: serde_json::Value = serde_json::from_str(&saved)?;
+        let pin = owner(&tx)?;
+        let candidate: Owner = serde_json::from_value(record["candidate"].clone())?;
+        if pin.credential.cred_id != candidate.credential.cred_id
+            || pin.credential.cred != candidate.credential.cred
+        {
+            return Err("local replacement not complete".into());
+        }
+        tx.execute("DELETE FROM rotation_candidate", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+    /// Retained public partial records; abandoning never rolls back a pin.
+    /// # Errors
+    /// Storage/serialization errors refuse.
+    pub fn rotation_archives(&self) -> Result<serde_json::Value> {
+        let mut query = self
+            .db
+            .prepare("SELECT id,value FROM rotation_archive ORDER BY rowid DESC")?;
+        let rows = query.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        let mut result = Vec::new();
+        for row in rows {
+            let (id, value) = row?;
+            result.push(serde_json::json!({"id":id,"record":serde_json::from_str::<serde_json::Value>(&value)?}));
+        }
+        Ok(serde_json::json!(result))
+    }
+    /// Restore an archived, node-validated public record without changing any key.
+    /// # Errors
+    /// Existing active replacements and unknown archives refuse.
+    pub fn resume_rotation(&mut self, id: &str) -> Result<serde_json::Value> {
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let value: String = tx.query_row(
+            "SELECT value FROM rotation_archive WHERE id=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        tx.execute("INSERT INTO rotation_candidate VALUES(1,?1)", [&value])?;
+        tx.commit()?;
+        Ok(serde_json::from_str(&value)?)
+    }
+    /// Prepare abandonment only after every previously issued batch has expired.
+    /// # Errors
+    /// Live approvals and missing recovery state refuse.
+    pub fn prepare_rotation_cancel(&mut self) -> Result<Operation> {
+        let record = self.rotation_recovery()?;
+        if now()? <= record["expires"].as_u64().unwrap_or(0) {
+            return Err("wait until the saved batch expires before abandoning".into());
+        }
+        self.issue(
+            "cancel-owner-rotation",
+            "owner",
+            cancel_parameters(&record)?,
+            DEFAULT_TTL,
+        )
+    }
+    /// Archive the exact saved record under the current hub key's approval.
+    /// No machine pin is rolled back, forgotten or deleted.
+    /// # Errors
+    /// Live batches, wrong operations, signatures, replay and storage failures refuse.
+    pub fn cancel_rotation(
+        &mut self,
+        op: &Operation,
+        assertion: &PublicKeyCredential,
+    ) -> Result<()> {
+        if op.node != self.node || op.kind != "cancel-owner-rotation" || op.target != "owner" {
+            return Err("invalid abandonment".into());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let saved: String =
+            tx.query_row("SELECT value FROM rotation_candidate WHERE id=1", [], |r| {
+                r.get(0)
+            })?;
+        let record: serde_json::Value = serde_json::from_str(&saved)?;
+        if now()? <= record["expires"].as_u64().unwrap_or(0)
+            || op.parameters != cancel_parameters(&record)?
+        {
+            return Err("live or changed replacement".into());
+        }
+        verify(&tx, op, assertion, now()?)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO rotation_archive VALUES(?1,?2)",
+            params![op.parameters["credential"], saved],
+        )?;
+        tx.execute("DELETE FROM rotation_candidate", [])?;
+        tx.execute("DELETE FROM registration", [])?;
+        tx.commit()?;
+        Ok(())
+    }
+    /// Accept a media pin only if current, or superseded by a verified local rotation.
+    /// # Errors
+    /// Unknown pins and storage errors refuse.
+    pub fn matches_bootstrap_media(
+        &self,
+        pin: &crate::install_config::fleet::OwnerPin,
+    ) -> Result<()> {
+        if self.export_owner()?.matches_media(pin).is_ok() {
+            return Ok(());
+        }
+        let mut query = self.db.prepare("SELECT value FROM owner_history")?;
+        for row in query.query_map([], |r| r.get::<_, String>(0))? {
+            if serde_json::from_str::<Owner>(&row?)?
+                .matches_media(pin)
+                .is_ok()
+            {
+                return Ok(());
+            }
+        }
+        Err("media pin is not in the signed rotation history".into())
+    }
+    /// Issue the exact fleet selection, including candidate RP, origin and digest.
+    /// # Errors
+    /// Refuses invalid candidates or selections.
+    pub fn issue_rotation(&mut self, candidate: &Owner, nodes: &[String]) -> Result<Operation> {
+        use ring::rand::SecureRandom;
+        let parameters = fleet_rotation_parameters(candidate, nodes)?;
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let saved: String =
+            tx.query_row("SELECT value FROM rotation_candidate WHERE id=1", [], |r| {
+                r.get(0)
+            })?;
+        let mut record: serde_json::Value = serde_json::from_str(&saved)?;
+        if record["candidate"] != serde_json::to_value(candidate)? {
+            return Err("candidate was not validated by this node".into());
+        }
+        let mut all: std::collections::BTreeSet<String> =
+            serde_json::from_value(record["nodes"].clone())?;
+        all.extend(nodes.iter().cloned());
+        record["nodes"] = serde_json::json!(all);
+        let mut id = [0; 32];
+        ring::rand::SystemRandom::new()
+            .fill(&mut id)
+            .map_err(|_| "entropy unavailable")?;
+        let op = Operation {
+            kind: "rotate-owner".into(),
+            node: "batch".into(),
+            target: "fleet".into(),
+            parameters,
+            id,
+            expires: now()? + DEFAULT_TTL,
+        };
+        record["expires"] = serde_json::json!(op.expires);
+        tx.execute(
+            "UPDATE rotation_candidate SET value=?1 WHERE id=1",
+            [serde_json::to_string(&record)?],
+        )?;
+        tx.execute(
+            "INSERT INTO pending VALUES(?1,?2)",
+            params![op.id.as_slice(), serde_json::to_string(&op)?],
+        )?;
+        tx.commit()?;
+        Ok(op)
+    }
+    /// Atomically verify the CURRENT pin, burn the batch ID and replace the pin.
+    /// # Errors
+    /// Refuses signature, selection, RP/origin drift, expiry and replay failures.
+    pub fn finish_rotation(
+        &mut self,
+        candidate: &Owner,
+        op: &Operation,
+        assertion: &PublicKeyCredential,
+        new_assertion: &PublicKeyCredential,
+    ) -> Result<()> {
+        let nodes: Vec<String> =
+            serde_json::from_str(op.parameters.get("nodes").ok_or("missing nodes")?)?;
+        if op.kind != "rotate-owner"
+            || op.node != "batch"
+            || op.target != "fleet"
+            || !nodes.contains(&self.node)
+            || op.parameters != fleet_rotation_parameters(candidate, &nodes)?
+        {
+            return Err("rotation selection mismatch".into());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let current = owner(&tx)?;
+        if current.rp != candidate.rp
+            || current.origin != candidate.origin
+            || current.credential.cred_id == candidate.credential.cred_id
+        {
+            return Err("rotation must replace the key at the same RP and origin".into());
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO pending VALUES (?1,?2)",
+            params![op.id.as_slice(), serde_json::to_string(op)?],
+        )?;
+        let installed = authenticate(candidate.clone(), op, new_assertion)?;
+        if let Some(saved) = tx
+            .query_row("SELECT value FROM rotation_candidate WHERE id=1", [], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?
+        {
+            let saved: serde_json::Value = serde_json::from_str(&saved)?;
+            if saved["candidate"] != serde_json::to_value(candidate)? {
+                return Err("unrecorded local candidate".into());
+            }
+        }
+        verify(&tx, op, assertion, now()?)?;
+        tx.execute(
+            "INSERT OR IGNORE INTO owner_history VALUES(?1)",
+            [serde_json::to_string(&current)?],
+        )?;
+        tx.execute(
+            "UPDATE owner SET value=?1 WHERE id=1",
+            [serde_json::to_string(&installed)?],
+        )?;
         tx.execute("DELETE FROM registration", [])?;
         tx.commit()?;
         Ok(())
@@ -432,6 +996,34 @@ impl Store {
     /// Rejects invalid input, failed verification, unsafe state or storage errors.
     pub fn consume(&mut self, expected: &Operation, assertion: &PublicKeyCredential) -> Result<()> {
         self.consume_with_clock(expected, assertion, now)
+    }
+    /// Validate current node state after the replay check, before consuming approval.
+    /// # Errors
+    /// Rejects replay, state drift, invalid assertions and storage failures.
+    pub fn consume_checked(
+        &mut self,
+        expected: &Operation,
+        assertion: &PublicKeyCredential,
+        validate: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        if expected.node != self.node {
+            return Err("destination node mismatch".into());
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let consumed: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM consumed WHERE id=?1)",
+            [expected.id.as_slice()],
+            |r| r.get(0),
+        )?;
+        if consumed {
+            return Err("approval already consumed".into());
+        }
+        validate()?;
+        verify(&tx, expected, assertion, now()?)?;
+        tx.commit()?;
+        Ok(())
     }
     #[cfg(test)]
     fn consume_at(
@@ -484,6 +1076,7 @@ fn candidate(tx: &Transaction<'_>, response: &RegisterPublicKeyCredential) -> Re
     })?)
 }
 
+#[cfg(test)]
 fn hex(bytes: &[u8]) -> String {
     const HEX: &[u8] = b"0123456789abcdef";
     bytes
@@ -495,4 +1088,67 @@ fn hex(bytes: &[u8]) -> String {
             ]
         })
         .collect()
+}
+
+fn cancel_parameters(record: &serde_json::Value) -> Result<BTreeMap<String, String>> {
+    let candidate: Owner = serde_json::from_value(record["candidate"].clone())?;
+    let mut result = rotation_parameters(&serde_json::to_string(&candidate)?)?;
+    result.insert("nodes".into(), serde_json::to_string(&record["nodes"])?);
+    result.insert(
+        "last_batch_expires".into(),
+        record["expires"].as_u64().unwrap_or(0).to_string(),
+    );
+    Ok(result)
+}
+
+fn fleet_rotation_parameters(
+    candidate: &Owner,
+    nodes: &[String],
+) -> Result<BTreeMap<String, String>> {
+    core(&candidate.rp, &candidate.origin)?;
+    candidate.media_pin()?;
+    if candidate.credential.cred_id.is_empty()
+        || nodes.is_empty()
+        || nodes.len() > 64
+        || nodes.windows(2).any(|w| w[0] >= w[1])
+    {
+        return Err("invalid rotation candidate or machines".into());
+    }
+    let mut parameters = rotation_parameters(&serde_json::to_string(candidate)?)?;
+    parameters.insert("nodes".into(), serde_json::to_string(nodes)?);
+    Ok(parameters)
+}
+
+fn rotation_parameters(candidate: &str) -> Result<BTreeMap<String, String>> {
+    let owner: Owner = serde_json::from_str(candidate)?;
+    Ok(BTreeMap::from([
+        (
+            "credential".into(),
+            crate::identity::digest_hex(candidate.as_bytes()),
+        ),
+        ("rp_id".into(), owner.rp),
+        ("origin".into(), owner.origin),
+    ]))
+}
+
+impl Owner {
+    /// Defense in depth for a relay before registering an issued certificate.
+    /// This check grants no node authority: every node must still call adopt.
+    /// The relay's pending batch supplies replay protection; no receipt persists.
+    /// # Errors
+    /// Rejects an invalid, expired, wrong-origin or wrong-key assertion.
+    pub fn check_adoption(
+        &self,
+        operation: &Operation,
+        assertion: serde_json::Value,
+        time: u64,
+    ) -> Result<()> {
+        let db = Connection::open_in_memory()?;
+        db.execute_batch("CREATE TABLE owner(id INTEGER PRIMARY KEY,value TEXT); CREATE TABLE pending(id BLOB PRIMARY KEY,value TEXT); CREATE TABLE consumed(id BLOB PRIMARY KEY); CREATE TABLE adoption_receipt(id INTEGER PRIMARY KEY,payload BLOB);")?;
+        let mut store = Store {
+            db,
+            node: "batch".into(),
+        };
+        store.adopt(self, operation, assertion, &[], time)
+    }
 }

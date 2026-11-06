@@ -40,11 +40,29 @@ pub(crate) fn runtime_directory() -> Result<std::path::PathBuf, String> {
     Ok(dir.into())
 }
 
+/// Sandboxed root services cannot write `/root/.config` (`ProtectHome`), and the Incus
+/// client would otherwise try to create it. The image ships this read-only config.
+pub(crate) const INCUS_CONF: (&str, &str) = ("INCUS_CONF", "/usr/share/vegetableos/incus-client");
+pub(crate) fn incus_environment(command: &mut std::process::Command) -> &mut std::process::Command {
+    command.env(INCUS_CONF.0, INCUS_CONF.1)
+}
+pub(crate) fn stop_bounded(
+    workspace: &str,
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    let instance = format!("ws-{workspace}");
+    if run("/usr/bin/incus", &["stop", &instance, "--timeout=10"], None).is_err() {
+        run("/usr/bin/incus", &["stop", &instance, "--force"], None)?;
+    }
+    Ok(())
+}
+
 pub fn command(program: &str, args: &[&str], input: Option<&str>) -> Result<String, String> {
     command_inner(program, args, input, false)
 }
 
-// nft may emit warnings on a successful query. Exit status determines failure.
+// Use only when exit status is authoritative and successful stderr warnings are harmless.
+// Keep command() for parsed probes or commands whose diagnostics must fail closed.
 pub(crate) fn command_status(
     program: &str,
     args: &[&str],
@@ -63,7 +81,19 @@ fn command_inner(
         io::Write,
         process::{Command, Stdio},
     };
-    let mut child = Command::new("/usr/bin/timeout")
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("workspace-command", json!([program, args])) {
+        let v = result?;
+        return command_output(
+            program,
+            v["success"] == true,
+            v["stdout"].as_str().unwrap_or_default().as_bytes(),
+            v["stderr"].as_str().unwrap_or_default().as_bytes(),
+            allow_stderr,
+        );
+    }
+    let mut command = Command::new("/usr/bin/timeout");
+    let mut child = incus_environment(&mut command)
         .args(["--signal=KILL", "30", program])
         .args(args)
         .env("LC_ALL", "C")
@@ -85,18 +115,40 @@ fn command_inner(
             .map_err(|e| e.to_string())?;
     }
     let output = child.wait_with_output().map_err(|e| e.to_string())?;
-    if !output.status.success() || (!allow_stderr && !output.stderr.is_empty()) {
+    if !output.status.success() {
+        // Keep the real exit status in diagnostics (no secrets: stderr only).
         return Err(format!(
             "{program} failed ({}): {}",
             output.status,
             String::from_utf8_lossy(&output.stderr)
         ));
     }
-    String::from_utf8(output.stdout).map_err(|e| e.to_string())
+    command_output(
+        program,
+        output.status.success(),
+        &output.stdout,
+        &output.stderr,
+        allow_stderr,
+    )
+}
+pub(crate) fn command_output(
+    program: &str,
+    success: bool,
+    stdout: &[u8],
+    stderr: &[u8],
+    allow_stderr: bool,
+) -> Result<String, String> {
+    if !success || (!allow_stderr && !stderr.is_empty()) {
+        return Err(format!(
+            "{program} failed (success={success}): {}",
+            String::from_utf8_lossy(stderr)
+        ));
+    }
+    String::from_utf8(stdout.to_vec()).map_err(|e| e.to_string())
 }
 
 use serde_json::{Value, json};
-const TEMPLATE: &str = "ubuntu-26.04-3.2.0";
+pub(crate) const TEMPLATE: &str = "ubuntu-26.04-3.5.0";
 fn tap_name(project: &str) -> String {
     // IFNAMSIZ is 16 including NUL. Incus refuses a name already in use; a
     // truncated-digest collision fails creation rather than sharing a port.
@@ -107,7 +159,7 @@ fn tap_name(project: &str) -> String {
 }
 fn devices(project: &str, address: &str) -> Value {
     json!({
-        "root": {"type":"disk", "path":"/", "pool":"workspaces", "size":"12GiB"},
+        "root": {"type":"disk", "path":"/", "pool":"workspaces", "size":"15GiB"},
         "workspace": {"type":"disk", "pool":"workspaces", "source":format!("ws-{project}"), "io.bus":"virtio-blk"},
         "eth0": {"type":"nic", "network":"vegbr-ws", "name":"eth0", "host_name":tap_name(project), "security.mac_filtering":"true", "security.ipv4_filtering":"true", "security.ipv6_filtering":"true", "security.port_isolation":"true", "ipv4.address":address, "ipv6.address":"none"}
     })
@@ -140,6 +192,38 @@ pub(crate) fn operation_lock() -> Result<OperationLock, String> {
     lock_file(&path)
 }
 
+/// Wait briefly for the lifecycle lock. Short node operations (a start, the
+/// assistant renewal, a skills sync) hold it for seconds; a caller that would
+/// otherwise see a spurious "already running" refusal may wait this long.
+pub(crate) fn operation_lock_within(limit: std::time::Duration) -> Result<OperationLock, String> {
+    let deadline = std::time::Instant::now() + limit;
+    loop {
+        match operation_lock() {
+            Ok(lock) => return Ok(lock),
+            Err(error) if error == BUSY && std::time::Instant::now() < deadline => {
+                std::thread::sleep(std::time::Duration::from_millis(200));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+/// Timer callers invoke this once per cycle, so contention emits one journal
+/// line at most. Only contention is a successful skip; filesystem errors fail.
+pub(crate) fn periodic_lock(job: &str) -> Result<Option<OperationLock>, String> {
+    match operation_lock() {
+        Ok(lock) => Ok(Some(lock)),
+        Err(error) if error == BUSY => {
+            eprintln!("veg-node: {job}: skipping this cycle: {BUSY}");
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// The one refusal that means "another operation holds the lock".
+pub(crate) const BUSY: &str = "workspace operation already running: locked";
+
 pub(crate) fn lock_file(path: &Path) -> Result<OperationLock, String> {
     let lock = OpenOptions::new()
         .create(true)
@@ -148,9 +232,11 @@ pub(crate) fn lock_file(path: &Path) -> Result<OperationLock, String> {
         .mode(0o600)
         .open(path)
         .map_err(|e| e.to_string())?;
-    lock.try_lock()
-        .map_err(|e| format!("workspace operation already running: {e}"))?;
-    Ok(OperationLock(lock))
+    match lock.try_lock() {
+        Ok(()) => Ok(OperationLock(lock)),
+        Err(fs::TryLockError::WouldBlock) => Err(BUSY.into()),
+        Err(fs::TryLockError::Error(e)) => Err(format!("workspace lock failed: {e}")),
+    }
 }
 
 #[cfg(test)]
@@ -162,7 +248,30 @@ fn desired_at(project: &str, address: &str) -> Value {
         "expanded_devices":devices(project, address), "expanded_config":config(project)})
 }
 pub(crate) fn validate_instance(instance: &Value, project: &str) -> Result<(), String> {
-    let expected = desired_at(project, &network_address(project)?);
+    let mut expected = desired_at(project, &network_address(project)?);
+    apply_profile(
+        project,
+        &mut expected,
+        "expanded_config",
+        "expanded_devices",
+    )?;
+    if root_size_gib(&instance["expanded_devices"]["root"]["size"])
+        .and_then(|source| {
+            root_size_gib(&expected["expanded_devices"]["root"]["size"])
+                .map(|target| (source, target))
+        })
+        .is_ok_and(|(source, target)| source < target)
+    {
+        let mut grown = instance.clone();
+        grown["expanded_devices"]["root"]["size"] =
+            expected["expanded_devices"]["root"]["size"].clone();
+        if grown["expanded_devices"] == expected["expanded_devices"] {
+            validate_instance(&grown, project)?;
+            return Err(format!(
+                "workspace root disk needs growth; stop it with veg-node workspace stop {project}, then run veg-node workspace upgrade {project} explicitly"
+            ));
+        }
+    }
     for key in ["name", "type", "profiles", "expanded_devices"] {
         if instance[key] != expected[key] {
             return Err(format!(
@@ -178,6 +287,11 @@ pub(crate) fn validate_instance(instance: &Value, project: &str) -> Result<(), S
         .ok_or("expected config")?
     {
         if config.get(key) != Some(value) {
+            if key == "user.vegetableos.template" {
+                return Err(format!(
+                    "workspace template differs from {TEMPLATE}; run veg-node workspace upgrade {project} explicitly"
+                ));
+            }
             return Err(format!("workspace config mismatch: {key}"));
         }
     }
@@ -201,15 +315,38 @@ pub(crate) fn instance_path(project: &str) -> String {
 pub(crate) fn volume_path(project: &str) -> String {
     format!("/storage-pools/workspaces/volumes/custom/ws-{project}")
 }
-fn volume_config(project: &str) -> Value {
-    json!({"size":"4GiB", "user.vegetableos.project":project})
+pub(crate) const DEFAULT_SIZE_GIB: u64 = 64;
+pub(crate) fn size_gib(text: &str) -> Result<u64, String> {
+    let size = text
+        .strip_suffix("GiB")
+        .and_then(|n| n.parse::<u64>().ok())
+        .filter(|n| (1..=1024).contains(n) && format!("{n}GiB") == text)
+        .ok_or("workspace size must be a whole 1–1024 GiB, written as e.g. 8GiB")?;
+    Ok(size)
+}
+#[cfg(test)]
+pub(crate) fn volume_config(project: &str) -> Value {
+    volume_config_size(project, DEFAULT_SIZE_GIB)
+}
+fn volume_config_size(project: &str, size: u64) -> Value {
+    json!({"size":format!("{size}GiB"), "user.vegetableos.project":project})
 }
 pub(crate) fn validate_volume(volume: &Value, project: &str) -> Result<(), String> {
+    let whole = crate::changes_vm::whole_machine(project)?;
     if volume["name"] != format!("ws-{project}")
         || volume["type"] != "custom"
         || volume["content_type"] != "block"
         || !volume["config"].as_object().is_some_and(|config| {
-            let expected = volume_config(project);
+            let Some(size) = config.get("size").and_then(Value::as_str).and_then(|s| {
+                if let Some(whole) = &whole {
+                    (s == format!("{}GiB", whole.size_gib)).then_some(whole.size_gib)
+                } else {
+                    size_gib(s).ok()
+                }
+            }) else {
+                return false;
+            };
+            let expected = volume_config_size(project, size);
             expected.as_object().is_some_and(|expected| {
                 expected.iter().all(|(k, v)| config.get(k) == Some(v))
                     && config
@@ -225,12 +362,24 @@ pub(crate) fn validate_volume(volume: &Value, project: &str) -> Result<(), Strin
 pub(crate) fn get_instance(project: &str) -> Result<Option<Value>, String> {
     crate::incus::api("GET", &instance_path(project), None, true)
 }
-fn get_volume(project: &str) -> Result<Option<Value>, String> {
+pub(crate) fn get_volume(project: &str) -> Result<Option<Value>, String> {
     crate::incus::api("GET", &volume_path(project), None, true)
 }
 pub(crate) fn checked_instance(project: &str) -> Result<Value, String> {
+    checked_instance_version(project, false)
+}
+// Template maintenance and deletion may accept an older canonical version. Keep all
+// isolation, disk and live tap checks, and return the original image identity.
+pub(crate) fn checked_refresh_instance(project: &str) -> Result<Value, String> {
+    checked_instance_version(project, true)
+}
+fn checked_instance_version(project: &str, allow_upgrade: bool) -> Result<Value, String> {
     let instance = get_instance(project)?.ok_or("workspace does not exist; create it first")?;
-    validate_instance(&instance, project)?;
+    if allow_upgrade {
+        upgraded_instance(&instance, project)?;
+    } else {
+        validate_instance(&instance, project)?;
+    }
     validate_volume(
         &get_volume(project)?.ok_or("workspace block volume is missing")?,
         project,
@@ -260,7 +409,7 @@ pub(crate) fn state(project: &str, action: &str) -> Result<(), String> {
     )?;
     Ok(())
 }
-fn network_address(project: &str) -> Result<String, String> {
+pub(crate) fn network_address(project: &str) -> Result<String, String> {
     network_address_in(project, Path::new("/var/lib/vegetableos-egress"))
 }
 fn network_address_in(project: &str, directory: &Path) -> Result<String, String> {
@@ -283,6 +432,10 @@ fn network_address_in(project: &str, directory: &Path) -> Result<String, String>
 
 /// Read actual reservations, including collision probes. Never recompute an SSH target.
 pub(crate) fn allocations() -> Result<Vec<(String, String)>, String> {
+    #[cfg(test)]
+    if let Some(root) = crate::panic::test_root() {
+        return allocations_in(&root.join("allocations"));
+    }
     allocations_in(Path::new("/var/lib/vegetableos-egress"))
 }
 fn allocations_in(dir: &Path) -> Result<Vec<(String, String)>, String> {
@@ -327,7 +480,31 @@ fn allocations_in(dir: &Path) -> Result<Vec<(String, String)>, String> {
     Ok(result)
 }
 
-fn register_network(project: &str) -> Result<(), String> {
+/// The egress-policy template the proxy enforces for this workspace: its
+/// reservation keeps the original version across template upgrades.
+pub(crate) fn reserved_template(project: &str) -> Result<Option<String>, String> {
+    validate_name(project)?;
+    let dir = Path::new("/var/lib/vegetableos-egress");
+    #[cfg(test)]
+    let dir = &crate::panic::test_root().map_or(dir.to_path_buf(), |r| r.join("egress"));
+    let path = dir.join(format!("{}.json", network_address_in(project, dir)?));
+    let text = match fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    if !reservation_matches(&text, project, true)? {
+        return Err("workspace IPv4 reservation changed; refusing".into());
+    }
+    let identity: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    Ok(identity["template"].as_str().map(str::to_owned))
+}
+
+fn register_network(project: &str, allow_old: bool) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("register_network", json!(project)) {
+        return result.map(|_| ());
+    }
     let dir = Path::new("/var/lib/vegetableos-egress");
     match fs::DirBuilder::new().mode(0o755).create(dir) {
         Ok(()) => fs::set_permissions(dir, fs::Permissions::from_mode(0o755))
@@ -357,7 +534,17 @@ fn register_network(project: &str) -> Result<(), String> {
                 .map_err(|e| e.to_string())
         }
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-            if fs::read_to_string(path).map_err(|e| e.to_string())? != value {
+            let saved = fs::read_to_string(path).map_err(|e| e.to_string())?;
+            if allow_old {
+                let identity: Value = serde_json::from_str(&saved).map_err(|e| e.to_string())?;
+                let template = identity["template"]
+                    .as_str()
+                    .ok_or("missing reservation template")?;
+                if template != TEMPLATE {
+                    crate::snapshot::require_reserved_upgrade(project, template)?;
+                }
+            }
+            if !reservation_matches(&saved, project, allow_old)? {
                 return Err("workspace IPv4 reservation changed; refusing".into());
             }
             Ok(())
@@ -366,14 +553,43 @@ fn register_network(project: &str) -> Result<(), String> {
     }
 }
 
+// A reservation retains its original egress-policy version across workspace
+// upgrades. Updating VM metadata must not silently select another allowlist.
+fn reservation_matches(text: &str, project: &str, allow_old: bool) -> Result<bool, String> {
+    let identity: Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let template = identity["template"]
+        .as_str()
+        .ok_or("missing reservation template")?;
+    if !template.starts_with("ubuntu-26.04-")
+        || template.len() > 80
+        || !template
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b".-".contains(&b))
+    {
+        return Err("invalid reservation template".into());
+    }
+    Ok((allow_old || template == TEMPLATE)
+        && identity == json!({"workspace":project,"template":template}))
+}
+
+fn network_script(address: &str, internet: bool) -> String {
+    let resolvers = if internet { "1.1.1.1, 9.9.9.9" } else { "" };
+    // netplan apply can return before networkd assigns the static address.
+    format!(
+        "set -eu; mkdir -p /etc/netplan /etc/cloud/cloud.cfg.d; printf '%s\n' 'network:' '  config: disabled' > /etc/cloud/cloud.cfg.d/99-vegetableos-network.cfg; rm -f /etc/netplan/50-cloud-init.yaml; printf '%s\n' 'network:' '  version: 2' '  ethernets:' '    veg:' '      match:' '        name: \"e*\"' '      optional: true' '      dhcp4: false' '      dhcp6: false' '      accept-ra: false' '      link-local: []' '      addresses: [{address}/32]' '      nameservers:' '        addresses: [{resolvers}]' '      routes:' '        - to: default' '          via: 10.231.0.1' '          on-link: true' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply > /run/vegetableos-network.log 2>&1; ip -4 -o addr show | grep -Fq 'inet {address}/32 '"
+    )
+}
+
 fn configure_network(project: &str) -> Result<(), String> {
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("configure_network", json!(project)) {
+        return result.map(|_| ());
+    }
     // Incus agent over decision-44 vsock, no DHCP, DNS, cloud-init or new
     // guest listener. The root-owned netplan survives guest reboot.
     // Remove cloud-init's earlier matching definition and prevent its regeneration.
     let address = network_address(project)?;
-    let script = format!(
-        "set -eu; mkdir -p /etc/netplan /etc/cloud/cloud.cfg.d; printf '%s\n' 'network:' '  config: disabled' > /etc/cloud/cloud.cfg.d/99-vegetableos-network.cfg; rm -f /etc/netplan/50-cloud-init.yaml; printf '%s\n' 'network:' '  version: 2' '  ethernets:' '    veg:' '      match:' '        name: \"e*\"' '      dhcp4: false' '      dhcp6: false' '      accept-ra: false' '      link-local: []' '      addresses: [{address}/16]' > /etc/netplan/99-vegetableos.yaml; chmod 600 /etc/netplan/99-vegetableos.yaml; netplan apply > /run/vegetableos-network.log 2>&1"
-    );
+    let script = network_script(&address, crate::workspace_network::read(project)?.internet);
     let name = format!("ws-{project}");
     for _ in 0..120 {
         if command(
@@ -390,64 +606,225 @@ fn configure_network(project: &str) -> Result<(), String> {
     Err("guest static network provisioning failed; workspace remains fenced".into())
 }
 
-fn create(project: &str) -> Result<(), String> {
-    if get_instance(project)?.is_some() {
-        checked_instance(project)?;
-        crate::t3_access::sync()?;
-        crate::net::ensure()?;
-        println!("WORKSPACE-UNCHANGED: {project} already exists");
-        return Ok(());
-    }
-    if get_volume(project)?.is_some() {
-        return Err(
-            "workspace volume already exists without VM; inspect partial creation before retry"
-                .into(),
-        );
-    }
-    register_network(project)?;
-    // Resolve a local immutable image fingerprint before allocating anything.
-    // An alias is never followed remotely and no Incus remote is consulted.
-    let alias = crate::incus::api("GET", &format!("/images/aliases/{TEMPLATE}"), None, false)?
-        .ok_or("versioned template is not imported")?;
+pub(crate) fn template_fingerprint() -> Result<String, String> {
+    template_fingerprint_with(|path| crate::incus::api("GET", path, None, true))
+}
+fn template_fingerprint_with(
+    mut get: impl FnMut(&str) -> Result<Option<Value>, String>,
+) -> Result<String, String> {
+    let alias =
+        get(&format!("/images/aliases/{TEMPLATE}"))?.ok_or("versioned template is not imported")?;
     let fingerprint = alias["target"]
         .as_str()
         .ok_or("template alias has no fingerprint")?;
     if fingerprint.len() != 64 || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("invalid local template fingerprint".into());
     }
-    let image = crate::incus::api("GET", &format!("/images/{fingerprint}"), None, false)?
-        .ok_or("template image missing")?;
+    let image = get(&format!("/images/{fingerprint}"))?.ok_or("template image missing")?;
     if image["type"] != "virtual-machine"
         || image["properties"]["version"] != TEMPLATE.trim_start_matches("ubuntu-26.04-")
         || image["properties"]["os"] != "Ubuntu"
     {
         return Err("versioned template identity mismatch".into());
     }
-    crate::incus::api(
-        "POST",
-        "/storage-pools/workspaces/volumes/custom",
-        Some(
-            &json!({"name":format!("ws-{project}"),"type":"custom","content_type":"block","config":volume_config(project)}),
-        ),
-        false,
-    )?;
-    // On interruption, retain partial state rather than deleting an object we
-    // cannot prove we created. A rerun reports it for explicit operator cleanup.
-    crate::incus::api(
-        "POST",
-        "/instances",
-        Some(
-            &json!({"name":format!("ws-{project}"),"type":"virtual-machine","profiles":[],"config":config(project),"devices":devices(project, &network_address(project)?),"source":{"type":"image","fingerprint":fingerprint}}),
-        ),
-        false,
-    )?;
-    checked_instance(project)?;
-    crate::t3_access::sync()?;
-    crate::net::ensure()?;
-    println!("WORKSPACE-CREATED: {project} (stopped; /workspace is guest-local btrfs)");
+    Ok(fingerprint.to_owned())
+}
+pub(crate) fn require_recorded_size(project: &str, size: u64) -> Result<(), String> {
+    if crate::changes_vm::whole_machine(project)?.is_some_and(|record| record.size_gib != size) {
+        return Err("Whole-machine disk size differs from the approved creation record. Inspect partial creation before retrying.".into());
+    }
     Ok(())
 }
+fn create(project: &str, size: u64) -> Result<(), String> {
+    require_recorded_size(project, size)?;
+    if get_instance(project)?.is_some() {
+        checked_instance(project)?;
+        let volume = get_volume(project)?.ok_or("missing workspace volume")?;
+        if volume["config"]["size"] != format!("{size}GiB") {
+            return Err("existing workspace size differs; create never resizes a volume".into());
+        }
+        crate::t3_access::sync()?;
+        crate::net::ensure()?;
+        println!("WORKSPACE-UNCHANGED: {project} already exists");
+        return Ok(());
+    }
+    crate::start_work::check_exclusive(&crate::start_work::instances()?, false, Some(project))?;
+    crate::snapshot::require_no_guest_image(project)?;
+    if get_volume(project)?.is_some() {
+        return Err(
+            "workspace volume already exists without VM; inspect partial creation before retry"
+                .into(),
+        );
+    }
+    crate::pool::workspace_admit(size)?;
+    register_network(project, false)?;
+    // Resolve a local immutable image fingerprint before allocating anything.
+    // An alias is never followed remotely and no Incus remote is consulted.
+    let fingerprint = template_fingerprint()?;
+    let new_profile = crate::changes_vm::workspace_profile(project)?.is_none()
+        && crate::changes_vm::whole_machine(project)?.is_none();
+    if new_profile {
+        let (cpu, memory) = crate::start_work::capacity()?;
+        crate::changes_vm::write_workspace_profile(project, 4.min(cpu), 8.min(memory))?;
+    }
+    let result = (|| {
+        crate::incus::api(
+            "POST",
+            "/storage-pools/workspaces/volumes/custom",
+            Some(
+                &json!({"name":format!("ws-{project}"),"type":"custom","content_type":"block","config":volume_config_size(project, size)}),
+            ),
+            false,
+        )?;
+        // On interruption, retain partial state rather than deleting an object we
+        // cannot prove we created. A rerun reports it for explicit operator cleanup.
+        let mut spec = json!({"name":format!("ws-{project}"),"type":"virtual-machine","profiles":[],"config":config(project),"devices":devices(project, &network_address(project)?),"source":{"type":"image","fingerprint":fingerprint}});
+        apply_profile(project, &mut spec, "config", "devices")?;
+        crate::incus::api("POST", "/instances", Some(&spec), false)?;
+        let instance = checked_instance(project)?;
+        crate::snapshot::guest_image(project, &instance)?;
+        crate::t3_access::sync()?;
+        crate::net::ensure()?;
+        println!("WORKSPACE-CREATED: {project} (stopped; /workspace is guest-local btrfs)");
+        Ok(())
+    })();
+    if result.is_err() && new_profile && get_instance(project)?.is_none() {
+        crate::changes_vm::remove_workspace_profile(project)?;
+    }
+    result
+}
+/// Wait for the Incus agent and the workspace disk before any guest configuration.
+/// Only workspace VMs use this path; runtime instances have no workspace disk.
+pub(crate) fn wait_guest_ready(project: &str) -> Result<(), String> {
+    validate_name(project)?;
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("wait-guest-ready", json!(project)) {
+        return result.map(|_| ());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let probe = |args: &[&str]| {
+        let mut full = vec!["--signal=KILL", "2", "/usr/bin/incus", "exec"];
+        let name = format!("ws-{project}");
+        full.push(&name);
+        full.push("--");
+        full.extend_from_slice(args);
+        command_status("/usr/bin/timeout", &full, None).is_ok()
+    };
+    let mut mounted = false;
+    for _ in 0..60 {
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        if probe(&["/usr/bin/mountpoint", "-q", "/workspace"]) {
+            mounted = true;
+            break;
+        }
+        #[cfg(not(test))]
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    if !mounted {
+        return Err("workspace agent or disk not ready after 60 seconds".into());
+    }
+    // Provisioning scripts call systemctl, which needs the guest's system bus. Wait for
+    // the bus only, not the whole boot: slow unrelated units must not refuse a start.
+    for _ in 0..60 {
+        if probe(&["/usr/bin/systemctl", "show-environment"]) {
+            return Ok(());
+        }
+        if std::time::Instant::now() >= deadline {
+            break;
+        }
+        #[cfg(not(test))]
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    Err("workspace system bus not ready after 60 seconds".into())
+}
+
+fn finish_start(project: &str, result: Result<(), String>) -> Result<(), String> {
+    if let Err(error) = result {
+        let cleanup = crate::task_token::failed_start(project);
+        let stopped = state(project, "stop");
+        return Err(format!(
+            "task start refused: {error}; token cleanup: {cleanup:?}; VM stop: {stopped:?}"
+        ));
+    }
+    Ok(())
+}
+
+// Repeat starts refresh owner keys too. Provisioning failures deliberately use
+// finish_start: revoke the delivered binding and stop even an already running VM.
+fn provision_start(project: &str, running: bool) -> Result<(), String> {
+    let mut replaced = false;
+    let result = (|| {
+        register_network(project, true)?;
+        configure_network(project)?;
+        // Guest provisioning calls systemctl; it needs the guest's own boot finished first.
+        wait_guest_ready(project)?;
+        crate::t3_access::provision(project)?;
+        crate::t3_runtime::provision(project);
+        crate::workspace_clis::provision(project)?;
+        crate::guest_mcp::provision(project)?;
+        crate::instructions::provision(project)?;
+        replaced = crate::task_token::start(project, running)?;
+        Ok(())
+    })();
+    finish_start(project, result)?;
+    if running {
+        let status = if replaced { "replaced" } else { "unchanged" };
+        println!("WORKSPACE-UNCHANGED: {project} already running; token {status}");
+    } else {
+        println!("WORKSPACE-STARTED: {project}; task token delivered");
+    }
+    Ok(())
+}
+
+fn terminate(project: &str, instance: &Value) -> Result<(), String> {
+    let cleanup = crate::task_token::stop(project, instance["status_code"] == 103);
+    maintenance_stop(project, instance)?;
+    if instance["status_code"] == 103 {
+        println!("WORKSPACE-STOPPED: {project}");
+    } else {
+        println!("WORKSPACE-UNCHANGED: {project} already stopped");
+    }
+    cleanup
+}
+
+// Restore must stop the VM without terminating its broker task bindings.
+pub(crate) fn maintenance_stop(project: &str, instance: &Value) -> Result<(), String> {
+    match instance["status_code"].as_u64() {
+        Some(103) => state(project, "stop"),
+        Some(102) => Ok(()),
+        _ => Err("workspace is neither stopped nor running; inspect it".into()),
+    }
+}
+
+fn default_create_size(volume: Option<&Value>) -> Result<u64, String> {
+    volume.map_or(Ok(DEFAULT_SIZE_GIB), |v| {
+        size_gib(
+            v["config"]["size"]
+                .as_str()
+                .ok_or("invalid existing size")?,
+        )
+    })
+}
+#[test]
+fn omitted_create_size_preserves_legacy_volumes() {
+    assert_eq!(default_create_size(None).unwrap(), 64);
+    for size in [4, 64, 128] {
+        let volume = json!({"config":{"size":format!("{size}GiB")}});
+        assert_eq!(default_create_size(Some(&volume)).unwrap(), size);
+    }
+    assert!(default_create_size(Some(&json!({}))).is_err());
+}
 pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
+    let size = if action == "create" {
+        default_create_size(get_volume(project)?.as_ref())?
+    } else {
+        DEFAULT_SIZE_GIB
+    };
+    lifecycle_size(action, project, size)
+}
+pub(crate) fn lifecycle_size(action: &str, project: &str, size: u64) -> Result<(), String> {
     if matches!(action, "create" | "start" | "unfreeze") {
         crate::panic::allow_operations()?;
     }
@@ -461,42 +838,45 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
         crate::net::ensure()?;
     }
     match action {
-        "create" => create(project),
+        "create" => create(project, size),
+        "upgrade" => upgrade(project),
         "start" => {
             let instance = checked_instance(project)?;
+            // A stopped VM must not boot with a changed or unapproved-template reservation (#VOBP5T7).
+            // A running VM skips this guard so provision_start's failure path revokes and stops it.
+            if instance["status_code"].as_u64() == Some(102) {
+                register_network(project, true)?;
+            }
             crate::net::check()?;
             crate::vsock::check()?;
-            match instance["status_code"].as_u64() {
-                Some(103) => println!("WORKSPACE-UNCHANGED: {project} already running"),
+            let running = match instance["status_code"].as_u64() {
+                Some(103) => true,
                 Some(102) => {
                     state(project, "start")?;
-                    println!("WORKSPACE-STARTED: {project}");
+                    false
                 }
                 _ => return Err("workspace is neither stopped nor running; inspect it".into()),
-            }
-            register_network(project)?;
-            configure_network(project)?;
-            crate::t3_access::provision(project)?;
+            };
+            provision_start(project, running)?;
             Ok(())
         }
         "stop" => {
-            let instance = checked_instance(project)?;
-            match instance["status_code"].as_u64() {
-                Some(102) => println!("WORKSPACE-UNCHANGED: {project} already stopped"),
-                Some(103) => {
-                    state(project, "stop")?;
-                    println!("WORKSPACE-STOPPED: {project}");
-                }
-                _ => return Err("workspace is neither stopped nor running; inspect it".into()),
-            }
-            Ok(())
+            let instance = checked_refresh_instance(project)?;
+            terminate(project, &instance)
         }
         "delete" => {
-            if get_instance(project)?.is_some() {
-                let instance = checked_instance(project)?;
+            crate::repository_binding::delete_allowed(project)?;
+            let exists = get_instance(project)?.is_some();
+            if exists {
+                let instance = checked_refresh_instance(project)?;
                 if instance["status_code"] != 102 {
                     return Err("stop workspace before deleting it".into());
                 }
+            }
+            if exists || get_volume(project)?.is_some() {
+                crate::task_token::stop(project, false)?;
+            }
+            if exists {
                 crate::snapshot::delete_all(project)?;
                 // Only our dedicated VM and its owned custom volume; Incus
                 // removes the VM root/config volumes. Never force or cascade.
@@ -514,13 +894,24 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
                 crate::snapshot::forget(project)?;
                 println!("WORKSPACE-UNCHANGED: {project} already absent");
             }
+            crate::changes_runtime::forget(project)?;
+            crate::changes_vm::remove_workspace_profile(project)?;
+            crate::t3_connect::forget(project)?;
+            crate::workspace_network::forget(project)?;
             // Reservations are permanent tombstones: holes break linear probing.
             crate::t3_access::sync()?;
             crate::net::ensure()?;
             Ok(())
         }
+        "status" => {
+            let instance = get_instance(project)?.ok_or("workspace does not exist")?;
+            println!("{project}: {}", instance["status"]);
+            println!("{}", crate::snapshot::image_status(project, &instance)?);
+            Ok(())
+        }
         "verify" => {
-            checked_instance(project)?;
+            let instance = checked_instance(project)?;
+            println!("{}", crate::snapshot::image_status(project, &instance)?);
             crate::net::check()?;
             crate::vsock::check()?;
             println!("WORKSPACE-ISOLATION PASS: {project}");
@@ -530,10 +921,200 @@ pub(crate) fn lifecycle(action: &str, project: &str) -> Result<(), String> {
     }
 }
 
+fn template_version(template: &str) -> Result<[u64; 3], String> {
+    let parts: Vec<_> = template
+        .strip_prefix("ubuntu-26.04-")
+        .ok_or("invalid source template version")?
+        .split('.')
+        .collect();
+    if parts.len() != 3 {
+        return Err("invalid source template version".into());
+    }
+    let mut version = [0; 3];
+    for (i, part) in parts.iter().enumerate() {
+        version[i] = part
+            .parse::<u64>()
+            .map_err(|_| "invalid source template version")?;
+        if version[i].to_string() != *part {
+            return Err("invalid source template version".into());
+        }
+    }
+    Ok(version)
+}
+pub(crate) fn upgrade_direction(source: &str) -> Result<&'static str, String> {
+    match template_version(source)?.cmp(&template_version(TEMPLATE)?) {
+        std::cmp::Ordering::Greater => {
+            Err("template downgrade refused; use a node supporting the newer config version".into())
+        }
+        std::cmp::Ordering::Equal => Ok("unchanged"),
+        std::cmp::Ordering::Less => Ok("upgrade"),
+    }
+}
+
+fn root_size_gib(value: &Value) -> Result<u16, String> {
+    let text = value.as_str().ok_or("missing root size")?;
+    text.strip_suffix("GiB")
+        .and_then(|s| s.parse::<u16>().ok())
+        .filter(|n| (12..=2048).contains(n) && format!("{n}GiB") == text)
+        .ok_or("unsupported root size".into())
+}
+
+/// Only version metadata and a root disk increase may differ. All other
+/// isolation settings must match exactly; guest disk contents are preserved.
+pub(crate) fn upgraded_instance(instance: &Value, project: &str) -> Result<Value, String> {
+    upgrade_direction(
+        instance["expanded_config"]["user.vegetableos.template"]
+            .as_str()
+            .unwrap_or(""),
+    )?;
+    let mut upgraded = instance.clone();
+    upgraded["expanded_config"]["user.vegetableos.template"] = json!(TEMPLATE);
+    let mut expected = desired_at(project, &network_address(project)?);
+    apply_profile(
+        project,
+        &mut expected,
+        "expanded_config",
+        "expanded_devices",
+    )?;
+    let target = &expected["expanded_devices"]["root"]["size"];
+    if root_size_gib(&instance["expanded_devices"]["root"]["size"])? > root_size_gib(target)? {
+        return Err("root disk shrink or unsupported source size refused".into());
+    }
+    upgraded["expanded_devices"]["root"]["size"] = target.clone();
+    validate_instance(&upgraded, project)?;
+    Ok(upgraded)
+}
+pub(crate) fn apply_template(project: &str, instance: &Value) -> Result<(), String> {
+    apply_template_with(project, instance, |method, path, body| {
+        crate::incus::api(method, path, Some(body), false).map(|_| ())
+    })
+}
+fn apply_template_with(
+    project: &str,
+    instance: &Value,
+    send: impl FnOnce(&str, &str, &Value) -> Result<(), String>,
+) -> Result<(), String> {
+    if instance["status_code"] != 102 {
+        return Err("stop workspace before root disk upgrade".into());
+    }
+    let upgraded = upgraded_instance(instance, project)?;
+    send(
+        "PATCH",
+        &instance_path(project),
+        &json!({"config":{"user.vegetableos.template":upgraded["expanded_config"]["user.vegetableos.template"]}, "devices":upgraded["expanded_devices"]}),
+    )?;
+    Ok(())
+}
+fn upgrade(project: &str) -> Result<(), String> {
+    crate::snapshot::allow_start(project)?;
+    let instance = get_instance(project)?.ok_or("workspace does not exist")?;
+    if instance["status_code"] != 102 {
+        return Err("stop workspace before explicit template upgrade (use local Incus if the old version refuses stop)".into());
+    }
+    upgraded_instance(&instance, project)?;
+    validate_volume(
+        &get_volume(project)?.ok_or("missing workspace volume")?,
+        project,
+    )?;
+    crate::snapshot::guest_image(project, &instance)?;
+    crate::snapshot::authorize_upgrade(
+        project,
+        instance["expanded_config"]["user.vegetableos.template"]
+            .as_str()
+            .ok_or("missing source template version")?,
+    )?;
+    apply_template(project, &instance)?;
+    checked_instance(project)?;
+    println!(
+        "WORKSPACE-UPGRADED: {project} to {TEMPLATE}; root disk grown if needed, guest software unchanged"
+    );
+    Ok(())
+}
+
+/// Reuse the explicit config-upgrade validation and snapshot authorization before
+/// refreshing only the root disk. The separately attached /workspace volume stays.
+pub(crate) fn validate_refresh_template(
+    template: &veg_common::release::WorkspaceTemplate,
+) -> Result<(), String> {
+    if !template.valid() || template.version != TEMPLATE {
+        return Err("release template is unsupported by this node; update the OS first".into());
+    }
+    let fingerprint = template.digest.trim_start_matches("sha256:");
+    let image = crate::incus::api("GET", &format!("/images/{fingerprint}"), None, false)?
+        .ok_or("signed workspace template must be imported locally first")?;
+    if image["type"] != "virtual-machine"
+        || image["properties"]["version"] != TEMPLATE.trim_start_matches("ubuntu-26.04-")
+        || image["properties"]["os"] != "Ubuntu"
+    {
+        return Err("signed template identity mismatch".into());
+    }
+    Ok(())
+}
+pub(crate) fn refresh_template(
+    project: &str,
+    template: &veg_common::release::WorkspaceTemplate,
+) -> Result<(), String> {
+    validate_refresh_template(template)?;
+    upgrade(project)?;
+    let dir = crate::snapshot::directory(project)?;
+    crate::snapshot::begin_template_refresh(&dir, template)?;
+    let fingerprint = template.digest.trim_start_matches("sha256:");
+    // Incus rebuild refuses instances with snapshots. Copy-refresh the root
+    // only from a stopped, networkless image instance so checkpoint pairs survive.
+    refresh_root(project, fingerprint, |method, path, body| {
+        crate::incus::api(method, path, body, false).map(|_| ())
+    })?;
+    let instance = checked_instance(project)?;
+    if instance["expanded_config"]["volatile.base_image"] != fingerprint {
+        return Err("refreshed root image mismatch; workspace stays blocked".into());
+    }
+    crate::snapshot::finish_template_refresh(&dir, template)?;
+    Ok(())
+}
+
+fn refresh_root(
+    project: &str,
+    fingerprint: &str,
+    mut send: impl FnMut(&str, &str, Option<&Value>) -> Result<(), String>,
+) -> Result<(), String> {
+    let source = format!(
+        "template-refresh-{}",
+        &veg_common::identity::digest_hex(format!("{project}-{fingerprint}").as_bytes())[..40]
+    );
+    send(
+        "POST",
+        "/instances",
+        Some(&json!({
+            "name":source, "type":"virtual-machine", "profiles":[],
+            "config":{"security.secureboot":"false","security.guestapi":"false","boot.autostart":"false","limits.cpu":"2","limits.memory":"2GiB"},
+            "devices":{"root":{"type":"disk","path":"/","pool":"workspaces","size":"15GiB"}},
+            "source":{"type":"image","fingerprint":fingerprint}
+        })),
+    )?;
+    // Any ambiguous failure retains the source and journal for operator recovery.
+    send(
+        "POST",
+        "/instances",
+        Some(&json!({
+            "name":format!("ws-{project}"), "source":{"type":"copy","source":source,"refresh":true,"instance_only":true}
+        })),
+    )?;
+    send(
+        "PATCH",
+        &instance_path(project),
+        Some(&json!({"config":{
+            "volatile.base_image":fingerprint,"image.version":TEMPLATE.trim_start_matches("ubuntu-26.04-")
+        }})),
+    )?;
+    send("DELETE", &format!("/instances/{source}"), None)
+}
+
 // Snapshot recovery can resume a VM; those resumes also check the full guard in state().
 pub(crate) fn allow_command(args: &[String]) -> Result<(), String> {
     // `snapshot <p> --stop` restarts the VM afterwards, so it needs the full check up front.
-    if matches!(args, [action, _] if matches!(action.as_str(), "create" | "start"))
+    if args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "create" | "start" | "upgrade"))
         || matches!(args, [action, _, _, flag, _] if action == "restore" && flag == "--approval")
         || matches!(args, [action, _, flag] if action == "snapshot" && flag == "--stop")
     {
@@ -541,6 +1122,108 @@ pub(crate) fn allow_command(args: &[String]) -> Result<(), String> {
     } else {
         crate::panic::allow_narrowing()
     }
+}
+
+fn ssh_identity(address: &str, keys: &str) -> Result<String, String> {
+    if keys.len() > 96 * 1024 {
+        return Err("workspace host keys too large".into());
+    }
+    let mut identity = veg_common::workspace_ssh::Identity {
+        version: 1,
+        address: address.into(),
+        host_keys: keys
+            .lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_string)
+            .collect(),
+    };
+    identity.validate()?;
+    serde_json::to_string(&identity).map_err(|e| e.to_string())
+}
+
+fn workspace_host_keys(
+    project: &str,
+    mut run: impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<String, String> {
+    let mut keys = String::new();
+    // Read via Incus's host socket, with host-enforced response limits. A guest
+    // cannot override curl or make a symlink send us host-side private files.
+    for kind in ["ed25519", "ecdsa", "rsa"] {
+        let url = format!(
+            "http://localhost/1.0/instances/ws-{project}/files?path=/etc/ssh/ssh_host_{kind}_key.pub"
+        );
+        let response = run(
+            "/usr/bin/curl",
+            &[
+                "-q",
+                "--silent",
+                "--show-error",
+                "--noproxy",
+                "*",
+                "--unix-socket",
+                "/run/incus/unix.socket",
+                "--max-time",
+                "10",
+                "--max-filesize",
+                "16384",
+                "--write-out",
+                "\\n%{http_code}",
+                &url,
+            ],
+            None,
+        )?;
+        let (body, status) = response
+            .rsplit_once('\n')
+            .ok_or("missing Incus file status")?;
+        match status {
+            "200" => {
+                keys.push_str(body);
+                keys.push('\n');
+            }
+            "404" => (),
+            _ => {
+                return Err(format!(
+                    "cannot read workspace host key through Incus (HTTP {status}); start the workspace and retry"
+                ));
+            }
+        }
+    }
+    Ok(keys)
+}
+
+fn prepare_whole_machine(
+    project: &str,
+    prepare: impl FnOnce(&[String]) -> Result<Value, String>,
+    publish: impl FnOnce(&Value) -> Result<(), String>,
+) -> Result<Value, String> {
+    let pending = prepare(&["prepare-workspace".into(), json!({"name":project,"template":TEMPLATE,"size_gib":1,"vcpu":1,"memory_gib":1,"t3_connect":true,"whole_machine":true}).to_string()])?;
+    publish(&pending).map_err(
+        |_| "Approval could not reach Canopy. Check the hub connection and prepare it again.",
+    )?;
+    Ok(pending)
+}
+#[test]
+fn whole_machine_cli_publishes_the_exact_prepared_approval() {
+    let expected = json!({"operation":{"kind":"workspace-create"},"digest":"bound"});
+    let result = prepare_whole_machine(
+        "demo",
+        |args| {
+            assert_eq!(args[0], "prepare-workspace");
+            let request: Value = serde_json::from_str(&args[1]).unwrap();
+            assert_eq!(request["whole_machine"], true);
+            assert_eq!(request["name"], "demo");
+            Ok(expected.clone())
+        },
+        |pending| {
+            assert_eq!(pending, &expected);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(result, expected);
+    assert!(
+        prepare_whole_machine("demo", |_| Ok(expected.clone()), |_| Err("offline".into())).is_err()
+    );
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
@@ -552,31 +1235,223 @@ pub fn run(args: &[String]) -> Result<(), String> {
             .into_iter()
             .find(|(n, _)| n == project)
             .ok_or("workspace not allocated")?;
-        println!("{address}");
+        let keys = workspace_host_keys(project, command)?;
+        println!("{}", ssh_identity(&address, &keys)?);
         return Ok(());
     }
     if !cfg!(test) && crate::init::effective_uid()? != "0" {
         return Err("workspace requires effective uid 0 on the node".into());
     }
-    if !crate::snapshot::accepts(args)
-        && !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"verify"))
+    if let [action, project, flag] = args
+        && action == "create"
+        && flag == "--whole-machine"
     {
-        return Err("usage: veg-node workspace create|start|stop|delete|verify|snapshot|snapshots <project>; snapshot <project> [--stop]; restore <project> <snapshot> --prepare|--approval <file>|--break-glass; snapshot-tick".into());
+        validate_name(project)?;
+        println!(
+            "{}",
+            prepare_whole_machine(
+                project,
+                crate::panic::dispatch,
+                crate::telemetry::submit_approval
+            )?
+        );
+        return Ok(());
+    }
+    if args == ["list"] {
+        let _lock = operation_lock()?;
+        let instances = crate::incus::api("GET", "/instances?recursion=1", None, false)?
+            .ok_or("missing instances")?;
+        for instance in instances.as_array().ok_or("invalid instance list")? {
+            if let Some(name @ ("op-operator" | "bot-rakazo")) = instance["name"].as_str() {
+                println!(
+                    "{name}: no longer managed. To delete this VM and its data: sudo incus delete --force {name}"
+                );
+                continue;
+            }
+            if let Some(project) = instance["expanded_config"]["user.vegetableos.project"].as_str()
+            {
+                validate_name(project)?;
+                println!(
+                    "{project}: {} {}",
+                    instance["status"],
+                    crate::snapshot::image_status(project, instance)?
+                );
+            }
+        }
+        return Ok(());
+    }
+    if !crate::snapshot::accepts(args)
+        && !matches!(args, [action,_] if matches!(action.as_str(), "create"|"start"|"stop"|"delete"|"verify"|"status"|"upgrade"))
+        && !matches!(args, [action,_,flag,_] if action == "create" && flag == "--size")
+    {
+        return Err("usage: veg-node workspace create <project> [--size <n>GiB]; upgrade|start|stop|delete|verify|status|snapshot|snapshots <project>; list; snapshot <project> [--stop]; restore <project> <snapshot> --prepare|--approval <file>|--break-glass; snapshot-tick".into());
     }
     if args.len() > 1 {
         validate_name(&args[1])?;
     }
-    let _lock = operation_lock()?;
+    let _lock = if args == ["snapshot-tick"] {
+        let Some(lock) = periodic_lock("snapshot-tick")? else {
+            return Ok(());
+        };
+        lock
+    } else {
+        operation_lock()?
+    };
     allow_command(args)?;
     if crate::snapshot::accepts(args) {
         crate::snapshot::run(args)
+    } else if args.len() == 4 {
+        lifecycle_size(&args[0], &args[1], size_gib(&args[3])?)
     } else {
         lifecycle(&args[0], &args[1])
     }
 }
 
+// Root-owned approved envelope, written only after exact change-set authorization.
+fn apply_profile(
+    project: &str,
+    spec: &mut Value,
+    config: &str,
+    devices: &str,
+) -> Result<(), String> {
+    if let Some(whole) = crate::changes_vm::whole_machine(project)? {
+        spec[config]["limits.cpu"] = json!(whole.vcpu.to_string());
+        spec[config]["limits.memory"] = json!(format!("{}GiB", whole.memory_gib));
+    } else if let Some(runtime) = crate::changes_vm::workspace_profile(project)? {
+        crate::changes_vm::profile_values(spec, &runtime, config, devices);
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incus_host_key_reads_bound_responses_and_handle_statuses() {
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let mut calls = 0;
+        let keys = workspace_host_keys("alpha", |program, args, input| {
+            calls += 1;
+            assert_eq!(program, "/usr/bin/curl");
+            assert!(input.is_none());
+            assert!(args.windows(2).any(|w| w == ["--max-filesize", "16384"]));
+            assert!(args.windows(2).any(|w| w == ["--max-time", "10"]));
+            assert!(
+                args.windows(2)
+                    .any(|w| w == ["--unix-socket", "/run/incus/unix.socket"])
+            );
+            assert!(
+                args.last()
+                    .unwrap()
+                    .contains("/instances/ws-alpha/files?path=/etc/ssh/ssh_host_")
+            );
+            Ok(if calls == 1 {
+                format!("{key}\n200")
+            } else {
+                "missing\n404".into()
+            })
+        })
+        .unwrap();
+        assert_eq!(calls, 3);
+        assert!(ssh_identity("10.231.2.3", &keys).is_ok());
+        for response in ["error\n500", "stopped\n400", "no status"] {
+            assert!(workspace_host_keys("alpha", |_, _, _| Ok(response.into())).is_err());
+        }
+        let absent = workspace_host_keys("alpha", |_, _, _| Ok("missing\n404".into())).unwrap();
+        assert!(ssh_identity("10.231.2.3", &absent).is_err());
+        assert!(workspace_host_keys("alpha", |_, _, _| Err("curl size limit".into())).is_err());
+    }
+    #[test]
+    fn workspace_identity_output_is_versioned_and_roundtrips() {
+        let key =
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let text = ssh_identity("10.231.2.3", &format!("{key} guest comment\n")).unwrap();
+        let identity = veg_common::workspace_ssh::Identity::parse(&text).unwrap();
+        assert_eq!(identity.version, 1);
+        assert_eq!(identity.address, "10.231.2.3");
+        assert_eq!(identity.host_keys, [key]);
+        assert!(ssh_identity("10.231.2.3", "").is_err());
+        assert!(ssh_identity("10.231.2.3", "ssh-rsa invalid").is_err());
+    }
+    #[test]
+    fn commands_use_the_read_only_incus_client_config() {
+        let out = command("/usr/bin/env", &[], None).unwrap();
+        assert!(
+            out.lines()
+                .any(|l| l == "INCUS_CONF=/usr/share/vegetableos/incus-client")
+        );
+        let shipped = fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../image/rootfs/usr/share/vegetableos/incus-client/config.yml"
+        ))
+        .unwrap();
+        assert!(shipped.lines().any(|l| l == "default-remote: local"));
+    }
+    #[test]
+    fn previous_template_can_refresh_to_350() {
+        assert_eq!(TEMPLATE, "ubuntu-26.04-3.5.0");
+        assert_eq!(upgrade_direction("ubuntu-26.04-3.2.0").unwrap(), "upgrade");
+        let mut old = desired("alpha");
+        old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.2.0");
+        old["expanded_devices"]["root"]["size"] = json!("12GiB");
+        validate_instance(&upgraded_instance(&old, "alpha").unwrap(), "alpha").unwrap();
+        old["status_code"] = json!(102);
+        for drift in [false, true] {
+            let mut instance = old.clone();
+            if drift {
+                instance["expanded_config"]["security.secureboot"] = json!("true");
+            }
+            crate::incus::TEST_API.with(|api| *api.borrow_mut() = Some(Box::new(move |method, path| {
+                assert_eq!(method, "GET");
+                Ok(Some(if path == "/instances/ws-alpha" {
+                    instance.clone()
+                } else {
+                    json!({"name":"ws-alpha", "type":"custom", "content_type":"block", "config":volume_config("alpha")})
+                }))
+            })));
+            assert!(checked_instance("alpha").is_err());
+            let result = checked_refresh_instance("alpha");
+            crate::incus::TEST_API.with(|api| *api.borrow_mut() = None);
+            if drift {
+                assert!(result.is_err());
+            } else {
+                assert_eq!(result.unwrap(), old);
+            }
+        }
+    }
+    #[test]
+    fn fleet_update_root_refresh_preserves_data_and_snapshots() {
+        let mut calls = Vec::new();
+        refresh_root("alpha", &"a".repeat(64), |method, path, body| {
+            calls.push((method.to_owned(), path.to_owned(), body.cloned()));
+            Ok(())
+        })
+        .unwrap();
+        let source = calls[0].2.as_ref().unwrap();
+        assert_eq!(source["source"]["fingerprint"], "a".repeat(64));
+        assert_eq!(source["devices"].as_object().unwrap().len(), 1);
+        assert!(source["devices"]["eth0"].is_null());
+        assert_eq!(source["config"]["boot.autostart"], "false");
+        let refresh = calls[1].2.as_ref().unwrap();
+        assert_eq!(refresh["name"], "ws-alpha");
+        assert_eq!(refresh["source"]["instance_only"], true);
+        assert_eq!(refresh["source"]["refresh"], true);
+        assert!(refresh.get("devices").is_none()); // Existing /workspace and isolation stay.
+        assert_eq!(calls[3].0, "DELETE");
+        let mut attempts = 0;
+        assert!(
+            refresh_root("alpha", &"a".repeat(64), |_, _, _| {
+                attempts += 1;
+                if attempts == 2 {
+                    Err("copy failed".into())
+                } else {
+                    Ok(())
+                }
+            })
+            .is_err()
+        );
+        assert_eq!(attempts, 2); // Never delete ambiguous recovery artifacts.
+    }
     #[test]
     fn operation_lock_releases_while_inherited_file_description_stays_open() {
         let root = tempfile::tempdir().unwrap();
@@ -594,6 +1469,434 @@ mod tests {
         drop(next);
         assert!(lock_file(&path).is_ok());
     }
+    #[test]
+    fn create_refuses_old_tombstone_but_start_preserves_policy() {
+        let old = json!({"workspace":"alpha","template":"ubuntu-26.04-3.1.0"}).to_string();
+        assert!(!reservation_matches(&old, "alpha", false).unwrap());
+        assert!(reservation_matches(&old, "alpha", true).unwrap());
+        let current = json!({"workspace":"alpha","template":TEMPLATE}).to_string();
+        assert!(reservation_matches(&current, "alpha", false).unwrap());
+    }
+    #[test]
+    fn upgrade_rejects_missing_malformed_and_newer_sources() {
+        for version in [
+            Value::Null,
+            json!(""),
+            json!("garbage"),
+            json!("ubuntu-26.04-03.1.0"),
+            json!("ubuntu-26.04-3.6.0"),
+        ] {
+            let mut instance = desired("alpha");
+            instance["expanded_config"]["user.vegetableos.template"] = version;
+            assert!(upgraded_instance(&instance, "alpha").is_err());
+        }
+        let mut instance = desired("alpha");
+        instance["expanded_config"]
+            .as_object_mut()
+            .unwrap()
+            .remove("user.vegetableos.template");
+        assert!(upgraded_instance(&instance, "alpha").is_err());
+    }
+    #[test]
+    fn workspace_template_accepts_previous_agent_templates() {
+        for version in ["ubuntu-26.04-3.3.0", "ubuntu-26.04-3.4.0"] {
+            let mut instance = desired("alpha");
+            instance["expanded_config"]["user.vegetableos.template"] = json!(version);
+            assert!(upgraded_instance(&instance, "alpha").is_ok());
+        }
+    }
+
+    #[test]
+    fn apply_template_sends_only_version_and_exact_devices() {
+        let mut old = desired("alpha");
+        old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.1.0");
+        old["status_code"] = json!(102);
+        apply_template_with("alpha", &old, |method, path, body| {
+            assert_eq!(method, "PATCH");
+            assert_eq!(path, "/instances/ws-alpha");
+            assert_eq!(
+                *body,
+                json!({"config":{"user.vegetableos.template":TEMPLATE}, "devices":old["expanded_devices"]})
+            );
+            Ok(())
+        })
+        .unwrap();
+    }
+
+    #[test]
+    fn root_upgrade_only_grows_and_refuses_other_device_drift() {
+        let mut old = desired("alpha");
+        assert_eq!(old["expanded_devices"]["root"]["size"], "15GiB");
+        old["expanded_devices"]["root"]["size"] = json!("12GiB");
+        old["status_code"] = json!(102);
+        assert!(
+            validate_instance(&old, "alpha")
+                .unwrap_err()
+                .contains("workspace upgrade alpha")
+        );
+        apply_template_with("alpha", &old, |_, _, body| {
+            assert_eq!(body["devices"]["root"]["size"], "15GiB");
+            assert_eq!(
+                body["devices"]["workspace"],
+                old["expanded_devices"]["workspace"]
+            );
+            Ok(())
+        })
+        .unwrap();
+        old["status_code"] = json!(103);
+        assert!(apply_template_with("alpha", &old, |_, _, _| panic!("running VM")).is_err());
+        for size in ["16GiB", "32GiB", "8GiB", "12GB", "012GiB"] {
+            let mut bad = old.clone();
+            bad["expanded_devices"]["root"]["size"] = json!(size);
+            assert!(upgraded_instance(&bad, "alpha").is_err());
+        }
+        for (device, key, value) in [
+            ("root", "pool", "other"),
+            ("root", "path", "/other"),
+            ("workspace", "source", "ws-beta"),
+            ("eth0", "network", "other"),
+        ] {
+            let mut bad = old.clone();
+            bad["expanded_devices"][device][key] = json!(value);
+            assert!(upgraded_instance(&bad, "alpha").is_err());
+        }
+    }
+
+    #[test]
+    fn template_upgrade_preserves_reservation_policy_and_exact_identity() {
+        let old = json!({"workspace":"alpha","template":"ubuntu-26.04-3.1.0"}).to_string();
+        assert!(reservation_matches(&old, "alpha", true).unwrap());
+        assert!(!reservation_matches(&old, "beta", true).unwrap());
+        assert!(
+            !reservation_matches(
+                &json!({"workspace":"alpha","template":TEMPLATE,"extra":true}).to_string(),
+                "alpha",
+                true
+            )
+            .unwrap()
+        );
+        assert!(
+            reservation_matches(
+                &json!({"workspace":"alpha","template":"../../policy"}).to_string(),
+                "alpha",
+                true
+            )
+            .is_err()
+        );
+    }
+    #[test]
+    fn bounded_sizes_and_explicit_metadata_upgrade() {
+        for size in ["1GiB", "4GiB", "8GiB", "1024GiB"] {
+            assert!(size_gib(size).is_ok());
+        }
+        for size in ["0GiB", "1025GiB", "04GiB", "4", "4GB", "-1GiB", "1.5GiB"] {
+            assert!(size_gib(size).is_err());
+        }
+        let mut old = desired("alpha");
+        old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.1.0");
+        assert!(
+            validate_instance(&old, "alpha")
+                .unwrap_err()
+                .contains("upgrade alpha")
+        );
+        validate_instance(&upgraded_instance(&old, "alpha").unwrap(), "alpha").unwrap();
+        for key in [
+            "security.guestapi",
+            "security.nesting",
+            "raw.qemu",
+            "raw.lxc",
+            "cloud-init.user-data",
+        ] {
+            let mut bad = old.clone();
+            bad["expanded_config"][key] = json!("true");
+            assert!(upgraded_instance(&bad, "alpha").is_err(), "{key}");
+        }
+        old["expanded_devices"]["eth0"]["network"] = json!("other");
+        assert!(upgraded_instance(&old, "alpha").is_err());
+    }
+    #[test]
+    fn network_provisioning_waits_for_the_assigned_ipv4_address() {
+        for (addresses, ready) in [
+            ("", false),
+            ("2: eth0 inet 10.231.0.20/16 scope global eth0", false),
+            ("2: eth0 inet 10.231.0.2/32 scope global eth0", true),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let script = network_script("10.231.0.2", false)
+                .replace("/etc/", &format!("{}/etc/", dir.path().display()))
+                .replace("/run/", &format!("{}/run/", dir.path().display()));
+            fs::create_dir(dir.path().join("run")).unwrap();
+            let status = std::process::Command::new("/bin/sh")
+                .args([
+                    "-ec",
+                    &format!(
+                        "netplan() {{ :; }}; ip() {{ printf '%s\\n' \"$TEST_ADDRESSES\"; }}; {script}"
+                    ),
+                ])
+                .env("TEST_ADDRESSES", addresses)
+                .status()
+                .unwrap();
+            assert_eq!(status.success(), ready, "addresses: {addresses}");
+        }
+    }
+
+    #[test]
+    fn instructions_start_wait_deliver_token_order_and_failure_cleanup() {
+        use std::{cell::RefCell, rc::Rc};
+        for fail in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+            fs::write(
+                dir.path().join("instructions.json"),
+                serde_json::to_vec(&veg_common::instructions::Config::default()).unwrap(),
+            )
+            .unwrap();
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let recorded = calls.clone();
+            crate::panic::EFFECT.with(|e| {
+                *e.borrow_mut() = Some(Box::new(move |name, value| {
+                    recorded.borrow_mut().push(name.to_owned());
+                    if name == "panic_status" {
+                        return Ok(json!("clear"));
+                    }
+                    if name == "workspace-command" {
+                        return Ok(
+                            json!({"success":!fail,"stdout":"{}","stderr":"hostile guest error"}),
+                        );
+                    }
+                    Ok(if value["command"] == "issue" {
+                        json!("issued-token")
+                    } else {
+                        json!("ok")
+                    })
+                }));
+            });
+            state("demo", "start").unwrap();
+            let result = provision_start("demo", false);
+            assert_eq!(result.is_err(), fail, "{result:?}");
+            let calls = calls.borrow();
+            let pos = |name| calls.iter().position(|s| s == name).unwrap();
+            assert!(pos("start") < pos("wait-guest-ready"));
+            assert!(pos("wait-guest-ready") < pos("workspace-command"));
+            if fail {
+                assert!(pos("workspace-command") < pos("stop"));
+            } else {
+                assert!(pos("workspace-command") < pos("token-guest"));
+            }
+            crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+            crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn repeat_start_refreshes_network_and_t3_and_keeps_or_replaces_binding() {
+        use std::{cell::RefCell, rc::Rc};
+        for live in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+            // A restored task may have a different ID from its workspace.
+            let workspace = crate::snapshot::directory("demo").unwrap();
+            fs::write(
+                workspace.join("broker-tokens.json"),
+                br#"{"original-task":"original-token"}"#,
+            )
+            .unwrap();
+            let calls = Rc::new(RefCell::new(Vec::new()));
+            let recorded = calls.clone();
+            crate::panic::EFFECT.with(|e| {
+                *e.borrow_mut() = Some(Box::new(move |name, value| {
+                    recorded.borrow_mut().push((name.to_owned(), value.clone()));
+                    Ok(match value["command"].as_str() {
+                        Some("binding_live") => json!("true"),
+                        _ => json!("ok"),
+                    })
+                }));
+            });
+            crate::task_token::start("demo", false).unwrap();
+            calls.borrow_mut().clear();
+            let recorded = calls.clone();
+            crate::panic::EFFECT.with(|e| {
+                *e.borrow_mut() = Some(Box::new(move |name, value| {
+                    recorded.borrow_mut().push((name.to_owned(), value.clone()));
+                    Ok(match value["command"].as_str() {
+                        Some("binding_live") => {
+                            assert_eq!(value["task"], "original-task");
+                            assert_eq!(value["token"], "original-token");
+                            json!(live.to_string())
+                        }
+                        Some("issue") => {
+                            assert_eq!(value["task"], "original-task");
+                            json!("fresh-token")
+                        }
+                        Some(other) => panic!("unexpected broker command: {other}"),
+                        None => json!("ok"),
+                    })
+                }));
+            });
+            provision_start("demo", true).unwrap();
+            let calls = calls.borrow();
+            assert_eq!(calls[0].0, "register_network");
+            assert_eq!(calls[1].0, "configure_network");
+            assert_eq!(calls[2].0, "wait-guest-ready");
+            assert_eq!(calls[3].0, "t3-provision");
+            assert_eq!(calls[4].0, "workspace-clis");
+            assert_eq!(calls[5].0, "workspace-mcp");
+            assert_eq!(calls[6].1["command"], "binding_live");
+            assert_eq!(
+                calls
+                    .iter()
+                    .filter(|(_, v)| v["command"] == "issue")
+                    .count(),
+                usize::from(!live)
+            );
+            let expected = if live {
+                "original-token"
+            } else {
+                "fresh-token"
+            };
+            assert_eq!(calls.last().unwrap().1["input"], expected);
+            let stored: Value = serde_json::from_slice(
+                &fs::read(workspace.join("delivered-binding.json")).unwrap(),
+            )
+            .unwrap();
+            assert_eq!(stored["original-task"], expected);
+            assert_eq!(
+                fs::metadata(workspace.join("delivered-binding.json"))
+                    .unwrap()
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                0o600
+            );
+            // New delivery records must not be interpreted as snapshot journals.
+            crate::snapshot::delete_all("demo").unwrap();
+            crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+            crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        }
+    }
+
+    #[test]
+    fn operation_lock_within_waits_out_short_operations_only() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let held = operation_lock().unwrap();
+        let limit = std::time::Duration::from_millis(300);
+        let start = std::time::Instant::now();
+        assert_eq!(operation_lock_within(limit).err().unwrap(), BUSY);
+        // Bounded both ways: waits the limit, then gives up promptly.
+        assert!(start.elapsed() >= limit);
+        assert!(start.elapsed() < limit + std::time::Duration::from_millis(500));
+        let path = dir.path().join("workspace.lock");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            drop(held);
+            path
+        });
+        assert!(operation_lock_within(std::time::Duration::from_secs(5)).is_ok());
+        release.join().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
+    #[test]
+    fn reserved_template_keeps_the_original_policy_version() {
+        let dir = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        assert_eq!(reserved_template("demo").unwrap(), None);
+        fs::create_dir_all(dir.path().join("egress")).unwrap();
+        let path = dir.path().join("egress").join(format!(
+            "{}.json",
+            network_address_in("demo", &dir.path().join("egress")).unwrap()
+        ));
+        fs::write(
+            &path,
+            r#"{"template":"ubuntu-26.04-3.2.0","workspace":"demo"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            reserved_template("demo").unwrap().as_deref(),
+            Some("ubuntu-26.04-3.2.0")
+        );
+        // An invalid reservation for this workspace is refused, never trusted.
+        fs::write(&path, r#"{"template":"evil/../x","workspace":"demo"}"#).unwrap();
+        assert!(reserved_template("demo").is_err());
+        // Another workspace's file is a collision: this one has no reservation yet.
+        fs::write(
+            &path,
+            r#"{"template":"ubuntu-26.04-3.2.0","workspace":"other"}"#,
+        )
+        .unwrap();
+        assert_eq!(reserved_template("demo").unwrap(), None);
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
+    #[test]
+    fn repeat_start_provision_failure_revokes_before_stopping_running_vm() {
+        use std::{cell::RefCell, rc::Rc};
+        let dir = tempfile::tempdir().unwrap();
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let recorded = calls.clone();
+        crate::panic::EFFECT.with(|e| {
+            *e.borrow_mut() = Some(Box::new(move |name, value| {
+                recorded.borrow_mut().push((name.to_owned(), value));
+                if name == "t3-provision" {
+                    Err("provision failed".into())
+                } else {
+                    Ok(json!("ok"))
+                }
+            }));
+        });
+        assert!(
+            provision_start("demo", true)
+                .unwrap_err()
+                .contains("VM stop: Ok")
+        );
+        let calls = calls.borrow();
+        // The guest-ready wait now precedes T3 provisioning.
+        assert_eq!(calls[2].0, "wait-guest-ready");
+        assert_eq!(calls[4].1["command"], "invalidate_workspace");
+        assert_eq!(calls[5].0, "token-guest");
+        assert_eq!(calls[6].0, "stop");
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
+
+    #[test]
+    fn failed_start_and_termination_stop_after_cleanup_but_restore_only_stops() {
+        use std::{cell::RefCell, rc::Rc};
+        let dir = tempfile::tempdir().unwrap();
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let recorded = calls.clone();
+        crate::panic::EFFECT.with(|e| {
+            *e.borrow_mut() = Some(Box::new(move |name, value| {
+                recorded.borrow_mut().push((name.to_owned(), value));
+                if name == "broker-request" {
+                    Err("broker down".into())
+                } else {
+                    Ok(json!("ok"))
+                }
+            }));
+        });
+        assert!(
+            finish_start("demo", Err("provision failed".into()))
+                .unwrap_err()
+                .contains("VM stop: Ok")
+        );
+        assert_eq!(calls.borrow()[0].1["command"], "invalidate_workspace");
+        assert_eq!(calls.borrow()[1].0, "token-guest");
+        assert_eq!(calls.borrow()[2].0, "stop");
+        calls.borrow_mut().clear();
+        assert!(terminate("demo", &json!({"status_code":103})).is_err());
+        assert_eq!(calls.borrow()[0].1["command"], "invalidate_workspace");
+        assert_eq!(calls.borrow()[2].0, "stop");
+        calls.borrow_mut().clear();
+        maintenance_stop("demo", &json!({"status_code":103})).unwrap();
+        assert_eq!(*calls.borrow(), vec![("stop".to_owned(), json!("demo"))]);
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+        crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    }
+
     #[test]
     fn shipped_egress_policy_matches_the_workspace_template() {
         let policy = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -746,7 +2049,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("security.unexpected");
-        volume["config"]["size"] = "8GiB".into();
+        volume["config"]["size"] = "0GiB".into();
         assert!(validate_volume(&volume, "demo").is_err());
     }
     #[test]
@@ -771,4 +2074,156 @@ mod tests {
             assert!(validate_name(name).is_err(), "{name:?}");
         }
     }
+}
+
+#[test]
+fn missing_template_is_detected_without_allocations() {
+    assert_eq!(
+        template_fingerprint_with(|_| Ok(None)).unwrap_err(),
+        "versioned template is not imported"
+    );
+    let fingerprint = "a".repeat(64);
+    let mut paths = Vec::new();
+    assert_eq!(template_fingerprint_with(|path| {
+        paths.push(path.to_owned());
+        Ok(Some(if path.contains("/aliases/") { json!({"target":fingerprint}) } else { json!({"type":"virtual-machine","properties":{"os":"Ubuntu","version":TEMPLATE.trim_start_matches("ubuntu-26.04-")}}) }))
+    }).unwrap(), fingerprint);
+    assert_eq!(paths.len(), 2);
+}
+
+// Owner-only control uses the same lock, policy checks and lifecycle as the CLI.
+// Keep expected refusals in a closed result so local and enrolled relays agree.
+pub(crate) fn owner_lifecycle(action: &str, project: &str) -> Result<Value, String> {
+    validate_name(project)?;
+    let result = (|| {
+        let _lock = operation_lock()?;
+        let instance = get_instance(project)?.ok_or("workspace not found")?;
+        if action == "start" && instance["status_code"] == 103 {
+            return Err("workspace already running".into());
+        }
+        allow_command(&[action.into(), project.into()])?;
+        lifecycle(action, project)
+    })();
+    Ok(
+        serde_json::json!({"status": owner_lifecycle_status(result.as_ref().err().map(String::as_str)), "workspace": project}),
+    )
+}
+fn owner_lifecycle_status(error: Option<&str>) -> &'static str {
+    match error {
+        None => "ok",
+        Some(e) if e.starts_with("workspace operation already running:") => "busy",
+        Some("workspace not found") => "not_found",
+        Some("workspace already running") => "already_running",
+        Some(_) => "refused",
+    }
+}
+#[test]
+fn owner_lifecycle_errors_are_closed() {
+    for (error, status) in [
+        (None, "ok"),
+        (Some("workspace operation already running: locked"), "busy"),
+        (Some("workspace not found"), "not_found"),
+        (Some("workspace already running"), "already_running"),
+        (Some("private path /etc/secret"), "refused"),
+    ] {
+        assert_eq!(owner_lifecycle_status(error), status);
+    }
+}
+
+#[test]
+fn owner_lifecycle_reports_busy_without_touching_incus() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let held = operation_lock().unwrap();
+    for action in ["start", "stop"] {
+        assert_eq!(
+            owner_lifecycle(action, "demo").unwrap(),
+            json!({"status":"busy","workspace":"demo"})
+        );
+        assert!(owner_lifecycle(action, "../demo").is_err());
+    }
+    drop(held);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[test]
+fn workspace_delete_actually_forgets_t3_grant() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let grants = root.path().join("t3-connect");
+    fs::create_dir(&grants).unwrap();
+    fs::write(grants.join("demo.json"), "{}").unwrap();
+    fs::write(grants.join("demo.provisioned"), "provisioned").unwrap();
+    let mut old = desired("demo");
+    old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.2.0");
+    old["status_code"] = json!(102);
+    let instance = std::rc::Rc::new(std::cell::RefCell::new(old));
+    let deleted = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let (current, removals) = (instance.clone(), deleted.clone());
+    crate::incus::TEST_API.with(|f| {
+        *f.borrow_mut() = Some(Box::new(move |method, path| {
+            if method == "DELETE" {
+                removals.borrow_mut().push(path.to_owned());
+                return Ok(None);
+            }
+            assert_eq!(method, "GET");
+            Ok(Some(if path.starts_with("/instances/") {
+                current.borrow().clone()
+            } else {
+                json!({"name":"ws-demo","type":"custom","content_type":"block","used_by":[],"config":volume_config("demo")})
+            }))
+        }));
+    });
+    crate::panic::EFFECT.with(|e| {
+        *e.borrow_mut() = Some(Box::new(|name, _| {
+            if name == "broker-request" {
+                return Ok(json!("ok"));
+            }
+            assert_eq!(name, "workspace-command");
+            Err("stop test after cleanup".into())
+        }));
+    });
+    instance.borrow_mut()["expanded_config"]["security.secureboot"] = json!("true");
+    assert!(lifecycle("delete", "demo").is_err());
+    assert!(deleted.borrow().is_empty());
+    instance.borrow_mut()["expanded_config"]["security.secureboot"] = json!("false");
+    // Stop at the first fence command after the real delete cleanup runs.
+    let _ = lifecycle("delete", "demo");
+    assert_eq!(
+        *deleted.borrow(),
+        [instance_path("demo"), volume_path("demo")]
+    );
+    assert!(!grants.join("demo.json").exists());
+    assert!(!grants.join("demo.provisioned").exists());
+    crate::incus::TEST_API.with(|f| *f.borrow_mut() = None);
+    crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[cfg(test)]
+pub(crate) fn access_test_instance(project: &str) -> Value {
+    let mut value = desired_at(project, &network_address(project).unwrap());
+    value["status_code"] = json!(103);
+    value["created_at"] = json!("2026-01-01");
+    value["expanded_config"]["volatile.uuid"] = json!("11111111-1111-1111-1111-111111111111");
+    value
+}
+
+#[test]
+fn periodic_jobs_skip_only_contention_without_touching_incus() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let held = operation_lock().unwrap();
+    assert!(periodic_lock("test").unwrap().is_none());
+    run(&["snapshot-tick".into()]).unwrap();
+    assert_eq!(run(&["delete".into(), "demo".into()]).unwrap_err(), BUSY);
+    drop(held);
+    assert!(periodic_lock("test").unwrap().is_some());
+    fs::remove_file(root.path().join("workspace.lock")).unwrap();
+    fs::create_dir(root.path().join("workspace.lock")).unwrap();
+    assert!(periodic_lock("test").is_err());
+    assert!(run(&["snapshot-tick".into()]).is_err());
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

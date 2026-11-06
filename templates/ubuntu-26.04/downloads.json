@@ -3879,11 +3879,13 @@
       }
     },
     {
-      "name": "codex-0.166.0-linux-x64.tgz",
-      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.166.0-linux-x64.tgz",
-      "sha256": "cbc00a26d3d0e2ceefc4be8891f8a81ef1e349b3b175bc0ae308762bc001fd93",
-      "codex": "0.166.0",
-      "version": "0.166.0"
+      "name": "opencode-linux-x64-2.2.5.tar.gz",
+      "url": "https://github.com/anomalyco/opencode/releases/download/v2.2.5/opencode-linux-x64.tar.gz",
+      "sha256": "09f44302c10fd036912f59c81fd1aef5df45dd06f649197f9dfc9bbe2a79614e",
+      "version": "2.2.5",
+      "provides": {
+        "opencode": "2.2.5"
+      }
     }
   ],
   "brave_signer": "DBF1A116C220B8C7164F98230686B78420038257"

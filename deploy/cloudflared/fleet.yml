@@ -6,7 +6,20 @@
 # Access authenticates identity; only node-verified operation assertions approve.
 tunnel: "{{TUNNEL_ID}}"
 credentials-file: /etc/cloudflared/{{TUNNEL_ID}}.json
+# Fleet MCP is rendered automatically for the separate path-scoped Service Auth app.
+# Its AUD never enters the owner UI rule. Guests cannot reach this listener.
 ingress:
+  # BEGIN MCP
+  - hostname: "{{UI_HOSTNAME}}"
+    path: ^/mcp(/.*)?$
+    service: http://127.0.0.1:9080
+    originRequest:
+      access:
+        required: true
+        teamName: "{{ACCESS_TEAM}}"
+        audTag:
+          - "{{MCP_AUD}}"
+  # END MCP
   # BEGIN OWNER
   - hostname: "{{UI_HOSTNAME}}"
     service: http://127.0.0.1:9080

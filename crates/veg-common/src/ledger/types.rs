@@ -14,6 +14,7 @@ macro_rules! states {
         pub enum $name { $($variant),+ }
     };
 }
+states!(ComparisonPhase: Score, Route);
 states!(TaskState: Started, Completed, Stopped, Failed);
 states!(DecisionOutcome: Allow, Deny);
 states!(RuleCode: WithinPolicy, UsageOverrun, BudgetExceeded, InvalidRequest, TaskRevoked, ApprovalRequired, ReplayRejected, PolicyDenied, BreakGlassRestore, LegacyRecord);
@@ -62,9 +63,8 @@ states!(ApprovalState: Pending, Verified, Rejected, Expired, Consumed);
 states!(SnapshotKind: Clean, Crash);
 states!(SnapshotEvent: Created, Pruned, RestoreStarted, Restored, RestoreFailed);
 
-/// Integer millionths of a US dollar avoid floating-point budget rounding.
-/// Quotas and amounts describe this event, not a mutable balance. The broker
-/// must enforce transitions and ceilings atomically in its own policy layer.
+/// Append-only observations and decisions. Reservation and budget variants remain
+/// solely for historical records; decision 64 removed spending admission.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
     tag = "kind",
@@ -73,6 +73,15 @@ states!(SnapshotEvent: Created, Pruned, RestoreStarted, Restored, RestoreFailed)
     deny_unknown_fields
 )]
 pub enum Payload {
+    WorkPrompt {
+        workspace: String,
+        prompt_hex: String,
+    },
+    Usage {
+        workspace: String,
+        request: String,
+        tokens: Option<u64>,
+    },
     TenantRequest {
         task: String,
         request_digest: String,
@@ -130,6 +139,31 @@ pub enum Payload {
         expires_utc: u64,
         event: SnapshotEvent,
     },
+    AttentionOutcome {
+        event_digest: String,
+        owner_urgent: bool,
+        rule_missed_urgent: bool,
+        model_missed_urgent: bool,
+    },
+    AttentionComparison {
+        phase: ComparisonPhase,
+        event_digest: String,
+        description: String,
+        rule_now: bool,
+        model_now: Option<bool>,
+        chosen_now: bool,
+        rules_urgent_deferred: bool,
+    },
+    ScoringConsent {
+        config_digest: String,
+        active: bool,
+    },
+    ShadowObservation {
+        source: crate::scoring::Source,
+        latency_micros: u64,
+        record: crate::scoring::Observation,
+        score: crate::scoring::Score,
+    },
     VejScore {
         task: String,
         operation_digest: String,
@@ -142,12 +176,60 @@ impl Payload {
     /// Check semantic constraints as well as the closed serde field schema.
     /// # Errors
     /// Rejects invalid digests, ranges, strings or trusted/non-shadow Vej scores.
+    #[allow(clippy::too_many_lines)] // Closed payload validation stays together.
     pub fn validate(&self, trust: Trust) -> Result<(), String> {
+        if matches!(self, Self::AttentionComparison { .. }) && trust != Trust::Untrusted {
+            return Err("attention comparisons are untrusted observations".into());
+        }
+        if let Self::AttentionComparison {
+            rule_now,
+            model_now,
+            chosen_now,
+            rules_urgent_deferred,
+            ..
+        } = self
+            && (*chosen_now != model_now.unwrap_or(*rule_now)
+                || *rules_urgent_deferred != (*rule_now && !*chosen_now))
+        {
+            return Err("invalid attention comparison".into());
+        }
+        if let Self::ShadowObservation {
+            record,
+            score,
+            source,
+            ..
+        } = self
+            && (trust != Trust::Untrusted
+                || !record.valid()
+                || !score.valid()
+                || source != &record.source)
+        {
+            return Err("invalid shadow observation".into());
+        }
+        if matches!(
+            self,
+            Self::ScoringConsent { .. } | Self::AttentionOutcome { .. }
+        ) && trust != Trust::Trusted
+        {
+            return Err("consent must be host recorded".into());
+        }
         let digest = |s: &str, n| {
             s.len() == n
                 && s.bytes()
                     .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         };
+        match self {
+            Self::AttentionComparison { event_digest, .. }
+            | Self::AttentionOutcome { event_digest, .. }
+                if !digest(event_digest, 64) =>
+            {
+                return Err("invalid attention digest".into());
+            }
+            Self::ScoringConsent { config_digest, .. } if !digest(config_digest, 64) => {
+                return Err("invalid consent digest".into());
+            }
+            _ => {}
+        }
         if let Self::Decision {
             operation_digest: Some(d),
             ..
@@ -221,11 +303,26 @@ impl Payload {
         {
             return Err("invalid untrusted tenant request".into());
         }
+        if let Self::WorkPrompt { prompt_hex, .. } = self
+            && (trust != Trust::Untrusted
+                || prompt_hex.len() > 16384
+                || !prompt_hex.len().is_multiple_of(2)
+                || !prompt_hex
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+        {
+            return Err("invalid untrusted work prompt".into());
+        }
         let value = serde_json::to_value(self).map_err(|e| e.to_string())?;
         for (key, value) in value["payload"].as_object().ok_or("invalid payload")? {
             if let Some(s) = value.as_str() {
                 let valid = match key.as_str() {
-                    "body_hex" => true, // Validated above with a separate bounded hex grammar.
+                    "description" => {
+                        !s.is_empty()
+                            && s.len() <= 512
+                            && s.bytes().all(|b| b.is_ascii_graphic() || b == b' ')
+                    }
+                    "body_hex" | "prompt_hex" => true, // Validated above with a separate bounded hex grammar.
                     "repo" => repository(s),
                     "branch" => branch(s),
                     _ => identifier(s),

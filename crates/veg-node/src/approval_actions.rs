@@ -78,28 +78,25 @@ pub(super) fn egress(workspace: &str, id: &str, args: &[String]) -> Result<(), S
         ("task".into(), task.clone()),
         ("request".into(), id.into()),
     ]);
-    if let Some(op) = finish(
-        &mut super::store(&node)?,
-        "egress",
-        workspace,
-        parameters,
-        args,
-    )? {
-        if expiry <= now()? {
-            return Err("egress expired".into());
-        }
-        let dir = Path::new("/etc/vegetableos/egress/workspaces");
-        crate::init::safe_path(dir)?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))
-            .map_err(|e| e.to_string())?;
-        crate::init::safe_path(&dir.join("policy.lock"))?;
-        let lock = std::fs::File::create(dir.join("policy.lock")).map_err(|e| e.to_string())?;
-        lock.lock().map_err(|e| e.to_string())?;
-        record_approval(&mut ledger, &op, &task, OperationKind::Egress)?;
-        crate::init::safe_path(&dir.join(format!("{workspace}.json")))?;
-        write_grant(dir, workspace, &host, expiry)?;
+    let mut store = super::store(&node)?;
+    if args == ["--prepare"] {
+        finish(&mut store, "egress", workspace, parameters, args)?;
+        return Ok(());
     }
+    apply_grant(
+        Path::new("/etc/vegetableos/egress/workspaces"),
+        workspace,
+        &host,
+        expiry,
+        || {
+            if expiry <= now()? {
+                return Err("egress expired".into());
+            }
+            let op = finish(&mut store, "egress", workspace, parameters, args)?
+                .ok_or("approval required")?;
+            record_approval(&mut ledger, &op, &task, OperationKind::Egress)
+        },
+    )?;
     Ok(())
 }
 
@@ -210,11 +207,34 @@ fn record_approval(
     )?;
     Ok(())
 }
-fn write_grant(dir: &Path, workspace: &str, host: &str, expiry: u64) -> Result<(), String> {
-    use std::{
-        io::Write,
-        os::unix::fs::{OpenOptionsExt, PermissionsExt},
-    };
+// Prepare and fsync the complete replacement before consuming the passkey.
+// Atomic rename still can fail (e.g. device loss); preparation errors never consume.
+fn apply_grant(
+    dir: &Path,
+    workspace: &str,
+    host: &str,
+    expiry: u64,
+    consume: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    crate::init::safe_path(dir)?;
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| e.to_string())?;
+    let lock_path = dir.join("policy.lock");
+    crate::init::safe_path(&lock_path)?;
+    let lock = std::fs::File::create(lock_path).map_err(|e| e.to_string())?;
+    lock.lock().map_err(|e| e.to_string())?;
+    crate::init::safe_path(&dir.join(format!("{workspace}.json")))?;
+    stage_grant(dir, workspace, host, expiry, consume)
+}
+fn stage_grant(
+    dir: &Path,
+    workspace: &str,
+    host: &str,
+    expiry: u64,
+    consume: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    use std::io::Write;
     let path = dir.join(format!("{workspace}.json"));
     let mut grants: BTreeMap<String, u64> = match std::fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
@@ -222,26 +242,21 @@ fn write_grant(dir: &Path, workspace: &str, host: &str, expiry: u64) -> Result<(
         Err(e) => return Err(e.to_string()),
     };
     grants.insert(host.into(), expiry);
-    let temp = dir.join(format!("{workspace}.{}.tmp", std::process::id()));
-    let mut f = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o644)
-        .open(&temp)
+    let mut temp = tempfile::NamedTempFile::new_in(dir).map_err(|e| e.to_string())?;
+    temp.as_file()
+        .set_permissions(std::fs::Permissions::from_mode(0o644))
         .map_err(|e| e.to_string())?;
-    let result = (|| {
-        f.set_permissions(std::fs::Permissions::from_mode(0o644))
-            .map_err(|e| e.to_string())?;
-        f.write_all(&serde_json::to_vec(&grants).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-        f.sync_all().map_err(|e| e.to_string())?;
-        std::fs::rename(&temp, &path).map_err(|e| e.to_string())?;
-        std::fs::File::open(dir)
-            .and_then(|f| f.sync_all())
-            .map_err(|e| e.to_string())
-    })();
-    let _ = std::fs::remove_file(temp);
-    result
+    temp.write_all(&serde_json::to_vec(&grants).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    std::fs::File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| e.to_string())?;
+    consume()?;
+    temp.persist(path).map_err(|e| e.to_string())?;
+    std::fs::File::open(dir)
+        .and_then(|f| f.sync_all())
+        .map_err(|e| e.to_string())
 }
 
 pub(super) fn publish(config: &str, binding: &str, args: &[String]) -> Result<(), String> {
@@ -308,6 +323,52 @@ mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
     #[test]
+    fn egress_environment_failure_does_not_consume() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut consumed = false;
+        assert!(
+            apply_grant(
+                &dir.path().join("missing"),
+                "project",
+                "example.com",
+                123,
+                || {
+                    consumed = true;
+                    Ok(())
+                }
+            )
+            .is_err()
+        );
+        assert!(!consumed);
+        let blocked = dir.path().join("not-a-directory");
+        std::fs::write(&blocked, "file").unwrap();
+        assert!(
+            stage_grant(&blocked, "project", "example.com", 123, || {
+                consumed = true;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!consumed);
+        std::fs::write(dir.path().join("project.json"), "broken").unwrap();
+        assert!(
+            stage_grant(dir.path(), "project", "example.com", 123, || {
+                consumed = true;
+                Ok(())
+            })
+            .is_err()
+        );
+        assert!(!consumed);
+        std::fs::remove_file(dir.path().join("project.json")).unwrap();
+        assert!(
+            stage_grant(dir.path(), "project", "example.com", 123, || Err(
+                "consume failed".into()
+            ))
+            .is_err()
+        );
+        assert!(!dir.path().join("project.json").exists());
+    }
+    #[test]
     fn egress_preimage_is_untrusted_and_exact_and_grants_are_scoped() {
         let dir = tempfile::tempdir_in(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target"))
             .unwrap();
@@ -355,7 +416,7 @@ mod tests {
             .append("node", "project", Trust::Untrusted, bad, None)
             .unwrap();
         assert!(egress_request(&l, "node", "project", id).is_err());
-        write_grant(dir.path(), "project", "example.com", expiry).unwrap();
+        stage_grant(dir.path(), "project", "example.com", expiry, || Ok(())).unwrap();
         let grants: BTreeMap<String, u64> =
             serde_json::from_slice(&std::fs::read(dir.path().join("project.json")).unwrap())
                 .unwrap();

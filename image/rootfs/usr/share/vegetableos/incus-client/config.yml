@@ -1,0 +1,3 @@
+# Read-only Incus client config for sandboxed root services (ProtectHome hides
+# /root/.config). Local Unix socket only; nothing is ever written here.
+default-remote: local

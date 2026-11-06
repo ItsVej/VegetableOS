@@ -1,0 +1,17 @@
+[Unit]
+Description=CI fixed endpoint %i
+After=network.target vegetableos-smokescreen.service
+Requires=vegetableos-smokescreen.service
+[Service]
+DynamicUser=yes
+ExecStart=/usr/bin/python3 /usr/libexec/veg-runner-host/host-egress.py %i
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+TasksMax=128
+MemoryMax=128M
+[Install]
+WantedBy=multi-user.target

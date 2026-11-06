@@ -73,9 +73,17 @@ pub(super) const MIGRATIONS: &[&str] = &[
     // New closed Decision rule code, existing payload kind.
     "SELECT 1;",
     "INSERT INTO record_kinds VALUES ('tenant_request');",
+    "INSERT INTO record_kinds VALUES ('shadow_observation'),('scoring_consent');",
+    "INSERT INTO record_kinds VALUES ('attention_comparison'),('attention_outcome');",
+    // Closed scoring payloads now carry provenance, latency and consent transitions.
+    "SELECT 1;",
+    // Comparison phase and host-local owner-view description.
+    "SELECT 1;",
+    "INSERT INTO record_kinds VALUES ('usage');",
+    "INSERT INTO record_kinds VALUES ('work_prompt');",
 ];
 
-pub(super) fn migrate(conn: &mut Connection) -> Result<(), String> {
+pub(super) fn migrate(conn: &mut Connection) -> Result<(), super::OpenError> {
     let tx = conn
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
@@ -83,7 +91,7 @@ pub(super) fn migrate(conn: &mut Connection) -> Result<(), String> {
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(|e| e.to_string())?;
     if u64::from(version) > MIGRATIONS.len() as u64 {
-        return Err("ledger schema is newer than this binary; refusing downgrade".into());
+        return Err(super::OpenError::NewerSchema);
     }
     for (index, sql) in MIGRATIONS.iter().enumerate().skip(version as usize) {
         tx.execute_batch(sql).map_err(|e| e.to_string())?;
@@ -94,7 +102,8 @@ pub(super) fn migrate(conn: &mut Connection) -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
     }
-    tx.commit().map_err(|e| e.to_string())
+    tx.commit()
+        .map_err(|e| super::OpenError::Other(e.to_string()))
 }
 
 // Every payload schema change MUST bump user_version, even without DDL.
@@ -102,8 +111,11 @@ pub(super) fn check_version(conn: &Connection) -> Result<(), String> {
     let version: u32 = conn
         .pragma_query_value(None, "user_version", |r| r.get(0))
         .map_err(|e| e.to_string())?;
-    if version as usize != MIGRATIONS.len() {
-        return Err("ledger requires a matching schema version".into());
+    if (version as usize) < MIGRATIONS.len() {
+        return Err(super::MIGRATION_REQUIRED.into());
+    }
+    if version as usize > MIGRATIONS.len() {
+        return Err("ledger schema is newer than this binary; refusing downgrade".into());
     }
     Ok(())
 }

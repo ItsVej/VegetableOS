@@ -52,7 +52,23 @@ impl FleetTls {
     pub fn renew_leaves(&mut self) -> Result<(), String> {
         self.issue_leaves(time::OffsetDateTime::now_utc())
     }
+    /// Issue a remote node's leaves without granting the hub's server name.
+    /// # Errors
+    /// Invalid CA or identity fails closed.
+    pub fn renew_node_leaves(&mut self) -> Result<(), String> {
+        self.issue_named_leaves(
+            time::OffsetDateTime::now_utc(),
+            &format!("{}.nodes.vegetableos.invalid", self.node_id),
+        )
+    }
     fn issue_leaves(&mut self, now: time::OffsetDateTime) -> Result<(), String> {
+        self.issue_named_leaves(now, "veg-hub.local")
+    }
+    fn issue_named_leaves(
+        &mut self,
+        now: time::OffsetDateTime,
+        server_name: &str,
+    ) -> Result<(), String> {
         let ca_expiry = expires_at(&self.ca)?;
         if ca_expiry <= now + time::Duration::days(30) {
             // TODO(#VOBP8T1): CA replacement arrives with adoption; until then the last
@@ -63,7 +79,7 @@ impl FleetTls {
         let issuer =
             rcgen::Issuer::from_ca_cert_der(&self.ca.clone().into(), &key).map_err(error)?;
         let server_key = KeyPair::generate().map_err(error)?;
-        let mut server = leaf_params("veg-hub.local", now, ca_expiry)?;
+        let mut server = leaf_params(server_name, now, ca_expiry)?;
         server.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
         let server = server.signed_by(&server_key, &issuer).map_err(error)?;
         let client_key = KeyPair::generate().map_err(error)?;

@@ -6,6 +6,8 @@ import {
   copyFileSync,
   existsSync,
   readFileSync,
+  readdirSync,
+  statSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
@@ -39,6 +41,10 @@ test("image check rejects wildcard binding, auto-start and missing config", () =
     put("usr/share/vegetableos/cliproxyapi/config.json", JSON.stringify(config));
     put("usr/share/vegetableos/cliproxyapi/base.oci.tar", "fixture archive");
     put(
+      "usr/lib/systemd/system/vegetableos-model-route.service",
+      readFileSync("image/rootfs/usr/lib/systemd/system/vegetableos-model-route.service", "utf8"),
+    );
+    put(
       "usr/lib/systemd/system/veg-broker.service",
       readFileSync("image/rootfs/usr/lib/systemd/system/veg-broker.service", "utf8"),
     );
@@ -62,6 +68,26 @@ test("image check rejects wildcard binding, auto-start and missing config", () =
     put("bin/systemctl", systemctl.replace("systemd 259", "systemd 256"), 0o755);
     assert.notEqual(run(), 0);
     put("bin/systemctl", systemctl, 0o755);
+    // The container must keep CLIProxyAPI error logs out of the token store.
+    const containerPath = "usr/share/containers/systemd/cliproxyapi.container";
+    const container = readFileSync(join(root, containerPath), "utf8");
+    for (const unsafe of [
+      container.replace("Environment=WRITABLE_PATH=/tmp\n", ""),
+      container.replace("ReadOnly=true\n", ""),
+      container.replace(" --read-only-tmpfs=false", ""),
+    ]) {
+      put(containerPath, unsafe);
+      assert.notEqual(run(), 0, `container log confinement: ${unsafe.length}`);
+    }
+    put(containerPath, container);
+    const routePath = "usr/lib/systemd/system/vegetableos-model-route.service";
+    const routeUnit = readFileSync(join(root, routePath), "utf8");
+    assert.ok(routeUnit.split("\n").includes("ConditionPathExists=!/var/lib/vegetableos/panic.json"));
+    for (const directive of routeUnit.split("\n").filter((line) => line.includes("="))) {
+      put(routePath, routeUnit.replace(directive, ""));
+      assert.notEqual(run(), 0, `route missing ${directive}`);
+    }
+    put(routePath, routeUnit);
     const brokerPath = "usr/lib/systemd/system/veg-broker.service";
     const brokerUnit = readFileSync(join(root, brokerPath), "utf8");
     for (const unsafe of [
@@ -134,7 +160,8 @@ test("check and login fail closed against credential/config fixtures", () => {
       .replaceAll("/var/lib/vegetableos/cliproxyapi", root)
       .replaceAll("/usr/share/vegetableos/cliproxyapi/config.json", template)
       .replaceAll("/usr/libexec/vegetableos-cliproxyapi-check", join(bin, "check"))
-      .replaceAll("/usr/libexec/cli-proxy-api", join(bin, "adapter"));
+      .replaceAll("/usr/libexec/cli-proxy-api", join(bin, "adapter"))
+      .replaceAll("/run/vegetableos/model-login.lock", join(fixture, "login.lock"));
   const config = JSON.parse(readFileSync("deploy/cliproxyapi/config.json", "utf8"));
   const key = "a".repeat(64);
   try {
@@ -153,8 +180,8 @@ test("check and login fail closed against credential/config fixtures", () => {
     put(join(bin, "adapter"), "#!/bin/sh\nexit 0\n", 0o755);
     put(join(bin, "check"), rewrite("deploy/cliproxyapi/check.sh"), 0o755);
     put(join(bin, "login"), rewrite("deploy/cliproxyapi/login.sh"), 0o755);
-    const run = (helper) =>
-      spawnSync("sh", [join(bin, helper)], {
+    const run = (helper, ...args) =>
+      spawnSync("sh", [join(bin, helper), ...args], {
         env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
         encoding: "utf8",
       });
@@ -166,17 +193,48 @@ test("check and login fail closed against credential/config fixtures", () => {
     };
     valid();
     assert.equal(run("check").status, 0);
+    // Upstream device login leaves an empty lock beside the token it wrote.
+    put(join(root, "auth/codex.json.lock"), "");
+    assert.equal(run("check").status, 0, "empty lock beside its token");
+    // The browser path runs finish with the upstream lock still present.
+    assert.equal(run("login", "finish").status, 0, "finish accepts the upstream lock");
+    rmSync(join(root, "auth/codex.json.lock"));
     assert.equal(run("login").status, 0);
     assert.ok(existsSync(join(root, "ready")));
+    assert.equal(run("login", "prepare").status, 0);
+    assert.ok(!existsSync(join(root, "ready")));
+    assert.equal(run("login", "finish").status, 0);
+    assert.ok(existsSync(join(root, "ready")));
+    // Template drift after an OS update is repaired from the image, not treated as failure.
+    put(join(root, "config.json"), "{}");
+    assert.equal(run("check").status, 0, "drift is regenerated");
+    config.access["api-keys"] = [key];
+    assert.deepEqual(JSON.parse(readFileSync(join(root, "config.json"), "utf8")), config);
+    assert.equal(statSync(join(root, "config.json")).mode & 0o777, 0o600, "regenerated config is 0600");
+    assert.deepEqual(
+      readdirSync(root).filter((name) => name.startsWith("expected")),
+      [],
+      "drift leaves no temporary file",
+    );
+    // The repair never replaces a config that fails the earlier type and mode checks.
+    put(join(root, "config.json"), "{}", 0o644);
+    assert.notEqual(run("check").status, 0, "wrong-mode config still fails closed");
+    assert.equal(readFileSync(join(root, "config.json"), "utf8"), "{}");
+    rmSync(join(root, "config.json"));
+    symlinkSync(template, join(root, "config.json"));
+    assert.notEqual(run("check").status, 0, "symlinked config still fails closed");
+    rmSync(join(root, "config.json"));
     for (const failure of [
       "provider",
-      "drift",
       "mode",
       "empty",
       "hidden",
       "hidden-link",
       "hidden-dir",
       "double-dot",
+      "lock-content",
+      "lock-orphan",
+      "lock-link",
     ]) {
       rmSync(join(root, "auth"), { recursive: true, force: true });
       mkdirSync(join(root, "auth"), { mode: 0o700 });
@@ -187,14 +245,16 @@ test("check and login fail closed against credential/config fixtures", () => {
       if (failure === "hidden-dir") mkdirSync(join(root, "auth/.dir"));
       if (failure === "provider")
         put(join(root, "auth/codex.json"), '{"type":"other","access_token":"fixture"}');
-      if (failure === "drift") put(join(root, "config.json"), "{}");
       if (failure === "mode") chmodSync(join(root, "auth/codex.json"), 0o644);
       if (failure === "empty") rmSync(join(root, "auth/codex.json"));
+      if (failure === "lock-content") put(join(root, "auth/codex.json.lock"), "not empty");
+      if (failure === "lock-orphan") put(join(root, "auth/other.json.lock"), "");
+      if (failure === "lock-link") symlinkSync("codex.json", join(root, "auth/codex.json.lock"));
       assert.notEqual(run("check").status, 0, failure);
       assert.ok(!existsSync(join(root, "expected.json")), failure);
       const result = run("login");
       // Login deliberately repairs modes and regenerates config before checking.
-      assert.equal(result.status === 0, ["mode", "drift"].includes(failure), failure);
+      assert.equal(result.status === 0, failure === "mode", failure);
       assert.equal(existsSync(join(root, "ready")), result.status === 0, failure);
     }
   } finally {

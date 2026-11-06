@@ -37,7 +37,13 @@ run = ["cargo build --workspace --locked", "pnpm -r build"]
 
 [tasks.deny]
 description = "Check Rust dependency licences, bans, sources and advisories"
-run = "cargo-deny check"
+run = """
+if [ "${CARGO_NET_OFFLINE:-false}" = true ]; then
+  cargo-deny --offline check
+else
+  cargo-deny check
+fi
+"""
 
 [tasks."licenses:js"]
 description = "Check JS dependency licences against the Apache-compatible allow-list"
@@ -58,3 +64,12 @@ depends = ["fmt:check", "lint", "typecheck", "test", "build", "deny", "licenses:
 [tasks.pre-commit]
 description = "Fast pre-commit gate"
 depends = ["fmt:check", "lint"]
+
+[tasks."test:netns"]
+description = "Bench-only isolated kernel packet test"
+env = { VEG_REQUIRE_NETNS = "1" }
+run = "cargo test -p veg-node --locked rules_round_trip -- --nocapture"
+
+[tasks."check:bench"]
+description = "Full gate including required bench packet validation"
+depends = ["check", "test:netns"]

@@ -3,8 +3,8 @@ set -Eeuo pipefail
 alpha_ip=$(veg-node workspace ssh-config alpha)
 beta_ip=$(veg-node workspace ssh-config beta)
 veg-node workspace verify alpha
-/usr/sbin/sshd -T -C user=root,host=localhost,addr=127.0.0.1 > /run/t3-access/root.policy
-/usr/sbin/sshd -T -C user=veg-jump,host=localhost,addr=127.0.0.1 > /run/t3-access/jump.policy
+/usr/sbin/sshd -T -C user=root,host=localhost,addr=127.0.0.1 | cat > /run/t3-access/root.policy
+/usr/sbin/sshd -T -C user=veg-jump,host=localhost,addr=127.0.0.1 | cat > /run/t3-access/jump.policy
 incus exec ws-alpha -- /usr/sbin/sshd -T > /run/t3-access/guest.policy
 # Positive listener at the forbidden alternate port too, to avoid false negatives.
 incus exec ws-alpha -- sh -c 'nohup python3 -u - <<'"'"'PY'"'"' >/run/t3-test-listener.log 2>&1 &
@@ -40,7 +40,7 @@ while not pathlib.Path("/run/t3-sniff.stop").exists():
     ihl=(frame[14]&0x0f)*4 if len(frame)>14 else 0
     if (frame[26:30]==bytes([10,231,0,1]) and frame[23]==6 and len(frame)>=14+ihl+14
             and int.from_bytes(frame[16+ihl:18+ihl],"big")==22 and frame[14+ihl+13]&0x02): control+=1
-pathlib.Path("/run/t3-sniff.count").write_text(f"{seen} {control}")
+pathlib.Path("/run/t3-sniff.count").write_text(f"{seen} {control}\n")
 PY'
 for _ in {1..30}; do
     if incus exec ws-alpha -- test -e /run/t3-sniff.ready; then break; fi
@@ -53,7 +53,8 @@ alpha,beta=sys.argv[1:]
 base=['ssh','-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','ForwardAgent=no','-o','StrictHostKeyChecking=no','-o','UserKnownHostsFile=/dev/null','-o','ConnectTimeout=3']
 def ssh(key,target,*args):
     return subprocess.run(base+['-i','/run/t3-access/'+key,target,*args],capture_output=True,timeout=15)
-assert ssh('owner','ubuntu@'+alpha,'true').returncode==0
+owner=ssh('owner','ubuntu@'+alpha,'true')
+assert owner.returncode==0, (owner.returncode,owner.stderr.decode(errors='replace'))
 assert ssh('wrong','ubuntu@'+alpha,'true').returncode!=0
 assert ssh('owner','root@'+alpha,'true').returncode!=0
 assert ssh('owner','veg-jump@127.0.0.1','true').returncode!=0
@@ -107,12 +108,14 @@ for address in (sys.argv[1], '10.231.0.1'):
     except OSError: pass
     else: raise AssertionError('guest SSH escaped: '+address)
 PY
-incus exec ws-alpha -- python3 - < /run/workspace-input/t3-credential-scan.py
-incus exec ws-beta -- python3 - < /run/workspace-input/t3-credential-scan.py
+for vm in ws-alpha ws-beta; do
+    incus file push /run/workspace-input/public-credential-artifacts.json "$vm/run/"
+    incus exec "$vm" -- python3 - /run/public-credential-artifacts.json < /run/workspace-input/t3-credential-scan.py
+done
 # Deletion removes both jump destinations and nft SSH admission, retaining tombstones.
 veg-node workspace stop beta
 veg-node workspace delete beta
-/usr/sbin/sshd -T -C user=veg-jump,host=localhost,addr=127.0.0.1 > /run/t3-access/deleted.policy
+/usr/sbin/sshd -T -C user=veg-jump,host=localhost,addr=127.0.0.1 | cat > /run/t3-access/deleted.policy
 if awk 'tolower($1) == "permitopen" {for (i=2;i<=NF;i++) print $i}' /run/t3-access/deleted.policy | grep -Fx "$beta_ip:22"; then exit 1; fi
 nft -j list ruleset > /run/t3-access/deleted.nft.json
 if grep -F "\"$beta_ip\"" /run/t3-access/deleted.nft.json; then exit 1; fi

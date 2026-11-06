@@ -1,4 +1,4 @@
-//! Host-only model gateway. Policy uses integer quotas, never model authority.
+//! Host-only model gateway. Authentication and deterministic isolation, never model authority.
 #![allow(clippy::missing_errors_doc, clippy::too_many_lines)]
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
@@ -11,45 +11,33 @@ use std::{
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
-use veg_common::ledger::{
-    DecisionOutcome, Ledger, Payload, ReservationRoute, ReservationState, RuleCode, Trust,
-};
+use veg_common::ledger::{DecisionOutcome, Ledger, Payload, ReservationRoute, RuleCode, Trust};
 pub mod egress;
 pub mod frontend;
 pub mod proxy;
 pub mod route;
 pub mod tenant;
 mod transport;
+
 pub type Result<T> = std::result::Result<T, String>;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Limits {
+pub struct Usage {
     pub dollars_micros: u64,
     pub tokens: u64,
     pub requests: u64,
 }
-impl Limits {
-    fn plus(self, other: Self) -> Result<Self> {
-        Ok(Self {
-            dollars_micros: self
-                .dollars_micros
-                .checked_add(other.dollars_micros)
-                .ok_or("overflow")?,
-            tokens: self.tokens.checked_add(other.tokens).ok_or("overflow")?,
-            requests: self
-                .requests
-                .checked_add(other.requests)
-                .ok_or("overflow")?,
-        })
-    }
-    fn fits(self, cap: Self) -> bool {
-        self.dollars_micros <= cap.dollars_micros
-            && self.tokens <= cap.tokens
-            && self.requests <= cap.requests
+impl Usage {
+    fn plus(self, other: Self) -> Self {
+        Self {
+            dollars_micros: self.dollars_micros.saturating_add(other.dollars_micros),
+            tokens: self.tokens.saturating_add(other.tokens),
+            requests: self.requests.saturating_add(other.requests),
+        }
     }
 }
-const ZERO: Limits = Limits {
+const ZERO: Usage = Usage {
     dollars_micros: 0,
     tokens: 0,
     requests: 0,
@@ -59,7 +47,7 @@ const ZERO: Limits = Limits {
 pub struct Config {
     pub state_dir: PathBuf,
     pub workspace_dir: PathBuf,
-    /// First accounting day; immutable after first startup.
+    /// Legacy configuration field; no longer used for spending admission.
     pub epoch_day: u64,
     pub listen: std::net::SocketAddr,
     #[serde(default = "default_bridge")]
@@ -72,10 +60,8 @@ pub struct Config {
     pub credential_file: Option<PathBuf>,
     pub route: ReservationRoute,
     pub models: Vec<String>,
-    /// Worst-case price per token (input or output), in millionths of USD.
+    /// Legacy price field; subscription usage has no metered price.
     pub price_micros: u64,
-    pub task_limit: Limits,
-    pub day_limit: Limits,
     pub max_output_tokens: u64,
     /// Maximum upstream input context, including host-injected instructions.
     pub max_input_tokens: u64,
@@ -121,7 +107,7 @@ impl Config {
         self.max_workspaces * self.header_readers_per_peer
     }
     #[must_use]
-    pub fn test(dir: &Path, limit: Limits) -> Self {
+    pub fn test(dir: &Path) -> Self {
         Self {
             state_dir: dir.join("broker"),
             workspace_dir: dir.to_path_buf(),
@@ -135,8 +121,6 @@ impl Config {
             route: ReservationRoute::Subscription,
             models: vec!["gpt-test".into()],
             price_micros: 1,
-            task_limit: limit,
-            day_limit: limit,
             max_output_tokens: 1024,
             max_input_tokens: 4096,
             default_output_tokens: 1024,
@@ -144,10 +128,64 @@ impl Config {
             upstream_total_seconds: 1800,
         }
     }
+    fn normalize_addresses(&mut self) {
+        self.guest_bridge_address = self.guest_bridge_address.to_canonical();
+        self.listen.set_ip(self.listen.ip().to_canonical());
+    }
+    /// Validate host policy without opening credentials or mutating accounting state.
+    pub fn validate_policy(&self) -> Result<()> {
+        let mut normalized = self.clone();
+        normalized.normalize_addresses();
+        normalized.validate_normalized_policy()
+    }
+    fn validate_normalized_policy(&self) -> Result<()> {
+        if self.max_input_tokens == 0
+            || !self.valid_listen()
+            || self.guest_bridge_address.is_unspecified()
+            || self.guest_bridge_address.is_multicast()
+            || self.guest_bridge_address.is_loopback()
+            || matches!(self.guest_bridge_address, std::net::IpAddr::V4(ip) if ip.is_broadcast())
+            || self
+                .max_workspaces
+                .checked_mul(self.workspace_concurrency)
+                .is_none_or(|n| n > 64)
+            || self
+                .max_workspaces
+                .checked_mul(self.header_readers_per_peer)
+                .is_none_or(|n| n > 256)
+            || self.header_readers_per_peer == 0
+            || self.max_workspaces == 0
+            || self.workspace_concurrency == 0
+            || self.upstream_total_seconds == 0
+            || self.default_output_tokens == 0
+            || self.max_output_tokens == 0
+            || self.models.is_empty()
+            || self
+                .models
+                .iter()
+                .any(|m| !id(m) || !(route::openai_model(m) || m == veg_common::CLAUDE_MODEL))
+        {
+            return Err("invalid host policy".into());
+        }
+        Ok(())
+    }
     pub fn load(path: &Path) -> Result<Self> {
-        private_file(path, (0, 0))?;
-        serde_json::from_slice(&fs::read(path).map_err(|_| "config read failed")?)
-            .map_err(|_| "invalid broker config".into())
+        Self::load_owned(path, (0, 0))
+    }
+    /// Explicit file owner for unprivileged local integration tests.
+    pub fn load_owned(path: &Path, owner: (u32, u32)) -> Result<Self> {
+        private_file(path, owner)?;
+        Self::decode(&fs::read(path).map_err(|_| "config read failed")?)
+    }
+    /// Read old host configs without reviving removed spending policy.
+    pub fn decode(bytes: &[u8]) -> Result<Self> {
+        let mut value: serde_json::Value =
+            serde_json::from_slice(bytes).map_err(|_| "invalid broker config")?;
+        if let Some(object) = value.as_object_mut() {
+            object.remove("task_limit");
+            object.remove("day_limit");
+        }
+        serde_json::from_value(value).map_err(|_| "invalid broker config".into())
     }
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -155,14 +193,10 @@ struct Binding {
     workspace: String,
     task: String,
     expires: u64,
-}
-#[derive(Debug, Clone)]
-struct Reservation {
-    task: String,
-    day: u64,
-    amount: Limits,
-    state: ReservationState,
-    route: ReservationRoute,
+    #[serde(default)]
+    runner: bool,
+    #[serde(default)]
+    first_party: bool,
 }
 #[derive(Debug)]
 struct Denials {
@@ -170,14 +204,21 @@ struct Denials {
     records: u64,
     suppressed: Vec<(RuleCode, u64)>,
 }
+// close alone leaves the lock held while a concurrent fork retains the file.
+#[derive(Debug)]
+struct LockGuard(File);
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
 #[derive(Debug)]
 pub struct Broker {
     pub config: Config,
     ledger: Ledger,
     tokens: BTreeMap<String, Binding>,
-    reservations: BTreeMap<String, Reservation>,
-    task_totals: BTreeMap<String, Limits>,
-    day_totals: BTreeMap<u64, Limits>,
+    requests: BTreeMap<String, String>,
+    workspace_usage: BTreeMap<String, Usage>,
     active: BTreeMap<String, usize>,
     paused: std::collections::BTreeSet<String>,
     denials: BTreeMap<String, Denials>,
@@ -185,9 +226,10 @@ pub struct Broker {
     tenant_node: Option<String>,
     #[cfg(test)]
     fail_decision: bool,
-    _lock: File,
+    _lock: LockGuard,
     owner: (u32, u32),
 }
+
 #[must_use]
 pub fn now() -> u64 {
     SystemTime::now()
@@ -271,37 +313,8 @@ impl Broker {
     }
     /// Explicit host owner for unprivileged local integration tests.
     pub fn open_owned(mut config: Config, owner: (u32, u32)) -> Result<Self> {
-        config.guest_bridge_address = config.guest_bridge_address.to_canonical();
-        config.listen.set_ip(config.listen.ip().to_canonical());
-        if config.max_input_tokens == 0
-            || !config.valid_listen()
-            || config.guest_bridge_address.is_unspecified()
-            || config.guest_bridge_address.is_multicast()
-            || config.guest_bridge_address.is_loopback()
-            || matches!(config.guest_bridge_address, std::net::IpAddr::V4(ip) if ip.is_broadcast())
-            || config
-                .max_workspaces
-                .checked_mul(config.workspace_concurrency)
-                .is_none_or(|n| n > 64)
-            || config
-                .max_workspaces
-                .checked_mul(config.header_readers_per_peer)
-                .is_none_or(|n| n > 256)
-            || config.header_readers_per_peer == 0
-            || config.max_workspaces == 0
-            || config.workspace_concurrency == 0
-            || config.upstream_total_seconds == 0
-            || config.default_output_tokens == 0
-            || config.max_output_tokens == 0
-            || config.epoch_day > now() / 86400
-            || config.models.is_empty()
-            || config
-                .models
-                .iter()
-                .any(|m| !id(m) || !route::openai_model(m))
-        {
-            return Err("invalid host policy".into());
-        }
+        config.normalize_addresses();
+        config.validate_policy()?;
         for path in config.workspace_dir.ancestors() {
             let m = fs::symlink_metadata(path).map_err(|_| "workspace directory unavailable")?;
             if !m.is_dir() || (m.uid() != 0 && m.uid() != owner.0) || m.mode() & 0o022 != 0 {
@@ -320,112 +333,35 @@ impl Broker {
             .map_err(|e| e.to_string())?;
         private_file(&lockpath, owner)?;
         lock.try_lock().map_err(|_| "broker already running")?;
-        // Never permit a changed accounting horizon to erase historical spend.
-        let horizon = config.state_dir.join("epoch");
-        if horizon.exists() {
-            private_file(&horizon, owner)?;
-            if fs::read_to_string(&horizon).map_err(|e| e.to_string())?
-                != config.epoch_day.to_string()
-            {
-                return Err("accounting epoch changed".into());
-            }
-        } else {
-            durable(&horizon, config.epoch_day.to_string().as_bytes())?;
-        }
-        let mut reservations: BTreeMap<String, Reservation> = BTreeMap::new();
+        let lock = LockGuard(lock);
         let mut paused = std::collections::BTreeSet::new();
-        let mut recovered_overruns = BTreeMap::new();
+        let mut workspace_usage = BTreeMap::new();
         for record in ledger.records_for_actor("broker")? {
-            if let Payload::Decision {
-                task,
-                detail: Some(detail),
-                ..
-            } = &record.data
-            {
-                match detail.as_str() {
-                    "overrun_pause_cleared" => {
-                        paused.remove(task);
-                        recovered_overruns.remove(task);
-                    }
-                    "overrun_pause_set" => {
-                        paused.insert(task.clone());
-                        recovered_overruns.remove(task);
-                    }
-                    _ => {}
-                }
-            }
-            if record.actor == "broker"
-                && let Payload::Reservation {
-                    task,
-                    reservation,
-                    route,
-                    utc_day,
-                    state,
-                    dollars_micros,
-                    tokens,
-                    requests,
-                } = record.data
-            {
-                if reservations.get(&reservation).is_some_and(|r| {
-                    r.amount.tokens < tokens && r.state == ReservationState::Reserved
-                }) {
-                    paused.insert(task.clone());
-                    recovered_overruns.insert(task.clone(), reservation.clone());
-                }
-                reservations.insert(
-                    reservation,
-                    Reservation {
-                        task,
-                        day: utc_day,
-                        amount: Limits {
-                            dollars_micros,
-                            tokens,
-                            requests,
-                        },
-                        state,
-                        route,
-                    },
-                );
-            }
-        }
-        for (task, key) in recovered_overruns {
-            ledger.append(
-                "local",
-                "broker",
-                Trust::Trusted,
+            match record.data {
                 Payload::Decision {
                     task,
-                    outcome: DecisionOutcome::Allow,
-                    rule: RuleCode::UsageOverrun,
-                    detail: Some("overrun_pause_set".into()),
-                    reservation: Some(key.clone()),
-                    request: key,
-                    operation_digest: None,
+                    detail: Some(detail),
+                    ..
+                } => match detail.as_str() {
+                    "update_pause_set" => {
+                        paused.insert(task);
+                    }
+                    "overrun_pause_cleared" | "overrun_pause_cleared_node_relay" => {
+                        paused.remove(&task);
+                    }
+                    _ => {}
                 },
-                None,
-            )?;
-        }
-        // A crashed request may already have incurred cost. Charge its entire
-        // reservation atomically before accepting another request, never refund it.
-        for (key, r) in &mut reservations {
-            if r.state == ReservationState::Reserved {
-                r.state = ReservationState::Committed;
-                append_reservation(&mut ledger, key, r, Trust::Trusted)?;
-                ledger.append(
-                    "local",
-                    "broker",
-                    Trust::Trusted,
-                    Payload::Decision {
-                        task: r.task.clone(),
-                        outcome: DecisionOutcome::Allow,
-                        rule: RuleCode::WithinPolicy,
-                        detail: Some("crash_recovery".into()),
-                        reservation: Some(key.clone()),
-                        request: key.clone(),
-                        operation_digest: None,
-                    },
-                    None,
-                )?;
+                Payload::Usage {
+                    workspace, tokens, ..
+                } => {
+                    let total = workspace_usage.entry(workspace).or_insert(ZERO);
+                    *total = total.plus(Usage {
+                        dollars_micros: 0,
+                        tokens: tokens.unwrap_or(0),
+                        requests: 1,
+                    });
+                }
+                _ => {}
             }
         }
         let tokenpath = config.state_dir.join("tokens.json");
@@ -437,17 +373,6 @@ impl Broker {
             BTreeMap::new()
         };
         tokens.retain(|_, b| b.expires > now());
-        let mut task_totals = BTreeMap::new();
-        let mut day_totals = BTreeMap::new();
-        for r in reservations
-            .values()
-            .filter(|r| r.state != ReservationState::Released)
-        {
-            let t = task_totals.entry(r.task.clone()).or_insert(ZERO);
-            *t = t.plus(r.amount)?;
-            let d = day_totals.entry(r.day).or_insert(ZERO);
-            *d = d.plus(r.amount)?;
-        }
         let enabled = route::subscription_origin(&config)?.is_some();
         ledger.append(
             "local",
@@ -486,22 +411,57 @@ impl Broker {
             tenant_node: None,
             #[cfg(test)]
             fail_decision: false,
-            task_totals,
-            day_totals,
+            workspace_usage,
             active: BTreeMap::new(),
             config,
             ledger,
             tokens,
-            reservations,
+            requests: BTreeMap::new(),
             _lock: lock,
             owner,
         })
     }
-    /// Root control only; Phase 4 must gate this widening operation by passkey.
-    pub fn clear_pause(&mut self, task: &str) -> Result<()> {
-        if !id(task) {
-            return Err("invalid task".into());
+    pub fn paused_tasks(&self) -> Vec<String> {
+        self.paused.iter().cloned().collect()
+    }
+    /// The reservation ID identifies this exact durable pause across restarts.
+    pub fn pause_epoch(&self, task: &str) -> Result<String> {
+        if !id(task) || !self.paused.contains(task) {
+            return Err("task is not paused".into());
         }
+        self.ledger
+            .records_for_actor("broker")?
+            .into_iter()
+            .rev()
+            .find_map(|r| match r.data {
+                Payload::Decision {
+                    task: t,
+                    detail: Some(d),
+                    request,
+                    ..
+                } if t == task
+                    && matches!(d.as_str(), "overrun_pause_set" | "update_pause_set") =>
+                {
+                    Some(request)
+                }
+                _ => None,
+            })
+            .ok_or("pause record unavailable".into())
+    }
+    /// Root-only control command. Relay provenance is asserted by the trusted host.
+    pub fn clear_pause(
+        &mut self,
+        operation: &veg_common::authz::Operation,
+        node_relayed: bool,
+    ) -> Result<()> {
+        let task = &operation.target;
+        if operation.kind != "clear-pause"
+            || operation.parameters.len() != 1
+            || operation.parameters.get("pause") != Some(&self.pause_epoch(task)?)
+        {
+            return Err("unpause operation mismatch".into());
+        }
+        let digest = veg_common::identity::hex(&operation.digest());
         self.ledger.append(
             "local",
             "broker",
@@ -510,10 +470,17 @@ impl Broker {
                 task: task.into(),
                 outcome: DecisionOutcome::Allow,
                 rule: RuleCode::WithinPolicy,
-                detail: Some("overrun_pause_cleared".into()),
+                detail: Some(
+                    if node_relayed {
+                        "overrun_pause_cleared_node_relay"
+                    } else {
+                        "overrun_pause_cleared"
+                    }
+                    .into(),
+                ),
                 reservation: None,
                 request: random()?,
-                operation_digest: None,
+                operation_digest: Some(digest),
             },
             None,
         )?;
@@ -564,14 +531,26 @@ impl Broker {
         }
     }
     pub fn issue(&mut self, workspace: &str, task: &str, ttl: u64) -> Result<String> {
+        if self.paused.contains(task) {
+            return Err("paused".into());
+        }
+        if ttl == 0 || ttl > 86400 {
+            return Err("invalid binding".into());
+        }
+        self.issue_replacement(workspace, task, now() + ttl, false)
+    }
+    fn issue_replacement(
+        &mut self,
+        workspace: &str,
+        task: &str,
+        expires: u64,
+        runner: bool,
+    ) -> Result<String> {
         if self.panic_status()? {
             return Err("node panic active".into());
         }
-        if !id(workspace) || !id(task) || ttl == 0 || ttl > 86400 {
+        if !id(workspace) || !id(task) || expires <= now() || expires > now() + 86400 {
             return Err("invalid binding".into());
-        }
-        if self.paused.contains(task) {
-            return Err("paused".into());
         }
         self.tokens.retain(|_, b| b.expires > now());
         let workspaces: std::collections::BTreeSet<_> =
@@ -585,11 +564,37 @@ impl Broker {
             Binding {
                 workspace: workspace.into(),
                 task: task.into(),
-                expires: now() + ttl,
+                expires,
+                runner,
+                first_party: false,
             },
         );
         self.save_tokens()?;
         Ok(token)
+    }
+    /// Host-only single-job review scope. No caller-selected model or budget.
+    pub fn issue_runner(&mut self, job: &str, ttl: u64) -> Result<String> {
+        if !job.starts_with("ci-")
+            || ttl == 0
+            || ttl > 1200
+            || self.paused.contains(job)
+            || !self
+                .config
+                .models
+                .iter()
+                .any(|m| m == veg_common::DEFAULT_MODEL)
+        {
+            return Err("invalid runner binding".into());
+        }
+        self.issue_replacement(job, job, now() + ttl, true)
+    }
+    pub fn model_allowed(&self, token: &str, model: &str) -> bool {
+        self.tokens.get(&hash(token)).is_some_and(|b| {
+            !(b.runner
+                || b.first_party
+                || ["assistant", "rakazo", "bot-rakazo"].contains(&b.workspace.as_str()))
+                || model == veg_common::DEFAULT_MODEL
+        }) && self.config.models.iter().any(|m| m == model)
     }
     pub fn revoke(&mut self, token: &str) -> Result<()> {
         self.revoke_hash(&hash(token))
@@ -621,13 +626,105 @@ impl Broker {
             *n = n.saturating_sub(1);
         }
     }
-    /// Node calls this while the restored VM remains stopped, before removing
-    /// broker-refresh-required. All old workspace tokens are durably revoked.
+    /// Root update control: durably pause bound tasks before clean VM shutdown.
+    pub fn pause_workspace(&mut self, workspace: &str) -> Result<()> {
+        if !id(workspace) {
+            return Err("invalid workspace".into());
+        }
+        let tasks: std::collections::BTreeSet<_> = self
+            .tokens
+            .values()
+            .filter(|b| b.workspace == workspace)
+            .map(|b| b.task.clone())
+            .collect();
+        for task in tasks {
+            self.ledger.append(
+                "local",
+                "broker",
+                Trust::Trusted,
+                Payload::Decision {
+                    task: task.clone(),
+                    outcome: DecisionOutcome::Deny,
+                    rule: RuleCode::PolicyDenied,
+                    detail: Some("update_pause_set".into()),
+                    reservation: None,
+                    request: random()?,
+                    operation_digest: None,
+                },
+                None,
+            )?;
+            self.paused.insert(task.clone());
+            self.tokens.retain(|_, b| b.task != task);
+        }
+        self.save_tokens()
+    }
+    /// Node calls this behind the restore barrier; old tokens are durably revoked.
     pub fn invalidate_workspace(&mut self, workspace: &str) -> Result<()> {
         self.tokens.retain(|_, b| b.workspace != workspace);
         self.save_tokens()
     }
+    /// Called only behind the host restore barrier. Preserve scopes and remaining TTL;
+    /// revoke durably before attempting issuance, including when a task is paused.
+    pub fn reissue_workspace(&mut self, workspace: &str) -> Result<BTreeMap<String, String>> {
+        if !id(workspace) {
+            return Err("invalid workspace".into());
+        }
+        if !self
+            .config
+            .workspace_dir
+            .join(workspace)
+            .join("broker-refresh-required")
+            .try_exists()
+            .map_err(|e| e.to_string())?
+        {
+            return Err("restore barrier required".into());
+        }
+        let mut bindings = BTreeMap::<String, (u64, bool)>::new();
+        for binding in self
+            .tokens
+            .values()
+            .filter(|b| b.workspace == workspace && b.expires > now() && !b.runner)
+        {
+            let value = bindings.entry(binding.task.clone()).or_default();
+            value.0 = value.0.max(binding.expires);
+            value.1 |= binding.first_party;
+        }
+        self.invalidate_workspace(workspace)?;
+        let mut replacements = BTreeMap::new();
+        for (task, (expires, first_party)) in bindings {
+            let ttl = expires.saturating_sub(now());
+            if ttl > 0 {
+                let token = self.issue_replacement(workspace, &task, expires, false)?;
+                self.tokens
+                    .get_mut(&hash(&token))
+                    .ok_or("binding missing")?
+                    .first_party = first_party;
+                self.save_tokens()?;
+                self.ledger.append(
+                    "local",
+                    "broker",
+                    Trust::Trusted,
+                    Payload::Decision {
+                        task: task.clone(),
+                        outcome: DecisionOutcome::Allow,
+                        rule: RuleCode::WithinPolicy,
+                        detail: Some("workspace_token_rotated".into()),
+                        reservation: None,
+                        request: random()?,
+                        operation_digest: None,
+                    },
+                    None,
+                )?;
+                replacements.insert(task, token);
+            }
+        }
+        Ok(replacements)
+    }
     fn binding(&self, token: &str, workspace: &str, task: &str) -> Result<()> {
+        self.binding_hash(&hash(token), workspace, task)
+    }
+    /// Read-only host control check; a hash never authenticates a guest request.
+    pub fn binding_hash(&self, digest: &str, workspace: &str, task: &str) -> Result<()> {
         if self.panic_status()? {
             return Err("node panic active".into());
         }
@@ -637,7 +734,7 @@ impl Broker {
         if !id(workspace) || !id(task) {
             return Err("invalid scope".into());
         }
-        let b = self.tokens.get(&hash(token)).ok_or("revoked")?;
+        let b = self.tokens.get(digest).ok_or("revoked")?;
         if b.workspace != workspace || b.task != task || b.expires <= now() {
             return Err("revoked".into());
         }
@@ -687,127 +784,44 @@ impl Broker {
         )?;
         Ok(())
     }
-    pub fn reserve(
-        &mut self,
-        token: &str,
-        workspace: &str,
-        task: &str,
-        tokens: u64,
-    ) -> Result<String> {
-        let request = random()?;
+    /// Recheck the binding immediately before dispatch. No spend is reserved.
+    pub fn begin_request(&mut self, token: &str, workspace: &str, task: &str) -> Result<String> {
         self.binding(token, workspace, task)?;
-        let amount = Limits {
-            dollars_micros: tokens
-                .checked_mul(self.config.price_micros)
-                .ok_or("overflow")?,
-            tokens,
-            requests: 1,
-        };
-        let day = now() / 86400;
-        let task_used = self.task_totals.get(task).copied().unwrap_or(ZERO);
-        let day_used = self.day_totals.get(&day).copied().unwrap_or(ZERO);
-        if !task_used.plus(amount)?.fits(self.config.task_limit)
-            || !day_used.plus(amount)?.fits(self.config.day_limit)
-        {
-            self.deny(task, RuleCode::BudgetExceeded)?;
-            return Err("paused".into());
-        }
-        let r = Reservation {
-            task: task.into(),
-            day,
-            amount,
-            state: ReservationState::Reserved,
-            route: self.config.route,
-        };
-        append_reservation(&mut self.ledger, &request, &r, Trust::Trusted)?;
-        self.task_totals
-            .insert(task.into(), task_used.plus(amount)?);
-        self.day_totals.insert(day, day_used.plus(amount)?);
-        self.reservations.insert(request.clone(), r);
-        if self
-            .decision(
-                task,
-                &request,
-                Some(request.clone()),
-                RuleCode::WithinPolicy,
-                DecisionOutcome::Allow,
-                Trust::Trusted,
-            )
-            .is_err()
-        {
-            self.settle(&request, Some(0), true)
-                .map_err(|_| "admission storage failure")?;
-            return Err("admission storage failure".into());
-        }
+        let request = random()?;
+        self.decision(
+            task,
+            &request,
+            None,
+            RuleCode::WithinPolicy,
+            DecisionOutcome::Allow,
+            Trust::Trusted,
+        )?;
+        self.requests.insert(request.clone(), workspace.into());
         Ok(request)
     }
-    /// None means missing/ambiguous usage: charge worst case. Zero is reserved
-    /// for a confirmed upstream rejection before any successful response.
-    pub fn settle(&mut self, key: &str, usage: Option<u64>, rejected: bool) -> Result<()> {
-        let mut r = self
-            .reservations
-            .get(key)
-            .ok_or("unknown reservation")?
-            .clone();
-        if r.state != ReservationState::Reserved {
-            return Err("already settled".into());
-        }
-        let old = r.amount;
-        let overrun = usage.is_some_and(|n| n > old.tokens);
-        let trust = if usage.is_some() && !rejected {
-            Trust::Untrusted
-        } else {
-            Trust::Trusted
-        };
-        if rejected {
-            r.state = ReservationState::Released;
-            r.amount = ZERO;
-        } else {
-            r.state = ReservationState::Committed;
-            if let Some(n) = usage {
-                let price = r
-                    .amount
-                    .dollars_micros
-                    .checked_div(r.amount.tokens)
-                    .unwrap_or(0);
-                r.amount.tokens = n;
-                r.amount.dollars_micros = n.checked_mul(price).ok_or("overflow")?;
-            }
-        }
-        append_reservation(&mut self.ledger, key, &r, trust)?;
-        for total in [
-            self.task_totals.get_mut(&r.task),
-            self.day_totals.get_mut(&r.day),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            *total = Limits {
-                dollars_micros: total.dollars_micros - old.dollars_micros,
-                tokens: total.tokens - old.tokens,
-                requests: total.requests - old.requests,
-            }
-            .plus(r.amount)?;
-        }
-        self.reservations.insert(key.into(), r.clone());
-        if overrun {
-            // A task ID is a host-global identity; pause all its bindings.
-            self.paused.insert(r.task.clone());
-            self.tokens.retain(|_, b| b.task != r.task);
-            self.save_tokens()?;
-        }
-        self.decision(
-            &r.task,
-            key,
-            Some(key.into()),
-            if overrun {
-                RuleCode::UsageOverrun
-            } else {
-                RuleCode::WithinPolicy
+    /// Usage is an observation; missing usage stays unknown and never blocks later requests.
+    pub fn finish_request(&mut self, key: &str, usage: Option<u64>, rejected: bool) -> Result<()> {
+        let workspace = self.requests.get(key).ok_or("unknown request")?.clone();
+        let tokens = if rejected { Some(0) } else { usage };
+        self.ledger.append(
+            "local",
+            "broker",
+            Trust::Untrusted,
+            Payload::Usage {
+                workspace: workspace.clone(),
+                request: key.into(),
+                tokens,
             },
-            DecisionOutcome::Allow,
-            if overrun { Trust::Trusted } else { trust },
-        )
+            None,
+        )?;
+        self.requests.remove(key);
+        let total = self.workspace_usage.entry(workspace).or_insert(ZERO);
+        *total = total.plus(Usage {
+            dollars_micros: 0,
+            tokens: tokens.unwrap_or(0),
+            requests: 1,
+        });
+        Ok(())
     }
     pub fn deny(&mut self, task: &str, rule: RuleCode) -> Result<()> {
         // At most four fsynced records per task/window, including per-rule
@@ -861,38 +875,40 @@ impl Broker {
         )
     }
 }
-fn append_reservation(ledger: &mut Ledger, key: &str, r: &Reservation, trust: Trust) -> Result<()> {
-    ledger.append(
-        "local",
-        "broker",
-        trust,
-        Payload::Reservation {
-            task: r.task.clone(),
-            reservation: key.into(),
-            route: r.route,
-            utc_day: r.day,
-            state: r.state,
-            dollars_micros: r.amount.dollars_micros,
-            tokens: r.amount.tokens,
-            requests: r.amount.requests,
-        },
-        None,
-    )?;
-    Ok(())
-}
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod review_tests {
     use super::*;
     #[test]
+    #[allow(clippy::used_underscore_binding)] // Inspect the lifetime-only process lock.
+    fn broker_reopens_while_inherited_lock_description_remains_open() {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let m = dir.path().metadata().unwrap();
+        let owner = (m.uid(), m.gid());
+        let config = Config::test(dir.path());
+        let broker = Broker::open_owned(config.clone(), owner).unwrap();
+        let inherited = broker._lock.0.try_clone().unwrap();
+        assert!(
+            matches!(Broker::open_owned(config.clone(), owner), Err(e) if e == "broker already running")
+        );
+        drop(broker);
+        let reopened = Broker::open_owned(config, owner).unwrap();
+        drop(inherited);
+        drop(reopened);
+    }
+    #[test]
     fn panic_revocation_survives_restart_and_thaw_does_not_restore_tokens() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let c = Config::test(dir.path(), ZERO);
+        let c = Config::test(dir.path());
         let mut b = Broker::open_owned(c.clone(), (m.uid(), m.gid())).unwrap();
         let token = b.issue("ws", "task", 60).unwrap();
+        let digest = hash(&token);
+        assert!(b.binding_hash(&digest, "ws", "task").is_ok());
+        assert!(b.binding_hash(&digest, "other", "task").is_err());
         b.set_panic(true).unwrap();
+        assert!(b.binding_hash(&digest, "ws", "task").is_err());
         assert!(b.authenticate(&token).is_err());
         assert!(b.issue("ws", "task", 60).is_err());
         drop(b);
@@ -902,13 +918,15 @@ mod review_tests {
         b.set_panic(false).unwrap();
         assert!(!b.panic_status().unwrap());
         assert!(b.authenticate(&token).is_err());
-        assert!(b.issue("ws", "task", 60).is_ok());
+        assert!(b.binding_hash(&digest, "ws", "task").is_err());
+        let fresh = b.issue("ws", "task", 60).unwrap();
+        assert!(b.binding_hash(&hash(&fresh), "ws", "task").is_ok());
     }
     #[test]
     fn workspace_capacity_counts_distinct_live_bindings() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut c = Config::test(dir.path(), ZERO);
+        let mut c = Config::test(dir.path());
         c.max_workspaces = 1;
         let mut b = Broker::open_owned(c.clone(), (m.uid(), m.gid())).unwrap();
         b.issue("ws", "one", 60).unwrap();
@@ -930,10 +948,10 @@ mod review_tests {
     fn denial_summaries_keep_each_suppressed_rule() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut b = Broker::open_owned(Config::test(dir.path(), ZERO), (m.uid(), m.gid())).unwrap();
+        let mut b = Broker::open_owned(Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
         let base = b.ledger.records_for_actor("broker").unwrap().len();
         for _ in 0..7 {
-            b.deny("task", RuleCode::BudgetExceeded).unwrap();
+            b.deny("task", RuleCode::TaskRevoked).unwrap();
         }
         for _ in 0..2 {
             b.deny("task", RuleCode::PolicyDenied).unwrap();
@@ -943,7 +961,7 @@ mod review_tests {
         let rows = b.ledger.records_for_actor("broker").unwrap();
         assert_eq!(rows.len(), base + 7);
         for (index, expected_rule, count) in [
-            (4, RuleCode::BudgetExceeded, 3),
+            (4, RuleCode::TaskRevoked, 3),
             (5, RuleCode::PolicyDenied, 2),
         ] {
             assert!(matches!(&rows[base + index].data,
@@ -959,78 +977,86 @@ mod review_tests {
             }
         ));
     }
-    #[test]
-    fn denial_fsyncs_are_bounded_and_failed_admission_releases() {
-        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-        let m = dir.path().metadata().unwrap();
-        let limit = Limits {
-            dollars_micros: 100,
-            tokens: 100,
-            requests: 100,
-        };
-        let mut b =
-            Broker::open_owned(Config::test(dir.path(), limit), (m.uid(), m.gid())).unwrap();
-        let token = b.issue("ws", "task", 60).unwrap();
-        let startup_records = b.ledger.records_for_actor("broker").unwrap().len();
-        for _ in 0..100 {
-            b.deny("task", RuleCode::InvalidRequest).unwrap();
-        }
-        assert_eq!(
-            b.denials["task"].suppressed,
-            vec![(RuleCode::InvalidRequest, 96)]
-        );
-        assert_eq!(
-            b.ledger.records_for_actor("broker").unwrap().len(),
-            startup_records + 4
-        );
-        b.denials.get_mut("task").unwrap().start -= std::time::Duration::from_secs(61);
-        b.deny("task", RuleCode::InvalidRequest).unwrap();
-        let records = b.ledger.records_for_actor("broker").unwrap();
-        assert_eq!(records.len(), startup_records + 6);
-        assert!(
-            matches!(&records[startup_records + 4].data, Payload::Decision { detail: Some(detail), .. } if detail == "suppressed_denials_96")
-        );
-        for _ in 0..99 {
-            b.deny("task", RuleCode::InvalidRequest).unwrap();
-        }
-        assert_eq!(
-            b.ledger.records_for_actor("broker").unwrap().len(),
-            startup_records + 8
-        );
-        b.denials.get_mut("task").unwrap().start -= std::time::Duration::from_secs(61);
-        b.deny("task", RuleCode::InvalidRequest).unwrap();
-        let records = b.ledger.records_for_actor("broker").unwrap();
-        assert_eq!(records.len(), startup_records + 10);
-        assert!(
-            matches!(&records[startup_records + 8].data, Payload::Decision { detail: Some(detail), .. } if detail == "suppressed_denials_97")
-        );
-        b.fail_decision = true;
-        assert_eq!(
-            b.reserve(&token, "ws", "task", 100).unwrap_err(),
-            "admission storage failure"
-        );
-        assert!(
-            b.reservations
-                .values()
-                .all(|r| r.state == ReservationState::Released)
-        );
-        assert!(
-            b.ledger
-                .records_for_actor("broker")
-                .unwrap()
-                .iter()
-                .filter(|r| matches!(
-                    r.data,
-                    Payload::Reservation {
-                        state: ReservationState::Released,
-                        ..
-                    }
-                ))
-                .all(|r| r.trust == Trust::Trusted)
-        );
-        assert_eq!(b.task_totals["task"].tokens, 0);
-        assert_eq!(b.task_totals["task"].requests, 0);
-        assert_eq!(b.task_totals["task"].dollars_micros, 0);
-        assert!(b.reserve(&token, "ws", "task", 100).is_ok());
+}
+
+#[test]
+fn usage_is_read_only_and_never_admits_or_pauses_requests() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let m = dir.path().metadata().unwrap();
+    let config = Config::test(dir.path());
+    let mut broker = Broker::open_owned(config.clone(), (m.uid(), m.gid())).unwrap();
+    let token = broker.issue("ws", "task", 60).unwrap();
+    for tokens in [Some(1_000_001), None, Some(1_000_001)] {
+        let request = broker.begin_request(&token, "ws", "task").unwrap();
+        broker.finish_request(&request, tokens, false).unwrap();
+        assert!(broker.finish_request(&request, Some(0), false).is_err());
     }
+    assert!(broker.paused_tasks().is_empty());
+    assert_eq!(broker.workspace_usage["ws"].tokens, 2_000_002);
+    drop(broker);
+    let mut broker = Broker::open_owned(config, (m.uid(), m.gid())).unwrap();
+    assert_eq!(broker.workspace_usage["ws"].tokens, 2_000_002);
+    assert!(broker.begin_request(&token, "ws", "task").is_ok());
+    assert!(
+        broker
+            .ledger
+            .records_for_actor("broker")
+            .unwrap()
+            .iter()
+            .any(
+                |row| matches!(row.data, Payload::Usage { tokens: None, .. })
+                    && row.trust == Trust::Untrusted
+            )
+    );
+}
+
+#[test]
+fn policy_normalizes_mapped_listen_and_bridge_addresses() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = Config::test(dir.path());
+    config.listen = "[::ffff:127.0.0.1]:8444".parse().unwrap();
+    config.validate_policy().unwrap();
+    config.guest_bridge_address = "::ffff:127.0.0.1".parse().unwrap();
+    assert_eq!(config.validate_policy(), Err("invalid host policy".into()));
+    config.guest_bridge_address = "::ffff:10.231.0.1".parse().unwrap();
+    config.listen = "[::ffff:10.231.0.1]:8444".parse().unwrap();
+    config.validate_policy().unwrap();
+    config.normalize_addresses();
+    assert_eq!(
+        config.listen.ip(),
+        "10.231.0.1".parse::<std::net::IpAddr>().unwrap()
+    );
+    assert_eq!(config.guest_bridge_address, config.listen.ip());
+}
+
+#[test]
+fn legacy_ceiling_fields_are_ignored_by_every_config_reader() {
+    let mut config = serde_json::to_value(Config::test(Path::new("/unused"))).unwrap();
+    config["task_limit"] = serde_json::json!({"tokens":0,"requests":0});
+    config["day_limit"] = serde_json::json!({"tokens":0,"requests":0});
+    let decoded = Config::decode(config.to_string().as_bytes()).unwrap();
+    let value = serde_json::to_value(decoded).unwrap();
+    assert!(value.get("task_limit").is_none() && value.get("day_limit").is_none());
+}
+
+#[test]
+fn extreme_usage_saturates_and_restart_still_works() {
+    use std::os::unix::fs::MetadataExt;
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let m = dir.path().metadata().unwrap();
+    let config = Config::test(dir.path());
+    let mut broker = Broker::open_owned(config.clone(), (m.uid(), m.gid())).unwrap();
+    let token = broker.issue("ws", "task", 60).unwrap();
+    for _ in 0..3 {
+        let request = broker.begin_request(&token, "ws", "task").unwrap();
+        broker
+            .finish_request(&request, Some(i64::MAX.cast_unsigned()), false)
+            .unwrap();
+    }
+    assert_eq!(broker.workspace_usage["ws"].tokens, u64::MAX);
+    drop(broker);
+    let mut broker = Broker::open_owned(config, (m.uid(), m.gid())).unwrap();
+    assert_eq!(broker.workspace_usage["ws"].tokens, u64::MAX);
+    assert!(broker.begin_request(&token, "ws", "task").is_ok());
 }

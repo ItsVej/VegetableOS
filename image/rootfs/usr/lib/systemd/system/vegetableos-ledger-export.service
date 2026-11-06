@@ -1,0 +1,41 @@
+[Unit]
+Requires=vegetableos-ledger-migrate.service
+After=vegetableos-ledger-migrate.service
+Description=Export authoritative host ledgers for workstation pull
+After=local-fs.target
+ConditionKernelCommandLine=!veg.install
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+StateDirectory=vegetableos/exports
+StateDirectoryMode=0700
+ExecStart=/bin/sh -ec 'today=$(( $(/usr/bin/date -u +%%s) / 86400 )); for age in 7 6 5 4 3 2 1; do day=$(( today - age )); /usr/bin/veg-node ledger export "$day" "/var/lib/vegetableos/exports/$day.jsonl"; done'
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+# SQLite may recreate WAL sidecars even on read-only connections. The node
+# ledger lives directly in vegetableos; absent optional directories are ignored.
+# The hub read runs in a veg-hub child, so its sidecars never belong to root.
+ReadWritePaths=/var/lib/vegetableos -/var/lib/vegetableos/broker -/var/lib/vegetableos-hub/fleet-mcp
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID
+PrivateNetwork=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+MemoryDenyWriteExecute=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible

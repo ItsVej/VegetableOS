@@ -6,7 +6,7 @@ use zeroize::Zeroizing;
 pub(crate) mod theme;
 use std::{
     fs,
-    io::{self, IsTerminal, Read},
+    io::{self, IsTerminal, Read, Write},
     path::{Path, PathBuf},
 };
 use veg_common::{
@@ -142,11 +142,17 @@ fn read_limited(path: &Path) -> Result<Zeroizing<String>> {
     }
     Ok(s)
 }
+fn ssh_dir() -> Result<PathBuf> {
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .ok_or_else(|| SetupError::from("Cannot find home directory ($HOME is not set)."))?;
+    Ok(home.join(".ssh"))
+}
 fn local_keys() -> Vec<PathBuf> {
-    let Some(home) = std::env::var_os("HOME") else {
+    let Ok(dir_path) = ssh_dir() else {
         return Vec::new();
     };
-    let Ok(dir) = fs::read_dir(PathBuf::from(home).join(".ssh")) else {
+    let Ok(dir) = fs::read_dir(dir_path) else {
         return Vec::new();
     };
     let mut files: Vec<_> = dir
@@ -156,6 +162,216 @@ fn local_keys() -> Vec<PathBuf> {
         .collect();
     files.sort();
     files
+}
+fn check_existing_dedicated_key(dir: &Path) -> Result<Option<String>> {
+    let priv_path = dir.join("id_ed25519_vegetableos");
+    let pub_path = dir.join("id_ed25519_vegetableos.pub");
+
+    if priv_path.symlink_metadata().is_ok() && pub_path.symlink_metadata().is_ok() {
+        if priv_path.is_symlink()
+            || pub_path.is_symlink()
+            || !priv_path.is_file()
+            || !pub_path.is_file()
+        {
+            return Err("Dedicated owner key paths must be regular files, never symlinks.".into());
+        }
+        let pub_line = read_limited(&pub_path)?
+            .lines()
+            .find(|s| !s.trim().is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| {
+                SetupError::from(format!(
+                    "Existing public key {} is empty.",
+                    pub_path.display()
+                ))
+            })?;
+        public_key(&pub_line).map_err(SetupError::from)?;
+        Ok(Some(pub_line))
+    } else if priv_path.symlink_metadata().is_ok() || pub_path.symlink_metadata().is_ok() {
+        let existing = if priv_path.exists() {
+            &priv_path
+        } else {
+            &pub_path
+        };
+        Err(format!(
+            "Key file {} already exists; refusing to overwrite. Move or remove it to generate a new key.",
+            existing.display()
+        )
+        .into())
+    } else {
+        Ok(None)
+    }
+}
+
+fn perform_dedicated_key_generation(
+    dir: &Path,
+    keygen_bin: &str,
+    empty_passphrase: bool,
+) -> Result<String> {
+    let priv_path = dir.join("id_ed25519_vegetableos");
+    let pub_path = dir.join("id_ed25519_vegetableos.pub");
+
+    if priv_path.symlink_metadata().is_ok() || pub_path.symlink_metadata().is_ok() {
+        let existing = if priv_path.exists() {
+            &priv_path
+        } else {
+            &pub_path
+        };
+        return Err(format!(
+            "Key file {} already exists; refusing to overwrite. Move or remove it to generate a new key.",
+            existing.display()
+        )
+        .into());
+    }
+
+    if !dir.exists() {
+        fs::create_dir_all(dir).map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o700))
+                .map_err(|e| format!("Cannot protect SSH directory: {e}"))?;
+        }
+    }
+
+    let check = std::process::Command::new(keygen_bin)
+        .arg("-V")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if check.is_err() {
+        return Err("OpenSSH `ssh-keygen` command not found on this computer. Please install OpenSSH or paste an existing public key.".into());
+    }
+
+    // Generate in a private staging directory. Publishing with hard links cannot
+    // overwrite a file created after the initial check, including dangling symlinks.
+    let staged = tempfile::Builder::new()
+        .prefix(".vegetableos-key-")
+        .tempdir_in(dir)
+        .map_err(|e| format!("Cannot stage owner key: {e}"))?;
+    let staged_private = staged.path().join("key");
+    let staged_public = staged.path().join("key.pub");
+    let comment = "vegetableos-owner";
+    let mut cmd = std::process::Command::new(keygen_bin);
+    cmd.args(["-t", "ed25519", "-C", comment, "-f"]);
+    cmd.arg(&staged_private);
+
+    if empty_passphrase {
+        cmd.args(["-N", ""]);
+    }
+
+    cmd.stdin(std::process::Stdio::inherit());
+    cmd.stdout(std::process::Stdio::inherit());
+    cmd.stderr(std::process::Stdio::inherit());
+
+    let status = cmd
+        .status()
+        .map_err(|e| format!("Failed to execute ssh-keygen: {e}"))?;
+    if !status.success() {
+        return Err("Key generation failed or was cancelled by user.".into());
+    }
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&staged_private, fs::Permissions::from_mode(0o600))
+            .map_err(|e| format!("Cannot protect owner key: {e}"))?;
+        fs::set_permissions(&staged_public, fs::Permissions::from_mode(0o644))
+            .map_err(|e| format!("Cannot set public key permissions: {e}"))?;
+    }
+
+    if !staged_public.exists() {
+        return Err("Public key was not created.".into());
+    }
+
+    let pub_line = read_limited(&staged_public)?
+        .lines()
+        .find(|s| !s.trim().is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| SetupError::from("Created public key file is empty."))?;
+    public_key(&pub_line).map_err(SetupError::from)?;
+    fs::hard_link(&staged_private, &priv_path)
+        .map_err(|e| format!("Cannot save private key without overwriting: {e}"))?;
+    fs::hard_link(&staged_public, &pub_path).map_err(|e| {
+        format!(
+            "Private key saved at {}; public key could not be saved without overwriting: {e}",
+            priv_path.display()
+        )
+    })?;
+    Ok(pub_line)
+}
+
+fn install_dedicated_key_identity(dir: &Path) -> Result<()> {
+    let path = dir.join("config");
+    let mut output =
+        crate::cloudflare::files::Output::prepare(&path, true, true).map_err(SetupError::from)?;
+    let marker = "# VegetableOS dedicated owner key (local computer only)";
+    if !output
+        .text()
+        .map_err(SetupError::from)?
+        .lines()
+        .any(|line| line == marker)
+    {
+        // Host * closes the entry so unrelated SSH hosts keep their own settings.
+        let text = format!(
+            "{marker}\nHost veg-hub-*\n    IdentityFile ~/.ssh/id_ed25519_vegetableos\nHost *\n{}",
+            output.text().map_err(SetupError::from)?
+        );
+        output.stage(text.as_bytes()).map_err(SetupError::from)?;
+        output.publish().map_err(SetupError::from)?;
+    }
+    Ok(())
+}
+
+fn generate_or_reuse_dedicated_key(_plain: bool) -> Result<String> {
+    let dir = ssh_dir()?;
+    let priv_path = dir.join("id_ed25519_vegetableos");
+    let pub_path = dir.join("id_ed25519_vegetableos.pub");
+
+    if let Some(pub_line) = check_existing_dedicated_key(&dir)? {
+        let label = github::picker_label(&pub_line);
+        let confirmed = prompt(|| {
+            confirm(format!(
+                "Found existing dedicated owner key at {}:\n  {label}\nReuse this key?",
+                pub_path.display()
+            ))
+            .initial_value(true)
+            .interact()
+        })?;
+        if !confirmed {
+            return Err(
+                "Cancelled key reuse. Choose another key option or rename the existing key file."
+                    .into(),
+            );
+        }
+        install_dedicated_key_identity(&dir)?;
+        return Ok(pub_line);
+    }
+
+    let proceed = prompt(|| {
+        confirm(format!(
+            "Generate a new dedicated Ed25519 owner key locally at {}?",
+            priv_path.display()
+        ))
+        .initial_value(true)
+        .interact()
+    })?;
+    if !proceed {
+        return Err("Key generation cancelled.".into());
+    }
+
+    // OpenSSH owns the passphrase prompt on the terminal; never collect it in argv or env.
+    let pub_line = perform_dedicated_key_generation(&dir, "ssh-keygen", false)?;
+    install_dedicated_key_identity(&dir)?;
+
+    let label = github::picker_label(&pub_line);
+    let _ = cliclack::log::success(format!(
+        "Dedicated owner key ready:\n  {label}\n  Private: {}\n  Public:  {}",
+        priv_path.display(),
+        pub_path.display()
+    ));
+
+    Ok(pub_line)
 }
 fn choose_keys(keys: &[String], labels: &[String], current: Option<&Owner>) -> Result<Vec<String>> {
     let mut picker =
@@ -214,14 +430,15 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
         let source = prompt(|| {
             select("Where are your keys?")
                 .initial_value(i32::from(current.is_some_and(|o| o.github.is_none())))
-                .item(
-                    0,
-                    "GitHub username",
-                    "Fetches github.com/<user>.keys; the only network call",
-                )
+                .item(0, "GitHub username", "Fetches github.com/<user>.keys")
                 .item(1, "Local public key files", "Pick from ~/.ssh/*.pub")
                 .item(
                     2,
+                    "Create dedicated owner key",
+                    "Generates ~/.ssh/id_ed25519_vegetableos on this computer",
+                )
+                .item(
+                    3,
                     "Paste a public key",
                     "Only the public line, never a private key",
                 )
@@ -250,6 +467,8 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
                 keys.map_err(SetupError::from)
                     .and_then(|k| choose_keys(&k, &[], current))
                     .map(|ssh_keys| Owner {
+                        username: None,
+                        password_hash: None,
                         ssh_keys,
                         github: Some(user),
                     })
@@ -257,7 +476,23 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
             1 => {
                 let files = local_keys();
                 if files.is_empty() {
-                    Err("No ~/.ssh/*.pub files found. Choose paste or GitHub instead.".into())
+                    let create = prompt(|| {
+                        confirm("No ~/.ssh/*.pub files found. Generate a dedicated owner key now?")
+                            .initial_value(true)
+                            .interact()
+                    })?;
+                    if create {
+                        generate_or_reuse_dedicated_key(plain)
+                            .and_then(|k| owner_keys(&[k]).map_err(SetupError::from))
+                            .map(|ssh_keys| Owner {
+                                username: None,
+                                password_hash: None,
+                                ssh_keys,
+                                github: None,
+                            })
+                    } else {
+                        Err("No ~/.ssh/*.pub files found. Generate one with `ssh-keygen -t ed25519`, or choose Paste or GitHub instead.".into())
+                    }
                 } else {
                     let keys = files.iter().try_fold(
                         (Vec::new(), Vec::new()),
@@ -290,11 +525,21 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
                     );
                     keys.and_then(|(keys, labels)| choose_keys(&keys, &labels, current))
                         .map(|ssh_keys| Owner {
+                            username: None,
+                            password_hash: None,
                             ssh_keys,
                             github: None,
                         })
                 }
             }
+            2 => generate_or_reuse_dedicated_key(plain)
+                .and_then(|k| owner_keys(&[k]).map_err(SetupError::from))
+                .map(|ssh_keys| Owner {
+                    username: None,
+                    password_hash: None,
+                    ssh_keys,
+                    github: None,
+                }),
             _ => {
                 let mut keys = Vec::new();
                 loop {
@@ -317,13 +562,89 @@ fn owner_for(current: Option<&Owner>, plain: bool, fleet: bool) -> Result<Owner>
                 owner_keys(&keys)
                     .map_err(SetupError::from)
                     .map(|ssh_keys| Owner {
+                        username: None,
+                        password_hash: None,
                         ssh_keys,
                         github: None,
                     })
             }
         };
         match result {
-            Ok(owner) => return Ok(owner),
+            Ok(mut owner) => {
+                owner.password_hash = current.and_then(|o| o.password_hash.clone());
+                owner.username = Some(ask(
+                    "Owner username",
+                    &current.map_or_else(veg_common::install_config::default_owner_username, |o| {
+                        o.username().to_owned()
+                    }),
+                    veg_common::install_config::valid_owner_username,
+                    "Use a non-system lowercase username (maximum 32 characters).",
+                )?);
+                loop {
+                    let has_existing = owner.password_hash.is_some();
+                    note(
+                        "Optional console password",
+                        if has_existing {
+                            "A local console password allows logging in directly at the machine's physical monitor and keyboard if network or SSH fails. Setting one is recommended for physical recovery.\n\nEnter a new password (hidden) to change it, or press Enter to keep the current password setting."
+                        } else {
+                            "A local console password allows logging in directly at the machine's physical monitor and keyboard if network or SSH fails. Setting one is recommended for physical recovery.\n\nEnter a password (hidden), or press Enter to skip setting one."
+                        },
+                    )?;
+                    let password =
+                        Zeroizing::new(prompt(|| console::Term::stderr().read_secure_line())?);
+                    if !password.is_empty() {
+                        note(
+                            "Console password",
+                            "Confirm the password (hidden); Enter at the first prompt skips it.",
+                        )?;
+                        let confirmation =
+                            Zeroizing::new(prompt(|| console::Term::stderr().read_secure_line())?);
+                        if *password != *confirmation {
+                            prompt(|| cliclack::log::warning("Console passwords differ"))?;
+                            continue;
+                        }
+                        let mut child = std::process::Command::new("openssl")
+                            .args(["passwd", "-6", "-stdin"])
+                            .stdin(std::process::Stdio::piped())
+                            .stdout(std::process::Stdio::piped())
+                            .stderr(std::process::Stdio::null())
+                            .spawn()
+                            .map_err(SetupError::Terminal)?;
+                        child
+                            .stdin
+                            .take()
+                            .ok_or("password pipe")?
+                            .write_all(password.as_bytes())
+                            .map_err(SetupError::Terminal)?;
+                        let output = child.wait_with_output().map_err(SetupError::Terminal)?;
+                        if !output.status.success() {
+                            return Err("Password hashing failed".into());
+                        }
+                        owner.password_hash = Some(
+                            String::from_utf8(output.stdout)
+                                .map_err(|_| "Password hashing failed")?
+                                .trim()
+                                .to_owned()
+                                .into(),
+                        );
+                        break;
+                    } else if owner.password_hash.is_none() {
+                        let confirm_skip = prompt(|| {
+                            confirm("Skip setting a console password? Physical login will be unavailable; owner-key SSH will be your sole local recovery route.")
+                                .initial_value(false)
+                                .interact()
+                        })?;
+                        if confirm_skip {
+                            break;
+                        }
+                    } else {
+                        // Preserving existing password
+                        break;
+                    }
+                }
+                owner.validate()?;
+                return Ok(owner);
+            }
             Err(e @ SetupError::Terminal(_)) => {
                 return Err(e);
             }
@@ -605,17 +926,6 @@ fn network(current: Option<&Network>) -> Result<Network> {
     })
 }
 fn cloudflare(current: Option<&Cloudflare>) -> Result<Option<Cloudflare>> {
-    note(
-        "Step 5 of 7 · Hub remote access",
-        "Cloudflare Tunnel carries SSH; Access restricts who can connect.\nRun veg cloudflare setup on your own machine first, then choose its\nprivate hub.toml file; no JSON or AUD copying is needed.\nThis wizard never contacts Cloudflare. You can set this up later.",
-    )?;
-    if !prompt(|| {
-        confirm("Configure Cloudflare now?")
-            .initial_value(current.is_some())
-            .interact()
-    })? {
-        return Ok(None);
-    }
     cloudflare_fields(current, None).map(Some)
 }
 fn cloudflare_fields(current: Option<&Cloudflare>, fleet: Option<&str>) -> Result<Cloudflare> {
@@ -628,22 +938,9 @@ fn cloudflare_fields(current: Option<&Cloudflare>, fleet: Option<&str>) -> Resul
     {
         return Ok(current.clone());
     }
-    loop {
-        let path = ask(
-            "Hub block file",
-            "hub.toml",
-            |s| expand_path(s).is_file(),
-            "Choose the hub block written by veg cloudflare setup.",
-        )?;
-        match crate::cloudflare::files::import(&expand_path(&path), fleet) {
-            Ok(hub) => return Ok(hub),
-            Err(error) if error.starts_with("This hub block was made for fleet") => {
-                return Err(error.into());
-            }
-            Err(error) => note("Choose a hub block", error)?,
-        }
-    }
+    Ok(crate::cloudflare::inline(fleet, &[])?.cloudflare)
 }
+
 fn use_hub_fleet(block: &crate::cloudflare::files::HubBlock, fleet: &mut String) -> Result<bool> {
     if fleet.is_empty() {
         fleet.clone_from(&block.fleet_id);
@@ -687,7 +984,7 @@ fn required_hub_block(
 ) -> Result<crate::cloudflare::files::HubBlock> {
     note(
         "Step 5 of 7 · Hub remote access",
-        "The first machine becomes the hub. Import the hub block\nfrom veg cloudflare setup. Choose its private hub.toml file; no JSON\nor AUD copying is needed. This wizard never contacts Cloudflare.",
+        "The first machine becomes the hub. Configure its remote access here on your own computer.",
     )?;
     if let Some(current) = current
         && prompt(|| {
@@ -705,20 +1002,13 @@ fn required_hub_block(
     choose_hub_block(fleet)
 }
 fn choose_hub_block(fleet: &mut String) -> Result<crate::cloudflare::files::HubBlock> {
-    loop {
-        let path = ask(
-            "Hub block file",
-            "hub.toml",
-            |s| expand_path(s).is_file(),
-            "Choose the hub block written by veg cloudflare setup.",
-        )?;
-        match crate::cloudflare::files::read_block(&expand_path(&path)) {
-            Ok(block) if use_hub_fleet(&block, fleet)? => return Ok(block),
-            Ok(_) => (), // No returns to this file prompt, retaining the Step 1 ID.
-            Err(error) => note("Choose a hub block", error)?,
-        }
+    let block = crate::cloudflare::inline(Some(fleet), &[])?;
+    if !use_hub_fleet(&block, fleet)? {
+        return Err("fleet mismatch".into());
     }
+    Ok(block)
 }
+
 fn check_hub_fleet(block: Option<&crate::cloudflare::files::HubBlock>, fleet: &str) -> Result<()> {
     if block.is_some_and(|block| block.fleet_id == fleet) {
         Ok(())
@@ -1128,6 +1418,7 @@ fn quit(config: &InstallConfig, out: &Path, save: Option<&Path>) -> Result<()> {
             display_path(&path)
         );
     }
+    crate::cloudflare::inline_recovery();
     prompt(|| cliclack::outro_cancel(message))
 }
 fn change_answer(
@@ -1229,6 +1520,7 @@ pub(super) fn run(
     fleet_mode: bool,
     device: Option<&Path>,
     erased: bool,
+    setup_args: &[String],
 ) -> Result<()> {
     if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
         return Err("Guided setup needs a terminal. Pass --iso, --config and --out for non-interactive use.".into());
@@ -1245,9 +1537,9 @@ pub(super) fn run(
     note(
         "Welcome",
         if fleet_mode {
-            "Create the installer for a whole fleet: one stick installs every machine.\nIt will hold secrets: treat the ISO and the stick like a password until you scrub it.\nYou will need: owner public keys, Wi-Fi details if not Ethernet, disk rules if the machines are not blank, and the Cloudflare settings from veg cloudflare setup.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
+            "Create the installer for a whole fleet: one stick installs every machine.\nIt will hold secrets: treat the ISO and the stick like a password until you scrub it.\nYou will need: owner public keys, Wi-Fi details if not Ethernet, disk rules if the machines are not blank, and a Cloudflare domain. Cloudflare setup runs here on your computer.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
         } else {
-            "Create a personal copy of the generic ISO for ONE machine.\nIt may hold secrets: treat the resulting stick like a password until installed.\nYou will need: an owner public key, the target disk's serial or model if not using a blank disk, Wi-Fi details, and for a hub the private hub block from veg cloudflare setup.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
+            "Create a personal copy of the generic ISO for ONE machine.\nIt may hold secrets: treat the resulting stick like a password until installed.\nYou will need: an owner public key, the target disk's serial or model if not using a blank disk, Wi-Fi details, and for a hub a Cloudflare domain. Cloudflare setup runs here.\nUse arrows to choose, Enter to continue, Ctrl-C to cancel."
         },
     )?;
     let mut fleet = if fleet_mode {
@@ -1278,28 +1570,11 @@ pub(super) fn run(
         target: target_for(None, fleet_mode)?,
     };
     let initial_network = network(None)?;
-    let mut imported_hub = if let Some(f) = &mut fleet {
-        Some(required_hub_block(None, &mut f.id)?)
+    let initial_cloudflare = None;
+    let initial_adoption = if initial_machine.role == Role::Node {
+        Some(adoption(None)?)
     } else {
         None
-    };
-    let (initial_cloudflare, initial_adoption) = if initial_machine.role == Role::Hub {
-        (
-            if fleet_mode {
-                Some(
-                    imported_hub
-                        .as_ref()
-                        .ok_or("missing hub block")?
-                        .cloudflare
-                        .clone(),
-                )
-            } else {
-                cloudflare(None)?
-            },
-            None,
-        )
-    } else {
-        (None, Some(adoption(None)?))
     };
     let mut config = assemble(
         initial_machine,
@@ -1310,6 +1585,43 @@ pub(super) fn run(
         initial_adoption,
     )?;
     let (mut iso, mut out, mut save) = files_for(&config, iso, out, None, device, fleet_mode)?;
+    if let Some(path) = device {
+        super::device::preflight(path, Some(&iso))?;
+    }
+    if device.is_none() {
+        if fs::symlink_metadata(&out).is_ok() {
+            return Err("Output already exists; choose a new path.".into());
+        }
+        tempfile::NamedTempFile::new_in(super::parent(&out))
+            .map_err(|_| "output directory is not writable")?;
+    }
+    let preflight_text = Zeroizing::new(
+        if let Some(f) = &fleet {
+            toml::to_string(&fleet_profile(&config, f))
+        } else {
+            toml::to_string(&config)
+        }
+        .map_err(|_| "Could not encode config.")?,
+    );
+    super::preflight_config(&preflight_text, fleet_mode)?;
+    let mut imported_hub = if config.machine.role == Role::Hub {
+        let mut owner_setup_args = setup_args.to_vec();
+        if !owner_setup_args.iter().any(|v| v == "--hub-user") {
+            owner_setup_args.extend(["--hub-user".into(), config.owner.username().into()]);
+        }
+        let block =
+            crate::cloudflare::inline(fleet.as_ref().map(|f| f.id.as_str()), &owner_setup_args)?;
+        if let Some(f) = &mut fleet
+            && !use_hub_fleet(&block, &mut f.id)?
+        {
+            return Err("fleet mismatch".into());
+        }
+        config.cloudflare = Some(block.cloudflare.clone());
+        Some(block)
+    } else {
+        None
+    };
+
     loop {
         config.validate()?;
         let mut body = review(&config, &iso, &out, save.as_deref());
@@ -1465,6 +1777,7 @@ pub(super) fn run(
     }
     // Once saved, all later errors (including Ctrl-C) identify the reusable config.
     let result = (|| {
+        let next;
         if let Some(f) = &fleet {
             check_hub_fleet(imported_hub.as_ref(), &f.id).map_err(|e| e.to_string())?;
         }
@@ -1492,7 +1805,8 @@ pub(super) fn run(
                 },
                 prepared.is_err(),
             );
-            let (_dir, image) = prepared?;
+            let (_dir, image, prepared_next) = prepared?;
+            next = prepared_next;
             let mut spinner: Option<cliclack::ProgressBar> = None;
             let mut last_percent = 0;
             let written = super::device::write_image(
@@ -1551,16 +1865,15 @@ pub(super) fn run(
                 true,
             );
             let mut last_percent = 0;
-            let written =
-                super::personalize_text_with_progress(&iso, &text, &out, |done, total| {
-                    let percent = done * 100 / total.max(1);
-                    if let Some(bar) = &spinner {
-                        bar.set_position(percent);
-                    } else if percent >= last_percent + 25 {
-                        eprintln!("Writing and verifying: {percent}%");
-                        last_percent = percent;
-                    }
-                });
+            let written = super::personalize_text_deferred(&iso, &text, &out, |done, total| {
+                let percent = done * 100 / total.max(1);
+                if let Some(bar) = &spinner {
+                    bar.set_position(percent);
+                } else if percent >= last_percent + 25 {
+                    eprintln!("Writing and verifying: {percent}%");
+                    last_percent = percent;
+                }
+            });
             let message = if super::check_interrupted().is_err() {
                 "Writing cancelled"
             } else if written.is_err() {
@@ -1571,35 +1884,39 @@ pub(super) fn run(
                 "Personal ISO written and verified"
             };
             finish_progress(spinner, message, written.is_err());
-            written?;
+            let (_, prepared_next) = written?;
+            next = prepared_next;
         }
-        if fleet_mode {
-            let first = if device.is_some() {
-                "Unplug the stick and boot the hub machine from it first, in UEFI mode.".into()
-            } else {
-                let file = terminal_text(&out.file_name().unwrap_or_default().to_string_lossy());
-                let write = if save.is_some() {
-                    format!(
-                        "Write {file} to ONE USB stick with a disk imager or dd, or run the command printed at the end. Check the device name twice: the stick is overwritten."
-                    )
+        if next.is_none() {
+            if fleet_mode {
+                let first = if device.is_some() {
+                    "Unplug the stick and boot the hub machine from it first, in UEFI mode.".into()
                 } else {
-                    format!(
-                        "Write {file} to ONE USB stick with a disk imager or dd. Check the device name twice: the stick is overwritten."
-                    )
+                    let file =
+                        terminal_text(&out.file_name().unwrap_or_default().to_string_lossy());
+                    let write = if save.is_some() {
+                        format!(
+                            "Write {file} to ONE USB stick with a disk imager or dd, or run the command printed at the end. Check the device name twice: the stick is overwritten."
+                        )
+                    } else {
+                        format!(
+                            "Write {file} to ONE USB stick with a disk imager or dd. Check the device name twice: the stick is overwritten."
+                        )
+                    };
+                    format!("{write}\nBoot the machine you want as the hub first, in UEFI mode.")
                 };
-                format!("{write}\nBoot the machine you want as the hub first, in UEFI mode.")
-            };
-            let f = fleet.as_ref().ok_or("Missing fleet answers")?;
-            note("Next steps", format!("{first}\nThen boot every other machine from the same stick.\nNodes wait in the hub until you approve them with your passkey.\nNever write this image to a second stick: it would try to become another hub.\nJoin credential expires {}.\nAfter the last install, run veg iso scrub on the stick. Until then it holds the join credential and any Wi-Fi passphrase, even after they expire.", super::utc_date(f.created_at + u64::from(f.days) * 86400))).map_err(|e| e.to_string())?;
-        } else if device.is_some() {
-            note("Next steps", format!("Boot {} from this stick in UEFI mode.\nKeep the stick private until the install has finished.", config.machine.hostname)).map_err(|e| e.to_string())?;
-        } else {
-            let command = if save.is_some() {
-                ", or run the command printed at the end"
+                let f = fleet.as_ref().ok_or("Missing fleet answers")?;
+                note("Next steps", format!("{first}\nThen boot every other machine from the same stick.\nNodes wait in the hub until you approve them with your passkey.\nNever write this image to a second stick: it would try to become another hub.\nJoin credential expires {}.\nAfter the last install, run veg iso scrub on the stick. Until then it holds the join credential and any Wi-Fi passphrase, even after they expire.", super::utc_date(f.created_at + u64::from(f.days) * 86400))).map_err(|e| e.to_string())?;
+            } else if device.is_some() {
+                note("Next steps", format!("Boot {} from this stick in UEFI mode.\nKeep the stick private until the install has finished.", config.machine.hostname)).map_err(|e| e.to_string())?;
             } else {
-                ""
-            };
-            note("Next steps", format!("Write {} to a USB stick with a disk imager or dd{command}.\nCheck the device name twice: the stick is overwritten.\nBoot {} from it in UEFI mode.\nKeep the stick private until the install has finished.", terminal_text(&out.file_name().unwrap_or_default().to_string_lossy()), config.machine.hostname)).map_err(|e| e.to_string())?;
+                let command = if save.is_some() {
+                    ", or run the command printed at the end"
+                } else {
+                    ""
+                };
+                note("Next steps", format!("Write {} to a USB stick with a disk imager or dd{command}.\nCheck the device name twice: the stick is overwritten.\nBoot {} from it in UEFI mode.\nKeep the stick private until the install has finished.", terminal_text(&out.file_name().unwrap_or_default().to_string_lossy()), config.machine.hostname)).map_err(|e| e.to_string())?;
+            }
         }
         prompt(|| {
             cliclack::outro(if fleet_mode {
@@ -1615,6 +1932,9 @@ pub(super) fn run(
                 "\nTo write the stick from this computer, replace /dev/sdX with its device name:"
             );
             println!("{}", saved_device_command(&iso, path));
+        }
+        if let Some(next) = next {
+            println!("{}", next.as_str());
         }
         Ok(())
     })();
@@ -1692,9 +2012,12 @@ fn fleet_settings(current: Option<&FleetAnswers>) -> Result<FleetAnswers> {
         ),
     })
 }
-fn fleet_text(c: &InstallConfig, f: &FleetAnswers) -> Result<Zeroizing<String>> {
+fn fleet_profile(
+    c: &InstallConfig,
+    f: &FleetAnswers,
+) -> veg_common::install_config::fleet::FleetConfig {
     use veg_common::install_config::fleet::{FleetConfig, JoinCredential, Naming, Profile};
-    let fleet = FleetConfig {
+    FleetConfig {
         version: 2,
         fleet: Profile {
             id: f.id.clone(),
@@ -1705,18 +2028,17 @@ fn fleet_text(c: &InstallConfig, f: &FleetAnswers) -> Result<Zeroizing<String>> 
             owner_passkey: None,
             overrides: vec![],
         },
-        hub: Some(
-            c.cloudflare
-                .clone()
-                .ok_or("A fleet stick requires Cloudflare settings.")?,
-        ),
+        hub: c.cloudflare.clone(),
         claim: None,
         join: JoinCredential {
             secret: f.secret.clone(),
             expires_at: f.created_at + u64::from(f.days) * 86400,
             use_cap: f.cap,
         },
-    };
+    }
+}
+fn fleet_text(c: &InstallConfig, f: &FleetAnswers) -> Result<Zeroizing<String>> {
+    let fleet = fleet_profile(c, f);
     fleet.validate()?;
     toml::to_string_pretty(&fleet)
         .map(Zeroizing::new)
@@ -1739,6 +2061,7 @@ fn quit_fleet(c: &InstallConfig, f: &FleetAnswers, out: &Path, save: Option<&Pat
     } else {
         "Setup cancelled. Nothing was written.".into()
     };
+    crate::cloudflare::inline_recovery();
     prompt(|| cliclack::outro_cancel(message))
 }
 #[cfg(test)]
@@ -1885,6 +2208,69 @@ mod tests {
         assert!(!output_ok(link.to_str().unwrap()));
         assert!(output_ok(dir.path().join("new").to_str().unwrap()));
         assert!(!expand_path("~/test").starts_with("~"));
+    }
+
+    #[test]
+    fn dedicated_key_creation_and_reuse_in_tempdir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let temp = tempfile::tempdir().unwrap();
+        let ssh_dir = temp.path().join(".ssh");
+
+        // 1. Initial check: no key exists
+        assert_eq!(check_existing_dedicated_key(&ssh_dir).unwrap(), None);
+
+        // 2. Generation with invalid binary fails cleanly with prerequisite error
+        let err =
+            perform_dedicated_key_generation(&ssh_dir, "nonexistent-ssh-keygen-bin-xyz", true)
+                .unwrap_err();
+        assert!(err.to_string().contains("ssh-keygen"));
+
+        // 3. Generation with platform ssh-keygen succeeds in tempdir
+        let pub_key = perform_dedicated_key_generation(&ssh_dir, "ssh-keygen", true).unwrap();
+        assert!(pub_key.starts_with("ssh-ed25519 "));
+        assert!(public_key(&pub_key).is_ok());
+
+        let priv_path = ssh_dir.join("id_ed25519_vegetableos");
+        let pub_path = ssh_dir.join("id_ed25519_vegetableos.pub");
+        assert!(priv_path.exists());
+        assert!(pub_path.exists());
+
+        // Check restrictive permissions
+        let priv_mode = fs::metadata(&priv_path).unwrap().permissions().mode() & 0o777;
+        let pub_mode = fs::metadata(&pub_path).unwrap().permissions().mode() & 0o777;
+        let dir_mode = fs::metadata(&ssh_dir).unwrap().permissions().mode() & 0o777;
+        assert_eq!(priv_mode, 0o600);
+        assert_eq!(pub_mode, 0o644);
+        assert_eq!(dir_mode, 0o700);
+
+        install_dedicated_key_identity(&ssh_dir).unwrap();
+        let config = fs::read_to_string(ssh_dir.join("config")).unwrap();
+        assert!(
+            config.contains(
+                "Host veg-hub-*\n    IdentityFile ~/.ssh/id_ed25519_vegetableos\nHost *\n"
+            )
+        );
+        install_dedicated_key_identity(&ssh_dir).unwrap();
+        assert_eq!(config, fs::read_to_string(ssh_dir.join("config")).unwrap());
+        // 4. Overwrite protection: calling generation again refuses to overwrite
+        let err = perform_dedicated_key_generation(&ssh_dir, "ssh-keygen", true).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("already exists; refusing to overwrite")
+        );
+
+        // 5. Existing key detection returns the generated public key
+        let existing = check_existing_dedicated_key(&ssh_dir).unwrap();
+        assert_eq!(existing, Some(pub_key));
+
+        // 6. Partial key refusal: remove pub file, leaves only private key
+        fs::remove_file(&pub_path).unwrap();
+        let err = check_existing_dedicated_key(&ssh_dir).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("already exists; refusing to overwrite")
+        );
     }
     /// Test-only PTY entry point used by scripts/record-config-wizard.py.
     #[test]

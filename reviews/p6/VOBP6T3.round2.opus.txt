@@ -1,0 +1,58 @@
+**Not a clean review.** Round 1's security properties all still hold. Every round 1 finding got a fix, but the M1 fix (automatic reconnection) has three new Medium bugs, plus a few Low issues. The manual fleet session is still outstanding.
+
+**What ran** (locally on this checkout, at 53dd021):
+- `CARGO_INCREMENTAL=0 cargo test -p veg-hub --locked --offline`: 54 passed.
+- `pnpm --filter ./apps/ui test`: 48 passed across 11 files.
+
+Everything else comes from reading `git diff 4447388 53dd021`.
+
+## The security properties from round 1 still hold
+- **Owner-only:** the relay is still mounted behind Access plus the passkey session. It still refuses any `Authorization` header, any query string, and requests with no `Identity` (`opencode_proxy.rs:200-208`). The mounted-router tests still pass. The per-owner budgets (4 requests, 2 streams) only add limits.
+- **Exact allowlist, no `/config`:** `allowed` and `valid_body` are unchanged. The new `?limit=50` is added by the guest helper itself, only to the already-validated `/message` path (`channel.py:19`). Callers still can't send a query.
+- **Inert rendering:** role labels and tool names go through `visibleText` and render as React text. `dir="auto"` and `unicode-bidi: isolate` apply to both content and `<summary>`. No HTML path was added.
+- **No approval path:** reconnect and history only fetch fixed `/owner/assistant/*` URLs, and the test still checks that every fetch stays under that prefix (`-chat.test.tsx:109`).
+- **Relay fixes:** the stall, cap, backpressure and status-mapping fixes are confirmed by the new fake-upstream tests. The channel's disconnect detection is covered in `test_channel.py`.
+
+## Medium
+
+**M1. Routine stream rotation shows an error and keeps the reconnect delay at its 30 s maximum** (`-chat.tsx:194-196`, `:173`)
+- The hub's 4 MiB cap always ends `/event` with an error (`opencode_proxy.rs:364`). The 240 s `timeout_global` most likely does too, because the hub's timer starts a few milliseconds before the channel's.
+- The browser sees that as a failed read, so `connect()` lands in `catch`. Two things go wrong:
+  - `setError` shows the alert "Chat request failed. Please try again." (`role="alert"`) on every rotation, about every 4 minutes. Nothing clears it on a successful reconnect, because `setConnected(true)` never calls `setError("")`.
+  - `attempt = 0` only runs after a clean return, so errors never reset it. After about six rotations (roughly 24 minutes) every reconnect waits 30 s, and live events are missed for that long every 4 minutes.
+- **Fix:** if the stream was open for more than about 10 s, treat its end as normal whether or not it errored: reset `attempt` and skip the error. Clear the error on connect, and add a test where the stream errors.
+
+**M2. Stop is unavailable if the assistant is already working** (`-chat.tsx:97`, `:125`, `:189-190`, `:305`)
+- `working` starts as `false` and is only updated by `session.status` events, which arrive on transitions.
+- So if the owner opens the page, switches session, or reconnects after missing the "busy" transition while the assistant is mid-run, Stop stays disabled until the next transition.
+- Stop is the owner's only interrupt while the assistant is driving the fleet MCP. Round 1 had it always enabled, so this is a regression.
+- **Fix:** derive `working` from history (the last assistant message has no `time.completed`), and/or keep Stop enabled whenever a session is selected. Aborting an idle session is harmless.
+
+**M3. Reloading history after a reconnect puts missed parts at the top and drops their fuller text** (`-chat.tsx:146-154`)
+- The merge is `[...historyRowsNotInCurrent, ...current]`. On first load that order is correct, because `current` only holds newer live events.
+- On reconnect, though, `current` holds the older transcript, so everything that happened during the gap gets prepended above it. The `.slice(-200)` then trims the wrong end.
+- For parts already in `current`, only `role` is taken from the snapshot, so a part that was mid-stream when the connection dropped keeps its text without the deltas that arrived during the gap.
+- This hurts transcript integrity on the very screen the owner uses to see what the assistant did.
+- **Fix:** rebuild the list in history order, with any live-only parts after it, and take the snapshot's text when it is newer or longer. Add a test with a reconnect after a gap.
+
+## Low
+
+**L1. The "Owner" label claims provenance the UI can't check** (`-chat.tsx:135`, `:188`; `-stream.ts:92`)
+- Any user-role message in the session is labelled Owner. That includes OpenCode's synthetic user messages (for example the automatic "continue" after compaction).
+- It also includes anything a process inside the guest posts to the unauthenticated loopback `:4096`. That needs guest code execution, since the recipe denies every tool except `fleet_*`.
+- **Fix:** skip parts marked `synthetic`, or relabel to "User message". Impact is limited, because approvals recompute the digest independently.
+
+**L2. Screen-reader noise** (`-chat.tsx:77-85`, `:271`)
+- Opening a session pushes up to 200 completed history parts into the polite live region at once, including the tool-state JSON that is collapsed visually.
+- The `role="status"` line also flips between "Connected" and "Reconnecting…" on every rotation.
+- **Fix:** only announce parts that complete after the page loads, leave tool JSON out of the announcement, and don't announce routine reconnects.
+
+**L3. Test gaps** (`-chat.test.tsx`)
+- The reconnect test only covers a stream that closes cleanly.
+- Nothing covers a stream that ends in an error, reset of the backoff counter, merge order on reconnect, or `working` when the page opens mid-run. These are the cases behind M1–M3.
+
+## Smaller notes (no action needed)
+- The renaming to "Operator assistant" / "Talk to the assistant" with the "OpenCode on ChatGPT" subtitle resolves round 1's M3, and no "Vej" is left in the chat UI.
+- The pinned 10 s heartbeat against the 90 s guest read timeout is sound.
+
+M1–M3 should be fixed before merge. The Low items can go in the same pass or a follow-up.

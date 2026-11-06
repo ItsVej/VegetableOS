@@ -1,0 +1,40 @@
+[Unit]
+Description=Hub fixed node control
+After=incus.service
+
+[Service]
+Type=exec
+User=root
+ExecStart=/usr/bin/veg-node control socket
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+UMask=0077
+NoNewPrivileges=yes
+# Root control can access host block devices; the sandbox does not limit devices.
+# Deterministic command validation selects the node-owned LV and pool.
+# Never inherit a private /dev namespace for receiver provisioning.
+PrivateDevices=no
+ProtectSystem=strict
+PrivateTmp=yes
+ProtectHome=yes
+ReadWritePaths=-/var/lib/vegetableos-hub-public -/var/lib/private /etc/vegetableos/publisher /etc/vegetableos/publisher-receivers /etc/ssh /etc/vegetableos/github /etc/systemd/system/multi-user.target.wants /etc/systemd/system/timers.target.wants /etc/vegetableos/broker /etc/vegetableos/egress/workspaces /var/lib/vegetableos /var/lib/vegetableos-egress /run/vegetableos /run/incus /run/lock/lvm -/run/lvm
+ReadOnlyPaths=/etc/ssh/sshd_config -/etc/ssh/sshd_config.d -/etc/ssh/vegetableos-owner.keys -/etc/ssh/vegetableos-jump.keys -/etc/ssh/ssh_host_rsa_key -/etc/ssh/ssh_host_ecdsa_key -/etc/ssh/ssh_host_ed25519_key
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+# LVM queries device state through udev netlink; Incus uses the local Unix socket.
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
+TimeoutStartSec=900
+RuntimeMaxSec=900
+MemoryMax=256M
+TasksMax=32

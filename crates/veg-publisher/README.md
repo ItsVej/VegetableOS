@@ -29,7 +29,7 @@ namespace/ownership, not a guessed numeric UID.
 Both commands lock that same file with a 60-second acquisition deadline. Never mount state,
 keys or configuration in a VM. Use a separate repo, ledger and socket per workspace.
 The service reads root-owned, non-secret 0644 configuration at
-`/etc/vegetableos/publisher/<workspace>.json`, with root-owned non-writable ancestors.
+`/etc/vegetableos/publisher-receivers/<workspace>.json`, with root-owned non-writable ancestors.
 Publication uses a separate root:root 0600 config (with `ledger` pointing to the
 root-owned fleet ledger) and root:root 0600 signing key.
 Provision a separate root-owned bare `publish_repo` outside the receiver’s state,
@@ -64,7 +64,7 @@ The receive process never opens the key. Configuration fields:
   "api_base": "https://api.github.com",
   "app_id": 1,
   "installation_id": 1,
-  "key": "/etc/vegetableos/publisher-app.pem"
+  "key": "/etc/vegetableos/github/publisher-app.pem"
 }
 ```
 
@@ -199,3 +199,155 @@ creating a canonical pending operation. It must never list an untrusted observat
 as an approval. Only the node-verified passkey over that canonical operation can
 authorise publishing. The publisher's independent staging and binding checks remain
 mandatory.
+
+## Repository binding (#VOBP9T52)
+
+On the hub's workspace row, **Connect repository** refreshes App discovery and
+lists installed repositories. **Prepare repository approval** creates a node
+operation; it does not enable anything. Review the repository ID, installation,
+default branch, workspace and both configuration digests in Approvals, then use
+the owner's passkey. The node repeats discovery before consuming the assertion
+and refuses metadata, configuration, previous binding or workspace identity drift.
+A different repository always needs a new explicit approval. Remote fleet nodes
+cannot bind: the App signing key and publication supervisor belong to the hub.
+Fleet and tenant MCP tools cannot bind or unbind.
+
+Binding on a hub with the workspace pool automatically creates a node-owned
+4 GiB thin LV `veg-workspaces/veg-publisher-<workspace>` tagged
+`vegetableos.publisher`, formats only that newly created LV as ext4, and mounts
+it at `/var/lib/private/vegetableos-publisher-<workspace>`. The approval binds
+pool, LV, size and a random filesystem UUID. A generated escaped-path `.mount` unit uses
+`/dev/veg-workspaces/veg-publisher-<workspace>` and is enabled for `local-fs.target`; both publisher
+units require this mount. The root-private `storage-<workspace>.json` descriptor in the GitHub directory
+is persisted and the existing control generator emits the mount unit and local-fs
+wants link at boot/reload. The control sandbox permits device-mapper access; no device or credential is exposed to a guest.
+
+On a hub without a pool, mount an empty dedicated persistent ext4, XFS or Btrfs
+filesystem of at most 4 GiB at that path before preparing approval (remove an
+empty `lost+found` if necessary). Its UUID is also bound. The initializer still
+checks capacity inside its DynamicUser namespace on every receiver start. Automatic storage also checks mounted MAJ:MIN against the exact LV device, never just a filesystem UUID.
+Missing, ambiguous, volatile or oversized filesystems fail closed.
+
+Receiver LVs are outside Incus's `custom_` and `virtual-machines_` prefixes,
+workspace deletion, snapshot and restore. They are never deleted by unbind.
+Pool admission reserves their full virtual ceilings conservatively in addition
+to allocated data; live pool data/metadata alerts include their allocations.
+Thin space is shared, so this is admission headroom, not a physical reservation.
+Destructive integration fixtures and pressure drills refuse retained receivers;
+reinstall refuses any target VG containing their name or tag, even inactive.
+Never use `incus storage delete workspaces` or remove the VG while retaining them.
+Export ledgers and move their backups off the disk before any manual removal.
+
+The node disables staging, initializes the root publication repository, writes
+separate exact configs, validates them, runs daemon-reload, starts
+`veg-publisher-init@<workspace>` to initialize state as the receiver, reloads
+again so the generator can resolve the newly created state alias/staging directory,
+and only then enables/starts `veg-publisher@<workspace>`. ExecStartPre repeats namespace,
+capacity, staging and ledger validation on every receiver start. Neither unit
+has network access. Unexpected orphan configs or repository state are refused,
+never repaired or adopted. An interrupted apply leaves a durable `binding-<workspace>.pending.json` in
+`/etc/vegetableos/github`; Canopy reports `needs recovery` / `apply_incomplete`.
+The last committed binding remains intact. Unbind does not need a live VM and
+is allowed during capture/restore barriers, but still requires an exact passkey.
+Deletion refuses a bound or pending repository. Missing workspace bindings are
+listed separately in Canopy for unbinding.
+
+The public receiver config is root:root 0644 at
+`/etc/vegetableos/publisher-receivers/<workspace>.json` (directory 0755).
+The separate root:root 0600 publication config stays at
+`/etc/vegetableos/publisher/<workspace>.json` (directory 0700), preserving the
+control generator and publication approval paths' private-file checks.
+`/var/lib/vegetableos/publisher/<workspace>.git` is root-owned 0700 with inert
+config/lock 0600. The receiver's 0700 state and staging repository, 0600
+config/lock and private ledger belong to systemd's receiver state owner; no
+numeric DynamicUser UID is guessed. The namespace initializer uses the real
+`/var/lib/private/...` path; ordinary staging uses systemd's alias. Publication
+uses the existing root fleet ledger. All state and configuration stay on the host.
+
+**Unbind repository** requires its own exact-operation passkey. It disables and
+stops staging and preserves configs, repositories and ledgers. Workspace readiness
+requires matching identity, exact validated configs, a validated publication
+repository, and an enabled, active receiver. App creation/installation alone is
+never workspace readiness. Readiness is exposed in owner start-work status and
+the workspace row; it does not claim that a push has succeeded.
+
+Direct guest transport and a Canopy publish button remain separate work. Use the
+[host-mediated bundle fallback](../../docs/runbooks/codex-live.md): commit to
+`agent/<task>` in the workspace, pull a bundle over the host Incus file channel,
+import it as that receiver inside its namespace, then stage over the private
+socket with `veg-publisher connect SOCKET`. Do not mount sockets, state, configs
+or keys in guests. Publication remains a separate root
+`veg-publisher publish CONFIG BINDING` operation. Immutable-commit, replay,
+workflow, remote-head and exact-operation passkey guards all still apply.
+Configure the [GitHub rulesets](../../docs/runbooks/github-org.md) before live
+publication. An ordinary owning-task branch can pass automatically; protected
+changes require a fresh exact publication approval. The App lacks workflows
+permission, so GitHub can still reject an approved workflow change.
+
+
+Canopy installs the signing key at `/etc/vegetableos/github/publisher-app.pem` and
+public App metadata at `/etc/vegetableos/github/publisher-app.json` (root:root 0600,
+directory 0700). Hosts using the old `/etc/vegetableos/publisher-app.pem` runbook
+must migrate on the hub before using Canopy: move the key to the new location,
+create metadata with `id`, `slug`, and
+`permissions: {"contents":"write","metadata":"read"}`, and update publisher configuration.
+Do not create a second App. Canopy detects the legacy key and shows migration guidance.
+
+The App deliberately lacks the `workflows` permission. GitHub rejects pushes
+touching `.github/workflows`. Refresh GitHub status explicitly after installation;
+polling uses only the local redacted inventory and shows its age. A failed refresh
+retains the last inventory and does not prove the credential is broken.
+
+### Interrupted binding recovery (root on the hub)
+
+1. Stop and disable `veg-publisher@NAME.service`. Back up the committed and pending
+   binding JSON, both configs, publication repository, receiver filesystem and
+   ledger exports. Do not print the App key or copy credentials into a guest.
+2. Inspect `binding-NAME.pending.json` and the journal for the initializer,
+   receiver and generated mount. Compare config bytes with the pending plan.
+   Never overwrite differing config bytes: archive unexpected state first.
+   A fresh passkey operation redoes discovery and all preconditions; equal fresh
+   configs (or the exact previous configs during rebind) are accepted on retry.
+3. If a first apply stopped before creating storage, fix the failed prerequisite,
+   archive/remove the pending marker only after verifying no receiver is running,
+   and prepare a fresh bind. Equal partial configs can remain. Archive a partial
+   publication repository if no pending marker will remain.
+4. If a new LV exists, **never rerun mkfs on it**. Verify its tag, thin pool, size
+   and `blkid` UUID against the pending parameters. If formatted and intact,
+   write/repair the root:root 0600 `storage-NAME.json` descriptor in
+   `/etc/vegetableos/github` containing only `storage_pool`, `storage_lv`,
+   `storage_bytes` and `storage_uuid` from the pending plan. Run daemon-reload,
+   start the generated escaped-path `.mount` unit, and verify capacity. Save the pending `parameters` as a root:root 0600 committed binding
+   with `enabled:false`, fsync the file and directory, then archive/remove pending.
+   Prepare a fresh bind and approve with a passkey. For an unformatted/invalid
+   partial LV, export any recoverable data and manually remove that exact LV and
+   mount unit instead; never format or adopt an unexpected existing LV.
+5. For failed rebind, retain the prior binding and storage UUID. Correct the mount
+   or service failure, archive/remove pending after backup and retry with a fresh
+   passkey; configs must equal either the old or freshly discovered exact plan.
+   If neither matches, archive both configs and restore their exact prior bytes
+   from the committed record before preparing. Never edit identity/digests to
+   bypass drift. A failed unbind can be retried with a fresh unbind approval.
+6. After success check both units and ledger coverage. Keep recovery backups.
+   A local restore never reverses GitHub writes.
+
+### Retention, same-name workspaces and upgrades
+
+A recreated workspace name cannot adopt the old incarnation's receiver or ledger.
+Unbind the old record (also available under missing workspaces), export the ledgers,
+and archive the configs, binding/pending records, root publication repository and
+receiver filesystem before preparing a binding for the replacement. After verifying
+backups, an operator may stop/disable the receiver and its mount, unmount it, remove
+its exact `storage-NAME.json` descriptor and run daemon-reload, and manually `lvremove veg-workspaces/veg-publisher-NAME`.
+Never remove the pool/VG. For manual storage, release it using its original storage
+procedure. No bind, unbind or workspace delete removes these retained artifacts.
+
+Before upgrading a hand-provisioned receiver, stop it and back up configs/ledgers.
+Move its public receiver config to `/etc/vegetableos/publisher-receivers/NAME.json`
+(root:root 0644, parent 0755). Keep the separate publication config under
+`/etc/vegetableos/publisher/NAME.json` (root:root 0600, parent 0700). Update its receiver
+ledger to the real private state path, verify its bounded UUID mount and run
+`systemctl daemon-reload`. Confirm ledger export includes it before removing the old
+copy. Do not blindly move a private config into the public directory: first separate
+receiver/publication roles per this README. Canopy refuses unknown leftovers; archive
+and reprovision them under a fresh passkey instead of silently adopting them.

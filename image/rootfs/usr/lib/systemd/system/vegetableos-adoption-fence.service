@@ -1,0 +1,15 @@
+[Unit]
+Description=Require the adoption firewall before binding the LAN socket
+Wants=vegetableos-adoption-config.service
+After=vegetableos-adoption-config.service
+Before=vegetableos-adoption.socket
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/sbin/nft list table inet veg_adoption
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+TimeoutStartSec=5

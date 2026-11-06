@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "name": "codex",
+  "version": "0.166.0",
+  "egress": [],
+  "ports": [],
+  "credential_types": [],
+  "skills": [],
+  "mcp": ["veg-mcp"],
+  "installer": "install.py",
+  "artifacts": [
+    {
+      "name": "codex-launch.py",
+      "url": null,
+      "sha256": "a377f4d72da507e687be5b68d25c66f190274c2bb9bbabf03d2adb2b80f2f17f"
+    },
+    {
+      "name": "codex.LICENSE",
+      "url": null,
+      "sha256": "d17f227e4df5da1600391338865ce0f3055211760a36688f816941d58232d8dc"
+    },
+    {
+      "name": "codex.NOTICE",
+      "url": null,
+      "sha256": "9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915"
+    },
+    {
+      "name": "codex.toml",
+      "url": null,
+      "sha256": "fe4dabb104d22a8abd4eb2becf3eb81ceada85ec0d93994806b23ac948de4c2f"
+    },
+    {
+      "name": "install.py",
+      "url": null,
+      "sha256": "c110eba1c0079eee9db3013f4f9c753d42ae64c920e5239d5342fd64e684fc0f"
+    },
+    {
+      "name": "codex-0.166.0-linux-x64.tgz",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.166.0-linux-x64.tgz",
+      "sha256": "cbc00a26d3d0e2ceefc4be8891f8a81ef1e349b3b175bc0ae308762bc001fd93"
+    },
+    {
+      "name": "test_codex.py",
+      "url": null,
+      "sha256": "aaff406ab40c07b74f6eee77af551d050f0844266a279b2edff47ebced9e22e5"
+    }
+  ],
+  "licenses": [
+    {
+      "component": "codex",
+      "license": "Apache-2.0"
+    }
+  ],
+  "runtime": null
+}

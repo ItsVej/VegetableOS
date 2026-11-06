@@ -113,7 +113,15 @@ pub fn run(args: &[String]) -> Result<(), String> {
     if !out.starts_with(&target) {
         return Err(format!("ISO output must be inside {}", target.display()));
     }
-    super::image::run(&["--tag".into(), image.into()])?;
+    if image.starts_with("ghcr.io/itsvej/vegetableos@sha256:") {
+        let digest = image.trim_start_matches("ghcr.io/itsvej/vegetableos@sha256:");
+        if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("invalid image digest".into());
+        }
+        execute(Command::new("docker").args(["pull", image]))?;
+    } else {
+        super::image::run(&["--tag".into(), image.into()])?;
+    }
     let owner = format!("{}:{}", id("-u")?, id("-g")?);
     let [mut save, mut create, mut build] = commands(image, &out, &owner);
     execute(&mut save)?;

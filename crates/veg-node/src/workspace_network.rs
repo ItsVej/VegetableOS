@@ -1,0 +1,359 @@
+//! Decision 65: fixed owner-control verbs only; never exposed through either MCP.
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{fs, path::PathBuf};
+#[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Policy {
+    pub other_workspaces: bool,
+    pub local_network: bool,
+    pub internet: bool,
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Request {
+    pub workspace: String,
+    pub policy: Policy,
+    pub control_addresses: Vec<std::net::Ipv4Addr>,
+}
+#[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Grant {
+    pub policy: Policy,
+    pub control_addresses: Vec<std::net::Ipv4Addr>,
+}
+fn valid_controls(addresses: &[std::net::Ipv4Addr]) -> bool {
+    !addresses.is_empty()
+        && addresses.len() <= 256
+        && addresses.iter().all(|ip| {
+            !ip.is_unspecified() && !ip.is_multicast() && !ip.is_loopback() && !ip.is_broadcast()
+        })
+}
+/// Root derives these from its own hub configuration, never from browser JSON,
+/// DNS, mDNS, the Assistant or guest input. Include the pinned adoption bind even
+/// if it is currently absent from the NIC (the socket uses `FreeBind`).
+pub(crate) fn control_addresses() -> Result<Value, String> {
+    if fs::read_to_string("/etc/vegetableos/role")
+        .map_err(|e| e.to_string())?
+        .trim()
+        != "hub"
+    {
+        return Err("hub only".into());
+    }
+    let mut addresses = std::collections::BTreeSet::new();
+    let interfaces: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/ip",
+        &["-json", "-4", "address", "show", "scope", "global"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    for interface in interfaces.as_array().ok_or("invalid host addresses")? {
+        for info in interface["addr_info"]
+            .as_array()
+            .ok_or("invalid interface addresses")?
+        {
+            let ip: std::net::Ipv4Addr = info["local"]
+                .as_str()
+                .ok_or("missing host IP")?
+                .parse()
+                .map_err(|_| "invalid host IP")?;
+            addresses.insert(ip);
+        }
+    }
+    let config = std::path::Path::new("/var/lib/vegetableos/adoption.json");
+    crate::init::safe_path(config)?;
+    match fs::read(config) {
+        Ok(bytes) => {
+            let config: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let bind: std::net::SocketAddr = config["listen"]
+                .as_str()
+                .ok_or("missing adoption bind")?
+                .parse()
+                .map_err(|_| "invalid adoption bind")?;
+            if let std::net::IpAddr::V4(ip) = bind.ip() {
+                addresses.insert(ip);
+            }
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    let addresses: Vec<_> = addresses.into_iter().collect();
+    if !valid_controls(&addresses) {
+        return Err("hub control addresses unavailable".into());
+    }
+    Ok(json!({"addresses":addresses}))
+}
+fn path(name: &str) -> PathBuf {
+    #[cfg(test)]
+    if let Some(root) = crate::panic::test_root() {
+        return root.join(format!("network/{name}.json"));
+    }
+    PathBuf::from("/etc/vegetableos/egress/workspaces/network").join(format!("{name}.json"))
+}
+pub(crate) fn read(name: &str) -> Result<Policy, String> {
+    Ok(read_grant(name)?.policy)
+}
+fn read_grant(name: &str) -> Result<Grant, String> {
+    crate::workspace::validate_name(name)?;
+    let file = path(name);
+    safe(&file)?;
+    match fs::read(file) {
+        Ok(bytes) => {
+            let grant: Grant = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            if grant.policy != Policy::default() && !valid_controls(&grant.control_addresses) {
+                return Err("invalid persisted hub controls".into());
+            }
+            Ok(grant)
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Grant::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn safe(file: &std::path::Path) -> Result<(), String> {
+    #[cfg(test)]
+    if crate::panic::test_root().is_some() {
+        return Ok(());
+    }
+    crate::init::safe_path(file)
+}
+pub(crate) fn policies() -> Result<Vec<(String, Grant)>, String> {
+    crate::workspace::allocations()?
+        .into_iter()
+        .map(|(name, ip)| Ok((ip, read_grant(&name)?)))
+        .collect()
+}
+pub(crate) fn forget(name: &str) -> Result<(), String> {
+    crate::workspace::validate_name(name)?;
+    let file = path(name);
+    safe(&file)?;
+    match fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+pub(crate) fn show(name: &str) -> Result<Value, String> {
+    let grant = read_grant(name)?;
+    let policy = grant.policy;
+    let address = crate::workspace::allocations()?
+        .into_iter()
+        .find(|(n, _)| n == name)
+        .ok_or("workspace reservation missing")?
+        .1;
+    Ok(
+        json!({"workspace":name,"policy":policy,"rules":crate::net::network_policy(&address, policy, &grant.control_addresses)}),
+    )
+}
+pub(crate) fn apply(body: &str) -> Result<Value, String> {
+    let request: Request = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    crate::workspace::validate_name(&request.workspace)?;
+    crate::panic::allow_operations()?;
+    let instance =
+        crate::workspace::get_instance(&request.workspace)?.ok_or("workspace missing")?;
+    crate::workspace::validate_instance(&instance, &request.workspace)?;
+    if !valid_controls(&request.control_addresses) {
+        return Err("hub control addresses required".into());
+    }
+    let previous = read_grant(&request.workspace)?;
+    let address = crate::workspace::allocations()?
+        .into_iter()
+        .find(|(n, _)| n == &request.workspace)
+        .ok_or("workspace reservation missing")?
+        .1;
+    crate::net::check_network_candidate(&address, request.policy, &request.control_addresses)?;
+    // Stop before persistence: an interrupted update cannot leave a running guest
+    // with a policy broader than the durable setting. Start reapplies the fence.
+    if instance["status_code"] != 102 {
+        crate::workspace::stop_bounded(&request.workspace, &mut crate::workspace::command)?;
+    }
+    audit(&request.workspace, previous.policy, request.policy)?;
+    let file = path(&request.workspace);
+    safe(&file)?;
+    fs::create_dir_all(file.parent().ok_or("network directory missing")?)
+        .map_err(|e| e.to_string())?;
+    crate::init::write_changed(
+        &file,
+        &serde_json::to_string(&Grant {
+            policy: request.policy,
+            control_addresses: request.control_addresses,
+        })
+        .map_err(|e| e.to_string())?,
+        0o600,
+        false,
+    )?;
+    install_or_restore(crate::net::ensure, || {
+        crate::init::write_changed(
+            &file,
+            &serde_json::to_string(&previous).map_err(|e| e.to_string())?,
+            0o600,
+            false,
+        )
+        .map(|_| ())
+    })?;
+    Ok(json!({"workspace":request.workspace,"policy":request.policy,"restart_required":true}))
+}
+fn install_or_restore(
+    mut install: impl FnMut() -> Result<(), String>,
+    restore: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    if let Err(error) = install() {
+        restore()?;
+        install().map_err(|recovery| format!("network update failed: {error}; restored settings but fence recovery failed: {recovery}"))?;
+        return Err(format!(
+            "network update failed; previous settings restored: {error}"
+        ));
+    }
+    Ok(())
+}
+fn audit(name: &str, previous: Policy, next: Policy) -> Result<(), String> {
+    use veg_common::ledger::Ledger;
+
+    let node =
+        crate::approve::node_identity(std::path::Path::new("/var/lib/vegetableos/tls/local.json"))?;
+    audit_to(
+        &mut Ledger::open(std::path::Path::new(veg_common::ledger::DEFAULT_PATH))?,
+        &node,
+        name,
+        previous,
+        next,
+    )
+}
+fn audit_to(
+    ledger: &mut veg_common::ledger::Ledger,
+    node: &str,
+    name: &str,
+    previous: Policy,
+    next: Policy,
+) -> Result<(), String> {
+    use veg_common::ledger::{DecisionOutcome, Payload, RuleCode, Trust};
+    let bits = |p: Policy| {
+        format!(
+            "{}{}{}",
+            u8::from(p.other_workspaces),
+            u8::from(p.local_network),
+            u8::from(p.internet)
+        )
+    };
+    let detail = format!("network-{}-to-{}", bits(previous), bits(next));
+    ledger.append(
+        node,
+        "owner-session",
+        Trust::Trusted,
+        Payload::Decision {
+            task: name.into(),
+            outcome: DecisionOutcome::Allow,
+            rule: RuleCode::WithinPolicy,
+            detail: Some(detail),
+            reservation: None,
+            request: "workspace-network".into(),
+            operation_digest: None,
+        },
+        None,
+    )?;
+    Ok(())
+}
+#[test]
+fn defaults_persistence_and_removal() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    assert_eq!(read("demo").unwrap(), Policy::default());
+    fs::create_dir_all(path("demo").parent().unwrap()).unwrap();
+    let policy = Policy {
+        other_workspaces: true,
+        local_network: true,
+        internet: true,
+    };
+    fs::write(
+        path("demo"),
+        serde_json::to_vec(&Grant {
+            policy,
+            control_addresses: vec!["192.168.1.2".parse().unwrap()],
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(read("demo").unwrap(), policy);
+    assert!(read("../demo").is_err());
+    forget("demo").unwrap();
+    assert_eq!(read("demo").unwrap(), Policy::default());
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[test]
+fn network_audit_retains_both_settings() {
+    use std::os::unix::fs::MetadataExt;
+    use veg_common::ledger::{Ledger, Payload};
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let meta = fs::metadata(dir.path()).unwrap();
+    let mut ledger = Ledger::open_owned(
+        &dir.path().join("private/events.sqlite"),
+        (meta.uid(), meta.gid()),
+    )
+    .unwrap();
+    let on = Policy {
+        other_workspaces: false,
+        local_network: false,
+        internet: true,
+    };
+    audit_to(&mut ledger, "node", "demo", Policy::default(), on).unwrap();
+    audit_to(&mut ledger, "node", "demo", on, Policy::default()).unwrap();
+    let rows = ledger
+        .records_for_day(
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs()
+                / 86400,
+        )
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, expected) in rows
+        .into_iter()
+        .zip(["network-000-to-001", "network-001-to-000"])
+    {
+        let Payload::Decision {
+            detail: Some(detail),
+            request,
+            ..
+        } = row.data
+        else {
+            panic!("missing decision");
+        };
+        assert_eq!(request, "workspace-network");
+        assert_eq!(detail, expected);
+    }
+}
+
+#[test]
+fn failed_install_restores_previous_grant_before_reapplying() {
+    use std::cell::RefCell;
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("grant.json");
+    fs::write(&file, "new").unwrap();
+    let calls = RefCell::new(Vec::new());
+    let error = install_or_restore(
+        || {
+            let state = fs::read_to_string(&file).unwrap();
+            calls.borrow_mut().push(state.clone());
+            if state == "new" {
+                Err("nft refused".into())
+            } else {
+                Ok(())
+            }
+        },
+        || fs::write(&file, "previous").map_err(|e| e.to_string()),
+    )
+    .unwrap_err();
+    assert!(error.contains("previous settings restored"));
+    assert_eq!(*calls.borrow(), ["new", "previous"]);
+    assert_eq!(fs::read_to_string(file).unwrap(), "previous");
+}
+#[test]
+fn show_does_not_wait_for_a_workspace_operation() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let _guard = crate::workspace::operation_lock().unwrap();
+    let result = crate::panic::dispatch(&["workspace-network-show".into(), "demo".into()]);
+    assert_eq!(result.unwrap_err(), "workspace reservation missing");
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}

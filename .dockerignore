@@ -1,6 +1,11 @@
 # Explicit allow-list: image assets, bootstrap/installer sources and tunnel templates.
 *
 !image/
+!image/rootfs/usr/lib/systemd/system/vegetableos-ledger-migrate.service
+# Includes the Vej unit and its image checks.
+!image/rootfs/usr/lib/systemd/system/veg-vej.service
+!image/rootfs/usr/lib/systemd/system/vegetableos-vej-export*
+!image/rootfs/usr/lib/sysusers.d/vegetableos-vej.conf
 !Cargo.toml
 !Cargo.lock
 !rust-toolchain.toml
@@ -11,6 +16,13 @@ crates/*/*
 !crates/**/Cargo.toml
 !crates/**/src/
 !crates/**/src/**
+!catalog/
+catalog/*
+!catalog/mcp/
+catalog/mcp/*
+!catalog/mcp/catalog.json
+!catalog/mcp/reference.py
+# Production include_str! sources outside src/.
 !xtask/
 xtask/*
 !xtask/Cargo.toml
@@ -22,18 +34,29 @@ deploy/*
 !deploy/cloudflared/ssh.yml
 !deploy/cloudflared/vegetableos-cloudflared.service
 !deploy/cliproxyapi/
+!deploy/workspace-clis/
 !deploy/smokescreen/
+!deploy/garm/
 !templates/
 templates/*
 !templates/ubuntu-26.04/
 templates/ubuntu-26.04/*
 !templates/ubuntu-26.04/t3-provision.sh
-
-# Personal answers, ISOs and private staging files must never enter a generic
-# image context, even from an otherwise allowed source/rootfs directory.
-**/vegos.toml
-**/*.iso
-**/.tmp*
+!templates/ubuntu-26.04/t3-connect.sh
+!templates/ubuntu-26.04/t3-login.sh
+!templates/ubuntu-26.04/fleet-instructions.py
+!templates/ubuntu-26.04/t3-service.env
+!recipes/
+recipes/*
+!recipes/rakazo/
+recipes/rakazo/*
+!recipes/rakazo/manifest.json
+!releases/
+releases/*
+!releases/keys.json
+!policy/
+policy/*
+!policy/workflows.json
 
 # Public PWA source and pinned workspace metadata for the static build stage.
 !package.json
@@ -52,3 +75,24 @@ apps/ui/dist
 apps/ui/.env
 apps/ui/.env.*
 apps/ui/**/node_modules
+
+# Personal answers, ISOs and private staging files must never enter a generic
+# image context, even from an otherwise allowed source/rootfs directory.
+# Keep this block last: the last matching rule wins.
+**/vegos.toml
+**/*.iso
+**/.tmp*
+
+!templates/runner/
+templates/runner/*
+!templates/runner/lifecycle.py
+!templates/runner/host-egress.py
+!templates/runner/controller.py
+!templates/runner/hub-check.py
+!templates/runner/provider.sh
+!templates/runner/github-endpoints.json
+!templates/runner/install-host.sh
+!templates/runner/veg-garm-runner.service
+!templates/runner/veg-runner-sweep.service
+!templates/runner/veg-runner-sweep.timer
+!templates/runner/veg-runner-egress@.service

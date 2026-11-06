@@ -40,6 +40,10 @@ pub struct Handoff {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct State {
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub disk_serial: String,
     pub fleet_id: String,
     pub hub_public_key: String,
     pub owner_passkey: Option<OwnerPin>,
@@ -110,6 +114,16 @@ impl Handoff {
         }
         config.machine.role = if hub { Role::Hub } else { Role::Node };
         let state = State {
+            model: model
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(256)
+                .collect(),
+            disk_serial: serial
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(256)
+                .collect(),
             fleet_id: c.fleet.id.clone(),
             hub_public_key: public,
             owner_passkey: c.fleet.owner_passkey.clone(),

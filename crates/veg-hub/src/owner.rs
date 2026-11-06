@@ -5,7 +5,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     middleware::Next,
     response::{IntoResponse, Response},
-    routing::post,
+    routing::{get, post},
 };
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD as B64};
 use serde::Deserialize;
@@ -27,14 +27,26 @@ pub struct Identity {
     sub: String,
     email: String,
 }
+/// RFC 7519 allows `aud` as one string or an array. Cloudflare Access sends an array for
+/// browser sign-ins and a single string for service tokens (observed on the live hub).
+#[derive(Deserialize, PartialEq)]
+#[serde(untagged)]
+enum Audience {
+    One(String),
+    Many(Vec<String>),
+}
 #[derive(Deserialize)]
 struct Claims {
-    aud: Vec<String>,
+    aud: Audience,
     iss: String,
     exp: u64,
     #[serde(default)]
     nbf: u64,
+    #[serde(default)]
     email: String,
+    #[serde(default)]
+    common_name: String,
+    #[serde(default)]
     sub: String,
 }
 #[derive(Default)]
@@ -52,6 +64,7 @@ pub struct Auth {
     config: OwnerAccess,
     keys: Mutex<Cache>,
     sessions: Mutex<Sessions>,
+    service: Option<String>,
 }
 fn now() -> u64 {
     SystemTime::now()
@@ -87,7 +100,17 @@ fn token_kid(token: &str) -> Result<String, Failure> {
     Ok(kid.to_owned())
 }
 
+#[cfg(test)]
 fn verify(token: &str, keys: &[Value], c: &OwnerAccess, time: u64) -> Result<Identity, Failure> {
+    verify_kind(token, keys, c, time, None)
+}
+fn verify_kind(
+    token: &str,
+    keys: &[Value],
+    c: &OwnerAccess,
+    time: u64,
+    service: Option<&str>,
+) -> Result<Identity, Failure> {
     let denied = StatusCode::FORBIDDEN;
     let kid = token_kid(token)?;
     let parts: Vec<_> = token.split('.').collect();
@@ -111,12 +134,24 @@ fn verify(token: &str, keys: &[Value], c: &OwnerAccess, time: u64) -> Result<Ide
         .map_err(|_| denied)?;
     let claims: Claims =
         serde_json::from_slice(&B64.decode(parts[1]).map_err(|_| denied)?).map_err(|_| denied)?;
-    if claims.aud != [c.audience.clone()]
+    // Exactly one matching audience. Owner tokens keep the array-only form; service tokens
+    // may also use Cloudflare's single-string form.
+    let audience = match &claims.aud {
+        Audience::Many(values) => values == std::slice::from_ref(&c.audience),
+        Audience::One(value) => service.is_some() && *value == c.audience,
+    };
+    if !audience
         || claims.iss != issuer(c)
         || claims.exp.saturating_add(30) <= time
         || claims.nbf > time.saturating_add(60)
-        || !claims.email.eq_ignore_ascii_case(&c.email)
-        || claims.sub.is_empty()
+        || match service {
+            Some(name) => claims.common_name != name || !claims.email.is_empty(),
+            None => {
+                !claims.email.eq_ignore_ascii_case(&c.email)
+                    || claims.sub.is_empty()
+                    || !claims.common_name.is_empty()
+            }
+        }
     {
         return Err(denied);
     }
@@ -134,9 +169,15 @@ impl Auth {
             config,
             keys: Mutex::default(),
             sessions: Mutex::default(),
+            service: None,
         }))
     }
-    async fn identity(&self, headers: &HeaderMap) -> Result<Identity, Failure> {
+    pub fn service(config: OwnerAccess, name: String) -> Result<Shared, &'static str> {
+        let mut auth = Self::new(config)?;
+        Arc::get_mut(&mut auth).ok_or("shared auth")?.service = Some(name);
+        Ok(auth)
+    }
+    pub(crate) async fn identity(&self, headers: &HeaderMap) -> Result<Identity, Failure> {
         let token = headers
             .get("cf-access-jwt-assertion")
             .and_then(|h| h.to_str().ok())
@@ -175,11 +216,41 @@ impl Auth {
             cache.keys = keys;
             cache.expires = time.saturating_add(ttl);
         }
-        verify(token, &cache.keys, &self.config, time)
+        verify_kind(
+            token,
+            &cache.keys,
+            &self.config,
+            time,
+            self.service.as_deref(),
+        )
     }
 }
 async fn fetch_keys(config: &OwnerAccess) -> Result<(Vec<Value>, u64), Failure> {
     let url = format!("{}/cdn-cgi/access/certs", issuer(config));
+    // NIC-less bench only, like the node's debug snapshot clock. Installed
+    // release binaries contain neither this switch nor the loopback source.
+    #[cfg(debug_assertions)]
+    let url = {
+        use std::os::unix::fs::MetadataExt;
+        let marker = std::path::Path::new("/run/vegetableos/owner-test-jwks");
+        if marker.exists() {
+            let meta =
+                std::fs::symlink_metadata(marker).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+            if !meta.is_file()
+                || meta.uid() != 0
+                || meta.mode() & 0o077 != 0
+                || std::fs::read_to_string("/sys/class/dmi/id/sys_vendor")
+                    .unwrap_or_default()
+                    .trim()
+                    != "QEMU"
+            {
+                return Err(StatusCode::SERVICE_UNAVAILABLE);
+            }
+            "http://127.0.0.1:19090/cdn-cgi/access/certs".to_owned()
+        } else {
+            url
+        }
+    };
     let result = tokio::task::spawn_blocking(move || -> Result<_, ()> {
         use std::io::Read;
         let agent = ureq::Agent::config_builder()
@@ -220,7 +291,7 @@ async fn fetch_keys(config: &OwnerAccess) -> Result<(Vec<Value>, u64), Failure> 
 fn cookie(token: &str) -> String {
     format!("{COOKIE}={token}; Path=/; Max-Age={TTL}; Secure; HttpOnly; SameSite=Strict")
 }
-fn session_token(headers: &HeaderMap) -> Option<&str> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
     let mut matches = headers
         .get("cookie")?
         .to_str()
@@ -235,6 +306,9 @@ fn session_token(headers: &HeaderMap) -> Option<&str> {
     Some(token)
 }
 pub async fn access(State(auth): State<Shared>, mut request: Request, next: Next) -> Response {
+    if request.headers().contains_key("authorization") {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     match auth.identity(request.headers()).await {
         Ok(identity) => {
             request.extensions_mut().insert(identity);
@@ -258,15 +332,38 @@ pub async fn session(State(auth): State<Shared>, request: Request, next: Next) -
 }
 pub fn router(auth: Shared) -> Router {
     Router::new()
+        .route("/auth/bootstrap", post(bootstrap))
+        .route("/auth/status", get(auth_status))
         .route("/auth/start", post(start))
         .route("/auth/finish", post(finish))
         .layer(axum::extract::DefaultBodyLimit::max(16 * 1024))
         .with_state(auth)
 }
+// Access-protected discovery only; never grants a session or an approval.
+async fn auth_status(
+    State(auth): State<Shared>,
+    axum::Extension(identity): axum::Extension<Identity>,
+    headers: HeaderMap,
+) -> Result<Json<Value>, Failure> {
+    let owner = tokio::task::spawn_blocking(|| {
+        if !std::path::Path::new("/var/lib/vegetableos-hub-public/owner.json").try_exists()? {
+            return Ok(false);
+        }
+        store()?.has_owner()
+    })
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let sessions = auth.sessions.lock().await;
+    let signed_in = session_token(&headers)
+        .and_then(|token| sessions.sessions.get(token))
+        .is_some_and(|(saved, expiry)| saved == &identity && *expiry > now());
+    Ok(Json(json!({"owner":owner, "signed_in":signed_in})))
+}
 fn store() -> veg_common::authz::Result<veg_common::authz::Store> {
-    veg_common::authz::Store::open(
-        std::path::Path::new("/var/lib/vegetableos/authorization"),
-        "hub-sign-in",
+    veg_common::authz::Store::open_sign_in(
+        std::path::Path::new("/var/lib/vegetableos-hub/sign-in"),
+        std::path::Path::new("/var/lib/vegetableos-hub-public/owner.json"),
     )
 }
 async fn start(
@@ -373,4 +470,55 @@ pub fn test_session() -> Shared {
         .sessions
         .insert("ab".repeat(32), (test_identity(), now() + TTL));
     auth
+}
+
+#[cfg(test)]
+pub async fn test_service(keys: Vec<Value>, service: bool) -> Shared {
+    let config = OwnerAccess {
+        hostname: "owner.example.test".into(),
+        team: "test".into(),
+        audience: "b".repeat(64),
+        email: "owner@example.test".into(),
+    };
+    let auth = if service {
+        Auth::service(config, "client.access".into())
+    } else {
+        Auth::new(config)
+    }
+    .unwrap_or_else(|_| unreachable!());
+    *auth.keys.lock().await = Cache {
+        keys,
+        expires: now() + 3600,
+        last_fetch: Some(now()),
+    };
+    auth
+}
+
+// The Access identity middleware covers this route; no session or bearer bypass.
+async fn bootstrap(
+    axum::Extension(_identity): axum::Extension<Identity>,
+    Json(request): Json<Value>,
+) -> Result<Json<Value>, Failure> {
+    let identity: Value = serde_json::from_slice(
+        &std::fs::read("/var/lib/vegetableos-hub-public/identity.json")
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?,
+    )
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    let node = identity["node_id"]
+        .as_str()
+        .ok_or(StatusCode::SERVICE_UNAVAILABLE)?;
+    let response =
+        crate::api::local_node(node.into(), vec!["bootstrap".into(), request.to_string()])
+            .await
+            .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    bootstrap_response(&response.0.to_string())
+}
+
+fn bootstrap_response(response: &str) -> Result<Json<Value>, Failure> {
+    let value: Value =
+        serde_json::from_str(response).map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+    if value.get("error").is_some() {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    Ok(Json(value))
 }

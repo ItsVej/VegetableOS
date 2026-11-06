@@ -1,9 +1,19 @@
 //! Host-only hub ingress and owner API/static listener. Nodes remain the approval authority.
+mod adopt;
+mod aggregate;
+mod alerts;
 mod api;
+mod attention;
 mod authz;
+mod bootstrap;
+mod fleet_mcp;
+mod instructions;
 mod nodeapi;
 mod openapi;
 mod owner;
+mod privilege;
+mod push;
+mod rollup;
 mod r#static;
 use authz::{Listener, Principal};
 use std::{
@@ -16,43 +26,130 @@ use std::{
 };
 use tokio::net::TcpListener;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if std::env::args().nth(1).as_deref() == Some("openapi") {
-        println!("{}", serde_json::to_string_pretty(&openapi::spec())?);
-        return Ok(());
+// OpenOptions sets CLOEXEC atomically; explicit unlock also covers fork-before-exec.
+#[derive(Debug)]
+struct FileLock(fs::File);
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
     }
-    if !rustix::process::geteuid().is_root()
-        || fs::read_to_string("/etc/vegetableos/role")?.trim() != "hub"
-    {
-        return Err("veg-hub requires the root-owned hub role".into());
-    }
-    let state = Path::new("/var/lib/vegetableos");
-    for path in state
-        .ancestors()
-        .chain(Path::new("/etc/vegetableos/role").ancestors())
-    {
-        let meta = fs::symlink_metadata(path)?;
-        if meta.is_symlink() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
-            return Err("unsafe hub state path".into());
-        }
-    }
+}
+fn file_lock(path: &Path) -> std::io::Result<FileLock> {
     let lock = fs::OpenOptions::new()
         .create(true)
         .truncate(false)
         .write(true)
         .mode(0o600)
         .custom_flags(rustix::fs::OFlags::NOFOLLOW.bits().cast_signed())
-        .open(state.join("hub.lock"))?;
+        .open(path)?;
     lock.try_lock()?;
-    let hostname = fs::read_to_string("/etc/hostname")?;
-    let tls = Arc::new(nodeapi::enroll(state, hostname.trim())?.serving());
+    Ok(FileLock(lock))
+}
+
+#[allow(clippy::too_many_lines)] // Startup wiring stays in one place.
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::env::args().nth(1).as_deref() == Some("bootstrap") {
+        return bootstrap::run();
+    }
+    if std::env::args().nth(1).as_deref() == Some("openapi") {
+        println!("{}", serde_json::to_string_pretty(&openapi::spec())?);
+        return Ok(());
+    }
+    if std::env::args().nth(1).as_deref() == Some("mcp") && rustix::process::geteuid().is_root() {
+        let args: Vec<_> = std::env::args().skip(2).collect();
+        if args
+            .first()
+            .is_some_and(|v| matches!(v.as_str(), "configure"))
+        {
+            return fleet_mcp::cli(&args);
+        }
+        let status = std::process::Command::new("/usr/sbin/runuser")
+            .args(["-u", "veg-hub", "--", "/usr/bin/veg-hub", "mcp"])
+            .args(args)
+            .status()?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err("hub token command failed".into())
+        };
+    }
+    if std::env::args().nth(1).as_deref() == Some("prepare-state") {
+        return privilege::prepare();
+    }
+    if rustix::process::geteuid().is_root()
+        || fs::read_to_string("/etc/vegetableos/role")?.trim() != "hub"
+    {
+        return Err("veg-hub requires an unprivileged user and the hub role".into());
+    }
+    if std::env::args().nth(1).as_deref() == Some("mcp") {
+        return fleet_mcp::cli(&std::env::args().skip(2).collect::<Vec<_>>());
+    }
+    let state = Path::new("/var/lib/vegetableos-hub");
+    for path in state
+        .ancestors()
+        .chain(Path::new("/etc/vegetableos/role").ancestors())
+    {
+        let meta = fs::symlink_metadata(path)?;
+        if meta.is_symlink()
+            || (meta.uid() != 0 && meta.uid() != rustix::process::geteuid().as_raw())
+            || meta.mode() & 0o022 != 0
+        {
+            return Err("unsafe hub state path".into());
+        }
+    }
+    let _lock = file_lock(&state.join("hub.lock"))?;
+    let tls = Arc::new(privilege::serving()?);
+    let (adoption, _adoption_discovery) = adoption_or_disabled(start_adoption(state).await);
     let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(tls.server_config()?));
     // IPv4 node ingress only; owner bind is deliberately not configurable yet.
     let nodes = TcpListener::bind("0.0.0.0:9443").await?;
     let owners = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 9080))).await?;
-    let inbox = Arc::default();
-    let config_path = Path::new("/etc/vegetableos/owner-access.json");
+    let monitoring_path = state.join("monitoring.sqlite");
+    let node_id = tls.node_id.clone();
+    let store = tokio::task::spawn_blocking(move || {
+        let store = rollup::Store::open(&monitoring_path)?;
+        store.register(&node_id, rollup::now())?;
+        Ok::<_, String>(store)
+    })
+    .await??;
+    let push = push::Push::open(state)?;
+    let inbox = Arc::new(tokio::sync::Mutex::new(nodeapi::Inbox {
+        adoption,
+        push: Some(push.clone()),
+        monitoring: Some(Arc::new(std::sync::Mutex::new(store))),
+        ..Default::default()
+    }));
+    let maintenance = inbox.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            instructions::sync_local(&maintenance).await;
+            if let Err(error) =
+                rollup::run(&maintenance, |store| store.maintain(rollup::now())).await
+            {
+                eprintln!("monitoring maintenance: {error}");
+            }
+        }
+    });
+    let digest = push.clone();
+    tokio::spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_secs(60));
+        loop {
+            tick.tick().await;
+            let p = digest.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                p.digest(
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs()),
+                )
+            })
+            .await;
+        }
+    });
+    let config_path = Path::new("/var/lib/vegetableos-hub-public/owner-access.json");
     let owner_app = configured_owner_router(
         config_path,
         Arc::clone(&inbox),
@@ -64,6 +161,103 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let node = serve_nodes(nodes, acceptor, tls, inbox, Duration::from_hours(24));
     tokio::select! { result = owner => result?, result = node => result? }
     Ok(())
+}
+
+fn adoption_or_disabled<T, E>(
+    result: Result<(Option<T>, Option<mdns_sd::ServiceDaemon>), E>,
+) -> (Option<T>, Option<mdns_sd::ServiceDaemon>) {
+    result.unwrap_or_else(|_| {
+        eprintln!("adoption listener disabled: setup unavailable");
+        (None, None)
+    })
+}
+#[test]
+fn adoption_failure_keeps_hub_available() {
+    assert!(
+        adoption_or_disabled::<(), _>(Err("private error"))
+            .0
+            .is_none()
+    );
+}
+async fn start_adoption(
+    state: &Path,
+) -> Result<(Option<adopt::Shared>, Option<mdns_sd::ServiceDaemon>), Box<dyn std::error::Error>> {
+    let credentials =
+        std::env::var_os("CREDENTIALS_DIRECTORY").ok_or("missing systemd credentials")?;
+    let fence = tokio::task::spawn_blocking(|| {
+        privilege::control("adoption-fence", &serde_json::Value::Null).is_ok()
+    })
+    .await?;
+    start_adoption_with_fence(state, Path::new(&credentials), || fence)
+}
+fn start_adoption_with_fence(
+    state: &Path,
+    credentials: &Path,
+    fence: impl FnOnce() -> bool,
+) -> Result<(Option<adopt::Shared>, Option<mdns_sd::ServiceDaemon>), Box<dyn std::error::Error>> {
+    let adoption_config = credentials.join("adoption");
+    if !adoption_config.exists() {
+        return Ok((None, None));
+    }
+    if !fence() {
+        eprintln!("adoption listener disabled: firewall table unavailable");
+        return Ok((None, None));
+    }
+    let mut adoption_discovery = None;
+    let config: Option<adopt::Config> = serde_json::from_slice(&fs::read(&adoption_config)?)?;
+    let adoption = if let Some(config) = config {
+        let meta = fs::symlink_metadata(&adoption_config)?;
+        if !meta.is_file()
+            || (meta.uid() != 0 && meta.uid() != rustix::process::geteuid().as_raw())
+            || meta.mode() & 0o022 != 0
+        {
+            return Err("unsafe adoption configuration".into());
+        }
+        let installed: serde_json::Value =
+            serde_json::from_slice(&fs::read(credentials.join("join-verifier"))?)?;
+        if installed["fleet_id"] != config.fleet_id {
+            return Err("adoption identity mismatch".into());
+        }
+        let address = config.listen;
+        let fleet = privilege::serving()?;
+        let provider = Arc::new(tokio_rustls::rustls::crypto::ring::default_provider());
+        let mut bootstrap_tls = tokio_rustls::rustls::ServerConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&tokio_rustls::rustls::version::TLS13])?
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![fleet.server.clone().into()],
+                tokio_rustls::rustls::pki_types::PrivatePkcs8KeyDer::from(fleet.server_key.clone())
+                    .into(),
+            )?;
+        bootstrap_tls.max_early_data_size = 0;
+        let hub = adopt::Hub::open(&state.join("adoption.sqlite"), config, fleet)?;
+        if let Some(verifier) = installed.get("verifier").filter(|v| !v.is_null()) {
+            let digest = verifier["sha256"].as_str().ok_or("missing join verifier")?;
+            hub.lock().map_err(|_| "adoption lock")?.credential(
+                &adopt::credential_id(digest),
+                digest,
+                verifier["expires_at"]
+                    .as_u64()
+                    .ok_or("missing join expiry")?,
+                u32::try_from(verifier["use_cap"].as_u64().ok_or("missing join cap")?)?,
+            )?;
+        }
+        adoption_discovery = Some(adopt::discovery(&hub)?);
+        let listener = privilege::adoption_listener(address)?;
+        let service = hub.clone();
+        tokio::spawn(async move {
+            let _ = adopt::bootstrap(
+                listener,
+                tokio_rustls::TlsAcceptor::from(Arc::new(bootstrap_tls)),
+                service,
+            )
+            .await;
+        });
+        Some(hub)
+    } else {
+        None
+    };
+    Ok((adoption, adoption_discovery))
 }
 
 async fn serve_nodes(
@@ -106,7 +300,16 @@ async fn serve_nodes(
                 else {
                     return;
                 };
-                let principal = nodeapi::serving_principal(&tls, peer.as_ref());
+                let mut principal = nodeapi::serving_principal(&tls, peer.as_ref());
+                if principal == Principal::Anonymous {
+                    let adoption = inbox.lock().await.adoption.clone();
+                    if let Some(hub) = adoption
+                        && let Ok(h) = hub.lock()
+                        && let Some(id) = h.principal(peer.as_ref())
+                    {
+                        principal = Principal::Node(id);
+                    }
+                }
                 if principal == Principal::Anonymous {
                     return;
                 }
@@ -142,11 +345,18 @@ fn configured_owner_router(
         }
         Err(e) => return Err(e.into()),
     };
-    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o022 != 0 {
+    if !meta.is_file()
+        || (meta.uid() != 0 && meta.uid() != rustix::process::geteuid().as_raw())
+        || meta.mode() & 0o022 != 0
+    {
         return Err("unsafe owner Access configuration".into());
     }
-    let auth = owner::Auth::new(serde_json::from_slice(&fs::read(path)?)?)?;
-    Ok(authenticated_owner_router(inbox, root, auth))
+    let config = serde_json::from_slice(&fs::read(path)?)?;
+    if let Some(push) = inbox.try_lock()?.push.as_ref() {
+        push.configure_subject(&config)?;
+    }
+    let auth = owner::Auth::new(config)?;
+    Ok(authenticated_owner_router(inbox.clone(), root, auth).merge(fleet_mcp::configured(inbox)?))
 }
 
 fn authenticated_owner_router(
@@ -154,16 +364,43 @@ fn authenticated_owner_router(
     root: std::path::PathBuf,
     auth: Arc<owner::Auth>,
 ) -> axum::Router {
+    let push = inbox.try_lock().ok().and_then(|i| i.push.clone());
+    let adoption = inbox.try_lock().ok().and_then(|i| i.adoption.clone());
+    let mut api = api::router(inbox);
+    // Features this hub was not set up for answer plainly instead of falling through to
+    // the shell's 403, which clients would read as a lost session.
+    api = api.merge(match adoption {
+        Some(adoption) => adopt::router(adoption),
+        None => not_configured(
+            "/owner/adoption",
+            "Adding machines is not set up on this hub: it was installed without a fleet profile.",
+        ),
+    });
+    api = api.merge(match push {
+        Some(push) => push::router(push),
+        None => not_configured("/owner/push", "Notifications are not set up on this hub."),
+    });
     owner_router(
-        api::router(inbox)
-            .layer(axum::middleware::from_fn_with_state(
-                auth.clone(),
-                owner::session,
-            ))
-            .merge(owner::router(auth.clone())),
+        api.layer(axum::middleware::from_fn_with_state(
+            auth.clone(),
+            owner::session,
+        ))
+        .merge(owner::router(auth.clone())),
         root,
     )
     .layer(axum::middleware::from_fn_with_state(auth, owner::access))
+}
+
+fn not_configured(prefix: &'static str, message: &'static str) -> axum::Router {
+    let reply = move || async move {
+        (
+            axum::http::StatusCode::NOT_FOUND,
+            axum::Json(serde_json::json!({ "error": message })),
+        )
+    };
+    axum::Router::new()
+        .route(prefix, axum::routing::any(reply))
+        .route(&format!("{prefix}/{{*rest}}"), axum::routing::any(reply))
 }
 
 // Exactly one fallback: public shell dispatch denies every unknown owner path.
@@ -177,6 +414,60 @@ fn owner_router(api: axum::Router, root: std::path::PathBuf) -> axum::Router {
 #[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn unconfigured_features_answer_not_found_only_with_a_session() {
+        use tower::ServiceExt;
+        let app = not_configured("/owner/adoption", "not set up")
+            .layer(axum::middleware::from_fn_with_state(
+                owner::test_session(),
+                owner::session,
+            ))
+            .layer(axum::Extension(owner::test_identity()));
+        for (path, method, session, expected) in [
+            ("/owner/adoption", "GET", true, 404),
+            ("/owner/adoption/credentials", "GET", true, 404),
+            ("/owner/adoption/prepare", "POST", true, 404),
+            ("/owner/adoption", "GET", false, 403),
+        ] {
+            let mut request = axum::http::Request::builder().uri(path).method(method);
+            if session {
+                request = request.header("cookie", format!("__Host-veg-owner={}", "ab".repeat(32)));
+            }
+            let response = app
+                .clone()
+                .oneshot(request.body(axum::body::Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status().as_u16(), expected, "{method} {path}");
+            if expected == 404 {
+                let body = axum::body::to_bytes(response.into_body(), 4096)
+                    .await
+                    .unwrap();
+                assert_eq!(body.as_ref(), br#"{"error":"not set up"}"#);
+            }
+        }
+    }
+    #[test]
+    fn file_lock_releases_with_inherited_description_and_is_cloexec() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("test.lock");
+        let held = file_lock(&path).unwrap();
+        assert!(
+            rustix::io::fcntl_getfd(&held.0)
+                .unwrap()
+                .contains(rustix::io::FdFlags::CLOEXEC)
+        );
+        let inherited = held.0.try_clone().unwrap();
+        let probe = fs::File::open(&path).unwrap();
+        assert!(matches!(
+            probe.try_lock(),
+            Err(fs::TryLockError::WouldBlock)
+        ));
+        drop(held);
+        assert!(probe.try_lock().is_ok());
+        drop(inherited);
+    }
+
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio_rustls::rustls::{
         self,
@@ -318,4 +609,24 @@ mod tests {
         .unwrap();
         assert!(result.is_err());
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn multinode_adoption_needs_media_and_firewall() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        start_adoption_with_fence(dir.path(), dir.path(), || panic!("no media"))
+            .unwrap()
+            .0
+            .is_none()
+    );
+    fs::write(dir.path().join("fleet.json"), "{}").unwrap();
+    fs::write(dir.path().join("adoption"), "invalid stale config").unwrap();
+    assert!(
+        start_adoption_with_fence(dir.path(), dir.path(), || false)
+            .unwrap()
+            .0
+            .is_none()
+    );
 }

@@ -162,6 +162,342 @@ fn objects_at(addresses: &[String]) -> Vec<Value> {
     }
     objects
 }
+// Exact source and destination pairs; no conntrack-wide established shortcut.
+#[allow(clippy::too_many_lines)] // One auditable exact firewall policy.
+fn objects_connect(ssh: &[String], sources: &[String]) -> Vec<Value> {
+    let mut objects = objects_at(ssh);
+    // DNAT terminates edge TCP on the host relay, never in inet FORWARD.
+    // Bridge prerouting runs before br_netfilter; input sees the DNAT host tuple.
+    for source in sources {
+        for network in ["198.41.192.0", "198.41.200.0", veg_common::egress::HOST] {
+            let destination = if network == veg_common::egress::HOST {
+                json!(network)
+            } else {
+                json!({"prefix":{"addr":network,"len":24}})
+            };
+            for family in ["bridge", "inet"] {
+                if family == "inet" && network != veg_common::egress::HOST {
+                    continue;
+                }
+                for chain in if family == "bridge" {
+                    vec!["prerouting", "input", "output"]
+                } else {
+                    vec!["input", "output"]
+                } {
+                    let reply = chain == "output";
+                    let iface = if family == "bridge" {
+                        if reply { "obrname" } else { "ibrname" }
+                    } else if reply {
+                        "oifname"
+                    } else {
+                        "iifname"
+                    };
+                    let mut expr = vec![
+                        json!({"match":{"op":"==","left":{"meta":{"key":iface}},"right":BRIDGE}}),
+                        json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":if reply {"daddr"}else{"saddr"}}},"right":source}}),
+                        json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":if reply {"saddr"}else{"daddr"}}},"right":destination}}),
+                        json!({"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":if reply {"sport"}else{"dport"}}},"right":7844}}),
+                    ];
+                    if family == "bridge" {
+                        expr.insert(1,json!({"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"type"}},"right":"ip"}}));
+                        expr.insert(2,json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"protocol"}},"right":"tcp"}}));
+                    }
+                    if network == veg_common::egress::HOST {
+                        expr.push(json!({"match":{"op":"==","left":{"ct":{"key":"ip daddr","dir":"original"}},"right":{"set":[{"prefix":{"addr":"198.41.192.0","len":24}},{"prefix":{"addr":"198.41.200.0","len":24}}]}}}));
+                    }
+                    if reply {
+                        expr.push(json!({"match":{"op":"==","left":{"ct":{"key":"state"}},"right":"established"}}));
+                    }
+                    expr.extend([
+                        json!({"counter":{"packets":0,"bytes":0}}),
+                        json!({"accept":null}),
+                    ]);
+                    insert_exception(&mut objects, family, chain, &expr);
+                }
+            }
+        }
+        // Restricted host DNS service, UDP only, with stateful replies.
+        for family in ["bridge", "inet"] {
+            for chain in if family == "bridge" {
+                vec!["prerouting", "input", "output"]
+            } else {
+                vec!["input", "output"]
+            } {
+                let reply = chain == "output";
+                let iface = if family == "bridge" {
+                    if reply { "obrname" } else { "ibrname" }
+                } else if reply {
+                    "oifname"
+                } else {
+                    "iifname"
+                };
+                let mut expr = vec![
+                    json!({"match":{"op":"==","left":{"meta":{"key":iface}},"right":BRIDGE}}),
+                    json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":if reply {"daddr"}else{"saddr"}}},"right":source}}),
+                    json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":if reply {"saddr"}else{"daddr"}}},"right":veg_common::egress::HOST}}),
+                    json!({"match":{"op":"==","left":{"payload":{"protocol":"udp","field":if reply {"sport"}else{"dport"}}},"right":5354}}),
+                ];
+                if family == "bridge" {
+                    expr.insert(1,json!({"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"type"}},"right":"ip"}}));
+                    expr.insert(2,json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"protocol"}},"right":"udp"}}));
+                }
+                if reply {
+                    expr.push(json!({"match":{"op":"==","left":{"ct":{"key":"state"}},"right":"established"}}));
+                }
+                expr.extend([
+                    json!({"counter":{"packets":0,"bytes":0}}),
+                    json!({"accept":null}),
+                ]);
+                insert_exception(&mut objects, family, chain, &expr);
+            }
+        }
+    }
+    if !sources.is_empty() {
+        objects.push(json!({"chain":{"family":"inet","table":TABLE,"name":"connect_nat","type":"nat","hook":"prerouting","prio":-100,"policy":"accept"}}));
+        for source in sources {
+            for network in ["198.41.192.0", "198.41.200.0"] {
+                objects.push(json!({"rule":{"family":"inet","table":TABLE,"chain":"connect_nat","expr":[
+                    {"match":{"op":"==","left":{"meta":{"key":"iifname"}},"right":BRIDGE}},
+                    {"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"saddr"}},"right":source}},
+                    {"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"daddr"}},"right":{"prefix":{"addr":network,"len":24}}}},
+                    {"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":"dport"}},"right":7844}},
+                    {"counter":{"packets":0,"bytes":0}},{"dnat":{"family":"ip","addr":veg_common::egress::HOST}}
+                ]}}));
+            }
+        }
+    }
+    objects
+}
+fn insert_exception(objects: &mut Vec<Value>, family: &str, chain: &str, expr: &[Value]) {
+    let index = objects
+        .iter()
+        .position(|o| {
+            o["rule"]["family"] == family
+                && o["rule"]["chain"] == chain
+                && o["rule"]["expr"]
+                    .as_array()
+                    .is_some_and(|e| e.iter().any(|v| v.get("drop").is_some()))
+        })
+        .unwrap_or(objects.len());
+    objects.insert(
+        index,
+        json!({"rule":{"family":family,"table":TABLE,"chain":chain,"expr":expr}}),
+    );
+}
+pub(crate) fn connect_policy(address: &str) -> Value {
+    json!(objects_connect(&[], &[address.to_owned()]))
+}
+fn approved_workspace_objects(ssh: &[String]) -> Result<Vec<Value>, String> {
+    let mut objects = objects_connect(ssh, &crate::t3_connect::addresses()?);
+    for (address, grant) in crate::workspace_network::policies()? {
+        network_objects(
+            &mut objects,
+            &address,
+            grant.policy,
+            &grant.control_addresses,
+        );
+    }
+    objects.push(workspace_transit_guard());
+    Ok(objects)
+}
+fn workspace_transit_guard() -> Value {
+    // Enabling uplink forwarding for NAT replies must not make this appliance
+    // a transit router for wired/Wi-Fi/LAN traffic unrelated to workspaces.
+    json!({"rule":{"family":"inet","table":TABLE,"chain":"forward","expr":[
+        {"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":BRIDGE}},
+        {"match":{"op":"!=","left":{"meta":{"key":"oifname"}},"right":BRIDGE}},
+        {"match":{"op":"!=","left":{"meta":{"key":"iifname"}},"right":"ws-*"}},
+        {"match":{"op":"!=","left":{"meta":{"key":"oifname"}},"right":"ws-*"}},
+        {"drop":null}
+    ]}})
+}
+pub(crate) fn check_network_candidate(
+    address: &str,
+    policy: crate::workspace_network::Policy,
+    controls: &[std::net::Ipv4Addr],
+) -> Result<(), String> {
+    let objects = network_policy(address, policy, controls);
+    let commands: Vec<_> = objects
+        .as_array()
+        .ok_or("invalid rules")?
+        .iter()
+        .map(|o| json!({"add":o}))
+        .collect();
+    // Parse/compile in an uncommitted checked transaction: flush only our tables in the
+    // checked transaction, which nft -c never commits.
+    let mut replacement = Vec::new();
+    for family in ["bridge", "inet", "arp"] {
+        replacement.push(json!({"add":{"table":{"family":family,"name":TABLE}}}));
+        replacement.push(json!({"delete":{"table":{"family":family,"name":TABLE}}}));
+    }
+    replacement.extend(commands);
+    crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-c", "-j", "-f", "-"],
+        Some(&json!({"nftables":replacement}).to_string()),
+    )?;
+    Ok(())
+}
+// All new permissions are IPv4 only. Host TCP/UDP exceptions stay fixed:
+// host addresses on every interface remain behind the original exact fence.
+enum Destination {
+    Workspaces,
+    LocalNetwork,
+    Internet,
+}
+const CONTROL_PORTS: &[u16] = &[
+    22, 2375, 2376, 4750, 4751, 4761, 4762, 5354, 7844, 8317, 8443, 8444, 9080, 9443, 20241,
+];
+fn prefix(address: &str, len: u8) -> Value {
+    json!({"prefix":{"addr":address,"len":len}})
+}
+fn private_networks() -> Value {
+    json!({"set":[prefix("10.0.0.0",8),prefix("172.16.0.0",12),prefix("192.168.0.0",16)]})
+}
+fn reserved_networks() -> Value {
+    json!({"set":[prefix("0.0.0.0",8),prefix("10.0.0.0",8),prefix("100.64.0.0",10),prefix("127.0.0.0",8),prefix("169.254.0.0",16),prefix("172.16.0.0",12),prefix("192.0.0.0",24),prefix("192.168.0.0",16),prefix("198.18.0.0",15),prefix("224.0.0.0",3)]})
+}
+#[allow(clippy::too_many_lines)] // Keep the complete scoped IPv4 policy auditable together.
+fn network_objects(
+    objects: &mut Vec<Value>,
+    address: &str,
+    policy: crate::workspace_network::Policy,
+    control_addresses: &[std::net::Ipv4Addr],
+) {
+    let payload = |field: &str, op: &str, right: Value| json!({"match":{"op":op,"left":{"payload":{"protocol":"ip","field":field}},"right":right}});
+    for family in ["bridge", "inet"] {
+        for chain in if family == "bridge" {
+            vec!["prerouting", "input", "output"]
+        } else {
+            vec!["forward", "output"]
+        } {
+            // Bridge INPUT/OUTPUT must pass routed packets, but inet INPUT still
+            // rejects local host delivery; inet OUTPUT still fences host traffic.
+            for reply in [false, true] {
+                for (enabled, destination) in [
+                    (policy.other_workspaces, Destination::Workspaces),
+                    (policy.local_network, Destination::LocalNetwork),
+                    (policy.internet, Destination::Internet),
+                ] {
+                    if !enabled {
+                        continue;
+                    }
+                    let peer = if reply { "saddr" } else { "daddr" };
+                    let key = if family == "bridge" {
+                        if chain == "output" {
+                            "obrname"
+                        } else {
+                            "ibrname"
+                        }
+                    } else if reply {
+                        "oifname"
+                    } else {
+                        "iifname"
+                    };
+                    let mut expr = vec![
+                        json!({"match":{"op":"==","left":{"meta":{"key":key}},"right":BRIDGE}}),
+                        payload(if reply { "daddr" } else { "saddr" }, "==", json!(address)),
+                        payload(peer, "!=", json!(veg_common::egress::HOST)),
+                    ];
+                    match destination {
+                        Destination::Workspaces => {
+                            expr.push(payload(
+                                peer,
+                                "==",
+                                json!({"range":["10.231.1.0","10.231.254.255"]}),
+                            ));
+                        }
+                        Destination::LocalNetwork => {
+                            expr.push(payload(peer, "==", private_networks()));
+                            expr.push(payload(peer, "!=", prefix("10.231.0.0", 16)));
+                        }
+                        Destination::Internet => {
+                            expr.push(payload(peer, "!=", reserved_networks()));
+                        }
+                    }
+                    // Other guest classes are never part of the owner's LAN.
+                    expr.push(payload(
+                        peer,
+                        "!=",
+                        json!({"range":["10.232.0.0","10.234.255.255"]}),
+                    ));
+                    for control in control_addresses {
+                        expr.push(payload(peer, "!=", json!(control)));
+                    }
+                    // Explicit transport guards: never interpret ICMP as ports.
+                    for transport in ["tcp", "udp", "icmp"] {
+                        // The host may emit only a related ICMP routing error,
+                        // never a new listener/port path to a guest.
+                        if family == "inet" && chain == "output" && (!reply || transport != "icmp")
+                        {
+                            continue;
+                        }
+                        let mut rule = expr.clone();
+                        rule.push(json!({"match":{"op":"==","left":{"meta":{"key":"l4proto"}},"right":transport}}));
+                        if reply {
+                            rule.push(json!({"match":{"op":"==","left":{"ct":{"key":"state"}},"right":"established" }}));
+                        }
+                        if transport != "icmp" {
+                            rule.push(json!({"match":{"op":"!=","left":{"payload":{"protocol":transport,"field":if reply {"sport"} else {"dport"}}},"right":{"set":CONTROL_PORTS}}}));
+                        }
+                        if reply && transport == "icmp" {
+                            let mut related = rule.clone();
+                            for statement in &mut related {
+                                if statement["match"]["left"]["payload"]
+                                    == json!({"protocol":"ip","field":"saddr"})
+                                {
+                                    statement["match"]["left"] =
+                                        json!({"ct":{"key":"ip daddr","dir":"original"}});
+                                }
+                                if statement["match"]["left"]["ct"]["key"] == "state" {
+                                    statement["match"]["right"] = json!("related");
+                                }
+                            }
+                            related.push(json!({"match":{"op":"==","left":{"payload":{"protocol":"icmp","field":"type"}},"right":{"set":["destination-unreachable","time-exceeded","parameter-problem"]}}}));
+                            related.push(json!({"match":{"op":"==","left":{"ct":{"key":"ip saddr","dir":"original"}},"right":address}}));
+                            related.extend([
+                                json!({"counter":{"packets":0,"bytes":0}}),
+                                json!({"accept":null}),
+                            ]);
+                            insert_exception(objects, family, chain, &related);
+                        }
+                        if family == "inet" && chain == "output" {
+                            continue;
+                        }
+                        rule.extend([
+                            json!({"counter":{"packets":0,"bytes":0}}),
+                            json!({"accept":null}),
+                        ]);
+                        insert_exception(objects, family, chain, &rule);
+                    }
+                }
+            }
+        }
+    }
+    if policy.local_network || policy.internet {
+        if !objects.iter().any(|o| o["chain"]["name"] == "network_nat") {
+            objects.push(json!({"chain":{"family":"inet","table":TABLE,"name":"network_nat","type":"nat","hook":"postrouting","prio":100,"policy":"accept"}}));
+        }
+        objects.push(
+            json!({"rule":{"family":"inet","table":TABLE,"chain":"network_nat","expr":[
+                payload("saddr","==",json!(address)),
+                {"match":{"op":"!=","left":{"meta":{"key":"oifname"}},"right":BRIDGE}},
+                {"masquerade":null}
+            ]}}),
+        );
+    }
+}
+
+pub(crate) fn network_policy(
+    address: &str,
+    policy: crate::workspace_network::Policy,
+    controls: &[std::net::Ipv4Addr],
+) -> Value {
+    let mut objects = objects_at(&[]);
+    network_objects(&mut objects, address, policy, controls);
+    objects.push(workspace_transit_guard());
+    json!(objects)
+}
 #[cfg(test)]
 fn objects() -> Vec<Value> {
     objects_at(&[])
@@ -184,6 +520,8 @@ fn normalize(mut object: Value) -> Value {
         };
         let ip = has("ip");
         let tcp = has("tcp");
+        let udp = has("udp");
+        let icmp = has("icmp");
         let arp = has("arp");
         expr.retain(|e| {
             let m = &e["match"];
@@ -194,6 +532,14 @@ fn normalize(mut object: Value) -> Value {
                 || (tcp
                     && m["left"]["meta"]["key"] == "l4proto"
                     && m["right"] == "tcp"
+                    && m["op"] == "==")
+                || (udp
+                    && m["left"]["meta"]["key"] == "l4proto"
+                    && m["right"] == "udp"
+                    && m["op"] == "==")
+                || (icmp
+                    && m["left"]["meta"]["key"] == "l4proto"
+                    && m["right"] == "icmp"
                     && m["op"] == "==")
                 || ((ip || arp)
                     && m["left"]["payload"]["protocol"] == "ether"
@@ -240,8 +586,12 @@ fn normalize(mut object: Value) -> Value {
     }
     object
 }
+#[cfg(test)]
 fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
-    let expected: Vec<_> = objects_at(addresses).into_iter().map(normalize).collect();
+    validate_fence(live, objects_at(addresses), TABLE)
+}
+fn validate_fence(live: &Value, objects: Vec<Value>, table: &str) -> Result<(), String> {
+    let expected: Vec<_> = objects.into_iter().map(normalize).collect();
     let mut actual = Vec::new();
     for object in live["nftables"]
         .as_array()
@@ -260,7 +610,7 @@ fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
             .get("table")
             .or_else(|| fields.get("name"))
             .and_then(Value::as_str)
-            != Some(TABLE)
+            != Some(table)
         {
             continue;
         }
@@ -296,7 +646,7 @@ fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
                             && c.get("packets").is_some_and(Value::is_u64)
                             && c.get("bytes").is_some_and(Value::is_u64)
                     }) {
-                        return Err("invalid workspace drop counter; refusing".into());
+                        return Err(format!("invalid {table} drop counter; refusing"));
                     }
                     *counter = json!({"packets":0,"bytes":0});
                 }
@@ -316,12 +666,14 @@ fn validate_at(live: &Value, addresses: &[String]) -> Result<(), String> {
                     .collect::<Vec<_>>()
             };
             if rules(&actual) != rules(&expected) {
-                return Err("workspace nftables rule order changed; refusing".into());
+                return Err(format!("{table} nftables rule order changed; refusing"));
             }
         }
     }
     if actual.len() != expected.len() || expected.iter().any(|e| !actual.contains(e)) {
-        return Err("workspace deny-all nftables fence missing or changed; refusing".into());
+        return Err(format!(
+            "{table} deny-all nftables fence missing or changed; refusing"
+        ));
     }
     Ok(())
 }
@@ -333,24 +685,7 @@ fn bridge_config() -> Value {
 fn check_bridge() -> Result<(), String> {
     let bridge = crate::incus::api("GET", "/networks/vegbr-ws", None, false)?
         .ok_or("workspace bridge missing")?;
-    if bridge["type"] != "bridge" || bridge["managed"] != true {
-        return Err("workspace bridge must be an Incus managed bridge".into());
-    }
-    let config = bridge["config"]
-        .as_object()
-        .ok_or("missing bridge config")?;
-    let expected = bridge_config();
-    if expected
-        .as_object()
-        .ok_or("bridge defaults")?
-        .iter()
-        .any(|(k, v)| config.get(k) != Some(v))
-        || config.keys().any(|k| {
-            !expected.as_object().is_some_and(|e| e.contains_key(k)) && !k.starts_with("volatile.")
-        })
-    {
-        return Err("conflicting workspace bridge configuration; refusing".into());
-    }
+    validate_bridge_config(&bridge)?;
     let addresses: Value = serde_json::from_str(&crate::workspace::command(
         "/usr/sbin/ip",
         &["-json", "address", "show", "dev", BRIDGE],
@@ -371,22 +706,81 @@ fn check_bridge() -> Result<(), String> {
         );
     }
     // all.forwarding may be enabled for unrelated operator networks. The
-    // bridge's per-interface switch must remain off regardless of that value.
-    let forwarding = std::fs::read_to_string("/proc/sys/net/ipv4/conf/vegbr-ws/forwarding")
-        .map_err(|e| e.to_string())?;
-    if forwarding.trim() != "0" {
-        return Err("workspace bridge IPv4 forwarding must be off".into());
+    // workspace bridge forwards only packets admitted by the exact fence.
+    check_workspace_forwarding()?;
+    Ok(())
+}
+fn validate_bridge_config(bridge: &Value) -> Result<(), String> {
+    if bridge["type"] != "bridge" || bridge["managed"] != true {
+        return Err("workspace bridge must be an Incus managed bridge".into());
+    }
+    let config = bridge["config"]
+        .as_object()
+        .ok_or("missing bridge config")?;
+    let expected = bridge_config();
+    if expected
+        .as_object()
+        .ok_or("bridge defaults")?
+        .iter()
+        .any(|(k, v)| config.get(k) != Some(v))
+        || config.keys().any(|k| {
+            !expected.as_object().is_some_and(|e| e.contains_key(k)) && !k.starts_with("volatile.")
+        })
+    {
+        return Err("conflicting workspace bridge configuration; refusing".into());
     }
     Ok(())
 }
+const BRIDGE_NOT_READY: &str = "Bridge filtering is not ready; restart the machine";
 fn bridge_filtering() -> Result<(), String> {
+    bridge_filtering_with(&mut crate::workspace::command)
+}
+fn bridge_filtering_with(
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    for module in ["br_netfilter", "nf_conntrack_bridge"] {
+        run(
+            "/usr/bin/test",
+            &["-d", &format!("/sys/module/{module}")],
+            None,
+        )
+        .map_err(|_| BRIDGE_NOT_READY.to_owned())?;
+    }
     for setting in ["bridge-nf-call-iptables", "bridge-nf-call-ip6tables"] {
-        let value = std::fs::read_to_string(format!("/proc/sys/net/bridge/{setting}"))
-            .map_err(|e| format!("bridge netfilter {setting}: {e}"))?;
+        let value = run(
+            "/usr/bin/cat",
+            &[&format!("/proc/sys/net/bridge/{setting}")],
+            None,
+        )
+        .map_err(|_| BRIDGE_NOT_READY.to_owned())?;
         if value.trim() != "1" {
-            return Err(format!(
-                "bridge netfilter {setting} must be 1 for Incus spoofing filters"
-            ));
+            return Err(BRIDGE_NOT_READY.into());
+        }
+    }
+    Ok(())
+}
+// Only the unsandboxed boot fence may load modules or write kernel tunables.
+fn boot_kernel_with(
+    exists: &impl Fn(&str) -> bool,
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+) -> Result<(), String> {
+    for module in ["br_netfilter", "nf_conntrack_bridge"] {
+        run("/usr/sbin/modprobe", &[module], None)?;
+    }
+    for setting in [
+        "net.bridge.bridge-nf-call-iptables=1",
+        "net.bridge.bridge-nf-call-ip6tables=1",
+        "net.ipv4.conf.default.forwarding=0",
+    ] {
+        run("/usr/sbin/sysctl", &["-w", setting], None)?;
+    }
+    for bridge in ["vegbr-ws", "vegbr-op", "vegbr-bot", "vegbr-ci"] {
+        if exists(&format!("/proc/sys/net/ipv4/conf/{bridge}")) {
+            run(
+                "/usr/sbin/sysctl",
+                &["-w", &format!("net.ipv4.conf.{bridge}.forwarding=0")],
+                None,
+            )?;
         }
     }
     Ok(())
@@ -395,27 +789,34 @@ pub fn check() -> Result<(), String> {
     bridge_filtering()?;
     check_bridge()?;
     let rules = crate::workspace::command("/usr/sbin/nft", &["-j", "list", "ruleset"], None)?;
-    validate_at(
+    validate_fence(
         &serde_json::from_str(&rules).map_err(|e| e.to_string())?,
-        &crate::t3_access::addresses()?,
+        approved_workspace_objects(&crate::t3_access::addresses()?)?,
+        TABLE,
     )
 }
-fn disable_forwarding(path: &std::path::Path) -> Result<(), String> {
-    std::fs::write(path, "0").map_err(|e| e.to_string())?;
-    if std::fs::read_to_string(path)
-        .map_err(|e| e.to_string())?
-        .trim()
-        != "0"
-    {
-        return Err("workspace bridge IPv4 forwarding must be off".into());
+fn check_workspace_forwarding() -> Result<(), String> {
+    let value = std::fs::read_to_string("/proc/sys/net/ipv4/conf/vegbr-ws/forwarding")
+        .map_err(|_| BRIDGE_NOT_READY.to_owned())?;
+    let enabled = crate::workspace_network::policies()?
+        .iter()
+        .any(|(_, grant)| grant.policy != crate::workspace_network::Policy::default());
+    if value.trim() != if enabled { "1" } else { "0" } {
+        return Err(BRIDGE_NOT_READY.into());
     }
     Ok(())
 }
-pub fn ensure() -> Result<(), String> {
+fn check_forwarding(path: &std::path::Path) -> Result<(), String> {
+    let value = std::fs::read_to_string(path).map_err(|_| BRIDGE_NOT_READY.to_owned())?;
+    if value.trim() != "0" {
+        return Err(BRIDGE_NOT_READY.into());
+    }
+    Ok(())
+}
+// No Incus API calls: this gate must run before the daemon can start a VM.
+fn install_workspace_fence(addresses: &[String]) -> Result<(), String> {
     // Incus requires bridge netfilter for the per-NIC IPv4/IPv6 spoofing guard.
     // This runs on the node, never in the CLI or on the development bench.
-    crate::workspace::command("/usr/sbin/modprobe", &["br_netfilter"], None)?;
-    crate::workspace::command("/usr/sbin/modprobe", &["nf_conntrack_bridge"], None)?;
     bridge_filtering()?;
     // Replacement resets egress_sources: the cap counts new connections since
     // this ensure(), not older connections still alive across replacement.
@@ -428,7 +829,7 @@ pub fn ensure() -> Result<(), String> {
         commands.push(json!({"delete":{"table":{"family":family,"name":TABLE}}}));
     }
     commands.extend(
-        objects_at(&crate::t3_access::addresses()?)
+        approved_workspace_objects(addresses)?
             .into_iter()
             .map(|o| json!({"add":o})),
     );
@@ -437,6 +838,201 @@ pub fn ensure() -> Result<(), String> {
         &["-j", "-f", "-"],
         Some(&json!({"nftables":commands}).to_string()),
     )?;
+    let live: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "list", "ruleset"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    validate_fence(&live, approved_workspace_objects(addresses)?, TABLE)
+}
+
+/// Install every guest-class fence before Incus can recover any instance.
+pub fn incus_fence() -> Result<(), String> {
+    if crate::init::effective_uid()?.trim() != "0" {
+        return Err("Incus boot fence requires root".into());
+    }
+    incus_fence_with(&mut crate::workspace::command, bridge_filtering, || {
+        Ok(operator_objects())
+    })
+}
+
+fn incus_fence_with(
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+    filtering: impl FnOnce() -> Result<(), String>,
+    mut operator_objects: impl FnMut() -> Result<Vec<Value>, String>,
+) -> Result<(), String> {
+    boot_kernel_with(&|path| std::path::Path::new(path).exists(), run)?;
+    filtering()?;
+    // Evaluate operator approvals only after the workspace fence is validated.
+    for table in [TABLE, "veg_operator", "veg_ci", "veg_bot"] {
+        let objects = match table {
+            TABLE => approved_workspace_objects(&[])?,
+            "veg_operator" => operator_objects()?,
+            "veg_ci" => runner_objects(),
+            _ => bot_objects(),
+        };
+        let mut commands = Vec::new();
+        for family in ["bridge", "inet", "arp"] {
+            commands.push(json!({"add":{"table":{"family":family,"name":table}}}));
+            commands.push(json!({"delete":{"table":{"family":family,"name":table}}}));
+        }
+        commands.extend(objects.iter().map(|o| json!({"add":o})));
+        run(
+            "/usr/sbin/nft",
+            &["-j", "-f", "-"],
+            Some(&json!({"nftables":commands}).to_string()),
+        )?;
+        let live: Value =
+            serde_json::from_str(&run("/usr/sbin/nft", &["-j", "list", "ruleset"], None)?)
+                .map_err(|e| e.to_string())?;
+        validate_fence(&live, objects, table)?;
+    }
+    Ok(())
+}
+
+pub fn incus_boot() -> Result<(), String> {
+    let pool = std::path::Path::new("/var/lib/incus/storage-pools/workspaces");
+    crate::init::safe_path(pool)?;
+    if !pool.is_dir() {
+        return Err("Incus boot refused: workspace pool is not configured".into());
+    }
+    if crate::init::effective_uid()?.trim() != "0" {
+        return Err("Incus boot fence requires root".into());
+    }
+    incus_boot_with(
+        &mut crate::workspace::command,
+        bridge_filtering,
+        || Ok(operator_objects()),
+        ensure,
+    )
+}
+
+fn incus_boot_with(
+    run: &mut impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
+    filtering: impl FnOnce() -> Result<(), String>,
+    operator_objects: impl FnMut() -> Result<Vec<Value>, String>,
+    ensure_network: impl FnOnce() -> Result<(), String>,
+) -> Result<(), String> {
+    incus_fence_with(run, filtering, operator_objects)
+        .map_err(|e| format!("INCUS START REFUSED: fence validation failed: {e}"))?;
+    run("/usr/bin/systemctl", &["start", "incus.service"], None)?;
+    ensure_network()
+}
+
+#[cfg(test)]
+mod boot_tests {
+    #[test]
+    fn boot_unit_orders_the_fenced_gate_before_every_incus_consumer() {
+        let unit = include_str!(
+            "../../../image/rootfs/usr/lib/systemd/system/vegetableos-incus-boot.service"
+        );
+        assert!(unit.contains("ExecStart=/usr/bin/veg-node incus-boot\n"));
+        assert!(
+            unit.contains("ConditionPathIsDirectory=/var/lib/incus/storage-pools/workspaces\n")
+        );
+        let before = unit
+            .lines()
+            .find_map(|line| line.strip_prefix("Before="))
+            .unwrap();
+        for consumer in [
+            "vegetableos-monitoring.service",
+            "vegetableos-snapshots.service",
+            "veg-broker.service",
+            "vegetableos-update-apply.service",
+            "vegetableos-update-health.service",
+        ] {
+            assert!(before.split_whitespace().any(|name| name == consumer));
+        }
+    }
+    #[test]
+    fn boot_validates_every_fence_before_start_and_ensure() {
+        use serde_json::{Value, json};
+        use std::cell::RefCell;
+        // Fail each install, invalid live rules, and each ruleset read.
+        for failure in 0..=12 {
+            let events = RefCell::new(Vec::new());
+            let mut step = 0;
+            let mut live = json!({});
+            let result = super::incus_boot_with(
+                &mut |program, args, input| {
+                    if program.ends_with("modprobe") || program.ends_with("sysctl") {
+                        return Ok(String::new());
+                    }
+                    if program.ends_with("systemctl") {
+                        assert_eq!(args, ["start", "incus.service"]);
+                        events.borrow_mut().push("start".to_string());
+                        return Ok(String::new());
+                    }
+                    step += 1;
+                    if args == ["-j", "-f", "-"] {
+                        let batch: Value = serde_json::from_str(input.unwrap()).unwrap();
+                        let table = batch["nftables"][0]["add"]["table"]["name"]
+                            .as_str()
+                            .unwrap();
+                        events.borrow_mut().push(format!("install {table}"));
+                        if step == failure {
+                            return Err("install failed".into());
+                        }
+                        let objects: Vec<_> = batch["nftables"].as_array().unwrap()[6..]
+                            .iter()
+                            .map(|v| v["add"].clone())
+                            .collect();
+                        live = json!({"nftables":objects});
+                    } else {
+                        events.borrow_mut().push("validate".into());
+                        if failure > 8 && step == (failure - 8) * 2 {
+                            return Err("ruleset read failed".into());
+                        }
+                        if step == failure {
+                            return Ok(json!({"nftables":[]}).to_string());
+                        }
+                    }
+                    Ok(live.to_string())
+                },
+                || Ok(()),
+                || Ok(super::operator_objects()),
+                || {
+                    events.borrow_mut().push("ensure".into());
+                    Ok(())
+                },
+            );
+            let events = events.into_inner();
+            if failure == 0 {
+                result.unwrap();
+                assert_eq!(
+                    events,
+                    [
+                        "install veg_workspace",
+                        "validate",
+                        "install veg_operator",
+                        "validate",
+                        "install veg_ci",
+                        "validate",
+                        "install veg_bot",
+                        "validate",
+                        "start",
+                        "ensure"
+                    ]
+                );
+            } else {
+                assert!(result.is_err());
+                assert!(!events.iter().any(|e| e == "start" || e == "ensure"));
+                assert_eq!(
+                    step,
+                    if failure > 8 {
+                        (failure - 8) * 2
+                    } else {
+                        failure
+                    }
+                );
+            }
+        }
+    }
+}
+
+pub fn ensure() -> Result<(), String> {
+    install_workspace_fence(&crate::t3_access::addresses()?)?;
     if crate::incus::api("GET", "/networks/vegbr-ws", None, true)?.is_none() {
         crate::incus::api(
             "POST",
@@ -445,12 +1041,98 @@ pub fn ensure() -> Result<(), String> {
             false,
         )?;
     }
-    disable_forwarding(std::path::Path::new(
-        "/proc/sys/net/ipv4/conf/vegbr-ws/forwarding",
-    ))?;
+    crate::workspace::command(
+        "/usr/bin/systemctl",
+        &["restart", "vegetableos-workspace-routing.service"],
+        None,
+    )?;
+    check_workspace_forwarding()?;
     check()
 }
 
+/// Deny-only compatibility fence for retained VMs on the retired bridge.
+fn operator_objects() -> Vec<Value> {
+    fn translate(value: &mut Value) {
+        match value {
+            Value::String(s) => {
+                match s.as_str() {
+                    "veg_workspace" => "veg_operator",
+                    "vegbr-ws" => "vegbr-op",
+                    "ws-*" => "op-*",
+                    "10.231.0.1" => "10.232.0.1",
+                    _ => return,
+                }
+                .clone_into(s);
+            }
+            Value::Array(a) => a.iter_mut().for_each(translate),
+            Value::Object(o) => o.values_mut().for_each(translate),
+            _ => (),
+        }
+    }
+    let mut objects = objects_at(&[]);
+    for object in &mut objects {
+        translate(object);
+        // Pin IP identity on every admitted IPv4/ARP frame in both directions.
+        // Incus additionally pins the MAC and IP on the single operator NIC.
+        if let Some(rule) = object.get_mut("rule") {
+            let reply = rule["chain"] == "output";
+            let Some(expr) = rule["expr"].as_array_mut() else {
+                continue;
+            };
+            if expr.last().is_some_and(|e| e.get("accept").is_some()) {
+                let arp = expr
+                    .iter()
+                    .any(|e| e["match"]["left"]["payload"]["protocol"] == "arp");
+                expr.insert(1, json!({"match":{"op":"==","left":{"payload":{
+                    "protocol":if arp {"arp"} else {"ip"},
+                    "field":if arp {if reply {"daddr ip"} else {"saddr ip"}} else if reply {"daddr"} else {"saddr"}
+                }},"right":"10.232.0.2"}}));
+            }
+        }
+    }
+    for object in &mut objects {
+        if let Some(expr) = object
+            .get_mut("rule")
+            .and_then(|r| r.get_mut("expr"))
+            .and_then(Value::as_array_mut)
+        {
+            for e in expr {
+                if e.get("accept").is_some() {
+                    *e = json!({"drop":null});
+                }
+            }
+        }
+    }
+    objects
+}
+
+// A separate /30 overlaps only the allocator's excluded host range. It supplies
+// a more-specific route to .2; workspace reservations start at 10.231.1.1.
+fn bot_objects() -> Vec<Value> {
+    fn translate(value: &mut Value) {
+        match value {
+            Value::String(s) => {
+                let replacement = match s.as_str() {
+                    "veg_operator" => "veg_bot",
+                    "vegbr-op" => "vegbr-bot",
+                    "op-*" => "bot-*",
+                    "10.232.0.1" => "10.231.0.1",
+                    "10.232.0.2" => "10.231.0.2",
+                    _ => return,
+                };
+                replacement.clone_into(s);
+            }
+            Value::Array(a) => a.iter_mut().for_each(translate),
+            Value::Object(o) => o.values_mut().for_each(translate),
+            _ => (),
+        }
+    }
+    let mut objects = operator_objects();
+    for object in &mut objects {
+        translate(object);
+    }
+    objects
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,13 +1206,14 @@ mod tests {
         assert!(validate(&live).is_err());
     }
     #[test]
-    fn forwarding_is_disabled_even_if_inherited_on() {
+    fn runtime_forwarding_check_never_repairs_inherited_value() {
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), "1\n").unwrap();
-        disable_forwarding(file.path()).unwrap();
-        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "0");
-        disable_forwarding(file.path()).unwrap();
-        assert!(disable_forwarding(&file.path().join("missing")).is_err());
+        assert_eq!(check_forwarding(file.path()).unwrap_err(), BRIDGE_NOT_READY);
+        assert_eq!(std::fs::read_to_string(file.path()).unwrap(), "1\n");
+        std::fs::write(file.path(), "0").unwrap();
+        check_forwarding(file.path()).unwrap();
+        assert!(check_forwarding(&file.path().join("missing")).is_err());
     }
     #[test]
     fn only_host_tcp_and_gateway_arp_are_exceptions() {
@@ -701,5 +1384,623 @@ mod t3_tests {
                 serde_json::from_str(&live.to_string().replace("10.231.2.3", replacement)).unwrap();
             assert!(validate_at(&bad, &addresses).is_err());
         }
+    }
+}
+
+/// Runner network uses the same audited L2/L3 fence, with no SSH exception.
+/// The host runner lifecycle must call this before attaching a guest.
+pub fn ensure_runner() -> Result<(), String> {
+    bridge_filtering()?;
+    let mut commands = Vec::new();
+    for family in ["bridge", "inet", "arp"] {
+        commands.push(json!({"add":{"table":{"family":family,"name":"veg_ci"}}}));
+        commands.push(json!({"delete":{"table":{"family":family,"name":"veg_ci"}}}));
+    }
+    commands.extend(runner_objects().into_iter().map(|o| json!({"add":o})));
+    crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "-f", "-"],
+        Some(&json!({"nftables":commands}).to_string()),
+    )?;
+    let mut config = bridge_config();
+    config["ipv4.address"] = json!("10.233.0.1/24");
+    if crate::incus::api("GET", "/networks/vegbr-ci", None, true)?.is_none() {
+        crate::incus::api(
+            "POST",
+            "/networks",
+            Some(&json!({"name":"vegbr-ci","type":"bridge","config":config})),
+            false,
+        )?;
+    }
+    let live = crate::incus::api("GET", "/networks/vegbr-ci", None, false)?
+        .ok_or("runner bridge missing")?;
+    let actual = live["config"]
+        .as_object()
+        .ok_or("runner bridge config missing")?;
+    if live["type"] != "bridge"
+        || live["managed"] != true
+        || config
+            .as_object()
+            .ok_or("runner config")?
+            .iter()
+            .any(|(k, v)| actual.get(k) != Some(v))
+        || actual
+            .keys()
+            .any(|k| config.get(k).is_none() && !k.starts_with("volatile."))
+    {
+        return Err("conflicting runner bridge configuration".into());
+    }
+    check_forwarding(std::path::Path::new(
+        "/proc/sys/net/ipv4/conf/vegbr-ci/forwarding",
+    ))?;
+    let addresses: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/ip",
+        &["-json", "address", "show", "dev", "vegbr-ci"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    if !addresses.as_array().is_some_and(|a| {
+        a.len() == 1
+            && a[0]["addr_info"].as_array().is_some_and(|info| {
+                info.len() == 1
+                    && info[0]["family"] == "inet"
+                    && info[0]["local"] == "10.233.0.1"
+                    && info[0]["prefixlen"] == 24
+            })
+    }) {
+        return Err("runner bridge kernel addresses differ from pin".into());
+    }
+    let live: Value = serde_json::from_str(&crate::workspace::command(
+        "/usr/sbin/nft",
+        &["-j", "list", "ruleset"],
+        None,
+    )?)
+    .map_err(|e| e.to_string())?;
+    validate_fence(&live, runner_objects(), "veg_ci")
+}
+
+fn runner_objects() -> Vec<Value> {
+    fn translate(value: &mut Value) {
+        match value {
+            Value::String(s) => {
+                match s.as_str() {
+                    "veg_workspace" => "veg_ci",
+                    "vegbr-ws" => "vegbr-ci",
+                    "ws-*" => "ci-*",
+                    "10.231.0.1" => "10.233.0.1",
+                    _ => return,
+                }
+                .clone_into(s);
+            }
+            Value::Array(a) => a.iter_mut().for_each(translate),
+            Value::Object(o) => o.values_mut().for_each(translate),
+            _ => (),
+        }
+    }
+    let mut objects = objects_at(&[]);
+    for object in &mut objects {
+        translate(object);
+        // Pin IP identity on every admitted IPv4/ARP frame in both directions.
+        // Incus additionally pins the MAC and IP on the single runner NIC.
+        if let Some(rule) = object.get_mut("rule") {
+            let reply = rule["chain"] == "output";
+            let Some(expr) = rule["expr"].as_array_mut() else {
+                continue;
+            };
+            if expr.last().is_some_and(|e| e.get("accept").is_some()) {
+                let arp = expr
+                    .iter()
+                    .any(|e| e["match"]["left"]["payload"]["protocol"] == "arp");
+                expr.insert(1, json!({"match":{"op":"==","left":{"payload":{
+                    "protocol":if arp {"arp"} else {"ip"},
+                    "field":if arp {if reply {"daddr ip"} else {"saddr ip"}} else if reply {"daddr"} else {"saddr"}
+                }},"right":{"prefix":{"addr":"10.233.0.0","len":24}}}}));
+            }
+        }
+    }
+    objects
+}
+
+#[cfg(test)]
+mod runner_tests {
+    use super::*;
+    #[test]
+    fn fixed_runner_contract() {
+        let expected: Value =
+            serde_json::from_str(include_str!("../tests/runner-nft.json")).unwrap();
+        assert!(validate_fence(&expected, runner_objects(), "veg_ci").is_ok());
+        let mut extra = expected.clone();
+        extra["nftables"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"rule": {
+                "family": "inet", "table": "veg_ci", "chain": "input",
+                "expr": [{"accept": null}]
+            }}));
+        assert!(validate_fence(&extra, runner_objects(), "veg_ci").is_err());
+        for (i, object) in expected["nftables"].as_array().unwrap().iter().enumerate() {
+            if object.get("rule").is_none() {
+                continue;
+            }
+            let mut bad = expected.clone();
+            bad["nftables"].as_array_mut().unwrap().remove(i);
+            assert!(validate_fence(&bad, runner_objects(), "veg_ci").is_err());
+            for j in 0..object["rule"]["expr"].as_array().unwrap().len() {
+                let mut bad = expected.clone();
+                bad["nftables"][i]["rule"]["expr"]
+                    .as_array_mut()
+                    .unwrap()
+                    .remove(j);
+                assert!(validate_fence(&bad, runner_objects(), "veg_ci").is_err());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod adoption_tests {
+    use super::*;
+    #[test]
+    fn adoption_port_is_never_a_guest_exception() {
+        for objects in [objects_at(&[]), runner_objects()] {
+            let text = serde_json::to_string(&objects).unwrap();
+            assert!(!text.contains("4761"));
+            assert!(!text.contains("4762"));
+            // All accepted TCP host traffic is pinned to broker/proxy; the
+            // existing exact fence contract tests reject added accept rules.
+            for object in objects {
+                let rule = &object["rule"];
+                if rule["chain"] != "input" {
+                    continue;
+                }
+                if let Some(expr) = rule["expr"].as_array()
+                    && expr.iter().any(|e| e.get("accept").is_some())
+                    && expr
+                        .iter()
+                        .any(|e| e["match"]["left"]["payload"]["protocol"] == "tcp")
+                {
+                    assert!(expr.iter().any(|e| e["match"]["right"]==json!({"set":[veg_common::egress::PROXY_PORT,veg_common::egress::BROKER_PORT]})));
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod kernel_readiness_tests {
+    use super::*;
+    #[test]
+    fn runtime_checks_are_read_only_and_fail_closed_at_each_missing_prerequisite() {
+        for failure in 0..=4 {
+            let mut calls = 0;
+            let result = bridge_filtering_with(&mut |program, args, input| {
+                assert!(input.is_none());
+                assert!(matches!(program, "/usr/bin/test" | "/usr/bin/cat"));
+                calls += 1;
+                if calls == failure {
+                    return Err("sandbox or missing prerequisite".into());
+                }
+                Ok(if args[0] == "-d" { "" } else { "1\n" }.into())
+            });
+            if failure == 0 {
+                assert!(result.is_ok());
+                assert_eq!(calls, 4);
+            } else {
+                assert_eq!(result.unwrap_err(), BRIDGE_NOT_READY);
+                assert_eq!(calls, failure);
+            }
+        }
+        assert_eq!(
+            bridge_filtering_with(&mut |_, _, _| Ok("0".into())).unwrap_err(),
+            BRIDGE_NOT_READY
+        );
+    }
+    #[test]
+    fn boot_stops_at_every_failed_kernel_write() {
+        for failure in 1..=9 {
+            let mut calls = 0;
+            let result = boot_kernel_with(&|_| true, &mut |_, _, _| {
+                calls += 1;
+                if calls == failure {
+                    Err("write failed".into())
+                } else {
+                    Ok(String::new())
+                }
+            });
+            assert_eq!(result.unwrap_err(), "write failed");
+            assert_eq!(calls, failure);
+        }
+        let mut calls = 0;
+        boot_kernel_with(&|_| false, &mut |_, _, _| {
+            calls += 1;
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(calls, 5);
+    }
+    #[test]
+    fn boot_runner_loads_modules_and_sets_required_sysctls() {
+        let mut calls = Vec::new();
+        boot_kernel_with(&|_| true, &mut |p, a, _| {
+            calls.push((p.to_owned(), a.join(" ")));
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(calls[0].1, "br_netfilter");
+        assert_eq!(calls[1].1, "nf_conntrack_bridge");
+        for setting in [
+            "net.bridge.bridge-nf-call-iptables=1",
+            "net.bridge.bridge-nf-call-ip6tables=1",
+            "net.ipv4.conf.default.forwarding=0",
+            "net.ipv4.conf.vegbr-ws.forwarding=0",
+            "net.ipv4.conf.vegbr-op.forwarding=0",
+            "net.ipv4.conf.vegbr-bot.forwarding=0",
+            "net.ipv4.conf.vegbr-ci.forwarding=0",
+        ] {
+            assert!(
+                calls
+                    .iter()
+                    .any(|(p, a)| p == "/usr/sbin/sysctl" && a == &format!("-w {setting}"))
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod connect_tests {
+    use super::*;
+    #[test]
+    fn boot_refuses_reservation_drift_before_installing_fence() {
+        crate::panic::EFFECT.with(|e| {
+            *e.borrow_mut() = Some(Box::new(|name, _| {
+                assert_eq!(name, "t3-addresses");
+                Err("T3 Connect reservation drift".into())
+            }));
+        });
+        let mut wrote_fence = false;
+        let result = incus_fence_with(
+            &mut |_, args, _| {
+                if args.contains(&"nft") || args.contains(&"-j") {
+                    wrote_fence = true;
+                }
+                Ok(String::new())
+            },
+            || Ok(()),
+            || panic!("operator evaluated after drift"),
+        );
+        assert_eq!(result.unwrap_err(), "T3 Connect reservation drift");
+        assert!(!wrote_fence);
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+    }
+    #[test]
+    fn connect_rules_round_trip_through_isolated_kernel_when_available() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        // No host firewall changes: all nft operations occur in a fresh user/net namespace.
+        if !Command::new("unshare")
+            .args(["-Urn", "/usr/bin/nft", "-j", "list", "ruleset"])
+            .output()
+            .is_ok_and(|v| v.status.success())
+        {
+            assert_ne!(
+                std::env::var("VEG_REQUIRE_NETNS").as_deref(),
+                Ok("1"),
+                "required isolated nft unavailable"
+            );
+            writeln!(
+                std::io::stderr(),
+                "SKIPPED: isolated nft unavailable; bench kernel validation required"
+            )
+            .unwrap();
+            return;
+        }
+        for sources in [vec![], vec!["10.231.2.3".into()]] {
+            let objects = objects_connect(&[], &sources);
+            let commands: Vec<_> = objects.iter().map(|o| json!({"add":o})).collect();
+            let mut child = Command::new("unshare")
+                .args([
+                    "-Urn",
+                    "/bin/sh",
+                    "-ec",
+                    "/usr/bin/nft -j -f -\n/usr/bin/nft -j list ruleset",
+                ])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()
+                .unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(json!({"nftables":commands}).to_string().as_bytes())
+                .unwrap();
+            let result = child.wait_with_output().unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stderr)
+            );
+            let live: Value = serde_json::from_slice(&result.stdout).unwrap();
+            validate_fence(&live, objects.clone(), TABLE).unwrap();
+            {
+                let fixture = concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../deploy/smokescreen/t3-edge-network-check.py"
+                );
+                let mut child = Command::new("unshare")
+                    .args(["-Urn", "python3", fixture])
+                    .arg(std::fs::read_link("/proc/self/ns/net").unwrap())
+                    .stdin(Stdio::piped())
+                    .stdout(Stdio::piped())
+                    .stderr(Stdio::piped())
+                    .spawn()
+                    .unwrap();
+                child
+                    .stdin
+                    .take()
+                    .unwrap()
+                    .write_all(
+                        json!({"nftables":objects,"revoked":objects_at(&[])})
+                            .to_string()
+                            .as_bytes(),
+                    )
+                    .unwrap();
+                let result = child.wait_with_output().unwrap();
+                eprintln!("{}", String::from_utf8_lossy(&result.stdout));
+                assert!(
+                    result.status.success(),
+                    "{}\n{}",
+                    String::from_utf8_lossy(&result.stdout),
+                    String::from_utf8_lossy(&result.stderr)
+                );
+            }
+        }
+    }
+    #[test]
+    fn original_bridge_and_fence_still_validate_without_connect() {
+        // Literal pre-T51 config, including Incus's routing=false.
+        let bridge = json!({"type":"bridge","managed":true,"config":{
+            "bridge.driver":"native", "ipv4.address":"10.231.0.1/16", "ipv6.address":"none",
+            "ipv4.routing":"false", "ipv6.routing":"false", "ipv4.nat":"false", "ipv6.nat":"false",
+            "ipv4.dhcp":"false", "ipv6.dhcp":"false", "ipv4.firewall":"false", "ipv6.firewall":"false", "dns.mode":"none"
+        }});
+        validate_bridge_config(&bridge).unwrap();
+        assert_eq!(bridge["config"], bridge_config());
+        let ssh = vec!["10.231.2.3".into()];
+        assert_eq!(objects_connect(&ssh, &[]), objects_at(&ssh));
+        validate_fence(
+            &json!({"nftables":objects_at(&ssh)}),
+            objects_connect(&ssh, &[]),
+            TABLE,
+        )
+        .unwrap();
+        let forwarding = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(forwarding.path(), "0\n").unwrap();
+        check_forwarding(forwarding.path()).unwrap();
+        let mut drift = bridge;
+        drift["config"]["ipv4.routing"] = json!("true");
+        assert!(validate_bridge_config(&drift).is_err());
+    }
+    #[test]
+    fn connect_never_allows_forwarding_or_masquerading() {
+        for sources in [vec![], vec!["10.231.2.3".into()]] {
+            let objects = objects_connect(&[], &sources);
+            for object in &objects {
+                let rule = &object["rule"];
+                if rule["chain"] == "forward" {
+                    assert!(!rule.to_string().contains("accept"));
+                }
+            }
+            assert!(!objects.iter().any(|o| o.to_string().contains("masquerade")));
+            let nat: Vec<_> = objects
+                .iter()
+                .filter(|o| o["rule"]["chain"] == "connect_nat")
+                .collect();
+            assert_eq!(nat.len(), 2 * sources.len());
+            for rule in nat {
+                let text = rule.to_string();
+                for expected in ["vegbr-ws", "10.231.2.3", "7844", "dnat", "10.231.0.1"] {
+                    assert!(text.contains(expected));
+                }
+            }
+        }
+    }
+    #[test]
+    fn connect_exact_rules_and_removal() {
+        let addresses = vec!["10.231.2.3".into()];
+        let expected = objects_connect(&[], &addresses);
+        let live = json!({"nftables":expected});
+        assert!(validate_fence(&live, objects_connect(&[], &addresses), TABLE).is_ok());
+        assert!(validate_fence(&live, objects_connect(&[], &[]), TABLE).is_err());
+        for (from, to) in [
+            ("7844", "443"),
+            ("tcp", "udp"),
+            ("198.41.192.0", "198.41.193.0"),
+            ("10.231.2.3", "10.231.2.4"),
+        ] {
+            let bad: Value = serde_json::from_str(&live.to_string().replace(from, to)).unwrap();
+            assert!(validate_fence(&bad, objects_connect(&[], &addresses), TABLE).is_err());
+        }
+    }
+}
+
+#[cfg(test)]
+mod network_tests {
+    use super::*;
+    #[test]
+    fn all_eight_combinations_preserve_host_fence_and_transport_exclusions() {
+        for bits in 0..8 {
+            let policy = crate::workspace_network::Policy {
+                other_workspaces: bits & 1 != 0,
+                local_network: bits & 2 != 0,
+                internet: bits & 4 != 0,
+            };
+            let mut objects = objects_at(&[]);
+            let base = objects.clone();
+            network_objects(
+                &mut objects,
+                "10.231.2.3",
+                policy,
+                &["192.168.1.2".parse().unwrap()],
+            );
+            if bits == 0 {
+                assert_eq!(objects, base);
+            }
+            for family in ["inet", "arp"] {
+                for chain in ["input", "output"] {
+                    let rules = |items: &[Value]| {
+                        items
+                            .iter()
+                            .filter(|o| {
+                                o["rule"]["family"] == family && o["rule"]["chain"] == chain
+                            })
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    };
+                    if family == "inet" && chain == "output" {
+                        for extra in rules(&objects).into_iter().filter(|o| !base.contains(o)) {
+                            assert!(extra.to_string().contains("related"));
+                            assert!(extra.to_string().contains("ip saddr"));
+                            assert!(!extra.to_string().contains("tcp"));
+                            assert!(!extra.to_string().contains("udp"));
+                        }
+                    } else {
+                        assert_eq!(rules(&objects), rules(&base), "host exceptions widened");
+                    }
+                }
+            }
+            for object in objects.iter().filter(|o| !base.contains(o)) {
+                let rule = &object["rule"];
+                let Some(expr) = rule["expr"].as_array() else {
+                    continue;
+                };
+                if !expr.iter().any(|e| e.get("accept").is_some()) {
+                    continue;
+                }
+                assert!(expr.iter().any(|e| e["match"]["right"] == "10.231.2.3"));
+                if expr.iter().any(|e| e["match"]["right"] == "related") {
+                    assert!(expr.iter().any(|e| e["match"]["left"]["payload"] == json!({"protocol":"icmp","field":"type"}) && e["match"]["right"] == json!({"set":["destination-unreachable","time-exceeded","parameter-problem"]})));
+                }
+                if bits == 1 {
+                    assert!(expr.iter().any(|e| e["match"]["op"] == "=="
+                        && e["match"]["right"]
+                            == json!({"range":["10.231.1.0","10.231.254.255"]})));
+                }
+
+                assert!(
+                    expr.iter()
+                        .any(|e| e["match"]["op"] == "!=" && e["match"]["right"] == "192.168.1.2")
+                );
+                assert!(
+                    expr.iter().any(|e| e["match"]["op"] == "!="
+                        && e["match"]["right"] == veg_common::egress::HOST)
+                );
+                for transport in ["tcp", "udp"] {
+                    if expr.iter().any(|e| e["match"]["right"] == transport) {
+                        assert!(expr.iter().any(|e| e["match"]["op"] == "!="
+                            && e["match"]["right"] == json!({"set":CONTROL_PORTS})));
+                    }
+                }
+            }
+            assert_eq!(
+                objects.iter().any(|o| o["rule"]["chain"] == "network_nat"),
+                policy.local_network || policy.internet
+            );
+            validate_fence(&json!({"nftables":objects}), objects.clone(), TABLE).unwrap();
+        }
+    }
+}
+
+#[test]
+fn routed_peer_packets_cross_both_bridge_directions() {
+    let mut objects = objects_at(&[]);
+    network_objects(
+        &mut objects,
+        "10.231.2.3",
+        crate::workspace_network::Policy {
+            other_workspaces: true,
+            local_network: false,
+            internet: false,
+        },
+        &["192.168.1.2".parse().unwrap()],
+    );
+    for (chain, key) in [
+        ("prerouting", "ibrname"),
+        ("input", "ibrname"),
+        ("output", "obrname"),
+    ] {
+        let rules: Vec<_> = objects
+            .iter()
+            .filter(|o| {
+                o["rule"]["family"] == "bridge"
+                    && o["rule"]["chain"] == chain
+                    && o.to_string().contains("10.231.2.3")
+            })
+            .collect();
+        assert!(!rules.is_empty());
+        for rule in rules {
+            assert_eq!(rule["rule"]["expr"][0]["match"]["left"]["meta"]["key"], key);
+        }
+    }
+}
+
+#[test]
+fn network_rules_round_trip_through_isolated_kernel_when_available() {
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    if !Command::new("unshare")
+        .args(["-rn", "nft", "-j", "list", "ruleset"])
+        .output()
+        .is_ok_and(|v| v.status.success())
+    {
+        assert_ne!(
+            std::env::var("VEG_REQUIRE_NETNS").as_deref(),
+            Ok("1"),
+            "required isolated nft unavailable"
+        );
+        eprintln!("SKIPPED: isolated nft unavailable");
+        return;
+    }
+    for bits in 0..8 {
+        let policy = crate::workspace_network::Policy {
+            other_workspaces: bits & 1 != 0,
+            local_network: bits & 2 != 0,
+            internet: bits & 4 != 0,
+        };
+        let objects = network_policy(
+            "10.231.2.3",
+            policy,
+            &[
+                "10.231.0.1".parse().unwrap(),
+                "10.232.0.1".parse().unwrap(),
+                "192.168.1.2".parse().unwrap(),
+                "93.184.216.34".parse().unwrap(),
+            ],
+        );
+        let objects: Vec<Value> = serde_json::from_value(objects).unwrap();
+        let commands: Vec<_> = objects.iter().map(|o| json!({"add":o})).collect();
+        let mut child = Command::new("unshare")
+            .args(["-rn", "sh", "-ec", "nft -j -f -\nnft -j list ruleset"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(json!({"nftables":commands}).to_string().as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(
+            output.status.success(),
+            "combination {bits}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let live: Value = serde_json::from_slice(&output.stdout).unwrap();
+        validate_fence(&live, objects, TABLE)
+            .unwrap_or_else(|error| panic!("combination {bits}: {error}"));
     }
 }

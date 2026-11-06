@@ -15,6 +15,7 @@ use veg_install::{
     Device, Snapshot, boot_device, firstboot, parse_cmdline, select, select_fleet, select_target,
 };
 mod media;
+mod release;
 mod storage;
 
 /// OCI image *directory* layout on the read-only ISO. bootc reads blobs in place; an
@@ -374,7 +375,7 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     log(&format!("Storage plan: {}", storage.summary()));
     if let Some(root) = root_gib {
         log(&format!(
-            "Reserving {root} GiB OS root; remaining space for blank vegetableos-pool. After boot: veg-node pool ensure"
+            "Reserving {root} GiB OS root; remaining space for blank vegetableos-pool. Pool setup runs automatically after boot"
         ));
     } else {
         log(
@@ -418,6 +419,50 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     if disk.ro {
         return Err("install target is read-only; refusing to install".into());
     }
+    // Serial targets explicitly authorise erasure in the existing config schema;
+    // generic veg.disk hints do not authorise releasing active storage.
+    let wipe = release::wipe_authorised(config_target);
+    if wipe {
+        log(&format!(
+            "config authorises wiping serial={} model={}",
+            veg_install::terminal_text(disk.serial.as_deref().unwrap_or("unknown")),
+            veg_install::terminal_text(disk.model.as_deref().unwrap_or("unknown"))
+        ));
+    }
+    release::release(
+        Path::new("/sys"),
+        Path::new("/proc"),
+        &disk.name,
+        wipe,
+        |message| log(&veg_install::terminal_text(message)),
+        |program, args| {
+            if program != "pvs" {
+                let action = match program {
+                    "swapoff" => "Turning off swap on the target disk",
+                    "vgchange" => {
+                        "Deactivating the target volume group, thin pools and logical volumes"
+                    }
+                    "wipefs" | "lvs" => "Inspecting target storage (read-only)",
+                    _ => "Waiting for target storage release",
+                };
+                log(&format!("{action}: {program} {}", args.join(" ")));
+            }
+            let output = Command::new("timeout")
+                .args(["--signal=KILL", "120", program])
+                .args(args)
+                .env("LC_ALL", "C")
+                .output()
+                .map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                return Err(format!(
+                    "{program} failed while releasing target storage: {}",
+                    String::from_utf8_lossy(&output.stderr)
+                ));
+            }
+            Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+        },
+    )
+    .map_err(|e| format!("{e}; target selection: {reason}"))?;
     // Brief kernel-enforced writable/exclusive probe, closed before bootc.
     drop(
         rustix::fs::open(
@@ -473,6 +518,7 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     ));
     WRITE_STARTED.store(true, Ordering::SeqCst);
     execute(&mut command)?;
+    let mut created_pool = None;
     if let Some(root) = root_gib {
         let installed = Snapshot::parse(&probe()?).map_err(|e| e.to_string())?;
         let same = installed.blockdevices.iter().any(|d| {
@@ -487,19 +533,22 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
         }
         // Use the physical path whose serial/size/major:minor we just checked;
         // a by-id alias may have been retargeted since bootc opened it.
-        storage::reserve(&disk.name, root, disk.size)?;
+        created_pool = Some(storage::reserve(&disk.name, root, disk.size)?);
         log(
-            "Reserved vegetableos-pool: GPT Linux LVM, blank signatures and root extent verified; run veg-node pool ensure as root after boot.",
+            "Reserved vegetableos-pool: GPT Linux LVM, blank signatures and root extent verified; pool setup will run automatically after boot.",
         );
     }
     if let (Some(config), Some(boot)) = (&config, &boot) {
         execute(Command::new("udevadm").args(["settle", "--timeout=30"]))?;
-        media::carry(
+        media::carry_state(
             &disk,
             &Snapshot::parse(&probe()?).map_err(|e| e.to_string())?,
-            handoff
-                .as_deref()
-                .map_or(config.text.as_str(), String::as_str),
+            Some(
+                handoff
+                    .as_deref()
+                    .map_or(config.text.as_str(), String::as_str),
+            ),
+            created_pool.as_deref(),
         )?;
         log("private config carried to installed system for one-shot first boot");
         let media_snapshot = Snapshot::parse(&probe()?).map_err(|e| e.to_string())?;
@@ -516,6 +565,14 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
             );
         }
     }
+    if config.is_none() && created_pool.is_some() {
+        media::carry_state(
+            &disk,
+            &Snapshot::parse(&probe()?).map_err(|e| e.to_string())?,
+            None,
+            created_pool.as_deref(),
+        )?;
+    }
     drop(claim_guard);
     log("installation complete. Remove the installer medium, then power the machine on.");
     execute(Command::new("systemctl").arg("poweroff"))
@@ -524,6 +581,24 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
 #[allow(clippy::too_many_lines)] // Ordered console reporting and fail-closed poweroff.
 fn main() -> ExitCode {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["--auto-pool"] {
+        let result = firstboot::automatic_pool(Path::new("/"), |program, args| {
+            let out = Command::new("timeout")
+                .args(["--signal=KILL", "180", program])
+                .args(args)
+                .output()
+                .map_err(|_| "command")?;
+            if out.status.success() {
+                Ok(())
+            } else {
+                Err("command")
+            }
+        });
+        if let Err(reason) = result {
+            log(reason);
+        }
+        return ExitCode::SUCCESS;
+    }
     if args == ["--firstboot"] {
         LIVE.store(true, Ordering::SeqCst);
         let root = fs::read_to_string("/proc/self/status").is_ok_and(|s| {
@@ -558,15 +633,8 @@ fn main() -> ExitCode {
                         "Fleet node waiting for hub and owner approval; install success is not adoption.",
                     );
                 }
-                if Path::new("/etc/cloudflared/config.yml").exists()
-                    && !Path::new("/etc/cloudflared/ACCESS-POLICY-VERIFIED").exists()
-                {
-                    log("Tunnel disabled: awaiting the owner's Access check (T15 step 6).");
-                    log(
-                        "At the console or over key-only LAN SSH, verify Access, then run as root:",
-                    );
-                    log(firstboot::ACCESS_CHECK_COMMAND);
-                    log("Then: systemctl enable --now vegetableos-cloudflared.service");
+                if let Ok(status) = fs::read_to_string("/var/lib/vegetableos/tunnel-result") {
+                    log(status.trim());
                 }
                 return ExitCode::SUCCESS;
             }

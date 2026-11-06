@@ -709,3 +709,59 @@ fn largest_abort_lists_every_disk_and_safety_fact() {
         assert!(err.contains(text), "missing {text}: {err}");
     }
 }
+
+#[test]
+fn configured_wipe_can_select_swap_but_never_mounted_partitions() {
+    let mut disk = ssd("/dev/sda", 200, "sata");
+    let mut part = disk.clone();
+    part.name = "/dev/sda1".into();
+    part.kind = "part".into();
+    part.mountpoints = vec![Some("[SWAP]".into())];
+    disk.children = vec![part];
+    let mut snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![disk],
+    };
+    assert!(select_target(&snapshot, &largest(), "/dev/sdb").is_ok());
+    assert!(select(&snapshot, Some("/dev/sda")).is_err());
+    snapshot.blockdevices[0].children[0].mountpoints = vec![Some("/mnt/old-root".into())];
+    assert!(select_target(&snapshot, &largest(), "/dev/sdb").is_err());
+}
+
+#[test]
+fn swap_never_qualifies_blank_or_unapproved_rule_and_snapshot_is_unchanged() {
+    let mut disk = ssd("/dev/sda", 200, "sata");
+    disk.mountpoints = vec![Some("[SWAP]".into())];
+    let snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![disk],
+    };
+    for json in [
+        r#""blank""#,
+        r#"{"rule":{"bus":"sata","min_size":1,"max_size":999999999999,"model":"disk"},"wipe":false}"#,
+    ] {
+        let target = serde_json::from_str(json).unwrap();
+        assert!(select_target(&snapshot, &target, "/dev/sdb").is_err());
+        assert_eq!(
+            snapshot.blockdevices[0].mountpoints,
+            vec![Some("[SWAP]".into())]
+        );
+    }
+}
+
+#[test]
+fn largest_unknown_internal_disk_with_swap_cannot_hide_larger_candidate() {
+    let mut unknown = ssd("/dev/sdc", 500, "nvme");
+    unknown.internal = None;
+    unknown.mountpoints = vec![Some("[SWAP]".into())];
+    let snapshot = Snapshot {
+        thunderbolt_attached: Some(false),
+        blockdevices: vec![ssd("/dev/sda", 200, "sata"), unknown],
+    };
+    assert!(
+        select_target(&snapshot, &largest(), "/dev/sdb")
+            .unwrap_err()
+            .to_string()
+            .contains("could not be proved")
+    );
+}

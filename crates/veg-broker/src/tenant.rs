@@ -29,6 +29,18 @@ impl Broker {
 
     pub(crate) fn tenant_scope(&self, token: &str) -> Result<(String, String)> {
         let binding = self.tokens.get(&crate::hash(token)).ok_or("unauthorized")?;
+        // Status may inspect a paused task, but a restored token must not reach
+        // even that exception while the node is rotating credentials.
+        if self
+            .config
+            .workspace_dir
+            .join(&binding.workspace)
+            .join("broker-refresh-required")
+            .try_exists()
+            .map_err(|_| "restore barrier unavailable")?
+        {
+            return Err("restore pending".into());
+        }
         if binding.expires <= crate::now() {
             return Err("revoked".into());
         }
@@ -88,7 +100,8 @@ impl Broker {
         }
         let allowed: &[&str] = match r.tool.as_str() {
             "metrics" => &["workspace"],
-            "status" | "checkpoint" | "budget" => &[],
+            "status" | "checkpoint" | "usage" | "list_workspace_peers" => &[],
+            "run_in_workspace" => &["target", "command", "cwd", "timeout_seconds"],
             "request_egress" => &["host", "expires_utc"],
             "request_publish" => &["repo", "branch", "expected_head", "new_head"],
             "ask_owner" => &["message"],
@@ -109,9 +122,20 @@ impl Broker {
             "status" => Ok(
                 json!({"workspace":workspace,"task":task,"active":self.binding(token, &workspace, &task).is_ok(),"state":self.binding(token, &workspace, &task).err().unwrap_or_else(|| "active".into())}),
             ),
-            "budget" => Ok(
-                json!({"task_limit":self.config.task_limit,"used":self.task_totals.get(&task).copied().unwrap_or(crate::Limits { dollars_micros:0, tokens:0, requests:0 })}),
+            "usage" => Ok(
+                json!({"used":self.workspace_usage.get(&workspace).copied().unwrap_or(crate::Usage { dollars_micros:0, tokens:0, requests:0 })}),
             ),
+            "list_workspace_peers" => {
+                Ok(json!({"node_action":"workspace-peers","workspace":workspace}))
+            }
+            "run_in_workspace" => {
+                let request: veg_common::workspace_access::Run =
+                    serde_json::from_value(r.arguments).map_err(|_| "invalid workspace command")?;
+                request.validate()?;
+                Ok(
+                    json!({"node_action":format!("workspace-run {}",serde_json::to_string(&request).map_err(|_| "invalid command")?),"workspace":workspace}),
+                )
+            }
             "metrics" => Ok(json!({"node_action":"metrics","workspace":workspace})),
             "checkpoint" => Ok(json!({"node_action":"checkpoint","workspace":workspace})),
             "ask_owner" => {
@@ -180,6 +204,24 @@ pub(crate) fn node(action: &str, workspace: &str) -> Result<Value> {
     use std::io::{Read, Write};
     let request = match action {
         "identity" if workspace.is_empty() => "identity\n".into(),
+        "workspace-peers" if veg_common::validation::valid_team(workspace) => {
+            format!("workspace-peers ws-{workspace}\n")
+        }
+        action
+            if action.starts_with("workspace-run ")
+                && veg_common::validation::valid_team(workspace) =>
+        {
+            let body = action
+                .strip_prefix("workspace-run ")
+                .ok_or("invalid exec")?;
+            let r: veg_common::workspace_access::Run =
+                serde_json::from_str(body).map_err(|_| "invalid exec")?;
+            r.validate()?;
+            format!(
+                "workspace-run ws-{workspace} {}\n",
+                serde_json::to_string(&r).map_err(|_| "invalid exec")?
+            )
+        }
         "metrics" | "checkpoint" if veg_common::validation::valid_team(workspace) => {
             format!("{action} {workspace}\n")
         }
@@ -188,7 +230,7 @@ pub(crate) fn node(action: &str, workspace: &str) -> Result<Value> {
     let mut stream = std::os::unix::net::UnixStream::connect("/run/vegetableos/node-tenant.sock")
         .map_err(|_| "node unavailable")?;
     stream
-        .set_read_timeout(Some(std::time::Duration::from_secs(120)))
+        .set_read_timeout(Some(std::time::Duration::from_secs(920)))
         .map_err(|_| "node timeout")?;
     stream
         .set_write_timeout(Some(std::time::Duration::from_secs(5)))
@@ -224,18 +266,8 @@ mod tests {
     fn bounds_rates_rollover_requests_and_status() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut b = Broker::open_owned(
-            crate::Config::test(
-                dir.path(),
-                crate::Limits {
-                    dollars_micros: 100,
-                    tokens: 100,
-                    requests: 100,
-                },
-            ),
-            (m.uid(), m.gid()),
-        )
-        .unwrap();
+        let mut b =
+            Broker::open_owned(crate::Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
         b.initialize_tenant_node().unwrap();
         let token = b.issue("alpha", "task", 600).unwrap();
         let call = |tool, args| {
@@ -354,18 +386,8 @@ mod tests {
     fn identity_is_fetched_once_and_rate_limit_never_dispatches_node_io() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut b = Broker::open_owned(
-            crate::Config::test(
-                dir.path(),
-                crate::Limits {
-                    dollars_micros: 100,
-                    tokens: 100,
-                    requests: 100,
-                },
-            ),
-            (m.uid(), m.gid()),
-        )
-        .unwrap();
+        let mut b =
+            Broker::open_owned(crate::Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
         let calls = std::cell::Cell::new(0);
         for _ in 0..2 {
             b.initialize_tenant_node_with(|| {
@@ -420,18 +442,8 @@ mod tests {
     fn retained_body_boundary_and_truncated_requests_are_unusable() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut b = Broker::open_owned(
-            crate::Config::test(
-                dir.path(),
-                crate::Limits {
-                    dollars_micros: 100,
-                    tokens: 100,
-                    requests: 100,
-                },
-            ),
-            (m.uid(), m.gid()),
-        )
-        .unwrap();
+        let mut b =
+            Broker::open_owned(crate::Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
         b.initialize_tenant_node().unwrap();
         let token = b.issue("alpha", "task", 600).unwrap();
         for size in [1024, 1025, 8192, 8193] {
@@ -464,18 +476,8 @@ mod tests {
     fn token_scope_and_publish_are_untrusted_and_pending() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
-        let mut b = Broker::open_owned(
-            crate::Config::test(
-                dir.path(),
-                crate::Limits {
-                    dollars_micros: 100,
-                    tokens: 100,
-                    requests: 100,
-                },
-            ),
-            (m.uid(), m.gid()),
-        )
-        .unwrap();
+        let mut b =
+            Broker::open_owned(crate::Config::test(dir.path()), (m.uid(), m.gid())).unwrap();
         b.initialize_tenant_node().unwrap();
         let token = b.issue("alpha", "task", 60).unwrap();
         let call = |tool, arguments| {
@@ -484,6 +486,27 @@ mod tests {
                 .into_bytes()
         };
         assert!(b.tenant("invalid", &call("status", json!({}))).is_err());
+        let command = json!({"target":"beta","command":"pwd"});
+        let result = b
+            .tenant(&token, &call("run_in_workspace", command.clone()))
+            .unwrap();
+        assert_eq!(result["workspace"], "alpha");
+        assert!(
+            result["node_action"]
+                .as_str()
+                .unwrap()
+                .starts_with("workspace-run ")
+        );
+        for key in ["source", "workspace", "task"] {
+            let mut spoof = command.clone();
+            spoof[key] = json!("beta");
+            assert!(b.tenant(&token, &call("run_in_workspace", spoof)).is_err());
+        }
+        assert!(
+            b.tenant(&token, &call("list_workspace_peers", json!({})))
+                .is_ok()
+        );
+
         assert!(
             b.tenant(&token, &call("metrics", json!({"workspace":"beta"})))
                 .is_err()
@@ -496,6 +519,13 @@ mod tests {
             b.tenant(&token, &call("status", json!({}))).unwrap()["workspace"],
             "alpha"
         );
+        for forbidden in [
+            "workspace-network-set",
+            "workspace_network",
+            "allow_internet",
+        ] {
+            assert!(b.tenant(&token, &call(forbidden, json!({}))).is_err());
+        }
         let result = b.tenant(&token, &call("request_publish", json!({"repo":"owner/repo","branch":"agent/task","expected_head":"0".repeat(40),"new_head":"a".repeat(40)}))).unwrap();
         assert_eq!(result["state"], "pending");
         let rows = b.ledger.records_for_day(crate::now() / 86400).unwrap();
@@ -508,6 +538,6 @@ mod tests {
             |r| matches!(r.data, Payload::TenantRequest { .. }) && r.trust == Trust::Untrusted
         ));
         b.revoke(&token).unwrap();
-        assert!(b.tenant(&token, &call("budget", json!({}))).is_err());
+        assert!(b.tenant(&token, &call("usage", json!({}))).is_err());
     }
 }
