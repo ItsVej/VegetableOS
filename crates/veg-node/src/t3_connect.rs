@@ -1,18 +1,17 @@
-//! Decision 58: explicit, node-authorized per-workspace exception.
+//! Decisions 58/72: explicit, node-authorized per-workspace exception.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path};
 use veg_common::authz::Operation;
 const DIRECTORY: &str = "/etc/vegetableos/egress/workspaces/t3-connect";
-pub(crate) const HOSTS: [&str; 2] = ["clerk.t3.codes", "relay.t3.codes"];
-pub(crate) const INSTALL: [&str; 6] = [
+pub(crate) const HOSTS: [&str; 5] = [
+    "clerk.t3.codes",
+    "relay.t3.codes",
     "github.com",
     "release-assets.githubusercontent.com",
     "objects.githubusercontent.com",
-    "api.github.com",
-    "registry.npmjs.org",
-    "t3.codes",
 ];
+pub(crate) const INSTALL: [&str; 3] = ["api.github.com", "registry.npmjs.org", "t3.codes"];
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Request {
@@ -594,4 +593,33 @@ fn created_grants_are_scoped_stopped_only_and_opt_out_writes_nothing() {
     assert!(write_created_with("on", "10.231.2.4".into(), true, write).is_err());
     assert_eq!(read("on").unwrap().unwrap().address, "10.231.2.3");
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[test]
+fn permanent_and_install_hosts_match_guard_policy() {
+    let guard = include_str!("../../../deploy/smokescreen/guard.py");
+    let permanent = format!(
+        "allowed = allowed + [{}]",
+        HOSTS.map(|h| format!("'{h}'")).join(", ")
+    );
+    let temporary = format!(
+        "allowed += [{}]",
+        INSTALL.map(|h| format!("'{h}'")).join(", ")
+    );
+    assert!(guard.contains(&permanent));
+    assert!(guard.contains(&temporary));
+    assert_eq!(
+        HOSTS,
+        [
+            "clerk.t3.codes",
+            "relay.t3.codes",
+            "github.com",
+            "release-assets.githubusercontent.com",
+            "objects.githubusercontent.com"
+        ]
+    );
+    assert_eq!(
+        INSTALL,
+        ["api.github.com", "registry.npmjs.org", "t3.codes"]
+    );
 }

@@ -341,19 +341,19 @@ and devices, unlinking or untunnelling other environments, and linking attacker 
 visible in the owner's apps. The reading of the upstream T3 source on 2026-11-03 is that it cannot drive other environments; this was not independently verified. All model, GitHub, SSH,
 other cloud and production credentials remain forbidden.
 
-Any process in this workspace can run cloudflared with an attacker tunnel token over TCP 7844, opening a bidirectional internet channel and effectively ending egress-allowlist protection for this workspace. The T3 hosts are not bound to the owner’s account. The one-hour install window opens write-capable services (`github.com`, `api.github.com`, `registry.npmjs.org`) usable with guest-supplied credentials. VegetableOS still supplies no such credentials.
+Any process in this workspace can run cloudflared with an attacker tunnel token over TCP 7844, opening a bidirectional internet channel and effectively ending egress-allowlist protection for this workspace. The T3 hosts are not bound to the owner’s account. The permanent GitHub allowance and one-hour install window open write-capable services usable with guest-supplied credentials. VegetableOS still supplies no such credentials.
 
 The workspace-specific grant is root-owned at
 `/etc/vegetableos/egress/workspaces/t3-connect/NAME.json`, separate from ordinary expiring
 workspace grants so revocation preserves unrelated policy. The proxy adds exactly
-`clerk.t3.codes` and `relay.t3.codes` on CONNECT 443 while enabled. For one hour after approval
-it also adds `github.com`, `release-assets.githubusercontent.com`, `objects.githubusercontent.com`,
-`api.github.com`, `registry.npmjs.org` and `t3.codes`. To renew installation access in Canopy, disable then enable T3 Connect and approve each
+`clerk.t3.codes`, `relay.t3.codes`, `github.com`, `release-assets.githubusercontent.com`
+and `objects.githubusercontent.com` on CONNECT 443 while enabled (decision 72).
+For one hour after approval it also adds `api.github.com`, `registry.npmjs.org` and `t3.codes`. To renew installation access in Canopy, disable then enable T3 Connect and approve each
 operation. This takes two passkey approvals, and each stops the workspace.
 T3 fetch needs Node's env-proxy switch, including in the background service. The relay uses
 ordinary HTTPS; no websocket exception is needed. The specified cloudflared candidate is
 [2026.10.4 linux-amd64](https://github.com/cloudflare/cloudflared/releases/download/2026.10.4/cloudflared-linux-amd64).
-VegetableOS does not download or redistribute it.
+T3 downloads and verifies its own pinned cloudflared SHA-256, updating the version with T3 releases. VegetableOS does not pin, cache, deliver or redistribute it.
 
 cloudflared bypasses HTTP proxies. Only the approved workspace IPv4 source to
 `198.41.192.0/24` and `198.41.200.0/24`, TCP destination port 7844, is DNAT'd in inet
@@ -455,3 +455,17 @@ Start-time delivery has a two-minute total deadline to keep workspace provisioni
 within the node-control service limit. A cold-cache fetch that needs longer can
 be retried through managed setup, whose ten-minute total budget includes delivery.
 Concurrent cold-cache setup reports that a runtime download is already in progress.
+
+Decision 72 (founder, 2026-11-06) keeps the three GitHub release-download hosts
+available after the installation hour expires, only for T3-enabled workspaces.
+This permits other content on those hosts too; it is not a release-path filter.
+Non-T3 workspaces and every other egress rule, including TCP 7844, are unchanged.
+Pending approvals bound to the older host list must be prepared again.
+
+Existing enabled workspaces gain these permanent hosts too.
+
+If `t3 up` fails, setup reads at most 2 KiB added to the guest boot-service log during that attempt
+through the existing ubuntu exec path. Only fixed explanations for the T3 account's
+three-machine tunnel limit and relay-client download failure reach Canopy;
+unknown text is suppressed and the existing stage/exit-code message remains.
+Unlink an unused environment in the T3 app when the account limit is reached.

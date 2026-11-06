@@ -683,6 +683,9 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
         ),
       ).toBeVisible();
       expect(screen.getAllByText("shop")[0]).toBeVisible();
+      expect(screen.getByText(/Creating this workspace approves/)).toHaveTextContent(
+        "Opens clerk.t3.codes, relay.t3.codes, github.com, release-assets.githubusercontent.com and objects.githubusercontent.com on HTTPS 443 while T3 Connect is enabled; for one hour also opens api.github.com, registry.npmjs.org and t3.codes.",
+      );
     } else {
       expect(screen.getByText(/Turn on model routes for agents/)).toBeVisible();
       expect(screen.getByText(/Models:/)).toHaveTextContent("claude-sonnet-4-5-20250929");
@@ -769,6 +772,9 @@ it.each([true, false])("explains T3 Connect approval before signing (%s)", async
       "10.231.0.1:5354",
     ])
       expect(screen.getByText(/Opens clerk/)).toHaveTextContent(text);
+    expect(screen.getByText(/Opens clerk/)).toHaveTextContent(
+      "Opens clerk.t3.codes, relay.t3.codes, github.com, release-assets.githubusercontent.com and objects.githubusercontent.com on HTTPS 443 while T3 Connect is enabled; for one hour also opens api.github.com, registry.npmjs.org and t3.codes.",
+    );
     expect(screen.getByText(/Any process in this workspace/)).toBeVisible();
   } else expect(screen.getByText(/This removes the T3 Connect network exceptions/)).toBeVisible();
 });
@@ -865,6 +871,7 @@ it("shows whole-machine sizes and fixed creation mode in approval", async () => 
       submit={vi.fn()}
     />,
   );
+  expect(screen.queryByText(/Opens clerk/)).not.toBeInTheDocument();
   expect(screen.getByText(/350 GiB disk, 14 CPU cores, 25 GiB memory, 15 GiB root disk/)).toHaveTextContent(
     "whole machine, fixed sizes",
   );

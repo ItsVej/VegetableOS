@@ -19,6 +19,9 @@ import {
 import { Icon } from "./shell";
 import { approvalTitle, VegIcon } from "./vegetables";
 
+const T3_NETWORK_ACCESS =
+  "Opens clerk.t3.codes, relay.t3.codes, github.com, release-assets.githubusercontent.com and objects.githubusercontent.com on HTTPS 443 while T3 Connect is enabled; for one hour also opens api.github.com, registry.npmjs.org and t3.codes. Opens TCP 7844 to 198.41.192.0/24 and 198.41.200.0/24, plus restricted argotunnel discovery DNS at 10.231.0.1:5354.";
+
 export function affectedResourceLink(op: Operation): { href: string; label: string } {
   if (
     op.kind === "workspace-delete" ||
@@ -346,7 +349,8 @@ export function ApprovalScreen({
             <p className="deletion-warning">
               T3 Connect permits any process to open its own tunnel over TCP 7844, effectively ending
               egress-allowlist protection for this workspace. Use a dedicated T3 account for the fleet.
-              Creating this workspace approves these network exceptions with the same passkey.
+              Creating this workspace approves these network exceptions with the same passkey.{" "}
+              {T3_NETWORK_ACCESS}
             </p>
           )}
           {op.kind === "model-route" && (
@@ -380,12 +384,7 @@ export function ApprovalScreen({
               </p>
               {op.parameters.enabled === "true" ? (
                 <>
-                  <p>
-                    Opens clerk.t3.codes and relay.t3.codes on HTTPS 443; for one hour opens github.com,
-                    release-assets.githubusercontent.com, objects.githubusercontent.com, api.github.com,
-                    registry.npmjs.org and t3.codes. Opens TCP 7844 to 198.41.192.0/24 and 198.41.200.0/24,
-                    plus restricted argotunnel discovery DNS at 10.231.0.1:5354.
-                  </p>
+                  <p>{T3_NETWORK_ACCESS}</p>
                   <p>
                     Any process in this workspace can run cloudflared with an attacker tunnel token over TCP
                     7844, opening a bidirectional internet channel and effectively ending egress-allowlist

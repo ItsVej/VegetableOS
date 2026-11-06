@@ -34,6 +34,39 @@ test("guest login runs as a bounded systemd user unit and preserves failure stat
   }
 });
 
+test("up failure tails only this attempt, bounds diagnostics and preserves exit status", () => {
+  const root = mkdtempSync(join(tmpdir(), "veg-t3-log-"));
+  try {
+    mkdirSync(join(root, ".t3/runtime/versions/0.1.6"), { recursive: true });
+    mkdirSync(join(root, ".t3/userdata/logs"), { recursive: true });
+    writeFileSync(join(root, ".t3/service.env"), "");
+    const binary = join(root, ".t3/runtime/versions/0.1.6/t3");
+    const log = join(root, ".t3/userdata/logs/boot-service.log");
+    const body = script
+      .slice(script.indexOf("/bin/bash -ec '") + 15, script.lastIndexOf("'"))
+      .replaceAll("/home/ubuntu", root)
+      .replaceAll("'\\''", "'");
+    for (const [fresh, truncate] of [
+      ["", false],
+      ["Failed to download cloudflared: current-attempt", false],
+      ["x".repeat(4000) + "Relay managed tunnel limit reached: current-attempt", false],
+      ["Failed to download cloudflared: truncated-attempt", true],
+    ]) {
+      writeFileSync(log, "Relay managed tunnel limit reached: OLD-SECRET\n".repeat(20));
+      writeFileSync(binary, `#!/bin/sh\nprintf '%s' '${fresh}' ${truncate ? ">" : ">>"} "${log}"\nexit 7\n`, {
+        mode: 0o700,
+      });
+      const result = spawnSync("/bin/bash", ["-ec", body, "--", "up"], { encoding: "utf8" });
+      assert.equal(result.status, 7);
+      assert.equal(result.stdout, "");
+      assert.equal(result.stderr, fresh.slice(-2048));
+      assert.ok(!result.stderr.includes("OLD-SECRET"));
+    }
+  } finally {
+    rmSync(root, { recursive: true });
+  }
+});
+
 test("login daemon permits host runtime downloads and its nftables panic check", () => {
   const unit = readFileSync(
     new URL("../image/rootfs/usr/lib/systemd/system/vegetableos-t3-login.service", import.meta.url),

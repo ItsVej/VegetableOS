@@ -83,7 +83,7 @@ test("approval summary names every signed T3 host and edge prefix", () => {
     expectedHosts.push(...rustHosts(rust, constant));
   }
   const edges = JSON.parse(rust.match(/"edges"\s*:\s*(\[[^\]]+\])/)[1]);
-  const summary = card.match(/Opens\s+clerk[\s\S]*?<\/p>/)[0];
+  const summary = card.match(/const T3_NETWORK_ACCESS =\s*"([^"]+)";/)[1];
   assert.deepEqual(
     [...summary.matchAll(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/g)].map((m) => m[0]).sort(),
     expectedHosts.sort(),
