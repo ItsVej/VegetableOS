@@ -31,6 +31,9 @@ it.each([true, false])("asks before requesting a passkey operation for T3 Connec
   } else {
     expect(screen.getAllByText(/Any process in this workspace/)[0]).toBeVisible();
     expect(screen.getAllByText(/The T3 hosts are not bound/)[0]).toBeVisible();
+    expect(screen.getAllByText(/The T3 hosts are not bound/)[0]).toHaveTextContent(
+      "While T3 Connect is enabled, github.com accepts writes with guest-supplied credentials; during the one-hour install window, api.github.com and registry.npmjs.org do too.",
+    );
     expect(screen.getAllByText(/Use a dedicated T3 account/)[0]).toBeVisible();
   }
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));

@@ -64,9 +64,9 @@ def workspace_policy(identity, allowed, address):
         grant = json.loads(connect_path.read_text())
         if grant.get('address') != address or type(grant.get('install_until')) is not int or grant['install_until'] < 0:
             raise ValueError('invalid T3 workspace grant')
-        allowed = allowed + ['clerk.t3.codes', 'relay.t3.codes']
+        allowed = allowed + ['clerk.t3.codes', 'relay.t3.codes', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']
         if grant['install_until'] > time.time():
-            allowed += ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'api.github.com', 'registry.npmjs.org', 't3.codes']
+            allowed += ['api.github.com', 'registry.npmjs.org', 't3.codes']
     return allowed
 
 

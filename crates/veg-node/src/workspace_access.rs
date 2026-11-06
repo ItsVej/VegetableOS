@@ -717,11 +717,16 @@ fn stream_t3(
     stop_errors.store(true, Ordering::Relaxed);
     let _ = error_reader.join();
     result.map_err(|reason| {
-        let detail = sanitise_t3_tail(
-            &tail
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-        );
+        let bytes = tail
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if stage == "up"
+            && reason.starts_with("T3 up exited with code ")
+            && let Some(fixed) = t3_up_reason(&bytes)
+        {
+            return fixed.into();
+        }
+        let detail = sanitise_t3_tail(&bytes);
         if detail.is_empty() {
             reason
         } else {
@@ -737,15 +742,23 @@ mod tests {
     #[test]
     fn managed_t3_stream_checks_exit_output_limits_and_deadlines() {
         use std::sync::atomic::AtomicBool;
-        for (script, seconds, ok) in [
-            ("printf 'Code: BCDF-GHJK\\n'", 2, true),
+        for (script, seconds, stage, ok) in [
+            ("printf 'Code: BCDF-GHJK\\n'", 2, "login", true),
             (
                 "echo 'Permission denied' >&2; echo 'token-secret' >&2; exit 7",
                 2,
+                "login",
                 false,
             ),
-            ("printf '%05000d' 0", 2, false),
-            ("exec sleep 30", 0, false),
+            (
+                "echo 'Relay managed tunnel limit reached: secret-token' >&2; exit 1",
+                2,
+                "up",
+                false,
+            ),
+            ("echo 'unknown secret-token' >&2; exit 1", 2, "up", false),
+            ("printf '%05000d' 0", 2, "login", false),
+            ("exec sleep 30", 0, "login", false),
         ] {
             let child = Command::new("/bin/sh")
                 .args(["-c", script])
@@ -764,10 +777,19 @@ mod tests {
                 &request,
                 &AtomicBool::new(false),
                 Instant::now() + Duration::from_secs(seconds),
-                "login",
+                stage,
                 &mut |_| Ok(()),
             );
             assert_eq!(result.is_ok(), ok);
+            if stage == "up" {
+                let reason = result.as_ref().unwrap_err();
+                assert!(!reason.contains("secret-token"));
+                if script.contains("limit reached") {
+                    assert_eq!(reason, t3_up_reason(script.as_bytes()).unwrap());
+                } else {
+                    assert_eq!(reason, "T3 up exited with code 1");
+                }
+            }
             if script.contains("exit 7") {
                 let reason = result.unwrap_err();
                 assert!(
@@ -847,7 +869,7 @@ mod tests {
                             data["command"]
                                 .as_str()
                                 .unwrap()
-                                .contains("up) t3 up --connect --no-lan --yes")
+                                .contains("t3 up --connect --no-lan --yes")
                         );
                         calls.borrow_mut().push(stage.into());
                         if mode == format!("{stage}-fail") {
@@ -1250,6 +1272,54 @@ mod tests {
         drop(first);
         assert!(crate::workspace::lock_file(&path).is_ok());
     }
+}
+
+/// Guest-controlled logs select a fixed explanation; no guest bytes are returned.
+fn t3_up_reason(bytes: &[u8]) -> Option<&'static str> {
+    let text = String::from_utf8_lossy(bytes).to_ascii_lowercase();
+    text.lines().rev().find_map(|line| {
+        if line.contains("relay managed tunnel limit reached") {
+            Some("Your T3 account already uses all its T3 Connect machines (3). Unlink an unused one in the T3 app, then try again.")
+        } else if line.contains("failed to download cloudflared") || line.contains("cloudflared download failed") {
+            Some("T3 couldn't get its relay client. Try again.")
+        } else {
+            None
+        }
+    })
+}
+
+#[test]
+fn t3_up_reasons_are_fixed_and_unknown_text_is_never_echoed() {
+    assert_eq!(
+        t3_up_reason(b"Relay managed tunnel limit reached: secret-token"),
+        Some(
+            "Your T3 account already uses all its T3 Connect machines (3). Unlink an unused one in the T3 app, then try again."
+        )
+    );
+    for text in [
+        "Failed to download cloudflared: token=secret",
+        "cloudflared download failed: secret",
+    ] {
+        assert_eq!(
+            t3_up_reason(text.as_bytes()),
+            Some("T3 couldn't get its relay client. Try again.")
+        );
+    }
+    assert_eq!(
+        t3_up_reason(
+            b"Relay managed tunnel limit reached
+Failed to download cloudflared"
+        ),
+        Some("T3 couldn't get its relay client. Try again.")
+    );
+    assert_eq!(
+        t3_up_reason(b"secret-token arbitrary unknown failure"),
+        None
+    );
+    assert_eq!(
+        sanitise_t3_tail(b"secret-token arbitrary unknown failure"),
+        ""
+    );
 }
 
 /// Treat all free-form diagnostics as potential secrets. Only complete known

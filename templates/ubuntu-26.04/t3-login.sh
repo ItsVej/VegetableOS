@@ -15,7 +15,21 @@ export PATH=/home/ubuntu/.t3/runtime/versions/0.1.6:/usr/local/bin:/usr/bin:/bin
 [ -x /home/ubuntu/.t3/runtime/versions/0.1.6/t3 ] || { echo "T3 runtime missing" >&2; exit 1; }
 case "$1" in
   login) t3 connect login --headless ;;
-  up) t3 up --connect --no-lan --yes >/dev/null ;;
+  up)
+    log=/home/ubuntu/.t3/userdata/logs/boot-service.log
+    before=$(stat -c %s -- "$log" 2>/dev/null || printf 0)
+    t3 up --connect --no-lan --yes >/dev/null || {
+      status=$?
+      after=$(stat -c %s -- "$log" 2>/dev/null || printf 0)
+      count=$((after-before))
+      # A truncated log starts afresh. Never include bytes from an earlier attempt.
+      if [ "$after" -lt "$before" ]; then count=$after; fi
+      if [ "$count" -gt 2048 ]; then count=2048; fi
+      if [ "$count" -gt 0 ]; then
+        timeout --kill-after=1 2 tail -c "$count" -- "$log" >&2 2>/dev/null || true
+      fi
+      exit "$status"
+    } ;;
   *) exit 2 ;;
 esac
 '

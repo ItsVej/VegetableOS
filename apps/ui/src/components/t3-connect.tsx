@@ -6,7 +6,7 @@ import { Button } from "./ui/button";
 
 const risks = [
   "Any process in this workspace can run cloudflared with an attacker tunnel token over TCP 7844, opening a bidirectional internet channel and effectively ending egress-allowlist protection for this workspace.",
-  "The T3 hosts are not bound to your account. During the one-hour install window, github.com, api.github.com and registry.npmjs.org accept writes with guest-supplied credentials.",
+  "The T3 hosts are not bound to your account. While T3 Connect is enabled, github.com accepts writes with guest-supplied credentials; during the one-hour install window, api.github.com and registry.npmjs.org do too.",
   "Use a dedicated T3 account for the fleet. A compromised workspace can list devices and environments, unlink or untunnel them, and link attacker environments to your apps. It cannot drive other environments according to the upstream T3 source reading on 2026-11-03; this was not independently verified.",
 ];
 

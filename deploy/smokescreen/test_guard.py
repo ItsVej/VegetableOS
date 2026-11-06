@@ -134,7 +134,16 @@ class T3ConnectTests(unittest.TestCase):
                 self.assertEqual(set(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')), {'clerk.t3.codes','relay.t3.codes','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','api.github.com','registry.npmjs.org','t3.codes'})
                 self.assertEqual(guard.workspace_policy({'workspace':'beta'}, [], '10.231.1.3'), [])
             with patch.object(guard, 'POLICIES', root), patch.object(guard.time, 'time', return_value=200):
-                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['clerk.t3.codes','relay.t3.codes'])
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['clerk.t3.codes','relay.t3.codes','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'])
+                permanent = guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')
+                for host in ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']:
+                    self.assertEqual(guard.destination(host + ':443', permanent), host)
+                    for target in [host + ':80', host + ':7844', 'evil.' + host + ':443', host + '.evil:443']:
+                        with self.assertRaises(ValueError):
+                            guard.destination(target, permanent)
+                for host in ['api.github.com', 'registry.npmjs.org', 't3.codes']:
+                    with self.assertRaises(ValueError):
+                        guard.destination(host + ':443', permanent)
                 with self.assertRaises(ValueError):
                     guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.3')
                 grant.write_text(json.dumps({'address':'10.231.1.2','install_until':'forever'}))
