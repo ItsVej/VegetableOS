@@ -1,0 +1,124 @@
+#!/usr/bin/python3
+"""Pi uses only a workspace capability; the VM firewall remains authoritative."""
+import json
+import os
+from pathlib import Path
+import sys
+import stat
+import tempfile
+
+MODELS = ('gpt-6.1-sol', 'claude-sonnet-4-5-20250929')
+NODE = '/home/ubuntu/.volta/tools/image/node/24.19.0/bin/node'
+BROKER_URL = 'http://10.231.0.1:8444'
+CLI = '/opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js'
+
+
+def capability():
+    token = os.environ.get('VEG_TASK_TOKEN') or Path('/run/veg-task-token').read_text().strip()
+    if not token or len(token) > 4096 or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.' for c in token):
+        raise ValueError('invalid workspace capability')
+    return token
+
+
+def arguments(args):
+    # Preserve T3's mode, session and explicit extension arguments byte-for-byte.
+    if args == ['auth', 'check', '--provider', 'vegetableos', '--json', '--no-refresh']:
+        return args
+    value_options = {'--mode', '--session', '--session-id', '--fork', '--session-dir',
+                     '--system-prompt', '--append-system-prompt', '--name', '-n',
+                     '--tools', '-t', '--exclude-tools', '-xt', '--thinking', '--export',
+                     '--extension', '-e', '--skill', '--prompt-template', '--theme', '--tui-mode'}
+    skip = False
+    for i, arg in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if arg == '--':
+            break
+        key = arg.split('=', 1)[0]
+        if key in ('login', 'logout', 'install', 'remove', 'uninstall', 'update', '--api-key', '--login', '--logout', '--models', '--approve', '-a', 'auth', 'config'):
+            raise ValueError('Provider accounts and packages are managed by VegetableOS')
+        if key in ('--provider', '--model'):
+            value = arg.split('=', 1)[1] if '=' in arg else (args[i + 1] if i + 1 < len(args) else '')
+            if key == '--provider' and value != 'vegetableos':
+                raise ValueError('Only the workspace broker provider is allowed')
+            if key == '--model' and value.removeprefix('vegetableos/').split(':')[0] not in MODELS:
+                raise ValueError('Model is not in the workspace broker catalog')
+        skip = '=' not in arg and (key in value_options or key in ('--provider', '--model'))
+        if key in ('-p', '--print') and i + 1 < len(args):
+            skip = not args[i + 1].startswith(('-', '@')) or args[i + 1].startswith('---')
+    options = args[:args.index('--')] if '--' in args else args
+    defaults = []
+    if not any(a.split('=', 1)[0] == '--provider' for a in options):
+        defaults += ['--provider', 'vegetableos']
+    if not any(a.split('=', 1)[0] == '--model' for a in options):
+        defaults += ['--model', MODELS[0]]
+    return ['--no-approve', '--no-extensions', *defaults, *args]
+
+
+def environment(token, directory):
+    env = {k: v for k, v in os.environ.items()
+           if k != 'GH_TOKEN' and not k.startswith(('PI_', 'OPENAI_', 'ANTHROPIC_', 'GOOGLE_', 'GEMINI_', 'AWS_', 'AZURE_', 'XAI_', 'GROQ_', 'MISTRAL_', 'OPENROUTER_', 'DEEPSEEK_', 'CEREBRAS_', 'ZAI_', 'COPILOT_', 'GITHUB_', 'NODE_', 'FIREWORKS_', 'TOGETHER_', 'AI_GATEWAY_', 'NVIDIA_', 'KIMI_', 'BEDROCK_', 'VERTEX_', 'ANT_LING_', 'QWEN_', 'RADIUS_', 'MINIMAX_', 'MOONSHOT_', 'HF_', 'BASETEN_', 'OPENCODE_', 'CLOUDFLARE_', 'XIAOMI_'))}
+    env.update(VEG_TASK_TOKEN=token, PI_CODING_AGENT_DIR=str(directory),
+               PI_OFFLINE='1', PI_SKIP_VERSION_CHECK='1', PI_TELEMETRY='0',
+               NO_PROXY='10.231.0.1,127.0.0.1,localhost', no_proxy='10.231.0.1,127.0.0.1,localhost')
+    return env
+
+
+def configure(directory):
+    models = [{'id': model, 'name': model, 'reasoning': model.startswith('gpt-'),
+               'input': ['text'], 'contextWindow': 500000 if model.startswith('gpt-') else 200000,
+               'maxTokens': 128000 if model.startswith('gpt-') else 64000,
+               'cost': dict(input=0, output=0, cacheRead=0, cacheWrite=0),
+               'baseUrl': BROKER_URL + '/v1' if model.startswith('gpt-') else BROKER_URL,
+               'api': 'openai-responses' if model.startswith('gpt-') else 'anthropic-messages'}
+              for model in MODELS]
+    write_config(directory, 'models.json', json.dumps({'providers': {'vegetableos': {
+        'baseUrl': BROKER_URL + '/v1', 'apiKey': '$VEG_TASK_TOKEN',
+        'authHeader': True, 'models': models}}}))
+    write_config(directory, 'settings.json', json.dumps({
+        'defaultProvider': 'vegetableos', 'defaultModel': MODELS[0],
+        'enabledModels': ['vegetableos/' + m for m in MODELS],
+        'packages': [], 'extensions': [],
+        'compaction': {'enabled': True, 'reserveTokens': 8192, 'keepRecentTokens': 8192}}))
+    write_config(directory, 'auth.json', '{}')
+
+
+def profile():
+    directory = Path.home() / '.veg-pi'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError('Pi profile must be an owned private directory, without symlinks')
+    return directory
+
+
+def write_config(directory, name, content):
+    target = directory / name
+    if target.is_symlink():
+        raise ValueError('Pi config must not be a symlink')
+    # Atomic replacement keeps simultaneous probes from seeing partial JSON.
+    fd, temporary = tempfile.mkstemp(dir=directory, prefix='.' + name)
+    try:
+        with os.fdopen(fd, 'w') as output:
+            output.write(content)
+        os.replace(temporary, target)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
+
+
+def main():
+    try:
+        args = arguments(sys.argv[1:])
+        if sys.argv[1:] == ['--version']:
+            os.execve(NODE, [NODE, CLI, '--version'], environment('', '/nonexistent'))
+        token = capability()
+        directory = profile()
+        configure(directory)
+        os.execve(NODE, [NODE, CLI, *args], environment(token, directory))
+    except (OSError, ValueError) as error:
+        sys.exit(str(error))
+
+
+if __name__ == '__main__':
+    main()

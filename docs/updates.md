@@ -55,10 +55,10 @@ workspace template is available. Pass a JSON object with these two fields to `ca
 Import that exact image locally on each node
 before refreshing; the update never follows an image alias or downloads through
 a new guest egress route. The template version must match the node's supported
-configuration version; update VegetableOS first when necessary. Template 3.5.0
-refreshes existing 3.2.0, 3.3.0 and 3.4.0 workspaces through this path once the node supports
-`ubuntu-26.04-3.5.0` and that exact signed fingerprint is imported. This installs
-the workspace-peer MCP tools and the `gpt-6.1-sol` Codex and OpenCode configurations.
+configuration version; update VegetableOS first when necessary. Template 3.6.0
+refreshes existing 3.2.0, 3.3.0, 3.4.0, 3.5.0 and 3.5.1 workspaces through this path once the node supports
+`ubuntu-26.04-3.6.0` and that exact signed fingerprint is imported. This installs
+the workspace-peer MCP tools, Pi 0.84.1 and the broker-backed coding client configurations.
 
 A checkpoint snapshot comes first. The existing explicit template-upgrade path
 validates isolation and records snapshot compatibility, then Incus refreshes only

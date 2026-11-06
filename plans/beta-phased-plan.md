@@ -3231,7 +3231,16 @@ Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
   - Delivery: rebuild/import the template; existing workspaces require explicit stopped `veg-node workspace upgrade` plus a signed root refresh or verified recipe install to replace guest software. Live T3 and VM integration validation remain bench work.
   - Commit: `#VOBP9T96: Let T3 title generation through the Codex wrapper`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, plus #VOBP9T18 and #VOBP9T70.
+- [ ] #VOBP9T98 Add the Pi agent to workspaces through the broker. Depends on #VOBP9T73, #VOBP9T90, #VOBP9T95 and #VOBP9T96.
+  - Template 3.6.0 installs Pi 0.84.1 and its complete integrity-locked MIT/permissive npm closure offline, without lifecycle scripts. The existing Node 24.19.0 meets its engine requirement.
+  - The launcher supplies only the workspace capability to broker Responses/Messages, defaults to gpt-6.1-sol, refuses vendor login and preserves T3 RPC/session/extension injection. No egress or route grant changes.
+  - Adds `pi` to #VOBP9T95's provider table, so T3 lists Pi when it is installed. Template 3.6.0 also carries #VOBP9T96.
+  - Evidence: wrapper/installer and licence-pin tests plus the full local gate. Parent must verify T3 readiness, two-turn file edits, MCP/session continuity, broker usage and Internet-denied cold start on the rebuilt guest.
+  - PR: `vob/p9/t98-pi` on `master`.
+  - Opus review: archived as `VOBP9T98.*` in the delivery review archive; recorded in `reviews/p9/VOBP9T98.md`.
+  - Commit: `#VOBP9T98: Add the Pi agent to workspaces through the broker`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, #VOBP9T98, plus #VOBP9T18 and #VOBP9T70.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

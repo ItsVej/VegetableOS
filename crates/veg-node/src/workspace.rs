@@ -148,7 +148,7 @@ pub(crate) fn command_output(
 }
 
 use serde_json::{Value, json};
-pub(crate) const TEMPLATE: &str = "ubuntu-26.04-3.5.1";
+pub(crate) const TEMPLATE: &str = "ubuntu-26.04-3.6.0";
 fn tap_name(project: &str) -> String {
     // IFNAMSIZ is 16 including NUL. Incus refuses a name already in use; a
     // truncated-digest collision fails creation rather than sharing a port.
@@ -1401,8 +1401,8 @@ mod tests {
         assert!(shipped.lines().any(|l| l == "default-remote: local"));
     }
     #[test]
-    fn previous_template_can_refresh_to_351() {
-        assert_eq!(TEMPLATE, "ubuntu-26.04-3.5.1");
+    fn previous_template_can_refresh_to_current() {
+        assert_eq!(TEMPLATE, "ubuntu-26.04-3.6.0");
         assert_eq!(upgrade_direction("ubuntu-26.04-3.2.0").unwrap(), "upgrade");
         let mut old = desired("alpha");
         old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.2.0");
@@ -1497,7 +1497,7 @@ mod tests {
             json!(""),
             json!("garbage"),
             json!("ubuntu-26.04-03.1.0"),
-            json!("ubuntu-26.04-3.6.0"),
+            json!("ubuntu-26.04-3.7.0"),
         ] {
             let mut instance = desired("alpha");
             instance["expanded_config"]["user.vegetableos.template"] = version;

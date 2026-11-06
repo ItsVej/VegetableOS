@@ -10,7 +10,7 @@ test("the host image ships every workspace egress policy", () => {
     /^ubuntu-[\d.]+-\d+\.\d+\.\d+\.json$/.test(f),
   );
   // Every version ever shipped; append new ones, never remove any.
-  const shipped = ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1"].map(
+  const shipped = ["3.0.0", "3.1.0", "3.2.0", "3.3.0", "3.4.0", "3.5.0", "3.5.1", "3.6.0"].map(
     (v) => `ubuntu-26.04-${v}.json`,
   );
   for (const policy of shipped) assert.ok(policies.includes(policy), `${policy} must not be deleted`);

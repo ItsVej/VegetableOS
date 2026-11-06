@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "template_version": "3.5.1",
+  "template_version": "3.6.0",
   "tools": [
     {
       "name": "uutils",
@@ -996,6 +996,15 @@
       "purpose": "T3 Code workspace harness, fixed broker provider and tenant MCP.",
       "command": ["opencode", "--version"],
       "pattern": "^opencode v2\\.2\\.5$"
+    },
+    {
+      "name": "pi",
+      "version": "0.84.1",
+      "license": "MIT",
+      "source_url": "https://github.com/earendil-works/pi/tree/v0.84.1",
+      "purpose": "T3 Code RPC coding agent using the workspace broker capability only.",
+      "command": ["pi", "--version"],
+      "pattern": "^0\\.84\\.1$"
     }
   ]
 }
