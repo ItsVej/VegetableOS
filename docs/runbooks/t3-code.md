@@ -290,9 +290,12 @@ Prompt validation follows upstream
 [`connect.ts`](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/cli/connect.ts)
 and [`CliTokenManager.test.ts`](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/cloud/CliTokenManager.test.ts),
 read on 2026-11-05: URL line plus `Code: BCDF-GHJK` (two groups of four uppercase letters).
-Only HTTPS with exact authority `clerk.t3.codes` is accepted, matching decision 58's
-login allowlist and its live OIDC discovery document, whose device endpoint is
-`https://clerk.t3.codes/oauth/device_authorization`. Guest-selected hosts, ports,
+Only HTTPS with exact authority `clerk.t3.codes` or `accounts.t3.codes` is accepted.
+The guest talks only to `clerk.t3.codes` (decision 58's login allowlist; the live OIDC
+discovery document's device endpoint is `https://clerk.t3.codes/oauth/device_authorization`).
+Since 2026-11-06 that endpoint returns Clerk's account portal,
+`https://accounts.t3.codes/device?user_code=…`, as the verification URL; only the owner's
+browser opens it, so it is not added to the guest egress allowlist. Guest-selected hosts, ports,
 userinfo, fragments, control characters, oversized lines (4 KiB) or total output
 (64 KiB) fail closed. If upstream returns another verification host or code format,
 setup fails; inspect upstream and update the allowlist deliberately.
