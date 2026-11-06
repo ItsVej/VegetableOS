@@ -35,9 +35,14 @@ cumulative. Incomplete usage remains unknown. Count-tokens is not implemented;
 Claude must use its local fallback. Other-node relaying remains T22: no second
 adapter or guest provider credential is an acceptable workaround.
 
-Claude Code 2.1.31's native Linux x64 artifact is pinned to the vendor's
-[versioned manifest](https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.31/manifest.json)
-(size 222680760, SHA-256 in `deploy/workspace-clis/claude-install.py`). The node
+Claude Code 2.1.311's native Linux x64 artifact is pinned to the vendor's
+[versioned manifest](https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.311/manifest.json)
+(size 293776752, SHA-256
+`86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be8489ada`, also
+in `deploy/workspace-clis/claude-install.py`). For #VOBP9T97, the official
+[stable pointer](https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/stable)
+returned 2.1.311 on 2026-11-06; a separate scratch download matched both manifest
+fields (SHA-256 and byte count), without executing the binary. The node
 fetches and verifies it in a private local cache before transferring it through
 Incus to a no-symlink guest installer. No archive extraction or vendor installer
 runs on the host. No proprietary binary enters the template or release. Failed
@@ -50,6 +55,39 @@ nonessential traffic, and preserves T3 CLI arguments for SSH mode. Claude uses
 the existing `mcpServers` installer, workspace skills and CLAUDE.md/AGENTS.md links.
 [Vendor gateway documentation](https://code.claude.com/docs/en/llm-gateway)
 describes server-held provider credentials and developer gateway capabilities.
+
+The #VOBP9T97 launcher review uses the vendor's
+[environment reference](https://code.claude.com/docs/en/env-vars) and the
+[pinned changelog](https://github.com/anthropics/claude-code/blob/v2.1.311/CHANGELOG.md):
+
+- `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` still disables automatic updates,
+  telemetry, error reporting, feedback, release notes and feature-flag fetching.
+  `DISABLE_AUTOUPDATER=1` remains supported; add `DISABLE_UPDATES=1` to block
+  manual update/install too, and
+  `CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL=1` for the documented
+  marketplace exception. These are application controls; node isolation and
+  broker policy remain the security boundary.
+- `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`,
+  `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS=1`,
+  `CLAUDE_CODE_MAX_OUTPUT_TOKENS=8192` and `MAX_THINKING_TOKENS=0` remain supported.
+  Zero thinking works for the approved Sonnet 4.5 model; newer models may require
+  thinking. `NO_PROXY` still keeps the broker and loopback direct.
+- The launcher strips inherited `ANTHROPIC_`, `CLAUDE_`, `OPENAI_`, `GOOGLE_`,
+  `AWS_` and `AZURE_` variables before setting the fixed broker base URL and
+  workspace bearer capability. The auth/base URL variables are still documented
+  gateway controls; no vendor credential is supplied.
+- `ANTHROPIC_MODEL`, the Sonnet/Opus/Haiku defaults and `CLAUDE_CODE_SUBAGENT_MODEL`
+  remain supported. Add the Fable alias default introduced since the old pin.
+  Since 2.1.251, explicit subagent models take precedence over the subagent
+  default; `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` preserves the old launcher behavior.
+  Main-session `--model` still overrides `ANTHROPIC_MODEL`, so T3's picker is
+  passed through unchanged.
+- The broker config validator in `crates/veg-broker/src/lib.rs` permits only
+  `veg_common::CLAUDE_MODEL` for Claude: `claude-sonnet-4-5-20250929`.
+  `deploy/cliproxyapi/config.json` enables Claude OAuth without model aliases;
+  it cannot widen that broker allowlist. Keep all defaults on that exact ID.
+  Upgrading the CLI removes the old-client warning; access to Opus 4.7 or any
+  newer model still requires a separately approved broker route change.
 
 Parent bench evidence is required: live Claude login on the installed image,
 a signed update and start/refresh, T3 SSH Claude provider turn invoking veg-mcp,

@@ -10,9 +10,9 @@ import sys
 import tempfile
 import urllib.request
 
-VERSION = '2.1.31'
-SHA256 = 'ea0da67ac8554a11bdf1da9659ae2a29b497f3e4a36ba3e776c68b7a65f52fea'
-SIZE = 222680760
+VERSION = '2.1.311'
+SHA256 = '86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be8489ada'
+SIZE = 293776752
 URL = 'https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/' + VERSION + '/linux-x64/claude'
 # Pin evidence: vendor versioned manifest.json, linux-x64; no installer execution.
 
@@ -102,7 +102,7 @@ try:
  except FileNotFoundError: pass
  out=os.open('NOTICE',os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o644,dir_fd=fd)
  with os.fdopen(out,'w') as stream:
-  stream.write('Claude Code 2.1.31. Copyright Anthropic. Proprietary; installed directly from the vendor. Terms: https://code.claude.com/docs/en/legal-and-compliance\nSHA256: '+SHA256+'\n')
+  stream.write('Claude Code 2.1.311. Copyright Anthropic. Proprietary; installed directly from the vendor. Terms: https://code.claude.com/docs/en/legal-and-compliance\nSHA256: '+SHA256+'\n')
 finally: os.close(fd)
 '''
 
