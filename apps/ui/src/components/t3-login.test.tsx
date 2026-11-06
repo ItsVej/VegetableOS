@@ -1,5 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { T3Login } from "./t3-login";
+import { explainT3Failure, T3Login } from "./t3-login";
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -94,5 +94,57 @@ it("shows the node failure reason", async () => {
     })),
   );
   render(<T3Login node="n" workspace="demo" />);
-  expect(await screen.findByText("T3 runtime download failed")).toBeInTheDocument();
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Canopy couldn’t get T3 ready");
+  expect(alert).toHaveTextContent("Check that this computer in your fleet is online");
+  // One announcement: the polite status line is hidden while the alert shows.
+  expect(screen.getByRole("status", { hidden: true })).toHaveAttribute("hidden");
+  expect(screen.getByText("T3 runtime download failed")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+});
+
+it("explains the account tunnel limit with the next step", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({
+        state: "failed",
+        reason:
+          "Your T3 account already uses all its T3 Connect machines (3). Unlink an unused one in the T3 app, then try again.",
+      }),
+    })),
+  );
+  render(<T3Login node="n" workspace="demo" />);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Your T3 account has no free machines");
+  expect(alert).toHaveTextContent("unlink a machine you no longer use");
+});
+
+it.each([
+  ["failed", "T3 couldn't get its relay client. Try again.", "T3 couldn’t download its connection helper"],
+  ["expired", "T3 sign-in timed out after 10 minutes", "Setup took longer than 10 minutes"],
+  ["expired", null, "Setup took longer than 10 minutes"],
+  ["failed", "Invalid T3 device code", "T3 sent a sign-in link Canopy doesn’t recognise"],
+  ["failed", "T3 setup changed during runtime delivery; retry", "Setup changed while T3 was installing"],
+  ["failed", "T3 login service unavailable", "Canopy lost contact with the sign-in"],
+  ["failed", "T3 output unavailable", "Canopy lost contact with the sign-in"],
+  ["failed", "T3 error output unavailable", "Canopy lost contact with the sign-in"],
+  ["failed", "T3 output unavailable: Permission denied", "Canopy lost contact with the sign-in"],
+  ["failed", "workspace command rate limit", "Too many attempts in a row"],
+  ["failed", "node panic containment active; passkey thaw required", "This machine is frosted"],
+  ["failed", "T3 runtime check failed", "Canopy couldn’t get T3 ready"],
+  ["failed", "workspace must be Running", "This workspace is stopped"],
+  ["failed", "node panic active; passkey thaw required", "This machine is frosted"],
+  ["failed", "T3 runtime download already in progress; retry shortly", "T3 is still downloading"],
+  ["failed", "Invalid T3 verification URL", "T3 sent a sign-in link Canopy doesn’t recognise"],
+  ["failed", "T3 Connect must be enabled", "T3 Connect is off for this workspace"],
+  ["failed", "workspace restore pending", "This workspace is still being restored"],
+  ["failed", "T3 login unavailable", "Canopy lost contact with the sign-in"],
+  ["failed", "T3 up exited with code 1", "Signed in, but T3 Connect didn’t start"],
+  ["failed", "T3 login exited with code 7: Permission denied", "T3 sign-in didn’t finish"],
+  ["failed", "something new", "T3 Connect couldn’t be set up"],
+  ["failed", null, "T3 Connect couldn’t be set up"],
+])("maps %s / %s to plain guidance", (state, reason, title) => {
+  expect(explainT3Failure(state, reason).title).toBe(title);
 });

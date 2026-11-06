@@ -3,6 +3,85 @@ import { request } from "@/lib/api";
 import { Button } from "./ui/button";
 
 type Status = { state: string; url?: string | null; code?: string | null; reason?: string | null };
+type Explanation = { title: string; body: string };
+
+const SELF_SERVE = "If it keeps failing, use “Do it yourself instead” below.";
+
+/** Turn the node's fixed failure reasons into plain owner guidance. Unknown reasons stay generic. */
+export function explainT3Failure(state: string, reason?: string | null): Explanation {
+  const r = reason ?? "";
+  if (r.includes("T3 Connect machines"))
+    return {
+      title: "Your T3 account has no free machines",
+      body: "T3 Connect allows 3 machines per account, and all 3 are in use. In the T3 app, unlink a machine you no longer use, then try again here.",
+    };
+  if (r.includes("relay client"))
+    return {
+      title: "T3 couldn’t download its connection helper",
+      body: `The download from GitHub didn’t finish. Check that this computer in your fleet is online, then try again. ${SELF_SERVE}`,
+    };
+  if (state === "expired" || r.includes("timed out"))
+    return {
+      title: "Setup took longer than 10 minutes",
+      body: "If you didn’t approve the sign-in in T3 yet, try again to get a new code and approve it within 10 minutes. If you did, a download was probably slow; try again.",
+    };
+  if (r === "workspace must be Running")
+    return {
+      title: "This workspace is stopped",
+      body: "Start this workspace, then try again.",
+    };
+  if (r === "workspace command rate limit")
+    return {
+      title: "Too many attempts in a row",
+      body: "Wait a minute, then try again.",
+    };
+  if (r.startsWith("node panic"))
+    return {
+      title: "This machine is frosted",
+      body: "Frost stopped every agent on this machine. Thaw it with your passkey under Settings, then try again.",
+    };
+  if (r.startsWith("Invalid T3 verification URL") || r.startsWith("Invalid T3 device code"))
+    return {
+      title: "T3 sent a sign-in link Canopy doesn’t recognise",
+      body: `T3 may have changed how it signs in. Use “Do it yourself instead” below for now; a VegetableOS update will fix this.`,
+    };
+  if (r === "T3 Connect must be enabled")
+    return {
+      title: "T3 Connect is off for this workspace",
+      body: "Turn on T3 Connect for this workspace first, then try again.",
+    };
+  if (r === "workspace restore pending")
+    return {
+      title: "This workspace is still being restored",
+      body: "Wait until the restore has finished, then try again.",
+    };
+  if (r.startsWith("T3 setup changed"))
+    return { title: "Setup changed while T3 was installing", body: "Nothing is broken. Try again." };
+  if (/^T3 (login|login service|output|error output) unavailable(:|$)/.test(r))
+    return {
+      title: "Canopy lost contact with the sign-in",
+      body: "The machine may have restarted. Wait a minute, then try again.",
+    };
+  if (r.startsWith("T3 runtime download already in progress"))
+    return {
+      title: "T3 is still downloading",
+      body: "Another setup is downloading T3 on this computer. Wait a moment, then try again.",
+    };
+  if (r.startsWith("T3 runtime"))
+    return {
+      title: "Canopy couldn’t get T3 ready",
+      body: `Getting T3 onto this workspace failed. Check that this computer in your fleet is online, then try again. ${SELF_SERVE}`,
+    };
+  if (r.startsWith("T3 up exited"))
+    return {
+      title: "Signed in, but T3 Connect didn’t start",
+      body: `Your T3 sign-in worked, but T3 couldn’t open its connection. Try again. ${SELF_SERVE}`,
+    };
+  if (r.startsWith("T3 login exited"))
+    return { title: "T3 sign-in didn’t finish", body: `Try again. ${SELF_SERVE}` };
+  return { title: "T3 Connect couldn’t be set up", body: `Try again. ${SELF_SERVE}` };
+}
+
 export function T3Login({ node, workspace }: { node: string; workspace: string }) {
   const [status, setStatus] = useState<Status>({ state: "idle" });
   const [busy, setBusy] = useState(false);
@@ -54,15 +133,28 @@ export function T3Login({ node, workspace }: { node: string; workspace: string }
     }
   }
   const failed = status.state === "failed" || status.state === "expired";
+  const problem = failed ? explainT3Failure(status.state, status.reason) : null;
   return (
     <div>
-      <p role="status" aria-live="polite">
+      {problem && (
+        <div className="t3-problem" role="alert">
+          <strong>{problem.title}</strong>
+          <p>{problem.body}</p>
+          {status.reason && (
+            <details>
+              <summary>Details</summary>
+              <code>{status.reason}</code>
+            </details>
+          )}
+        </div>
+      )}
+      <p role="status" aria-live="polite" hidden={failed}>
         {status.state === "connected"
           ? "Connected"
           : status.state === "cancelling"
             ? "Cancelling…"
             : failed
-              ? status.reason || "T3 sign-in failed or timed out. Try again."
+              ? ""
               : waiting
                 ? status.url && status.code
                   ? "Approve in T3"
