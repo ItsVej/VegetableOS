@@ -580,6 +580,15 @@ fn network_script(address: &str, internet: bool) -> String {
     )
 }
 
+// T3 Connect, shell prompts and logs show the guest hostname; make it the workspace
+// name instead of the image's "ubuntu". cloud-init must not reset it at boot.
+fn hostname_script(project: &str) -> Result<String, String> {
+    validate_name(project)?;
+    Ok(format!(
+        "mkdir -p /etc/cloud/cloud.cfg.d; printf '%s\\n' 'preserve_hostname: true' > /etc/cloud/cloud.cfg.d/99-vegetableos-hostname.cfg; printf '%s\\n' {project} > /etc/hostname; hostname {project}; sed -i '/^127\\.0\\.1\\.1[[:space:]]/d' /etc/hosts; printf '%s\\n' '127.0.1.1 {project}' >> /etc/hosts"
+    ))
+}
+
 fn configure_network(project: &str) -> Result<(), String> {
     #[cfg(test)]
     if let Some(result) = crate::panic::effect("configure_network", json!(project)) {
@@ -589,7 +598,11 @@ fn configure_network(project: &str) -> Result<(), String> {
     // guest listener. The root-owned netplan survives guest reboot.
     // Remove cloud-init's earlier matching definition and prevent its regeneration.
     let address = network_address(project)?;
-    let script = network_script(&address, crate::workspace_network::read(project)?.internet);
+    let script = format!(
+        "set -eu; {}; {}",
+        hostname_script(project)?,
+        network_script(&address, crate::workspace_network::read(project)?.internet)
+    );
     let name = format!("ws-{project}");
     for _ in 0..120 {
         if command(
@@ -603,7 +616,7 @@ fn configure_network(project: &str) -> Result<(), String> {
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
-    Err("guest static network provisioning failed; workspace remains fenced".into())
+    Err("guest hostname or static network provisioning failed; workspace remains fenced".into())
 }
 
 pub(crate) fn template_fingerprint() -> Result<String, String> {
@@ -1614,6 +1627,50 @@ mod tests {
         old["expanded_devices"]["eth0"]["network"] = json!("other");
         assert!(upgraded_instance(&old, "alpha").is_err());
     }
+    #[test]
+    fn hostname_provisioning_names_the_guest_after_its_workspace() {
+        assert!(hostname_script("Bad;name").is_err());
+        let dir = tempfile::tempdir().unwrap();
+        let etc = dir.path().join("etc");
+        fs::create_dir(&etc).unwrap();
+        fs::write(
+            etc.join("hosts"),
+            "127.0.0.1 localhost\n127.0.1.1 ubuntu\n::1 ip6-localhost\n",
+        )
+        .unwrap();
+        let script = hostname_script("snoepje")
+            .unwrap()
+            .replace("/etc/", &format!("{}/", etc.display()));
+        // Twice: every start reruns it, so it must stay idempotent.
+        for _ in 0..2 {
+            let status = std::process::Command::new("/bin/sh")
+                .args([
+                    "-ec",
+                    &format!("hostname() {{ printf '%s' \"$1\" > \"$KERNEL\"; }}; {script}"),
+                ])
+                .env("KERNEL", dir.path().join("kernel"))
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        assert_eq!(
+            fs::read_to_string(dir.path().join("kernel")).unwrap(),
+            "snoepje"
+        );
+        assert_eq!(
+            fs::read_to_string(etc.join("hostname")).unwrap(),
+            "snoepje\n"
+        );
+        assert_eq!(
+            fs::read_to_string(etc.join("hosts")).unwrap(),
+            "127.0.0.1 localhost\n::1 ip6-localhost\n127.0.1.1 snoepje\n"
+        );
+        assert_eq!(
+            fs::read_to_string(etc.join("cloud/cloud.cfg.d/99-vegetableos-hostname.cfg")).unwrap(),
+            "preserve_hostname: true\n"
+        );
+    }
+
     #[test]
     fn network_provisioning_waits_for_the_assigned_ipv4_address() {
         for (addresses, ready) in [
