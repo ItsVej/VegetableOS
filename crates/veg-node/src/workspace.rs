@@ -761,6 +761,7 @@ fn provision_start(project: &str, running: bool) -> Result<(), String> {
         // Guest provisioning calls systemctl; it needs the guest's own boot finished first.
         wait_guest_ready(project)?;
         crate::t3_access::provision(project)?;
+        crate::t3_runtime::provision(project);
         crate::workspace_clis::provision(project)?;
         crate::guest_mcp::provision(project)?;
         crate::instructions::provision(project)?;

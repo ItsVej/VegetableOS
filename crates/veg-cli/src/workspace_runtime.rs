@@ -1,51 +1,6 @@
 //! Owner-side, pinned runtime delivery. The guest never downloads third-party code.
-use sha2::{Digest, Sha256};
-use std::{
-    io::{Read, Seek},
-    path::Path,
-    process::Command,
-};
-
-const URL: &str =
-    "https://github.com/pingdotgg/t3code/releases/download/v0.1.6/t3-0.1.6-linux-x64.tar.gz";
-const SHA256: &str = "7cf31da90dee41f524dd5b679ebb6d404637ca5d9dc6fd8bc019511d57bb77e6";
-const READY: &str = r#"test -x "$HOME/.t3/runtime/versions/0.1.6/t3" && test "$(cat "$HOME/.t3/runtime/versions/0.1.6/.install-complete" 2>/dev/null)" = 0.1.6"#;
-const INSTALL: &str = r#"set -eu
-[ "$(uname -sm)" = 'Linux x86_64' ] || { echo 'T3 runtime requires Linux x86_64' >&2; exit 1; }
-base="$HOME/.t3/runtime/versions"
-dest="$base/0.1.6"
-ready() { [ -x "$dest/t3" ] && [ "$(cat "$dest/.install-complete" 2>/dev/null)" = '0.1.6' ]; }
-if ready; then exit 0; fi
-mkdir -p "$base"
-lock="$base/.0.1.6.install.lock"
-(set -C; printf '%s\n' "$$" > "$lock") 2>/dev/null || { echo "T3 runtime install lock: $lock. If no installation is running, remove this stale lock and retry." >&2; exit 1; }
-trap 'rm -f "$lock"' EXIT HUP INT TERM
-if ready; then exit 0; fi
-# Do not replace a partial or owner-managed installation silently.
-[ ! -e "$dest" ] || { echo 'Incomplete T3 runtime exists; move it aside and retry' >&2; exit 1; }
-stage=$(mktemp -d "$base/.vegetableos-XXXXXX")
-trap 'rm -rf "$stage"; rm -f "$lock"' EXIT HUP INT TERM
-tar -xzf - -C "$stage" --strip-components=1
-"$stage/t3" --version >/dev/null
-printf '0.1.6\n' > "$stage/.install-complete"
-mv -T "$stage" "$dest"
-"#;
-
-fn verify(mut input: impl Read) -> Result<(), String> {
-    let mut digest = Sha256::new();
-    let mut buffer = [0; 8192];
-    loop {
-        let count = input.read(&mut buffer).map_err(|e| e.to_string())?;
-        if count == 0 {
-            break;
-        }
-        digest.update(&buffer[..count]);
-    }
-    if format!("{:x}", digest.finalize()) != SHA256 {
-        return Err("T3 runtime checksum mismatch; nothing was sent to the guest".into());
-    }
-    Ok(())
-}
+use std::{io::Seek, path::Path, process::Command};
+use veg_common::t3_runtime::{INSTALL, READY, URL, verify};
 
 fn remote_command(script: &str) -> String {
     format!("sh -c '{}'", script.replace('\'', "'\\''"))

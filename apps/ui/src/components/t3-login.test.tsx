@@ -84,3 +84,15 @@ it("preserves the approval prompt through a transient polling failure", async ()
   );
   expect(screen.getByText("BCDF-GHJK")).toBeVisible();
 });
+
+it("shows the node failure reason", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ state: "failed", reason: "T3 runtime download failed" }),
+    })),
+  );
+  render(<T3Login node="n" workspace="demo" />);
+  expect(await screen.findByText("T3 runtime download failed")).toBeInTheDocument();
+});

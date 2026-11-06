@@ -113,7 +113,7 @@ fn extend_paths(spec: &mut Value) {
         ),
     ] {
         for method in methods {
-            spec["paths"][path][method]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["state"],"additionalProperties":false,"properties":{"state":{"enum":["idle","waiting","connected","failed","expired","cancelling"]},"url":{"type":["string","null"]},"code":{"type":["string","null"]}},"description":"Ephemeral initiating-owner-session-only T3 login. Never cache, persist or log."}}});
+            spec["paths"][path][method]["responses"]["200"]["content"] = json!({"application/json":{"schema":{"type":"object","required":["state"],"additionalProperties":false,"properties":{"state":{"enum":["idle","waiting","connected","failed","expired","cancelling"]},"url":{"type":["string","null"]},"code":{"type":["string","null"]},"reason":{"type":["string","null"]}},"description":"Ephemeral initiating-owner-session-only T3 login. Never cache, persist or log."}}});
         }
     }
     for action in ["start", "stop"] {

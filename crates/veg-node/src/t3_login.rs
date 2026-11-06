@@ -22,6 +22,7 @@ struct Login {
     state: &'static str,
     url: Option<String>,
     code: Option<String>,
+    reason: Option<String>,
     deadline: Option<Instant>,
     cancel: Arc<AtomicBool>,
 }
@@ -35,6 +36,7 @@ impl Login {
     fn view(&mut self, owner: &str, cancel: bool) -> Value {
         if self.deadline.is_some_and(|d| Instant::now() >= d) {
             self.clear("expired");
+            self.reason = Some("T3 sign-in timed out after 10 minutes".into());
         }
         if self.owner != owner {
             return json!({"state":"idle"});
@@ -45,7 +47,7 @@ impl Login {
         if self.state == "waiting" {
             json!({"state":"waiting","url":self.url,"code":self.code})
         } else {
-            json!({"state":if self.state.is_empty() { "idle" } else { self.state }})
+            json!({"state":if self.state.is_empty() { "idle" } else { self.state },"reason":self.reason})
         }
     }
     fn output(&mut self, line: &str) -> Result<(), String> {
@@ -178,6 +180,11 @@ fn action(
             } else {
                 "failed"
             };
+            s.reason = if terminal == "expired" {
+                Some("T3 sign-in timed out after 10 minutes".into())
+            } else {
+                result.err()
+            };
             s.clear(terminal);
             s.deadline = None;
         });
@@ -273,4 +280,19 @@ mod tests {
         assert!(valid("demo", "start", &"a".repeat(64)));
         assert!(!valid("demo", "exec", &"a".repeat(64)));
     }
+}
+
+#[test]
+fn failure_reason_is_visible_only_to_initiating_owner() {
+    let mut login = Login {
+        owner: "owner".into(),
+        state: "failed",
+        reason: Some("T3 runtime download failed".into()),
+        ..Login::default()
+    };
+    assert_eq!(
+        login.view("owner", false)["reason"],
+        "T3 runtime download failed"
+    );
+    assert_eq!(login.view("other", false), json!({"state":"idle"}));
 }

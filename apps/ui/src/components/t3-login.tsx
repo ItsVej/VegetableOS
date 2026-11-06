@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { request } from "@/lib/api";
 import { Button } from "./ui/button";
 
-type Status = { state: string; url?: string | null; code?: string | null };
+type Status = { state: string; url?: string | null; code?: string | null; reason?: string | null };
 export function T3Login({ node, workspace }: { node: string; workspace: string }) {
   const [status, setStatus] = useState<Status>({ state: "idle" });
   const [busy, setBusy] = useState(false);
@@ -62,7 +62,7 @@ export function T3Login({ node, workspace }: { node: string; workspace: string }
           : status.state === "cancelling"
             ? "Cancelling…"
             : failed
-              ? "T3 sign-in failed or timed out. Check that the workspace is running and installation access has not expired, then try again."
+              ? status.reason || "T3 sign-in failed or timed out. Try again."
               : waiting
                 ? status.url && status.code
                   ? "Approve in T3"

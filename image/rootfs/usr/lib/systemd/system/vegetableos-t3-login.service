@@ -21,7 +21,7 @@ ProtectKernelModules=yes
 ProtectKernelLogs=yes
 ProtectControlGroups=yes
 # panic::allow_operations inspects nftables through a netlink socket.
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 PrivateDevices=yes
 RestrictNamespaces=yes
 RestrictSUIDSGID=yes

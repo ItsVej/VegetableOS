@@ -484,6 +484,26 @@ pub(crate) fn managed_t3(
             if cancelled.load(Ordering::Relaxed) {
                 return Err("T3 login cancelled".into());
             }
+            let lifecycle = if stage == "login" {
+                drop(lifecycle);
+                crate::t3_runtime::ensure(workspace, cancelled, deadline)?;
+                let lifecycle = crate::workspace::operation_lock_within(Duration::from_secs(20))?;
+                crate::panic::allow_operations()?;
+                instance(&target)?;
+                if !crate::t3_connect::enabled(workspace)
+                    || crate::snapshot::directory(workspace)?
+                        .join("broker-refresh-required")
+                        .exists()
+                {
+                    return Err("T3 setup changed during runtime delivery; retry".into());
+                }
+                if cancelled.load(Ordering::Relaxed) {
+                    return Err("T3 login cancelled".into());
+                }
+                lifecycle
+            } else {
+                lifecycle
+            };
             let request = Run {
                 target: target.clone(),
                 cwd: None,
@@ -499,10 +519,9 @@ pub(crate) fn managed_t3(
                 continue;
             }
             let mut command = exec_command(&request, 600);
-            command.stderr(Stdio::null());
             let child = command.spawn().map_err(|_| "T3 login unavailable")?;
             drop(lifecycle);
-            stream_t3(child, &request, cancelled, deadline, &mut output)?;
+            stream_t3(child, &request, cancelled, deadline, stage, &mut output)?;
         }
         Ok(())
     })();
@@ -533,11 +552,44 @@ fn stream_t3(
     request: &Run,
     cancelled: &std::sync::atomic::AtomicBool,
     deadline: Instant,
+    stage: &str,
     output: &mut impl FnMut(&str) -> Result<(), String>,
 ) -> Result<(), String> {
     use std::sync::atomic::Ordering;
     #[cfg(test)]
     let _ = request;
+    let mut stderr = child.stderr.take().ok_or("T3 error output unavailable")?;
+    rustix::fs::fcntl_setfl(&stderr, rustix::fs::OFlags::NONBLOCK)
+        .map_err(|_| "T3 error output unavailable")?;
+    let tail = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+    let errors = tail.clone();
+    let stop_errors = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stopped_errors = stop_errors.clone();
+    let error_reader = std::thread::spawn(move || {
+        let mut buffer = [0; 1024];
+        loop {
+            match stderr.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => {
+                    let mut tail = errors
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    tail.extend_from_slice(&buffer[..n]);
+                    if tail.len() > 2048 {
+                        let excess = tail.len() - 2048;
+                        tail.drain(..excess);
+                    }
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    if stopped_errors.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
     let mut stdout = child.stdout.take().ok_or("T3 output unavailable")?;
     rustix::fs::fcntl_setfl(&stdout, rustix::fs::OFlags::NONBLOCK)
         .map_err(|_| "T3 output unavailable")?;
@@ -594,7 +646,12 @@ fn stream_t3(
     let result: Result<(), String> = (|| {
         loop {
             if cancelled.load(Ordering::Relaxed) || Instant::now() >= deadline {
-                return Err("T3 login cancelled or timed out".into());
+                return Err(if Instant::now() >= deadline {
+                    "T3 sign-in timed out after 10 minutes"
+                } else {
+                    "T3 login cancelled"
+                }
+                .into());
             }
             match receive.recv_timeout(Duration::from_millis(100)) {
                 Ok(line) => output(&line?)?,
@@ -604,13 +661,21 @@ fn stream_t3(
         }
         loop {
             if cancelled.load(Ordering::Relaxed) || Instant::now() >= deadline {
-                return Err("T3 login cancelled or timed out".into());
+                return Err(if Instant::now() >= deadline {
+                    "T3 sign-in timed out after 10 minutes"
+                } else {
+                    "T3 login cancelled"
+                }
+                .into());
             }
             if let Some(status) = child.try_wait().map_err(|_| "T3 login unavailable")? {
                 return if status.success() {
                     Ok(())
                 } else {
-                    Err("T3 sign-in or service start failed. Check the install window and try again.".into())
+                    Err(format!(
+                        "T3 {stage} exited with code {}",
+                        status.code().unwrap_or(137)
+                    ))
                 };
             }
             std::thread::sleep(Duration::from_millis(50));
@@ -649,7 +714,20 @@ fn stream_t3(
     stop_reader.store(true, Ordering::Relaxed);
     drop(receive);
     let _ = reader.join();
-    result
+    stop_errors.store(true, Ordering::Relaxed);
+    let _ = error_reader.join();
+    result.map_err(|reason| {
+        let detail = sanitise_t3_tail(
+            &tail
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        if detail.is_empty() {
+            reason
+        } else {
+            format!("{reason}: {detail}")
+        }
+    })
 }
 
 #[cfg(test)]
@@ -661,12 +739,17 @@ mod tests {
         use std::sync::atomic::AtomicBool;
         for (script, seconds, ok) in [
             ("printf 'Code: BCDF-GHJK\\n'", 2, true),
-            ("exit 1", 2, false),
+            (
+                "echo 'Permission denied' >&2; echo 'token-secret' >&2; exit 7",
+                2,
+                false,
+            ),
             ("printf '%05000d' 0", 2, false),
             ("exec sleep 30", 0, false),
         ] {
             let child = Command::new("/bin/sh")
                 .args(["-c", script])
+                .stderr(Stdio::piped())
                 .stdout(Stdio::piped())
                 .spawn()
                 .unwrap();
@@ -681,9 +764,18 @@ mod tests {
                 &request,
                 &AtomicBool::new(false),
                 Instant::now() + Duration::from_secs(seconds),
+                "login",
                 &mut |_| Ok(()),
             );
             assert_eq!(result.is_ok(), ok);
+            if script.contains("exit 7") {
+                let reason = result.unwrap_err();
+                assert!(
+                    reason.contains("T3 login exited with code 7: Permission denied"),
+                    "{reason}"
+                );
+                assert!(!reason.contains("token-secret"));
+            }
         }
     }
 
@@ -742,6 +834,7 @@ mod tests {
                 *f.borrow_mut() = Some(Box::new(move |name, data| match name {
                     "panic_status" => Ok(json!(if mode == "panic" { "active" } else { "clear" })),
                     "drop-status" => Ok(json!(false)),
+                    "t3-runtime-ready" => Ok(json!(true)),
                     "t3-login-exec" => {
                         let stage = data["stage"].as_str().unwrap();
                         assert!(
@@ -1157,4 +1250,34 @@ mod tests {
         drop(first);
         assert!(crate::workspace::lock_file(&path).is_ok());
     }
+}
+
+/// Treat all free-form diagnostics as potential secrets. Only complete known
+/// messages survive; even an unknown short ASCII word could be a bearer token.
+pub(crate) fn sanitise_t3_tail(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    text.lines()
+        .filter_map(|line| match line.trim() {
+            "T3 runtime missing" => Some("T3 runtime missing"),
+        "T3 runtime install already locked; if no installation is running remove .0.1.6.install.lock and retry" => Some("T3 runtime install already locked; if no installation is running remove .0.1.6.install.lock and retry"),
+        "T3 runtime requires Linux x86_64" => Some("T3 runtime requires Linux x86_64"),
+            "Permission denied" => Some("Permission denied"),
+            "Connection refused" => Some("Connection refused"),
+            "Incomplete T3 runtime exists; move it aside and retry" => {
+                Some("Incomplete T3 runtime exists; move it aside and retry")
+            }
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("; ")
+        .chars()
+        .take(2048)
+        .collect()
+}
+
+#[test]
+fn t3_error_tail_discards_secrets_urls_controls_and_long_lines() {
+    assert_eq!(sanitise_t3_tail(b"Permission denied\nhttps://evil/?token=secret\nCode: ABCD-EFGH\nBearer token\n\x1b[31msecret\nConnection refused"), "Permission denied; Connection refused");
+    assert_eq!(sanitise_t3_tail("secret".repeat(9000).as_bytes()), "");
+    assert_eq!(sanitise_t3_tail(b"Permission denied secret"), "");
 }

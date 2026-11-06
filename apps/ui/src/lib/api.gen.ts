@@ -2164,6 +2164,7 @@ export interface paths {
           content: {
             "application/json": {
               code?: string | null;
+              reason?: string | null;
               /** @enum {unknown} */
               state: "idle" | "waiting" | "connected" | "failed" | "expired" | "cancelling";
               url?: string | null;
@@ -2228,6 +2229,7 @@ export interface paths {
           content: {
             "application/json": {
               code?: string | null;
+              reason?: string | null;
               /** @enum {unknown} */
               state: "idle" | "waiting" | "connected" | "failed" | "expired" | "cancelling";
               url?: string | null;
@@ -2306,6 +2308,7 @@ export interface paths {
           content: {
             "application/json": {
               code?: string | null;
+              reason?: string | null;
               /** @enum {unknown} */
               state: "idle" | "waiting" | "connected" | "failed" | "expired" | "cancelling";
               url?: string | null;

@@ -34,12 +34,12 @@ test("guest login runs as a bounded systemd user unit and preserves failure stat
   }
 });
 
-test("login daemon can perform its required nftables panic check without internet sockets", () => {
+test("login daemon permits host runtime downloads and its nftables panic check", () => {
   const unit = readFileSync(
     new URL("../image/rootfs/usr/lib/systemd/system/vegetableos-t3-login.service", import.meta.url),
     "utf8",
   );
-  assert.match(unit, /^RestrictAddressFamilies=AF_UNIX AF_NETLINK$/m);
+  assert.match(unit, /^RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6$/m);
   assert.match(unit, /^CapabilityBoundingSet=CAP_NET_ADMIN$/m);
   assert.match(unit, /^ProtectSystem=strict$/m);
   assert.match(unit, /^PrivateDevices=yes$/m);

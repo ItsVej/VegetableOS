@@ -419,3 +419,36 @@ approvals: prepare any pending approvals again after updating. The ten-minute
 flow budget includes service startup; approval near expiry may require a retry.
 A host login-service restart is recovered by stopping its stale guest transient
 unit before the next flow; it leaves T3's independent persistent service intact.
+
+
+Managed setup now fetches the pinned T3 0.1.6 runtime on the node host, on the
+owner's login or workspace start request. Both the owner CLI and node use the
+same reviewed URL, SHA-256 and archive installer. The node caches verified bytes
+under root-only `/var/lib/vegetableos/t3-runtime`, verifies them again before use,
+and streams them through Incus exec as uid/gid 1000 to
+`/home/ubuntu/.t3/runtime/versions/0.1.6`, with `.install-complete` set to `0.1.6`.
+Enabled workspace starts restore a missing runtime after a package refresh;
+complete installations skip delivery. Partial installations fail explicitly:
+move the incomplete version directory aside before retrying.
+This is the existing decision 52 runtime-only licensing exception: an
+owner-triggered upstream fetch, never redistribution in an image or template.
+The guest's unpinned install.sh fallback is removed; setup no longer depends on
+the one-hour guest installation egress window.
+
+Canopy displays the initiating session's short failure reason, including the
+failed stage and exit code or the ten-minute timeout. Stderr is drained into a
+bounded 2 KiB in-memory tail. Only exact known diagnostic lines survive; unknown
+text, URLs, device codes and possible tokens are suppressed. Ledger entries
+contain only fixed phase names, never diagnostic output or sign-in data.
+
+Runtime delivery at workspace start is best-effort: an upstream outage or incomplete
+installation never stops the workspace. Managed setup retries and reports failures.
+For a stale installer lock, check that no install is active, then remove
+`/home/ubuntu/.t3/runtime/versions/.0.1.6.install.lock` in the guest and retry.
+The decision 58 one-hour guest install grant remains unchanged for compatibility
+with existing approvals; removing that passkey-bound policy is separate work.
+
+Start-time delivery has a two-minute total deadline to keep workspace provisioning
+within the node-control service limit. A cold-cache fetch that needs longer can
+be retried through managed setup, whose ten-minute total budget includes delivery.
+Concurrent cold-cache setup reports that a runtime download is already in progress.
