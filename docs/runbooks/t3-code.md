@@ -303,6 +303,14 @@ Native user service support is confirmed in upstream
 [`bootService.ts`](https://github.com/pingdotgg/t3code/blob/main/apps/server/src/cloud/bootService.ts).
 Real account approval, service/reboot behavior and tunnel reachability need bench validation.
 
+T3 names an environment after the guest's `PRETTY_HOSTNAME` (`/etc/machine-info`), else its
+hostname, read when the T3 service starts. Every workspace start sets the hostname to the
+workspace name (`/etc/hostname`, the kernel hostname and a `127.0.1.1` line in `/etc/hosts`)
+and sets cloud-init's `preserve_hostname`, so a workspace shows up in T3 as its own name
+rather than the image's `ubuntu` (#VOBP9T94). A workspace whose T3 service was already
+running keeps the old label until that service restarts: **Try again** in Canopy, or a
+workspace restart.
+
 <details>
 <summary>Do it yourself instead</summary>
 
