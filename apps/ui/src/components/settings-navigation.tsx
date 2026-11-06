@@ -1,7 +1,14 @@
+import { useEffect, useRef } from "react";
 import { UpdateBadge } from "./updates";
 export function SettingsNavigation({ area }: { area: string }) {
+  const navigation = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const nav = navigation.current;
+    const active = nav?.querySelector<HTMLElement>(`[data-section="${area}"]`);
+    if (nav && active) nav.scrollLeft = active.offsetLeft - nav.offsetLeft;
+  }, [area]);
   return (
-    <nav className="settings-links" aria-label="Settings sections">
+    <nav ref={navigation} className="settings-links" aria-label="Settings sections">
       {[
         ["approvals", "Approvals"],
         ["machines", "Machines"],
@@ -10,6 +17,7 @@ export function SettingsNavigation({ area }: { area: string }) {
       ].map(([id, label]) => (
         <a
           key={id}
+          data-section={id}
           href={id === "agents" ? "/settings/agent-defaults" : `/settings/${id}`}
           aria-current={area === id ? "page" : undefined}
         >

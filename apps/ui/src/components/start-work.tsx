@@ -576,6 +576,7 @@ export function StartWork({
 }
 
 export type LoginState = {
+  provider?: string;
   state: "idle" | "waiting" | "verified" | "failed" | "expired";
   url?: string;
   code?: string;
@@ -605,6 +606,15 @@ export function LoginView({
     0,
     Math.ceil((login.expires_at ?? now / 1000 + (login.expires_in ?? 0)) - now / 1000),
   );
+  if (login.state === "waiting" && login.provider && login.provider !== "codex")
+    return (
+      <div className="login-state">
+        <p>Another provider sign-in is in progress. Cancel it to choose a provider.</p>
+        <button type="button" disabled={busy} onClick={() => act("cancel")}>
+          Cancel sign-in
+        </button>
+      </div>
+    );
   if (done) return <p>Connected. Canopy does not check whether your subscription is active.</p>;
   return (
     <div className="login-state">
@@ -671,7 +681,7 @@ export function LoginView({
                 ? "Your sign-in code expired. Start again."
                 : "Sign in to ChatGPT to continue."}
           </p>
-          <button type="button" disabled={busy} onClick={() => act("start")}>
+          <button className="model-primary" type="button" disabled={busy} onClick={() => act("start")}>
             Connect ChatGPT
           </button>
         </>
@@ -683,31 +693,53 @@ export function ChatGPT({
   node,
   done,
   routeActive = false,
+  routeKnown = true,
   signedIn = false,
   updateRequired = false,
   pending = false,
   autoStart = false,
+  onLoginBusyChange,
+  onVerified,
+  requireCodexLogin = false,
 }: {
   node: string;
   done: boolean;
   routeActive?: boolean;
+  routeKnown?: boolean;
   signedIn?: boolean;
   updateRequired?: boolean;
   pending?: boolean;
   autoStart?: boolean;
+  onLoginBusyChange?: (busy: boolean) => void;
+  onVerified?: () => void;
+  requireCodexLogin?: boolean;
 }) {
   // Keep device codes in component memory only, outside query caches and persistence.
   const [login, setLogin] = useState<LoginState>({ state: "idle" });
   const generation = useRef(0);
   const actionPending = useRef(false);
+  const codexAttempt = useRef(false);
   const updateLogin = useCallback(
-    (value: LoginState) =>
+    (value: LoginState) => {
+      // Terminal hub responses omit the provider. Only trust a Codex attempt
+      // started here or a resumed, explicitly identified Codex device flow.
+      if (
+        value.state === "waiting" &&
+        (value.provider === "codex" || value.url === "https://auth.openai.com/codex/device")
+      )
+        codexAttempt.current = true;
+      if (requireCodexLogin && value.state === "verified" && !codexAttempt.current) {
+        setLogin({ state: "idle" });
+        return;
+      }
+      if (["idle", "failed", "expired"].includes(value.state)) codexAttempt.current = false;
       setLogin(
         value.state === "waiting" && value.expires_at !== undefined && value.expires_at <= Date.now() / 1000
           ? { state: "expired" }
           : value,
-      ),
-    [],
+      );
+    },
+    [requireCodexLogin],
   );
   useEffect(() => {
     if (login.state !== "waiting" || !login.code) return;
@@ -716,8 +748,18 @@ export function ChatGPT({
     const timer = setTimeout(() => setLogin({ state: "expired" }), Math.max(0, delay));
     return () => clearTimeout(timer);
   }, [login]);
+  const verifiedCallback = useRef(onVerified);
+  verifiedCallback.current = onVerified;
+  useEffect(() => {
+    if (login.state === "verified") verifiedCallback.current?.();
+  }, [login.state]);
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    onLoginBusyChange?.(busy || login.state === "waiting");
+  }, [busy, login.state, onLoginBusyChange]);
+  useEffect(() => () => onLoginBusyChange?.(false), [onLoginBusyChange]);
   const [message, setMessage] = useState("");
+  const [pollMessage, setPollMessage] = useState("");
   const [signInAgain, setSignInAgain] = useState(false);
   const statusRef = useRef<HTMLDivElement>(null);
   const focusStatus = useRef(false);
@@ -734,9 +776,11 @@ export function ChatGPT({
     async (action: "start" | "cancel" | "enable") => {
       generation.current += 1;
       actionPending.current = true;
-      setLogin({ state: "idle" });
+      if (action !== "cancel") setLogin({ state: "idle" });
       setBusy(true);
       setMessage("");
+      setPollMessage("");
+      if (action === "start") codexAttempt.current = true;
       try {
         if (action === "enable") {
           await request("POST", `${path}/model-route`);
@@ -751,7 +795,8 @@ export function ChatGPT({
             )) as LoginState,
           );
       } catch (error) {
-        setLogin({ state: "idle" });
+        if (action === "start") codexAttempt.current = false;
+        if (action !== "cancel") setLogin({ state: "idle" });
         setMessage(
           action === "enable"
             ? error instanceof ApiError && error.status === 409
@@ -769,18 +814,25 @@ export function ChatGPT({
     [path, client, updateLogin],
   );
   useEffect(() => {
-    if (done || (signedIn && !signInAgain)) return;
+    if (done || (signedIn && !signInAgain)) {
+      setPollMessage("");
+      return;
+    }
     let live = true;
     const poll = async () => {
       if (actionPending.current) return;
       try {
         const version = generation.current;
         const value = (await request("GET", `${path}/model-login`)) as LoginState;
-        if (live && version === generation.current) updateLogin(value);
+        if (live && version === generation.current) {
+          updateLogin(value);
+          setPollMessage("");
+        }
       } catch {
         if (live) {
-          setLogin({ state: "idle" });
-          setMessage("Sign-in unavailable. Check your owner session and try again.");
+          setPollMessage(
+            "Sign-in status could not be refreshed. We’ll retry automatically. If this continues, check your owner session.",
+          );
         }
       }
     };
@@ -809,6 +861,7 @@ export function ChatGPT({
     <>
       <div ref={statusRef} role="status" tabIndex={-1}>
         {message && <p>{message}</p>}
+        {pollMessage && <p>{pollMessage}</p>}
         {!done && signInAgain && !message && <p>Sign in to ChatGPT to continue.</p>}
         {!done && signedIn && !signInAgain && (
           <p>
@@ -816,9 +869,11 @@ export function ChatGPT({
               ? "Waiting for your approval"
               : updateRequired
                 ? "Review the route update and approve with your passkey."
-                : routeActive
-                  ? "Signed in. Model route is on."
-                  : "Signed in. Turn it on with your passkey."}
+                : !routeKnown
+                  ? "Signed in. Model route status is unknown."
+                  : routeActive
+                    ? "Signed in. Model route is on."
+                    : "Signed in. Turn it on with your passkey."}
           </p>
         )}
       </div>
@@ -827,8 +882,13 @@ export function ChatGPT({
         <LoginView login={login} done busy={busy} act={(action) => void act(action)} />
       ) : signedIn && !signInAgain ? (
         <>
-          {!approvalReady && !routeActive && (
-            <button type="button" disabled={busy} onClick={() => void act("enable")}>
+          {!approvalReady && routeKnown && !routeActive && (
+            <button
+              className="model-primary"
+              type="button"
+              disabled={busy}
+              onClick={() => void act("enable")}
+            >
               {updateRequired ? "Update ChatGPT" : "Turn on ChatGPT"}
             </button>
           )}

@@ -306,7 +306,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
       {area === "agents" && <Instructions />}
       {area === "safety" && (
         <>
-          <h1>Safety &amp; account</h1>
+          <h1 className="safety-heading">Safety &amp; account</h1>
           <ReplacePasskey />
           <Notifications />
           <section>

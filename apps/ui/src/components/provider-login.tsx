@@ -1,14 +1,34 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { request } from "@/lib/api";
 
 type Login = { state: string; url?: string; code?: string; callback?: boolean };
-const providers = ["codex", "claude", "antigravity", "kimi", "kimi-ai", "xai", "meta"];
-export function ProviderLogin({ node, onConnected }: { node: string; onConnected: () => void }) {
-  const [provider, setProvider] = useState("claude");
+export function ProviderLogin({
+  node,
+  provider,
+  providerName,
+  onConnected,
+  onLoginBusyChange,
+}: {
+  node: string;
+  provider: string;
+  providerName: string;
+  onConnected: () => void;
+  onLoginBusyChange?: (busy: boolean) => void;
+}) {
   const [login, setLogin] = useState<Login>({ state: "idle" });
   const [callback, setCallback] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [pollMessage, setPollMessage] = useState("");
+  useEffect(() => {
+    onLoginBusyChange?.(busy || login.state === "waiting");
+  }, [busy, login.state, onLoginBusyChange]);
+  useEffect(() => () => onLoginBusyChange?.(false), [onLoginBusyChange]);
+  const connectedCallback = useRef(onConnected);
+  connectedCallback.current = onConnected;
+  useEffect(() => {
+    if (login.state === "verified") connectedCallback.current();
+  }, [login.state]);
   const path = `/owner/nodes/${encodeURIComponent(node)}/model-login`;
   useEffect(() => {
     if (login.state !== "waiting") return;
@@ -19,10 +39,10 @@ export function ProviderLogin({ node, onConnected }: { node: string; onConnected
           if (!mounted) return;
           const result = value as Login;
           setLogin(result);
-          if (result.state === "verified") onConnected();
+          setPollMessage("");
         },
         () => {
-          if (mounted) setMessage("Sign-in temporarily unavailable.");
+          if (mounted) setPollMessage("Sign-in temporarily unavailable.");
         },
       );
     }, 2000);
@@ -30,10 +50,11 @@ export function ProviderLogin({ node, onConnected }: { node: string; onConnected
       mounted = false;
       clearInterval(timer);
     };
-  }, [login.state, path, onConnected]);
+  }, [login.state, path]);
   async function act(action: "start" | "cancel" | "callback") {
     setBusy(true);
     setMessage("");
+    setPollMessage("");
     const pasted = callback;
     setCallback("");
     try {
@@ -49,23 +70,13 @@ export function ProviderLogin({ node, onConnected }: { node: string; onConnected
   }
   return (
     <div>
-      <label>
-        Provider{" "}
-        <select
-          aria-label="Provider"
-          value={provider}
-          disabled={busy || login.state === "waiting"}
-          onChange={(e) => setProvider(e.target.value)}
-        >
-          {providers.map((p) => (
-            <option key={p} value={p}>
-              {p === "codex" ? "ChatGPT / Codex" : p}
-            </option>
-          ))}
-        </select>
-      </label>
-      <button type="button" disabled={busy || login.state === "waiting"} onClick={() => void act("start")}>
-        Sign in provider
+      <button
+        className="model-primary"
+        type="button"
+        disabled={busy || login.state === "waiting"}
+        onClick={() => void act("start")}
+      >
+        Sign in to {providerName}
       </button>
       {login.state === "waiting" && (
         <div>
@@ -109,11 +120,7 @@ export function ProviderLogin({ node, onConnected }: { node: string; onConnected
       {login.state === "verified" && <p>Signed in. Model-route enablement still requires your passkey.</p>}
       {["failed", "expired"].includes(login.state) && <p>Sign-in {login.state}. Start again.</p>}
       {message && <p role="status">{message}</p>}
-      <p>
-        Gemini and Qwen subscription sign-in are unavailable in the pinned adapter. Devin’s manual flow needs
-        a separate reviewed integration. Other signed-in providers are account-only until their model routes
-        are enabled.
-      </p>
+      {pollMessage && <p role="status">{pollMessage}</p>}
     </div>
   );
 }

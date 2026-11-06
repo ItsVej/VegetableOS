@@ -182,10 +182,12 @@ export function Instructions() {
               onChange={(e) => setRepo(e.target.value)}
             />
           </label>
-          <Button variant="outline" disabled={!repo.trim()} onClick={add}>
-            Add skill
-          </Button>
-          <Button onClick={() => void save()}>{busy ? "Saving…" : "Save agent defaults"}</Button>
+          <div className="settings-actions">
+            <Button variant="outline" disabled={!repo.trim()} onClick={add}>
+              Add skill
+            </Button>
+            <Button onClick={() => void save()}>{busy ? "Saving…" : "Save agent defaults"}</Button>
+          </div>
         </fieldset>
       )}
       {draft && (

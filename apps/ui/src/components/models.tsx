@@ -10,6 +10,15 @@ type Inventory = {
   models: string[];
   models_available: boolean;
 };
+const providers: Record<string, string> = {
+  codex: "ChatGPT / Codex",
+  claude: "Claude",
+  antigravity: "Antigravity",
+  kimi: "Kimi",
+  "kimi-ai": "Kimi AI",
+  xai: "xAI",
+  meta: "Meta",
+};
 export function Models() {
   const machines = useMachines();
   const hub = machines.data?.find((machine) => machine.role === "hub");
@@ -21,6 +30,7 @@ export function Models() {
         Partial<Setup>
       >,
     refetchInterval: 30000,
+    retry: false,
   });
   const inventory = useQuery({
     queryKey: ["models"],
@@ -31,15 +41,18 @@ export function Models() {
       return value;
     },
     refetchInterval: 30000,
+    retry: false,
   });
   const [busy, setBusy] = useState(false);
+  const [loginBusy, setLoginBusy] = useState(false);
+  const [provider, setProvider] = useState("codex");
   const [message, setMessage] = useState("");
   async function remove() {
     setBusy(true);
     setMessage("");
     try {
       await request("POST", "/owner/models/remove");
-      await inventory.refetch();
+      await Promise.all([inventory.refetch(), route.refetch()]);
       setMessage(
         "Signed out. Model requests are paused. Sign in again, then turn the model route back on with your passkey.",
       );
@@ -49,55 +62,178 @@ export function Models() {
       setBusy(false);
     }
   }
+  const data = inventory.data;
+  const refreshError = inventory.isError || route.isError || machines.isError;
   return (
-    <section aria-labelledby="models-title">
-      <h2 id="models-title">Models</h2>
-      <p>
-        Provider accounts stay on your hub. Sign-in and sign-out use your owner session. Turning on a model
-        route still needs your passkey.
-      </p>
-      {hub && <ProviderLogin node={hub.node} onConnected={() => void inventory.refetch()} />}
-      {inventory.isError && (
-        <p role="status">Account list temporarily unavailable. It refreshes after sign-in finishes.</p>
-      )}
-      {inventory.data?.accounts.map((account) => (
-        <p key={account.name}>
-          {account.name} · {account.provider} · Health: {account.health ?? "not reported"} · Quota:{" "}
-          {account.quota ?? "not reported"}
+    <div>
+      <header className="models-header">
+        <h1 id="models-title">Models</h1>
+        <p className="muted">
+          Provider accounts stay on your hub. Turning on a model route needs your passkey.
         </p>
-      ))}
-      {inventory.data?.accounts.length === 0 && <p>No accounts connected.</p>}
-      {hub && (
-        <ChatGPT
-          node={hub.node}
-          done={false}
-          signedIn={!!inventory.data?.accounts.length}
-          routeActive={route.data?.chatgpt?.state === "done"}
-        />
-      )}
-      {!!inventory.data?.accounts.length && (
-        <button type="button" disabled={busy} onClick={() => void remove()}>
-          Sign out all provider accounts
-        </button>
-      )}
-      {message && <p role="status">{message}</p>}
-      <h3>Workspace agents</h3>
-      {route.data?.workspaces?.map((w) => (
-        <p key={w.name}>
-          {w.name}: Claude Code {w.claude_delivery ?? "unchecked"}
+      </header>
+      {refreshError && (
+        <p className="notice" role="status">
+          {(inventory.isError && !data) ||
+          (route.isError && !route.data) ||
+          (machines.isError && !machines.data)
+            ? "Model information could not be loaded. Try again to check your accounts and route."
+            : "Some information could not be refreshed; current state may be stale."}{" "}
+          <button
+            type="button"
+            onClick={() => {
+              void inventory.refetch();
+              void machines.refetch();
+              if (hub) void route.refetch();
+            }}
+          >
+            Try again
+          </button>
         </p>
-      ))}
-      <h3>Models offered by your hub account</h3>
-      <p>Workspaces use gpt-6.1-sol and Claude Sonnet through the broker after passkey route approval.</p>
-      {inventory.data?.models_available ? (
-        <ul>
-          {inventory.data.models.map((model) => (
-            <li key={model}>{model}</li>
-          ))}
-        </ul>
-      ) : (
-        <p>Models are available when the hub model service is running.</p>
       )}
-    </section>
+      <section className="card models-card" aria-labelledby="accounts-title">
+        <h2 id="accounts-title">Connected accounts</h2>
+        {inventory.isError && !data ? (
+          <p>Account status is unknown.</p>
+        ) : !data ? (
+          <p>Loading accounts…</p>
+        ) : data.accounts.length ? (
+          <ul className="models-list">
+            {data.accounts.map((account) => (
+              <li key={`${account.provider}-${account.name}`}>
+                <strong>{account.name}</strong>
+                <span>
+                  {providers[account.provider] ?? account.provider}
+                  {account.health && ` · Health: ${account.health}`}
+                  {account.quota && ` · Quota: ${account.quota}`}
+                  {account.provider === "codex" &&
+                    ` · ChatGPT route ${route.isLoading ? "checking" : route.isError || !route.data?.chatgpt ? "unknown" : route.data.chatgpt.state === "done" ? "on" : route.data.chatgpt.state === "unavailable" ? "unavailable" : "off"}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No accounts connected.</p>
+        )}
+        {data && data.accounts.length > 0 && (
+          <div>
+            <p className="muted">
+              Signing out pauses model requests. Sign in again and approve the route with your passkey to
+              resume.
+            </p>
+            <button type="button" disabled={busy || loginBusy} onClick={() => void remove()}>
+              Sign out all provider accounts
+            </button>
+          </div>
+        )}
+        {message && <p role="status">{message}</p>}
+      </section>
+      <section className="card models-card" aria-labelledby="route-title">
+        <h2 id="route-title">Connect a provider</h2>
+        {machines.isPending ? (
+          <p>Checking for your hub…</p>
+        ) : machines.isError && !machines.data ? (
+          <p>Hub status is unknown.</p>
+        ) : !hub ? (
+          <p>No hub found. Connect a hub to manage model accounts.</p>
+        ) : (
+          <>
+            <label>
+              Provider{" "}
+              <select
+                value={provider}
+                disabled={loginBusy || busy}
+                onChange={(e) => setProvider(e.target.value)}
+              >
+                {Object.entries(providers).map(([id, name]) => (
+                  <option key={id} value={id}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {provider === "codex" ? (
+              <ChatGPT
+                node={hub.node}
+                done={false}
+                requireCodexLogin
+                signedIn={data?.accounts.some((account) => account.provider === "codex") ?? false}
+                routeActive={!route.isError && route.data?.chatgpt?.state === "done"}
+                routeKnown={!route.isError && !!route.data?.chatgpt}
+                onVerified={() => {
+                  void inventory.refetch();
+                  void route.refetch();
+                }}
+                onLoginBusyChange={setLoginBusy}
+              />
+            ) : (
+              <ProviderLogin
+                key={provider}
+                node={hub.node}
+                provider={provider}
+                providerName={providers[provider] ?? provider}
+                onConnected={() => void inventory.refetch()}
+                onLoginBusyChange={setLoginBusy}
+              />
+            )}
+            <details>
+              <summary>Provider availability</summary>
+              <p>
+                Gemini and Qwen subscription sign-in are unavailable in the pinned adapter. Devin’s manual
+                flow needs a separate reviewed integration. Other signed-in providers are account-only until
+                their model routes are enabled.
+              </p>
+            </details>
+          </>
+        )}
+      </section>
+      <section className="card models-card">
+        <h2>Models offered by your hub</h2>
+        <p className="muted">This list does not confirm that a route works.</p>
+        {!data ? (
+          <p>{inventory.isError ? "Model availability is unknown." : "Loading models…"}</p>
+        ) : data.models_available ? (
+          data.models.length ? (
+            <ul className="models-list">
+              {data.models.map((model) => (
+                <li key={model}>{model}</li>
+              ))}
+            </ul>
+          ) : (
+            <p>No models reported.</p>
+          )
+        ) : (
+          <p>Model availability is not reported by the hub.</p>
+        )}
+      </section>
+      <section className="card models-card">
+        <h2>Workspace agents</h2>
+        {!hub ? (
+          <p>Connect a hub to check workspace delivery.</p>
+        ) : route.isError ? (
+          <p>Workspace delivery could not be loaded.</p>
+        ) : !route.data ? (
+          <p>Checking workspace delivery…</p>
+        ) : route.data.workspaces?.length ? (
+          <ul className="models-list">
+            {route.data.workspaces.map((w) => (
+              <li key={w.name}>
+                <strong>{w.name}</strong>
+                <span>
+                  Claude Code:{" "}
+                  {w.claude_delivery === "ready"
+                    ? "Ready"
+                    : w.claude_delivery === "unavailable"
+                      ? "Unavailable"
+                      : "Not yet checked"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No workspace delivery reported.</p>
+        )}
+      </section>
+    </div>
   );
 }

@@ -2611,22 +2611,57 @@ input[type="checkbox"] {
   align-items: center;
 }
 
-.models-page button {
+.models-header {
+  margin-bottom: 24px;
+}
+.models-header h1 {
+  margin: 0;
+}
+.models-card {
+  padding: 24px;
+  margin-bottom: 16px;
+}
+.models-card h2 {
+  font-size: var(--fs-lg);
+  margin: 0 0 12px;
+}
+.models-card select {
+  display: block;
+  max-width: 320px;
+  margin: 8px 0 16px;
+}
+.models-card button {
   min-height: 44px;
   padding: 10px 16px;
-  margin: 8px 12px 16px 0;
+  margin: 8px 8px 8px 0;
   border: 1px solid var(--border);
   border-radius: 8px;
   background: var(--card);
   color: var(--foreground);
 }
-.models-page h2 {
-  font-size: 28px;
+.models-card button.model-primary {
+  background: var(--primary);
+  color: var(--primary-foreground);
 }
-.models-page h3 {
+.models-card details {
   margin-top: 16px;
 }
-
+.models-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.models-list li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--border);
+}
+.models-list li span {
+  color: var(--text-2);
+}
 /* ------------------------------------------------------------------
    #VOBP9T71: shared shell polish and the workspace page.
    One type scale, real buttons for actions, links for navigation,
@@ -3662,4 +3697,56 @@ button[data-slot="button"][data-size="icon-lg"] {
 .passkey-procedure {
   display: grid;
   gap: 16px;
+}
+
+.settings-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+section[aria-label="Replace my passkey"] > button {
+  margin: 0 8px 8px 0;
+}
+
+.models-page > div {
+  min-width: 0;
+}
+.settings-links {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.settings-links a {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.safety-heading {
+  margin-bottom: 24px;
+}
+
+/* Models uses the same device-login action hierarchy as workspace setup. */
+.models-page .login-state a.setup-primary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  text-decoration: none;
+}
+.models-page .login-state p {
+  margin-block: 12px;
+}
+.models-page .notice button {
+  min-height: 44px;
+  padding: 8px 16px;
+  border: 1px solid currentColor;
+  border-radius: 8px;
+}
+@media (max-width: 600px) {
+  .models-list li {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }

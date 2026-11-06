@@ -383,24 +383,32 @@ it("keeps an open ChatGPT panel visible when the server reports done", async () 
   }
 });
 
-it("keeps the approvals link after a fresh device sign-in", async () => {
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(
-      async (path: string) =>
-        new Response(JSON.stringify(path.endsWith("model-login") ? { state: "verified" } : {})),
-    ),
-  );
-  try {
-    renderChatGPT({ signedIn: false, autoStart: false });
-    fireEvent.click(await screen.findByRole("button", { name: "Review ChatGPT settings" }));
-    expect(await screen.findByRole("link", { name: "Review in Approvals" })).toBeVisible();
-    expect(screen.getAllByRole("link")).toHaveLength(1);
-    await waitFor(() => expect(screen.getByRole("status")).toHaveFocus());
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
+it.each([false, true])(
+  "keeps the approval handoff through repeated polls (already signed in: %s)",
+  async (signedIn) => {
+    let polls = 0;
+    const fetcher = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith("model-login") && (!init?.method || init.method === "GET")) polls += 1;
+      return Response.json(path.endsWith("model-login") ? { state: "verified" } : {});
+    });
+    vi.stubGlobal("fetch", fetcher);
+    try {
+      renderChatGPT({ signedIn, autoStart: false });
+      if (signedIn) fireEvent.click(screen.getByRole("button", { name: "Sign in again" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Review ChatGPT settings" }));
+      expect(await screen.findByRole("link", { name: "Review in Approvals" })).toBeVisible();
+      const previousPolls = polls;
+      await waitFor(() => expect(polls).toBeGreaterThan(previousPolls + 1), { timeout: 5500 });
+      expect(screen.getByRole("link", { name: "Review in Approvals" })).toBeVisible();
+      expect(fetcher.mock.calls.filter(([path]) => path.endsWith("model-route"))).toHaveLength(1);
+      expect(screen.getAllByRole("link")).toHaveLength(1);
+      expect(screen.getByRole("status")).toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  },
+);
+
 it("shows a template note separately from a completed workspace step", () => {
   render(
     <Checklist
@@ -761,4 +769,87 @@ it("names an interrupted whole-machine reservation and hides the option", async 
   expect(await screen.findByText(/Whole machine: partial/)).toBeVisible();
   fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
   expect(screen.queryByRole("checkbox", { name: /Use the whole machine/ })).not.toBeInTheDocument();
+});
+
+it("preserves the device code and cancel action through a transient poll failure", async () => {
+  let fail = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () =>
+      fail
+        ? new Response("unavailable", { status: 503 })
+        : Response.json({
+            state: "waiting",
+            code: "TEST-CODE",
+            url: "https://auth.openai.com/codex/device",
+            expires_at: Math.floor(Date.now() / 1000) + 900,
+          }),
+    ),
+  );
+  try {
+    renderChatGPT({ signedIn: false, autoStart: false });
+    expect(await screen.findByText("TEST-CODE")).toBeVisible();
+    fail = true;
+    await waitFor(() => expect(screen.getByText(/Sign-in status could not be refreshed/)).toBeVisible(), {
+      timeout: 3500,
+    });
+    expect(screen.getByText("TEST-CODE")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cancel sign-in" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Connect ChatGPT" })).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("uses state-neutral recovery text before a sign-in has started", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response("unavailable", { status: 503 })),
+  );
+  try {
+    renderChatGPT({ signedIn: false, autoStart: false });
+    expect(await screen.findByText(/If this continues, check your owner session/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Connect ChatGPT" })).toBeEnabled();
+    expect(screen.queryByText(/use the code or cancel/)).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("does not adopt another provider's terminal verification as Codex", async () => {
+  const onVerified = vi.fn();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ state: "verified" })),
+  );
+  try {
+    renderChatGPT({ signedIn: false, autoStart: false, requireCodexLogin: true, onVerified });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    });
+    expect(screen.getByRole("button", { name: "Connect ChatGPT" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Review ChatGPT settings" })).not.toBeInTheDocument();
+    expect(onVerified).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Connect ChatGPT" }));
+    expect(await screen.findByRole("button", { name: "Review ChatGPT settings" })).toBeVisible();
+    expect(onVerified).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("labels a resumed foreign provider login neutrally and keeps cancellation available", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ state: "waiting", provider: "claude", callback: true })),
+  );
+  try {
+    renderChatGPT({ signedIn: false, autoStart: false, requireCodexLogin: true });
+    expect(await screen.findByText(/Another provider sign-in is in progress/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Cancel sign-in" })).toBeEnabled();
+    expect(screen.queryByText("Requesting your sign-in code…")).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: /Open ChatGPT/ })).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

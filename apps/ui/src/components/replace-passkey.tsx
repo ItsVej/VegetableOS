@@ -237,6 +237,7 @@ export function ReplacePasskey() {
       )}
       {!recovery && (
         <Button
+          variant="outline"
           disabled={busy}
           onClick={() =>
             void run(async () => {
@@ -363,6 +364,7 @@ export function ReplacePasskey() {
       </Button>
       {!recovery && (
         <Button
+          variant="outline"
           disabled={busy}
           onClick={() =>
             void run(async () => setArchives((await action({ action: "archives" })) as typeof archives))
