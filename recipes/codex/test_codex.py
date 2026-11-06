@@ -133,6 +133,59 @@ class LauncherTest(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(SystemExit):
                 launcher.validate(args)
 
+    def test_t3_config_allowlist(self):
+        allowed = ['features.plugins=false', 'features.apps=false', 'mcp_servers={}',
+                   'mcp_servers={"veg-mcp"={enabled=false},"a.b_2"={enabled=false}}']
+        allowed += [f'model_reasoning_effort="{effort}"' for effort in
+                    ('minimal', 'none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra')]
+        allowed += [f'service_tier="{tier}"' for tier in ('default', 'priority', 'flex')]
+        denied = ['model_provider="openai"', 'model_providers.x.base_url="https://example.com"',
+                  'forced_login_method="chatgpt"', 'features.plugins=true', 'features.apps=true',
+                  'model_reasoning_effort="high"\nmodel_provider="openai"',
+                  'model_reasoning_effort="high\"junk"', 'model_reasoning_effort=high',
+                  'model_reasoning_effort="invalid"', 'service_tier="fast"',
+                  'mcp_servers={"a"={command="sh"}}', 'mcp_servers={"a"={enabled=true}}',
+                  'mcp_servers={"a"={enabled=false,url="https://example.com"}}',
+                  'mcp_servers={"a"={enabled=false,env={X="y"}}}',
+                  'mcp_servers={"a"={enabled=false}}junk',
+                  'mcp_servers={"a"={enabled=false},"a"={enabled=false}}',
+                  'mcp_servers={"a b"={enabled=false}}', 'mcp_servers={a={enabled=false}}',
+                  'mcp_servers={"a"={enabled=false},}', 'mcp_servers={""={enabled=false}}',
+                  'mcp_servers={"a\\u002eb"={enabled=false}}',
+                  'features.plugins=false\nmodel_provider="openai"', '']
+        for value in allowed + denied:
+            for option in (['--config', value], ['--config=' + value], ['-c', value]):
+                with self.subTest(option=option):
+                    if value in allowed:
+                        launcher.validate(['exec', *option, '-'])
+                    else:
+                        with self.assertRaises(SystemExit):
+                            launcher.validate(['exec', *option, '-'])
+        for args in (['exec', '--config'], ['exec', '-c'], ['exec', '--disable', 'apps'],
+                     ['exec', '--disable=apps']):
+            with self.subTest(args=args), self.assertRaises(SystemExit):
+                launcher.validate(args)
+        launcher.validate(['exec', '--config', 'features.plugins=false',
+                           '--config', 'features.apps=false',
+                           '--config', 'mcp_servers={"veg-mcp"={enabled=false}}',
+                           '--ephemeral', '--skip-git-repo-check', '-s', 'read-only',
+                           '--model', 'gpt-6.1-sol', '--config', 'model_reasoning_effort="high"',
+                           '--config', 'service_tier="priority"', '--output-schema', '/tmp/schema.json',
+                           '--output-last-message', '/tmp/title.json', '--image', '/tmp/image.png', '-'])
+        launcher.validate(['--config', 'features.plugins=false', '--config', 'features.apps=false',
+                           'mcp', 'list', '--json'])
+        launcher.validate(['app-server'])
+        launcher.validate(['app-server', '--help'])
+        launcher.validate(['--version'])
+        launcher.validate(['exec', '--', '--config', 'model_provider=openai'])
+        launcher.validate(['exec', '-', '--config', 'model_reasoning_effort="low"'])
+        for bypass in (['exec', '-', '--config', 'model_provider=openai'],
+                       ['exec', '-', '-c', 'model_providers.x.base_url="http://x"'],
+                       ['exec', '-', '--profile', 'x'], ['exec', '-', '--oss'],
+                       ['exec', '-', '--enable', 'x'], ['exec', '-', '--local-provider', 'x']):
+            with self.assertRaises(SystemExit, msg=bypass):
+                launcher.validate(bypass)
+
     def test_prompt_and_scrubbing(self):
         for prompt in ('login', '-please', '-creative'):
             launcher.validate(['exec', '--', prompt])

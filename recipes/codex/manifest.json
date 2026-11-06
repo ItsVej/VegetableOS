@@ -12,7 +12,7 @@
     {
       "name": "codex-launch.py",
       "url": null,
-      "sha256": "a377f4d72da507e687be5b68d25c66f190274c2bb9bbabf03d2adb2b80f2f17f"
+      "sha256": "0d95f94c0f5b6c469e42b884878ab725774a523209872022128f9e0dcdd6cae7"
     },
     {
       "name": "codex.LICENSE",
@@ -42,7 +42,7 @@
     {
       "name": "test_codex.py",
       "url": null,
-      "sha256": "aaff406ab40c07b74f6eee77af551d050f0844266a279b2edff47ebced9e22e5"
+      "sha256": "70b1ba9725661f9af827c0e8549212943d7217cdf49134f0ab7465d5f9501530"
     }
   ],
   "licenses": [

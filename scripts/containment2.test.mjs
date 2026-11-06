@@ -7,6 +7,44 @@ test("Codex launcher refusals, positional prompts and environment scrubbing", ()
   execFileSync("python3", ["recipes/codex/test_codex.py"]);
 });
 
+test("T3 0.1.7 title generation argv passes the fixed-provider wrapper", () => {
+  const args = [
+    "exec",
+    "--config",
+    "features.plugins=false",
+    "--config",
+    "features.apps=false",
+    "--config",
+    'mcp_servers={"veg-mcp"={enabled=false},"workspace-peer"={enabled=false}}',
+    "--ephemeral",
+    "--skip-git-repo-check",
+    "-s",
+    "read-only",
+    "--model",
+    "gpt-6.1-sol",
+    "--config",
+    'model_reasoning_effort="high"',
+    "--config",
+    'service_tier="priority"',
+    "--output-schema",
+    "/tmp/title-schema.json",
+    "--output-last-message",
+    "/tmp/title-output.json",
+    "--image",
+    "/tmp/attachment.png",
+    "-",
+  ];
+  execFileSync("python3", [
+    "-c",
+    `import importlib.util, sys
+spec = importlib.util.spec_from_file_location('launcher', 'recipes/codex/codex-launch.py')
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+launcher.validate(sys.argv[1:])`,
+    ...args,
+  ]);
+});
+
 test("egress cleanup runs before the composed containment-2 fixture", () => {
   const source = readFileSync("xtask/itest/egress.sh", "utf8");
   const cleanup = source.slice(source.indexOf("cleanup() ("), source.indexOf("trap 'cleanup"));

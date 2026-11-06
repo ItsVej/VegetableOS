@@ -2,8 +2,8 @@
 # Appended to the full egress suite in its fresh disposable node/workspace.
 set -euo pipefail
 policy="/etc/vegetableos/egress/ubuntu-26.04-$version.json"
-# egress.sh restored the production 3.5.0 policy; catalog installation cannot alter it.
-[[ $version == 3.5.0 ]]
+# egress.sh restored the production 3.5.1 policy; catalog installation cannot alter it.
+[[ $version == 3.5.1 ]]
 before=$(sha256sum "$policy")
 nft_before=$(nft -s list ruleset | sha256sum)
 # Prove this is a catalog install, even when the default template includes Codex.
@@ -22,6 +22,7 @@ for args in login 'exec -c model_provider=openai'; do
     fi
     [[ $out == *'Workspace Codex uses the host task token and fixed broker provider'* ]]
 done
+incus exec ws-alpha -- python3 /run/verified-codex/test_codex.py
 incus exec ws-alpha -- python3 /run/verified-codex/test_codex.py --binary /usr/local/libexec/codex
 [[ $(sha256sum "$policy") == "$before" ]]
 [[ $(nft -s list ruleset | sha256sum) == "$nft_before" ]]

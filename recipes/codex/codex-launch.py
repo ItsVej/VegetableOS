@@ -2,6 +2,7 @@
 """Always apply root-owned broker defaults, including for non-login execs."""
 import json
 import os
+import re
 from pathlib import Path
 import sys
 import tomllib
@@ -22,6 +23,25 @@ KNOWN_COMMANDS = {'exec', 'e', 'review', 'resume', 'apply', 'a', 'mcp', 'complet
                   'help'}
 
 
+def allowed_config(value):
+    # Match only T3's serialized overrides, never general TOML configuration.
+    if value in ('features.plugins=false', 'features.apps=false'):
+        return True
+    if re.fullmatch(r'model_reasoning_effort="(minimal|none|low|medium|high|xhigh|max|ultra)"', value):
+        return True
+    if re.fullmatch(r'service_tier="(default|priority|flex)"', value):
+        return True
+    entry = r'"[A-Za-z0-9_.-]+"=\{enabled=false\}'
+    if not re.fullmatch(r'mcp_servers=\{(?:' + entry + r'(?:,' + entry + r')*)?\}', value):
+        return False
+    try:
+        # Also reject duplicate names: this must be a set, not conflicting entries.
+        tomllib.loads(value)
+    except tomllib.TOMLDecodeError:
+        return False
+    return True
+
+
 def validate(args):
     # Parse command/option positions, never search arbitrary prompt text.
     command = None
@@ -34,7 +54,20 @@ def validate(args):
         arg = args[i]
         if arg == '--':
             break
-        if arg in ('-c', '--config', '-p', '--profile', '--oss', '--enable', '--local-provider') or arg.startswith(('--config=', '--profile=', '--enable=', '--local-provider=', '-c', '-p')):
+        if arg == '-':
+            # A lone '-' is the stdin prompt, a positional; clap still parses options after it.
+            after_unknown_option = False
+            i += 1
+            continue
+        if arg in ('-c', '--config') or arg.startswith('--config='):
+            value = arg.split('=', 1)[1] if arg.startswith('--config=') else (
+                args[i + 1] if i + 1 < len(args) else '')
+            if not allowed_config(value):
+                sys.exit('Workspace Codex uses the host task token and fixed broker provider')
+            i += 1 if arg.startswith('--config=') else 2
+            after_unknown_option = False
+            continue
+        if arg in ('-p', '--profile', '--oss', '--enable', '--disable', '--local-provider') or arg.startswith(('--profile=', '--enable=', '--disable=', '--local-provider=', '-c', '-p')):
             sys.exit('Workspace Codex uses the host task token and fixed broker provider')
         if arg in values:
             i += 2
