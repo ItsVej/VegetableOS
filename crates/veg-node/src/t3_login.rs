@@ -16,6 +16,9 @@ use std::{
 };
 const SOCKET: &str = "/run/vegetableos/t3-login.sock";
 const TTL: Duration = Duration::from_secs(600);
+/// Browser-facing device pages. Clerk serves the API on `clerk.` and returns its
+/// account portal (`accounts.`) as the verification URI; the guest never contacts it.
+const VERIFICATION_PREFIXES: [&str; 2] = ["https://clerk.t3.codes/", "https://accounts.t3.codes/"];
 #[derive(Default)]
 struct Login {
     owner: String,
@@ -55,7 +58,7 @@ impl Login {
         if text.starts_with("https:") || text.contains("://") {
             // Exact authority delimiter excludes credentials, alternate ports and suffix hosts.
             if text.len() > 2048
-                || !text.starts_with("https://clerk.t3.codes/")
+                || !VERIFICATION_PREFIXES.iter().any(|p| text.starts_with(p))
                 || !text.bytes().all(|b| {
                     b.is_ascii_graphic() && !matches!(b, b'\\' | b'<' | b'>' | b'"' | b'\'' | b'#')
                 })
@@ -257,12 +260,23 @@ mod tests {
             .unwrap();
         s.output("Code: BCDF-GHJK\n").unwrap();
         assert_eq!(s.view("owner", false)["code"], "BCDF-GHJK");
+        // Live T3 0.1.6 output on 2026-11-06 names Clerk's account portal.
+        s.output("  https://accounts.t3.codes/device?user_code=BCDF-GHJK\n")
+            .unwrap();
+        assert_eq!(
+            s.view("owner", false)["url"],
+            "https://accounts.t3.codes/device?user_code=BCDF-GHJK"
+        );
         assert_eq!(s.view("other", true), json!({"state":"idle"}));
         assert!(!s.cancel.load(Ordering::Relaxed));
         for bad in [
             "https://clerk.t3.codes.evil/device",
             "https://clerk.t3.codes@evil/device",
             "http://clerk.t3.codes/device",
+            "https://accounts.t3.codes.evil/device",
+            "https://accounts.t3.codes@evil/device",
+            "https://accounts.t3.codes:8443/device",
+            "https://evil.accounts.t3.codes/device",
             "Code: <script>",
             "Code: AAAA-1234",
         ] {
