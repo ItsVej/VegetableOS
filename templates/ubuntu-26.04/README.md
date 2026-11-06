@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **3.5.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **3.5.1**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Codex and OpenCode are installed by default and use only the host broker and tenant MCP.
 
@@ -470,12 +470,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-3.5.0.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-3.5.1.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-3.5.0.metadata.tar.xz \
-  target/template/ubuntu-26.04-3.5.0.qcow2 --alias ubuntu-26.04-3.5.0
+incus image import target/template/ubuntu-26.04-3.5.1.metadata.tar.xz \
+  target/template/ubuntu-26.04-3.5.1.qcow2 --alias ubuntu-26.04-3.5.1
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -740,3 +740,32 @@ Template 3.5.0 upgrades the workspace harness to OpenCode 2.2.5. See the
 [config migration and T3 0.1.6 compatibility evidence](../../docs/decisions/t3-workspace-agents.md#opencode-2-migration-t73).
 The signed refresh path supports workspaces from 3.3.0 and 3.4.0; their host
 configuration policies remain installed. The operator recipe is unchanged.
+
+Template **3.5.1** permits T3 0.1.7 title generation through the fixed-provider
+Codex wrapper. Only `--config X`, `--config=X` and `-c X` overrides for
+`features.plugins=false`, `features.apps=false`, quoted `model_reasoning_effort`
+(`minimal`, `none`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra`), quoted
+`service_tier` (`default`, `priority`, `flex`) and disable-only MCP sets are allowed.
+MCP sets must have exactly the form `mcp_servers={"name"={enabled=false},...}`
+(or an empty set), with unique, nonempty names using ASCII letters, digits,
+underscore, dot or hyphen. Other keys, values, escapes and trailing text are refused.
+Provider, endpoint, auth and profile overrides, `--enable`/`--disable` and
+login/logout remain refused. Prompt text after `--` or stdin marker `-` is not inspected.
+The VM firewall and host broker remain authoritative.
+
+Rebuild and import the 3.5.1 template to deliver this change. Existing workspaces
+need the explicit stopped `veg-node workspace upgrade` flow for configuration
+compatibility. That command leaves guest software unchanged: deliver the wrapper
+with a signed root-template refresh (see [updates](../../docs/updates.md)),
+a rebuilt workspace, or the verified Codex recipe install. Changing the recipe
+source alone does not replace their installed wrapper. The new egress policy is identical
+to 3.5.0, and older workspace policies remain installed.
+
+The locally inspected T3 0.1.7 bundle lists MCP with `codex mcp list --json`
+plus the plugin/app disable overrides. Its default app-server launch is
+`codex app-server`; installation probes use `--version` and `app-server --help`.
+Provider status uses the same app-server path with `account/read`, `skills/list`,
+model discovery, `config/read` and `account/rateLimits/read` RPCs, plus a `--version`
+fallback. No additional refused flags appear in these default paths.
+Configured instance launch arguments or `T3CODE_CODEX_LAUNCH_ARGS`
+can still supply refused overrides; this change does not authorize them.
