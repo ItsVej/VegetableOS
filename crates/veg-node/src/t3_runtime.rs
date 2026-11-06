@@ -34,6 +34,11 @@ fn guest(project: &str, script: &str) -> Command {
 }
 
 pub(crate) fn provision(project: &str) {
+    if provider_settings(project).is_err() {
+        eprintln!(
+            "T3 provider settings unavailable; inspect guest settings.json for invalid JSON, unsafe paths or concurrent edits; retry workspace start"
+        );
+    }
     if crate::t3_connect::enabled(project)
         && ensure(
             project,
@@ -44,6 +49,25 @@ pub(crate) fn provision(project: &str) {
     {
         eprintln!("T3 runtime unavailable; retry managed T3 setup to see the reason");
     }
+}
+
+/// Refresh for SSH and Connect alike, even when runtime delivery is skipped.
+fn provider_settings(project: &str) -> Result<(), String> {
+    crate::workspace::validate_name(project)?;
+    #[cfg(test)]
+    if let Some(result) = crate::panic::effect("t3-provider-settings", serde_json::json!(project)) {
+        return result.map(|_| ());
+    }
+    let script = format!(
+        "/usr/bin/python3 -I - <<'VEG_T3_SETTINGS'\n{}\nVEG_T3_SETTINGS",
+        include_str!("../../../templates/ubuntu-26.04/t3-provider-settings.py")
+    );
+    checked(
+        &mut guest(project, &script),
+        "T3 provider settings merge failed",
+        &AtomicBool::new(false),
+        Instant::now() + Duration::from_secs(10),
+    )
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> Result<(), String> {
@@ -327,19 +351,26 @@ fn cache_refuses_bad_download_repairs_corruption_and_reverifies_cache_hits() {
 }
 
 #[test]
-fn disabled_provision_skips_delivery_and_failed_enabled_delivery_is_nonfatal() {
+fn every_start_merges_settings_and_failed_settings_or_delivery_are_nonfatal() {
     let root = tempfile::tempdir().unwrap();
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
     let called = std::rc::Rc::new(std::cell::Cell::new(false));
     let observed = called.clone();
+    let merges = std::rc::Rc::new(std::cell::Cell::new(0));
+    let observed_merges = merges.clone();
     crate::panic::EFFECT.with(|e| {
         *e.borrow_mut() = Some(Box::new(move |name, _| {
+            if name == "t3-provider-settings" {
+                observed_merges.set(observed_merges.get() + 1);
+                return Err("invalid settings".into());
+            }
             assert_eq!(name, "t3-runtime-ready");
             observed.set(true);
             Err("offline".into())
         }));
     });
     provision("demo");
+    assert_eq!(merges.get(), 1);
     assert!(!called.get());
     let grants = root.path().join("t3-connect");
     fs::create_dir_all(&grants).unwrap();
@@ -351,6 +382,7 @@ fn disabled_provision_skips_delivery_and_failed_enabled_delivery_is_nonfatal() {
     .unwrap();
     assert!(crate::t3_connect::enabled("demo"));
     provision("demo");
+    assert_eq!(merges.get(), 2);
     assert!(called.get());
     crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
