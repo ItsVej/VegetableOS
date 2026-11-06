@@ -483,7 +483,7 @@ Unlink an unused environment in the T3 app when the account limit is reached.
 
 Every workspace start (SSH or Connect) merges installed VegetableOS agent providers
 into `/home/ubuntu/.t3/userdata/settings.json` as ubuntu. OpenCode is registered
-when `/usr/local/bin/opencode` is executable; Codex and Claude use T3's built-in
+when `/usr/local/bin/opencode` is executable and Pi when `/usr/local/bin/pi` is; Codex and Claude use T3's built-in
 defaults. Future provisioned providers need one row in `t3-provider-settings.py`.
 Only `driver` and `enabled: true` are upserted for those instance IDs; other keys
 and instance fields remain intact. An explicit `enabled: false` is an owner

@@ -148,6 +148,8 @@ cp root/etc/atuin/config.toml root/root/.config/atuin/config.toml
 cp root/etc/atuin/config.toml root/etc/skel/.config/atuin/config.toml
 chroot root chown -R ubuntu:ubuntu /home/ubuntu/.config
 python3 /definition/runtimes.py /work/root
+python3 /definition/install-pi.py /work/root /work/cache /definition/downloads.json
+chroot root /usr/local/bin/pi --version
 python3 /definition/infrastructure.py /work/root
 python3 /definition/browser_media.py /work/root
 # The host attaches only a custom block volume; formatting/mounting stays here.

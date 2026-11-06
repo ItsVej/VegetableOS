@@ -167,6 +167,7 @@ COPY deploy/smokescreen/ubuntu-26.04-3.3.0.json /etc/vegetableos/egress/
 COPY deploy/smokescreen/ubuntu-26.04-3.4.0.json /etc/vegetableos/egress/
 COPY deploy/smokescreen/ubuntu-26.04-3.5.0.json /etc/vegetableos/egress/
 COPY deploy/smokescreen/ubuntu-26.04-3.5.1.json /etc/vegetableos/egress/
+COPY deploy/smokescreen/ubuntu-26.04-3.6.0.json /etc/vegetableos/egress/
 COPY --chmod=0755 deploy/cliproxyapi/accounts.py /usr/libexec/vegetableos-model-accounts
 RUN chmod 0755 /usr/libexec/vegetableos-egress-guard
 COPY image/rootfs/ /

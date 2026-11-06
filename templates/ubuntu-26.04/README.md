@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **3.5.1**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **3.6.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Codex and OpenCode are installed by default and use only the host broker and tenant MCP.
 
@@ -470,12 +470,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-3.5.1.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-3.6.0.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-3.5.1.metadata.tar.xz \
-  target/template/ubuntu-26.04-3.5.1.qcow2 --alias ubuntu-26.04-3.5.1
+incus image import target/template/ubuntu-26.04-3.6.0.metadata.tar.xz \
+  target/template/ubuntu-26.04-3.6.0.qcow2 --alias ubuntu-26.04-3.6.0
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -769,3 +769,83 @@ model discovery, `config/read` and `account/rateLimits/read` RPCs, plus a `--ver
 fallback. No additional refused flags appear in these default paths.
 Configured instance launch arguments or `T3CODE_CODEX_LAUNCH_ARGS`
 can still supply refused overrides; this change does not authorize them.
+
+## Pi (P9T98)
+
+Template **3.6.0** adds MIT-licensed `@earendil-works/pi-coding-agent` **0.84.1**
+for T3 Code 0.1.6/0.1.7. Node **24.19.0** exceeds its >=22.19.0 requirement.
+`downloads.json` locks all **144** npm package locations by version, registry
+URL, SHA-512 integrity and independently computed SHA-256. Six Pi workspace
+packages lack integrity in upstream's shrinkwrap; their registry version metadata
+supplies it. Every package licence passes the existing JS allowlist; no allowance
+is added. Offline assembly extracts the complete tree at `/opt/pi` without npm,
+install scripts, package resolution or native downloads. The two declared lifecycle
+scripts (`@google/genai`, `protobufjs`) are not run. All upstream files/notices stay
+in that tree, and `/usr/share/doc/vegetableos/pi/packages.json` records the pins.
+
+`/usr/local/bin/pi` uses the pinned Node executable independently of a project's
+Volta selection. It reads `VEG_TASK_TOKEN` or `/run/veg-task-token`, removes ambient
+vendor credentials and Pi/Node overrides, and uses a stable, owner-checked, symlink-refusing
+mode-0700 profile at `~/.veg-pi`. Config files are mode 0600 and reference the capability
+by environment variable; no token is written to disk. The default provider/model
+is `vegetableos` / `gpt-6.1-sol` using Responses; the approved
+`claude-sonnet-4-5-20250929` uses Messages. These catalog entries do not grant a
+route: broker policy and the owner's enabled accounts remain authoritative.
+Context/output limits are 500,000/128,000 for GPT (the conservative subscription
+context default from [OpenAI's model card](https://developers.openai.com/api/docs/models/gpt-6.1-sol))
+and 200,000/64,000 for Claude (the GA limits in
+[Google's provider model card](https://docs.cloud.google.com/vertex-ai/generative-ai/docs/partner-models/claude/sonnet-4-5)).
+Reported local prices are zero placeholders; broker usage is the accounting source.
+Offline startup, version checks and telemetry switches are pinned. Login, auth
+credential printing, package installation and vendor provider overrides are refused.
+Only `auth check --provider vegetableos --json --no-refresh` is allowed for T3's
+readiness probe. `--no-approve` ignores project `.pi/settings.json` (including
+packages and shell overrides); `--no-extensions` disables automatic extension
+discovery. Skills, prompts and context files remain discoverable as data; explicit T3 extensions,
+RPC mode, sessions and T3 MCP environment are retained. T3 supplies the durable
+session file; terminal `--continue`/`--resume` also retain their session store.
+Configuration is atomically rewritten each launch without touching sessions. No new egress
+is added; 3.6.0 keeps the exact 3.5.0/3.5.1 policy, which the host continues to ship.
+
+RPC `set_model` can still select built-in providers, but they have no supplied
+credentials or vendor egress. The deny-list also removes Copilot's `GH_TOKEN`;
+keeping other environment entries preserves T3/MCP and injected extension inputs.
+The firewall and broker remain the enforcement boundary.
+
+Run `python3 templates/ubuntu-26.04/test-pi.py` for wrapper/installer tests. The
+normal JS script gate runs those tests and checks every Pi package licence and integrity field.
+Rebuild/import the template and update the node before creating new workspaces;
+existing guests require the normal signed template refresh. Template 3.6.0 also
+carries #VOBP9T96's Codex wrapper change. #VOBP9T95's provider table registers
+`"pi": {"driver":"pi","enabled":true}` when `/usr/local/bin/pi` is installed.
+
+Live acceptance, performed by the parent on the dev bench: as `ubuntu`, confirm
+T3 shows Pi ready and lists the broker models; make a two-turn file edit with the
+second turn reading the first turn's result, verify RPC/session continuity and
+T3's injected MCP/approval extension, and correlate both turns with broker usage.
+Repeat a cold start with Internet denied while the broker remains reachable;
+require no vendor login, model/package fetch or extra egress. Check the Claude
+Messages route if that approved owner route is enabled, and verify a rejected
+broker token fails without fallback. Offline package probes are not live inference
+or firewall acceptance evidence.
+
+The template credential scan retains exact-byte exceptions for two public AWS SDK
+STS type-reference files bundled by Pi; their archive/member provenance and SHA-256
+are in `xtask/itest/public-credential-artifacts.json`. They contain public example
+access-key strings. Modified bytes remain subject to the ordinary scan.
+
+Reproducible offline capability probe (after fetching the pinned tarballs into a
+local cache; it verifies all hashes and freshly extracts Pi 0.84.1):
+
+```sh
+python3 templates/ubuntu-26.04/probe-pi.py /path/to/tarball-cache /path/to/node-24.19.0
+```
+
+This runs the actual wrapper with test-only in-process patches to its Node/CLI
+paths and broker constant, never a guest environment or argument override. It
+closes piped stdin (Pi print mode waits for EOF), asserts the exact synthetic
+Bearer header and model for both HTTP paths, and guards/logs every Node TCP
+connection, refusing any destination except the loopback mock. HTTP 401 responses
+end the probe without a model call. It is separate from the normal gate because
+CI does not have the 144 downloaded template tarballs. Recorded output is in the
+review record and commit body.
