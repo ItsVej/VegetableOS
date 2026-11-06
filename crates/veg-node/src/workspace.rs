@@ -1798,9 +1798,10 @@ mod tests {
             assert_eq!(calls[1].0, "configure_network");
             assert_eq!(calls[2].0, "wait-guest-ready");
             assert_eq!(calls[3].0, "t3-provision");
-            assert_eq!(calls[4].0, "workspace-clis");
-            assert_eq!(calls[5].0, "workspace-mcp");
-            assert_eq!(calls[6].1["command"], "binding_live");
+            assert_eq!(calls[4].0, "t3-provider-settings");
+            assert_eq!(calls[5].0, "workspace-clis");
+            assert_eq!(calls[6].0, "workspace-mcp");
+            assert_eq!(calls[7].1["command"], "binding_live");
             assert_eq!(
                 calls
                     .iter()

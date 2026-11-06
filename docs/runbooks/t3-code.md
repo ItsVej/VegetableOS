@@ -477,3 +477,23 @@ through the existing ubuntu exec path. Only fixed explanations for the T3 accoun
 three-machine tunnel limit and relay-client download failure reach Canopy;
 unknown text is suppressed and the existing stage/exit-code message remains.
 Unlink an unused environment in the T3 app when the account limit is reached.
+
+
+## Installed agent providers (#VOBP9T95)
+
+Every workspace start (SSH or Connect) merges installed VegetableOS agent providers
+into `/home/ubuntu/.t3/userdata/settings.json` as ubuntu. OpenCode is registered
+when `/usr/local/bin/opencode` is executable; Codex and Claude use T3's built-in
+defaults. Future provisioned providers need one row in `t3-provider-settings.py`.
+Only `driver` and `enabled: true` are upserted for those instance IDs; other keys
+and instance fields remain intact. An explicit `enabled: false` is an owner
+opt-out and is never overridden, as is an owner entry under the same ID with another
+`driver`. No credentials or environment values are added.
+
+The merge uses a same-directory atomic replacement, preserves existing file mode
+(new files use 0600), and refuses symlinks, non-regular files, foreign ownership,
+files over 1 MiB, invalid JSON or incompatible object shapes. Refused files stay
+untouched and the node reports a fixed diagnostic without owner data. Like runtime
+delivery, failure is best-effort and never fences or aborts workspace start.
+Inspect the guest settings and retry the start after correcting the file. Existing
+T3 servers observe the settings change without a restart (parent's live verification).

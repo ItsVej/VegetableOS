@@ -28,6 +28,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends perl make \
 RUN CARGO_INCREMENTAL=0 cargo build --locked --release -p veg-hub
 COPY templates/ubuntu-26.04/fleet-instructions.py templates/ubuntu-26.04/fleet-instructions.py
 COPY templates/ubuntu-26.04/t3-provision.sh templates/ubuntu-26.04/t3-provision.sh
+COPY templates/ubuntu-26.04/t3-provider-settings.py templates/ubuntu-26.04/t3-provider-settings.py
 COPY templates/ubuntu-26.04/t3-connect.sh templates/ubuntu-26.04/t3-connect.sh
 COPY templates/ubuntu-26.04/t3-login.sh templates/ubuntu-26.04/t3-login.sh
 COPY templates/ubuntu-26.04/t3-service.env templates/ubuntu-26.04/t3-service.env
