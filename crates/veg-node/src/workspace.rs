@@ -774,6 +774,9 @@ fn provision_start(project: &str, running: bool) -> Result<(), String> {
         // Guest provisioning calls systemctl; it needs the guest's own boot finished first.
         wait_guest_ready(project)?;
         crate::t3_access::provision(project)?;
+        if let Err(error) = crate::workspace_ssh::provision(project) {
+            eprintln!("Workspace SSH setup unavailable; workspace can still start: {error}");
+        }
         crate::workspace_clis::provision(project)?;
         crate::t3_runtime::provision(project);
         crate::guest_mcp::provision(project)?;
@@ -1750,7 +1753,7 @@ mod tests {
     #[test]
     fn repeat_start_refreshes_network_and_t3_and_keeps_or_replaces_binding() {
         use std::{cell::RefCell, rc::Rc};
-        for live in [true, false] {
+        for (live, ssh_available) in [(true, true), (false, true), (true, false), (false, false)] {
             let dir = tempfile::tempdir().unwrap();
             crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = Some(dir.path().into()));
             // A restored task may have a different ID from its workspace.
@@ -1765,6 +1768,9 @@ mod tests {
             crate::panic::EFFECT.with(|e| {
                 *e.borrow_mut() = Some(Box::new(move |name, value| {
                     recorded.borrow_mut().push((name.to_owned(), value.clone()));
+                    if name == "workspace-ssh-provision" && !ssh_available {
+                        return Err("SSH setup needs repair".into());
+                    }
                     Ok(match value["command"].as_str() {
                         Some("binding_live") => json!("true"),
                         _ => json!("ok"),
@@ -1777,6 +1783,9 @@ mod tests {
             crate::panic::EFFECT.with(|e| {
                 *e.borrow_mut() = Some(Box::new(move |name, value| {
                     recorded.borrow_mut().push((name.to_owned(), value.clone()));
+                    if name == "workspace-ssh-provision" && !ssh_available {
+                        return Err("SSH setup needs repair".into());
+                    }
                     Ok(match value["command"].as_str() {
                         Some("binding_live") => {
                             assert_eq!(value["task"], "original-task");
@@ -1798,18 +1807,19 @@ mod tests {
             assert_eq!(calls[1].0, "configure_network");
             assert_eq!(calls[2].0, "wait-guest-ready");
             assert_eq!(calls[3].0, "t3-provision");
-            assert_eq!(calls[4].0, "workspace-clis");
-            assert_eq!(calls[4].1["cli"], "claude");
+            assert_eq!(calls[4].0, "workspace-ssh-provision");
             assert_eq!(calls[5].0, "workspace-clis");
-            assert_eq!(calls[5].1["cli"], "grok");
+            assert_eq!(calls[5].1["cli"], "claude");
             assert_eq!(calls[6].0, "workspace-clis");
-            assert_eq!(calls[6].1["cli"], "antigravity");
+            assert_eq!(calls[6].1["cli"], "grok");
             assert_eq!(calls[7].0, "workspace-clis");
-            assert_eq!(calls[7].1["cli"], "muse");
-            assert_eq!(calls[8].1["cli"], "opencode");
-            assert_eq!(calls[9].0, "t3-provider-settings");
-            assert_eq!(calls[10].0, "workspace-mcp");
-            assert_eq!(calls[11].1["command"], "binding_live");
+            assert_eq!(calls[7].1["cli"], "antigravity");
+            assert_eq!(calls[8].0, "workspace-clis");
+            assert_eq!(calls[8].1["cli"], "muse");
+            assert_eq!(calls[9].1["cli"], "opencode");
+            assert_eq!(calls[10].0, "t3-provider-settings");
+            assert_eq!(calls[11].0, "workspace-mcp");
+            assert_eq!(calls[12].1["command"], "binding_live");
             assert_eq!(
                 calls
                     .iter()

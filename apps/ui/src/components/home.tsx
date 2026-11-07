@@ -1,3 +1,4 @@
+import { WorkspaceSSHKey } from "./workspace-ssh-key";
 import { ReplacePasskey } from "./replace-passkey";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Component, type ReactNode, useEffect, useRef, useState } from "react";
@@ -303,7 +304,12 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
           </div>
         </section>
       )}
-      {area === "agents" && <Instructions />}
+      {area === "agents" && (
+        <>
+          <WorkspaceSSHKey />
+          <Instructions />
+        </>
+      )}
       {area === "safety" && (
         <>
           <h1 className="safety-heading">Safety &amp; account</h1>

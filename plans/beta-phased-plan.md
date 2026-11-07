@@ -3329,7 +3329,16 @@ Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
   - Review: [T3 Connect DNS recovery](../reviews/p9/VOBP9T112.md).
   - Commit: `#VOBP9T112: Answer denied DNS queries without delaying T3 Connect`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, #VOBP9T98, #VOBP9T99, #VOBP9T100, #VOBP9T101, #VOBP9T102, #VOBP9T103, #VOBP9T105, #VOBP9T104, #VOBP9T106, #VOBP9T107, #VOBP9T108 #VOBP9T109 and #VOBP9T110 and #VOBP9T111 and #VOBP9T112, plus #VOBP9T18 and #VOBP9T70.
+- [x] #VOBP9T113 Install a shared Git SSH identity in every workspace. Depends on #VOBP9T112. Implements founder decision 75.
+  - Generate one persistent hub Ed25519 identity; owner Settings exposes only its public key for Git-provider registration.
+  - Deliver the same identity to enrolled nodes over mTLS and install it automatically in workspaces at start, preserving personal SSH configuration; retrofit running workspaces during deployment.
+  - GitHub SSH uses port 443 through the existing proxy with pinned host keys and an exact default host allowance. Do not open port 22 or general internet.
+  - Explicitly record shared guest credentials and Git-provider permissions as the founder's exception; no key in images/source/logs/argv or owner responses.
+  - Validation: full gate passed (120.45 s, 329 UI / 115 script tests); Opus security recheck accepted S1/P1 fixes, final one-line contract and gate conditions resolved.
+  - Review: [Shared workspace SSH key](../reviews/p9/VOBP9T113.md).
+  - Commit: `#VOBP9T113: Install the shared workspace Git SSH identity`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, #VOBP9T98, #VOBP9T99, #VOBP9T100, #VOBP9T101, #VOBP9T102, #VOBP9T103, #VOBP9T105, #VOBP9T104, #VOBP9T106, #VOBP9T107, #VOBP9T108 #VOBP9T109 and #VOBP9T110 and #VOBP9T111 and #VOBP9T112 and #VOBP9T113, plus #VOBP9T18 and #VOBP9T70.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

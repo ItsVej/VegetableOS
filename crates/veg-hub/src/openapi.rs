@@ -49,12 +49,14 @@ pub fn spec() -> Value {
     schemas["OpenAPI"] = json!({"type":"object","required":["openapi","info","paths","components"],"properties":{"openapi":{"type":"string"},"info":{"type":"object","additionalProperties":true},"paths":{"type":"object","additionalProperties":{"type":"object","additionalProperties":true}},"components":{"type":"object","additionalProperties":true},"servers":{"type":"array","items":{"type":"object","additionalProperties":true}}}});
     for (method, path) in crate::api::ROUTES {
         let op = &mut spec["paths"][*path][*method];
-        let schema = response_schema(method, path);
         if *method == "post" && *path == "/owner/instructions" {
             op["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/InstructionEdit"}}}});
         }
         let local_read = *method == "get" && !path.contains("{node}") && *path != "/owner/models";
-        let mut responses = json!({"200":{"description":"Success","content":{"application/json":{"schema":schema}}},"403":{"description":"Owner session required"}});
+        let mut responses = json!({"200":{"description":"Success","content":{"application/json":{"schema":response_schema(method, path)}}},"403":{"description":"Owner session required"}});
+        if *path == "/owner/workspace-ssh-key" {
+            responses["503"] = json!({"description":"Workspace SSH key unavailable"});
+        }
         if !local_read {
             for (code, description) in [
                 ("400", "Invalid request"),
@@ -188,6 +190,9 @@ fn response_schema(method: &str, path: &str) -> Value {
         ("get", "/owner/approvals") => json!({"$ref":"#/components/schemas/Queue"}),
         (_, "/owner/tasks" | "/owner/completions") => {
             json!({"$ref":"#/components/schemas/Projection"})
+        }
+        (_, "/owner/workspace-ssh-key") => {
+            json!({"type":"object","additionalProperties":false,"required":["public_key"],"properties":{"public_key":{"type":"string"}}})
         }
         (_, "/owner/openapi.json") => json!({"$ref":"#/components/schemas/OpenAPI"}),
         (_, "/owner/panic") => json!({"$ref":"#/components/schemas/FleetResult"}),

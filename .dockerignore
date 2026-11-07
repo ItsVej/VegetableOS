@@ -100,3 +100,7 @@ templates/runner/*
 
 !templates/ubuntu-26.04/installed-skills.py
 !templates/ubuntu-26.04/opencode-launch.py
+
+!templates/ubuntu-26.04/workspace-ssh.py
+!templates/ubuntu-26.04/ssh-connect.py
+!templates/ubuntu-26.04/github_known_hosts

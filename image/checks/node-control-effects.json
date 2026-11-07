@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "d3dd77db89e7c6c3d76887bbfe03fcf1f61473d0eda97fdcbdae5109954b3c4a",
+  "grammar_sha256": "7b494e4199e525da1edeafa037750bd00c00888a7372423673c15b499a65abfd",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -176,7 +176,9 @@
         "/run/lvm",
         "/etc/vegetableos/egress/workspaces/t3-connect",
         "/var/lib/vegetableos/mcp-<project>.json",
-        "/var/lib/vegetableos/.tmp<random>"
+        "/var/lib/vegetableos/.tmp<random>",
+        "/var/lib/vegetableos/workspace-ssh.json",
+        "/var/lib/vegetableos/.veg-node-<pid>"
       ],
       "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
@@ -198,7 +200,9 @@
         "/var/lib/vegetableos/changes",
         "/etc/vegetableos/egress/workspaces",
         "/var/lib/vegetableos/mcp-<project>.json",
-        "/var/lib/vegetableos/.tmp<random>"
+        "/var/lib/vegetableos/.tmp<random>",
+        "/var/lib/vegetableos/workspace-ssh.json",
+        "/var/lib/vegetableos/.veg-node-<pid>"
       ],
       "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
@@ -379,7 +383,9 @@
         "/var/lib/vegetableos",
         "/etc/vegetableos/egress/workspaces/t3-connect",
         "/var/lib/vegetableos/mcp-<project>.json",
-        "/var/lib/vegetableos/.tmp<random>"
+        "/var/lib/vegetableos/.tmp<random>",
+        "/var/lib/vegetableos/workspace-ssh.json",
+        "/var/lib/vegetableos/.veg-node-<pid>"
       ],
       "services": ["reload sshd.service (start only)", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
@@ -557,7 +563,9 @@
         "/var/lib/vegetableos/mcp-<project>.json",
         "/var/lib/vegetableos/.tmp<random>",
         "/var/lib/vegetableos/task-templates.json",
-        "/var/lib/vegetableos/ledger.sqlite"
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos/workspace-ssh.json",
+        "/var/lib/vegetableos/.veg-node-<pid>"
       ],
       "services": ["reload sshd.service (start only)", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
@@ -720,6 +728,16 @@
     },
     "workspace-skills-list": {
       "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-ssh-provision": {
+      "writes": [
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos/workspace-ssh.json",
+        "/var/lib/vegetableos/.veg-node-<pid>"
+      ],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []

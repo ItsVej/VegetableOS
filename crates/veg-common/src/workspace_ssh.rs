@@ -59,6 +59,39 @@ impl Identity {
     }
 }
 
+// Deliberately no Debug: this value contains the fleet's private key.
+#[expect(
+    missing_debug_implementations,
+    reason = "contains a private credential"
+)]
+#[derive(Deserialize, Serialize, zeroize::Zeroize, zeroize::ZeroizeOnDrop)]
+#[serde(deny_unknown_fields)]
+pub struct KeyPair {
+    pub private_key: String,
+    pub public_key: String,
+}
+impl KeyPair {
+    /// Validate a plain Ed25519 key and its matching public identity.
+    /// # Errors
+    /// Rejects malformed, encrypted, mismatched or oversized keys.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.private_key.len() > 8192 || self.public_key.len() > 1024 {
+            return Err("invalid workspace SSH key".into());
+        }
+        let key = ssh_key::PrivateKey::from_openssh(&self.private_key)
+            .map_err(|_| "invalid workspace SSH key")?;
+        let public = ssh_key::PublicKey::from_openssh(&self.public_key)
+            .map_err(|_| "invalid workspace SSH public key")?;
+        if key.is_encrypted()
+            || key.algorithm() != ssh_key::Algorithm::Ed25519
+            || key.public_key().key_data() != public.key_data()
+        {
+            return Err("workspace SSH key does not match its public identity".into());
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

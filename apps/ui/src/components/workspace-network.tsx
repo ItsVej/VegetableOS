@@ -17,7 +17,7 @@ const boxes = [
   [
     "internet",
     "Allow internet",
-    "A compromised workspace could send data to the internet or attack public services. Control-service ports, including SSH (22), remain blocked; Git over SSH will not work.",
+    "A compromised workspace could send data to the internet or attack public services. Control-service ports, including SSH (22), remain blocked; GitHub SSH uses the managed port-443 route; other Git SSH hosts need a supported HTTPS-port endpoint.",
   ],
 ] as const;
 export function WorkspaceNetwork({ node, workspace }: { node: string; workspace: string }) {

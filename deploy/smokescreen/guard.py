@@ -25,6 +25,7 @@ SOURCE_LIMIT = int(os.environ.get('EGRESS_SOURCE_LIMIT', '8'))
 TUNNEL_SECONDS = float(os.environ.get('EGRESS_TUNNEL_SECONDS', '3600'))
 
 POLICIES = pathlib.Path('/etc/vegetableos/egress')
+GIT_HOSTS = ['ssh.github.com']
 
 
 def backend_config():
@@ -53,6 +54,8 @@ def workspace_policy(identity, allowed, address):
     workspace = identity['workspace']
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,39}', workspace):
         raise ValueError('invalid workspace')
+    # Decision 75: native GitHub SSH clones use the shared identity over CONNECT 443.
+    allowed = allowed + GIT_HOSTS
     grants_path = POLICIES / 'workspaces' / f'{workspace}.json'
     if grants_path.exists():
         grants = json.loads(grants_path.read_text())

@@ -15,6 +15,7 @@ mod privilege;
 mod push;
 mod rollup;
 mod r#static;
+mod workspace_ssh;
 use authz::{Listener, Principal};
 use std::{
     fs,

@@ -29,6 +29,9 @@ RUN CARGO_INCREMENTAL=0 cargo build --locked --release -p veg-hub
 COPY templates/ubuntu-26.04/fleet-instructions.py templates/ubuntu-26.04/fleet-instructions.py
 COPY templates/ubuntu-26.04/installed-skills.py templates/ubuntu-26.04/installed-skills.py
 COPY templates/ubuntu-26.04/opencode-launch.py templates/ubuntu-26.04/opencode-launch.py
+COPY templates/ubuntu-26.04/workspace-ssh.py templates/ubuntu-26.04/workspace-ssh.py
+COPY templates/ubuntu-26.04/ssh-connect.py templates/ubuntu-26.04/ssh-connect.py
+COPY templates/ubuntu-26.04/github_known_hosts templates/ubuntu-26.04/github_known_hosts
 COPY templates/ubuntu-26.04/t3-provision.sh templates/ubuntu-26.04/t3-provision.sh
 COPY templates/ubuntu-26.04/t3-provider-settings.py templates/ubuntu-26.04/t3-provider-settings.py
 COPY templates/ubuntu-26.04/t3-connect.sh templates/ubuntu-26.04/t3-connect.sh

@@ -856,6 +856,12 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     if matches!(args, [action] if action == "start-work-status") {
         return crate::start_work::status();
     }
+    if let [action, workspace] = args
+        && action == "workspace-ssh-provision"
+    {
+        crate::workspace_ssh::provision(workspace)?;
+        return Ok(json!({"status":"installed"}));
+    }
     if let [action, body] = args
         && action == "github-connect"
     {

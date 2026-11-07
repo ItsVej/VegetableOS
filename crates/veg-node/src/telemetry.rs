@@ -22,6 +22,9 @@ pub(crate) fn push(sample: &veg_common::monitoring::Sample) -> Result<(), String
 pub(crate) fn submit_approval(value: &serde_json::Value) -> Result<(), String> {
     send("requests", value).map(|_| ())
 }
+pub(crate) fn workspace_ssh_key() -> Result<serde_json::Value, String> {
+    send("workspace-ssh-key", &serde_json::json!({}))
+}
 fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, String> {
     let path = Path::new("/var/lib/vegetableos/tls/local.json");
     crate::init::safe_path(path)?;
