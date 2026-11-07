@@ -938,3 +938,40 @@ fn future_models_and_large_native_options_pass_unchanged_without_catalog_preflig
         assert_eq!(response.status(), 200);
     });
 }
+
+#[test]
+fn provider_rejections_preserve_http_status_without_echoing_private_bodies() {
+    for (upstream_status, expected) in [
+        (400, 400),
+        (401, 401),
+        (403, 403),
+        (429, 429),
+        (500, 500),
+        (503, 503),
+        (302, 502),
+    ] {
+        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let (_dir, _config, broker, token) =
+            setup(Some(format!("http://{}", upstream.server_addr())));
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                upstream
+                    .recv()
+                    .unwrap()
+                    .respond(
+                        tiny_http::Response::from_string(
+                            r#"{"error":{"message":"private-provider-detail","code":"quota"}}"#,
+                        )
+                        .with_status_code(upstream_status),
+                    )
+                    .unwrap();
+            });
+            let (status, body) = send(&broker, &token, "/v1/chat/completions", false);
+            assert_eq!(status, expected);
+            assert!(body.contains("CLIProxyAPI"));
+            assert!(body.contains(&upstream_status.to_string()));
+            assert!(!body.contains("private-provider-detail"));
+            assert!(!body.contains("models paused"));
+        });
+    }
+}

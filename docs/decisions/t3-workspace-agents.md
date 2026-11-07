@@ -143,7 +143,8 @@ without signing out other providers. In Canopy's Models page, select
 **OpenCode Go** to save the subscription key on the hub, or **OpenCode Console**
 to explicitly enable pay-as-you-go credits. The two routes have distinct aliases
 and credential groups, so a Go request cannot fall back to Console credits or
-another subscription. A new OpenCode session discovers changed models. Saving a
+another subscription. Restart the OpenCode provider in T3 Code to discover changed models; its shared
+server retains startup configuration across conversation threads. Saving a
 key does not prove entitlement; OpenCode checks it when a model is used. Initial
 host model-route enablement retains its passkey. Account setup and subsequent
 model changes do not require additional model approvals.
@@ -166,3 +167,19 @@ Console translates. Therefore both host groups use the documented
 `/inference/openai/v1` and `/inference/go/openai/v1` endpoints with the compatible
 Chat Completions wire, while OpenCode keeps native model capabilities and names.
 This avoids recreating per-model protocol policy in VegetableOS.
+
+### Go selection correction (T111)
+
+A saved Go key does not change a selected Console/free model. Big Pickle is in
+the Console/free catalog, not the current Go catalog. When Go aliases are served,
+the launcher now defaults to Go's GLM-5.3-Flash (or the first served Go model),
+while preserving every explicit model choice and the separate Console route.
+Big Pickle is labelled Free and Console's provider label is explicit. No request
+is silently rerouted to another model or subscription. Restart the provider in
+T3 after key/model configuration changes; opening another thread alone does not
+restart OpenCode's shared server.
+
+Upstream HTTP errors keep their 4xx/5xx status and a safe standard HTTP reason,
+instead of mapping quota/auth failures to “models paused”. Private upstream
+error bodies remain hidden, redirects remain refused, and credential handling,
+usage accounting and request payload forwarding are unchanged.

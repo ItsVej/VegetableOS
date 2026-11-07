@@ -34,14 +34,17 @@ def environment(token, config):
             if model.startswith(prefix):
                 name = model[len(prefix):]
                 models[name] = {'modelID': model}
+                if provider == 'opencode' and name == 'big-pickle':
+                    models[name]['name'] = 'Big Pickle (Free)'
         if models:
-            providers[provider + '-host'] = {'name': 'OpenCode Go' if provider.endswith('-go') else 'OpenCode', 'canonical': provider, 'package': '@opencode/ai/providers/openai-compatible', 'settings': {'baseURL': 'http://10.231.0.1:8444/v1', 'apiKey': token}, 'models': models}
+            providers[provider + '-host'] = {'name': 'OpenCode Go' if provider.endswith('-go') else 'OpenCode Free / Console', 'canonical': provider, 'package': '@opencode/ai/providers/openai-compatible', 'settings': {'baseURL': 'http://10.231.0.1:8444/v1', 'apiKey': token}, 'models': models}
     config['providers'] = providers
     config['policies'] = [{'action': 'provider.use', 'resource': '*', 'effect': 'deny'}, *[{'action': 'provider.use', 'resource': provider, 'effect': 'allow'} for provider in providers], {'action': 'plugin.use', 'resource': '*', 'effect': 'deny'}]
     config.pop('agents', None)
     if providers:
-        first = next(iter(providers))
-        chosen = 'big-pickle' if 'big-pickle' in providers[first]['models'] else next(iter(providers[first]['models']))
+        first = 'opencode-go-host' if 'opencode-go-host' in providers else next(iter(providers))
+        preferred = 'glm-5.3-flash' if first == 'opencode-go-host' else 'big-pickle'
+        chosen = preferred if preferred in providers[first]['models'] else sorted(providers[first]['models'])[0]
         config['model'] = first + '/' + chosen
     else:
         config.pop('model', None)

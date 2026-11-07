@@ -358,15 +358,19 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
             }
         }
         guard.finish()?;
-        let paused = matches!(response.status().as_u16(), 401 | 403 | 429 | 500..=599);
+        let status = response.status();
+        // Preserve provider rejection semantics without exposing its private body
+        // or passing a redirect Location header to a workspace capability client.
         reply(
             request,
-            if paused { 503 } else { 502 },
-            if paused {
-                "models paused: subscription unavailable"
+            if status.is_client_error() || status.is_server_error() {
+                status.as_u16()
             } else {
-                "request rejected"
+                502
             },
+            &format!(
+                "CLIProxyAPI returned {status}. Check the selected provider's account and quota."
+            ),
         );
         return Ok(());
     }

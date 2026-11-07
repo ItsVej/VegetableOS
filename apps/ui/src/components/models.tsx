@@ -288,7 +288,7 @@ function OpenCodeKey({
           : provider === "opencode"
             ? "Free OpenCode models connected; Console credits are disabled."
             : "OpenCode Go key removed.") +
-          " Open a new OpenCode session to refresh models. First-time connection setup still needs your passkey.",
+          " Restart the OpenCode provider in T3 Code to refresh its models. First-time connection setup still needs your passkey.",
       );
       onSaved();
     } catch {

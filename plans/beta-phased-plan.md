@@ -3314,7 +3314,15 @@ Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
   - Review: [workspace discovery and OpenCode](../reviews/p9/VOBP9T110.md).
   - Commit: `#VOBP9T110: Show installed skills and native OpenCode models`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, #VOBP9T98, #VOBP9T99, #VOBP9T100, #VOBP9T101, #VOBP9T102, #VOBP9T103, #VOBP9T105, #VOBP9T104, #VOBP9T106, #VOBP9T107, #VOBP9T108 #VOBP9T109 and #VOBP9T110, plus #VOBP9T18 and #VOBP9T70.
+- [x] #VOBP9T111 Prefer configured OpenCode Go and clarify provider errors. Depends on #VOBP9T110.
+  - Reproduce: saved Go key and 32 served Go models, but default selected Console/free Big Pickle; the native Go GLM-5.3-Flash turn succeeds. The provider reports a free-route quota cooldown.
+  - Default new OpenCode processes to a served Go model when available; label Big Pickle Free and preserve its independent Console route. Existing explicit choices are unchanged.
+  - Keep upstream HTTP error status with a closed safe reason, without exposing private error bodies or redirect destinations. Explain the required provider restart for shared-server catalog refresh.
+  - Validation: red/green default and HTTP-status regressions; full gate passed (117.53 s, 329 UI tests); independent Opus Standards and Spec CLEAN REVIEW.
+  - Review: [OpenCode Go selection](../reviews/p9/VOBP9T111.md).
+  - Commit: `#VOBP9T111: Prefer configured OpenCode Go and clarify provider errors`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, #VOBP9T98, #VOBP9T99, #VOBP9T100, #VOBP9T101, #VOBP9T102, #VOBP9T103, #VOBP9T105, #VOBP9T104, #VOBP9T106, #VOBP9T107, #VOBP9T108 #VOBP9T109 and #VOBP9T110 and #VOBP9T111, plus #VOBP9T18 and #VOBP9T70.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.
