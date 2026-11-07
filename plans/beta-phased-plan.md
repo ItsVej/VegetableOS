@@ -3299,7 +3299,7 @@ Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
   - Review: [Opus reviews and resolved findings](../reviews/p9/VOBP9T108.md); full local gate passed, including tenant guard regressions.
   - Commit: `#VOBP9T108: Delegate model requests to CLIProxyAPI`
 
-- [ ] #VOBP9T109 Keep an active model adapter available during provider sign-in. Depends on #VOBP9T108.
+- [x] #VOBP9T109 Keep an active model adapter available during provider sign-in. Depends on #VOBP9T108.
   - Shared browser/console login preparation must preserve an active adapter, its verified configuration and readiness. Adding an account must not interrupt existing subscription models. Preserve stopped/first-time behavior, owner binding, callback validation and initial connection passkey.
   - Clarify first-time-only connection copy and the live startup probe's active/stopped behavior. Verify active and inactive prepare/finish fixtures, full gate and independent Opus review.
   - Review: [provider sign-in availability](../reviews/p9/VOBP9T109.md).

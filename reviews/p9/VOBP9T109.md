@@ -2,7 +2,7 @@
 
 - Branch: `vob/p9/t109-provider-signin`.
 - Base: `e1eca3a05d985f76d49babe36cbbf9a8a74b9618`.
-- PR: pending.
+- PR: [#110](https://github.com/ItsVej/VegetableOS/pull/110).
 - Reviewed SHA: `a77558ed98a92c750957822f0e164a1d810e4b92`.
 - Independent Opus review: **CLEAN REVIEW**, both Standards and Spec.
 - Full gate: PASS, exit 0, 123.82s, 327 UI tests, 112 script tests
