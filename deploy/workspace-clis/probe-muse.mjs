@@ -112,7 +112,7 @@ const server = createServer(async (req, res) => {
                 "muse-code": {
                   release_date: "2026-10-12",
                   is_hidden: false,
-                  limit: { context: 131072, output: 128000 },
+                  limit: { context: 1007997, output: 128000 },
                 },
               },
             },

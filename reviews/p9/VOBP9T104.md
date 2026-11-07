@@ -60,3 +60,45 @@ privileged Incus runtime installation, a live T3 fleet turn and real provider
 usage are not established by local probes. No owner consent or model request
 was performed by these probes. The T105 live sign-in task cap remains active;
 the next image includes its persistent source fix.
+
+
+## Independent Opus review and resolution
+
+Both independent axes reviewed immutable commit
+`76db0d54bb5f840c526eb9f0df9f7445eece0e3f` against `ce59fd9b`.
+Invocation: T3 Code `delegate_task`, provider `claudeAgent`, model
+`claude-opus-5-5`, `options: {effort: high}`; read-only, no child agents.
+The Standards task loaded `code-review` Standards/smell criteria and `ponytail`
+full; the Spec task loaded `code-review` Spec criteria and `ponytail` full.
+This was a native tool invocation, not a shell `claude` command.
+
+Standards verdict: **"BLOCKED, not a CLEAN REVIEW."** Spec verdict:
+**"not clean. There is one blocker."** Both identified the same stale UI test
+assertion: it still expected input tokens beneath the new input-bytes check.
+The r4 gate confirmed those two approval-test failures. The parent removed the
+redundant new assertion and corrected the existing one to bytes, exactly the
+requested minimal fix. No runtime change was necessary. The Spec conclusion
+explicitly states: **"After that, the Spec axis is clean."**
+
+The condition is now met: `mise run check` passed, exit 0, 115.68 s, all 329 UI
+tests, `/tmp/vegetableos-t104-check-final.log`. Full format, Clippy, TS checks,
+Rust/UI/script tests, build, licence and link gates ran. Earlier failed runs are
+superseded, not counted as passing. Both reviews traced the signed byte-cap
+change, unchanged legacy grants, exact/live Muse model restriction, CI scope,
+private capability-only profile and runtime-only installer without finding an
+additional blocker. Final source-delivery verdict: **CLEAN REVIEW**, after the
+sole blocker's specified fix and passing full gate; no new independent recheck
+is claimed for that small test correction.
+
+The parent also fixed the misplaced Gemini/Muse/byte-cap documentation and
+aligned the probe's synthetic catalog context with the known native figure.
+The current native probe passed again, with loopback-only networking:
+`/tmp/vegetableos-t104-native-final.log`. Optional global provider-predicate
+refactors and new metadata abstractions were declined to keep scope small.
+Duplicated opt-in probe pins and provider paths remain nonblocking nits.
+
+Whether the vendor actually suppresses every update attempt is not proven by
+a loopback-only run; the wrapper sets its documented no-update switch and the
+existing deterministic network policy remains authoritative. Live acceptance
+limits above are unchanged. PR metadata is added before merge; squash merging
+retains one delivered commit for this task.
