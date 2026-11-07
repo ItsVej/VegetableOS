@@ -175,6 +175,7 @@ export function ApprovalScreen({
         max_input_tokens: bigint;
         max_output_tokens: bigint;
         models?: string[];
+        catalog_providers?: string[];
       }
     | undefined;
   if (op.kind === "model-route") {
@@ -196,6 +197,10 @@ export function ApprovalScreen({
       !modelLimits ||
       !Array.isArray(modelLimits.models) ||
       modelLimits.models.length === 0 ||
+      (modelLimits.catalog_providers !== undefined &&
+        (!Array.isArray(modelLimits.catalog_providers) ||
+          modelLimits.catalog_providers.length > 1 ||
+          !modelLimits.catalog_providers.every((p) => p === "claude"))) ||
       modelLimits.models.length > 32 ||
       !modelLimits.models.every((m) => typeof m === "string" && /^[a-zA-Z0-9._:/-]{1,128}$/.test(m)) ||
       ![modelLimits.max_input_tokens, modelLimits.max_output_tokens].every(
@@ -357,6 +362,12 @@ export function ApprovalScreen({
             <p>
               Models:{" "}
               {modelLimits?.models?.map((m) => visibleText(m, true)).join(", ") ?? "Model list unavailable"}
+            </p>
+          )}
+          {op.kind === "model-route" && modelLimits?.catalog_providers?.includes("claude") && (
+            <p className="deletion-warning">
+              Claude catalog access: every Claude model served by your signed-in hub account, including future
+              additions. This expands exact-model approvals and requires this passkey approval.
             </p>
           )}
           {op.kind === "workspace-delete" && (

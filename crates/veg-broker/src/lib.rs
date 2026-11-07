@@ -60,6 +60,9 @@ pub struct Config {
     pub credential_file: Option<PathBuf>,
     pub route: ReservationRoute,
     pub models: Vec<String>,
+    /// Catalog grants are explicit owner policy; legacy exact model lists stay exact.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub catalog_providers: Vec<String>,
     /// Legacy price field; subscription usage has no metered price.
     pub price_micros: u64,
     pub max_output_tokens: u64,
@@ -120,6 +123,7 @@ impl Config {
             credential_file: None,
             route: ReservationRoute::Subscription,
             models: vec!["gpt-test".into()],
+            catalog_providers: Vec::new(),
             price_micros: 1,
             max_output_tokens: 1024,
             max_input_tokens: 4096,
@@ -159,11 +163,13 @@ impl Config {
             || self.upstream_total_seconds == 0
             || self.default_output_tokens == 0
             || self.max_output_tokens == 0
+            || self.catalog_providers.len() > 1
+            || self.catalog_providers.iter().any(|p| p != "claude")
             || self.models.is_empty()
             || self
                 .models
                 .iter()
-                .any(|m| !id(m) || !(route::openai_model(m) || m == veg_common::CLAUDE_MODEL))
+                .any(|m| !id(m) || !(route::openai_model(m) || route::claude_model(m)))
         {
             return Err("invalid host policy".into());
         }
@@ -594,7 +600,13 @@ impl Broker {
                 || b.first_party
                 || ["assistant", "rakazo", "bot-rakazo"].contains(&b.workspace.as_str()))
                 || model == veg_common::DEFAULT_MODEL
-        }) && self.config.models.iter().any(|m| m == model)
+        }) && (self.config.models.iter().any(|m| m == model)
+            || route::claude_model(model)
+                && self
+                    .config
+                    .catalog_providers
+                    .iter()
+                    .any(|provider| provider == "claude"))
     }
     pub fn revoke(&mut self, token: &str) -> Result<()> {
         self.revoke_hash(&hash(token))

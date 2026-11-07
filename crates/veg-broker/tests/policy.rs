@@ -9,6 +9,31 @@ fn owner(dir: &std::path::Path) -> (u32, u32) {
     (m.uid(), m.gid())
 }
 #[test]
+fn catalog_access_requires_an_explicit_grant_and_legacy_models_stay_exact() {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let mut config = Config::test(dir.path());
+    config.models.push(veg_common::CLAUDE_MODEL.into());
+    let legacy = serde_json::to_value(&config).unwrap();
+    assert!(legacy.get("catalog_providers").is_none());
+    let legacy: Config = serde_json::from_value(legacy).unwrap();
+    assert!(legacy.catalog_providers.is_empty());
+    let mut broker = Broker::open_owned(legacy, owner(dir.path())).unwrap();
+    let token = broker.issue("ws", "task", 60).unwrap();
+    assert!(broker.model_allowed(&token, veg_common::CLAUDE_MODEL));
+    assert!(!broker.model_allowed(&token, "claude-opus-4-7"));
+    drop(broker);
+    for providers in [vec!["xai"], vec!["claude", "claude"]] {
+        config.catalog_providers = providers.into_iter().map(String::from).collect();
+        assert!(config.validate_policy().is_err());
+    }
+    config.catalog_providers = vec!["claude".into()];
+    let mut broker = Broker::open_owned(config, owner(dir.path())).unwrap();
+    let token = broker.issue("ws", "task", 60).unwrap();
+    assert!(broker.model_allowed(&token, "claude-opus-4-7"));
+    assert!(!broker.model_allowed(&token, "gpt-unapproved"));
+    assert!(!broker.model_allowed(&token, "claude-Opus-4-7"));
+}
+#[test]
 fn scope_expiry_revocation_and_restore_are_immediate() {
     let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
     let c = Config::test(dir.path());

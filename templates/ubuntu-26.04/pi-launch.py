@@ -1,6 +1,9 @@
 #!/usr/bin/python3
 """Pi uses only a workspace capability; the VM firewall remains authoritative."""
+import http.client
 import json
+import re
+import urllib.request
 import os
 from pathlib import Path
 import sys
@@ -11,6 +14,25 @@ MODELS = ('gpt-6.1-sol', 'claude-sonnet-4-5-20250929')
 NODE = '/home/ubuntu/.volta/tools/image/node/24.19.0/bin/node'
 BROKER_URL = 'http://10.231.0.1:8444'
 CLI = '/opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js'
+
+
+def discover_models(token):
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    try:
+        request = urllib.request.Request(BROKER_URL + '/v1/models', headers={'Authorization': 'Bearer ' + token})
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+        with opener.open(request, timeout=2) as response:
+            raw = response.read(65537)
+        if len(raw) > 65536:
+            return MODELS
+        claude = [item['id'] for item in json.loads(raw)['data']
+                  if isinstance(item, dict) and isinstance(item.get('id'), str)
+                  and len(item['id']) <= 128 and re.fullmatch(r'claude-[a-z0-9]+(?:[.-][a-z0-9]+)*', item['id'])]
+        return (MODELS[0], *claude)
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        return MODELS
 
 
 def capability():
@@ -108,11 +130,13 @@ def write_config(directory, name, content):
 
 
 def main():
+    global MODELS
     try:
-        args = arguments(sys.argv[1:])
         if sys.argv[1:] == ['--version']:
             os.execve(NODE, [NODE, CLI, '--version'], environment('', '/nonexistent'))
         token = capability()
+        MODELS = discover_models(token)
+        args = arguments(sys.argv[1:])
         directory = profile()
         configure(directory)
         os.execve(NODE, [NODE, CLI, *args], environment(token, directory))

@@ -281,6 +281,38 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     };
     let config = shared.lock().map_err(|_| "lock")?.config.clone();
+    // Only approved Claude routes discover models; a failed catalog denies all Claude.
+    let catalog = if (config.models.iter().any(|m| crate::route::claude_model(m))
+        || config.catalog_providers.iter().any(|p| p == "claude"))
+        && (models
+            || text_only(&body)
+                && body["model"]
+                    .as_str()
+                    .is_some_and(crate::route::claude_model))
+    {
+        let credential = shared.lock().map_err(|_| "lock")?.credential();
+        if let Ok(catalog) = credential.and_then(|key| crate::route::claude_catalog(&config, &key))
+        {
+            catalog
+        } else if models {
+            // A Claude catalog outage must not hide independently approved GPT models.
+            Vec::new()
+        } else {
+            shared
+                .lock()
+                .map_err(|_| "lock")?
+                .deny(&task, RuleCode::PolicyDenied)?;
+            reply(request, 503, "models paused: subscription unavailable");
+            return Ok(());
+        }
+    } else {
+        Vec::new()
+    };
+    let served_models = crate::route::served_models(
+        &config.models,
+        &catalog,
+        config.catalog_providers.iter().any(|p| p == "claude"),
+    );
     let max = if path == "/v1/responses" {
         body["max_output_tokens"].as_u64()
     } else {
@@ -346,6 +378,9 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
                 !v.as_array()
                     .is_some_and(|a| a.iter().all(|v| v == "reasoning.encrypted_content"))
             })
+            || !served_models
+                .iter()
+                .any(|m| Some(m.as_str()) == body["model"].as_str())
             || !shared
                 .lock()
                 .map_err(|_| "lock")?
@@ -404,7 +439,7 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     if models {
         guard.usage = Some(0);
         guard.finish()?;
-        let data = json!({"object":"list","data":config.models.iter().filter(|m| shared.lock().is_ok_and(|b| b.model_allowed(&token, m))).map(|m| json!({"id":m,"object":"model","owned_by":"host"})).collect::<Vec<_>>()});
+        let data = json!({"object":"list","data":served_models.iter().filter(|m| shared.lock().is_ok_and(|b| b.model_allowed(&token, m))).map(|m| json!({"id":m,"object":"model","owned_by":"host"})).collect::<Vec<_>>()});
         request
             .respond(Response::from_string(data.to_string()).with_header(json_header()))
             .map_err(|_| "downstream")?;

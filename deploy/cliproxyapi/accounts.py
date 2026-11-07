@@ -2,6 +2,7 @@
 """Root-only account metadata. Never emit tokens, emails, paths or upstream errors."""
 import json
 import os
+import re
 from pathlib import Path
 import stat
 import sys
@@ -35,6 +36,22 @@ def accounts(root):
     return result
 
 
+def claude_key(model):
+    parts = re.split(r'[-.]', model)
+    numbers = [min(int(p), 2**64 - 1) for p in parts[1:] if p.isascii() and p.isdecimal()]
+    version = [n for n in numbers if n < 10000]
+    date = next((n for n in numbers if n >= 10000), 0)
+    tier = next((rank for name, rank in [('opus', 4), ('fable', 3), ('sonnet', 2), ('haiku', 1)] if name in parts), 0)
+    return (*(version + [0, 0])[:2], tier, date, model)
+
+
+def ordered_models(models):
+    # Preserve other vendors' order; Claude follows newest-first, as in broker.
+    return ([m for m in models if not m.startswith('claude-')]
+            + sorted({m for m in models if re.fullmatch(r'claude-[a-z0-9]+(?:[.-][a-z0-9]+)*', m) and len(m) <= 128},
+                     key=claude_key, reverse=True))
+
+
 def inventory(root):
     rows = accounts(root)
     models = []
@@ -63,7 +80,7 @@ def inventory(root):
         available = True
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    return {'accounts': rows, 'models': models, 'models_available': available, 'providers': ['codex','claude','antigravity','kimi','kimi-ai','xai','meta']}
+    return {'accounts': rows, 'models': ordered_models(models), 'models_available': available, 'providers': ['codex','claude','antigravity','kimi','kimi-ai','xai','meta']}
 
 
 def remove(root):

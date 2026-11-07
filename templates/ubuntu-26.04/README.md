@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **3.6.0**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **3.6.1**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Codex and OpenCode are installed by default and use only the host broker and tenant MCP.
 
@@ -470,12 +470,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-3.6.0.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-3.6.1.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-3.6.0.metadata.tar.xz \
-  target/template/ubuntu-26.04-3.6.0.qcow2 --alias ubuntu-26.04-3.6.0
+incus image import target/template/ubuntu-26.04-3.6.1.metadata.tar.xz \
+  target/template/ubuntu-26.04-3.6.1.qcow2 --alias ubuntu-26.04-3.6.1
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -849,3 +849,13 @@ connection, refusing any destination except the loopback mock. HTTP 401 response
 end the probe without a model call. It is separate from the normal gate because
 CI does not have the 144 downloaded template tarballs. Recorded output is in the
 review record and commit body.
+
+
+### Claude catalog discovery (3.6.1)
+
+Template **3.6.1** lets Pi discover the broker-approved Claude catalog at launch.
+It retains the Codex default and the existing egress policy. Existing guests keep
+their software until an explicitly approved template refresh; this update does
+not replace their root disks or home directories. Host-side Claude Code also
+uses catalog discovery. Catalog access requires a new model-route passkey
+approval; previous exact-model policies remain exact.
