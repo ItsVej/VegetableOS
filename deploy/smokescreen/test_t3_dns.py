@@ -14,7 +14,7 @@ class DNSTests(unittest.TestCase):
             query = self.query(name,kind)
             self.assertEqual(dns.question(query),query)
         for name, kind in [('evil.argotunnel.com',1),('region1.v2.argotunnel.com',28),('example.com',1),('_v2-origintunneld._tcp.argotunnel.com',16)]:
-            with self.assertRaises(ValueError): dns.question(self.query(name,kind))
+            self.assertIsNone(dns.question(self.query(name,kind)))
 
     def test_source_must_match_an_explicit_workspace_grant(self):
         import tempfile
@@ -33,3 +33,20 @@ class DNSTests(unittest.TestCase):
                 self.assertFalse(dns.approved('10.231.1.2'))
                 (grants / 'alpha.json').unlink()
                 with self.assertRaises(FileNotFoundError): dns.approved('10.231.1.2')
+
+    def test_denied_queries_reply_empty_immediately_without_upstream_or_grant_bypass(self):
+        from unittest.mock import Mock, patch
+        for name, kind in [('region1.v2.argotunnel.com',28),('cfd-features.argotunnel.com',1),('example.com',1)]:
+            query = self.query(name,kind)
+            for authorized in (True, False):
+                channel = Mock()
+                with patch.object(dns,'approved',return_value=authorized), patch.object(dns.socket,'socket') as upstream:
+                    dns.Handler((query,channel),('10.231.1.2',12345),None)
+                upstream.assert_not_called()
+                if authorized:
+                    response = channel.sendto.call_args[0][0]
+                    self.assertEqual(struct.unpack('!6H',response[:12]),(42,0x8180,1,0,0,0))
+                    self.assertEqual(response[12:],query[12:])
+                    self.assertEqual(channel.sendto.call_args[0][1],('10.231.1.2',12345))
+                else:
+                    channel.sendto.assert_not_called()

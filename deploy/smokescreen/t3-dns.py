@@ -30,7 +30,7 @@ def question(data):
     if (not ar and tail) or (ar and (len(tail) != 11 or tail[:3] != b'\x00\x00\x29' or tail[-2:] != b'\x00\x00')):
         raise ValueError('additional records denied')
     if cls != 1 or NAMES.get('.'.join(labels)) != kind:
-        raise ValueError('name or type denied')
+        return None
     return data
 
 
@@ -50,7 +50,12 @@ class Handler(socketserver.BaseRequestHandler):
         try:
             if not approved(self.client_address[0]):
                 return
-            question(data)
+            if question(data) is None:
+                # Answer unsupported queries with no records: dropping AAAA delays the
+                # resolver's valid A result beyond cloudflared's DNS deadline.
+                flags = 0x8080 | (struct.unpack('!H', data[2:4])[0] & 0x0100)
+                channel.sendto(data[:2] + struct.pack('!H', flags) + data[4:], self.client_address)
+                return
             with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream:
                 upstream.settimeout(2)
                 upstream.connect(('127.0.0.53', 53))

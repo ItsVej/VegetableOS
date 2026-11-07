@@ -387,9 +387,10 @@ Semantics references (not fetched during this offline implementation):
 [Incus bridge settings](https://linuxcontainers.org/incus/docs/main/reference/network_bridge/).
 
 Guests otherwise have no DNS. A bounded host UDP listener at `10.231.0.1:5354` accepts only
-approved source addresses, and only SRV `_v2-origintunneld._tcp.argotunnel.com` and A
-`region1.v2.argotunnel.com` / `region2.v2.argotunnel.com`. It forwards those requests to the
-node's `127.0.0.53` resolver. Guest systemd-resolved routes `~argotunnel.com` to this listener;
+approved source addresses. It forwards only SRV `_v2-origintunneld._tcp.argotunnel.com`
+and A `region1.v2.argotunnel.com` / `region2.v2.argotunnel.com` to the node's
+`127.0.0.53` resolver. Other well-formed questions receive empty local answers so a
+blocked AAAA lookup cannot delay the allowed A result beyond the tunnel's DNS deadline. Guest systemd-resolved routes `~argotunnel.com` to this listener;
 there is no general DNS grant, TCP fallback, arbitrary subdomain or AAAA resolution. The guest
 gets routes only for the two edge IPv4 prefixes through `10.231.0.1`. This avoids relying on
 an unverified cloudflared `--edge` override. DNS failure remains fail closed.
