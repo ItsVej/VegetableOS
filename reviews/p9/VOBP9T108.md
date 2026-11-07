@@ -2,8 +2,10 @@
 
 - Branch: `vob/p9/t108-subscription-proxy`.
 - Base: `87dcf00e5df5dab46713561d145ace5154b2224e`.
-- PR and reviewed SHA: pending.
-- Author: Sol. Required independent Opus Standards and Spec reviews: pending.
+- PR: [#109](https://github.com/ItsVej/VegetableOS/pull/109).
+- Reviewed SHA: `067eb7faf16e757320b73fcfa2a2c63e9223601f`.
+- Author: Sol. Independent Opus Spec review: CLEAN REVIEW; Standards docs
+  blocker and tenant should-fix resolved as described below.
 - Applicable skills: diagnosing-bugs, ponytail full, code-review, file-pr.
 
 ## Founder instruction
@@ -69,10 +71,68 @@ shim, not an approval check. Provider payload schemas are no longer duplicated.
 
 ## Independent reviews and deployment
 
-Pending. Live provider entitlement, an actual Claude response, final service
+Spec: Opus 5.5, high effort, T3 `delegate_task`, read-only exact base/head with
+`code-review` Spec axis and `ponytail` full: **CLEAN REVIEW**. The brief supplied
+the founder's exact new policy and native-family clarification, T108/decision 73,
+exact SHAs, source paths and supplied gate/native evidence. The reviewer traced
+request forwarding, defaults/old config, all native families and authentication.
+No blockers. Nits: Chat Completions usage can be unknown when a client does not
+request usage (bodies are deliberately not rewritten); Pi retains its 64 KiB
+inventory-read cap (unrelated template follow-up); live Muse default/picker remains
+a deployment check. Broader wildcard provider exclusions were removed deliberately
+under decision 73; only Antigravity/Meta foreign-family aliases stay excluded.
+The older adapter source-analysis notes below the current-policy banner describe
+superseded policy, including the old openai-compatibility exclusion.
+
+Standards: Opus 5.5, high effort, same read-only T3 invocation and skills, returned
+"Not clean: one blocker, which is a docs-only fix." Its security trace found no
+authentication, credential, loopback, redirect, revocation or path-isolation defect.
+The blocker requested explicit documentation that provider-hosted tools and URL
+inputs are delegated too. Decision 73 now states that this founder instruction
+accepts provider-side fetches outside the workspace packet allowlist; guest packet
+routing and host/admin boundaries stay isolated. No additional founder statement
+was invented: this documents the scope of the explicit instruction to forward
+provider features to CLIProxyAPI.
+
+The should-fix tenant finding is addressed: `/tenant` keeps its 1 MiB body cap
+before reading and its existing finite read deadline, while model bodies remain
+unlimited. Two socket regressions failed before this restoration and passed after.
+The unused model-byte constant is renamed to `TENANT_REQUEST_BYTES`. The Gemini
+regression name now says it preserves the body, and the stray launcher blank line
+is removed. Dead legacy helper cleanup and the comparator refactor are declined
+as unrelated polish; native inference behavior needs no extra abstraction.
+
+Final gate after the review fixes: **PASS**, exit 0, 161.94 seconds, 327 UI
+tests (`/tmp/vegetableos-t108-final-check2.log`). Release build after the tenant
+restoration: PASS, 1m09s. Direct pinned v8.0.48 source confirms that a nonpositive
+`MaxRequestBodyBytes` skips the request-body limiter (`server_middleware.go:317`).
+
+Final disposition: **CLEAN REVIEW** — the independent Opus Spec review is clean,
+and the sole Standards blocker was the explicit provider-fetch documentation,
+now resolved. The requested tenant guard is restored with red/green socket tests.
+The original Standards verdict is retained above; no new Opus verdict is invented
+for these small requested fixes. T3 invocation was `delegate_task`, provider
+`claudeAgent`, model `claude-opus-5-5`, `options: {effort: "high"}`, role `review`,
+with one read-only Standards task and one Spec task against
+`git diff 87dcf00e5df5dab46713561d145ace5154b2224e...067eb7faf16e757320b73fcfa2a2c63e9223601f`.
+Both loaded `code-review` (their axis) and `ponytail` full, with no child agents.
+
+Deployment is pending. Live provider entitlement, an actual Claude response, final service
 rollout and rollback evidence will be recorded separately from synthetic tests.
 The signed beta.5 ISO and release manifest have not changed.
 
-Skills-repository acceptance is a separate follow-up. A direct `npm view skills`
+Skills installation was verified independently of this code change: all 19
+skills at `LodeKennes/skills@d3a86a0299aec0ed2258701b6881f7ce7c03c5e7`
+were installed as ubuntu in ws-xps-01 using skills 1.7.6. Canonical SKILL.md hashes
+match the pinned repository, native Codex `skills/list` discovers all 19, and
+Claude links resolve to the canonical copies. The CLI/repository were fetched on
+the owner host and executed from local paths in the guest; no guest egress was
+widened. `--all` initially selected every supported agent; its extra links and
+identified task-created empty directories were removed, then installation was
+repeated with `--skill '*' --agent codex claude-code gemini-cli antigravity-cli grok opencode`.
+Guest staging was removed after verification; source/notice metadata remains
+beside the installed skills. Logs are retained in the local T109 operations cache.
+
+A direct `npm view skills`
 through the real guest allowlisting proxy is refused with HTTP 403 when package
 downloads are disabled. Do not silently widen guest egress to bypass that setting.

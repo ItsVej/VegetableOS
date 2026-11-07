@@ -56,7 +56,6 @@ def environment(token, models=(MODEL,)):
                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', DISABLE_AUTOUPDATER='1',
                DISABLE_UPDATES='1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL='1',
                CLAUDE_CODE_DISABLE_AUTO_MEMORY='1',
-
                NO_PROXY='10.231.0.1,127.0.0.1,localhost', no_proxy='10.231.0.1,127.0.0.1,localhost')
     return env
 

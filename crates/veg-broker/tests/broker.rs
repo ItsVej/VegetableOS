@@ -628,7 +628,7 @@ fn catalog_failures_are_closed_and_do_not_follow_redirects() {
 }
 
 #[test]
-fn gemini_gateway_binds_native_high_model_strips_session_and_settles_usage() {
+fn gemini_gateway_maps_native_high_model_preserves_body_and_settles_usage() {
     for stream in [false, true] {
         gemini_gateway_roundtrip(
             stream,
@@ -842,7 +842,7 @@ fn muse_replays_real_native_tool_cancel_and_resumed_requests() {
         let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let mut config = Config::test(dir.path());
         config.models.push(veg_common::MUSE_MODEL.into());
-        config.max_input_tokens = veg_common::MODEL_REQUEST_BYTES;
+        config.max_input_tokens = 1_048_576;
         config.max_output_tokens = 131_072;
         config.upstream = Some(format!("http://{}", upstream.server_addr()));
         let key = dir.path().join("key");
