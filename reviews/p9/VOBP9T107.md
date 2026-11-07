@@ -1,7 +1,8 @@
 # #VOBP9T107 — Callback hotfix provenance
 
 Branch `vob/p9/t107-callback-provenance`, base `cb3e54b4`.
-PR and reviewed commit pending. Documentation-only correction; no runtime change.
+PR [#108](https://github.com/ItsVej/VegetableOS/pull/108); reviewed commit
+`e37f76a17ab8d246f3df96b6dd490376ee0ee7bf`. Documentation-only correction; no runtime change.
 
 The T106 record copied the last container ID from a build log as an executable
 checksum. The expected-hash guard refused installation before changing the
