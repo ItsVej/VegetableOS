@@ -3305,7 +3305,16 @@ Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
   - Review: [provider sign-in availability](../reviews/p9/VOBP9T109.md).
   - Commit: `#VOBP9T109: Keep connected models available during provider sign-in`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, #VOBP9T98, #VOBP9T99, #VOBP9T100, #VOBP9T101, #VOBP9T102, #VOBP9T103, #VOBP9T105, #VOBP9T104, #VOBP9T106, #VOBP9T107, #VOBP9T108 and #VOBP9T109, plus #VOBP9T18 and #VOBP9T70.
+- [x] #VOBP9T110 Show installed workspace skills and native OpenCode models. Depends on #VOBP9T109. Implements decision 74.
+  - Read-only workspace Skills inventory includes direct installations and deduplicates client links; stopped/offline states remain explicit.
+  - OpenCode discovers Console/Go aliases from CLIProxyAPI, inherits native model names and capabilities, and no longer shows a single Broker model. Free Console models work without a provider key.
+  - Owner-only Go and optional Console key configuration stores credentials on the hub, under the existing login lock. Separate exact aliases prevent cross-provider fallback. Native session headers pass through the broker.
+  - Refresh the managed launcher on workspace start; retain guest isolation, no model approvals/limits, owner opt-outs and the initial connection passkey.
+  - Validation: UI regression red/green; focused script and UI checks; native OpenCode 2.2.5 catalog probe passed. Full gate passed (132.47 s, 329 UI/114 script tests); Opus blocker recheck clean after accepted fixture fix. Live rollout recorded operationally after merge.
+  - Review: [workspace discovery and OpenCode](../reviews/p9/VOBP9T110.md).
+  - Commit: `#VOBP9T110: Show installed skills and native OpenCode models`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, #VOBP9T98, #VOBP9T99, #VOBP9T100, #VOBP9T101, #VOBP9T102, #VOBP9T103, #VOBP9T105, #VOBP9T104, #VOBP9T106, #VOBP9T107, #VOBP9T108 #VOBP9T109 and #VOBP9T110, plus #VOBP9T18 and #VOBP9T70.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

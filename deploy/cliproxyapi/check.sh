@@ -1,5 +1,5 @@
 #!/bin/sh
-# Fail closed before serving: only device-login-created Codex OAuth files.
+# Validate host-only provider accounts and derived adapter configuration.
 set -eu
 umask 077
 root=/var/lib/vegetableos/cliproxyapi
@@ -22,22 +22,28 @@ key=$(cat "$root/broker-key")
 case "$key" in *[!0-9a-f]*) exit 1 ;; esac
 # A unique file per run: concurrent checks never rename each other's partial output.
 expected=$(mktemp "$root/expected.XXXXXX")
-jq --arg key "$key" '.access["api-keys"] = [$key]' /usr/share/vegetableos/cliproxyapi/config.json > "$expected"
+/usr/libexec/vegetableos-model-accounts configuration < /usr/share/vegetableos/cliproxyapi/config.json > "$expected"
 if cmp -s "$expected" "$root/config.json"; then
   rm "$expected"
 else
   # OS updates may ship a new template. The served config is derived data (template plus
   # local key), so restore it from the image instead of failing closed until the next login.
-  chmod 600 "$expected"
-  mv "$expected" "$root/config.json"
+  # CLIProxyAPI watches the existing inode; replacing it atomically loses the
+  # watch and a container file bind keeps the old file. This is derived data:
+  # write the complete validated replacement to that inode and flush it. The
+  # source credential store remains atomic. Invalid partial reads fail closed.
+  cat "$expected" > "$root/config.json"
+  sync -f "$root/config.json"
+  rm "$expected"
   echo "CLIProxyAPI config regenerated from the image template" >&2
 fi
 # POSIX globs cover dotfiles, including names starting with two dots.
 for file in "$root"/auth/.[!.]* "$root"/auth/..?*; do
   if [ -e "$file" ] || [ -L "$file" ]; then exit 1; fi
 done
-found=false
+found=$(jq -r '.["api-keys"]["openai-compatibility"] | length > 0' "$root/config.json")
 for file in "$root"/auth/*; do
+  [ -e "$file" ] || [ -L "$file" ] || continue
   [ -f "$file" ]
   [ ! -L "$file" ]
   [ "$(stat -c '%u:%g:%a' "$file")" = 0:0:600 ]

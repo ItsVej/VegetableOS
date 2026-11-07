@@ -125,3 +125,44 @@ configurations installed alongside 3.5.0. Existing workspaces retain their decla
 config version until updated. Parent bench acceptance must use 3.5.0 and include
 owner MCP add/remove, mandatory tenant MCP restoration, long tool execution and
 compaction. No image was built here.
+
+## OpenCode Console and Go (T110)
+
+This supersedes T73's single `Broker` model configuration. OpenCode's picker uses
+its own catalog names and metadata for the models served by the hub adapter.
+The launcher discovers `opencode/*` and `opencode-go/*` aliases; native canonical
+provider metadata supplies context, capabilities and names such as Big Pickle.
+All inference still crosses the authenticated workspace broker and CLIProxyAPI.
+T3 selects the managed OpenCode wrapper explicitly, preserving any owner binary
+override or opt-out. The node refreshes the launcher on workspace start, including existing
+templates; an OS update does not require rebuilding the guest just for this wrapper.
+
+Free Console models need no provider key; select OpenCode Console and click
+Connect free models to prepare a first connection. Saved keys can be removed
+without signing out other providers. In Canopy's Models page, select
+**OpenCode Go** to save the subscription key on the hub, or **OpenCode Console**
+to explicitly enable pay-as-you-go credits. The two routes have distinct aliases
+and credential groups, so a Go request cannot fall back to Console credits or
+another subscription. A new OpenCode session discovers changed models. Saving a
+key does not prove entitlement; OpenCode checks it when a model is used. Initial
+host model-route enablement retains its passkey. Account setup and subsequent
+model changes do not require additional model approvals.
+
+The public model metadata is sourced from [models.dev](https://models.dev/)
+([MIT source](https://github.com/anomalyco/models.dev/blob/dev/LICENSE)), captured
+2026-11-07 in `deploy/cliproxyapi/opencode-models.json`. It includes every current
+non-deprecated Console and Go entry; refresh that file when updating the catalog.
+No vendor key is stored in a guest. The root-only key store is atomic. Derived configuration keeps its existing
+inode so both the container file bind and the adapter watcher see updates,
+without restarting active models.
+CLIProxyAPI forwards the native OpenCode
+User-Agent and conversation header for the subscription session requirement.
+See [OpenCode Go](https://opencode.ai/docs/console/go/) and
+[Console models](https://opencode.ai/docs/console/models/) for account setup,
+availability, privacy and the provider's own limits.
+
+Console documents that every text model also works through its other APIs, which
+Console translates. Therefore both host groups use the documented
+`/inference/openai/v1` and `/inference/go/openai/v1` endpoints with the compatible
+Chat Completions wire, while OpenCode keeps native model capabilities and names.
+This avoids recreating per-model protocol policy in VegetableOS.

@@ -874,6 +874,11 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     {
         return crate::t3_login::request(workspace, action, owner);
     }
+    if let [action, workspace] = args
+        && action == "workspace-skills-list"
+    {
+        return crate::instructions::installed(workspace);
+    }
     let _operation_guard = ws::operation_lock()?;
     let value = match args {
         [action, ..]

@@ -145,3 +145,13 @@ nodes before editing workspace text, as with targeted skills. Fleet MCP, Assista
 guests and tenant MCP cannot edit either file. No guest egress or credential flow
 is added. Existing guest instruction links are refreshed by the host-delivered
 script; image builds and live fleet validation remain parent bench work.
+
+## Installed workspace skills
+
+The workspace Skills page also lists skills installed directly by the owner or
+an agent, including `npx skills add` installations. It reads skill names,
+descriptions and locations from the running workspace's standard global skill
+directories and standard `/workspace` project skill directories as the `ubuntu` user. Links shared between clients appear once.
+This inventory does not execute skills or import them into fleet configuration.
+Start a stopped workspace to inspect its installed skills. Managed skill settings
+and their existing save/apply behavior remain separate.

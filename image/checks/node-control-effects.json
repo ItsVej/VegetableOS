@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "74313240d290a2835836e1e03abedad107df793b9e52cb120474a575c9da1380",
+  "grammar_sha256": "d3dd77db89e7c6c3d76887bbfe03fcf1f61473d0eda97fdcbdae5109954b3c4a",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -714,6 +714,12 @@
     },
     "owner-cancel": {
       "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-skills-list": {
+      "writes": [],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []

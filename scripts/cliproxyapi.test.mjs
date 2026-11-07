@@ -2,15 +2,15 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import {
   chmodSync,
-  symlinkSync,
   copyFileSync,
   existsSync,
-  readFileSync,
-  readdirSync,
-  statSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
+  readFileSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -160,6 +160,7 @@ test("check and login fail closed against credential/config fixtures", () => {
       .replaceAll("/var/lib/vegetableos/cliproxyapi", root)
       .replaceAll("/usr/share/vegetableos/cliproxyapi/config.json", template)
       .replaceAll("/usr/libexec/vegetableos-cliproxyapi-check", join(bin, "check"))
+      .replaceAll("/usr/libexec/vegetableos-model-accounts", join(bin, "accounts"))
       .replaceAll("/usr/libexec/cli-proxy-api", join(bin, "adapter"))
       .replaceAll("/run/vegetableos/model-login.lock", join(fixture, "login.lock"));
   const config = JSON.parse(readFileSync("deploy/cliproxyapi/config.json", "utf8"));
@@ -179,6 +180,14 @@ test("check and login fail closed against credential/config fixtures", () => {
     // These credential fixtures exercise the stopped/first-time adapter path.
     put(join(bin, "systemctl"), '#!/bin/sh\n[ "$1" != is-active ]\n', 0o755);
     put(join(bin, "adapter"), "#!/bin/sh\nexit 0\n", 0o755);
+    put(join(bin, "catalog.json"), "{}");
+    put(
+      join(bin, "accounts"),
+      readFileSync("deploy/cliproxyapi/accounts.py", "utf8")
+        .replaceAll("/var/lib/vegetableos/cliproxyapi", root)
+        .replaceAll("/usr/share/vegetableos/cliproxyapi/opencode-models.json", join(bin, "catalog.json")),
+      0o755,
+    );
     put(join(bin, "check"), rewrite("deploy/cliproxyapi/check.sh"), 0o755);
     put(join(bin, "login"), rewrite("deploy/cliproxyapi/login.sh"), 0o755);
     const run = (helper, ...args) =>
@@ -208,9 +217,18 @@ test("check and login fail closed against credential/config fixtures", () => {
     assert.ok(existsSync(join(root, "ready")));
     // Template drift after an OS update is repaired from the image, not treated as failure.
     put(join(root, "config.json"), "{}");
+    const servedInode = statSync(join(root, "config.json")).ino;
     assert.equal(run("check").status, 0, "drift is regenerated");
+    assert.equal(
+      statSync(join(root, "config.json")).ino,
+      servedInode,
+      "config watcher and container bind keep the same inode",
+    );
     config.access["api-keys"] = [key];
-    assert.deepEqual(JSON.parse(readFileSync(join(root, "config.json"), "utf8")), config);
+    assert.deepEqual(JSON.parse(readFileSync(join(root, "config.json"), "utf8")), {
+      ...config,
+      "api-keys": { ...config["api-keys"], "openai-compatibility": [] },
+    });
     assert.equal(statSync(join(root, "config.json")).mode & 0o777, 0o600, "regenerated config is 0600");
     assert.deepEqual(
       readdirSync(root).filter((name) => name.startsWith("expected")),

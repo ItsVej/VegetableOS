@@ -301,7 +301,19 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     let mut outbound = agent
         .post(format!("{}{upstream_path}", base.trim_end_matches('/')))
         .header("Content-Type", "application/json");
-    for name in ["anthropic-version", "anthropic-beta", "openai-beta"] {
+    for name in [
+        "anthropic-version",
+        "anthropic-beta",
+        "openai-beta",
+        "user-agent",
+        "x-opencode-session",
+    ] {
+        if matches!(name, "user-agent" | "x-opencode-session")
+            && !request_model.starts_with("opencode/")
+            && !request_model.starts_with("opencode-go/")
+        {
+            continue;
+        }
         let value = header(&request, name);
         if !value.is_empty() {
             outbound = outbound.header(name, value);

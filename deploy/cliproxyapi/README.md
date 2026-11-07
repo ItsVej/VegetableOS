@@ -172,9 +172,12 @@ and [executor switch](https://github.com/router-for-me/CLIProxyAPI/blob/v8.0.48/
 were checked against [provider constants](https://github.com/router-for-me/CLIProxyAPI/blob/v8.0.48/internal/constant/constant.go).
 Non-Codex native providers are gemini, gemini-interactions, vertex, aistudio,
 antigravity, claude, kimi (including kimi-ai/kimi.ai/kimi.com), xai, devin and meta.
-All are wildcard-excluded; legacy gemini-cli/qwen/iflow and generic
-openai-compatibility are also excluded defensively. API-key groups are empty,
-plugins are absent, and the store checker accepts only Codex files. The checked
+Decisions 57/73 supersede those initial exclusions: the checked template now
+keeps only Antigravity/Meta foreign-model exclusions. Decision 74 adds separate
+OpenCode Console/Go compatibility groups from the public catalog and root-only
+owner keys. Plugins remain absent; the store checker accepts the supported
+subscription providers. Console translates every text model across API wires;
+both compatibility groups use the documented OpenAI endpoint. The checked
 `oauthExcludedModelsForConfig` looks up the provider key directly for non-API-key
 auth; credential-level exclusions can override globals, which is why excluding
 models is defence in depth rather than the credential boundary.

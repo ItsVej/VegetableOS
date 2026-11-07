@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
-import { WorkspaceSkills, targetSkill } from "./workspace-skills";
 import { Instructions } from "./instructions";
+import { targetSkill, WorkspaceSkills } from "./workspace-skills";
+
 const skill = {
   name: "review",
   repo: "https://github.com/a/b",
@@ -88,4 +89,33 @@ it("fleet drafts retain their original revision across cache refreshes", async (
   expect(JSON.parse(String(fetch.mock.calls.find(([, o]) => o?.method === "POST")?.[1]?.body)).revision).toBe(
     "original",
   );
+});
+it("shows skills installed directly in the workspace alongside managed skills", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () =>
+        url.endsWith("/skills")
+          ? {
+              state: "running",
+              skills: [
+                {
+                  name: "hello-lode",
+                  description: "Confirm Lode's skills are installed.",
+                  location: "~/.agents/skills/hello-lode",
+                },
+              ],
+            }
+          : { agents: "", skills: [], machines: {}, revision: "r" },
+    })),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <WorkspaceSkills workspace="node/demo" />
+    </QueryClientProvider>,
+  );
+  expect(await screen.findByText("hello-lode")).toBeInTheDocument();
+  expect(screen.getByText("Confirm Lode's skills are installed.")).toBeInTheDocument();
+  expect(screen.getByText("~/.agents/skills/hello-lode")).toBeInTheDocument();
 });

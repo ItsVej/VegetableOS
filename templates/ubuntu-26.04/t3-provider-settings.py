@@ -72,7 +72,7 @@ def merge(home, providers=PROVIDERS):
             if entry.get("driver") != driver or entry.get("enabled") is not True:
                 entry.update(driver=driver, enabled=True)
                 changed = True
-            manual={"antigravity":"/usr/local/bin/agy_acp_server.par","muse":"/usr/local/bin/muse"}
+            manual={"opencode":"/usr/local/bin/opencode","antigravity":"/usr/local/bin/agy_acp_server.par","muse":"/usr/local/bin/muse"}
             if driver in manual:
                 config = entry.setdefault("config", {})
                 if not isinstance(config, dict):

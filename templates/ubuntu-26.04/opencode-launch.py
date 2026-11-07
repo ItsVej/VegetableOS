@@ -4,12 +4,47 @@ import json
 import os
 from pathlib import Path
 import sys
+import urllib.request
+
+
+def catalog(token):
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args, **kwargs):
+            return None
+    request = urllib.request.Request('http://10.231.0.1:8444/v1/models', headers={'Authorization': 'Bearer ' + token})
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
+    try:
+        with opener.open(request, timeout=5) as response:
+            return [row['id'] for row in json.load(response)['data'] if isinstance(row.get('id'), str)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
 
 
 def environment(token, config):
     if not token or len(token) > 4096 or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.' for c in token):
         raise ValueError('invalid workspace capability')
-    config['providers']['vegetableos']['settings']['apiKey'] = token
+    # CLIProxyAPI owns the available model list. Provider aliases keep Go and
+    # Console credentials separate, including when both offer the same model.
+    providers = {}
+    available = catalog(token)
+    for provider in ('opencode', 'opencode-go'):
+        models = {}
+        for model in available:
+            prefix = provider + '/'
+            if model.startswith(prefix):
+                name = model[len(prefix):]
+                models[name] = {'modelID': model}
+        if models:
+            providers[provider + '-host'] = {'name': 'OpenCode Go' if provider.endswith('-go') else 'OpenCode', 'canonical': provider, 'package': '@opencode/ai/providers/openai-compatible', 'settings': {'baseURL': 'http://10.231.0.1:8444/v1', 'apiKey': token}, 'models': models}
+    config['providers'] = providers
+    config['policies'] = [{'action': 'provider.use', 'resource': '*', 'effect': 'deny'}, *[{'action': 'provider.use', 'resource': provider, 'effect': 'allow'} for provider in providers], {'action': 'plugin.use', 'resource': '*', 'effect': 'deny'}]
+    config.pop('agents', None)
+    if providers:
+        first = next(iter(providers))
+        chosen = 'big-pickle' if 'big-pickle' in providers[first]['models'] else next(iter(providers[first]['models']))
+        config['model'] = first + '/' + chosen
+    else:
+        config.pop('model', None)
     # Keep inherited runtime/T3 variables, discard provider and OpenCode overrides.
     env = {k: v for k, v in os.environ.items() if not k.startswith(('OPENCODE_', 'OPENAI_', 'ANTHROPIC_', 'CODEX_', 'GOOGLE_', 'GEMINI_'))}
     for key in ('OPENCODE_PASSWORD', 'OPENCODE_SERVER_PASSWORD'):

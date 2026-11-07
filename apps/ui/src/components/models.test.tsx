@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { Models } from "./models";
+
 vi.mock("./start-work", () => ({
   ChatGPT: ({ node, routeActive, signedIn }: { node: string; routeActive?: boolean; signedIn?: boolean }) => (
     <>
@@ -294,4 +295,35 @@ it("retains callback submission errors after successful status polling", async (
   expect(await screen.findByText("Sign-in unavailable. Check the hub and try again.")).toBeVisible();
   await waitFor(() => expect(polls).toBeGreaterThan(0), { timeout: 3000 });
   expect(screen.getByText("Sign-in unavailable. Check the hub and try again.")).toBeVisible();
+});
+it("configures OpenCode Go through the owner API without putting the key in the URL", async () => {
+  const fetcher = vi.fn(
+    async (path: string) =>
+      new Response(
+        JSON.stringify(
+          path === "/owner/nodes"
+            ? [{ node: "hub", name: "Hub", role: "hub", state: "Ready" }]
+            : path.endsWith("/start-work")
+              ? { chatgpt: { state: "done" } }
+              : { accounts: [], models: [], models_available: true },
+        ),
+        { headers: { "Content-Type": "application/json" } },
+      ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Models />
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await screen.findByRole("combobox"), { target: { value: "opencode-go" } });
+  fireEvent.change(screen.getByLabelText("OpenCode API key"), { target: { value: "fixture-key" } });
+  fireEvent.click(screen.getByRole("button", { name: "Save OpenCode key" }));
+  await waitFor(() => expect(fetcher.mock.calls.some(([path]) => path.endsWith("/model-key"))).toBe(true));
+  const [path, options] = (fetcher.mock.calls as unknown as [string, RequestInit][]).find(([path]) =>
+    path.endsWith("/model-key"),
+  )!;
+  expect(path).not.toContain("fixture-key");
+  expect(JSON.parse(String(options.body))).toEqual({ provider: "opencode-go", api_key: "fixture-key" });
+  expect(screen.getByLabelText("OpenCode API key")).toHaveValue("");
 });

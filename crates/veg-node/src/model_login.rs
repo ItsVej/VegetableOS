@@ -59,8 +59,16 @@ impl Login {
         }
     }
 }
+fn provider_key(action: &str) -> Option<(&str, &str)> {
+    let (provider, key) = action.strip_prefix("key:")?.split_once(':')?;
+    (["opencode", "opencode-go"].contains(&provider)
+        && key.len() <= 4096
+        && key.bytes().all(|b| b.is_ascii_graphic()))
+    .then_some((provider, key))
+}
 pub(crate) fn valid(action: &str, owner: &str) -> bool {
-    (matches!(action, "start" | "poll" | "cancel" | "list" | "remove")
+    (provider_key(action).is_some()
+        || matches!(action, "start" | "poll" | "cancel" | "list" | "remove")
         || action
             .strip_prefix("start:")
             .is_some_and(|p| flag(p).is_some())
@@ -94,11 +102,13 @@ pub(crate) fn request(action: &str, owner: &str) -> Result<Value, String> {
     }
     let mut socket = connection.ok_or("login service unavailable")?;
     socket
-        .set_read_timeout(Some(Duration::from_secs(if action == "remove" {
-            60
-        } else {
-            5
-        })))
+        .set_read_timeout(Some(Duration::from_secs(
+            if action == "remove" || provider_key(action).is_some() {
+                60
+            } else {
+                5
+            },
+        )))
         .map_err(|_| "login unavailable")?;
     socket
         .write_all(format!("{action} {owner}").as_bytes())
@@ -380,6 +390,37 @@ fn account_request(login: &Mutex<Login>, path: &str, run: impl FnOnce() -> Value
     json!({"error":"login busy or unavailable"})
 }
 fn account_action(action: &str) -> Value {
+    if let Some((provider, key)) = provider_key(action) {
+        if !helper("prepare") {
+            return json!({"error":"OpenCode configuration unavailable"});
+        }
+        let result = (|| {
+            let mut child = Command::new("/usr/bin/timeout")
+                .args(["25", "/usr/libexec/vegetableos-model-accounts", "key"])
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::null())
+                .spawn()
+                .ok()?;
+            child
+                .stdin
+                .take()?
+                .write_all(
+                    json!({"provider":provider,"api_key":key})
+                        .to_string()
+                        .as_bytes(),
+                )
+                .ok()?;
+            let output = child.wait_with_output().ok()?;
+            if !output.status.success() || output.stdout.len() > 65536 {
+                return None;
+            }
+            serde_json::from_slice(&output.stdout).ok()
+        })();
+        return result.unwrap_or_else(|| json!({"error":"OpenCode configuration unavailable"}));
+    }
     let result = Command::new("/usr/bin/timeout")
         .args([
             if action == "remove" { "45" } else { "4" },
@@ -424,7 +465,7 @@ pub(crate) fn serve() -> Result<(), String> {
         let response = if let [action, owner] = words.as_slice()
             && valid(action, owner)
         {
-            if matches!(*action, "list" | "remove") {
+            if matches!(*action, "list" | "remove") || provider_key(action).is_some() {
                 account_request(&login, "/run/vegetableos/model-login.lock", || {
                     account_action(action)
                 })

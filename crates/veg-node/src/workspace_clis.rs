@@ -32,6 +32,10 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
             "muse",
             include_str!("../../../deploy/workspace-clis/muse-launch.py"),
         ),
+        (
+            "opencode",
+            include_str!("../../../templates/ubuntu-26.04/opencode-launch.py"),
+        ),
     ] {
         let installed = install(project, name, launcher).is_ok();
         let state = if installed { "ready" } else { "unavailable" };
@@ -54,6 +58,19 @@ fn install(project: &str, name: &str, launcher: &str) -> Result<(), String> {
         serde_json::json!({"workspace":project,"cli":name}),
     ) {
         return result.map(|_| ());
+    }
+    if name == "opencode" {
+        return crate::workspace::command_status("/usr/bin/incus", &["exec", &format!("ws-{project}"), "--", "/usr/bin/python3", "-I", "-c", r"
+import os,pathlib,sys,tempfile
+path=pathlib.Path('/usr/local/bin/opencode')
+assert path.parent.is_dir() and not path.parent.is_symlink() and path.parent.stat().st_uid==0
+assert not path.is_symlink() and pathlib.Path('/usr/local/libexec/opencode').is_file()
+with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.opencode-',delete=False) as file:
+ temporary=pathlib.Path(file.name)
+ try:
+  file.write(sys.stdin.buffer.read(65537));file.flush();os.fchmod(file.fileno(),0o755);os.fsync(file.fileno());os.replace(temporary,path)
+ finally:temporary.unlink(missing_ok=True)
+"], Some(launcher)).map(|_| ()).map_err(|_| "OpenCode launcher update unavailable".into());
     }
     let mut child = std::process::Command::new("/usr/bin/timeout")
         .args([
