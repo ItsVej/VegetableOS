@@ -319,7 +319,7 @@ fn list_workspaces(
             } else if disk.as_ref().is_none_or(|d| crate::workspace::validate_volume(d, name).is_err() || d["config"]["size"].as_str().is_none()) {
                 Some(format!("Workspace disk missing or invalid: repair or clean up on the machine with sudo veg-node workspace delete {name}."))
             } else { None };
-            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"delete_blocked_reason":delete_blocked_reason,"name":name,"whole_machine":crate::changes_vm::whole_machine(name).ok().flatten().is_some(),"t3_connect":crate::t3_connect::enabled(name),"mcp_delivery":crate::guest_mcp::status(name),"claude_delivery":crate::workspace_clis::status(name),"grok_delivery":crate::workspace_clis::delivery(name,"grok"),"state":v["status"],
+            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"delete_blocked_reason":delete_blocked_reason,"name":name,"whole_machine":crate::changes_vm::whole_machine(name).ok().flatten().is_some(),"t3_connect":crate::t3_connect::enabled(name),"mcp_delivery":crate::guest_mcp::status(name),"claude_delivery":crate::workspace_clis::status(name),"grok_delivery":crate::workspace_clis::delivery(name,"grok"),"antigravity_delivery":crate::workspace_clis::delivery(name,"antigravity"),"state":v["status"],
             "size":disk.as_ref().map(|d| &d["config"]["size"]),
             "cpus":config["limits.cpu"],"memory":config["limits.memory"],
             "template":config["user.vegetableos.template"],"created_at":v["created_at"]}))
@@ -364,13 +364,14 @@ fn model_status(
                 != json!([
                     veg_common::DEFAULT_MODEL,
                     veg_common::CLAUDE_MODEL,
-                    veg_common::GROK_MODEL
+                    veg_common::GROK_MODEL,
+                    veg_common::GEMINI_MODEL
                 ])
                 || v["catalog_providers"] != json!(["claude"])
         })
     {
         return json!({"state":"in progress","update_required":true,
-            "reason":format!("Update model routes to {} and every served Claude model, plus grok-4.7 through your hub xAI account, with your passkey.", veg_common::DEFAULT_MODEL)});
+            "reason":format!("Update model routes to {} and every served Claude model, plus grok-4.7 through your hub xAI account and Gemini 3.8 Flash High through your hub Google account, with your passkey.", veg_common::DEFAULT_MODEL)});
     }
     chatgpt_status(running, legacy, signed_in)
 }
@@ -487,7 +488,8 @@ fn route_parameters(
     config["models"] = json!([
         veg_common::DEFAULT_MODEL,
         veg_common::CLAUDE_MODEL,
-        veg_common::GROK_MODEL
+        veg_common::GROK_MODEL,
+        veg_common::GEMINI_MODEL
     ]);
     config["catalog_providers"] = json!(["claude"]);
     config["price_micros"] = json!(0);
@@ -675,7 +677,7 @@ fn absent_route_has_exact_canonical_config_and_valid_broker_policy() {
         "upstream_total_seconds":1800,
         "route":"subscription","upstream":"http://127.0.0.1:8317",
         "credential_file":"/var/lib/vegetableos/cliproxyapi/broker-key",
-        "models":[veg_common::DEFAULT_MODEL,veg_common::CLAUDE_MODEL,veg_common::GROK_MODEL],"catalog_providers":["claude"],"price_micros":0,
+        "models":[veg_common::DEFAULT_MODEL,veg_common::CLAUDE_MODEL,veg_common::GROK_MODEL,veg_common::GEMINI_MODEL],"catalog_providers":["claude"],"price_micros":0,
         "default_output_tokens":8192,"max_output_tokens":131_072,"max_input_tokens":131_072
     });
     assert_eq!(
@@ -936,7 +938,7 @@ fn listing_includes_incomplete_stopped_workspaces_with_runtime_limits() {
     assert_eq!(rows.len(), 2);
     assert_eq!(
         rows[0],
-        json!({"repository_binding":{"state":"not connected"},"delete_blocked_reason":"Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete test. Deletion refuses isolation mismatches.","name":"test","whole_machine":false,"state":"Stopped","t3_connect":false,"mcp_delivery":"unchecked","claude_delivery":"unchecked","grok_delivery":"unchecked","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
+        json!({"repository_binding":{"state":"not connected"},"delete_blocked_reason":"Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete test. Deletion refuses isolation mismatches.","name":"test","whole_machine":false,"state":"Stopped","t3_connect":false,"mcp_delivery":"unchecked","claude_delivery":"unchecked","grok_delivery":"unchecked","antigravity_delivery":"unchecked","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
     );
     assert_eq!(rows[1]["name"], "partial");
     assert!(rows[1]["size"].is_null());
@@ -1000,7 +1002,8 @@ fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
         json!([
             veg_common::DEFAULT_MODEL,
             veg_common::CLAUDE_MODEL,
-            veg_common::GROK_MODEL
+            veg_common::GROK_MODEL,
+            veg_common::GEMINI_MODEL
         ])
     );
     for key in ["max_output_tokens", "max_input_tokens", "epoch_day"] {

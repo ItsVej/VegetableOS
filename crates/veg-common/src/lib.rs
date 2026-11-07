@@ -59,6 +59,8 @@ pub const DEFAULT_MODEL: &str = "gpt-6.1-sol";
 pub const CLAUDE_MODEL: &str = "claude-sonnet-4-5-20250929";
 /// Exact native Grok model; enabling it requires a new model-route approval.
 pub const GROK_MODEL: &str = "grok-4.7";
+/// Exact subscription-backed Gemini model exposed by the hub Antigravity adapter.
+pub const GEMINI_MODEL: &str = "gemini-3.8-flash-high";
 
 pub mod instructions;
 pub mod workspace_access;
