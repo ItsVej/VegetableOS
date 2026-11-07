@@ -193,7 +193,7 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
                 | "owner-archives"
                 | "owner-cancel-prepare"
         ),
-        [verb, workspace] if verb == "workspace-mcp-list" => {
+        [verb, workspace] if verb == "workspace-mcp-list" || verb == "workspace-ssh-provision" => {
             crate::workspace::validate_name(workspace).is_ok()
         }
         [verb, workspace, name] if verb == "workspace-mcp-remove" => {

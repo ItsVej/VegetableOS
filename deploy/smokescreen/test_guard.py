@@ -28,10 +28,10 @@ class PolicyTests(unittest.TestCase):
             (policies / 'workspaces').mkdir()
             (policies / 'workspaces' / 'alpha.json').write_text(json.dumps({'example.com': 200}))
             with patch.object(guard, 'POLICIES', policies), patch.object(guard.time, 'time', return_value=100):
-                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['example.com'])
-                self.assertEqual(guard.workspace_policy({'workspace':'beta'}, [], '10.231.1.3'), [])
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['ssh.github.com', 'example.com'])
+                self.assertEqual(guard.workspace_policy({'workspace':'beta'}, [], '10.231.1.3'), ['ssh.github.com'])
             with patch.object(guard, 'POLICIES', policies), patch.object(guard.time, 'time', return_value=200):
-                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), [])
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['ssh.github.com'])
             with self.assertRaises(ValueError):
                 guard.workspace_policy({'workspace':'../alpha'}, [], '10.231.1.2')
 
@@ -131,10 +131,10 @@ class T3ConnectTests(unittest.TestCase):
             grant = connect / 'alpha.json'
             grant.write_text(json.dumps({'address':'10.231.1.2','install_until':200}))
             with patch.object(guard, 'POLICIES', root), patch.object(guard.time, 'time', return_value=100):
-                self.assertEqual(set(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')), {'clerk.t3.codes','relay.t3.codes','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','api.github.com','registry.npmjs.org','t3.codes'})
-                self.assertEqual(guard.workspace_policy({'workspace':'beta'}, [], '10.231.1.3'), [])
+                self.assertEqual(set(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')), {'ssh.github.com','clerk.t3.codes','relay.t3.codes','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','api.github.com','registry.npmjs.org','t3.codes'})
+                self.assertEqual(guard.workspace_policy({'workspace':'beta'}, [], '10.231.1.3'), ['ssh.github.com'])
             with patch.object(guard, 'POLICIES', root), patch.object(guard.time, 'time', return_value=200):
-                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['clerk.t3.codes','relay.t3.codes','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'])
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['ssh.github.com','clerk.t3.codes','relay.t3.codes','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'])
                 permanent = guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')
                 for host in ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']:
                     self.assertEqual(guard.destination(host + ':443', permanent), host)
@@ -150,4 +150,4 @@ class T3ConnectTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')
                 grant.unlink()
-                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), [])
+                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['ssh.github.com'])

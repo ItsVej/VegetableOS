@@ -39,6 +39,7 @@ mod workspace_access;
 mod workspace_clis;
 mod workspace_delete;
 mod workspace_network;
+mod workspace_ssh;
 
 #[allow(clippy::too_many_lines)] // Keep the closed CLI dispatch together.
 fn main() -> std::process::ExitCode {

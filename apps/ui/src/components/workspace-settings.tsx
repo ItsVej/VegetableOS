@@ -83,6 +83,10 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
             Repository
           </h2>
           <p>Lets agents open pull requests on one GitHub repository. Binding needs your passkey.</p>
+          <p>
+            For cloning, add the <a href="/settings/agent-defaults#ssh-key">shared workspace SSH key</a> to
+            your Git provider.
+          </p>
         </div>
         {isHub ? (
           <>

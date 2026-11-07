@@ -43,6 +43,7 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
         Listener::Node => Router::new()
             .route("/nodes/{id}/telemetry", post(telemetry))
             .route("/nodes/{id}/control", post(control))
+            .route("/nodes/{id}/workspace-ssh-key", post(workspace_ssh_key))
             .route(
                 "/nodes/{id}/ledger",
                 post(ledger).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
@@ -92,6 +93,20 @@ async fn ledger(
     match crate::rollup::run(&c.inbox, move |s| s.ledger(&id, day, &text)).await {
         Ok(()) => StatusCode::NO_CONTENT,
         Err(_) => StatusCode::BAD_REQUEST,
+    }
+}
+async fn workspace_ssh_key(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    // Use the same certificate/path identity binding as telemetry; owner principals are refused.
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match tokio::task::spawn_blocking(crate::workspace_ssh::key).await {
+        Ok(Ok(pair)) => axum::Json(pair).into_response(),
+        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
     }
 }
 async fn control(
@@ -534,6 +549,26 @@ mod tests {
         .unwrap();
         assert!(write_new(&path, b"no").is_err());
         assert!(enroll(tmp.path(), "veg-xps-01").is_ok());
+    }
+    #[tokio::test]
+    async fn private_workspace_key_is_not_available_to_owners_or_other_nodes() {
+        for principal in [
+            Principal::Anonymous,
+            Principal::Owner,
+            Principal::Node("b".into()),
+        ] {
+            let response = router(Listener::Node, principal, Arc::default())
+                .oneshot(
+                    Request::builder()
+                        .method("POST")
+                        .uri("/nodes/a/workspace-ssh-key")
+                        .body(Body::from("{}"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
     }
     #[tokio::test]
     async fn actual_routers_enforce_plane_and_node_binding() {

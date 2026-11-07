@@ -21,6 +21,7 @@ mod updates;
 
 pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/models"),
+    ("get", "/owner/workspace-ssh-key"),
     ("post", "/owner/models/remove"),
     ("post", "/owner/nodes/{node}/model-key"),
     ("get", "/owner/instructions"),
@@ -86,6 +87,7 @@ fn routes(inbox: Shared) -> Router {
     for (method, path) in ROUTES {
         let handler = match (*method, *path) {
             ("get", "/owner/models") => get(models),
+            ("get", "/owner/workspace-ssh-key") => get(crate::workspace_ssh::public),
             ("post", "/owner/models/remove") => post(models_remove),
             ("post", "/owner/nodes/{node}/model-key") => post(model_key),
             ("get", "/owner/instructions") => get(crate::instructions::read),
@@ -285,6 +287,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         (
             "GET",
             "/owner/models"
+            | "/owner/workspace-ssh-key"
             | "/owner/instructions"
             | "/owner/nodes/{node}/workspaces/{name}/skills"
             | "/owner/nodes/{node}/workspaces/{name}/t3-login"

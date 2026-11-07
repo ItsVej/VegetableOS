@@ -3941,6 +3941,43 @@
         ],
         "summary": "POST /owner/updates/packages"
       }
+    },
+    "/owner/workspace-ssh-key": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "public_key": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["public_key"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "503": {
+            "description": "Workspace SSH key unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "GET /owner/workspace-ssh-key"
+      }
     }
   },
   "servers": [

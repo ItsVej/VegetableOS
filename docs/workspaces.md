@@ -737,3 +737,47 @@ fresh approval in that case. Filling the disk can also cause later snapshot or
 publisher admission to refuse; free space before retrying. Interrupted creation
 records reserve the machine too: inspect partial state on the node and clean up
 through the normal node-local delete path before retrying.
+
+
+## Clone Git repositories
+
+Open **Settings → Agent defaults → Workspace SSH key** and copy the public key.
+Register it with GitHub under **Settings → SSH and GPG keys → New SSH key**, or
+add it as a read-only deploy key to a repository. The key has only the permissions
+you grant at the Git service. Every workspace shares this identity.
+
+In a workspace terminal:
+
+```sh
+cd /workspace
+git clone git@github.com:OWNER/REPO.git
+```
+
+VegetableOS installs the identity automatically on workspace start, preserving
+personal SSH configuration and keys. Existing running workspaces are migrated
+during deployment; stopped workspaces receive it when started. The private key
+is generated on the hub at runtime and distributed only to enrolled nodes and
+their guests. It is never included in a template or install image.
+
+GitHub connections use SSH over port 443 through the existing proxy and a pinned
+GitHub host key, without opening port 22 or general internet access. Other Git
+providers can use the installed identity, but their endpoints must meet the
+workspace's existing network permissions. For a provider offering SSH on port
+443, its SSH configuration can use the installed
+`/usr/local/libexec/vegetableos-ssh-connect HOST 443` proxy command. Ordinary
+port-22 destinations remain blocked.
+
+A key registered on a full Git account may also allow pushes; direct SSH follows
+that account's permissions, independently of VegetableOS's publisher. Choose a
+read-only deploy key for clone-only access. A disk restore does not undo pushes
+or revoke the shared key.
+
+GitHub host authentication comes from its [published host keys](https://api.github.com/meta)
+and [SSH fingerprints](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints).
+
+Revoke this identity at the Git provider to remove access immediately. There is
+no rotation button yet. Operator rotation requires replacing the hub's
+`/var/lib/vegetableos-hub/workspace-ssh` identity, removing the root-only
+`/var/lib/vegetableos/workspace-ssh.json` cache on every node, and reprovisioning
+every workspace; stopped guests receive the replacement on their next start.
+SSH setup failures are reported without stopping or refusing a workspace.
