@@ -180,8 +180,16 @@ fn callback(s: &mut Login, owner: &str, url: &str) -> Result<(), ()> {
         || query(url, "state") != s.callback_state.as_deref()
         || query(url, "code").is_none()
         || url.split_once('?').is_none_or(|(_, q)| {
-            q.split('&')
-                .any(|v| !v.starts_with("code=") && !v.starts_with("state="))
+            q.split('&').any(|v| {
+                // Google appends consent metadata. These fields do not authorize anything;
+                // owner, exact callback origin/path, nonce and single-use code stay bound.
+                !(v.starts_with("code=")
+                    || v.starts_with("state=")
+                    || s.provider == "antigravity"
+                        && ["scope=", "authuser=", "prompt=", "hd="]
+                            .iter()
+                            .any(|key| v.starts_with(key)))
+            })
         })
     {
         return Err(());
@@ -692,8 +700,15 @@ fn callback_prompts_deliver_stdin_once_and_verify_success() {
             "Antigravity authentication successful!",
         ),
     ] {
-        let url = format!("http://localhost:54545/{path}?code=fixture&state=nonce");
-        let mut child = Command::new("/bin/sh")
+        for extra in [
+            "",
+            "&scope=openid%20email&authuser=0&prompt=consent&hd=example.com",
+        ] {
+            if provider != "antigravity" && !extra.is_empty() {
+                continue;
+            }
+            let url = format!("http://localhost:54545/{path}?code=fixture&state=nonce{extra}");
+            let mut child = Command::new("/bin/sh")
             .args([
                 "-c",
                 r#"printf '%s' "$1"; read -r url; [ "$url" = "$2" ] || exit 1; printf '%s\n' "$3""#,
@@ -706,24 +721,45 @@ fn callback_prompts_deliver_stdin_once_and_verify_success() {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let stdout = child.stdout.take().unwrap();
-        let login = Arc::new(Mutex::new(Login {
-            owner: "owner".into(),
-            provider: provider.into(),
-            state: "waiting",
-            generation: 1,
-            callback_state: Some("nonce".into()),
-            deadline: Some(Instant::now() + TTL),
-            child: Some(child),
-            ..Login::default()
-        }));
-        callback(&mut login.lock().unwrap(), "owner", &url).unwrap();
-        assert!(callback(&mut login.lock().unwrap(), "owner", &url).is_err());
-        worker(&login, 1, stdout, || true);
-        assert_eq!(
-            login.lock().unwrap().state,
-            "verified",
-            "{provider}: {prompt}"
-        );
+            let stdout = child.stdout.take().unwrap();
+            let login = Arc::new(Mutex::new(Login {
+                owner: "owner".into(),
+                provider: provider.into(),
+                state: "waiting",
+                generation: 1,
+                callback_state: Some("nonce".into()),
+                deadline: Some(Instant::now() + TTL),
+                child: Some(child),
+                ..Login::default()
+            }));
+            {
+                let mut state = login.lock().unwrap();
+                for invalid in [
+                    format!("{url}&state=nonce"),
+                    format!("{url}&code=duplicate"),
+                    format!("{url}#fragment"),
+                    format!("{url}&redirect_uri=http://evil"),
+                    url.replace("state=nonce", "state=other"),
+                    url.replace("localhost:54545", "localhost:54546"),
+                    url.replace("localhost:54545", "evil:54545"),
+                    url.replace(&format!("/{path}?"), "/other?"),
+                ] {
+                    assert!(callback(&mut state, "owner", &invalid).is_err());
+                }
+                assert!(callback(&mut state, "other-owner", &url).is_err());
+                if provider == "claude" {
+                    assert!(callback(&mut state, "owner", &format!("{url}&scope=email")).is_err());
+                }
+                assert!(state.callback_state.is_some());
+                callback(&mut state, "owner", &url).unwrap();
+                assert!(callback(&mut state, "owner", &url).is_err());
+            }
+            worker(&login, 1, stdout, || true);
+            assert_eq!(
+                login.lock().unwrap().state,
+                "verified",
+                "{provider}: {prompt}"
+            );
+        }
     }
 }
