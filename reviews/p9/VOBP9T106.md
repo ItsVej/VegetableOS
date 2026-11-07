@@ -129,7 +129,7 @@ root-owned directory outside the daemon's writable credential-store paths.
 Only ExecStart is overridden; ProtectSystem=strict keeps that runtime path
 read-only inside the service. The original OS executable stays available for
 rollback. Exact override and executable hashes are retained in the local
-operational record; remove only the owned override when an image containing
+operational record and below; remove only the owned override when an image containing
 this source is deployed. The PR is squash merged to retain one delivered task
 commit.
 
@@ -143,12 +143,14 @@ The executable then matched the builder's checksum file independently on the
 ProBook, db-xps-02 and the hub: `96ab38c42f36e39f1683a3b38bf040859ee80e3daf16d329b95bc20a9f2a5f2e`.
 This corrects provenance only; the reviewed and tested executable did not change.
 
-The hotfix is active on `veg-hub-01` (192.168.1.89), using the exact runtime path
+The hotfix is active on `veg-hub-01`, using the exact runtime path
 above. Installed root-owned ExecStart-only drop-in:
 `/etc/systemd/system/vegetableos-model-login.service.d/90-t106-callback.conf`,
 SHA-256 `ac71413cc98e63429d9c6c18c6ab09dea2935089b2030ac57be8787db3fb99ac`.
-The shared login flock was held before stopping the idle daemon and remains
-held through startup verification. No active consent was interrupted.
+The deployment script acquired the shared login flock before stopping the idle
+daemon and held it through startup verification. These are deploy-script checks,
+not independently established by the retained service-property output. No active
+consent was interrupted.
 The live RPC returned idle for a synthetic unrelated owner; no provider sign-in
 was started by the verification. TasksMax64, MemoryMax128MiB,
 ProtectSystem=strict, NoNewPrivileges=yes and an empty capability set remain.
