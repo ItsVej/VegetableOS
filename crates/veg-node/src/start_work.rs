@@ -60,12 +60,9 @@ impl Create {
         self.parameters()?;
         let instances = instances()?;
         check_exclusive(&instances, self.whole_machine, None)?;
-        if self.whole_machine {
-            let (cpu, memory) = whole_capacity(&instances)?;
-            if self.vcpu != cpu || self.memory_gib != memory {
-                return Err("Machine resources changed. Create the approval again.".into());
-            }
-        }
+        self.check_remaining(whole_capacity(&instances).map_err(|_| {
+            "CPU or memory availability changed or cannot be measured. Review existing VM allocations, refresh availability and prepare approval again."
+        })?)?;
         crate::workspace::template_fingerprint()
             .map_err(|e| veg_common::validation::workspace_prepare_message(&e).to_owned())?;
         crate::panic::allow_operations().map_err(|e| {
@@ -75,11 +72,6 @@ impl Create {
                 veg_common::validation::workspace_prepare_message(&e).to_owned()
             }
         })?;
-        let (cpu, memory) =
-            capacity().map_err(|_| "This machine cannot provide the requested CPU or memory.")?;
-        if self.vcpu > cpu || self.memory_gib > memory {
-            return Err("This machine cannot provide the requested CPU or memory.".into());
-        }
         if crate::workspace::get_instance(&self.name).map_err(|_| "Workspace storage is unavailable. Check this machine's storage pool and try again.")?.is_some()
             || crate::changes_vm::workspace_profile(&self.name).map_err(|_| "Workspace storage is unavailable. Check this machine's storage pool and try again.")?.is_some()
         {
@@ -93,6 +85,15 @@ impl Create {
                 pool_message(&e).to_owned()
             }
         })
+    }
+    fn check_remaining(&self, (cpu, memory): (u16, u16)) -> Result<(), String> {
+        if self.whole_machine && (self.vcpu != cpu || self.memory_gib != memory) {
+            return Err("Machine resources changed. Create the approval again.".into());
+        }
+        if self.vcpu > cpu || self.memory_gib > memory {
+            return Err("CPU or memory availability changed. Lower the limits, refresh availability and prepare approval again.".into());
+        }
+        Ok(())
     }
     pub(crate) fn create(&self) -> Result<Value, String> {
         #[cfg(test)]
@@ -135,12 +136,85 @@ pub(crate) fn capacity() -> Result<(u16, u16), String> {
         u16::try_from(kib / 1024 / 1024).map_err(|_| "memory capacity overflow")?,
     ))
 }
+fn availability_reason(resource: &str, error: &str) -> String {
+    if resource == "storage" {
+        if error.contains("minimum 1 GiB") || error.contains("POOL-REFUSED") {
+            "No workspace disk capacity remains after storage safety headroom. Free storage and refresh availability."
+        } else {
+            "Workspace storage availability could not be measured. Check the storage pool in machine settings and refresh availability."
+        }
+    } else if error.contains("minimum 1 CPU") {
+        "No CPU or memory capacity remains after host reserves and existing VM allocations. Reduce or delete existing VM allocations and refresh availability; stopping a VM does not release its allocation."
+    } else {
+        "CPU or memory availability could not be measured. Check the machine role and existing VMs’ fixed resource limits, then refresh availability."
+    }.into()
+}
+
+#[test]
+fn custom_admission_rechecks_competing_and_stopped_allocations() {
+    let request: Create = serde_json::from_value(json!({"name":"demo","template":crate::workspace::TEMPLATE,"size_gib":64,"vcpu":4,"memory_gib":8,"t3_connect":false})).unwrap();
+    request
+        .check_remaining(reserved_capacity(8, 32, true, 0, 0).unwrap())
+        .unwrap();
+    // Stopped VMs still commit their configured limits, across every Incus project.
+    let rows = json!([{"status":"Stopped","project":"other","expanded_config":{"limits.cpu":"3","limits.memory":"20GiB"}}]);
+    let remaining = whole_capacity_for(&rows, 8, 32, true).unwrap();
+    assert_eq!(remaining, (3, 7));
+    assert!(
+        request
+            .check_remaining(remaining)
+            .unwrap_err()
+            .contains("availability changed")
+    );
+    assert!(request.check_remaining((6, 7)).is_err());
+}
+#[test]
+fn availability_failures_are_specific_and_do_not_expose_raw_errors() {
+    assert!(availability_reason("compute", "minimum 1 CPU").contains("No CPU or memory"));
+    assert!(availability_reason("storage", "minimum 1 GiB").contains("No workspace disk"));
+    assert!(
+        availability_reason("compute", "private socket path").contains("could not be measured")
+    );
+    assert!(!availability_reason("storage", "secret path").contains("secret"));
+}
+
 pub(crate) fn status() -> Result<Value, String> {
     let (cpu, memory) = capacity()?;
     let resources = crate::incus::resources();
-    let free = resources.as_ref().map_or(0, |r| {
-        r.space.total.saturating_sub(r.space.used) / (1024 * 1024 * 1024)
-    });
+    // Presentation only: admission recomputes these values before preparing approval.
+    let sizing = (|| -> Result<Value, String> {
+        let rows = instances().map_err(|_| "VM availability could not be read. Check the machine’s VM service, then refresh availability.")?;
+        let (available_cpu, available_memory) =
+            whole_capacity(&rows).map_err(|e| availability_reason("compute", &e))?;
+        let disk = crate::pool::available_workspace_size()
+            .map_err(|e| availability_reason("storage", &e))?;
+        let role = fs::read_to_string("/etc/vegetableos/role").map_err(|_| "Machine role could not be read. Check the node configuration and refresh availability.")?;
+        let reserve = if role.trim() == "hub" {
+            HUB_RESERVE
+        } else {
+            NODE_RESERVE
+        };
+        Ok(
+            json!({"size_gib":disk,"vcpu":available_cpu,"memory_gib":available_memory,
+            "host_vcpu":reserve.0,"host_memory_gib":reserve.1,
+            "total_vcpu":cpu,"total_memory_gib":memory,
+            "single_workspace_available":check_exclusive(&rows, true, None).is_ok()}),
+        )
+    })();
+    let availability_error = sizing.as_ref().err().cloned();
+    let sizing = sizing.ok();
+    let free = sizing
+        .as_ref()
+        .and_then(|v| v["size_gib"].as_u64())
+        .unwrap_or(0);
+    let available_cpu = sizing
+        .as_ref()
+        .and_then(|v| v["vcpu"].as_u64())
+        .unwrap_or(0);
+    let available_memory = sizing
+        .as_ref()
+        .and_then(|v| v["memory_gib"].as_u64())
+        .unwrap_or(0);
     let workspaces = workspace_listing(
         crate::incus::api("GET", "/instances?recursion=1", None, false),
         &mut |name| {
@@ -180,7 +254,7 @@ pub(crate) fn status() -> Result<Value, String> {
     let template_status = crate::workspace::template_fingerprint();
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"defaults":{"size_gib":64.min(free),"vcpu":4.min(cpu),"memory_gib":8.min(memory)},"capacity":{"size_gib":free.min(1024),"vcpu":cpu.min(64),"memory_gib":memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
+        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
     )
 }
 fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {

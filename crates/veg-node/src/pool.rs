@@ -601,20 +601,33 @@ pub(crate) fn whole_machine_size() -> Result<u64, String> {
 }
 fn storage_size(requested: Option<f64>) -> Result<u64, String> {
     run(&["admit".into()])?;
-    let v: serde_json::Value = serde_json::from_str(&output(
-        "/usr/sbin/lvs",
-        &[
-            "--reportformat",
-            "json",
-            "--units",
-            "b",
-            "--nosuffix",
-            "--options",
-            "lv_name,lv_size,lv_metadata_size,data_percent,metadata_percent,chunk_size",
-            VG,
-        ],
-    )?)
-    .map_err(|e| e.to_string())?;
+    storage_projection(requested)
+}
+/// Advisory sizing for status polls. Never acquire the pool operation lock:
+/// actual preparation/application still run the authoritative admission gate.
+pub(crate) fn available_workspace_size() -> Result<u64, String> {
+    storage_projection(None)
+}
+fn storage_projection(requested: Option<f64>) -> Result<u64, String> {
+    project_storage_report(
+        requested,
+        &output(
+            "/usr/sbin/lvs",
+            &[
+                "--reportformat",
+                "json",
+                "--units",
+                "b",
+                "--nosuffix",
+                "--options",
+                "lv_name,lv_size,lv_metadata_size,data_percent,metadata_percent,chunk_size",
+                VG,
+            ],
+        )?,
+    )
+}
+fn project_storage_report(requested: Option<f64>, report: &str) -> Result<u64, String> {
+    let v: serde_json::Value = serde_json::from_str(report).map_err(|e| e.to_string())?;
     let rows = v["report"][0]["lv"]
         .as_array()
         .ok_or("missing snapshot metrics")?;
@@ -969,4 +982,29 @@ fn whole_size_is_maximal_below_both_thresholds() {
         !fits(f64::from(u32::try_from(size + 1).unwrap()) * gib + 256.0 * 1024.0 * 1024.0).unwrap()
     );
     assert!(largest_workspace(|_| Ok(false)).is_err());
+}
+
+#[test]
+fn advisory_storage_projection_works_while_operation_lock_is_held() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("pool.lock");
+    let _held = file_lock(&path).unwrap();
+    assert!(file_lock(&path).is_err());
+    let gib = 1024_u64.pow(3);
+    let mut report = serde_json::json!({"report":[{"lv":[{"lv_name":THIN,"lv_size":(100*gib).to_string(),"lv_metadata_size":gib.to_string(),"data_percent":"10","metadata_percent":"0","chunk_size":"65536"}]}]});
+    assert_eq!(
+        project_storage_report(None, &report.to_string()).unwrap(),
+        74
+    );
+    assert!(
+        project_storage_report(Some(75.0 * f64::from(1024_u32.pow(3))), &report.to_string())
+            .is_err()
+    );
+    for key in ["data_percent", "metadata_percent"] {
+        report["report"][0]["lv"][0][key] = "85".into();
+        assert!(project_storage_report(None, &report.to_string()).is_err());
+        report["report"][0]["lv"][0][key] = "0".into();
+    }
+    assert!(project_storage_report(None, "{}").is_err());
+    assert!(file_lock(&path).is_err());
 }

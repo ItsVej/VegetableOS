@@ -4,7 +4,6 @@ import { ApiError, request } from "@/lib/api";
 import { useMachines } from "@/lib/machines";
 import { GitHubConnect } from "./github-connect";
 import { Icon } from "./shell";
-import { useMachineNames } from "./vegetables";
 import { WorkspaceAction } from "./workspace-action";
 import { DesktopConnectionGuide } from "./desktop-connection-guide";
 
@@ -13,6 +12,16 @@ type Step = { state: State; reason: string; approval_pending?: boolean; update_r
 export type Setup = {
   frozen?: boolean | null;
   orphan_repository_bindings?: { name: string; state: string; repository?: string; reason?: string }[];
+  availability_error?: string | null;
+  resource_availability?: {
+    size_gib: number;
+    vcpu: number;
+    memory_gib: number;
+    host_vcpu: number;
+    host_memory_gib: number;
+    total_vcpu: number;
+    total_memory_gib: number;
+  } | null;
   whole_machine_available?: boolean;
   whole_machine?: string | null;
   template: string;
@@ -223,6 +232,7 @@ export function StartWork({
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [wholeMachine, setWholeMachine] = useState(false);
+  const [allocation, setAllocation] = useState<Setup["defaults"] | null>(null);
   const machines = useMachines();
   const nodes = Array.isArray(machines.data) ? machines.data : [];
   const status = useQueries({
@@ -247,7 +257,6 @@ export function StartWork({
     0,
     nodes.findIndex((n) => (selected ? n.node === selected : n.role === "hub")),
   );
-  const machineName = useMachineNames();
   const node = nodes[index]?.node;
   const raw = status[index]?.data;
   const pending =
@@ -276,6 +285,7 @@ export function StartWork({
     returnFocusLabel.current = returnFocus.current.textContent?.trim() ?? "";
     setStep(s);
     setWholeMachine(false);
+    setAllocation(null);
     setMessage("");
   };
   async function submit(form: HTMLFormElement) {
@@ -292,7 +302,7 @@ export function StartWork({
           vcpu: Number(fields.get("vcpu") ?? data.defaults.vcpu),
           memory_gib: Number(fields.get("memory_gib") ?? data.defaults.memory_gib),
           t3_connect: fields.has("t3_connect"),
-          whole_machine: fields.has("whole_machine"),
+          whole_machine: wholeMachine,
         });
         await client.invalidateQueries({ queryKey: ["approvals"] });
         setMessage("Ready for your approval. The workspace stays off until you start it.");
@@ -305,6 +315,7 @@ export function StartWork({
         await client.invalidateQueries({ queryKey: ["start-work"] });
       }
     } catch (error) {
+      if (step === "New workspace") void client.invalidateQueries({ queryKey: ["start-work"] });
       setMessage(
         error instanceof ApiError && step === "New workspace"
           ? error.message
@@ -347,13 +358,19 @@ export function StartWork({
         ) : step === "New workspace" ? (
           <form
             key={node}
+            className="workspace-create"
             onSubmit={(e) => {
               e.preventDefault();
               void submit(e.currentTarget);
             }}
           >
+            <p className="workspace-machine">
+              Creating on <strong>{nodes[index]?.name || node}</strong>
+              {nodes[index]?.role === "hub" ? " · Hub" : ""}
+              {nodes[index]?.model ? ` · ${nodes[index].model}` : ""}
+            </p>
             {data.workspace_status?.state === "unavailable" && (
-              <p role="status">{data.workspace_status.reason}</p>
+              <p role="alert">{data.workspace_status.reason}</p>
             )}
             <label>
               Workspace name
@@ -361,75 +378,201 @@ export function StartWork({
                 placeholder="shop"
                 name="name"
                 required
+                aria-describedby="workspace-name-help"
                 pattern={"[a-z]([a-z0-9\\-]{0,38}[a-z0-9])?"}
                 maxLength={40}
               />
             </label>
-            <small>lowercase letters, numbers and dashes</small>
-            <label>
-              <input type="checkbox" name="t3_connect" defaultChecked />
-              Connect with T3 Connect (recommended)
-            </label>
-            <p className="help">
-              Any process can open an internet tunnel, ending this workspace’s egress-allowlist protection.
-              Use a dedicated T3 account for the fleet.{" "}
-              <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/t3-code.md#t3-connect-default-decision-68">
-                Risk details
-              </a>
-            </p>
-            {data.whole_machine_available && data.workspaces?.length === 0 && (
-              <label>
+            <small id="workspace-name-help">
+              1–40 characters. Start with a lowercase letter; use lowercase letters, numbers and dashes. End
+              with a letter or number.
+            </small>
+            <fieldset className="workspace-modes">
+              <legend>How much of this machine?</legend>
+              <label className="workspace-mode" data-selected={!wholeMachine}>
+                <input
+                  type="radio"
+                  name="sizing"
+                  checked={!wholeMachine}
+                  onChange={() => setWholeMachine(false)}
+                />
+                <span>
+                  <strong>Custom size</strong>
+                  <small>Choose limits and leave room for other workspaces.</small>
+                </span>
+              </label>
+              <label className="workspace-mode" data-selected={wholeMachine}>
+                <input
+                  type="radio"
+                  name="sizing"
+                  checked={wholeMachine}
+                  disabled={
+                    !data.resource_availability ||
+                    !data.whole_machine_available ||
+                    data.workspaces?.length !== 0
+                  }
+                  aria-describedby="single-workspace-help"
+                  onChange={() => setWholeMachine(true)}
+                />
+                <span>
+                  <strong>Single workspace · Use the whole machine</strong>
+                  <small>All available CPU, memory and workspace storage, after host reserves.</small>
+                </span>
+              </label>
+              <p id="single-workspace-help" className="help">
+                {!data.resource_availability
+                  ? "Single workspace needs resource availability from the machine. Update the node or check its capacity, then reopen this form."
+                  : data.whole_machine_available && data.workspaces?.length === 0
+                    ? "Single workspace requires an empty machine. Sizes stay fixed; delete this workspace before creating another."
+                    : data.whole_machine
+                      ? `This machine is reserved for ${data.whole_machine}. Delete it before creating another workspace.`
+                      : "Single workspace is unavailable. The machine must have no other workspaces, including stopped ones. Choose an empty machine or delete existing workspaces first."}
+              </p>
+            </fieldset>
+            <fieldset className="workspace-resources">
+              <legend>{wholeMachine ? "Single workspace allocation" : "Resource limits"}</legend>
+              <p className="help">
+                {data.resource_availability
+                  ? `Available after host reserves (${data.resource_availability.host_vcpu} vCPU and ${data.resource_availability.host_memory_gib} GiB memory) and existing VM allocations, including stopped VMs. Storage keeps safety headroom.`
+                  : "Per-workspace upper bounds reported by this machine. Available capacity and host reserves are checked when preparing approval."}
+              </p>
+              <button
+                type="button"
+                disabled={busy || status[index]?.isFetching}
+                onClick={() => {
+                  void status[index]?.refetch();
+                }}
+              >
+                Refresh availability
+              </button>
+              {status[index]?.isError && (
+                <p role="alert">
+                  Could not refresh availability. These figures may be outdated. Check the connection and
+                  retry Refresh availability.
+                </p>
+              )}
+              {data.availability_error && (
+                <p role="alert">{data.availability_error} Capacity is unavailable until this is resolved.</p>
+              )}
+              <p className="resource-legend">
+                <span aria-hidden="true" /> Green: this workspace · Light: remaining capacity
+              </p>
+              {!data.availability_error && (
+                <div className="workspace-resource-grid">
+                  {(
+                    [
+                      ["vcpu", "CPU", "vCPU", 64],
+                      ["memory_gib", "Memory", "GiB", 256],
+                      ["size_gib", "Workspace disk", "GiB", 1024],
+                    ] as const
+                  ).map(([key, label, unit, ceiling]) => {
+                    const available = data.resource_availability?.[key] ?? data.capacity[key];
+                    const limit = wholeMachine ? available : Math.min(available, ceiling);
+                    const amount = wholeMachine ? available : (allocation ?? data.defaults)[key];
+                    return (
+                      <div className="workspace-resource" key={key}>
+                        <label htmlFor={`workspace-${key}`}>
+                          {label} ({unit})
+                        </label>
+                        <div className="resource-quantity">
+                          <strong>{amount || 0}</strong>
+                          <span>
+                            / {available} {unit} {data.resource_availability ? "available" : "upper bound"}
+                          </span>
+                        </div>
+                        <meter
+                          aria-label={`${label} allocation`}
+                          min={0}
+                          max={Math.max(1, available)}
+                          value={Math.max(0, Math.min(amount || 0, available))}
+                        />
+                        <small>
+                          {Math.max(0, available - (amount || 0))} {unit} left after allocation
+                        </small>
+                        <input
+                          id={`workspace-${key}`}
+                          aria-describedby={`workspace-${key}-help`}
+                          type="number"
+                          disabled={wholeMachine}
+                          name={key}
+                          min={1}
+                          max={limit}
+                          value={amount || ""}
+                          required
+                          onChange={(e) =>
+                            setAllocation({ ...(allocation ?? data.defaults), [key]: e.target.valueAsNumber })
+                          }
+                        />
+                        <small id={`workspace-${key}-help`}>
+                          {wholeMachine ? "Fixed at creation" : `Choose 1–${limit} ${unit}`}
+                        </small>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+              <p className="help">
+                vCPUs are logical processors. These are fixed limits, not live usage. Disk capacity is
+                consumed as you write; snapshots share the storage pool. A separate 15 GiB system disk is
+                included.
+              </p>
+              {!wholeMachine && (
+                <p className="help">
+                  Custom size is capped at 64 vCPU, 256 GiB memory and 1,024 GiB workspace disk per workspace,
+                  or less if the machine has less available.
+                </p>
+              )}
+              <input type="hidden" name="template" value={data.template} />
+              <details>
+                <summary>System version</summary>
+                <p>{data.template}</p>
+              </details>
+            </fieldset>
+            <div>
+              <label className="workspace-check">
                 <input
                   type="checkbox"
-                  name="whole_machine"
-                  checked={wholeMachine}
-                  onChange={(event) => setWholeMachine(event.target.checked)}
+                  name="t3_connect"
+                  defaultChecked
+                  aria-describedby="workspace-t3-help"
                 />
-                Use the whole machine
-                <small>
-                  The machine computes CPU, memory and disk after reserving host headroom. Review the exact
-                  sizes in Approvals. Sizes stay fixed; delete this workspace before creating another.
-                </small>
+                <strong>Connect with T3 Connect (recommended)</strong>
               </label>
-            )}
-            <details>
-              <summary>Computer size</summary>
-              <label>
-                System version
-                <span>{data.template}</span>
-                <input type="hidden" name="template" value={data.template} />
-              </label>
-              {(
-                [
-                  ["size_gib", "Workspace disk (GiB)"],
-                  ["vcpu", "CPU cores"],
-                  ["memory_gib", "Memory (GiB)"],
-                ] as const
-              ).map(([key, label]) => (
-                <label key={key}>
-                  {label}
-                  <input
-                    type="number"
-                    disabled={wholeMachine}
-                    name={key}
-                    min={1}
-                    max={data.capacity[key]}
-                    defaultValue={data.defaults[key]}
-                    required
-                  />
-                </label>
-              ))}
-            </details>
-            <p>
-              Disk space is used only as you fill it. You approve the workspace with your passkey before it is
-              created.
+              <p id="workspace-t3-help" className="help">
+                Any process can open an internet tunnel, ending this workspace’s egress-allowlist protection.
+                Use a dedicated T3 account for the fleet.{" "}
+                <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/t3-code.md#t3-connect-default-decision-68">
+                  Risk details
+                </a>{" "}
+                Uncheck to connect over SSH instead.
+              </p>
+            </div>
+            <p className="help">
+              Next: review the exact sizes in Approvals and sign with your passkey. Capacity is checked again.
+              The workspace is created stopped; start it when ready.
             </p>
+            {(data.defaults.size_gib < 1 || data.defaults.vcpu < 1 || data.defaults.memory_gib < 1) && (
+              <p role="alert">
+                Capacity is unavailable or insufficient. Check this machine’s storage and VM allocations, then
+                reopen this form to retry.
+              </p>
+            )}
             <button
               className="setup-primary"
-              disabled={busy || data.defaults.size_gib < 1 || data.workspace_status?.state === "unavailable"}
+              disabled={
+                busy ||
+                (wholeMachine && !data.whole_machine_available) ||
+                Boolean(data.whole_machine) ||
+                Boolean(data.availability_error) ||
+                status[index]?.isError ||
+                data.defaults.size_gib < 1 ||
+                data.defaults.vcpu < 1 ||
+                data.defaults.memory_gib < 1 ||
+                data.workspace_status?.state === "unavailable"
+              }
               type="submit"
             >
-              {busy ? "Preparing…" : "Create workspace"}
+              {busy ? "Preparing…" : "Prepare approval"}
             </button>
           </form>
         ) : step === "Start workspace" ? (
@@ -499,7 +642,9 @@ export function StartWork({
               ))}
           </>
         )}
-        {message && !message.startsWith("Ready") && <p role="status">{message}</p>}
+        {message && !message.startsWith("Ready") && (
+          <p role={step === "New workspace" ? "alert" : "status"}>{message}</p>
+        )}
       </section>
     ) : null;
   return (
