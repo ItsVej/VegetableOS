@@ -3280,7 +3280,7 @@ Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
   - Opus review: both axes found only the stale input-unit test assertion; corrected and full gate passed (115.68 s, 329 UI tests), satisfying the Spec clean condition. [Record](../reviews/p9/VOBP9T104.md).
   - Commit: `#VOBP9T104: Integrate Muse Code through the workspace broker`
 
-- [ ] #VOBP9T106 Accept Google consent metadata in Antigravity callbacks. Depends on #VOBP9T105 and #VOBP9T104.
+- [x] #VOBP9T106 Accept Google consent metadata in Antigravity callbacks. Depends on #VOBP9T105 and #VOBP9T104.
   - Fix the owner-reported callback POST rejection after Google consent: permit only Google consent metadata (`scope`, `authuser`, `prompt`, `hd`) and standard OAuth issuer metadata (`iss`) for Antigravity, alongside the required code and state.
   - Keep exact localhost origin/port/path, matching owner and nonce, expiry, unique code/state, single stdin delivery, successful child exit and verified host store. Claude and other providers retain their narrower callback schema. No callback value is logged or persisted; account sign-in does not widen model-route grants.
   - Evidence: a synthetic Google callback failed in the real callback/child/worker path before the fix, then passed. Reject wrong owner, state, duplicate code/state, wrong host/port/path, fragments and unknown parameters while retaining the valid session. Require full local gate and independent Opus review; [record](../reviews/p9/VOBP9T106.md).

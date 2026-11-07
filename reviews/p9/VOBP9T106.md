@@ -87,3 +87,37 @@ The original complete gate passed, exit 0, 151.38 s, all 329 UI tests:
 `/tmp/vegetableos-t106-check-r2.log`. The final gate including `iss` is running:
 `/tmp/vegetableos-t106-check-final.log`. No final gate pass or live authentication
 success is claimed until its result is observed.
+
+
+## Final validation and delivery
+
+The issuer follow-up is commit
+`fbfe2ed82d06d45b5c2ef90d42accd5b09330abd`. The final full gate including
+that fix passed, exit 0, 122.17 s, all 329 UI tests:
+`/tmp/vegetableos-t106-check-final.log`. The small Standards condition is met:
+`iss` is allowlisted, included in the real-child fixture, supported by primary
+Google discovery metadata and documented here. Final source-delivery verdict:
+**CLEAN REVIEW**. The Spec axis independently returned that verdict above;
+Standards explicitly made it conditional on these edits and the passing gate.
+No new independent recheck is claimed for the one-key follow-up.
+
+The ProBook isolated task `/home/lode/Projects/_agent-work/vegetableos/T106-callback`
+builds the exact veg-node-only runtime delta on the original T104 Docker compiler
+and dependency stage. Other source code, compiler, lockfile and build flags are
+unchanged. Built source `fbfe2ed8`; executable SHA-256
+`5b1eb8ce10ef875d5d83c0364a719e1a0da3c1cb2c8b8196ead2e72117cd52e2`.
+The vendor CLI is never executed on the host.
+
+A synthetic daemon comparison runs the actual old and fixed release executables
+inside a disposable container with no network, fake CLI and fake prepare/finish
+helper. The old daemon refuses the Google callback; the fixed daemon accepts it,
+reaches verified through its success/exit/finish gates, refuses unknown metadata
+and refuses replay. No real provider session, URL, code or credential is used.
+Log `/home/lode/.cache/vob-t106-deploy/daemon-smoke.log`.
+
+The temporary service hotfix uses a root-owned executable and an ExecStart-only
+unit drop-in, preserving the complete existing sandbox and finite TasksMax.
+It must acquire the shared login lock before service replacement, so it cannot
+interrupt owner consent. Deployment/PR metadata are completed before handoff.
+The base OS and signed beta.5 media stay at their published digest; the service
+hotfix is separately identified by this reviewed commit and executable checksum.
