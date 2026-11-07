@@ -7,7 +7,7 @@ import test from "node:test";
 
 test("provider sign-in preserves active adapter configuration and readiness", () => {
   for (const active of [true, false]) {
-    const root = mkdtempSync(join(homedir(), ".cache/veg-login-test-"));
+    const root = mkdtempSync(join(homedir(), "veg-login-test-"));
     try {
       const store = join(root, "store");
       const bin = join(root, "bin");
@@ -59,8 +59,7 @@ test("provider sign-in preserves active adapter configuration and readiness", ()
             });
         }
       }
-      assert.equal(readFileSync(calls, "utf8").includes("stop"), false);
-      assert.equal(readFileSync(calls, "utf8").includes("start"), false);
+      assert.doesNotMatch(readFileSync(calls, "utf8"), /\b(?:stop|start|restart)\b/);
       assert.equal(existsSync(ready), true);
     } finally {
       rmSync(root, { recursive: true, force: true });
