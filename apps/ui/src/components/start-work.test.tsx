@@ -714,6 +714,15 @@ it.each([true, false])("offers whole machine only on an empty machine: %s", asyn
               : {
                   ...setup,
                   whole_machine_available: empty,
+                  resource_availability: {
+                    size_gib: 180,
+                    vcpu: 6,
+                    memory_gib: 27,
+                    host_vcpu: 2,
+                    host_memory_gib: 5,
+                    total_vcpu: 8,
+                    total_memory_gib: 32,
+                  },
                   workspaces: empty ? [] : [{ name: "existing", state: "Stopped" }],
                 },
         ),
@@ -727,11 +736,18 @@ it.each([true, false])("offers whole machine only on an empty machine: %s", asyn
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
-    const option = screen.queryByRole("checkbox", { name: /Use the whole machine/ });
+    const option = screen.queryByRole("radio", { name: /Single workspace/ });
     if (empty) {
       expect(option).toBeVisible();
       fireEvent.click(option!);
-      expect(screen.getByLabelText("CPU cores")).toBeDisabled();
+      expect(screen.getByLabelText("CPU (vCPU)")).toBeDisabled();
+      expect(screen.getByRole("meter", { name: "CPU allocation" })).toHaveAttribute("value", "6");
+      expect(screen.getByRole("meter", { name: "Memory allocation" })).toHaveAttribute("max", "27");
+      fireEvent.click(screen.getByRole("radio", { name: /Custom size/ }));
+      fireEvent.change(screen.getByLabelText("CPU (vCPU)"), { target: { value: "3" } });
+      expect(screen.getByRole("meter", { name: "CPU allocation" })).toHaveAttribute("value", "3");
+      expect(screen.getByText("3 vCPU left after allocation")).toBeVisible();
+      fireEvent.click(option!);
       expect(screen.getByLabelText("Memory (GiB)")).toBeDisabled();
       expect(screen.getByLabelText("Workspace disk (GiB)")).toBeDisabled();
       fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
@@ -741,7 +757,7 @@ it.each([true, false])("offers whole machine only on an empty machine: %s", asyn
         JSON.parse(fetcher.mock.calls.find(([, opts]) => opts?.method === "POST")![1]!.body as string)
           .whole_machine,
       ).toBe(true);
-    } else expect(option).not.toBeInTheDocument();
+    } else expect(option).toBeDisabled();
   } finally {
     vi.unstubAllGlobals();
   }
@@ -768,7 +784,7 @@ it("names an interrupted whole-machine reservation and hides the option", async 
   );
   expect(await screen.findByText(/Whole machine: partial/)).toBeVisible();
   fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
-  expect(screen.queryByRole("checkbox", { name: /Use the whole machine/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("radio", { name: /Single workspace/ })).toBeDisabled();
 });
 
 it("preserves the device code and cancel action through a transient poll failure", async () => {
@@ -849,6 +865,45 @@ it("labels a resumed foreign provider login neutrally and keeps cancellation ava
     expect(screen.getByRole("button", { name: "Cancel sign-in" })).toBeEnabled();
     expect(screen.queryByText("Requesting your sign-in code…")).not.toBeInTheDocument();
     expect(screen.queryByRole("link", { name: /Open ChatGPT/ })).not.toBeInTheDocument();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("warns about a failed availability refresh and recovers without losing the name", async () => {
+  let unavailable = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) => {
+      if (path.endsWith("/start-work") && unavailable) return new Response("offline", { status: 503 });
+      return new Response(
+        JSON.stringify(
+          path === "/owner/nodes"
+            ? [{ node: "hub", name: "Hub", state: "Ready" }]
+            : path === "/owner/approvals"
+              ? []
+              : setup,
+        ),
+      );
+    }),
+  );
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StartWork />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
+    fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
+    unavailable = true;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh availability" }));
+    expect(await screen.findByText(/Could not refresh availability/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "Prepare approval" })).toBeDisabled();
+    unavailable = false;
+    fireEvent.click(screen.getByRole("button", { name: "Refresh availability" }));
+    await waitFor(() => expect(screen.queryByText(/Could not refresh availability/)).not.toBeInTheDocument());
+    expect(screen.getByLabelText("Workspace name")).toHaveValue("demo");
+    expect(screen.getByRole("button", { name: "Prepare approval" })).toBeEnabled();
   } finally {
     vi.unstubAllGlobals();
   }
