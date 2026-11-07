@@ -11,7 +11,9 @@ LimitCORE=0
 KillMode=control-group
 TimeoutStopSec=5
 MemoryMax=128M
-TasksMax=16
+# Go's provider login needs room for its runtime threads beside the Rust server,
+# timer/worker and bounded preparation helpers. Keep a finite per-service cap.
+TasksMax=64
 NoNewPrivileges=yes
 ProtectSystem=strict
 ReadWritePaths=/var/lib/vegetableos/cliproxyapi /run/vegetableos
