@@ -1,5 +1,6 @@
 # #VOBP9T105 — Provider sign-in startup thread headroom
 
+PR [#105](https://github.com/ItsVej/VegetableOS/pull/105).
 Branch `vob/p9/t105-antigravity-sign-in`, base
 `4f549bf441c00b46d28d8d005710a27aebe319f6`.
 Parent: GPT-6.1 Sol. PR and independent review pending.
@@ -132,3 +133,6 @@ and clearer inactive/busy error. Subsequent changes complete review metadata
 only. Final independent Spec verdict: **CLEAN REVIEW**. The Standards review's
 sole documentation blocker has been corrected by the parent; its original
 verdict and resolution are recorded above without claiming a new review.
+
+
+PR #105 is squash-merged to retain one delivered commit for this task.
