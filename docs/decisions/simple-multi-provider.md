@@ -24,7 +24,7 @@ management quota observations are available. Account sign-out currently removes
 all providers under the login lock and pauses the adapter, matching the button.
 It cannot undo accepted requests.
 
-The existing exact-model route approval adds `claude-sonnet-4-5-20250929` beside
+The existing model-route approval adds `claude-sonnet-4-5-20250929` beside
 `gpt-6.1-sol`; upgrading a live GPT-only route requires its normal passkey.
 The broker only forwards Messages to its fixed loopback adapter with a host-held
 key and fixed `anthropic-version: 2023-06-01`. Guest authorization is replaced;
@@ -82,12 +82,8 @@ The #VOBP9T97 launcher review uses the vendor's
   default; `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` preserves the old launcher behavior.
   Main-session `--model` still overrides `ANTHROPIC_MODEL`, so T3's picker is
   passed through unchanged.
-- The broker config validator in `crates/veg-broker/src/lib.rs` permits only
-  `veg_common::CLAUDE_MODEL` for Claude: `claude-sonnet-4-5-20250929`.
-  `deploy/cliproxyapi/config.json` enables Claude OAuth without model aliases;
-  it cannot widen that broker allowlist. Keep all defaults on that exact ID.
-  Upgrading the CLI removes the old-client warning; access to Opus 4.7 or any
-  newer model still requires a separately approved broker route change.
+- #VOBP9T99 extends that approved Claude route to every served Claude ID.
+  See the policy below; the old fixed ID remains the discovery fallback.
 
 Parent bench evidence is required: live Claude login on the installed image,
 a signed update and start/refresh, T3 SSH Claude provider turn invoking veg-mcp,
@@ -98,3 +94,51 @@ Legacy stored `first_party` token bindings and CI runner bindings remain restric
 to the default Codex model. The first-party issuance verb was removed with the Assistant.
 Legacy named Assistant/Rakazo bindings also retain their existing restriction. Model controls
 are host bindings, never claims based on the guest executable name.
+
+## Served Claude catalog (#VOBP9T99)
+
+Claude catalog access is an explicit `catalog_providers: ["claude"]` host-policy
+grant, included in the node-verified model-route passkey approval. Existing
+configurations without this field keep their exact model lists; neither an
+account sign-in nor a software update widens their access. Canopy offers an
+update and explains that the grant includes future Claude catalog additions.
+The founder's request, "All claude models sorted by latest version", defines
+the catalog behavior; enabling it still requires the owner's passkey.
+No owner-session API writes broker route policy.
+
+For each Claude request and guest model listing the broker reads the configured
+loopback adapter's authenticated `GET /v1/models`, with no proxies or redirects,
+a two-second deadline and a 64 KiB body bound. Only IDs in that live catalog
+intersected with the approved route are accepted. Failure or an empty catalog
+denies Claude, including the old fallback ID. The shape is ASCII
+`claude-[a-z0-9]+(?:[.-][a-z0-9]+)*`, at most 128 bytes; slashes, underscores,
+colons, uppercase and Unicode look-alikes are refused. No vendor names or
+arbitrary strings are added to the guest policy. The pin already excludes other
+OAuth providers with wildcards and leaves Claude/Codex enabled; no adapter
+configuration change is needed. This is adapter service availability, not a
+guarantee of subscription entitlement or successful generation.
+
+Claude IDs sort by numeric generation, minor, tier (opus > fable > sonnet > haiku > unknown),
+then date suffix, all descending; missing values are zero. Both `4-7` and `4.7` parse numerically. Date components
+are numbers >= 10000. Remaining ties use descending ASCII ID. Unversioned
+aliases follow versioned IDs. Other models
+retain their existing order before the Claude group. The root account inventory
+uses the same rule, so the hub API and Canopy preserve this order.
+
+Claude Code uses the first offered Claude ID for its main model, the newest
+served ID of each tier for its Opus/Fable/Sonnet/Haiku defaults, and newest Sonnet
+for subagents (falling back to the main model). Missing tiers use the nearest
+served tier in opus/fable/sonnet/haiku order, preferring the stronger tier on a
+tie; unknown tiers fall back to the main model. Discovery failure or no Claude
+retains the previous fixed Sonnet ID for offline defaults. Explicit CLI arguments
+still pass through. Pi discovers the same Claude
+catalog at launch, keeps Codex as its default, and retains its static fallback
+only on discovery failure. OpenCode stays on its existing Codex-only Responses
+configuration: adding Anthropic Messages would require a separate provider
+contract, not merely another model name in the OpenAI provider.
+
+Admission and usage are model-independent: no pricing/limit table is keyed by
+Claude ID. Existing byte, output, concurrency, revocation and usage rules apply
+to new IDs, including cache counters and streamed usage. CI, legacy first-party
+and named Assistant/Rakazo bindings remain restricted to the default Codex model.
+There is no automatic metered fallback or cross-node adapter relay.

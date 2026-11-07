@@ -497,3 +497,28 @@ untouched and the node reports a fixed diagnostic without owner data. Like runti
 delivery, failure is best-effort and never fences or aborts workspace start.
 Inspect the guest settings and retry the start after correcting the file. Existing
 T3 servers observe the settings change without a restart (parent's live verification).
+
+## Claude catalog acceptance (#VOBP9T99)
+
+After the signed update, sign into a Claude account in Canopy's Models page.
+Approve the model-route update with your passkey to grant access to the served
+Claude catalog, including future additions. Previous exact-model policies stay
+exact until that approval. Do not edit a route or expose
+the loopback adapter to a guest to work around discovery.
+
+Verify that Canopy and authenticated guest `GET /v1/models` show the actually
+served Claude IDs newest first under the
+[ordering policy](../decisions/simple-multi-provider.md#served-claude-catalog-vobp9t99).
+Check Claude Code main/tier/subagent defaults and Pi's model picker after
+workspace start/refresh. Exercise a newly offered model through T3, including a
+tool turn and streamed input/output/cache usage. Confirm explicit model
+selection still works; check whether the chosen model accepts the launcher's
+zero-thinking setting. Existing byte/output bounds still apply.
+
+Sign out or stop the adapter and confirm new Claude requests are denied and
+the guest listing loses Claude. The launcher's fallback does not authorize an
+unserved model. Check that a GPT-only route and CI token cannot use Claude
+before and after account sign-in, and that the route upgrade still requires
+a passkey. Repeat callback port isolation and other-node failure checks from
+the existing multi-provider acceptance procedure; local tests do not establish
+live account entitlement, OAuth behavior or containment.

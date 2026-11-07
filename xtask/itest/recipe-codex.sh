@@ -2,8 +2,8 @@
 # Appended to the full egress suite in its fresh disposable node/workspace.
 set -euo pipefail
 policy="/etc/vegetableos/egress/ubuntu-26.04-$version.json"
-# egress.sh restored the production 3.6.0 policy; catalog installation cannot alter it.
-[[ $version == 3.6.0 ]]
+# egress.sh restored the production 3.6.1 policy; catalog installation cannot alter it.
+[[ $version == 3.6.1 ]]
 before=$(sha256sum "$policy")
 nft_before=$(nft -s list ruleset | sha256sum)
 # Prove this is a catalog install, even when the default template includes Codex.

@@ -664,7 +664,7 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
           ? { workspace, extra_signed_parameter: "Inspect this value too" }
           : {
               broker_config:
-                '{"route":"subscription","task_limit":{"tokens":1000000,"requests":100},"day_limit":{"tokens":10000000,"requests":1000},"models":["gpt-6.1-sol","claude-sonnet-4-5-20250929"],"max_input_tokens":131072,"max_output_tokens":131072}',
+                '{"route":"subscription","task_limit":{"tokens":1000000,"requests":100},"day_limit":{"tokens":10000000,"requests":1000},"models":["gpt-6.1-sol","claude-sonnet-4-5-20250929"],"catalog_providers":["claude"],"max_input_tokens":131072,"max_output_tokens":131072}',
               previous_digest: "a".repeat(64),
               ...(kind === "model-route-create" ? { previous_state: "absent" } : {}),
             },
@@ -689,6 +689,7 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
     } else {
       expect(screen.getByText(/Turn on model routes for agents/)).toBeVisible();
       expect(screen.getByText(/Models:/)).toHaveTextContent("claude-sonnet-4-5-20250929");
+      expect(screen.getByText(/Claude catalog access:/)).toHaveTextContent("including future additions");
       expect(screen.getByText(/Per request:/)).toHaveTextContent(
         "131,072 input tokens and 131,072 output tokens",
       );
@@ -712,6 +713,8 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
 it.each([
   ["{", "Invalid broker configuration"],
   ["null", "Invalid broker limits"],
+  ['{"catalog_providers":["grok"]}', "Invalid broker limits"],
+  ['{"catalog_providers":["claude","claude"]}', "Invalid broker limits"],
   ['{"task_limit":{"tokens":-1}}', "Invalid broker limits"],
   ['{"task_limit":{"tokens":"100"}}', "Invalid broker limits"],
 ])("refuses invalid broker config %s before signing", async (broker_config, message) => {

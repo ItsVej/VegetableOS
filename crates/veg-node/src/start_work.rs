@@ -361,10 +361,11 @@ fn model_status(
         && running == Some(true)
         && config.is_some_and(|v| {
             v["models"] != json!([veg_common::DEFAULT_MODEL, veg_common::CLAUDE_MODEL])
+                || v["catalog_providers"] != json!(["claude"])
         })
     {
         return json!({"state":"in progress","update_required":true,
-            "reason":format!("Update model routes to {} and {} with your passkey.", veg_common::DEFAULT_MODEL, veg_common::CLAUDE_MODEL)});
+            "reason":format!("Update model routes to {} and every served Claude model with your passkey.", veg_common::DEFAULT_MODEL)});
     }
     chatgpt_status(running, legacy, signed_in)
 }
@@ -479,6 +480,7 @@ fn route_parameters(
     config["upstream"] = json!("http://127.0.0.1:8317");
     config["credential_file"] = json!("/var/lib/vegetableos/cliproxyapi/broker-key");
     config["models"] = json!([veg_common::DEFAULT_MODEL, veg_common::CLAUDE_MODEL]);
+    config["catalog_providers"] = json!(["claude"]);
     config["price_micros"] = json!(0);
     let mut parameters = BTreeMap::from([
         ("previous_digest".into(), previous_digest),
@@ -664,7 +666,7 @@ fn absent_route_has_exact_canonical_config_and_valid_broker_policy() {
         "upstream_total_seconds":1800,
         "route":"subscription","upstream":"http://127.0.0.1:8317",
         "credential_file":"/var/lib/vegetableos/cliproxyapi/broker-key",
-        "models":[veg_common::DEFAULT_MODEL,veg_common::CLAUDE_MODEL],"price_micros":0,
+        "models":[veg_common::DEFAULT_MODEL,veg_common::CLAUDE_MODEL],"catalog_providers":["claude"],"price_micros":0,
         "default_output_tokens":8192,"max_output_tokens":131_072,"max_input_tokens":131_072
     });
     assert_eq!(
@@ -983,6 +985,7 @@ fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
         veg_common::identity::digest_hex(bytes.as_bytes())
     );
     let new: Value = serde_json::from_str(&parameters["broker_config"]).unwrap();
+    assert_eq!(new["catalog_providers"], json!(["claude"]));
     assert_eq!(
         new["models"],
         json!([veg_common::DEFAULT_MODEL, veg_common::CLAUDE_MODEL])
@@ -1003,6 +1006,16 @@ fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
         expires: 100,
     };
     require_model_route(&op, &parameters).unwrap();
+    let mut no_catalog = new.clone();
+    no_catalog
+        .as_object_mut()
+        .unwrap()
+        .remove("catalog_providers");
+    let mut old_approval = op.clone();
+    old_approval
+        .parameters
+        .insert("broker_config".into(), no_catalog.to_string());
+    assert!(require_model_route(&old_approval, &parameters).is_err());
     assert!(
         require_model_route(
             &op,

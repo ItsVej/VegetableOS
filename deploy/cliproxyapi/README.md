@@ -1,5 +1,17 @@
 # Host-only CLIProxyAPI
 
+## Current multi-provider policy
+
+Decision 57 and [simple multi-provider delivery](../../docs/decisions/simple-multi-provider.md)
+supersede the historical Codex-only setup notes below. The checked v8 template
+allows Codex and Claude OAuth; other providers remain wildcard-excluded.
+The checker accepts the closed provider enum used by owner-session login.
+Claude model discovery uses authenticated loopback `/v1/models`; the broker
+intersects it with the approved route and validates IDs. The account inventory
+feeds Canopy with Claude models newest first. See the
+[T3 runbook](../../docs/runbooks/t3-code.md#claude-catalog-acceptance-vobp9t99)
+for required live acceptance. Credentials and management stay host-only.
+
 ## Provenance and pin
 
 Canonical upstream: [router-for-me/CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI).
