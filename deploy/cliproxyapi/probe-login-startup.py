@@ -1,8 +1,9 @@
 #!/usr/bin/python3
 """Owner-only live startup check. Starts/cancels OAuth; never completes consent.
 
-Preparation stops cliproxyapi.service and clears its ready marker. Models stay
-unavailable until sign-in completes and the route is activated. Run only during
+Preparation keeps an active adapter and its ready marker unchanged. If the
+adapter is already stopped, preparation clears readiness; models stay unavailable
+until sign-in completes and the route is activated. Run only during
 sign-in troubleshooting, with no other sign-in in progress. This does not enable or modify a model route. OAuth
 URLs/codes are kept only in memory and never printed or saved.
 """

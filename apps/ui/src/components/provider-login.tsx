@@ -117,7 +117,9 @@ export function ProviderLogin({
           </button>
         </div>
       )}
-      {login.state === "verified" && <p>Signed in. Model-route enablement still requires your passkey.</p>}
+      {login.state === "verified" && (
+        <p>Signed in. Connected models stay available. First-time connection setup requires your passkey.</p>
+      )}
       {["failed", "expired"].includes(login.state) && <p>Sign-in {login.state}. Start again.</p>}
       {message && <p role="status">{message}</p>}
       {pollMessage && <p role="status">{pollMessage}</p>}

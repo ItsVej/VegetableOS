@@ -15,13 +15,16 @@ if [ "$mode" != finish ]; then
 install -d -m 0700 "$root" "$root/auth"
 [ ! -L "$root" ]
 [ ! -L "$root/auth" ]
-systemctl stop cliproxyapi.service
+# A running adapter already has verified configuration. Signing into another
+# provider must not interrupt existing models or rewrite the live config.
+if ! systemctl is-active --quiet cliproxyapi.service; then
 rm -f "$root/ready"
 if [ ! -e "$root/broker-key" ]; then
   od -An -N32 -tx1 /dev/urandom | tr -d ' \n' > "$root/broker-key"
 fi
 key=$(cat "$root/broker-key")
 jq --arg key "$key" '.access["api-keys"] = [$key]' /usr/share/vegetableos/cliproxyapi/config.json > "$root/config.json"
+fi
 fi
 [ "$mode" != prepare ] || exit 0
 # Upstream returns exit 0 for some login failures: validate the store afterwards.
@@ -34,4 +37,4 @@ fi
 chmod 0600 "$root"/auth/*
 /usr/libexec/vegetableos-cliproxyapi-check
 touch "$root/ready"
-echo 'Sign-in store verified. Service remains stopped; follow the opt-in instructions.'
+echo 'Sign-in store verified. Existing model connections stay active; first-time connection setup requires the owner passkey.'

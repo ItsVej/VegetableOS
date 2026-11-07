@@ -18,6 +18,12 @@ decision 73 supersedes their model allowlists, quota and request-limit requireme
 Credentials, loopback-only transport, disabled management, revocation and sandbox
 requirements still apply.
 
+Provider sign-in preserves a running adapter and its verified configuration and
+ready marker. Existing models stay available while another account connects or
+its consent is cancelled. A stopped adapter keeps the original preparation flow;
+first-time model connection still needs the owner passkey. Sign-in does not start
+services or edit the approved broker route.
+
 ## Provenance and pin
 
 Canonical upstream: [router-for-me/CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI).
