@@ -219,14 +219,21 @@ export function Models() {
             {route.data.workspaces.map((w) => (
               <li key={w.name}>
                 <strong>{w.name}</strong>
-                <span>
-                  Claude Code:{" "}
-                  {w.claude_delivery === "ready"
-                    ? "Ready"
-                    : w.claude_delivery === "unavailable"
-                      ? "Unavailable"
-                      : "Not yet checked"}
-                </span>
+                {(
+                  [
+                    ["Claude Code", w.claude_delivery],
+                    ["Grok", w.grok_delivery],
+                  ] as const
+                ).map(([label, state]) => (
+                  <span key={label}>
+                    {label}:{" "}
+                    {state === "ready"
+                      ? "Ready"
+                      : state === "unavailable"
+                        ? "Unavailable"
+                        : "Not yet checked"}
+                  </span>
+                ))}
               </li>
             ))}
           </ul>

@@ -774,8 +774,8 @@ fn provision_start(project: &str, running: bool) -> Result<(), String> {
         // Guest provisioning calls systemctl; it needs the guest's own boot finished first.
         wait_guest_ready(project)?;
         crate::t3_access::provision(project)?;
-        crate::t3_runtime::provision(project);
         crate::workspace_clis::provision(project)?;
+        crate::t3_runtime::provision(project);
         crate::guest_mcp::provision(project)?;
         crate::instructions::provision(project)?;
         replaced = crate::task_token::start(project, running)?;
@@ -1798,10 +1798,13 @@ mod tests {
             assert_eq!(calls[1].0, "configure_network");
             assert_eq!(calls[2].0, "wait-guest-ready");
             assert_eq!(calls[3].0, "t3-provision");
-            assert_eq!(calls[4].0, "t3-provider-settings");
+            assert_eq!(calls[4].0, "workspace-clis");
+            assert_eq!(calls[4].1["cli"], "claude");
             assert_eq!(calls[5].0, "workspace-clis");
-            assert_eq!(calls[6].0, "workspace-mcp");
-            assert_eq!(calls[7].1["command"], "binding_live");
+            assert_eq!(calls[5].1["cli"], "grok");
+            assert_eq!(calls[6].0, "t3-provider-settings");
+            assert_eq!(calls[7].0, "workspace-mcp");
+            assert_eq!(calls[8].1["command"], "binding_live");
             assert_eq!(
                 calls
                     .iter()

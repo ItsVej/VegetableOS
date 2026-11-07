@@ -10,7 +10,7 @@ import sys
 
 # Only CLIs provisioned by VegetableOS belong here. Codex and claudeAgent are
 # T3 defaults and need no entry. Future provisioned drivers need one row.
-PROVIDERS = (("opencode", "/usr/local/bin/opencode"), ("pi", "/usr/local/bin/pi"))
+PROVIDERS = (("opencode", "/usr/local/bin/opencode"), ("pi", "/usr/local/bin/pi"), ("grok", "/usr/local/bin/grok"))
 MAX_BYTES = 1024 * 1024
 
 

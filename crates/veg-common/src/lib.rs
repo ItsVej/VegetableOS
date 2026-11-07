@@ -57,6 +57,8 @@ pub mod operator_access;
 pub const DEFAULT_MODEL: &str = "gpt-6.1-sol";
 /// Exact Claude model enabled by the T70 passkey-approved route.
 pub const CLAUDE_MODEL: &str = "claude-sonnet-4-5-20250929";
+/// Exact native Grok model; enabling it requires a new model-route approval.
+pub const GROK_MODEL: &str = "grok-4.7";
 
 pub mod instructions;
 pub mod workspace_access;

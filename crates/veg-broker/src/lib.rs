@@ -166,10 +166,10 @@ impl Config {
             || self.catalog_providers.len() > 1
             || self.catalog_providers.iter().any(|p| p != "claude")
             || self.models.is_empty()
-            || self
-                .models
-                .iter()
-                .any(|m| !id(m) || !(route::openai_model(m) || route::claude_model(m)))
+            || self.models.iter().any(|m| {
+                !id(m)
+                    || !(route::openai_model(m) || route::claude_model(m) || route::grok_model(m))
+            })
         {
             return Err("invalid host policy".into());
         }

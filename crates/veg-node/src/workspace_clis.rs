@@ -1,10 +1,13 @@
-//! Proprietary CLI artifacts stay node-local; no guest download or provider secret.
+//! Vendor CLI artifacts stay node-local; no guest download or provider secret.
 use std::io::Write;
 pub(crate) fn status(project: &str) -> &'static str {
+    delivery(project, "claude")
+}
+pub(crate) fn delivery(project: &str, name: &str) -> &'static str {
     let Ok(dir) = crate::snapshot::directory(project) else {
         return "unchecked";
     };
-    match std::fs::read_to_string(dir.join("claude-install.json")).as_deref() {
+    match std::fs::read_to_string(dir.join(format!("{name}-install.json"))).as_deref() {
         Ok("ready") => "ready",
         Ok("unavailable") => "unavailable",
         _ => "unchecked",
@@ -12,22 +15,36 @@ pub(crate) fn status(project: &str) -> &'static str {
 }
 pub(crate) fn provision(project: &str) -> Result<(), String> {
     crate::workspace::validate_name(project)?;
-    let installed = install(project).is_ok();
-    let state = if installed { "ready" } else { "unavailable" };
-    if let Ok(dir) = crate::snapshot::directory(project) {
-        crate::snapshot::durable(&dir, "claude-install.json", state.as_bytes())?;
-    }
-    if !installed {
-        eprintln!(
-            "Claude Code unavailable: node artifact or guest install failed; other agents remain available"
-        );
+    for (name, launcher) in [
+        (
+            "claude",
+            include_str!("../../../deploy/workspace-clis/claude-launch.py"),
+        ),
+        (
+            "grok",
+            include_str!("../../../deploy/workspace-clis/grok-launch.py"),
+        ),
+    ] {
+        let installed = install(project, name, launcher).is_ok();
+        let state = if installed { "ready" } else { "unavailable" };
+        if let Ok(dir) = crate::snapshot::directory(project) {
+            crate::snapshot::durable(&dir, &format!("{name}-install.json"), state.as_bytes())?;
+        }
+        if !installed {
+            eprintln!(
+                "{name} unavailable: node artifact or guest install failed; other agents remain available"
+            );
+        }
     }
     Ok(())
 }
-fn install(project: &str) -> Result<(), String> {
+fn install(project: &str, name: &str, launcher: &str) -> Result<(), String> {
     crate::workspace::validate_name(project)?;
     #[cfg(test)]
-    if let Some(result) = crate::panic::effect("workspace-clis", serde_json::json!(project)) {
+    if let Some(result) = crate::panic::effect(
+        "workspace-clis",
+        serde_json::json!({"workspace":project,"cli":name}),
+    ) {
         return result.map(|_| ());
     }
     let mut child = std::process::Command::new("/usr/bin/timeout")
@@ -37,7 +54,8 @@ fn install(project: &str) -> Result<(), String> {
             "/usr/bin/python3",
             "-I",
             "-c",
-            include_str!("../../../deploy/workspace-clis/claude-install.py"),
+            include_str!("../../../deploy/workspace-clis/install.py"),
+            name,
             project,
         ])
         .env_clear()
@@ -51,21 +69,21 @@ fn install(project: &str) -> Result<(), String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|_| "Claude installer unavailable")?;
+        .map_err(|_| "CLI installer unavailable")?;
     child
         .stdin
         .take()
-        .ok_or("Claude installer stdin unavailable")?
-        .write_all(include_str!("../../../deploy/workspace-clis/claude-launch.py").as_bytes())
-        .map_err(|_| "Claude installer unavailable")?;
+        .ok_or("CLI installer stdin unavailable")?
+        .write_all(launcher.as_bytes())
+        .map_err(|_| "CLI installer unavailable")?;
     if child
         .wait()
-        .map_err(|_| "Claude installer unavailable")?
+        .map_err(|_| "CLI installer unavailable")?
         .success()
     {
         Ok(())
     } else {
-        Err("Claude installation unavailable; verify node connectivity and artifact pin".into())
+        Err("CLI installation unavailable; verify node connectivity and artifact pin".into())
     }
 }
 
@@ -82,6 +100,7 @@ fn failed_install_is_visible_and_does_not_abort_workspace_provisioning() {
     });
     assert!(provision("demo").is_ok());
     assert_eq!(status("demo"), "unavailable");
+    assert_eq!(delivery("demo", "grok"), "unavailable");
     crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
     crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);

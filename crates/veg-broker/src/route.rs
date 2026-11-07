@@ -32,8 +32,17 @@ pub fn openai_model(model: &str) -> bool {
 /// Exact ASCII Claude namespace, bounded before consulting the live adapter.
 #[must_use]
 pub fn claude_model(model: &str) -> bool {
+    vendor_model(model, "claude-")
+}
+
+#[must_use]
+pub fn grok_model(model: &str) -> bool {
+    vendor_model(model, "grok-")
+}
+
+fn vendor_model(model: &str, prefix: &str) -> bool {
     model.len() <= 128
-        && model.strip_prefix("claude-").is_some_and(|suffix| {
+        && model.strip_prefix(prefix).is_some_and(|suffix| {
             suffix.split(['.', '-']).all(|part| {
                 !part.is_empty()
                     && part
@@ -76,6 +85,7 @@ pub fn claude_version(model: &str) -> (u64, u64, u8, u64, &str) {
 
 /// Exact model approvals remain exact. Only a separately signed catalog grant
 /// permits all served Claude IDs; signing in alone cannot expand a route.
+/// Grok remains exact-model and requires live availability, with no family grant.
 #[must_use]
 pub fn served_models(
     configured: &[String],
@@ -84,7 +94,7 @@ pub fn served_models(
 ) -> Vec<String> {
     let mut models: Vec<_> = configured
         .iter()
-        .filter(|m| !claude_model(m))
+        .filter(|m| !claude_model(m) && (!grok_model(m) || catalog.contains(m)))
         .cloned()
         .collect();
     let mut claude: Vec<_> = catalog
@@ -100,7 +110,7 @@ pub fn served_models(
 
 /// Fail closed on timeout, redirect, bad JSON or oversized responses. No cache:
 /// account removal is reflected at the next request, without restarting broker.
-pub fn claude_catalog(config: &Config, credential: &str) -> Result<Vec<String>> {
+pub fn model_catalog(config: &Config, credential: &str) -> Result<Vec<String>> {
     let base = subscription_origin(config)?.ok_or("subscription unavailable")?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .proxy(None)
@@ -127,7 +137,7 @@ pub fn claude_catalog(config: &Config, credential: &str) -> Result<Vec<String>> 
     Ok(data
         .iter()
         .filter_map(|item| item["id"].as_str())
-        .filter(|m| claude_model(m))
+        .filter(|m| claude_model(m) || grok_model(m))
         .map(str::to_owned)
         .collect())
 }

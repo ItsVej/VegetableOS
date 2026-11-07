@@ -7,20 +7,21 @@ test("Claude artifact verification rejects tampering and launcher uses only work
 import importlib.util, pathlib, tempfile, hashlib, os
 from unittest.mock import patch
 def module(name):
- spec=importlib.util.spec_from_file_location(name,'deploy/workspace-clis/claude-'+name+'.py')
+ spec=importlib.util.spec_from_file_location(name,'deploy/workspace-clis/'+('install.py' if name=='install' else 'claude-launch.py'))
  m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 m=module('install'); launch=module('launch')
-assert m.VERSION=='2.1.311' and m.SIZE==293776752
-assert m.SHA256=='86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be8489ada'
-assert '/2.1.311/linux-x64/claude' in m.URL
+pin=m.PINS['claude']
+assert pin['version']=='2.1.311' and pin['size']==293776752
+assert pin['sha256']=='86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be8489ada'
+assert '/2.1.311/linux-x64/claude' in pin['url']
 with tempfile.TemporaryDirectory() as directory:
  p=pathlib.Path(directory)/'artifact';p.write_bytes(b'fixture')
- with patch.object(m,'SIZE',7),patch.object(m,'SHA256',hashlib.sha256(b'fixture').hexdigest()):
-  m.verify(p)
-  p.write_bytes(b'tamper!')
-  try:m.verify(p)
-  except ValueError:pass
-  else:raise AssertionError('accepted corrupt artifact')
+ size=7; sha=hashlib.sha256(b'fixture').hexdigest()
+ m.verify(p,size,sha)
+ p.write_bytes(b'tamper!')
+ try:m.verify(p,size,sha)
+ except ValueError:pass
+ else:raise AssertionError('accepted corrupt artifact')
 os.environ['ANTHROPIC_API_KEY']='provider-secret'
 os.environ['CLAUDE_CODE_OAUTH_TOKEN']='provider-secret'
 env=launch.environment('workspace-capability')

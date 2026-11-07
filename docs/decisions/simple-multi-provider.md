@@ -39,7 +39,7 @@ Claude Code 2.1.311's native Linux x64 artifact is pinned to the vendor's
 [versioned manifest](https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/2.1.311/manifest.json)
 (size 293776752, SHA-256
 `86dc1fcc69498159eaf15f446613e847010f9036bfbbdffd4c49350be8489ada`, also
-in `deploy/workspace-clis/claude-install.py`). For #VOBP9T97, the official
+in `deploy/workspace-clis/install.py`). For #VOBP9T97, the official
 [stable pointer](https://storage.googleapis.com/claude-code-dist-86c565f3-f756-42ad-8dfa-d59b1c096819/claude-code-releases/stable)
 returned 2.1.311 on 2026-11-06; a separate scratch download matched both manifest
 fields (SHA-256 and byte count), without executing the binary. The node

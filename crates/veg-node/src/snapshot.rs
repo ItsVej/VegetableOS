@@ -313,6 +313,7 @@ fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
                 | "broker-tokens.json"
                 | "delivered-binding.json"
                 | "claude-install.json"
+                | "grok-install.json"
                 | CAPTURE_FREEZE
         ) {
             continue;
