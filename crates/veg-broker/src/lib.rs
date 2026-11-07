@@ -68,6 +68,7 @@ pub struct Config {
     pub price_micros: u64,
     pub max_output_tokens: u64,
     /// Maximum upstream input context, including host-injected instructions.
+    /// Legacy JSON name: maximum encoded request bytes, checked before dispatch.
     pub max_input_tokens: u64,
     #[serde(default = "default_output")]
     pub default_output_tokens: u64,
@@ -172,7 +173,8 @@ impl Config {
                     || !(route::openai_model(m)
                         || route::claude_model(m)
                         || route::grok_model(m)
-                        || route::gemini_model(m))
+                        || route::gemini_model(m)
+                        || route::muse_model(m))
             })
         {
             return Err("invalid host policy".into());

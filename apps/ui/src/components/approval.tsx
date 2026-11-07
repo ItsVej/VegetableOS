@@ -409,7 +409,7 @@ export function ApprovalScreen({
           )}
           {modelLimits && (
             <p>
-              Per request: up to {modelLimits.max_input_tokens.toLocaleString("en-US")} input tokens and{" "}
+              Per request: up to {modelLimits.max_input_tokens.toLocaleString("en-US")} input bytes and{" "}
               {modelLimits.max_output_tokens.toLocaleString("en-US")} output tokens. The exact configuration
               is under Technical details.
             </p>

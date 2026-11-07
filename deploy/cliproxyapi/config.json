@@ -25,7 +25,7 @@
       "vertex": ["*"],
       "antigravity": ["claude-*", "gpt-*", "grok-*", "o*"],
       "kimi": ["*"],
-      "meta": ["*"],
+      "meta": ["claude-*", "gpt-*", "gemini-*", "grok-*", "o*"],
       "gemini": ["*"],
       "gemini-interactions": ["*"],
       "devin": ["*"],

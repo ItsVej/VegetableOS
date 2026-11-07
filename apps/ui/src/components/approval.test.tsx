@@ -691,7 +691,7 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
       expect(screen.getByText(/Models:/)).toHaveTextContent("claude-sonnet-4-5-20250929");
       expect(screen.getByText(/Claude catalog access:/)).toHaveTextContent("including future additions");
       expect(screen.getByText(/Per request:/)).toHaveTextContent(
-        "131,072 input tokens and 131,072 output tokens",
+        "131,072 input bytes and 131,072 output tokens",
       );
       if (kind === "model-route-create")
         expect(

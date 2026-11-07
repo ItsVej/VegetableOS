@@ -38,6 +38,7 @@ export type Setup = {
         claude_delivery?: string;
         grok_delivery?: string;
         antigravity_delivery?: string;
+        muse_delivery?: string;
         state: string;
         size?: string | null;
         cpus?: string | null;

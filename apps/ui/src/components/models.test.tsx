@@ -24,7 +24,14 @@ it("lists hub accounts and models and removes accounts through the owner API", a
             : path.endsWith("/start-work")
               ? {
                   chatgpt: { state: "done" },
-                  workspaces: [{ name: "demo", claude_delivery: "ready", grok_delivery: "unavailable" }],
+                  workspaces: [
+                    {
+                      name: "demo",
+                      claude_delivery: "ready",
+                      grok_delivery: "unavailable",
+                      muse_delivery: "unavailable",
+                    },
+                  ],
                 }
               : path.endsWith("/remove")
                 ? { state: "signed-out" }
@@ -48,6 +55,7 @@ it("lists hub accounts and models and removes accounts through the owner API", a
   expect(await screen.findByText("Route active")).toBeVisible();
   expect(await screen.findByText("Claude Code: Ready")).toBeVisible();
   expect(await screen.findByText("Grok: Unavailable")).toBeVisible();
+  expect(await screen.findByText("Muse Code: Unavailable")).toBeVisible();
   fireEvent.change(screen.getByLabelText("Provider"), { target: { value: "claude" } });
   fireEvent.click(screen.getByRole("button", { name: "Sign in to Claude" }));
   await waitFor(() =>

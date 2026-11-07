@@ -1804,9 +1804,11 @@ mod tests {
             assert_eq!(calls[5].1["cli"], "grok");
             assert_eq!(calls[6].0, "workspace-clis");
             assert_eq!(calls[6].1["cli"], "antigravity");
-            assert_eq!(calls[7].0, "t3-provider-settings");
-            assert_eq!(calls[8].0, "workspace-mcp");
-            assert_eq!(calls[9].1["command"], "binding_live");
+            assert_eq!(calls[7].0, "workspace-clis");
+            assert_eq!(calls[7].1["cli"], "muse");
+            assert_eq!(calls[8].0, "t3-provider-settings");
+            assert_eq!(calls[9].0, "workspace-mcp");
+            assert_eq!(calls[10].1["command"], "binding_live");
             assert_eq!(
                 calls
                     .iter()

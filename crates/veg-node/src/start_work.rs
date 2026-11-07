@@ -319,7 +319,7 @@ fn list_workspaces(
             } else if disk.as_ref().is_none_or(|d| crate::workspace::validate_volume(d, name).is_err() || d["config"]["size"].as_str().is_none()) {
                 Some(format!("Workspace disk missing or invalid: repair or clean up on the machine with sudo veg-node workspace delete {name}."))
             } else { None };
-            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"delete_blocked_reason":delete_blocked_reason,"name":name,"whole_machine":crate::changes_vm::whole_machine(name).ok().flatten().is_some(),"t3_connect":crate::t3_connect::enabled(name),"mcp_delivery":crate::guest_mcp::status(name),"claude_delivery":crate::workspace_clis::status(name),"grok_delivery":crate::workspace_clis::delivery(name,"grok"),"antigravity_delivery":crate::workspace_clis::delivery(name,"antigravity"),"state":v["status"],
+            Some(json!({"repository_binding":crate::repository_binding::status_for(name,Some(v),Some(&services)),"delete_blocked_reason":delete_blocked_reason,"name":name,"whole_machine":crate::changes_vm::whole_machine(name).ok().flatten().is_some(),"t3_connect":crate::t3_connect::enabled(name),"mcp_delivery":crate::guest_mcp::status(name),"claude_delivery":crate::workspace_clis::status(name),"grok_delivery":crate::workspace_clis::delivery(name,"grok"),"antigravity_delivery":crate::workspace_clis::delivery(name,"antigravity"),"muse_delivery":crate::workspace_clis::delivery(name,"muse"),"state":v["status"],
             "size":disk.as_ref().map(|d| &d["config"]["size"]),
             "cpus":config["limits.cpu"],"memory":config["limits.memory"],
             "template":config["user.vegetableos.template"],"created_at":v["created_at"]}))
@@ -365,13 +365,15 @@ fn model_status(
                     veg_common::DEFAULT_MODEL,
                     veg_common::CLAUDE_MODEL,
                     veg_common::GROK_MODEL,
-                    veg_common::GEMINI_MODEL
+                    veg_common::GEMINI_MODEL,
+                    veg_common::MUSE_MODEL
                 ])
                 || v["catalog_providers"] != json!(["claude"])
+                || v["max_input_tokens"] != json!(veg_common::MODEL_REQUEST_BYTES)
         })
     {
         return json!({"state":"in progress","update_required":true,
-            "reason":format!("Update model routes to {} and every served Claude model, plus grok-4.7 through your hub xAI account and Gemini 3.8 Flash High through your hub Google account, with your passkey.", veg_common::DEFAULT_MODEL)});
+            "reason":format!("Update model routes to {} and every served Claude model, plus grok-4.7 through your hub xAI account and Gemini 3.8 Flash High through your hub Google account and Muse Wonder through your hub Meta account, with your passkey. The new approval allows input requests up to 1 MiB; existing limits stay in effect until you approve.", veg_common::DEFAULT_MODEL)});
     }
     chatgpt_status(running, legacy, signed_in)
 }
@@ -468,7 +470,7 @@ fn route_parameters(
             "upstream_total_seconds":1800,
             "default_output_tokens":8192,
             "max_output_tokens":131_072,
-            "max_input_tokens":131_072
+            "max_input_tokens":veg_common::MODEL_REQUEST_BYTES
         }),
     };
     if !config.is_object()
@@ -489,9 +491,14 @@ fn route_parameters(
         veg_common::DEFAULT_MODEL,
         veg_common::CLAUDE_MODEL,
         veg_common::GROK_MODEL,
-        veg_common::GEMINI_MODEL
+        veg_common::GEMINI_MODEL,
+        veg_common::MUSE_MODEL
     ]);
     config["catalog_providers"] = json!(["claude"]);
+    // This legacy-named field bounds encoded bytes. Changing it only here
+    // includes the new ceiling in the fresh passkey-bound operation; loading
+    // an existing broker configuration never raises its previously signed cap.
+    config["max_input_tokens"] = json!(veg_common::MODEL_REQUEST_BYTES);
     config["price_micros"] = json!(0);
     let mut parameters = BTreeMap::from([
         ("previous_digest".into(), previous_digest),
@@ -677,8 +684,8 @@ fn absent_route_has_exact_canonical_config_and_valid_broker_policy() {
         "upstream_total_seconds":1800,
         "route":"subscription","upstream":"http://127.0.0.1:8317",
         "credential_file":"/var/lib/vegetableos/cliproxyapi/broker-key",
-        "models":[veg_common::DEFAULT_MODEL,veg_common::CLAUDE_MODEL,veg_common::GROK_MODEL,veg_common::GEMINI_MODEL],"catalog_providers":["claude"],"price_micros":0,
-        "default_output_tokens":8192,"max_output_tokens":131_072,"max_input_tokens":131_072
+        "models":[veg_common::DEFAULT_MODEL,veg_common::CLAUDE_MODEL,veg_common::GROK_MODEL,veg_common::GEMINI_MODEL,veg_common::MUSE_MODEL],"catalog_providers":["claude"],"price_micros":0,
+        "default_output_tokens":8192,"max_output_tokens":131_072,"max_input_tokens":veg_common::MODEL_REQUEST_BYTES
     });
     assert_eq!(
         parameters,
@@ -742,6 +749,14 @@ fn route_binds_previous_bytes_and_retains_quotas() {
     let p = route_parameters(Some(a), 1).unwrap();
     let c: Value = serde_json::from_str(&p["broker_config"]).unwrap();
     assert!(c.get("task_limit").is_none());
+    assert_eq!(
+        c["max_input_tokens"],
+        json!(veg_common::MODEL_REQUEST_BYTES)
+    );
+    assert_eq!(
+        serde_json::from_slice::<Value>(a).unwrap()["max_input_tokens"],
+        1000
+    );
     assert_eq!(c["upstream"], "http://127.0.0.1:8317");
     let mut b = a.to_vec();
     b.push(b' ');
@@ -938,7 +953,7 @@ fn listing_includes_incomplete_stopped_workspaces_with_runtime_limits() {
     assert_eq!(rows.len(), 2);
     assert_eq!(
         rows[0],
-        json!({"repository_binding":{"state":"not connected"},"delete_blocked_reason":"Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete test. Deletion refuses isolation mismatches.","name":"test","whole_machine":false,"state":"Stopped","t3_connect":false,"mcp_delivery":"unchecked","claude_delivery":"unchecked","grok_delivery":"unchecked","antigravity_delivery":"unchecked","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
+        json!({"repository_binding":{"state":"not connected"},"delete_blocked_reason":"Workspace isolation or template metadata invalid: inspect on the machine and repair before using sudo veg-node workspace delete test. Deletion refuses isolation mismatches.","name":"test","whole_machine":false,"state":"Stopped","t3_connect":false,"mcp_delivery":"unchecked","claude_delivery":"unchecked","grok_delivery":"unchecked","antigravity_delivery":"unchecked","muse_delivery":"unchecked","size":"64GiB","cpus":"4","memory":"8GiB","template":"test-template","created_at":"2026-11-03T10:00:00Z"})
     );
     assert_eq!(rows[1]["name"], "partial");
     assert!(rows[1]["size"].is_null());
@@ -1003,10 +1018,15 @@ fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
             veg_common::DEFAULT_MODEL,
             veg_common::CLAUDE_MODEL,
             veg_common::GROK_MODEL,
-            veg_common::GEMINI_MODEL
+            veg_common::GEMINI_MODEL,
+            veg_common::MUSE_MODEL
         ])
     );
-    for key in ["max_output_tokens", "max_input_tokens", "epoch_day"] {
+    assert_eq!(
+        new["max_input_tokens"],
+        json!(veg_common::MODEL_REQUEST_BYTES)
+    );
+    for key in ["max_output_tokens", "epoch_day"] {
         assert_eq!(new[key], old[key]);
     }
     assert_eq!(
