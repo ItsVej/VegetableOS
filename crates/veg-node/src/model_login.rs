@@ -290,10 +290,14 @@ fn worker(
             "Codex device authentication successful!",
             "Claude authentication successful",
             "Antigravity authentication successful",
+            "Antigravity authentication successful!",
             "xAI authentication successful",
             "Meta authentication successful",
             "Kimi authentication successful!",
             "Kimi.ai authentication successful!",
+            // The pinned CLI's manual prompt has no newline; piped input is not echoed.
+            "Paste the Claude callback URL (or press Enter to keep waiting): Claude authentication successful",
+            "Paste the antigravity callback URL (or press Enter to keep waiting): Antigravity authentication successful",
         ]
         .contains(&text.trim())
         {
@@ -510,6 +514,27 @@ fn fake_children_require_success_exit_and_finish_and_ignore_stale_generation() {
         ),
         ("exit 0", true, 1, "failed", 0),
         (
+            "printf 'Paste the Claude callback URL (or press Enter to keep waiting): Antigravity authentication successful\\n'",
+            true,
+            1,
+            "failed",
+            0,
+        ),
+        (
+            "printf 'Not Claude authentication successful\\n'",
+            true,
+            1,
+            "failed",
+            0,
+        ),
+        (
+            "printf 'Paste the Claude callback URL (or press Enter to keep waiting): Codex device authentication successful!\\n'",
+            true,
+            1,
+            "failed",
+            0,
+        ),
+        (
             "printf 'Codex device authentication successful!\\n'",
             false,
             1,
@@ -639,23 +664,66 @@ fn provider_flags_urls_and_callbacks_are_closed_and_session_bound() {
 }
 
 #[test]
-fn claude_callback_positive_delivers_to_stdin_once_and_worker_verifies_success() {
-    let mut child = Command::new("/bin/sh").args(["-c", "read -r url; case \"$url\" in 'http://localhost:54545/callback?code=fixture&state=nonce') printf 'Claude authentication successful\\n';; *) exit 1;; esac"])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
-    let stdout = child.stdout.take().unwrap();
-    let login = Arc::new(Mutex::new(Login {
-        owner: "owner".into(),
-        provider: "claude".into(),
-        state: "waiting",
-        generation: 1,
-        callback_state: Some("nonce".into()),
-        deadline: Some(Instant::now() + TTL),
-        child: Some(child),
-        ..Login::default()
-    }));
-    let url = "http://localhost:54545/callback?code=fixture&state=nonce";
-    callback(&mut login.lock().unwrap(), "owner", url).unwrap();
-    assert!(callback(&mut login.lock().unwrap(), "owner", url).is_err());
-    worker(&login, 1, stdout, || true);
-    assert_eq!(login.lock().unwrap().state, "verified");
+fn callback_prompts_deliver_stdin_once_and_verify_success() {
+    for (provider, path, prompt, marker) in [
+        ("claude", "callback", "", "Claude authentication successful"),
+        (
+            "claude",
+            "callback",
+            "Paste the Claude callback URL (or press Enter to keep waiting): ",
+            "Claude authentication successful",
+        ),
+        (
+            "antigravity",
+            "oauth-callback",
+            "",
+            "Antigravity authentication successful",
+        ),
+        (
+            "antigravity",
+            "oauth-callback",
+            "Paste the antigravity callback URL (or press Enter to keep waiting): ",
+            "Antigravity authentication successful",
+        ),
+        (
+            "antigravity",
+            "oauth-callback",
+            "",
+            "Antigravity authentication successful!",
+        ),
+    ] {
+        let url = format!("http://localhost:54545/{path}?code=fixture&state=nonce");
+        let mut child = Command::new("/bin/sh")
+            .args([
+                "-c",
+                r#"printf '%s' "$1"; read -r url; [ "$url" = "$2" ] || exit 1; printf '%s\n' "$3""#,
+                "fixture",
+                prompt,
+                &url,
+                marker,
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let login = Arc::new(Mutex::new(Login {
+            owner: "owner".into(),
+            provider: provider.into(),
+            state: "waiting",
+            generation: 1,
+            callback_state: Some("nonce".into()),
+            deadline: Some(Instant::now() + TTL),
+            child: Some(child),
+            ..Login::default()
+        }));
+        callback(&mut login.lock().unwrap(), "owner", &url).unwrap();
+        assert!(callback(&mut login.lock().unwrap(), "owner", &url).is_err());
+        worker(&login, 1, stdout, || true);
+        assert_eq!(
+            login.lock().unwrap().state,
+            "verified",
+            "{provider}: {prompt}"
+        );
+    }
 }
