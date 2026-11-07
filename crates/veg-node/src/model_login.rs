@@ -186,7 +186,7 @@ fn callback(s: &mut Login, owner: &str, url: &str) -> Result<(), ()> {
                 !(v.starts_with("code=")
                     || v.starts_with("state=")
                     || s.provider == "antigravity"
-                        && ["scope=", "authuser=", "prompt=", "hd="]
+                        && ["scope=", "authuser=", "prompt=", "hd=", "iss="]
                             .iter()
                             .any(|key| v.starts_with(key)))
             })
@@ -702,7 +702,7 @@ fn callback_prompts_deliver_stdin_once_and_verify_success() {
     ] {
         for extra in [
             "",
-            "&scope=openid%20email&authuser=0&prompt=consent&hd=example.com",
+            "&scope=openid%20email&authuser=0&prompt=consent&hd=example.com&iss=https://accounts.google.com",
         ] {
             if provider != "antigravity" && !extra.is_empty() {
                 continue;

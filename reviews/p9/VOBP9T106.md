@@ -29,7 +29,7 @@ The plain callbacks preceding the metadata fixture passed in the same test.
 
 ## Fix and boundaries
 
-Allow only the four documented metadata fields, only for Antigravity. Continue
+Allow only the four documented Google metadata fields and the standard OAuth issuer metadata (`iss`), only for Antigravity. Continue
 to require exact localhost54545/oauth-callback, matching live owner/session nonce,
 unique nonempty code/state, no fragment, no other parameter and single-use
 stdin delivery. Claude retains its original narrow code/state schema. The child
@@ -52,3 +52,38 @@ owner acceptance. Deployment must preserve any active consent flow: check the
 shared login lock before replacing/restarting its daemon or rebooting. The
 owner may retry a still-valid URL containing only code/state as a temporary
 workaround; no authentication value should be pasted into chat.
+
+
+## Independent review and issuer follow-up
+
+Both axes reviewed immutable commit
+`1d24b08b4c9157244f365a25738dfd9511cd51ff`, base `1e252fa1`.
+Invocation: T3 Code `delegate_task`, provider `claudeAgent`, model
+`claude-opus-5-5`, `options: {effort: high}`; read-only, no checkout changes,
+remote actions or child agents. Skills: `code-review` Spec or Standards/smell
+criteria respectively, and `ponytail` full. No shell CLI invocation is claimed.
+
+Spec returned **"CLEAN REVIEW"**, with no blockers. It traced UI, hub, node and
+pinned upstream parsing, owner/nonce/code/origin/single-use gates, sibling Claude
+behavior and the real-child regression. It correctly left live owner URL shape,
+whitespace handling and token exchange unverified.
+
+Standards returned **"not clean yet. There is one blocker"**: add `iss`, a
+standard OAuth issuer response field that could still cause the same rejection.
+Its conclusion explicitly makes the review clean after that key, fixture and
+record are updated and the full gate passes. The parent made that small fix
+without commissioning another review.
+
+The parent found primary confirmation stronger than the review's third-party
+citation: Google's [discovery document](https://accounts.google.com/.well-known/openid-configuration)
+advertises `authorization_response_iss_parameter_supported: true` and issuer
+`https://accounts.google.com`. [RFC 9207](https://www.rfc-editor.org/rfc/rfc9207.html)
+defines that response parameter. The pinned child ignores it, like the other
+consent metadata; this adapter does not claim to implement RFC 9207 issuer
+validation. The selected provider, fixed exchange endpoint, callback path and
+live owner nonce remain bound. No model grant is widened.
+
+The original complete gate passed, exit 0, 151.38 s, all 329 UI tests:
+`/tmp/vegetableos-t106-check-r2.log`. The final gate including `iss` is running:
+`/tmp/vegetableos-t106-check-final.log`. No final gate pass or live authentication
+success is claimed until its result is observed.
