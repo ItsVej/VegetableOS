@@ -106,7 +106,7 @@ The ProBook isolated task `/home/lode/Projects/_agent-work/vegetableos/T106-call
 builds the exact veg-node-only runtime delta on the original T104 Docker compiler
 and dependency stage. Other source code, compiler, lockfile and build flags are
 unchanged. Built source `fbfe2ed8`; executable SHA-256
-`5b1eb8ce10ef875d5d83c0364a719e1a0da3c1cb2c8b8196ead2e72117cd52e2`.
+`96ab38c42f36e39f1683a3b38bf040859ee80e3daf16d329b95bc20a9f2a5f2e`.
 The vendor CLI is never executed on the host.
 
 A synthetic daemon comparison runs the actual old and fixed release executables
@@ -132,3 +132,32 @@ rollback. Exact override and executable hashes are retained in the local
 operational record; remove only the owned override when an image containing
 this source is deployed. The PR is squash merged to retain one delivered task
 commit.
+
+
+## Verified live hotfix (#VOBP9T107 provenance correction)
+
+T106 merged in PR #107 as `cb3e54b40fb29137cdef431a2395ba15fffa054f`.
+The initial artifact checksum in this record was mistakenly a Docker container
+ID. The pre-install checksum check rejected it before any service replacement.
+The executable then matched the builder's checksum file independently on the
+ProBook, db-xps-02 and the hub: `96ab38c42f36e39f1683a3b38bf040859ee80e3daf16d329b95bc20a9f2a5f2e`.
+This corrects provenance only; the reviewed and tested executable did not change.
+
+The hotfix is active on `veg-hub-01` (192.168.1.89), using the exact runtime path
+above. Installed root-owned ExecStart-only drop-in:
+`/etc/systemd/system/vegetableos-model-login.service.d/90-t106-callback.conf`,
+SHA-256 `ac71413cc98e63429d9c6c18c6ab09dea2935089b2030ac57be8787db3fb99ac`.
+The shared login flock was held before stopping the idle daemon and remains
+held through startup verification. No active consent was interrupted.
+The live RPC returned idle for a synthetic unrelated owner; no provider sign-in
+was started by the verification. TasksMax64, MemoryMax128MiB,
+ProtectSystem=strict, NoNewPrivileges=yes and an empty capability set remain.
+The runtime directory is outside the service's writable paths. No workspace
+restart or OS reboot was required, and no live Google code/token was inspected.
+
+Operational logs and artifact manifest are retained under
+`/home/lode/.cache/vob-t106-deploy` on db-xps-02. The signed beta.5 OS/media
+remain byte-for-byte unchanged; this separately identified service override
+must be removed by exact ownership hash when an image containing T106 is
+installed. The original `/usr/bin/veg-node` provides service rollback.
+Live owner token exchange and entitlement remain unverified.
