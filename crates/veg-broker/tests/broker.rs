@@ -355,7 +355,7 @@ fn host_policy_rejects_other_providers_and_non_loopback_origins() {
     for model in [
         "claude-Opus",
         "gpt-claude",
-        "gemini-pro",
+        "gemini-pro/unauthorized",
         "grok-4/unauthorized",
     ] {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
@@ -1015,6 +1015,172 @@ fn native_grok_needs_exact_approval_and_live_availability() {
                 .recv_timeout(std::time::Duration::from_millis(20))
                 .unwrap()
                 .is_none()
+        );
+    }
+}
+
+#[test]
+fn gemini_gateway_binds_native_high_model_strips_session_and_settles_usage() {
+    for stream in [false, true] {
+        gemini_gateway_roundtrip(
+            stream,
+            &serde_json::json!({"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"maxOutputTokens":10,"thinkingConfig":{"includeThoughts":true,"thinkingLevel":"high"}},"sessionId":"client-local-session"}),
+        );
+    }
+}
+
+// Run after the opt-in pinned runtime probe with --requests. Captures stay local:
+// do not redistribute the native runtime's instructions or schema text as fixtures.
+#[test]
+#[ignore = "requires local synthetic requests from the pinned Antigravity probe"]
+fn gemini_replays_real_native_file_mcp_cancel_and_resumed_requests() {
+    let file = std::env::var("VEG_AGY_NATIVE_REQUESTS").unwrap();
+    let bytes = std::fs::read(file).unwrap();
+    assert!(bytes.len() < 2_000_000);
+    let requests: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(requests.len(), 5);
+    assert!(
+        requests
+            .iter()
+            .any(|body| body.to_string().contains("functionResponse"))
+    );
+    assert!(
+        requests
+            .iter()
+            .any(|body| body.to_string().contains("thoughtSignature"))
+    );
+    for body in requests {
+        gemini_gateway_roundtrip(true, &body);
+    }
+}
+
+fn gemini_gateway_roundtrip(stream: bool, body: &serde_json::Value) {
+    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+    let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let mut config = Config::test(dir.path());
+    config.models.push(veg_common::GEMINI_MODEL.into());
+    config.max_input_tokens = 131_072;
+    config.max_output_tokens = 131_072;
+    config.upstream = Some(format!("http://{}", upstream.server_addr()));
+    let secret = dir.path().join("key");
+    std::fs::write(&secret, "HOST-ONLY-SECRET").unwrap();
+    std::fs::set_permissions(&secret, std::fs::Permissions::from_mode(0o600)).unwrap();
+    config.credential_file = Some(secret);
+    let shared = Arc::new(Mutex::new(
+        Broker::open_owned(config.clone(), owner(dir.path())).unwrap(),
+    ));
+    let token = shared.lock().unwrap().issue("ws", "task", 60).unwrap();
+    std::thread::scope(|s| {
+        s.spawn(||{
+            let catalog=upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();assert_eq!(catalog.url(),"/v1/models");
+            catalog.respond(tiny_http::Response::from_string(serde_json::json!({"data":[{"id":veg_common::GEMINI_MODEL}]}).to_string())).unwrap();
+            let mut request=upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
+            let expected=format!("/v1beta/models/{}:{}",veg_common::GEMINI_MODEL,if stream{"streamGenerateContent?alt=sse"}else{"generateContent"});assert_eq!(request.url(),expected);
+            assert!(request.headers().iter().any(|h|h.field.equiv("Authorization")&&h.value.as_str()=="Bearer HOST-ONLY-SECRET"));
+            assert!(!request.headers().iter().any(|h|h.value.as_str().contains(&token)));
+            let mut bytes=String::new();request.as_reader().read_to_string(&mut bytes).unwrap();let forwarded:serde_json::Value=serde_json::from_str(&bytes).unwrap();
+            assert!(forwarded.get("sessionId").is_none());assert!(forwarded.get("model").is_none());assert_eq!(forwarded["generationConfig"]["maxOutputTokens"],body["generationConfig"]["maxOutputTokens"]);
+            let value=serde_json::json!({"candidates":[{"content":{"role":"model","parts":[{"text":"HOST-ONLY-SECRET hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"thoughtsTokenCount":1,"totalTokenCount":6}});
+            let response=if stream{format!("data: {value}\n\n")}else{value.to_string()};request.respond(tiny_http::Response::from_string(response)).unwrap();
+        });
+        let body = body.to_string();
+        let path = format!(
+            "/v1beta/models/gemini-3.8-flash:{}",
+            if stream {
+                "streamGenerateContent?alt=sse"
+            } else {
+                "generateContent"
+            }
+        );
+        let (status, body) = send_data(&shared, &token, &path, &body);
+        assert_eq!(status, 200);
+        assert!(body.contains("hello"));
+        assert!(!body.contains("HOST-ONLY-SECRET"));
+    });
+    let ledger = veg_common::ledger::Ledger::open_owned(
+        &config.state_dir.join("ledger.sqlite"),
+        owner(dir.path()),
+    )
+    .unwrap();
+    assert!(
+        ledger
+            .records_for_actor("broker")
+            .unwrap()
+            .iter()
+            .any(|r| matches!(
+                r.data,
+                veg_common::ledger::Payload::Usage {
+                    tokens: Some(6),
+                    ..
+                }
+            ))
+    );
+}
+
+#[test]
+fn gemini_requires_exact_grant_live_catalog_and_text_tools_only() {
+    for mode in [
+        "unapproved",
+        "unserved",
+        "outage",
+        "media",
+        "hosted",
+        "state",
+        "protocol",
+        "unknown",
+    ] {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let mut config = Config::test(dir.path());
+        if mode != "unapproved" {
+            config.models.push(veg_common::GEMINI_MODEL.into());
+        }
+        config.upstream = Some(format!("http://{}", upstream.server_addr()));
+        let key = dir.path().join("key");
+        std::fs::write(&key, "HOST-ONLY-SECRET").unwrap();
+        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
+        config.credential_file = Some(key);
+        let shared = Arc::new(Mutex::new(
+            Broker::open_owned(config, owner(dir.path())).unwrap(),
+        ));
+        let token = shared.lock().unwrap().issue("ws", "task", 60).unwrap();
+        let mut body = serde_json::json!({"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"maxOutputTokens":10,"thinkingConfig":{"thinkingLevel":"high"}}});
+        let mut path = "/v1beta/models/gemini-3.8-flash:generateContent";
+        match mode {
+            "media" => {
+                body["contents"][0]["parts"] =
+                    serde_json::json!([{"inlineData":{"data":"AA","mimeType":"image/png"}}]);
+            }
+            "hosted" => body["tools"] = serde_json::json!([{"googleSearch":{}}]),
+            "state" => body["cachedContent"] = serde_json::json!("server-cache"),
+            "unknown" => body["newCapability"] = serde_json::json!(true),
+            "protocol" => {
+                path = "/v1/responses";
+                body = serde_json::json!({"model":veg_common::GEMINI_MODEL,"input":"hello","max_output_tokens":10});
+            }
+            _ => (),
+        }
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                if ["unserved","outage","protocol"].contains(&mode) {
+                    let request=upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
+                    assert_eq!(request.url(),"/v1/models");
+                    let response=if mode=="outage" {tiny_http::Response::from_string("unavailable").with_status_code(503)} else {tiny_http::Response::from_string(serde_json::json!({"data":[{"id":if mode=="unserved" {"gemini-3.8-flash-low"} else {veg_common::GEMINI_MODEL}}]}).to_string())};
+                    request.respond(response).unwrap();
+                }
+            });
+            assert_eq!(
+                send_data(&shared, &token, path, &body.to_string()).0,
+                if mode == "outage" { 503 } else { 400 },
+                "{mode}"
+            );
+        });
+        assert!(
+            upstream
+                .recv_timeout(std::time::Duration::from_millis(20))
+                .unwrap()
+                .is_none(),
+            "denied {mode} reached inference"
         );
     }
 }

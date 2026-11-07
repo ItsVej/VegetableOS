@@ -23,7 +23,7 @@
     "excluded-models": {
       "aistudio": ["*"],
       "vertex": ["*"],
-      "antigravity": ["*"],
+      "antigravity": ["claude-*", "gpt-*", "grok-*", "o*"],
       "kimi": ["*"],
       "meta": ["*"],
       "gemini": ["*"],

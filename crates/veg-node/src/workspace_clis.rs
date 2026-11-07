@@ -24,6 +24,10 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
             "grok",
             include_str!("../../../deploy/workspace-clis/grok-launch.py"),
         ),
+        (
+            "antigravity",
+            include_str!("../../../deploy/workspace-clis/antigravity-launch.py"),
+        ),
     ] {
         let installed = install(project, name, launcher).is_ok();
         let state = if installed { "ready" } else { "unavailable" };
@@ -50,7 +54,7 @@ fn install(project: &str, name: &str, launcher: &str) -> Result<(), String> {
     let mut child = std::process::Command::new("/usr/bin/timeout")
         .args([
             "--signal=KILL",
-            "300",
+            if name == "antigravity" { "600" } else { "300" },
             "/usr/bin/python3",
             "-I",
             "-c",
@@ -101,6 +105,7 @@ fn failed_install_is_visible_and_does_not_abort_workspace_provisioning() {
     assert!(provision("demo").is_ok());
     assert_eq!(status("demo"), "unavailable");
     assert_eq!(delivery("demo", "grok"), "unavailable");
+    assert_eq!(delivery("demo", "antigravity"), "unavailable");
     crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
     crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);

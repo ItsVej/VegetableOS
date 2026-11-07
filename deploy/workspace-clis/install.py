@@ -25,6 +25,16 @@ PINS = {
         'binary_sha256': 'b702950aa5827d855e493278ab6215a4e0f5bceb5bba6c6243a9f55cdd143b0a',
         'notice': 'Grok Build 1.0.77. xAI. Package licence: Apache-2.0; fetched directly at runtime, not redistributed by VegetableOS. Source: https://github.com/xai-org/grok-build\n',
     },
+    'antigravity': {
+        'version': '1.4.1', 'size': 336170339,
+        'sha256': '2e37012ceb2a5c7fc7309b6e6596234fb637ee3c62a5199f65d4cbe777871384',
+        'url': 'https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.4.1-linux-x86_64.zip',
+        'binary_size': 930826753,
+        'binary_sha256': '57e7c4c505fdc8787993d4ff868274f44fd7aa4e4c82cf424fece3bf6c487643',
+        'harness_size': 131187512,
+        'harness_sha256': '5ba6f2f24faffa6bceaf9344871ccc8624ebeccb27a7d0d45a9ffdda851d72c7',
+        'notice': 'Google Antigravity ACP 1.4.1. Copyright Google. Proprietary runtime fetched directly from Google; not redistributed by VegetableOS. https://antigravity.google/\n',
+    },
 }
 
 
@@ -72,8 +82,8 @@ def artifact(cache, pin):
     return path
 
 
-GUEST_INSTALL = r'''
-import hashlib, io, os, subprocess, sys, tarfile
+GUEST_COMMON = r'''
+import hashlib, io, os, shutil, stat, subprocess, sys, tarfile, tempfile, zipfile
 from pathlib import Path
 def directory(path):
  fd=os.open('/',os.O_RDONLY|os.O_DIRECTORY)
@@ -83,6 +93,9 @@ def directory(path):
   child=os.open(part,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW,dir_fd=fd)
   os.close(fd); fd=child
  return fd
+'''
+
+GUEST_INSTALL = GUEST_COMMON + r'''
 payload=sys.stdin.buffer.read(PIN['size']+1)
 if len(payload)!=PIN['size'] or hashlib.sha256(payload).hexdigest()!=PIN['sha256']: raise ValueError('artifact mismatch')
 notice=PIN['notice']+'SHA256: '+PIN['sha256']+'\n'
@@ -103,7 +116,11 @@ try:
    # Decode only in the VM, as ubuntu, into a pre-opened destination. Bounded
    # output and a second digest check precede making the executable visible.
    code="const fs=require('node:fs'),z=require('node:zlib');const b=fs.readFileSync(0);if(b.length!=="+str(PIN['compressed_size'])+")process.exit(1);fs.writeFileSync(1,z.brotliDecompressSync(b,{maxOutputLength:"+str(PIN['binary_size'])+"}));"
-   subprocess.run(['/home/ubuntu/.volta/tools/image/node/24.19.0/bin/node','-e',code],input=payload,stdout=stream,stderr=subprocess.DEVNULL,user=1000,group=1000,extra_groups=[],check=True,timeout=60)
+   # Keep the ubuntu decoder's writable fd away from the final root-owned file.
+   with tempfile.TemporaryFile() as decoded:
+    subprocess.run(['/home/ubuntu/.volta/tools/image/node/24.19.0/bin/node','-e',code],input=payload,stdout=decoded,stderr=subprocess.DEVNULL,user=1000,group=1000,extra_groups=[],check=True,timeout=60)
+    if os.fstat(decoded.fileno()).st_size!=PIN['binary_size']: raise ValueError('decoded size')
+    decoded.seek(0);shutil.copyfileobj(decoded,stream,1048576)
   else: stream.write(payload)
   stream.flush(); os.fsync(stream.fileno()); stream.seek(0)
   if os.fstat(stream.fileno()).st_size!=PIN.get('binary_size',PIN['size']) or hashlib.file_digest(stream,'sha256').hexdigest()!=PIN.get('binary_sha256',PIN['sha256']): raise ValueError('executable mismatch')
@@ -123,6 +140,88 @@ for path,name,content,mode in [('/usr/local/bin',NAME,LAUNCHER,0o755),('/usr/sha
 '''
 
 
+GUEST_INSTALL_ANTIGRAVITY = GUEST_COMMON + r'''
+# Spool the large archive to a private file; neither native executable is
+# buffered in memory, and ZIP members never choose filesystem destinations.
+version_dir='/usr/local/libexec/antigravity-'+PIN['version']
+fd=directory(version_dir)
+staged=[]
+# Reclaim only this installer's known, root-owned staging names after a killed
+# install. Never remove files belonging to a live process or an unknown name.
+for entry in os.listdir(fd):
+ for prefix in ('.server.par-', '.localharness_external-', '.launch.py-'):
+  suffix=entry.removeprefix(prefix)
+  if suffix==entry or not suffix.isdecimal():continue
+  info=os.stat(entry,dir_fd=fd,follow_symlinks=False)
+  if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid():continue
+  try:os.kill(int(suffix),0)
+  except ProcessLookupError:os.unlink(entry,dir_fd=fd)
+def stage(source,name,size,digest):
+ temporary='.'+name+'-'+str(os.getpid())
+ out=os.open(temporary,os.O_RDWR|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o755,dir_fd=fd)
+ staged.append(temporary)
+ with os.fdopen(out,'w+b') as output:
+  remaining=size+1
+  while remaining:
+   block=source.read(min(1048576,remaining))
+   if not block:break
+   output.write(block);remaining-=len(block)
+  output.flush();os.fsync(output.fileno());output.seek(0)
+  if os.fstat(output.fileno()).st_size!=size or hashlib.file_digest(output,'sha256').hexdigest()!=digest:raise ValueError('runtime member mismatch')
+ return temporary
+try:
+ with tempfile.TemporaryFile() as archive:
+  remaining=PIN['size']+1;digest=hashlib.sha256()
+  while remaining:
+   block=sys.stdin.buffer.read(min(1048576,remaining))
+   if not block:break
+   archive.write(block);digest.update(block);remaining-=len(block)
+  if archive.tell()!=PIN['size'] or digest.hexdigest()!=PIN['sha256']:raise ValueError('archive mismatch')
+  archive.seek(0)
+  with zipfile.ZipFile(archive) as bundle:
+   if {i.filename for i in bundle.infolist()}!={'agy_acp_server.par','localharness_external'} or len(bundle.infolist())!=2:raise ValueError('archive members')
+   outputs=[]
+   for name,target,size,digest in [('agy_acp_server.par','server.par',PIN['binary_size'],PIN['binary_sha256']),('localharness_external','localharness_external',PIN['harness_size'],PIN['harness_sha256'])]:
+    info=bundle.getinfo(name)
+    if info.file_size!=size or not stat.S_ISREG(info.external_attr>>16) or info.flag_bits&1:raise ValueError('invalid ZIP member')
+    with bundle.open(info) as source:outputs.append((stage(source,target,size,digest),target))
+   for temporary,target in outputs:os.rename(temporary,target,src_dir_fd=fd,dst_dir_fd=fd)
+ source=io.BytesIO(LAUNCHER.encode());data=LAUNCHER.encode()
+ temporary=stage(source,'launch.py',len(data),hashlib.sha256(data).hexdigest())
+ os.rename(temporary,'launch.py',src_dir_fd=fd,dst_dir_fd=fd);os.fsync(fd)
+finally:
+ for temporary in staged:
+  try:os.unlink(temporary,dir_fd=fd)
+  except FileNotFoundError:pass
+ os.close(fd)
+notice=PIN['notice']+'Archive SHA256: '+PIN['sha256']+'\n'
+with tempfile.TemporaryDirectory(prefix='veg-agy-notices-') as work, tempfile.TemporaryFile() as output:
+  os.chown(work,1000,1000)
+  result=subprocess.run([version_dir+'/server.par','--uid=','--notices'],user=1000,group=1000,extra_groups=[],env={'HOME':work,'TMPDIR':work,'PATH':'/usr/bin:/bin'},cwd=work,stdout=output,stderr=subprocess.DEVNULL,timeout=60)
+  if result.returncode!=0 or not 0<os.fstat(output.fileno()).st_size<=16777216:raise ValueError('runtime notices unavailable')
+  output.seek(0);notice+='\n'+output.read(16777217).decode('utf-8')
+fd=directory('/usr/share/doc/vegetableos/antigravity')
+try:
+ temporary='.NOTICE-'+str(os.getpid())
+ out=os.open(temporary,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o644,dir_fd=fd)
+ with os.fdopen(out,'w') as output:output.write(notice)
+ os.rename(temporary,'NOTICE',src_dir_fd=fd,dst_dir_fd=fd)
+finally:
+ try:os.unlink(temporary,dir_fd=fd)
+ except FileNotFoundError:pass
+ os.close(fd)
+fd=directory('/usr/local/bin')
+temporary='.agy-link-'+str(os.getpid())
+try:
+ os.symlink(version_dir+'/launch.py',temporary,dir_fd=fd)
+ os.rename(temporary,'agy_acp_server.par',src_dir_fd=fd,dst_dir_fd=fd);os.fsync(fd)
+finally:
+ try:os.unlink(temporary,dir_fd=fd)
+ except FileNotFoundError:pass
+ os.close(fd)
+'''
+
+
 def install(name, project, launcher):
     pin = PINS[name]
     if not project or len(project) > 48 or any(c not in 'abcdefghijklmnopqrstuvwxyz0123456789-' for c in project):
@@ -130,6 +229,11 @@ def install(name, project, launcher):
     if len(launcher.encode()) > 65536 or not launcher.startswith('#!/usr/bin/python3\n'):
         raise ValueError('invalid launcher')
     probe = "import hashlib,pathlib; p=pathlib.Path('/usr/local/libexec/"+name+"'); w=pathlib.Path('/usr/local/bin/"+name+"'); assert not p.is_symlink() and p.is_file() and p.stat().st_size=="+str(pin.get('binary_size',pin['size']))+"; assert hashlib.file_digest(p.open('rb'),'sha256').hexdigest()=="+repr(pin.get('binary_sha256',pin['sha256']))+"; assert not w.is_symlink() and w.read_text()=="+repr(launcher)
+    if name=='antigravity':
+        directory='/usr/local/libexec/antigravity-'+pin['version']
+        probe="import hashlib,pathlib,os; root=pathlib.Path("+repr(directory)+"); w=pathlib.Path('/usr/local/bin/agy_acp_server.par'); assert w.is_symlink() and os.readlink(w)==str(root/'launch.py'); assert (root/'launch.py').read_text()=="+repr(launcher)
+        for filename,size,digest in [('server.par',pin['binary_size'],pin['binary_sha256']),('localharness_external',pin['harness_size'],pin['harness_sha256'])]:
+            probe+="; p=root/"+repr(filename)+"; assert not p.is_symlink() and p.is_file() and p.stat().st_size=="+str(size)+"; assert hashlib.file_digest(p.open('rb'),'sha256').hexdigest()=="+repr(digest)
     if subprocess.run(['/usr/bin/incus','exec','ws-'+project,'--','/usr/bin/python3','-I','-c',probe],timeout=30,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode == 0:
         return
     cache = Path('/var/lib/vegetableos/workspace-clis')
@@ -140,9 +244,9 @@ def install(name, project, launcher):
     with os.fdopen(lock,'w') as lease:
         fcntl.flock(lease,fcntl.LOCK_EX)
         path=artifact(cache,pin)
-    script='PIN='+repr(pin)+'\nNAME='+repr(name)+'\nLAUNCHER='+repr(launcher)+'\n'+GUEST_INSTALL
+    script='PIN='+repr(pin)+'\nNAME='+repr(name)+'\nLAUNCHER='+repr(launcher)+'\n'+(GUEST_INSTALL_ANTIGRAVITY if name=='antigravity' else GUEST_INSTALL)
     with path.open('rb') as payload:
-        subprocess.run(['/usr/bin/incus','exec','ws-'+project,'--','/usr/bin/python3','-I','-c',script],stdin=payload,check=True,timeout=120,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        subprocess.run(['/usr/bin/incus','exec','ws-'+project,'--','/usr/bin/python3','-I','-c',script],stdin=payload,check=True,timeout=240 if name=='antigravity' else 120,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
 
 if __name__ == '__main__':

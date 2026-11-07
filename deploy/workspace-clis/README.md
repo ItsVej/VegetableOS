@@ -1,7 +1,7 @@
 # Host-fetched workspace CLIs
 
 The node fetches reviewed runtime artifacts into its private cache when a
-workspace starts. `install.py` handles Claude and Grok, records availability
+workspace starts. `install.py` handles Claude, Grok and Antigravity, records availability
 separately, and skips repeat delivery only when the executable and launcher
 match. Installation failure leaves other clients available. No vendor executable
 is run on the host or baked into a redistributed image. The host image embeds
@@ -68,3 +68,94 @@ register it. Verify T3 readiness and a native Grok streamed tool turn through th
 broker, plus usage and expiry/cancellation. A missing account, missing approval,
 failed artifact verification or unavailable model must stay visibly unavailable.
 The local probe does not establish subscription entitlement or real usage.
+
+## Antigravity (#VOBP9T103)
+
+Google's ACP **1.4.1** runtime is fetched from its
+[versioned archive](https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.4.1-linux-x86_64.zip).
+It is proprietary and runtime-only: no vendor binary or extracted source is
+redistributed in the image or template.
+
+- Archive: `336170339` bytes; SHA-256 `2e37012ceb2a5c7fc7309b6e6596234fb637ee3c62a5199f65d4cbe777871384`.
+- `agy_acp_server.par`: `930826753` bytes; SHA-256 `57e7c4c505fdc8787993d4ff868274f44fd7aa4e4c82cf424fece3bf6c487643`.
+- `localharness_external`: `131187512` bytes; SHA-256 `5ba6f2f24faffa6bceaf9344871ccc8624ebeccb27a7d0d45a9ffdda851d72c7`.
+
+The installer requires exactly those two regular ZIP members, streams them to
+fixed root-owned destinations, and verifies both before publication. It runs
+the runtime's `--notices` command only as ubuntu inside the VM and retains its
+notices under `/usr/share/doc/vegetableos/antigravity`. Vendor code never runs on
+the node. Allow disk space for the roughly 1 GiB runtime and its temporary PAR
+unpacking. The launcher and companion harness share a version directory because
+T3 checks that the companion exists beside the selected real executable path.
+
+The pinned runtime supports a custom gateway. Its extracted gateway/auth sources
+and a real local probe establish that plain HTTP to the isolated broker is
+accepted. Google's [gateway documentation](https://docs.cloud.google.com/gemini/enterprise/docs/ai-developer-tools/connect-enterprise-gateway)
+describes the upstream feature; VegetableOS uses its own broker and the hub's
+subscription adapter, not a Cloud billing or API-key route.
+
+T3 0.1.6 eagerly requests `oauth-personal` and cannot select `gateway`. The
+launcher changes only ACP `authenticate` parameters to `methodId: gateway` and
+passes the native response unchanged. All other ACP lines, including T3's MCP
+definitions, pass through as opaque bytes within the guest; they are not logged,
+written by the adapter, or sent to the host control plane. The broker capability
+is supplied through the child's gateway environment. No Google token, browser
+sign-in, API key, or successful-authentication response is fabricated.
+
+A private gateway profile beneath T3's `GEMINI_HOME` retains native conversation
+history for session resume. It does not replace T3's own auth profile. Direct
+launch uses `~/.veg-antigravity`. Only skill and instruction links are inherited;
+OAuth settings and global MCP credentials are not copied. T3 supplies its own
+disposable `TMPDIR` for native unpacking. Native stdout is passed directly to T3.
+An explicit owner binary override or disabled provider entry is preserved.
+
+The only default grant is exact `gemini-3.8-flash-high`, added through a fresh
+node-verified model-route passkey. The native runtime sends the base
+`gemini-3.8-flash` plus `thinkingLevel: high`; the broker binds that combination
+to the exact approved high model and forwards its canonical high-model path.
+Both approval and a matching live hub catalog entry are required. CI remains
+Codex-only. The adapter permits Antigravity Gemini models, excludes its Claude,
+GPT and Grok routes, and keeps direct Google API/Vertex providers excluded.
+
+Only Genai text and client function tools are accepted on bounded
+`generateContent` and `streamGenerateContent` paths. Media, hosted Google tools,
+server caches, arbitrary query parameters and unknown request fields are
+refused. Client tool arguments/results and JSON schemas remain opaque data.
+Client-local `sessionId` is removed before forwarding. Usage counts input,
+output and thinking without double-counting cached input. A stream needs a
+Gemini finish reason and complete EOF; later usage frames are retained. Missing
+or inconsistent usage remains unknown. Revocation and disconnect use the
+existing broker watchdog and settlement path.
+
+Run `node --test scripts/workspace-antigravity.test.mjs` for fixture extraction,
+digest refusal and auth/profile checks. The opt-in native probe is:
+
+```sh
+TMPDIR="$HOME/.cache/agy-probe" python3 deploy/workspace-clis/probe-antigravity.py \
+  --binary /path/to/agy_acp_server.par --harness /path/to/localharness_external
+```
+
+Create that private temporary directory first. The probe verifies the exact
+native pins and exercises initialize, T3 eager-auth compatibility, the native
+high model, file and MCP tool/result turns, streaming, cancellation and T3 `session/resume` with a follow-up turn against
+synthetic local Genai responses. It uses no provider account. Live Antigravity
+subscription entitlement, Google sign-in on the hub, owner passkey approval and
+a real T3 fleet turn remain separate deployment acceptance checks.
+
+To replay actual native request bodies through the broker's local HTTP test,
+add `--requests /private/path/native-requests.json` to the probe. That optional
+file is created with mode 0600 and contains only this synthetic session's wire
+requests. Keep it local: native instructions and tool schemas are not repository
+fixtures or redistributed artifacts. Then run:
+
+```sh
+VEG_AGY_NATIVE_REQUESTS=/private/path/native-requests.json \
+  cargo test -p veg-broker --test broker gemini_replays_real_native -- --ignored
+```
+
+This reuses the ordinary broker roundtrip assertions: exact high-model route,
+validated native payloads, host key injection, guest-capability exclusion,
+redaction and usage settlement. The native probe also passed in an isolated
+Linux network namespace with only loopback enabled, including file/MCP tools,
+cancellation and resumed prompting. That does not replace actual fleet firewall
+or subscription acceptance.

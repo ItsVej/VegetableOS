@@ -314,6 +314,7 @@ fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
                 | "delivered-binding.json"
                 | "claude-install.json"
                 | "grok-install.json"
+                | "antigravity-install.json"
                 | CAPTURE_FREEZE
         ) {
             continue;

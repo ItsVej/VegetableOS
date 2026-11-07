@@ -10,6 +10,12 @@ use std::{
 use tiny_http::{Header, Response, StatusCode};
 use veg_common::ledger::RuleCode;
 pub type Shared = Arc<Mutex<Broker>>;
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wire {
+    OpenAi,
+    Messages,
+    Gemini,
+}
 const MAX_BODY: u64 = 1_048_576;
 const MAX_EVENT: u64 = 4_194_304;
 fn header(r: &Request, name: &'static str) -> String {
@@ -247,11 +253,21 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         }
         return Ok(());
     }
+    let gemini = crate::gemini::Request::parse(&path);
     let anthropic = path == "/v1/messages";
+    let wire = if gemini.is_some() {
+        Wire::Gemini
+    } else if anthropic {
+        Wire::Messages
+    } else {
+        Wire::OpenAi
+    };
     let models = path == "/v1/models" && request.method() == &tiny_http::Method::Get;
     if !(models
         || request.method() == &tiny_http::Method::Post
-            && ["/v1/chat/completions", "/v1/responses", "/v1/messages"].contains(&path.as_str()))
+            && (gemini.is_some()
+                || ["/v1/chat/completions", "/v1/responses", "/v1/messages"]
+                    .contains(&path.as_str())))
     {
         shared
             .lock()
@@ -280,57 +296,14 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     } else {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     };
+    let request_model = gemini
+        .as_ref()
+        .map_or_else(
+            || body["model"].as_str().unwrap_or(""),
+            |g| g.effective_model(&body),
+        )
+        .to_owned();
     let config = shared.lock().map_err(|_| "lock")?.config.clone();
-    // Only approved dynamic routes discover models; catalog failures deny Claude/Grok.
-    let catalog = if (config
-        .models
-        .iter()
-        .any(|m| crate::route::claude_model(m) || crate::route::grok_model(m))
-        || config.catalog_providers.iter().any(|p| p == "claude"))
-        && (models
-            || text_only(&body)
-                && body["model"]
-                    .as_str()
-                    .is_some_and(|m| crate::route::claude_model(m) || crate::route::grok_model(m)))
-    {
-        let credential = shared.lock().map_err(|_| "lock")?.credential();
-        if let Ok(catalog) = credential.and_then(|key| crate::route::model_catalog(&config, &key)) {
-            catalog
-        } else if models {
-            // A dynamic catalog outage must not hide independently approved GPT models.
-            Vec::new()
-        } else {
-            shared
-                .lock()
-                .map_err(|_| "lock")?
-                .deny(&task, RuleCode::PolicyDenied)?;
-            reply(request, 503, "models paused: subscription unavailable");
-            return Ok(());
-        }
-    } else {
-        Vec::new()
-    };
-    let served_models = crate::route::served_models(
-        &config.models,
-        &catalog,
-        config.catalog_providers.iter().any(|p| p == "claude"),
-    );
-    let max = if path == "/v1/responses" {
-        body["max_output_tokens"].as_u64()
-    } else {
-        body["max_completion_tokens"]
-            .as_u64()
-            .or_else(|| body["max_tokens"].as_u64())
-    };
-    let max = if models {
-        Some(0)
-    } else {
-        max.or(Some(if path == "/v1/responses" {
-            config.max_output_tokens
-        } else {
-            config.default_output_tokens.min(config.max_output_tokens)
-        }))
-    };
     let allowed = [
         "system",
         "thinking",
@@ -363,35 +336,87 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         "seed",
         "user",
     ];
-    if !models
-        && (bytes.len() as u64 > config.max_input_tokens
-            || !body
-                .as_object()
-                .is_some_and(|o| o.keys().all(|k| allowed.contains(&k.as_str())))
-            || !text_only(&body)
-            || (anthropic
-                && (!body["model"]
-                    .as_str()
-                    .is_some_and(|m| m.starts_with("claude-"))
-                    || !["", "2023-06-01"]
+    let valid_body = if gemini.is_some() {
+        crate::gemini::valid(&body)
+    } else {
+        body.as_object()
+            .is_some_and(|o| o.keys().all(|k| allowed.contains(&k.as_str())))
+            && text_only(&body)
+            && (!anthropic
+                || (crate::route::claude_model(&request_model)
+                    && ["", "2023-06-01"]
                         .contains(&header(&request, "anthropic-version").as_str())))
-            || (body["model"].as_str().is_some_and(crate::route::grok_model)
-                && path != "/v1/responses")
-            || body.get("store").is_some_and(|v| v != false)
-            || body.get("include").is_some_and(|v| {
-                !v.as_array()
+            && body.get("store").is_none_or(|v| v == false)
+            && body.get("include").is_none_or(|v| {
+                v.as_array()
                     .is_some_and(|a| a.iter().all(|v| v == "reasoning.encrypted_content"))
             })
-            || !served_models
-                .iter()
-                .any(|m| Some(m.as_str()) == body["model"].as_str())
+            && body.get("n").is_none_or(|v| v == 1)
+            && body.get("stream").is_none_or(Value::is_boolean)
+    };
+    // Only approved dynamic routes discover models; catalog failures deny subscription-only models.
+    let catalog = if (config.models.iter().any(|m| {
+        crate::route::claude_model(m)
+            || crate::route::grok_model(m)
+            || crate::route::gemini_model(m)
+    }) || config.catalog_providers.iter().any(|p| p == "claude"))
+        && (models
+            || valid_body
+                && (crate::route::claude_model(&request_model)
+                    || crate::route::grok_model(&request_model)
+                    || crate::route::gemini_model(&request_model)))
+    {
+        let credential = shared.lock().map_err(|_| "lock")?.credential();
+        if let Ok(catalog) = credential.and_then(|key| crate::route::model_catalog(&config, &key)) {
+            catalog
+        } else if models {
+            // A dynamic catalog outage must not hide independently approved GPT models.
+            Vec::new()
+        } else {
+            shared
+                .lock()
+                .map_err(|_| "lock")?
+                .deny(&task, RuleCode::PolicyDenied)?;
+            reply(request, 503, "models paused: subscription unavailable");
+            return Ok(());
+        }
+    } else {
+        Vec::new()
+    };
+    let served_models = crate::route::served_models(
+        &config.models,
+        &catalog,
+        config.catalog_providers.iter().any(|p| p == "claude"),
+    );
+    let max = if gemini.is_some() {
+        body["generationConfig"]["maxOutputTokens"].as_u64()
+    } else if path == "/v1/responses" {
+        body["max_output_tokens"].as_u64()
+    } else {
+        body["max_completion_tokens"]
+            .as_u64()
+            .or_else(|| body["max_tokens"].as_u64())
+    };
+    let max = if models {
+        Some(0)
+    } else {
+        max.or(Some(if path == "/v1/responses" {
+            config.max_output_tokens
+        } else {
+            config.default_output_tokens.min(config.max_output_tokens)
+        }))
+    };
+    if !models
+        && (bytes.len() as u64 > config.max_input_tokens
+            || !valid_body
+            || (crate::route::grok_model(&request_model) && path != "/v1/responses")
+            || (crate::route::gemini_model(&request_model) != gemini.is_some())
+            || !served_models.contains(&request_model)
             || !shared
                 .lock()
                 .map_err(|_| "lock")?
-                .model_allowed(&token, body["model"].as_str().unwrap_or(""))
-            || max.is_none_or(|n| n == 0 || n > config.max_output_tokens)
-            || body.get("n").is_some_and(|n| n != 1)
-            || body.get("stream").is_some_and(|s| !s.is_boolean()))
+                .model_allowed(&token, &request_model)
+            || max.is_none_or(|n| n == 0 || n > config.max_output_tokens))
     {
         shared
             .lock()
@@ -474,8 +499,12 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         );
         return Ok(());
     };
-    let stream = body["stream"] == true;
-    if path == "/v1/responses" {
+    let stream = gemini.as_ref().map_or(body["stream"] == true, |g| g.stream);
+    if gemini.is_some() {
+        body["generationConfig"]["maxOutputTokens"] = json!(max);
+        // Client-local attribution is not upstream conversation state.
+        body.as_object_mut().ok_or("body")?.remove("sessionId");
+    } else if path == "/v1/responses" {
         body["max_output_tokens"] = json!(max);
         body.as_object_mut().ok_or("body")?.remove("max_tokens");
         body.as_object_mut()
@@ -515,8 +544,11 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         reply(request, 503, "upstream unavailable");
         return Ok(());
     };
+    let upstream_path = gemini
+        .as_ref()
+        .map_or_else(|| path.clone(), |g| g.upstream_path(&request_model));
     let mut outbound = agent
-        .post(format!("{}{path}", base.trim_end_matches('/')))
+        .post(format!("{}{upstream_path}", base.trim_end_matches('/')))
         .header("Content-Type", "application/json");
     if anthropic {
         outbound = outbound.header("anthropic-version", "2023-06-01");
@@ -579,7 +611,8 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
             secret: credential,
             completed: false,
             anthropic_input: None,
-            anthropic,
+            wire,
+            gemini_finished: false,
         };
         let h = Header::from_bytes("Content-Type", "text/event-stream").map_err(|()| "header")?;
         request
@@ -597,7 +630,14 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
             return Err("upstream body too large".into());
         }
         let mut v: Value = serde_json::from_slice(&data).map_err(|_| "upstream json")?;
-        guard.usage = if anthropic {
+        if wire == Wire::Gemini && (v.get("error").is_some() || !crate::gemini::finished(&v)) {
+            guard.finish()?;
+            reply(request, 503, "models paused: subscription unavailable");
+            return Ok(());
+        }
+        guard.usage = if wire == Wire::Gemini {
+            crate::gemini::usage(&v)
+        } else if anthropic {
             anthropic_usage(&v)
         } else {
             usage(&v)
@@ -646,7 +686,8 @@ struct Events<R: Read> {
     secret: String,
     completed: bool,
     anthropic_input: Option<u64>,
-    anthropic: bool,
+    wire: Wire,
+    gemini_finished: bool,
 }
 impl<R: Read> Read for Events<R> {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
@@ -687,6 +728,11 @@ impl<R: Read> Read for Events<R> {
                     return Err(io::Error::other("event too large"));
                 }
                 if n == 0 {
+                    if size == 0 && self.wire == Wire::Gemini && self.gemini_finished {
+                        self.guard.finish().map_err(io::Error::other)?;
+                        self.completed = true;
+                        return Ok(0);
+                    }
                     return Err(io::Error::other("incomplete stream"));
                 }
                 let line = line.trim_end_matches(['\r', '\n']);
@@ -704,12 +750,15 @@ impl<R: Read> Read for Events<R> {
                 }
             }
             if data == "[DONE]" {
+                if self.wire == Wire::Gemini {
+                    return Err(io::Error::other("invalid Gemini terminal event"));
+                }
                 self.guard.finish().map_err(io::Error::other)?;
                 self.completed = true;
             } else if !data.is_empty() {
                 let mut v: Value =
                     serde_json::from_str(&data).map_err(|_| io::Error::other("invalid event"))?;
-                if self.anthropic {
+                if self.wire == Wire::Messages {
                     if v["type"] == "message_start" {
                         self.anthropic_input = anthropic_input(&v["message"]["usage"]);
                     } else if v["type"] == "message_delta" {
@@ -718,19 +767,29 @@ impl<R: Read> Read for Events<R> {
                             .and_then(|n| n.checked_add(v["usage"]["output_tokens"].as_u64()?));
                     }
                 }
-                if !self.anthropic
+                if self.wire == Wire::OpenAi
                     && let Some(n) = usage(&v)
                 {
                     self.guard.usage = Some(n);
                 }
-                let completed = [
-                    "response.completed",
-                    "response.incomplete",
-                    "response.failed",
-                ]
-                .iter()
-                .any(|t| v["type"] == *t)
-                    || (self.anthropic && v["type"] == "message_stop");
+                if self.wire == Wire::Gemini {
+                    if v.get("error").is_some() {
+                        return Err(io::Error::other("upstream stream error"));
+                    }
+                    self.gemini_finished |= crate::gemini::finished(&v);
+                    if v.get("usageMetadata").is_some() {
+                        self.guard.usage = crate::gemini::usage(&v);
+                    }
+                }
+                let completed = self.wire == Wire::OpenAi
+                    && [
+                        "response.completed",
+                        "response.incomplete",
+                        "response.failed",
+                    ]
+                    .iter()
+                    .any(|t| v["type"] == *t)
+                    || (self.wire == Wire::Messages && v["type"] == "message_stop");
                 redact(&mut v, &self.secret);
                 data = v.to_string();
                 if completed {
@@ -871,6 +930,63 @@ pub(crate) fn tenant_node(
 #[cfg(test)]
 mod review_tests {
     use super::*;
+    #[test]
+    #[allow(clippy::unwrap_used)]
+    fn gemini_eof_requires_terminal_preserves_late_usage_and_honors_revocation() {
+        use std::os::unix::fs::MetadataExt;
+        let terminal = "data: {\"candidates\":[{\"finishReason\":\"STOP\"}]}\n\n";
+        let usage = "data: {\"usageMetadata\":{\"promptTokenCount\":2,\"candidatesTokenCount\":3,\"thoughtsTokenCount\":1,\"totalTokenCount\":6}}\n\n";
+        for (data, success, revoked) in [
+            (format!("{terminal}{usage}"), true, false),
+            (usage.to_owned(), false, false),
+            ("data: [DONE]\n\n".to_owned(), false, false),
+            (
+                "data: {\"type\":\"response.completed\"}\n\n".to_owned(),
+                false,
+                false,
+            ),
+            (terminal.trim_end().to_owned(), false, false),
+            (format!("{terminal}{usage}"), false, true),
+        ] {
+            let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+            let meta = dir.path().metadata().unwrap();
+            let mut broker =
+                Broker::open_owned(crate::Config::test(dir.path()), (meta.uid(), meta.gid()))
+                    .unwrap();
+            let token = broker.issue("ws", "task", 60).unwrap();
+            let id = broker.begin_request(&token, "ws", "task").unwrap();
+            if revoked {
+                broker.revoke(&token).unwrap();
+            }
+            let shared = Arc::new(Mutex::new(broker));
+            let mut events = Events {
+                upstream: BufReader::new(Cursor::new(data)),
+                token,
+                pending: Cursor::new(Vec::new()),
+                guard: UsageRecord {
+                    shared: shared.clone(),
+                    id,
+                    usage: None,
+                    rejected: false,
+                    done: false,
+                },
+                secret: String::new(),
+                completed: false,
+                anthropic_input: None,
+                wire: Wire::Gemini,
+                gemini_finished: false,
+            };
+            assert_eq!(events.read_to_end(&mut Vec::new()).is_ok(), success);
+            drop(events);
+            let broker = shared.lock().unwrap();
+            assert!(broker.requests.is_empty());
+            assert_eq!(
+                broker.workspace_usage.get("ws").map_or(0, |u| u.tokens),
+                if success { 6 } else { 0 }
+            );
+        }
+    }
+
     #[test]
     #[allow(clippy::unwrap_used)]
     fn failed_watchdog_spawn_replies_503_records_usage_and_workspace_slot() {

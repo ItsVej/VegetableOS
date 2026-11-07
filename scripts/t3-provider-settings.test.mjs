@@ -54,6 +54,21 @@ with tempfile.TemporaryDirectory() as root:
     settings.write_text(json.dumps(owner))
     merge(home, providers)
     assert stat.S_IMODE(settings.stat().st_mode) == 0o640, 'special mode bits must not be copied'
+    agy = (('antigravity', str(executable)),)
+    settings.write_text('{}')
+    merge(home, agy)
+    entry = json.loads(settings.read_text())['providerInstances']['antigravity']
+    assert entry == {'driver':'antigravity','enabled':True,'config':{'binaryPath':'/usr/local/bin/agy_acp_server.par'}}
+    entry['config']['binaryPath'] = '/owner/agy'
+    settings.write_text(json.dumps({'providerInstances':{'antigravity':entry}}))
+    before = settings.read_bytes()
+    merge(home, agy)
+    assert settings.read_bytes() == before, 'owner binary override must win'
+    entry['enabled'] = False
+    settings.write_text(json.dumps({'providerInstances':{'antigravity':entry}}))
+    before = settings.read_bytes()
+    merge(home, agy)
+    assert settings.read_bytes() == before, 'Antigravity opt-out must win'
     def refused():
         try:
             merge(home, providers)

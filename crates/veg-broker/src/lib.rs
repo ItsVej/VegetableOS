@@ -14,6 +14,7 @@ use std::{
 use veg_common::ledger::{DecisionOutcome, Ledger, Payload, ReservationRoute, RuleCode, Trust};
 pub mod egress;
 pub mod frontend;
+mod gemini;
 pub mod proxy;
 pub mod route;
 pub mod tenant;
@@ -168,7 +169,10 @@ impl Config {
             || self.models.is_empty()
             || self.models.iter().any(|m| {
                 !id(m)
-                    || !(route::openai_model(m) || route::claude_model(m) || route::grok_model(m))
+                    || !(route::openai_model(m)
+                        || route::claude_model(m)
+                        || route::grok_model(m)
+                        || route::gemini_model(m))
             })
         {
             return Err("invalid host policy".into());

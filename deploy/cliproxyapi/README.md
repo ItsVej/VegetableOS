@@ -4,7 +4,9 @@
 
 Decision 57 and [simple multi-provider delivery](../../docs/decisions/simple-multi-provider.md)
 supersede the historical Codex-only setup notes below. The checked v8 template
-allows Codex, Claude and xAI; other providers remain wildcard-excluded.
+allows Codex, Claude, xAI and Antigravity Gemini; Antigravity Claude/GPT/Grok
+routes and direct Google API/Vertex providers remain excluded. Other providers
+stay wildcard-excluded.
 Grok model requests require the separate, exact passkey-approved broker model
 grant and a matching live catalog entry; account sign-in alone grants no access.
 The checker accepts the closed provider enum used by owner-session login.

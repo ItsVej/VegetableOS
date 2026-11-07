@@ -142,3 +142,16 @@ Claude ID. Existing byte, output, concurrency, revocation and usage rules apply
 to new IDs, including cache counters and streamed usage. CI, legacy first-party
 and named Assistant/Rakazo bindings remain restricted to the default Codex model.
 There is no automatic metered fallback or cross-node adapter relay.
+
+
+## Antigravity gateway (#VOBP9T103)
+
+The native Antigravity ACP runtime uses its custom-gateway authentication with
+only the workspace broker capability. T3's eager personal-auth method is adapted
+locally to gateway authentication; the native response is preserved. Google
+OAuth and real model credentials stay on the hub. The exact
+`gemini-3.8-flash-high` grant requires a new model-route passkey and live catalog
+availability. Legacy grants remain unchanged. Direct Google API/Vertex paths,
+media, hosted tools and server-side state stay refused; there is no metered
+fallback. See the [runtime contract](../../deploy/workspace-clis/README.md#antigravity-vobp9t103)
+for pins, the narrow Genai wire and validation limits.

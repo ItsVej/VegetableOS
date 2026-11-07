@@ -223,6 +223,7 @@ export function Models() {
                   [
                     ["Claude Code", w.claude_delivery],
                     ["Grok", w.grok_delivery],
+                    ["Antigravity", w.antigravity_delivery],
                   ] as const
                 ).map(([label, state]) => (
                   <span key={label}>
