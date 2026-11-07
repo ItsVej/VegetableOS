@@ -44,6 +44,18 @@ class Harness(unittest.TestCase):
             self.assertNotEqual(subprocess.run(args, capture_output=True).returncode, 0)
             self.assertEqual((root / 'usr/local/libexec/opencode').read_bytes(), b'binary')
 
+    def test_go_default_prefers_fast_model(self):
+        launcher.catalog = lambda token: ['opencode/big-pickle', 'opencode-go/glm-5.3', 'opencode-go/glm-5.3-flash']
+        env = launcher.environment('workspace-capability', json.loads((ROOT / 'opencode.json').read_text()))
+        config = json.loads(env['OPENCODE_CONFIG_CONTENT'])
+        self.assertEqual(config['model'], 'opencode-go-host/glm-5.3-flash')
+        self.assertEqual(config['providers']['opencode-host']['models']['big-pickle']['modelID'], 'opencode/big-pickle')
+
+    def test_free_default_without_go(self):
+        launcher.catalog = lambda token: ['opencode/big-pickle', 'opencode/iceman-free']
+        env = launcher.environment('workspace-capability', json.loads((ROOT / 'opencode.json').read_text()))
+        self.assertEqual(json.loads(env['OPENCODE_CONFIG_CONTENT'])['model'], 'opencode-host/big-pickle')
+
     def test_broker_and_tenant_mcp(self):
         os.environ['OPENAI_API_KEY'] = 'provider-secret'
         os.environ['OPENCODE_CONFIG_CONTENT'] = 'untrusted'
@@ -64,7 +76,8 @@ class Harness(unittest.TestCase):
         self.assertEqual(set(config['providers']['opencode-host']['models']), {'big-pickle', 'new-model'})
         self.assertEqual(config['providers']['opencode-host']['canonical'], 'opencode')
         self.assertEqual(config['providers']['opencode-go-host']['models']['glm-5.3']['modelID'], 'opencode-go/glm-5.3')
-        self.assertEqual(config['model'], 'opencode-host/big-pickle')
+        self.assertEqual(config['model'], 'opencode-go-host/glm-5.3')
+        self.assertEqual(config['providers']['opencode-host']['models']['big-pickle']['name'], 'Big Pickle (Free)')
         self.assertNotIn('vegetableos', config['providers'])
         for args in [['auth', 'login'], ['--print-logs', 'auth', 'login'], ['acp', '--login'], ['acp', '--login=openai']]:
             with self.assertRaises(ValueError):
