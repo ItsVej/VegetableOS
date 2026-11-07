@@ -30,9 +30,9 @@ assert env['ANTHROPIC_BASE_URL']=='http://10.231.0.1:8444'
 assert 'provider-secret' not in str(env)
 for key in ['DISABLE_AUTOUPDATER','DISABLE_UPDATES','CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC',
             'CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL','CLAUDE_CODE_DISABLE_AUTO_MEMORY',
-            'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS','CLAUDE_CODE_SUBAGENT_MODEL_FORCE']:
+            'CLAUDE_CODE_SUBAGENT_MODEL_FORCE']:
  assert env[key]=='1'
-assert env['CLAUDE_CODE_MAX_OUTPUT_TOKENS']=='8192' and env['MAX_THINKING_TOKENS']=='0'
+assert 'CLAUDE_CODE_MAX_OUTPUT_TOKENS' not in env and 'MAX_THINKING_TOKENS' not in env
 assert env['NO_PROXY']==env['no_proxy']=='10.231.0.1,127.0.0.1,localhost'
 import re
 broker_model=re.search(r'pub const CLAUDE_MODEL: &str = "([^"]+)"',pathlib.Path('crates/veg-common/src/lib.rs').read_text()).group(1)

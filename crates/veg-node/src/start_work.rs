@@ -355,26 +355,7 @@ fn model_status(
     legacy: bool,
     signed_in: bool,
 ) -> Value {
-    // Offer the passkey update only for a running, signed-in route; otherwise the sign-in or
-    // service diagnostic below is the actionable state.
-    if signed_in
-        && running == Some(true)
-        && config.is_some_and(|v| {
-            v["models"]
-                != json!([
-                    veg_common::DEFAULT_MODEL,
-                    veg_common::CLAUDE_MODEL,
-                    veg_common::GROK_MODEL,
-                    veg_common::GEMINI_MODEL,
-                    veg_common::MUSE_MODEL
-                ])
-                || v["catalog_providers"] != json!(["claude"])
-                || v["max_input_tokens"] != json!(veg_common::MODEL_REQUEST_BYTES)
-        })
-    {
-        return json!({"state":"in progress","update_required":true,
-            "reason":format!("Update model routes to {} and every served Claude model, plus grok-4.7 through your hub xAI account and Gemini 3.8 Flash High through your hub Google account and Muse Wonder through your hub Meta account, with your passkey. The new approval allows input requests up to 1 MiB; existing limits stay in effect until you approve.", veg_common::DEFAULT_MODEL)});
-    }
+    let _ = config; // Model inventory and request options are delegated to CLIProxyAPI.
     chatgpt_status(running, legacy, signed_in)
 }
 
@@ -382,11 +363,11 @@ fn chatgpt_status(model_running: Option<bool>, legacy_model: bool, signed_in: bo
     json!({"state":if model_running == Some(true) {"done"} else if model_running == Some(false) && !signed_in && !legacy_model {"not started"} else if legacy_model || model_running.is_some() {"unavailable"} else if signed_in {"in progress"} else {"not started"},"reason":if legacy_model {"An older ChatGPT setup was found at /etc/vegetableos/broker.json. Move it to /etc/vegetableos/broker/config.json on the machine, then restart veg-broker."} else if model_running == Some(true) {"Connected. Canopy does not check whether your subscription is active."} else if model_running == Some(false) && !signed_in {"Sign in again to connect ChatGPT."} else if model_running == Some(false) {"ChatGPT is configured but not running. cliproxyapi.service or veg-broker.service is inactive. Check vegetableos-model-route.service on the machine and restart it after resolving any skipped condition or service error."} else if signed_in {"Signed in. Turn it on with your passkey."} else {"Sign in to connect ChatGPT."}})
 }
 #[test]
-fn stale_route_update_waits_for_sign_in_and_services() {
+fn model_changes_do_not_require_another_approval() {
     let stale = json!({"models":["gpt-5-codex"]});
     assert_eq!(
-        model_status(Some(&stale), Some(true), false, true)["update_required"],
-        true
+        model_status(Some(&stale), Some(true), false, true)["state"],
+        "done"
     );
     for (running, signed_in, state) in [
         (Some(false), false, "not started"),
@@ -466,39 +447,27 @@ fn route_parameters(
             "guest_bridge_address":veg_common::egress::HOST,
             "header_readers_per_peer":4,
             "max_workspaces":16,
-            "workspace_concurrency":4,
-            "upstream_total_seconds":1800,
-            "default_output_tokens":8192,
-            "max_output_tokens":131_072,
-            "max_input_tokens":veg_common::MODEL_REQUEST_BYTES
         }),
     };
-    if !config.is_object()
-        || ["max_output_tokens", "max_input_tokens"]
-            .iter()
-            .any(|k| config.get(k).is_none())
-    {
-        return Err("broker request limits unavailable".into());
-    }
-    if let Some(object) = config.as_object_mut() {
-        object.remove("task_limit");
-        object.remove("day_limit");
+    let object = config
+        .as_object_mut()
+        .ok_or("broker configuration unavailable")?;
+    for key in [
+        "task_limit",
+        "day_limit",
+        "models",
+        "catalog_providers",
+        "max_input_tokens",
+        "max_output_tokens",
+        "default_output_tokens",
+        "workspace_concurrency",
+        "upstream_total_seconds",
+    ] {
+        object.remove(key);
     }
     config["route"] = json!("subscription");
     config["upstream"] = json!("http://127.0.0.1:8317");
     config["credential_file"] = json!("/var/lib/vegetableos/cliproxyapi/broker-key");
-    config["models"] = json!([
-        veg_common::DEFAULT_MODEL,
-        veg_common::CLAUDE_MODEL,
-        veg_common::GROK_MODEL,
-        veg_common::GEMINI_MODEL,
-        veg_common::MUSE_MODEL
-    ]);
-    config["catalog_providers"] = json!(["claude"]);
-    // This legacy-named field bounds encoded bytes. Changing it only here
-    // includes the new ceiling in the fresh passkey-bound operation; loading
-    // an existing broker configuration never raises its previously signed cap.
-    config["max_input_tokens"] = json!(veg_common::MODEL_REQUEST_BYTES);
     config["price_micros"] = json!(0);
     let mut parameters = BTreeMap::from([
         ("previous_digest".into(), previous_digest),
@@ -680,12 +649,10 @@ fn absent_route_has_exact_canonical_config_and_valid_broker_policy() {
         "epoch_day":day,
         "listen":"10.231.0.1:8444",
         "guest_bridge_address":"10.231.0.1",
-        "header_readers_per_peer":4,"max_workspaces":16,"workspace_concurrency":4,
-        "upstream_total_seconds":1800,
+        "header_readers_per_peer":4,"max_workspaces":16,
         "route":"subscription","upstream":"http://127.0.0.1:8317",
         "credential_file":"/var/lib/vegetableos/cliproxyapi/broker-key",
-        "models":[veg_common::DEFAULT_MODEL,veg_common::CLAUDE_MODEL,veg_common::GROK_MODEL,veg_common::GEMINI_MODEL,veg_common::MUSE_MODEL],"catalog_providers":["claude"],"price_micros":0,
-        "default_output_tokens":8192,"max_output_tokens":131_072,"max_input_tokens":veg_common::MODEL_REQUEST_BYTES
+        "price_micros":0
     });
     assert_eq!(
         parameters,
@@ -736,23 +703,31 @@ fn absent_route_refuses_appearing_config_and_day_or_limit_drift() {
     let mut no_absent = parameters.clone();
     no_absent.remove("previous_state");
     assert!(require_model_route(&op, &no_absent).is_err());
-    // Existing configuration retains every non-route setting and the original parameter shape.
+    // Existing configuration drops retired model/request policy.
     let existing = route_parameters(Some(changed.to_string().as_bytes()), 20758).unwrap();
     assert_eq!(existing.len(), 2);
     changed.as_object_mut().unwrap().remove("task_limit");
     changed.as_object_mut().unwrap().remove("day_limit");
+    for key in [
+        "models",
+        "catalog_providers",
+        "max_input_tokens",
+        "max_output_tokens",
+        "default_output_tokens",
+        "workspace_concurrency",
+        "upstream_total_seconds",
+    ] {
+        changed.as_object_mut().unwrap().remove(key);
+    }
     assert_eq!(existing["broker_config"], changed.to_string());
 }
 #[test]
-fn route_binds_previous_bytes_and_retains_quotas() {
+fn route_binds_previous_bytes_and_removes_legacy_limits() {
     let a=br#"{"task_limit":{"tokens":5},"day_limit":{"tokens":10},"max_output_tokens":100,"max_input_tokens":1000}"#;
     let p = route_parameters(Some(a), 1).unwrap();
     let c: Value = serde_json::from_str(&p["broker_config"]).unwrap();
     assert!(c.get("task_limit").is_none());
-    assert_eq!(
-        c["max_input_tokens"],
-        json!(veg_common::MODEL_REQUEST_BYTES)
-    );
+    assert!(c.get("max_input_tokens").is_none());
     assert_eq!(
         serde_json::from_slice::<Value>(a).unwrap()["max_input_tokens"],
         1000
@@ -761,7 +736,7 @@ fn route_binds_previous_bytes_and_retains_quotas() {
     let mut b = a.to_vec();
     b.push(b' ');
     assert_ne!(p, route_parameters(Some(&b), 1).unwrap());
-    assert!(route_parameters(Some(b"{}"), 1).is_err());
+    assert!(route_parameters(Some(b"[]"), 1).is_err());
 }
 #[test]
 fn route_refuses_config_digest_and_target_drift() {
@@ -815,7 +790,7 @@ fn workspace_pool_failures_are_safe_and_actionable() {
 }
 
 #[test]
-fn bootstrap_requires_truly_absent_state_and_reinstalled_config_keeps_quotas() {
+fn bootstrap_requires_truly_absent_state_and_reinstalled_config_keeps_epoch() {
     let dir = tempfile::tempdir().unwrap();
     let config = dir.path().join("config.json");
     let legacy = dir.path().join("legacy.json");
@@ -827,7 +802,7 @@ fn bootstrap_requires_truly_absent_state_and_reinstalled_config_keeps_quotas() {
     fs::create_dir(&state).unwrap();
     fs::write(state.join("tokens.json"), "{}").unwrap();
     assert!(model_route_at(&config, &legacy, &state).is_err());
-    // Canonical replacement of an existing config preserves its limits and epoch.
+    // Canonical replacement removes retired limits and preserves the epoch.
     let mut old: Value =
         serde_json::from_str(&route_parameters(None, 123).unwrap()["broker_config"]).unwrap();
     old["task_limit"]["tokens"] = json!(234_567);
@@ -990,20 +965,14 @@ fn configured_model_without_ready_marker_prompts_sign_in_again() {
 }
 
 #[test]
-fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
+fn existing_connection_automatically_uses_adapter_models_without_legacy_caps() {
     let mut old: Value =
         serde_json::from_str(&route_parameters(None, 123).unwrap()["broker_config"]).unwrap();
     old["models"] = json!(["gpt-5-codex"]);
     old["task_limit"]["tokens"] = json!(234_567);
     let status = model_status(Some(&old), Some(true), false, true);
-    assert_eq!(status["state"], "in progress");
-    assert_eq!(status["update_required"], true);
-    assert!(
-        status["reason"]
-            .as_str()
-            .unwrap()
-            .contains(veg_common::DEFAULT_MODEL)
-    );
+    assert_eq!(status["state"], "done");
+    assert!(status.get("update_required").is_none());
     let bytes = old.to_string();
     let parameters = route_parameters(Some(bytes.as_bytes()), 456).unwrap();
     assert_eq!(
@@ -1011,24 +980,15 @@ fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
         veg_common::identity::digest_hex(bytes.as_bytes())
     );
     let new: Value = serde_json::from_str(&parameters["broker_config"]).unwrap();
-    assert_eq!(new["catalog_providers"], json!(["claude"]));
-    assert_eq!(
-        new["models"],
-        json!([
-            veg_common::DEFAULT_MODEL,
-            veg_common::CLAUDE_MODEL,
-            veg_common::GROK_MODEL,
-            veg_common::GEMINI_MODEL,
-            veg_common::MUSE_MODEL
-        ])
-    );
-    assert_eq!(
-        new["max_input_tokens"],
-        json!(veg_common::MODEL_REQUEST_BYTES)
-    );
-    for key in ["max_output_tokens", "epoch_day"] {
-        assert_eq!(new[key], old[key]);
+    for key in [
+        "models",
+        "catalog_providers",
+        "max_input_tokens",
+        "max_output_tokens",
+    ] {
+        assert!(new.get(key).is_none());
     }
+    assert_eq!(new["epoch_day"], old["epoch_day"]);
     assert_eq!(
         model_status(Some(&new), Some(true), false, true)["state"],
         "done"
@@ -1043,10 +1003,7 @@ fn stale_route_needs_approval_with_new_model_and_existing_quotas() {
     };
     require_model_route(&op, &parameters).unwrap();
     let mut no_catalog = new.clone();
-    no_catalog
-        .as_object_mut()
-        .unwrap()
-        .remove("catalog_providers");
+    no_catalog["upstream"] = json!("http://127.0.0.1:9999");
     let mut old_approval = op.clone();
     old_approval
         .parameters

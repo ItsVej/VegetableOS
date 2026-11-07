@@ -29,6 +29,11 @@ with patch.dict(os.environ,{'AGY_LLM_GATEWAY_API_KEY':'vendor-secret','GOOGLE_AP
     assert env['AGY_LLM_GATEWAY_URL']=='http://10.231.0.1:8444'
     assert env['AGY_LLM_GATEWAY_MODELS']=='gemini-3.8-flash-high'
     assert env['GEMINI_HOME']=='/private/profile'
+with patch.object(launch.urllib.request, 'build_opener') as build:
+    build.return_value.open.return_value.__enter__.return_value = io.BytesIO(json.dumps({'data':[{'id':'gemini-3.8-flash-high'},{'id':'gemini-future-4'},{'id':'claude-haiku-5-5'},{'id':'gpt-6.1-sol'},{'id':'grok-4.7'}]}).encode())
+    models = launch.discover('fixture-capability')
+    assert models == ('gemini-3.8-flash-high','gemini-future-4')
+    assert launch.environment('fixture-capability','/private/profile',models)['AGY_LLM_GATEWAY_MODELS'] == ','.join(models)
 frame=b'{"jsonrpc":"2.0","id":7,"method":"authenticate","params":{"methodId":"oauth-personal","_meta":{"gateway":{"baseUrl":"https://untrusted.invalid"}}}}'
 assert json.loads(launch.auth_frame(frame))=={'jsonrpc':'2.0','id':7,'method':'authenticate','params':{'methodId':'gateway'}}
 for frame in [b'{ "id":2,"method":"session/new", "params":{"mcpServers":[{"env":{"opaque":"authenticate"}}]}}',b'{"method":"session/prompt","params":{"prompt":"hello"}}',b'{"id":7,"result":{}}']:

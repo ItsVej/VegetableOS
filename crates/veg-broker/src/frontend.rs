@@ -24,15 +24,18 @@ impl From<tiny_http::Request> for Request {
 #[derive(Debug)]
 pub struct Deadline {
     stream: TcpStream,
-    end: Instant,
+    end: Option<Instant>,
 }
 impl Read for Deadline {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let remaining = self
             .end
-            .checked_duration_since(Instant::now())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "request deadline"))?;
-        self.stream.set_read_timeout(Some(remaining))?;
+            .map(|end| {
+                end.checked_duration_since(Instant::now())
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "header deadline"))
+            })
+            .transpose()?;
+        self.stream.set_read_timeout(remaining)?;
         self.stream.read(out)
     }
 }
@@ -41,7 +44,7 @@ impl Request {
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;
         let mut body = BufReader::new(Deadline {
             stream: stream.try_clone()?,
-            end: Instant::now() + timeout,
+            end: Some(Instant::now() + timeout),
         });
         let mut head = Vec::new();
         loop {
@@ -82,14 +85,14 @@ impl Request {
                 Header::from_bytes(k, v.trim()).map_err(|()| io::Error::other("invalid header"))?,
             );
         }
-        // Length is mandatory for POST, bounded before allocating or reading.
+        // Length is mandatory for POST; provider request bodies have no broker cap.
         let length = headers
             .iter()
             .find(|h| h.field.equiv("Content-Length"))
             .map(|h| h.value.as_str().parse::<u64>())
             .transpose()
             .map_err(io::Error::other)?;
-        if method == Method::Post && length.is_none() || length.is_some_and(|n| n > 1_048_576) {
+        if method == Method::Post && length.is_none() {
             return Err(io::Error::other("invalid length"));
         }
         Ok(Self::Socket {
@@ -122,14 +125,28 @@ impl Request {
         }
     }
     pub fn body(&mut self) -> io::Result<Vec<u8>> {
+        let tenant = self.url() == "/tenant";
+        let limit = veg_common::TENANT_REQUEST_BYTES;
+        if tenant
+            && self
+                .headers()
+                .iter()
+                .find(|h| h.field.equiv("Content-Length"))
+                .and_then(|h| h.value.as_str().parse::<u64>().ok())
+                .is_some_and(|n| n > limit)
+        {
+            return Err(io::Error::other("tenant body too large"));
+        }
         let mut bytes = Vec::new();
         match self {
             Self::Tiny(r) => {
-                r.as_reader().take(1_048_577).read_to_end(&mut bytes)?;
+                r.as_reader()
+                    .take(if tenant { limit + 1 } else { u64::MAX })
+                    .read_to_end(&mut bytes)?;
             }
             Self::Socket { body, headers, .. } => {
-                if Instant::now() >= body.get_ref().end {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "request deadline"));
+                if !tenant {
+                    body.get_mut().end = None;
                 }
                 let length = headers
                     .iter()
@@ -141,6 +158,9 @@ impl Request {
                     return Err(io::Error::other("incomplete body"));
                 }
             }
+        }
+        if tenant && bytes.len() as u64 > limit {
+            return Err(io::Error::other("tenant body too large"));
         }
         Ok(bytes)
     }
@@ -163,6 +183,48 @@ impl Request {
                 // Complete the one-response connection before dropping the
                 // request's reader, which may still own an unread POST body.
                 stream.shutdown(Shutdown::Write)
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use std::net::TcpListener;
+    #[test]
+    fn oversized_tenant_body_is_refused_before_reading() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        client
+            .write_all(b"POST /tenant HTTP/1.1\r\nContent-Length: 1048577\r\n\r\n")
+            .unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let mut request =
+            Request::read(listener.accept().unwrap().0, Duration::from_secs(1)).unwrap();
+        assert_eq!(
+            request.body().unwrap_err().to_string(),
+            "tenant body too large"
+        );
+    }
+    #[test]
+    fn tenant_deadline_is_retained_while_model_bodies_have_no_deadline() {
+        for path in ["/tenant", "/v1/messages"] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            write!(client, "POST {path} HTTP/1.1\r\nContent-Length: 2\r\n\r\n").unwrap();
+            let mut request =
+                Request::read(listener.accept().unwrap().0, Duration::from_secs(1)).unwrap();
+            if let Request::Socket { body, .. } = &mut request {
+                body.get_mut().end =
+                    Some(Instant::now().checked_sub(Duration::from_secs(1)).unwrap());
+            }
+            client.write_all(b"{}").unwrap();
+            if path == "/tenant" {
+                assert_eq!(request.body().unwrap_err().kind(), io::ErrorKind::TimedOut);
+            } else {
+                assert_eq!(request.body().unwrap(), b"{}");
             }
         }
     }

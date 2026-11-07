@@ -1,4 +1,4 @@
-//! Host-selected subscription origin. Metered is deliberately unavailable.
+//! Fixed subscription transport and provider-family inventory presentation.
 use crate::{Config, Result};
 use veg_common::ledger::ReservationRoute;
 
@@ -93,36 +93,7 @@ pub fn claude_version(model: &str) -> (u64, u64, u8, u64, &str) {
     )
 }
 
-/// Exact model approvals remain exact. Only a separately signed catalog grant
-/// permits all served Claude IDs; signing in alone cannot expand a route.
-/// Grok, Gemini and Muse remain exact-model and require live availability.
-#[must_use]
-pub fn served_models(
-    configured: &[String],
-    catalog: &[String],
-    claude_catalog_enabled: bool,
-) -> Vec<String> {
-    let mut models: Vec<_> = configured
-        .iter()
-        .filter(|m| {
-            !claude_model(m)
-                && (!(grok_model(m) || gemini_model(m) || muse_model(m)) || catalog.contains(m))
-        })
-        .cloned()
-        .collect();
-    let mut claude: Vec<_> = catalog
-        .iter()
-        .filter(|m| claude_model(m) && (claude_catalog_enabled || configured.contains(m)))
-        .cloned()
-        .collect();
-    claude.sort_by(|a, b| claude_version(b).cmp(&claude_version(a)));
-    claude.dedup();
-    models.extend(claude);
-    models
-}
-
-/// Fail closed on timeout, redirect, bad JSON or oversized responses. No cache:
-/// account removal is reflected at the next request, without restarting broker.
+/// Live adapter inventory. No redirects, environment proxies or local model grants.
 pub fn model_catalog(config: &Config, credential: &str) -> Result<Vec<String>> {
     let base = subscription_origin(config)?.ok_or("subscription unavailable")?;
     let agent: ureq::Agent = ureq::Agent::config_builder()
@@ -139,20 +110,29 @@ pub fn model_catalog(config: &Config, credential: &str) -> Result<Vec<String>> {
     if !response.status().is_success() {
         return Err("catalog unavailable".into());
     }
-    let bytes = response
-        .body_mut()
-        .with_config()
-        .limit(65536)
-        .read_to_vec()
+    let mut bytes = Vec::new();
+    std::io::Read::read_to_end(&mut response.body_mut().as_reader(), &mut bytes)
         .map_err(|_| "invalid catalog")?;
     let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|_| "invalid catalog")?;
     let data = value["data"].as_array().ok_or("invalid catalog")?;
-    Ok(data
+    let mut models: Vec<_> = data
         .iter()
         .filter_map(|item| item["id"].as_str())
-        .filter(|m| claude_model(m) || grok_model(m) || gemini_model(m) || muse_model(m))
         .map(str::to_owned)
-        .collect())
+        .collect();
+    models.sort_by(|a, b| {
+        let claude_a = claude_model(a);
+        let claude_b = claude_model(b);
+        claude_a.cmp(&claude_b).then_with(|| {
+            if claude_a && claude_b {
+                claude_version(b).cmp(&claude_version(a))
+            } else {
+                a.cmp(b)
+            }
+        })
+    });
+    models.dedup();
+    Ok(models)
 }
 
 #[cfg(test)]
@@ -199,34 +179,12 @@ mod tests {
         ]
         .map(str::to_owned)
         .into();
-        let configured = vec!["gpt-test".into(), veg_common::CLAUDE_MODEL.into()];
-        assert_eq!(
-            super::served_models(&configured, &catalog, true),
-            [
-                "gpt-test",
-                "claude-opus-4-7",
-                "claude-haiku-4-7-20261101",
-                "claude-opus-4-6",
-                "claude-opus-4-5",
-                "claude-fable-4-5",
-                "claude-sonnet-4-5-20250929",
-                "claude-haiku-4-5-20251001"
-            ]
-        );
-        assert_eq!(
-            super::served_models(&configured, &catalog, false),
-            ["gpt-test", veg_common::CLAUDE_MODEL]
-        );
-        assert_eq!(super::served_models(&configured, &[], true), ["gpt-test"]);
-        assert_eq!(
-            super::served_models(&["gpt-test".into()], &catalog, false),
-            ["gpt-test"]
-        );
-        assert_eq!(
-            super::served_models(&["claude-opus-4-6".into()], &catalog, false),
-            ["claude-opus-4-6"]
-        );
-        assert!(super::served_models(&["claude-opus-4-8".into()], &catalog, false).is_empty());
+        let mut ordered = catalog
+            .iter()
+            .filter(|m| super::claude_model(m))
+            .collect::<Vec<_>>();
+        ordered.sort_by_key(|m| std::cmp::Reverse(super::claude_version(m)));
+        assert_eq!(ordered[0], "claude-opus-4-7");
         assert!(
             super::claude_version("claude-opus-4.10") > super::claude_version("claude-opus-4-9")
         );

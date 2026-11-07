@@ -18,7 +18,7 @@ def validate_token(token):
 
 def discover_models(token):
     validate_token(token)
-    # Broker owns validation and ordering. Never follow redirects with capability.
+    # The adapter supplies availability; keep only Claude models for this harness. Never follow redirects with capability.
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args, **kwargs):
             return None
@@ -27,9 +27,7 @@ def discover_models(token):
                                          headers={'Authorization': 'Bearer ' + token})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         with opener.open(request, timeout=2) as response:
-            raw = response.read(65537)
-        if len(raw) > 65536:
-            return (MODEL,)
+            raw = response.read()
         models = tuple(item['id'] for item in json.loads(raw)['data']
                        if isinstance(item, dict) and isinstance(item.get('id'), str)
                        and len(item['id']) <= 128 and re.fullmatch(r'claude-[a-z0-9]+(?:[.-][a-z0-9]+)*', item['id']))
@@ -57,8 +55,7 @@ def environment(token, models=(MODEL,)):
                ANTHROPIC_DEFAULT_FABLE_MODEL=defaults['fable'], VEG_TASK_TOKEN=token,
                CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', DISABLE_AUTOUPDATER='1',
                DISABLE_UPDATES='1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL='1',
-               CLAUDE_CODE_DISABLE_AUTO_MEMORY='1', CLAUDE_CODE_MAX_OUTPUT_TOKENS='8192',
-               CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS='1', MAX_THINKING_TOKENS='0',
+               CLAUDE_CODE_DISABLE_AUTO_MEMORY='1',
                NO_PROXY='10.231.0.1,127.0.0.1,localhost', no_proxy='10.231.0.1,127.0.0.1,localhost')
     return env
 

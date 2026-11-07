@@ -133,94 +133,64 @@ fn serve(listener: &std::net::TcpListener, broker: &proxy::Shared, count: usize)
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .config
         .clone();
-    let capacity = config.streaming_capacity();
-    let (tx, rx) = std::sync::mpsc::sync_channel(capacity);
-    let rx = Arc::new(Mutex::new(rx));
     let reading = Arc::new(Mutex::new(std::collections::BTreeMap::new()));
-    let active = Arc::new(std::sync::atomic::AtomicUsize::new(0));
-    std::thread::scope(|scope| {
-        for _ in 0..capacity {
-            let rx = rx.clone();
-            let active = active.clone();
-            scope.spawn(move || {
-                loop {
-                    let Ok(queue) = rx.lock() else { break };
-                    let request = queue.recv();
-                    drop(queue);
-                    let Ok(request) = request else { break };
-                    run_handler(&active, || {
-                        let _ = proxy::handle(request, broker);
-                    });
-                }
-            });
-        }
-        for mut stream in listener.incoming().take(count).flatten() {
-            let Ok(peer) = stream.peer_addr().map(|a| a.ip()) else {
-                continue;
-            };
-            let mut readers = reading
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if !admit_header(
-                &mut readers,
-                peer,
-                config.header_readers_per_peer,
-                config.header_capacity(),
-            ) {
-                drop(readers);
-                unavailable(&mut stream);
-                continue;
-            }
+    let mut handles = Vec::new();
+    for mut stream in listener.incoming().take(count).flatten() {
+        let Ok(peer) = stream.peer_addr().map(|a| a.ip()) else {
+            continue;
+        };
+        let mut readers = reading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !admit_header(
+            &mut readers,
+            peer,
+            config.header_readers_per_peer,
+            config.header_capacity(),
+        ) {
             drop(readers);
-            let tx = tx.clone();
-            let reading = reading.clone();
-            let active = active.clone();
-            let header_slot = HeaderSlot { reading, peer };
-            let Ok(fallback) = stream.try_clone() else {
-                unavailable(&mut stream);
-                continue;
-            };
-            let spawned = spawn_header(move || {
-                let _header_slot = header_slot;
-                let request =
-                    veg_broker::frontend::Request::read(stream, std::time::Duration::from_secs(10));
-                if let Ok(request) = request {
-                    use std::sync::atomic::Ordering;
-                    if active
-                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| {
-                            (n < capacity).then_some(n + 1)
-                        })
-                        .is_err()
-                    {
-                        let _ = request.respond(tiny_http::Response::empty(503));
-                    } else if let Err(e) = tx.try_send(request) {
-                        active.fetch_sub(1, Ordering::SeqCst);
-                        let (std::sync::mpsc::TrySendError::Full(request)
-                        | std::sync::mpsc::TrySendError::Disconnected(request)) = e;
-                        let _ = request.respond(tiny_http::Response::empty(503));
-                    }
-                }
-            });
-            if spawned.is_err() {
-                unavailable(&mut { fallback });
-            }
+            unavailable(&mut stream);
+            continue;
         }
-        drop(tx);
-    });
-}
-struct ActiveSlot<'a>(&'a std::sync::atomic::AtomicUsize);
-impl Drop for ActiveSlot<'_> {
-    fn drop(&mut self) {
-        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        drop(readers);
+        let header_slot = HeaderSlot {
+            reading: reading.clone(),
+            peer,
+        };
+        let Ok(fallback) = stream.try_clone() else {
+            unavailable(&mut stream);
+            continue;
+        };
+        let broker = broker.clone();
+        let spawned = spawn_header(move || {
+            let request =
+                veg_broker::frontend::Request::read(stream, std::time::Duration::from_secs(10));
+            // Only unauthenticated header readers have a host transport bound.
+            // Authenticated requests have no broker concurrency or duration cap.
+            drop(header_slot);
+            if let Ok(request) = request {
+                run_handler(|| {
+                    let _ = proxy::handle(request, &broker);
+                });
+            }
+        });
+        if let Ok(handle) = spawned {
+            if count != usize::MAX {
+                handles.push(handle);
+            }
+        } else {
+            unavailable(&mut { fallback });
+        }
+    }
+    // Bounded integration servers join their own requests; the daemon detaches.
+    for handle in handles {
+        let _ = handle.join();
     }
 }
-fn run_handler(active: &std::sync::atomic::AtomicUsize, handler: impl FnOnce()) {
-    // Keep the worker alive after a handler panic; the guard also releases its slot.
-    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let _slot = ActiveSlot(active);
-        handler();
-    }));
+fn run_handler(handler: impl FnOnce()) {
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(handler));
 }
+
 struct HeaderSlot {
     reading: Arc<Mutex<std::collections::BTreeMap<std::net::IpAddr, usize>>>,
     peer: std::net::IpAddr,
@@ -326,20 +296,15 @@ mod tests {
             .unwrap();
             line.clear();
             BufReader::new(good).read_line(&mut line).unwrap();
-            assert!(line.starts_with("HTTP/1.1 200"));
+            assert!(line.starts_with("HTTP/1.1 503"));
         });
     }
     #[test]
-    fn panicking_handler_releases_active_slot_and_worker_can_continue() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        let active = AtomicUsize::new(1);
-        run_handler(&active, || panic!("injected handler panic"));
-        assert_eq!(active.load(Ordering::SeqCst), 0);
-        active.fetch_add(1, Ordering::SeqCst);
+    fn panicking_handler_is_isolated_and_next_request_can_continue() {
+        run_handler(|| panic!("injected handler panic"));
         let mut handled = false;
-        run_handler(&active, || handled = true);
+        run_handler(|| handled = true);
         assert!(handled);
-        assert_eq!(active.load(Ordering::SeqCst), 0);
     }
     #[test]
     fn control_socket_issues_and_revokes_by_scope_and_hash() {
@@ -369,7 +334,7 @@ mod tests {
                 b.lock().unwrap().authenticate(&runner).unwrap(),
                 ("ci-control".into(), "ci-control".into())
             );
-            assert!(!b.lock().unwrap().model_allowed(&runner, "gpt-other"));
+            assert!(b.lock().unwrap().model_allowed(&runner, "gpt-other"));
             assert!(
                 command(
                     serde_json::json!({"command":"issue_runner","job":"ci-control","ttl":1201})
@@ -474,7 +439,7 @@ mod tests {
             .unwrap();
             let mut line = String::new();
             BufReader::new(&good).read_line(&mut line).unwrap();
-            assert!(line.starts_with("HTTP/1.1 200"));
+            assert!(line.starts_with("HTTP/1.1 503"));
             drop(slow);
         });
         let mut readers = std::collections::BTreeMap::new();
@@ -494,50 +459,7 @@ mod tests {
         ));
     }
     #[test]
-    fn saturated_streaming_pool_replies_503() {
-        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-        let b = broker(dir.path());
-        let token = {
-            let mut b = b.lock().unwrap();
-            b.config.max_workspaces = 1;
-            b.config.workspace_concurrency = 1;
-            b.issue("ws", "task", 60).unwrap()
-        };
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let addr = listener.local_addr().unwrap();
-        std::thread::scope(|s| {
-            s.spawn(|| serve(&listener, &b, 2));
-            let mut blocked = TcpStream::connect(addr).unwrap();
-            write!(blocked, "POST /v1/responses HTTP/1.1\r\nContent-Length: 100\r\nAuthorization: Bearer {token}\r\n\r\na").unwrap();
-            let start = std::time::Instant::now();
-            // Wait until the authenticated body reader owns its workspace slot.
-            loop {
-                let mut b = b.lock().unwrap();
-                if !b.enter("ws") {
-                    break;
-                }
-                b.leave("ws");
-                assert!(start.elapsed() < Duration::from_secs(2));
-                drop(b);
-                std::thread::yield_now();
-            }
-            let mut other = TcpStream::connect(addr).unwrap();
-            other
-                .set_read_timeout(Some(Duration::from_secs(2)))
-                .unwrap();
-            write!(
-                other,
-                "GET /v1/models HTTP/1.1\r\nAuthorization: Bearer {token}\r\n\r\n"
-            )
-            .unwrap();
-            let mut line = String::new();
-            BufReader::new(other).read_line(&mut line).unwrap();
-            assert!(line.starts_with("HTTP/1.1 503"));
-            drop(blocked);
-        });
-    }
-    #[test]
-    fn slow_headers_do_not_occupy_worker_pool_and_bodies_have_total_deadline() {
+    fn slow_headers_do_not_occupy_worker_pool_and_incomplete_bodies_fail() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let b = broker(dir.path());
         let token = b.lock().unwrap().issue("other", "other-task", 60).unwrap();
@@ -562,7 +484,7 @@ mod tests {
             .unwrap();
             let mut reply = String::new();
             good.read_to_string(&mut reply).unwrap();
-            assert!(reply.starts_with("HTTP/1.1 200"));
+            assert!(reply.starts_with("HTTP/1.1 503"));
             drop(slow);
         });
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -573,6 +495,7 @@ mod tests {
             .unwrap();
         let mut r =
             veg_broker::frontend::Request::read(server, Duration::from_millis(100)).unwrap();
+        client.shutdown(std::net::Shutdown::Write).unwrap();
         assert!(r.body().is_err());
     }
 }

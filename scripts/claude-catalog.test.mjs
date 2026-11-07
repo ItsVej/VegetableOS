@@ -34,8 +34,8 @@ with tempfile.TemporaryDirectory() as directory:
   {'data': [{'id': 'gpt-' + str(i)} for i in range(257)]}).encode()
  with patch.object(accounts.urllib.request, 'build_opener', return_value=inventory_opener):
   result = accounts.inventory(root)
-  assert result['models_available'] and len(result['models']) == 256
-  assert 'gpt-256' not in result['models']
+  assert result['models_available'] and len(result['models']) == 257
+  assert 'gpt-256' in result['models']
 
 
 opener = MagicMock()

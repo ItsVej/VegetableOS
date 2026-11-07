@@ -9,8 +9,8 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
 1. **The model is never the security boundary.** Isolation and deterministic policy enforce. Vej (Pea) only
    shadow-scores and routes attention. It never authorises.
 2. **Credentials stay on the host**, except the explicit guest exceptions in decisions 51 (SSH-mode T3 pairing), 58 (owner T3 sign-in), 66 (MCP secrets entered through T3 Code, never stored, transmitted or supplied by VegetableOS), and the restricted CI job token in row 17. The broker injects model credentials on the host.
-3. **Anything that widens the envelope needs the owner's passkey.** The node verifies the pinned key, exact `rpIdHash`, origin, operation digest, single use and expiry. Decision 65 explicitly permits signed-in owner-session workspace setup (skills, AGENTS.md, MCP servers, T3 Code and egress checkboxes) without a passkey. Fleet MCP, guests and tenant MCP cannot change those settings or approve operations.
-4. **Guests reach the broker and allowlisting proxy**, plus decisions 58/68’s T3 Connect exceptions, decision 65's owner-checked egress and decision 67's default same-node tenant-MCP peer path, and decision 72's T3 Connect GitHub release-download hosts on CONNECT 443. Incus's own per-VM vsock channel keeps its guest API off (decision 44). Hub node API, host ports, Incus admin, Cloudflare tunnel and broker admin surfaces remain unreachable even with all boxes checked. Cross-node peer access stays disabled.
+3. **Anything that widens the envelope needs the owner's passkey.** Decision 73 delegates all model selection and request limits to CLIProxyAPI after the initial host connection; models need no further approval. The node verifies the pinned key, exact `rpIdHash`, origin, operation digest, single use and expiry. Decision 65 explicitly permits signed-in owner-session workspace setup (skills, AGENTS.md, MCP servers, T3 Code and egress checkboxes) without a passkey. Fleet MCP, guests and tenant MCP cannot change those settings or approve operations.
+4. **Guests reach the broker and allowlisting proxy**, plus decisions 58/68’s T3 Connect exceptions, decision 65's owner-checked egress and decision 67's default same-node tenant-MCP peer path, and decision 72's T3 Connect GitHub release-download hosts on CONNECT 443. Incus's own per-VM vsock channel keeps its guest API off (decision 44). Hub node API, host ports, Incus admin, Cloudflare tunnel and broker admin surfaces remain unreachable even with all boxes checked. Cross-node peer access stays disabled. Decision 73 delegates provider-hosted tools and URL inputs to CLIProxyAPI; provider-side fetches can reach outside the workspace packet allowlist.
 5. **Restore covers the local disk only.** Never claim it undoes pushes, messages or spend.
 6. **The garden vocabulary is for UI and docs only.** Code, APIs, MCP tool names and AGENTS.md use plain
    words (workspace, snapshot, ledger).
@@ -22,8 +22,8 @@ These come from beta-conclusion §8. Change them only with a founder decision.
 - **Multi-provider subscriptions** (decision 57 supersedes decisions 23–25 and 47's provider restriction).
   All providers supported by the pinned CLIProxyAPI are permitted through one hub adapter.
   Provider credentials and sign-ins stay on the hub; guests use workspace broker capabilities.
-  Owner-session account sign-in/sign-out needs no passkey; model-route enablement keeps its passkey.
-  No automatic metered fallback. CI remains on Codex.
+  Owner-session account sign-in/sign-out needs no passkey. Decision 73 makes every served model automatic without broker request limits; only initial host-connection setup retains its passkey.
+  No automatic metered fallback. CI selects Codex by job configuration; the broker does not restrict model selection (decision 73).
   Proprietary CLIs are fetched upstream on the node by reviewed digest at runtime, never baked
   into redistributed templates or releases (decision 52, extended by decision 57).
 - **Fleet identities** (decisions 21 and 27, row 4).

@@ -1,5 +1,13 @@
 # Simple multi-provider delivery (T70)
 
+**Policy update:** [founder decision 73](../../research/council/beta-conclusion.md)
+supersedes the per-model grants, catalog preflight and broker request limits
+recorded below. All subscription models are available automatically; provider
+payloads pass unchanged to CLIProxyAPI. Native harnesses retain their own provider
+families. Credentials, workspace authentication, revocation and network isolation
+remain enforced. Historical task evidence below is retained for provenance.
+
+
 T70 builds on T62 and decision 57; it does not implement the queued route-policy
 and cross-node relay redesign in T19–T47. There are no budgets.
 

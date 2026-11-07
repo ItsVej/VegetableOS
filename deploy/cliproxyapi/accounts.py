@@ -67,13 +67,11 @@ def inventory(root):
                 return None
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         with opener.open(request, timeout=2) as response:
-            raw = response.read(65537)
-        if len(raw) > 65536:
-            raise ValueError('oversized model list')
+            raw = response.read()
         data = json.loads(raw)
         if not isinstance(data, dict) or not isinstance(data.get('data'), list):
             raise ValueError('invalid model list')
-        for item in data['data'][:256]:
+        for item in data['data']:
             model = item.get('id') if isinstance(item, dict) else None
             if isinstance(model, str) and 0 < len(model) <= 128 and all(c.isascii() and (c.isalnum() or c in '-_./:') for c in model):
                 models.append(model)

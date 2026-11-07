@@ -2,19 +2,21 @@
 
 ## Current multi-provider policy
 
-Decision 57 and [simple multi-provider delivery](../../docs/decisions/simple-multi-provider.md)
-supersede the historical Codex-only setup notes below. The checked v8 template
-allows Codex, Claude, xAI and Antigravity Gemini; Antigravity Claude/GPT/Grok
-routes and direct Google API/Vertex providers remain excluded. Other providers
-stay wildcard-excluded.
-Grok model requests require the separate, exact passkey-approved broker model
-grant and a matching live catalog entry; account sign-in alone grants no access.
-The checker accepts the closed provider enum used by owner-session login.
-Claude model discovery uses authenticated loopback `/v1/models`; the broker
-intersects it with the approved route and validates IDs. The account inventory
-feeds Canopy with Claude models newest first. See the
-[T3 runbook](../../docs/runbooks/t3-code.md#claude-catalog-acceptance-vobp9t99)
-for required live acceptance. Credentials and management stay host-only.
+[Founder decision 73](../../research/council/beta-conclusion.md) delegates all
+model availability and request validation to CLIProxyAPI. The broker authenticates
+workspace capabilities, injects the host credential and records usage. It has no
+per-model grants, catalog preflight, input/output token or body-size cap, per-workspace
+concurrency cap or generation timeout. The adapter body-size setting is zero (unset).
+Model discovery stays within each harness's native provider family. Antigravity's
+foreign Claude/GPT/Grok aliases and Meta's foreign aliases remain excluded so native
+subscription accounts stay separate. No API-key provider or metered fallback is configured.
+Initial host connection retains its passkey approval; subsequent model additions
+need none. Existing legacy broker model/cap fields are ignored.
+
+The remaining older implementation and bench notes describe historical behavior;
+decision 73 supersedes their model allowlists, quota and request-limit requirements.
+Credentials, loopback-only transport, disabled management, revocation and sandbox
+requirements still apply.
 
 ## Provenance and pin
 

@@ -3,7 +3,7 @@
   "server": {
     "host": "127.0.0.1",
     "port": 8317,
-    "max-request-body-bytes": 1048576,
+    "max-request-body-bytes": 0,
     "discovery": {
       "enabled": false
     }
@@ -21,21 +21,8 @@
   "oauth": {
     "auth-dir": "/var/lib/vegetableos/cliproxyapi/auth",
     "excluded-models": {
-      "aistudio": ["*"],
-      "vertex": ["*"],
       "antigravity": ["claude-*", "gpt-*", "grok-*", "o*"],
-      "kimi": ["*"],
-      "meta": ["claude-*", "gpt-*", "gemini-*", "grok-*", "o*"],
-      "gemini": ["*"],
-      "gemini-interactions": ["*"],
-      "devin": ["*"],
-      "kimi-ai": ["*"],
-      "kimi.ai": ["*"],
-      "kimi.com": ["*"],
-      "gemini-cli": ["*"],
-      "qwen": ["*"],
-      "iflow": ["*"],
-      "openai-compatibility": ["*"]
+      "meta": ["claude-*", "gpt-*", "gemini-*", "grok-*", "o*"]
     }
   },
   "routing": {

@@ -9,32 +9,29 @@ fn owner(dir: &std::path::Path) -> (u32, u32) {
     (m.uid(), m.gid())
 }
 #[test]
-fn catalog_access_requires_an_explicit_grant_and_legacy_models_stay_exact() {
+fn legacy_model_grants_and_limits_are_ignored_but_tokens_still_require_authentication() {
     let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
     let mut config = Config::test(dir.path());
-    config.models.push(veg_common::CLAUDE_MODEL.into());
-    let legacy = serde_json::to_value(&config).unwrap();
-    assert!(legacy.get("catalog_providers").is_none());
-    let legacy: Config = serde_json::from_value(legacy).unwrap();
-    assert!(legacy.catalog_providers.is_empty());
-    let mut broker = Broker::open_owned(legacy, owner(dir.path())).unwrap();
-    let token = broker.issue("ws", "task", 60).unwrap();
-    assert!(broker.model_allowed(&token, veg_common::CLAUDE_MODEL));
-    assert!(!broker.model_allowed(&token, "claude-opus-4-7"));
-    drop(broker);
-    for providers in [vec!["xai"], vec!["claude", "claude"]] {
-        config.catalog_providers = providers.into_iter().map(String::from).collect();
-        assert!(config.validate_policy().is_err());
-    }
-    config.catalog_providers = vec!["claude".into()];
-    config.models.push(veg_common::GROK_MODEL.into());
+    config.models.clear();
+    config.max_input_tokens = 0;
+    config.max_output_tokens = 0;
     let mut broker = Broker::open_owned(config, owner(dir.path())).unwrap();
     let token = broker.issue("ws", "task", 60).unwrap();
-    assert!(broker.model_allowed(&token, "claude-opus-4-7"));
-    assert!(!broker.model_allowed(&token, "gpt-unapproved"));
-    assert!(broker.model_allowed(&token, veg_common::GROK_MODEL));
-    assert!(!broker.model_allowed(&token, "grok-4.7-fast"));
-    assert!(!broker.model_allowed(&token, "claude-Opus-4-7"));
+    for model in [
+        "claude-haiku-5-5",
+        "gpt-future",
+        "gemini-future",
+        "grok-future",
+        "muse-future",
+        "new-provider/model",
+    ] {
+        assert!(broker.model_allowed(&token, model));
+        assert!(!broker.model_allowed("invalid", model));
+    }
+    let runner = broker.issue_runner("ci-job", 60).unwrap();
+    assert!(broker.model_allowed(&runner, "grok-future"));
+    broker.revoke(&token).unwrap();
+    assert!(!broker.model_allowed(&token, "claude-haiku-5-5"));
 }
 #[test]
 fn scope_expiry_revocation_and_restore_are_immediate() {
@@ -149,7 +146,7 @@ fn startup_rejects_unsafe_bridge_directory_and_oversized_capacity() {
         );
     }
     for (workspaces, concurrency, headers) in [
-        (17, 4, 4),
+        (65, 4, 4),
         (usize::MAX, 2, 1),
         (1, 1, 257),
         (2, 1, usize::MAX),
@@ -181,7 +178,6 @@ fn startup_rejects_unsafe_bridge_directory_and_oversized_capacity() {
     let mut valid = c;
     valid.max_workspaces = 64;
     valid.workspace_concurrency = 1;
-    assert_eq!(valid.streaming_capacity(), 64);
     assert_eq!(valid.header_capacity(), 256);
     assert!(Broker::open_owned(valid, owner(dir.path())).is_ok());
 }
@@ -284,13 +280,13 @@ fn runner_scope_is_bounded_persistent_and_revocable() {
     }
     let token = broker.issue_runner("ci-test", 1200).unwrap();
     assert!(broker.model_allowed(&token, veg_common::DEFAULT_MODEL));
-    assert!(!broker.model_allowed(&token, "gpt-other"));
-    assert!(!broker.model_allowed(&token, "unknown"));
+    assert!(broker.model_allowed(&token, "gpt-other"));
+    assert!(broker.model_allowed(&token, "unknown"));
     assert!(broker.begin_request(&token, "ci-test", "ci-test").is_ok());
     let token2 = broker.issue_runner("ci-second", 60).unwrap();
     drop(broker);
     let mut broker = Broker::open_owned(config, owner(dir.path())).unwrap();
-    assert!(!broker.model_allowed(&token2, "gpt-other"));
+    assert!(broker.model_allowed(&token2, "gpt-other"));
     assert!(
         broker
             .begin_request(&token2, "ci-second", "ci-second")

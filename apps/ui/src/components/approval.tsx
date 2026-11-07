@@ -170,44 +170,13 @@ export function ApprovalScreen({
     )
       return <p role="alert">Invalid workspace request. Refusing to sign.</p>;
   }
-  let modelLimits:
-    | {
-        max_input_tokens: bigint;
-        max_output_tokens: bigint;
-        models?: string[];
-        catalog_providers?: string[];
-      }
-    | undefined;
   if (op.kind === "model-route") {
     try {
-      // Reviver source preserves the canonical u64 digits before JS rounds them.
-      // Older engines can still display safe integers; unsafe ones fail closed.
-      modelLimits = JSON.parse(
-        op.parameters.broker_config ?? "null",
-        (_key, value, context?: { source?: string }) => {
-          if (typeof value !== "number") return value;
-          const raw = context?.source ?? (Number.isSafeInteger(value) ? String(value) : "");
-          return /^\d+$/.test(raw) ? BigInt(raw) : null;
-        },
-      );
+      const config = JSON.parse(op.parameters.broker_config ?? "null");
+      if (!config || config.route !== "subscription") throw new Error("Invalid route");
     } catch {
       return <p role="alert">Invalid broker configuration. Refusing to sign.</p>;
     }
-    if (
-      !modelLimits ||
-      !Array.isArray(modelLimits.models) ||
-      modelLimits.models.length === 0 ||
-      (modelLimits.catalog_providers !== undefined &&
-        (!Array.isArray(modelLimits.catalog_providers) ||
-          modelLimits.catalog_providers.length > 1 ||
-          !modelLimits.catalog_providers.every((p) => p === "claude"))) ||
-      modelLimits.models.length > 32 ||
-      !modelLimits.models.every((m) => typeof m === "string" && /^[a-zA-Z0-9._:/-]{1,128}$/.test(m)) ||
-      ![modelLimits.max_input_tokens, modelLimits.max_output_tokens].every(
-        (n) => typeof n === "bigint" && n >= 0n && n <= 18446744073709551615n,
-      )
-    )
-      return <p role="alert">Invalid broker limits. Refusing to sign.</p>;
   }
   const workspace =
     create?.name ||
@@ -332,9 +301,7 @@ export function ApprovalScreen({
                     : op.kind === "github-connect"
                       ? `Install GitHub App ${visibleText(op.parameters.slug ?? "", true)} (ID ${visibleText(op.parameters.app_id ?? "", true)}) on this hub. Its private key stays on the host. This does not bind a repository.`
                       : op.kind === "model-route"
-                        ? op.parameters.previous_state === "absent"
-                          ? "Turn on model routes for agents: creates the model broker with these limits"
-                          : "Turn on model routes for agents. Request limits stay in place. Sign-in alone does not turn this on."
+                        ? "Turn on model routes for agents through the hub subscription adapter."
                         : op.kind === "thaw"
                           ? `Lets agents on ${machineName(op.node)} run again. Tokens stay revoked until reissued.`
                           : op.kind === "clear-pause"
@@ -360,14 +327,8 @@ export function ApprovalScreen({
           )}
           {op.kind === "model-route" && (
             <p>
-              Models:{" "}
-              {modelLimits?.models?.map((m) => visibleText(m, true)).join(", ") ?? "Model list unavailable"}
-            </p>
-          )}
-          {op.kind === "model-route" && modelLimits?.catalog_providers?.includes("claude") && (
-            <p className="deletion-warning">
-              Claude catalog access: every Claude model served by your signed-in hub account, including future
-              additions. This expands exact-model approvals and requires this passkey approval.
+              All models offered by your signed-in providers are available automatically. CLIProxyAPI handles
+              provider options and limits. No per-model approval or broker request limits apply.
             </p>
           )}
           {op.kind === "workspace-delete" && (
@@ -406,13 +367,6 @@ export function ApprovalScreen({
                 <p>This removes the T3 Connect network exceptions. Revoke the T3 login separately.</p>
               )}
             </div>
-          )}
-          {modelLimits && (
-            <p>
-              Per request: up to {modelLimits.max_input_tokens.toLocaleString("en-US")} input bytes and{" "}
-              {modelLimits.max_output_tokens.toLocaleString("en-US")} output tokens. The exact configuration
-              is under Technical details.
-            </p>
           )}
           {op.kind === "publish" && (
             <p className={/^0+$/.test(op.parameters.new_head ?? "") ? "deletion-warning" : undefined}>

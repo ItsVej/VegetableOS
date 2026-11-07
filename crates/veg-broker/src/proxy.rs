@@ -1,4 +1,4 @@
-//! Bounded text-only OpenAI-compatible transport; no arbitrary guest URLs/headers.
+//! Authenticated subscription forwarding; provider payloads belong to `CLIProxyAPI`.
 use crate::frontend::Request;
 use crate::{Broker, Result};
 use serde_json::{Value, json};
@@ -16,8 +16,6 @@ enum Wire {
     Messages,
     Gemini,
 }
-const MAX_BODY: u64 = veg_common::MODEL_REQUEST_BYTES;
-const MAX_EVENT: u64 = 4_194_304;
 fn header(r: &Request, name: &'static str) -> String {
     r.headers()
         .iter()
@@ -84,118 +82,6 @@ fn anthropic_input(u: &Value) -> Option<u64> {
 fn anthropic_usage(v: &Value) -> Option<u64> {
     anthropic_input(&v["usage"])?.checked_add(v["usage"]["output_tokens"].as_u64()?)
 }
-fn text_only(v: &Value) -> bool {
-    text_only_context(v, false, true)
-}
-fn text_only_context(v: &Value, tool: bool, root: bool) -> bool {
-    match v {
-        Value::Object(o)
-            if o.get("type").is_some_and(|v| v == "tool_search")
-                && o.get("execution").is_none_or(|v| v != "client") =>
-        {
-            false
-        }
-        Value::Object(o) => o.iter().all(|(k, v)| {
-            // Tool inputs are opaque text data replayed by the client, never hosted tools.
-            if o.get("type").is_some_and(|v| v == "tool_use") && k == "input" {
-                return true;
-            }
-            // Only declarations carry opaque schemas; input items cannot hide media
-            // behind arbitrary keys named parameters/properties.
-            if tool && ["parameters", "input_schema"].contains(&k.as_str())
-                || root && k == "client_metadata"
-            {
-                return true;
-            }
-            ![
-                "image_url",
-                "image",
-                "audio",
-                "file_id",
-                "file_url",
-                "previous_response_id",
-                "conversation",
-                "prompt",
-                "background",
-            ]
-            .contains(&k.as_str())
-                && (k != "type"
-                    || v.as_str().is_some_and(|s| {
-                        [
-                            "local_shell",
-                            "exec",
-                            "agent_message",
-                            "compaction",
-                            "compaction_summary",
-                            "context_compaction",
-                            "compaction_trigger",
-                            "configuration_update",
-                            "ghost_snapshot",
-                            "web_search_call",
-                            "search",
-                            "open_page",
-                            "find_in_page",
-                            "tool_search",
-                            "tool_search_call",
-                            "tool_search_output",
-                            "namespace",
-                            "grammar",
-                            "json_object",
-                            "additional_tools",
-                            "reasoning",
-                            "summary_text",
-                            "reasoning_text",
-                            "output_text",
-                            "json_schema",
-                            "custom",
-                            "custom_tool_call",
-                            "custom_tool_call_output",
-                            "local_shell_call",
-                            "local_shell_call_output",
-                            "shell",
-                            "tool_use",
-                            "tool_result",
-                            "thinking",
-                            "redacted_thinking",
-                            "enabled",
-                            "disabled",
-                            "adaptive",
-                            "auto",
-                            "any",
-                            "tool",
-                            "ephemeral",
-                            "text",
-                            "input_text",
-                            "function",
-                            "function_call",
-                            "function_call_output",
-                            "message",
-                            "object",
-                            "array",
-                            "string",
-                            "integer",
-                            "number",
-                            "boolean",
-                            "null",
-                        ]
-                        .contains(&s)
-                    }))
-                && text_only_context(
-                    v,
-                    (k == "tools"
-                        && (root
-                            || tool
-                            || o.get("type").is_some_and(|v| {
-                                v == "additional_tools" || v == "tool_search_output"
-                            })))
-                        || (tool && k == "function"),
-                    false,
-                )
-        }),
-        Value::Array(a) => a.iter().all(|v| text_only_context(v, tool, false)),
-        _ => true,
-    }
-}
 /// Handle one request; errors never include an upstream body/header or credential.
 pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     let mut request = request.into();
@@ -226,14 +112,6 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         }
         reply(request, 401, "unauthorized");
         return Ok(());
-    };
-    if !shared.lock().map_err(|_| "lock")?.enter(&workspace) {
-        reply(request, 429, "busy");
-        return Ok(());
-    }
-    let slot = Slot {
-        shared: shared.clone(),
-        workspace,
     };
     let path = if request.url() == "/v1/messages?beta=true" {
         "/v1/messages".to_owned()
@@ -280,20 +158,17 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     }
     let bytes = if models {
         Vec::new()
+    } else if let Ok(bytes) = request.body() {
+        bytes
     } else {
-        match request.body() {
-            Ok(bytes) if bytes.len() as u64 <= MAX_BODY => bytes,
-            _ => {
-                shared
-                    .lock()
-                    .map_err(|_| "lock")?
-                    .deny(&task, RuleCode::InvalidRequest)?;
-                reply(request, 400, "invalid request");
-                return Ok(());
-            }
-        }
+        shared
+            .lock()
+            .map_err(|_| "lock")?
+            .deny(&task, RuleCode::InvalidRequest)?;
+        reply(request, 400, "invalid request");
+        return Ok(());
     };
-    let mut body: Value = if models {
+    let body: Value = if models {
         json!({})
     } else {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
@@ -306,136 +181,26 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         )
         .to_owned();
     let config = shared.lock().map_err(|_| "lock")?.config.clone();
-    let allowed = [
-        "system",
-        "thinking",
-        "metadata",
-        "top_k",
-        "stop_sequences",
-        "store",
-        "include",
-        "prompt_cache_key",
-        "service_tier",
-        "client_metadata",
-        "model",
-        "messages",
-        "input",
-        "instructions",
-        "max_tokens",
-        "max_completion_tokens",
-        "max_output_tokens",
-        "stream",
-        "stream_options",
-        "temperature",
-        "top_p",
-        "tools",
-        "tool_choice",
-        "parallel_tool_calls",
-        "reasoning",
-        "text",
-        "response_format",
-        "stop",
-        "seed",
-        "user",
-    ];
-    let valid_body = if gemini.is_some() {
-        crate::gemini::valid(&body)
-    } else {
-        body.as_object()
-            .is_some_and(|o| o.keys().all(|k| allowed.contains(&k.as_str())))
-            && text_only(&body)
-            && (!anthropic
-                || (crate::route::claude_model(&request_model)
-                    && ["", "2023-06-01"]
-                        .contains(&header(&request, "anthropic-version").as_str())))
-            && body.get("store").is_none_or(|v| v == false)
-            && body.get("include").is_none_or(|v| {
-                v.as_array()
-                    .is_some_and(|a| a.iter().all(|v| v == "reasoning.encrypted_content"))
-            })
-            && body.get("n").is_none_or(|v| v == 1)
-            && body.get("stream").is_none_or(Value::is_boolean)
-    };
-    // Only approved dynamic routes discover models; catalog failures deny subscription-only models.
-    let catalog = if (config.models.iter().any(|m| {
-        crate::route::claude_model(m)
-            || crate::route::grok_model(m)
-            || crate::route::gemini_model(m)
-            || crate::route::muse_model(m)
-    }) || config.catalog_providers.iter().any(|p| p == "claude"))
-        && (models
-            || valid_body
-                && (crate::route::claude_model(&request_model)
-                    || crate::route::grok_model(&request_model)
-                    || crate::route::gemini_model(&request_model)
-                    || crate::route::muse_model(&request_model)))
-    {
-        let credential = shared.lock().map_err(|_| "lock")?.credential();
-        if let Ok(catalog) = credential.and_then(|key| crate::route::model_catalog(&config, &key)) {
-            catalog
-        } else if models {
-            // A dynamic catalog outage must not hide independently approved GPT models.
-            Vec::new()
+    // Model and provider policy belong to CLIProxyAPI (founder decision 73).
+    // Only inventory requests need discovery; inference never preflights a catalog.
+    let served_models = if models {
+        let catalog = (|| {
+            let credential = shared.lock().map_err(|_| "lock")?.credential()?;
+            crate::route::model_catalog(&config, &credential)
+        })();
+        if let Ok(models) = catalog {
+            models
         } else {
-            shared
-                .lock()
-                .map_err(|_| "lock")?
-                .deny(&task, RuleCode::PolicyDenied)?;
-            reply(request, 503, "models paused: subscription unavailable");
+            reply(request, 503, "subscription inventory unavailable");
             return Ok(());
         }
     } else {
         Vec::new()
     };
-    let served_models = crate::route::served_models(
-        &config.models,
-        &catalog,
-        config.catalog_providers.iter().any(|p| p == "claude"),
-    );
-    let max = if gemini.is_some() {
-        body["generationConfig"]["maxOutputTokens"].as_u64()
-    } else if path == "/v1/responses" {
-        body["max_output_tokens"].as_u64()
-    } else {
-        body["max_completion_tokens"]
-            .as_u64()
-            .or_else(|| body["max_tokens"].as_u64())
-    };
-    let max = if models {
-        Some(0)
-    } else {
-        max.or(Some(if path == "/v1/responses" {
-            config.max_output_tokens
-        } else {
-            config.default_output_tokens.min(config.max_output_tokens)
-        }))
-    };
-    if !models
-        && (bytes.len() as u64 > config.max_input_tokens
-            || !valid_body
-            || ((crate::route::grok_model(&request_model)
-                || crate::route::muse_model(&request_model))
-                && path != "/v1/responses")
-            || (crate::route::gemini_model(&request_model) != gemini.is_some())
-            || !served_models.contains(&request_model)
-            || !shared
-                .lock()
-                .map_err(|_| "lock")?
-                .model_allowed(&token, &request_model)
-            || max.is_none_or(|n| n == 0 || n > config.max_output_tokens))
-    {
-        shared
-            .lock()
-            .map_err(|_| "lock")?
-            .deny(&task, RuleCode::InvalidRequest)?;
-        reply(request, 400, "invalid request");
-        return Ok(());
-    }
-    let admission =
-        shared
-            .lock()
-            .map_err(|_| "lock")?
-            .begin_request(&token, &slot.workspace, &task);
+    let admission = shared
+        .lock()
+        .map_err(|_| "lock")?
+        .begin_request(&token, &workspace, &task);
     let request_id = match admission {
         Ok(id) => id,
         Err(e) => {
@@ -475,8 +240,8 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         guard.usage = Some(0);
         guard.finish()?;
         let data = json!({"object":"list","data":served_models.iter()
-            .filter(|m| (!muse_models || *m == veg_common::MUSE_MODEL) && shared.lock().is_ok_and(|b| b.model_allowed(&token, m)))
-            .map(|m| if muse_models {json!({"id":m,"object":"model","owned_by":"host","metadata":{"muse-code":{"release_date":"2026-10-12","is_hidden":false,"limit":{"context":1_007_997,"output":config.max_output_tokens.min(128_000)}}}})} else {json!({"id":m,"object":"model","owned_by":"host"})}).collect::<Vec<_>>()});
+            .filter(|m| (!muse_models || crate::route::muse_model(m)) && shared.lock().is_ok_and(|b| b.model_allowed(&token, m)))
+            .map(|m| if muse_models && *m == veg_common::MUSE_MODEL {json!({"id":m,"object":"model","owned_by":"host","metadata":{"muse-code":{"release_date":"2026-10-12","is_hidden":false,"limit":{"context":1_007_997,"output":128_000}}}})} else {json!({"id":m,"object":"model","owned_by":"host"})}).collect::<Vec<_>>()});
         request
             .respond(Response::from_string(data.to_string()).with_header(json_header()))
             .map_err(|_| "downstream")?;
@@ -508,28 +273,6 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         return Ok(());
     };
     let stream = gemini.as_ref().map_or(body["stream"] == true, |g| g.stream);
-    if gemini.is_some() {
-        body["generationConfig"]["maxOutputTokens"] = json!(max);
-        // Client-local attribution is not upstream conversation state.
-        body.as_object_mut().ok_or("body")?.remove("sessionId");
-    } else if path == "/v1/responses" {
-        body["max_output_tokens"] = json!(max);
-        body.as_object_mut().ok_or("body")?.remove("max_tokens");
-        body.as_object_mut()
-            .ok_or("body")?
-            .remove("max_completion_tokens");
-    } else if anthropic {
-        body["max_tokens"] = json!(max);
-    } else {
-        body.as_object_mut()
-            .ok_or("body")?
-            .remove("max_output_tokens");
-        body.as_object_mut().ok_or("body")?.remove("max_tokens");
-        body["max_completion_tokens"] = json!(max);
-    }
-    if stream && path == "/v1/chat/completions" {
-        body["stream_options"] = json!({"include_usage":true});
-    }
     // Disable environment proxies and redirects to keep host credentials confined.
     let sent = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let agent_config = ureq::Agent::config_builder()
@@ -537,8 +280,8 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_connect(Some(Duration::from_secs(10)))
-        .timeout_per_read(Some(Duration::from_secs(120)))
-        .timeout_global(Some(Duration::from_secs(config.upstream_total_seconds)))
+        .timeout_per_read(None)
+        .timeout_global(None)
         .build();
     let agent = ureq::Agent::with_parts(
         agent_config,
@@ -558,13 +301,18 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     let mut outbound = agent
         .post(format!("{}{upstream_path}", base.trim_end_matches('/')))
         .header("Content-Type", "application/json");
-    if anthropic {
-        outbound = outbound.header("anthropic-version", "2023-06-01");
+    for name in ["anthropic-version", "anthropic-beta", "openai-beta"] {
+        let value = header(&request, name);
+        if !value.is_empty() {
+            outbound = outbound.header(name, value);
+        } else if anthropic && name == "anthropic-version" {
+            outbound = outbound.header(name, "2023-06-01");
+        }
     }
     if !credential.is_empty() {
         outbound = outbound.header("Authorization", format!("Bearer {credential}"));
     }
-    let Ok(mut response) = outbound.send(body.to_string().as_bytes()) else {
+    let Ok(mut response) = outbound.send(&bytes) else {
         shared
             .lock()
             .map_err(|_| "lock")?
@@ -631,12 +379,8 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         response
             .into_body()
             .into_reader()
-            .take(MAX_EVENT + 1)
             .read_to_end(&mut data)
             .map_err(|_| "upstream body")?;
-        if data.len() as u64 > MAX_EVENT {
-            return Err("upstream body too large".into());
-        }
         let mut v: Value = serde_json::from_slice(&data).map_err(|_| "upstream json")?;
         if wire == Wire::Gemini && (v.get("error").is_some() || !crate::gemini::finished(&v)) {
             guard.finish()?;
@@ -726,15 +470,8 @@ impl<R: Read> Read for Events<R> {
             let mut size = 0;
             loop {
                 let mut line = String::new();
-                let n = self
-                    .upstream
-                    .by_ref()
-                    .take(MAX_EVENT + 1 - size)
-                    .read_line(&mut line)?;
+                let n = self.upstream.read_line(&mut line)?;
                 size += n as u64;
-                if size > MAX_EVENT {
-                    return Err(io::Error::other("event too large"));
-                }
                 if n == 0 {
                     if size == 0 && self.wire == Wire::Gemini && self.gemini_finished {
                         self.guard.finish().map_err(io::Error::other)?;
@@ -829,17 +566,6 @@ impl<R: Read> Read for Events<R> {
     }
 }
 
-struct Slot {
-    shared: Shared,
-    workspace: String,
-}
-impl Drop for Slot {
-    fn drop(&mut self) {
-        if let Ok(mut b) = self.shared.lock() {
-            b.leave(&self.workspace);
-        }
-    }
-}
 /// Validate host settings before any request can reserve spend.
 pub fn validate_upstream(config: &crate::Config, owner: (u32, u32)) -> Result<()> {
     crate::route::subscription_origin(config)?;
@@ -1033,44 +759,7 @@ mod review_tests {
         let mut b = shared.lock().unwrap();
         assert_eq!(b.workspace_usage["ws"].tokens, 0);
         assert!(b.requests.is_empty());
-        assert!(b.enter("ws"));
-        b.leave("ws");
         // Request tracking and the concurrency slot are available immediately.
         assert!(b.begin_request(&token, "ws", "task").is_ok());
-    }
-    #[test]
-    fn schemas_metadata_and_codex_history_are_text_compatible() {
-        assert!(text_only(
-            &json!({"tools":[{"type":"function","parameters":{
-            "type":"object", "properties":{
-                "type":{"type":["string","null"]}, "prompt":{"type":"string"},
-                "image":{"type":"string"}, "background":{"type":"boolean"}
-            }
-        }},{"type":"local_shell"}], "client_metadata":{"type":"anything","image":"label"}})
-        ));
-        for kind in [
-            "compaction",
-            "compaction_summary",
-            "context_compaction",
-            "ghost_snapshot",
-            "web_search_call",
-            "configuration_update",
-            "tool_search_call",
-            "tool_search_output",
-        ] {
-            assert!(text_only(&json!({"input":[{"type":kind}]})));
-        }
-        assert!(!text_only(
-            &json!({"input":[{"parameters":{"image_url":"remote"}}]})
-        ));
-        assert!(text_only(
-            &json!({"tools":[{"type":"tool_search","execution":"client","parameters":{"type":"object"}}]})
-        ));
-        assert!(!text_only(
-            &json!({"tools":[{"type":"tool_search","execution":"server"}]})
-        ));
-        for kind in ["web_search", "image_generation", "input_image"] {
-            assert!(!text_only(&json!({"tools":[{"type":kind}]})));
-        }
     }
 }
