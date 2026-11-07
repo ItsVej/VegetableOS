@@ -176,7 +176,8 @@ test("check and login fail closed against credential/config fixtures", () => {
       '#!/bin/sh\nmode=$(/usr/bin/stat -c %a "$3")\nprintf "0:0:%s\\n" "$mode"\n',
       0o755,
     );
-    put(join(bin, "systemctl"), "#!/bin/sh\nexit 0\n", 0o755);
+    // These credential fixtures exercise the stopped/first-time adapter path.
+    put(join(bin, "systemctl"), '#!/bin/sh\n[ "$1" != is-active ]\n', 0o755);
     put(join(bin, "adapter"), "#!/bin/sh\nexit 0\n", 0o755);
     put(join(bin, "check"), rewrite("deploy/cliproxyapi/check.sh"), 0o755);
     put(join(bin, "login"), rewrite("deploy/cliproxyapi/login.sh"), 0o755);
