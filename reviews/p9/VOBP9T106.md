@@ -1,7 +1,8 @@
 # #VOBP9T106 — Antigravity callback consent metadata
 
 Branch `vob/p9/t106-google-callback`, base
-`1e252fa1fcf4a2c88aec7aba72f2a5b46a47df23`. PR/reviewed commit pending.
+`1e252fa1fcf4a2c88aec7aba72f2a5b46a47df23`. PR [#107](https://github.com/ItsVej/VegetableOS/pull/107); reviewed source
+`1d24b08b4c9157244f365a25738dfd9511cd51ff`, issuer follow-up `fbfe2ed8`.
 Parent implementation: GPT-6.1 Sol.
 
 ## Report and reproduction
@@ -121,3 +122,13 @@ It must acquire the shared login lock before service replacement, so it cannot
 interrupt owner consent. Deployment/PR metadata are completed before handoff.
 The base OS and signed beta.5 media stay at their published digest; the service
 hotfix is separately identified by this reviewed commit and executable checksum.
+
+
+Deployment uses `/var/lib/vegetableos/model-login-runtime/veg-node-t106`, a
+root-owned directory outside the daemon's writable credential-store paths.
+Only ExecStart is overridden; ProtectSystem=strict keeps that runtime path
+read-only inside the service. The original OS executable stays available for
+rollback. Exact override and executable hashes are retained in the local
+operational record; remove only the owned override when an image containing
+this source is deployed. The PR is squash merged to retain one delivered task
+commit.
