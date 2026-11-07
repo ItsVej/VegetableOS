@@ -60,15 +60,18 @@ pub struct Config {
     pub upstream: Option<String>,
     pub credential_file: Option<PathBuf>,
     pub route: ReservationRoute,
+    /// Ignored legacy model policy (decision 73).
+    #[serde(default)]
     pub models: Vec<String>,
-    /// Catalog grants are explicit owner policy; legacy exact model lists stay exact.
+    /// Ignored legacy catalog policy.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub catalog_providers: Vec<String>,
     /// Legacy price field; subscription usage has no metered price.
     pub price_micros: u64,
+    /// Ignored legacy request limits.
+    #[serde(default)]
     pub max_output_tokens: u64,
-    /// Maximum upstream input context, including host-injected instructions.
-    /// Legacy JSON name: maximum encoded request bytes, checked before dispatch.
+    #[serde(default)]
     pub max_input_tokens: u64,
     #[serde(default = "default_output")]
     pub default_output_tokens: u64,
@@ -103,10 +106,6 @@ impl Config {
     }
 }
 impl Config {
-    #[must_use]
-    pub fn streaming_capacity(&self) -> usize {
-        self.max_workspaces * self.workspace_concurrency
-    }
     #[must_use]
     pub fn header_capacity(&self) -> usize {
         self.max_workspaces * self.header_readers_per_peer
@@ -145,37 +144,17 @@ impl Config {
         normalized.validate_normalized_policy()
     }
     fn validate_normalized_policy(&self) -> Result<()> {
-        if self.max_input_tokens == 0
-            || !self.valid_listen()
+        if !self.valid_listen()
             || self.guest_bridge_address.is_unspecified()
             || self.guest_bridge_address.is_multicast()
             || self.guest_bridge_address.is_loopback()
             || matches!(self.guest_bridge_address, std::net::IpAddr::V4(ip) if ip.is_broadcast())
             || self
                 .max_workspaces
-                .checked_mul(self.workspace_concurrency)
-                .is_none_or(|n| n > 64)
-            || self
-                .max_workspaces
                 .checked_mul(self.header_readers_per_peer)
                 .is_none_or(|n| n > 256)
             || self.header_readers_per_peer == 0
             || self.max_workspaces == 0
-            || self.workspace_concurrency == 0
-            || self.upstream_total_seconds == 0
-            || self.default_output_tokens == 0
-            || self.max_output_tokens == 0
-            || self.catalog_providers.len() > 1
-            || self.catalog_providers.iter().any(|p| p != "claude")
-            || self.models.is_empty()
-            || self.models.iter().any(|m| {
-                !id(m)
-                    || !(route::openai_model(m)
-                        || route::claude_model(m)
-                        || route::grok_model(m)
-                        || route::gemini_model(m)
-                        || route::muse_model(m))
-            })
         {
             return Err("invalid host policy".into());
         }
@@ -231,7 +210,6 @@ pub struct Broker {
     tokens: BTreeMap<String, Binding>,
     requests: BTreeMap<String, String>,
     workspace_usage: BTreeMap<String, Usage>,
-    active: BTreeMap<String, usize>,
     paused: std::collections::BTreeSet<String>,
     denials: BTreeMap<String, Denials>,
     tenant_rates: BTreeMap<String, (u64, u64)>,
@@ -424,7 +402,6 @@ impl Broker {
             #[cfg(test)]
             fail_decision: false,
             workspace_usage,
-            active: BTreeMap::new(),
             config,
             ledger,
             tokens,
@@ -586,34 +563,16 @@ impl Broker {
     }
     /// Host-only single-job review scope. No caller-selected model or budget.
     pub fn issue_runner(&mut self, job: &str, ttl: u64) -> Result<String> {
-        if !job.starts_with("ci-")
-            || ttl == 0
-            || ttl > 1200
-            || self.paused.contains(job)
-            || !self
-                .config
-                .models
-                .iter()
-                .any(|m| m == veg_common::DEFAULT_MODEL)
-        {
+        if !job.starts_with("ci-") || ttl == 0 || ttl > 1200 || self.paused.contains(job) {
             return Err("invalid runner binding".into());
         }
         self.issue_replacement(job, job, now() + ttl, true)
     }
     pub fn model_allowed(&self, token: &str, model: &str) -> bool {
-        self.tokens.get(&hash(token)).is_some_and(|b| {
-            !(b.runner
-                || b.first_party
-                || ["assistant", "rakazo", "bot-rakazo"].contains(&b.workspace.as_str()))
-                || model == veg_common::DEFAULT_MODEL
-        }) && (self.config.models.iter().any(|m| m == model)
-            || route::claude_model(model)
-                && self
-                    .config
-                    .catalog_providers
-                    .iter()
-                    .any(|provider| provider == "claude"))
+        let _ = model; // Legacy API: the adapter owns model availability.
+        self.authenticate(token).is_ok()
     }
+
     pub fn revoke(&mut self, token: &str) -> Result<()> {
         self.revoke_hash(&hash(token))
     }
@@ -630,19 +589,6 @@ impl Broker {
         let b = self.tokens.get(&hash(token)).ok_or("unauthorized")?;
         self.binding(token, &b.workspace, &b.task)?;
         Ok((b.workspace.clone(), b.task.clone()))
-    }
-    pub fn enter(&mut self, workspace: &str) -> bool {
-        let n = self.active.entry(workspace.into()).or_default();
-        if *n >= self.config.workspace_concurrency {
-            return false;
-        }
-        *n += 1;
-        true
-    }
-    pub fn leave(&mut self, workspace: &str) {
-        if let Some(n) = self.active.get_mut(workspace) {
-            *n = n.saturating_sub(1);
-        }
     }
     /// Root update control: durably pause bound tasks before clean VM shutdown.
     pub fn pause_workspace(&mut self, workspace: &str) -> Result<()> {

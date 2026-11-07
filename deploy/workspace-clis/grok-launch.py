@@ -30,10 +30,8 @@ def discover(token):
         request = urllib.request.Request(BROKER+'/v1/models', headers={'Authorization':'Bearer '+token})
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
         with opener.open(request, timeout=2) as response:
-            data = response.read(65537)
-        if len(data) > 65536:
-            raise ValueError('oversized catalog')
-        # Mirrors route::grok_model. Exact host policy and live inventory authorize.
+            data = response.read()
+        # Keep discovery within xAI; CLIProxyAPI handles model availability.
         models = tuple(dict.fromkeys(item['id'] for item in json.loads(data)['data']
             if isinstance(item, dict) and isinstance(item.get('id'), str)
             and len(item['id']) <= 128 and re.fullmatch(r'grok-[a-z0-9]+(?:[.-][a-z0-9]+)*', item['id'])))
@@ -41,7 +39,7 @@ def discover(token):
             return models
     except (OSError, ValueError, KeyError, TypeError, AttributeError, http.client.HTTPException):
         pass
-    raise ValueError('Grok unavailable: sign in to xAI in Canopy and approve the Grok model route with your passkey; then retry')
+    raise ValueError('Grok unavailable: sign in to xAI in Canopy and check the hub model connection; then retry')
 
 
 def arguments(args, models):
@@ -104,7 +102,7 @@ enabled = false
 '''
     config+='default = '+json.dumps(default)+'\nallowed_models = '+json.dumps(models)+'\n'
     for model in models:
-        config+='\n[model.'+json.dumps(model)+']\nmodel = '+json.dumps(model)+'\nname = '+json.dumps(model+' (VegetableOS broker)')+'\nbase_url = '+json.dumps(BROKER+'/v1')+'\nenv_key = "VEG_TASK_TOKEN"\napi_backend = "responses"\nmax_completion_tokens = 8192\ncontext_window = 131072\n'
+        config+='\n[model.'+json.dumps(model)+']\nmodel = '+json.dumps(model)+'\nname = '+json.dumps(model+' (VegetableOS broker)')+'\nbase_url = '+json.dumps(BROKER+'/v1')+'\nenv_key = "VEG_TASK_TOKEN"\napi_backend = "responses"\n'
     for name in ('config.toml','requirements.toml'):
         target=profile/name
         if target.is_symlink():

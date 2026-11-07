@@ -56,11 +56,15 @@ def arguments(args):
     if args and args[0] in ('login','logout','auth','config','update','upgrade'):
         raise ValueError('Muse accounts and endpoints are managed by Canopy')
     # Honest-caller protection only; deterministic broker and node policy enforce.
-    for arg in args:
+    for i, arg in enumerate(args):
         key=arg.split('=',1)[0]
-        if key in ('--base-url','--config','-c','--provider','--model','--contributor-mode'):
+        if key == '--model':
+            model = arg.split('=',1)[1] if '=' in arg else (args[i+1] if i+1<len(args) else '')
+            if not re.fullmatch(r'muse-[a-z0-9]+(?:[.-][a-z0-9]+)*', model):
+                raise ValueError('Muse uses Meta subscription models')
+        if key in ('--base-url','--config','-c','--provider','--contributor-mode'):
             raise ValueError('Muse model and transport are managed by Canopy')
-    return [*args,'--provider','meta','--model',MODEL,'--contributor-mode','off']
+    return [*args,'--provider','meta','--contributor-mode','off']
 
 
 def main():
@@ -72,7 +76,7 @@ def main():
         configure(profile,capability())
         os.execve(BINARY,['muse',*args],environment(profile))
     except (OSError,ValueError):
-        sys.exit('Muse unavailable: check its runtime, sign in to Meta in Canopy and approve the Muse model route with your passkey')
+        sys.exit('Muse unavailable: check its runtime, sign in to Meta in Canopy and check the hub model connection')
 
 
 if __name__=='__main__':

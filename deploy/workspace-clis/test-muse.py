@@ -26,12 +26,13 @@ with patch.dict(os.environ,{'META_API_KEY':'vendor-secret','MUSE_HOME':'vendor-s
     assert env['XDG_CONFIG_HOME']=='/private/profile/config'
     assert env['XDG_DATA_HOME']=='/private/profile/data'
     assert env['MUSE_NO_AUTO_UPDATE']=='1'
-for args in [['login'],['auth'],['--base-url=https://meta.ai'],['serve','--provider','local'],['serve','--model','muse-unapproved'],['serve','-c','endpoint_transport={}']]:
+for args in [['login'],['auth'],['--base-url=https://meta.ai'],['serve','--provider','local'],['serve','--model','gpt-other'],['serve','-c','endpoint_transport={}']]:
     try:launch.arguments(args)
     except ValueError:pass
     else:raise AssertionError('vendor credential or endpoint override accepted')
 for args in [['serve','--trust-workspace'],['serve','--trust-workspace','--disable-sandbox'],['serve','--disable-shell','--disable-write','--no-session-log']]:
-    assert launch.arguments(args)==[*args,'--provider','meta','--model','muse-wonder-1.0','--contributor-mode','off']
+    assert launch.arguments(args)==[*args,'--provider','meta','--contributor-mode','off']
+assert '--model' in launch.arguments(['serve','--model','muse-future-2.0'])
 with tempfile.TemporaryDirectory() as temporary:
     root=Path(temporary);profile=root/'profile'
     launch.configure(profile,'fixture-capability')

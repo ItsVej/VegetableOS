@@ -1,5 +1,15 @@
 # Host-fetched workspace CLIs
 
+Current policy is [founder decision 73](../../research/council/beta-conclusion.md):
+all subscription models are available without per-model approvals. The broker
+forwards provider options and request sizes unchanged; CLIProxyAPI handles provider
+validation and limits. Legacy model/cap fields are ignored. Host credentials,
+workspace capabilities, revocation and network isolation remain. Model pickers
+stay in their native families: Claude, OpenAI/Codex, xAI/Grok, Gemini/Antigravity,
+and Meta/Muse. Codex keeps its native OpenAI catalog; the other harnesses filter
+the adapter inventory. Earlier task evidence below records the superseded policy.
+
+
 The node fetches reviewed runtime artifacts into its private cache when a
 workspace starts. `install.py` handles Claude, Grok, Antigravity and Muse, records availability
 separately, and skips repeat delivery only when the executable and launcher
@@ -38,13 +48,10 @@ fetching, codebase indexing, telemetry, traces and feedback are disabled; the
 node firewall and broker remain the security boundary. T3 Connect's existing
 7844 exception remains the accepted limit on guest egress containment.
 
-Default inference is the exact native `grok-4.7` model, described by the vendor's
-[developer guide](https://docs.x.ai/developers/grok-4-7). The host route's fresh
-passkey approval adds that exact ID; old policies remain unchanged. The broker
-requires a matching live hub catalog entry and accepts Grok only on Responses.
-Signing into xAI does not add a guest grant. There is no cross-vendor substitution
-or automatic metered fallback. CI remains limited to the default Codex model.
-Other upstream routes remain excluded.
+Grok defaults to `grok-4.7` and discovers served `grok-*` models. Models are
+available automatically through the xAI hub subscription. The launcher does not
+impose output/context limits. CLIProxyAPI handles provider request validation.
+There is no automatic metered fallback.
 
 T3 registration runs after runtime installation, for SSH and Connect alike,
 and preserves owner opt-outs. The pinned T3 0.1.6 driver may report auth as
@@ -109,23 +116,13 @@ OAuth settings and global MCP credentials are not copied. T3 supplies its own
 disposable `TMPDIR` for native unpacking. Native stdout is passed directly to T3.
 An explicit owner binary override or disabled provider entry is preserved.
 
-The only default grant is exact `gemini-3.8-flash-high`, added through a fresh
-node-verified model-route passkey. The native runtime sends the base
-`gemini-3.8-flash` plus `thinkingLevel: high`; the broker binds that combination
-to the exact approved high model and forwards its canonical high-model path.
-Both approval and a matching live hub catalog entry are required. CI remains
-Codex-only. The adapter permits Antigravity Gemini models, excludes its Claude,
-GPT and Grok routes, and keeps direct Google API/Vertex providers excluded.
-
-Only Genai text and client function tools are accepted on bounded
-`generateContent` and `streamGenerateContent` paths. Media, hosted Google tools,
-server caches, arbitrary query parameters and unknown request fields are
-refused. Client tool arguments/results and JSON schemas remain opaque data.
-Client-local `sessionId` is removed before forwarding. Usage counts input,
-output and thinking without double-counting cached input. A stream needs a
-Gemini finish reason and complete EOF; later usage frames are retained. Missing
-or inconsistent usage remains unknown. Revocation and disconnect use the
-existing broker watchdog and settlement path.
+Antigravity discovers all served `gemini-*` models. The native runtime sends the
+base `gemini-3.8-flash` plus `thinkingLevel: high`; the compatibility path maps
+that to the adapter's `gemini-3.8-flash-high` alias. This is URL compatibility,
+not model approval. Bodies, including client session data and provider options,
+pass through unchanged. Google validates media, tools, generation options and
+context limits. Read-only usage includes input, output and thinking. Revocation
+and disconnect retain the existing broker watchdog and usage settlement.
 
 Run `node --test scripts/workspace-antigravity.test.mjs` for fixture extraction,
 digest refusal and auth/profile checks. The opt-in native probe is:
@@ -182,22 +179,12 @@ No Meta credential is supplied to the guest. Native contributor mode and updates
 are disabled. T3 registration follows verified installation and preserves owner
 opt-outs and binary overrides. Installation availability appears in Canopy.
 
-Only exact `muse-wonder-1.0` is added through a fresh model-route passkey. A
-matching live hub Meta catalog entry is also required. Native catalog access at
-`/muse-code/models` is authenticated and filtered by the same token scope as
-inference; CI remains Codex-only. Catalog metadata describes the native model's
-1,007,997-token context and the smaller of the approved/native output limits.
-The broker's independent encoded-request byte limit still applies: context
-metadata does not promise that every token-length conversation fits that limit.
-Muse inference uses only Responses. Other providers' Meta aliases remain
-excluded; there is no cross-vendor substitution or automatic metered fallback.
-
-Real native tool requests exceeded the previous 131,072-byte limit. Preparing
-the new route explicitly binds a **1,048,576-byte (1 MiB)** input ceiling into
-the owner's passkey approval for the route. The legacy configuration field
-`max_input_tokens` measures encoded request bytes; Canopy now labels it correctly.
-Loading an existing policy never raises its limit. Existing exact grants and
-input limits remain effective until the owner approves the new operation.
+Muse's native picker receives all served `muse-*` models from authenticated
+`/muse-code/models`. No per-model approval or broker request limit applies.
+The native `muse-wonder-1.0` metadata describes its context/output capabilities;
+these are provider metadata, not broker admission limits. The owner may select
+other Meta models. No cross-vendor model selection or automatic metered fallback
+is configured.
 
 Fixture checks: `node --test scripts/workspace-muse.test.mjs`. The opt-in native
 probe requires a separately installed SDK matching T3's pin:

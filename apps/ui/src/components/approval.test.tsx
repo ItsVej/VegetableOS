@@ -688,16 +688,10 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
       );
     } else {
       expect(screen.getByText(/Turn on model routes for agents/)).toBeVisible();
-      expect(screen.getByText(/Models:/)).toHaveTextContent("claude-sonnet-4-5-20250929");
-      expect(screen.getByText(/Claude catalog access:/)).toHaveTextContent("including future additions");
-      expect(screen.getByText(/Per request:/)).toHaveTextContent(
-        "131,072 input bytes and 131,072 output tokens",
+      expect(screen.getByText(/All models offered/)).toHaveTextContent("available automatically");
+      expect(screen.getByText(/All models offered/)).toHaveTextContent(
+        "No per-model approval or broker request limits",
       );
-      if (kind === "model-route-create")
-        expect(
-          screen.getByText("Turn on model routes for agents: creates the model broker with these limits"),
-        ).toBeVisible();
-      else expect(screen.getByText(/Request limits stay in place/)).toBeVisible();
     }
     const details = screen.getByText("Technical details").closest("details");
     if (kind === "workspace-create") {
@@ -712,11 +706,9 @@ it.each(["workspace-create", "model-route", "model-route-create"])(
 
 it.each([
   ["{", "Invalid broker configuration"],
-  ["null", "Invalid broker limits"],
-  ['{"catalog_providers":["grok"]}', "Invalid broker limits"],
-  ['{"catalog_providers":["claude","claude"]}', "Invalid broker limits"],
-  ['{"task_limit":{"tokens":-1}}', "Invalid broker limits"],
-  ['{"task_limit":{"tokens":"100"}}', "Invalid broker limits"],
+  ["null", "Invalid broker configuration"],
+  ['{"route":"metered"}', "Invalid broker configuration"],
+  ["{}", "Invalid broker configuration"],
 ])("refuses invalid broker config %s before signing", async (broker_config, message) => {
   const operation = { ...op, kind: "model-route", parameters: { broker_config } };
   render(
@@ -730,9 +722,9 @@ it.each([
   expect(screen.queryByRole("button", { name: "Approve with passkey" })).toBeNull();
 });
 
-it("shows u64 broker limits exactly from canonical digits", async () => {
+it("keeps legacy configuration visible in technical details without enforcing its limits", async () => {
   const broker_config =
-    '{"task_limit":{"tokens":18446744073709551615,"requests":9007199254740993},"day_limit":{"tokens":18446744073709551614,"requests":9007199254740995},"models":["gpt-6.1-sol"],"max_input_tokens":9007199254740997,"max_output_tokens":9007199254740999}';
+    '{"route":"subscription","task_limit":{"tokens":18446744073709551615,"requests":9007199254740993},"day_limit":{"tokens":18446744073709551614,"requests":9007199254740995},"models":["gpt-6.1-sol"],"max_input_tokens":9007199254740997,"max_output_tokens":9007199254740999}';
   const operation = { ...op, kind: "model-route", parameters: { broker_config } };
   render(
     <ApprovalScreen
@@ -741,9 +733,7 @@ it("shows u64 broker limits exactly from canonical digits", async () => {
       submit={vi.fn()}
     />,
   );
-  const limits = screen.getByText(/Per request:/);
-  for (const exact of ["9,007,199,254,740,997", "9,007,199,254,740,999"])
-    expect(limits).toHaveTextContent(exact);
+  expect(screen.queryByText(/Per request:/)).toBeNull();
   expect(screen.getByRole("button", { name: "Approve with passkey" })).toBeVisible();
   expect(screen.getByText("Technical details").closest("details")?.textContent).toContain(broker_config);
 });

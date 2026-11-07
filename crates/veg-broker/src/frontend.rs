@@ -24,15 +24,18 @@ impl From<tiny_http::Request> for Request {
 #[derive(Debug)]
 pub struct Deadline {
     stream: TcpStream,
-    end: Instant,
+    end: Option<Instant>,
 }
 impl Read for Deadline {
     fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
         let remaining = self
             .end
-            .checked_duration_since(Instant::now())
-            .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "request deadline"))?;
-        self.stream.set_read_timeout(Some(remaining))?;
+            .map(|end| {
+                end.checked_duration_since(Instant::now())
+                    .ok_or_else(|| io::Error::new(io::ErrorKind::TimedOut, "header deadline"))
+            })
+            .transpose()?;
+        self.stream.set_read_timeout(remaining)?;
         self.stream.read(out)
     }
 }
@@ -41,7 +44,7 @@ impl Request {
         stream.set_write_timeout(Some(Duration::from_secs(2)))?;
         let mut body = BufReader::new(Deadline {
             stream: stream.try_clone()?,
-            end: Instant::now() + timeout,
+            end: Some(Instant::now() + timeout),
         });
         let mut head = Vec::new();
         loop {
@@ -82,14 +85,14 @@ impl Request {
                 Header::from_bytes(k, v.trim()).map_err(|()| io::Error::other("invalid header"))?,
             );
         }
-        // Length is mandatory for POST, bounded before allocating or reading.
+        // Length is mandatory for POST; provider request bodies have no broker cap.
         let length = headers
             .iter()
             .find(|h| h.field.equiv("Content-Length"))
             .map(|h| h.value.as_str().parse::<u64>())
             .transpose()
             .map_err(io::Error::other)?;
-        if method == Method::Post && length.is_none() || length.is_some_and(|n| n > 1_048_576) {
+        if method == Method::Post && length.is_none() {
             return Err(io::Error::other("invalid length"));
         }
         Ok(Self::Socket {
@@ -125,12 +128,10 @@ impl Request {
         let mut bytes = Vec::new();
         match self {
             Self::Tiny(r) => {
-                r.as_reader().take(1_048_577).read_to_end(&mut bytes)?;
+                r.as_reader().read_to_end(&mut bytes)?;
             }
             Self::Socket { body, headers, .. } => {
-                if Instant::now() >= body.get_ref().end {
-                    return Err(io::Error::new(io::ErrorKind::TimedOut, "request deadline"));
-                }
+                body.get_mut().end = None;
                 let length = headers
                     .iter()
                     .find(|h| h.field.equiv("Content-Length"))

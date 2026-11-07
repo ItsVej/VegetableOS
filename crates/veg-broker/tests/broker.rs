@@ -201,8 +201,8 @@ fn codex_fixture_and_all_responses_terminal_events_settle_actual_usage() {
                 let mut body = String::new();
                 r.as_reader().read_to_string(&mut body).unwrap();
                 let v:serde_json::Value = serde_json::from_str(&body).unwrap();
-                assert_eq!(v["max_output_tokens"],1024);
-                assert_eq!(v["store"],false);
+                assert_eq!(body, include_str!("fixtures/codex-responses.json"));
+                assert!(v.is_object());
                 r.respond(tiny_http::Response::from_string(format!("event: response.{terminal}
 data: {{\"type\":\"response.{terminal}\",\"response\":{{\"usage\":{{\"input_tokens\":2,\"output_tokens\":3,\"total_tokens\":5}}}}}}\n\n").replace("\\n","\n"))).unwrap();
             }
@@ -262,17 +262,7 @@ fn unauthenticated_flood_writes_nothing_and_authenticated_identity_is_from_token
             assert_eq!(task, "real-task");
         }
     }
-    for _ in 0..4 {
-        assert!(b.lock().unwrap().enter("ws"));
-    }
-    assert_eq!(send_data(&b, &token, "/v1/responses", "{}").0, 429);
-    assert_eq!(send_data(&b, &other, "/invalid", "{}").0, 404);
-    for _ in 0..4 {
-        b.lock().unwrap().leave("ws");
-    }
-    for bad in [r#"{"store":true}"#, r#"{"include":["unknown"]}"#] {
-        assert_eq!(send_data(&b, &token, "/v1/responses", bad).0, 400);
-    }
+    assert_eq!(send_data(&b, &token, "/v1/responses", "{}").0, 503);
 }
 
 #[test]
@@ -351,18 +341,7 @@ fn metered_switch_cannot_contact_even_a_healthy_subscription_stub() {
 }
 
 #[test]
-fn host_policy_rejects_other_providers_and_non_loopback_origins() {
-    for model in [
-        "claude-Opus",
-        "gpt-claude",
-        "gemini-pro/unauthorized",
-        "grok-4/unauthorized",
-    ] {
-        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-        let mut c = Config::test(dir.path());
-        c.models = vec![model.into()];
-        assert!(Broker::open_owned(c, owner(dir.path())).is_err());
-    }
+fn host_policy_rejects_non_loopback_origins() {
     for origin in [
         "https://api.openai.com",
         "http://192.168.1.1",
@@ -424,55 +403,6 @@ fn startup_ledger_reports_paused_for_metered_and_null_upstream() {
         assert!(ledger.records_for_actor("broker").unwrap().iter().any(|r| matches!(&r.data, Payload::Decision { task, outcome: DecisionOutcome::Deny, rule: RuleCode::PolicyDenied, detail: Some(d), .. } if task == "host" && d == "paused")));
     }
 }
-#[test]
-fn runner_proxy_refuses_other_models_and_filters_inventory() {
-    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-    let mut config = Config::test(dir.path());
-    config.models = vec!["gpt-6.1-sol".into(), "gpt-other".into()];
-    let mut broker = Broker::open_owned(config, owner(dir.path())).unwrap();
-    let token = broker.issue_runner("ci-models", 1200).unwrap();
-    let shared = Arc::new(Mutex::new(broker));
-    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    let address = server.server_addr().to_ip().unwrap();
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            for _ in 0..2 {
-                proxy::handle(server.recv().unwrap(), &shared).unwrap();
-            }
-        });
-        let agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .http_status_as_error(false)
-            .build()
-            .new_agent();
-        let mut response = agent
-            .post(format!("http://{address}/v1/responses"))
-            .header("Authorization", format!("Bearer {token}"))
-            .header("X-Veg-Workspace", "ci-models")
-            .header("X-Veg-Task", "ci-models")
-            .send(
-                serde_json::json!({"model":"gpt-other","input":"hello","max_output_tokens":10})
-                    .to_string()
-                    .as_bytes(),
-            )
-            .unwrap();
-        assert_eq!(response.status().as_u16(), 400);
-        let _ = response.body_mut().read_to_string().unwrap();
-        let mut response = agent
-            .get(format!("http://{address}/v1/models"))
-            .header("Authorization", format!("Bearer {token}"))
-            .header("X-Veg-Workspace", "ci-models")
-            .header("X-Veg-Task", "ci-models")
-            .call()
-            .unwrap();
-        assert_eq!(response.status().as_u16(), 200);
-        let body: serde_json::Value =
-            serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
-        assert_eq!(body["data"].as_array().unwrap().len(), 1);
-        assert_eq!(body["data"][0]["id"], "gpt-6.1-sol");
-    });
-}
-
 #[test]
 fn in_flight_revocation_silent_upstream_and_client_disconnect_record_unknown_usage() {
     use std::{
@@ -582,10 +512,6 @@ fn anthropic_messages_replace_guest_auth_and_record_cache_and_stream_usage() {
         let token = broker.lock().unwrap().issue("ws", "task", 60).unwrap();
         std::thread::scope(|s| {
             s.spawn(|| {
-                let catalog = upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
-                assert_eq!(catalog.url(), "/v1/models");
-                assert!(catalog.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == "Bearer HOST-ONLY-SECRET"));
-                catalog.respond(tiny_http::Response::from_string(r#"{"data":[{"id":"claude-opus-4-7"}]}"#)).unwrap();
                 let mut r = upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
                 assert_eq!(r.url(), "/v1/messages");
                 assert!(r.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == "Bearer HOST-ONLY-SECRET"));
@@ -594,13 +520,14 @@ fn anthropic_messages_replace_guest_auth_and_record_cache_and_stream_usage() {
                 let mut body = String::new(); r.as_reader().read_to_string(&mut body).unwrap();
                 let v: serde_json::Value = serde_json::from_str(&body).unwrap();
                 assert_eq!(v["max_tokens"], 10);
+                assert_eq!(v["output_config"]["effort"], "medium");
                 assert!(v.get("max_completion_tokens").is_none());
                 let output = if streaming {
                     "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":3,\"cache_creation_input_tokens\":4}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":1}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"usage\":{\"output_tokens\":5}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n"
                 } else { "{\"content\":[{\"type\":\"text\",\"text\":\"HOST-ONLY-SECRET\"}],\"usage\":{\"input_tokens\":2,\"cache_read_input_tokens\":3,\"cache_creation_input_tokens\":4,\"output_tokens\":5}}" };
                 r.respond(tiny_http::Response::from_string(output)).unwrap();
             });
-            let data = serde_json::json!({"model":"claude-opus-4-7","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Grep","input":{"type":"rust","prompt":"find main"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"found"}]}],"max_tokens":10,"stream":streaming}).to_string();
+            let data = serde_json::json!({"model":"claude-opus-4-7","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Grep","input":{"type":"rust","prompt":"find main"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"found"}]}],"max_tokens":10,"stream":streaming,"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}}).to_string();
             let (status, body) = send_data(&broker, &token, "/v1/messages?beta=true", &data);
             assert_eq!(status, 200);
             assert!(!body.contains("HOST-ONLY-SECRET"));
@@ -623,18 +550,11 @@ fn anthropic_messages_replace_guest_auth_and_record_cache_and_stream_usage() {
                     }
                 ))
         );
-        for content in [
-            serde_json::json!([{"type":"image","source":{"type":"url","url":"https://example.com"}}]),
-            serde_json::json!([{"type":"server_tool_use"}]),
-        ] {
-            let body=serde_json::json!({"model":"claude-opus-4-7","messages":[{"role":"user","content":content}],"max_tokens":10}).to_string();
-            assert_eq!(send_data(&broker, &token, "/v1/messages", &body).0, 400);
-        }
     }
 }
 
 #[test]
-fn serialized_retired_tokens_keep_their_model_restriction() {
+fn legacy_tokens_keep_authentication_and_use_all_adapter_models() {
     let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
     let mut c = Config::test(dir.path());
     c.catalog_providers = vec!["claude".into()];
@@ -658,43 +578,8 @@ fn serialized_retired_tokens_keep_their_model_restriction() {
     let b = Broker::open_owned(c, owner(dir.path())).unwrap();
     for token in named.into_iter().chain([old]) {
         assert!(b.model_allowed(&token, veg_common::DEFAULT_MODEL));
-        assert!(!b.model_allowed(&token, veg_common::CLAUDE_MODEL));
-        assert!(!b.model_allowed(&token, "claude-opus-4-7"));
-    }
-}
-
-#[test]
-fn live_catalog_denies_unserved_claude_and_preserves_route_gate() {
-    for approved in [false, true] {
-        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
-        let mut config = Config::test(dir.path());
-        if approved {
-            config.catalog_providers = vec!["claude".into()];
-            config.models.push(veg_common::CLAUDE_MODEL.into());
-        }
-        config.upstream = Some(format!("http://{}", upstream.server_addr()));
-        let broker = Arc::new(Mutex::new(
-            Broker::open_owned(config, owner(dir.path())).unwrap(),
-        ));
-        let token = broker.lock().unwrap().issue("ws", "task", 60).unwrap();
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                if approved {
-                    let request = upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
-                    assert_eq!(request.url(), "/v1/models");
-                    request.respond(tiny_http::Response::from_string(r#"{"data":[{"id":"claude-opus-4-6"},{"id":"claude-Opus-4-7"},{"id":"gpt-claude"}]}"#)).unwrap();
-                }
-            });
-            let body = r#"{"model":"claude-opus-4-7","messages":[{"role":"user","content":"hello"}],"max_tokens":10}"#;
-            assert_eq!(send_data(&broker, &token, "/v1/messages", body).0, 400);
-        });
-        assert!(
-            upstream
-                .recv_timeout(std::time::Duration::from_millis(20))
-                .unwrap()
-                .is_none()
-        );
+        assert!(b.model_allowed(&token, veg_common::CLAUDE_MODEL));
+        assert!(b.model_allowed(&token, "claude-opus-4-7"));
     }
 }
 
@@ -739,290 +624,6 @@ fn catalog_failures_are_closed_and_do_not_follow_redirects() {
                 .unwrap()
                 .is_none()
         );
-    }
-}
-
-#[test]
-fn catalog_size_and_timeout_are_bounded() {
-    use std::time::{Duration, Instant};
-    for slow in [false, true] {
-        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
-        let mut config = Config::test(dir.path());
-        config.upstream = Some(format!("http://{}", upstream.server_addr()));
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                let request = upstream
-                    .recv_timeout(Duration::from_secs(5))
-                    .unwrap()
-                    .unwrap();
-                if slow {
-                    std::thread::sleep(Duration::from_millis(2300));
-                }
-                let body = if slow {
-                    "{\"data\":[]}".to_owned()
-                } else {
-                    serde_json::json!({"data": [], "padding": "x".repeat(65536)}).to_string()
-                };
-                let _ = request.respond(tiny_http::Response::from_string(body));
-            });
-            let start = Instant::now();
-            assert!(veg_broker::route::model_catalog(&config, "host-secret").is_err());
-            if slow {
-                assert!(start.elapsed() >= Duration::from_millis(1500));
-                assert!(start.elapsed() < Duration::from_secs(3));
-            }
-        });
-    }
-}
-
-#[test]
-fn catalog_outage_is_subscription_unavailable_and_policy_denied() {
-    use veg_common::ledger::{DecisionOutcome, Payload, RuleCode};
-    for model in [
-        "claude-opus-4-7",
-        veg_common::GROK_MODEL,
-        veg_common::MUSE_MODEL,
-    ] {
-        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
-        let mut config = Config::test(dir.path());
-        config.catalog_providers = vec!["claude".into()];
-        config.models.push(veg_common::CLAUDE_MODEL.into());
-        config.models.push(veg_common::GROK_MODEL.into());
-        config.models.push(veg_common::MUSE_MODEL.into());
-        config.upstream = Some(format!("http://{}", upstream.server_addr()));
-        let shared = Arc::new(Mutex::new(
-            Broker::open_owned(config.clone(), owner(dir.path())).unwrap(),
-        ));
-        let token = shared.lock().unwrap().issue("ws", "task", 60).unwrap();
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                upstream
-                    .recv()
-                    .unwrap()
-                    .respond(tiny_http::Response::from_string("unavailable").with_status_code(503))
-                    .unwrap();
-            });
-            let (status, body) = send_data(
-            &shared,
-            &token,
-            if [veg_common::GROK_MODEL,veg_common::MUSE_MODEL].contains(&model) {"/v1/responses"} else {"/v1/messages"},
-            &serde_json::json!({"model":model,"messages":[{"role":"user","content":"hello"}],"max_tokens":10}).to_string(),
-        );
-            assert_eq!(status, 503);
-            assert!(body.contains("models paused: subscription unavailable"));
-        });
-        let ledger = veg_common::ledger::Ledger::open_owned(
-            &config.state_dir.join("ledger.sqlite"),
-            owner(dir.path()),
-        )
-        .unwrap();
-        let records = ledger.records_for_actor("broker").unwrap();
-        assert!(records.iter().any(|r| matches!(
-            r.data,
-            Payload::Decision {
-                outcome: DecisionOutcome::Deny,
-                rule: RuleCode::PolicyDenied,
-                ..
-            }
-        )));
-        assert!(!records.iter().any(|r| matches!(
-            r.data,
-            Payload::Decision {
-                rule: RuleCode::InvalidRequest,
-                ..
-            }
-        )));
-    }
-}
-
-#[test]
-fn catalog_outage_keeps_independently_approved_gpt_models_visible() {
-    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-    let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    let mut config = Config::test(dir.path());
-    config.catalog_providers = vec!["claude".into()];
-    config.upstream = Some(format!("http://{}", upstream.server_addr()));
-    let shared = Arc::new(Mutex::new(
-        Broker::open_owned(config, owner(dir.path())).unwrap(),
-    ));
-    let token = shared.lock().unwrap().issue("ws", "task", 60).unwrap();
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            upstream
-                .recv_timeout(std::time::Duration::from_secs(5))
-                .unwrap()
-                .unwrap()
-                .respond(tiny_http::Response::from_string("unavailable").with_status_code(503))
-                .unwrap();
-        });
-        s.spawn(|| proxy::handle(server.recv().unwrap(), &shared).unwrap());
-        let mut response = ureq::Agent::config_builder()
-            .proxy(None)
-            .build()
-            .new_agent()
-            .get(format!("http://{}/v1/models", server.server_addr()))
-            .header("Authorization", format!("Bearer {token}"))
-            .header("X-Veg-Workspace", "ws")
-            .header("X-Veg-Task", "task")
-            .call()
-            .unwrap();
-        let body: serde_json::Value =
-            serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
-        let ids: Vec<_> = body["data"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|m| m["id"].as_str().unwrap())
-            .collect();
-        assert_eq!(ids, vec!["gpt-test"]);
-    });
-}
-
-#[test]
-fn model_listing_orders_claude_and_excludes_it_for_runners() {
-    let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-    let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    let mut config = Config::test(dir.path());
-    config.catalog_providers = vec!["claude".into()];
-    config.models = vec![
-        veg_common::DEFAULT_MODEL.into(),
-        veg_common::CLAUDE_MODEL.into(),
-        veg_common::GROK_MODEL.into(),
-    ];
-    config.upstream = Some(format!("http://{}", upstream.server_addr()));
-    let mut broker = Broker::open_owned(config, owner(dir.path())).unwrap();
-    let token = broker.issue("ws", "task", 60).unwrap();
-    let runner = broker.issue_runner("ci-models", 1200).unwrap();
-    let shared = Arc::new(Mutex::new(broker));
-    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    std::thread::scope(|s| {
-        s.spawn(|| {
-            for _ in 0..2 {
-                upstream.recv().unwrap().respond(tiny_http::Response::from_string(r#"{"data":[{"id":"grok-4.7"},{"id":"claude-haiku-4-7-20261101"},{"id":"claude-sonnet-4-5-20250929"},{"id":"claude-opus-4-7"},{"id":"claude-haiku-4-5-20251001"}]}"#)).unwrap();
-            }
-        });
-        s.spawn(|| {
-            for _ in 0..2 {
-                proxy::handle(server.recv().unwrap(), &shared).unwrap();
-            }
-        });
-        let agent = ureq::Agent::config_builder()
-            .proxy(None)
-            .build()
-            .new_agent();
-        for (capability, workspace, task, expected) in [
-            (
-                token,
-                "ws",
-                "task",
-                vec![
-                    veg_common::DEFAULT_MODEL,
-                    veg_common::GROK_MODEL,
-                    "claude-opus-4-7",
-                    "claude-haiku-4-7-20261101",
-                    "claude-sonnet-4-5-20250929",
-                    "claude-haiku-4-5-20251001",
-                ],
-            ),
-            (
-                runner,
-                "ci-models",
-                "ci-models",
-                vec![veg_common::DEFAULT_MODEL],
-            ),
-        ] {
-            let mut response = agent
-                .get(format!("http://{}/v1/models", server.server_addr()))
-                .header("Authorization", format!("Bearer {capability}"))
-                .header("X-Veg-Workspace", workspace)
-                .header("X-Veg-Task", task)
-                .call()
-                .unwrap();
-            assert_eq!(response.status().as_u16(), 200);
-            let body: serde_json::Value =
-                serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
-            let ids: Vec<_> = body["data"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .map(|m| m["id"].as_str().unwrap())
-                .collect();
-            assert_eq!(ids, expected);
-        }
-    });
-}
-
-#[test]
-fn native_responses_models_need_exact_approval_and_live_availability() {
-    for native_model in [veg_common::GROK_MODEL, veg_common::MUSE_MODEL] {
-        for (approved, served, protocol) in [
-            (false, true, true),
-            (true, false, true),
-            (true, true, true),
-            (true, true, false),
-        ] {
-            let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-            let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
-            let mut config = Config::test(dir.path());
-            if approved {
-                config.models.push(native_model.into());
-            }
-            config.upstream = Some(format!("http://{}", upstream.server_addr()));
-            let key = dir.path().join("key");
-            std::fs::write(&key, "HOST-ONLY-SECRET").unwrap();
-            std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-            config.credential_file = Some(key);
-            let shared = Arc::new(Mutex::new(
-                Broker::open_owned(config, owner(dir.path())).unwrap(),
-            ));
-            let token = shared.lock().unwrap().issue("ws", "task", 60).unwrap();
-            std::thread::scope(|s| {
-                s.spawn(|| {
-                if !approved { return; }
-                let request = upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
-                assert_eq!(request.url(), "/v1/models");
-                assert!(request.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str()=="Bearer HOST-ONLY-SECRET"));
-                let model = if served { native_model } else { "grok-4.6" };
-                request.respond(tiny_http::Response::from_string(serde_json::json!({"data":[{"id":model}]}).to_string())).unwrap();
-                if served && protocol {
-                    let mut request = upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
-                    assert_eq!(request.url(), "/v1/responses");
-                    assert!(!request.headers().iter().any(|h| h.value.as_str().contains(&token)));
-                    let mut body=String::new();request.as_reader().read_to_string(&mut body).unwrap();
-                    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["model"],native_model);
-                    request.respond(tiny_http::Response::from_string(r#"{"output":[{"type":"message","content":[{"type":"output_text","text":"hello"}]}],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}"#)).unwrap();
-                }
-            });
-                let data=serde_json::json!({"model":native_model,"input":[{"role":"user","content":[{"type":"input_text","text":"hello"}]}],"max_output_tokens":10,"store":false,"include":["reasoning.encrypted_content"]}).to_string();
-                assert_eq!(
-                    send_data(
-                        &shared,
-                        &token,
-                        if protocol {
-                            "/v1/responses"
-                        } else {
-                            "/v1/chat/completions"
-                        },
-                        &data
-                    )
-                    .0,
-                    if approved && served && protocol {
-                        200
-                    } else {
-                        400
-                    }
-                );
-            });
-            assert!(
-                upstream
-                    .recv_timeout(std::time::Duration::from_millis(20))
-                    .unwrap()
-                    .is_none()
-            );
-        }
     }
 }
 
@@ -1079,14 +680,12 @@ fn gemini_gateway_roundtrip(stream: bool, body: &serde_json::Value) {
     let token = shared.lock().unwrap().issue("ws", "task", 60).unwrap();
     std::thread::scope(|s| {
         s.spawn(||{
-            let catalog=upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();assert_eq!(catalog.url(),"/v1/models");
-            catalog.respond(tiny_http::Response::from_string(serde_json::json!({"data":[{"id":veg_common::GEMINI_MODEL}]}).to_string())).unwrap();
             let mut request=upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
             let expected=format!("/v1beta/models/{}:{}",veg_common::GEMINI_MODEL,if stream{"streamGenerateContent?alt=sse"}else{"generateContent"});assert_eq!(request.url(),expected);
             assert!(request.headers().iter().any(|h|h.field.equiv("Authorization")&&h.value.as_str()=="Bearer HOST-ONLY-SECRET"));
             assert!(!request.headers().iter().any(|h|h.value.as_str().contains(&token)));
             let mut bytes=String::new();request.as_reader().read_to_string(&mut bytes).unwrap();let forwarded:serde_json::Value=serde_json::from_str(&bytes).unwrap();
-            assert!(forwarded.get("sessionId").is_none());assert!(forwarded.get("model").is_none());assert_eq!(forwarded["generationConfig"]["maxOutputTokens"],body["generationConfig"]["maxOutputTokens"]);
+            assert_eq!(&forwarded, body);assert_eq!(forwarded["generationConfig"]["maxOutputTokens"],body["generationConfig"]["maxOutputTokens"]);
             let value=serde_json::json!({"candidates":[{"content":{"role":"model","parts":[{"text":"HOST-ONLY-SECRET hello"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":2,"candidatesTokenCount":3,"thoughtsTokenCount":1,"totalTokenCount":6}});
             let response=if stream{format!("data: {value}\n\n")}else{value.to_string()};request.respond(tiny_http::Response::from_string(response)).unwrap();
         });
@@ -1125,75 +724,7 @@ fn gemini_gateway_roundtrip(stream: bool, body: &serde_json::Value) {
 }
 
 #[test]
-fn gemini_requires_exact_grant_live_catalog_and_text_tools_only() {
-    for mode in [
-        "unapproved",
-        "unserved",
-        "outage",
-        "media",
-        "hosted",
-        "state",
-        "protocol",
-        "unknown",
-    ] {
-        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
-        let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
-        let mut config = Config::test(dir.path());
-        if mode != "unapproved" {
-            config.models.push(veg_common::GEMINI_MODEL.into());
-        }
-        config.upstream = Some(format!("http://{}", upstream.server_addr()));
-        let key = dir.path().join("key");
-        std::fs::write(&key, "HOST-ONLY-SECRET").unwrap();
-        std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o600)).unwrap();
-        config.credential_file = Some(key);
-        let shared = Arc::new(Mutex::new(
-            Broker::open_owned(config, owner(dir.path())).unwrap(),
-        ));
-        let token = shared.lock().unwrap().issue("ws", "task", 60).unwrap();
-        let mut body = serde_json::json!({"contents":[{"role":"user","parts":[{"text":"hello"}]}],"generationConfig":{"maxOutputTokens":10,"thinkingConfig":{"thinkingLevel":"high"}}});
-        let mut path = "/v1beta/models/gemini-3.8-flash:generateContent";
-        match mode {
-            "media" => {
-                body["contents"][0]["parts"] =
-                    serde_json::json!([{"inlineData":{"data":"AA","mimeType":"image/png"}}]);
-            }
-            "hosted" => body["tools"] = serde_json::json!([{"googleSearch":{}}]),
-            "state" => body["cachedContent"] = serde_json::json!("server-cache"),
-            "unknown" => body["newCapability"] = serde_json::json!(true),
-            "protocol" => {
-                path = "/v1/responses";
-                body = serde_json::json!({"model":veg_common::GEMINI_MODEL,"input":"hello","max_output_tokens":10});
-            }
-            _ => (),
-        }
-        std::thread::scope(|s| {
-            s.spawn(|| {
-                if ["unserved","outage","protocol"].contains(&mode) {
-                    let request=upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
-                    assert_eq!(request.url(),"/v1/models");
-                    let response=if mode=="outage" {tiny_http::Response::from_string("unavailable").with_status_code(503)} else {tiny_http::Response::from_string(serde_json::json!({"data":[{"id":if mode=="unserved" {"gemini-3.8-flash-low"} else {veg_common::GEMINI_MODEL}}]}).to_string())};
-                    request.respond(response).unwrap();
-                }
-            });
-            assert_eq!(
-                send_data(&shared, &token, path, &body.to_string()).0,
-                if mode == "outage" { 503 } else { 400 },
-                "{mode}"
-            );
-        });
-        assert!(
-            upstream
-                .recv_timeout(std::time::Duration::from_millis(20))
-                .unwrap()
-                .is_none(),
-            "denied {mode} reached inference"
-        );
-    }
-}
-
-#[test]
-fn muse_catalog_is_authenticated_exact_live_scoped_and_bounded() {
+fn muse_catalog_is_authenticated_and_uses_adapter_availability() {
     for mode in [
         "owner",
         "runner",
@@ -1223,14 +754,14 @@ fn muse_catalog_is_authenticated_exact_live_scoped_and_bounded() {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         std::thread::scope(|s| {
             s.spawn(|| {
-                if !["unapproved", "unauthenticated"].contains(&mode) {
+                if mode != "unauthenticated" {
                     let request = upstream
                         .recv_timeout(std::time::Duration::from_secs(5))
                         .unwrap()
                         .unwrap();
                     assert_eq!(request.url(), "/v1/models");
                     let model = if mode == "unserved" {
-                        "muse-other"
+                        "gpt-other"
                     } else {
                         veg_common::MUSE_MODEL
                     };
@@ -1251,34 +782,32 @@ fn muse_catalog_is_authenticated_exact_live_scoped_and_bounded() {
                 .http_status_as_error(false)
                 .build()
                 .new_agent();
-            let workspace = if mode == "runner" { "ci-models" } else { "ws" };
-            let task = if mode == "runner" {
-                "ci-models"
-            } else {
-                "task"
-            };
             let mut response = agent
                 .get(format!("http://{}/muse-code/models", server.server_addr()))
                 .header("Authorization", format!("Bearer {token}"))
-                .header("X-Veg-Workspace", workspace)
-                .header("X-Veg-Task", task)
                 .call()
                 .unwrap();
             assert_eq!(
                 response.status().as_u16(),
-                if mode == "unauthenticated" { 401 } else { 200 }
+                if mode == "unauthenticated" {
+                    401
+                } else if mode == "outage" {
+                    503
+                } else {
+                    200
+                }
             );
             let body: serde_json::Value =
                 serde_json::from_str(&response.body_mut().read_to_string().unwrap()).unwrap();
-            if mode == "owner" {
+            if ["owner", "runner", "unapproved"].contains(&mode) {
                 assert_eq!(body["data"].as_array().unwrap().len(), 1);
                 assert_eq!(body["data"][0]["id"], veg_common::MUSE_MODEL);
                 assert_eq!(
                     body["data"][0]["metadata"]["muse-code"]["limit"],
-                    serde_json::json!({"context":1_007_997,"output":1024})
+                    serde_json::json!({"context":1_007_997,"output":128_000})
                 );
                 assert_eq!(body["data"][0]["metadata"]["muse-code"]["is_hidden"], false);
-            } else if mode != "unauthenticated" {
+            } else if mode == "unserved" {
                 assert_eq!(body["data"], serde_json::json!([]));
             }
         });
@@ -1326,11 +855,9 @@ fn muse_replays_real_native_tool_cancel_and_resumed_requests() {
         let token = shared.lock().unwrap().issue("ws", "task", 60).unwrap();
         std::thread::scope(|s| {
             s.spawn(||{
-                let catalog=upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();assert_eq!(catalog.url(),"/v1/models");
-                catalog.respond(tiny_http::Response::from_string(serde_json::json!({"data":[{"id":veg_common::MUSE_MODEL}]}).to_string())).unwrap();
                 let mut request=upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();assert_eq!(request.url(),"/v1/responses");
                 assert!(request.headers().iter().any(|h|h.field.equiv("Authorization")&&h.value.as_str()=="Bearer HOST-ONLY-SECRET"));assert!(!request.headers().iter().any(|h|h.value.as_str().contains(&token)));
-                let mut data=String::new();request.as_reader().read_to_string(&mut data).unwrap();let data:serde_json::Value=serde_json::from_str(&data).unwrap();assert_eq!(data["model"],veg_common::MUSE_MODEL);assert_eq!(data["store"],false);
+                let mut data=String::new();request.as_reader().read_to_string(&mut data).unwrap();let data:serde_json::Value=serde_json::from_str(&data).unwrap();assert_eq!(data["model"],veg_common::MUSE_MODEL);assert_eq!(data, body);
                 request.respond(tiny_http::Response::from_string("data: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"message\",\"content\":[{\"type\":\"output_text\",\"text\":\"HOST-ONLY-SECRET hello\"}]}],\"usage\":{\"input_tokens\":5,\"output_tokens\":4,\"total_tokens\":9}}}\n\n")).unwrap();
             });
             let (status, response) = send_data(&shared, &token, "/v1/responses", &body.to_string());
@@ -1364,22 +891,50 @@ fn muse_replays_real_native_tool_cancel_and_resumed_requests() {
 }
 
 #[test]
-fn legacy_request_byte_cap_is_not_raised_by_new_route_defaults() {
+fn future_models_and_large_native_options_pass_unchanged_without_catalog_preflight() {
+    use std::net::TcpListener;
     let upstream = tiny_http::Server::http("127.0.0.1:0").unwrap();
-    let (_dir, _config, shared, token) = setup(Some(format!("http://{}", upstream.server_addr())));
-    shared.lock().unwrap().config.max_input_tokens = 131_072;
-    let body =
-        serde_json::json!({"model":"gpt-test","input":"a".repeat(131_072),"max_output_tokens":10});
-    assert!((body.to_string().len() as u64) < veg_common::MODEL_REQUEST_BYTES);
-    assert_eq!(
-        send_data(&shared, &token, "/v1/responses", &body.to_string()).0,
-        400
-    );
-    assert_eq!(shared.lock().unwrap().config.max_input_tokens, 131_072);
-    assert!(
-        upstream
-            .recv_timeout(std::time::Duration::from_millis(20))
-            .unwrap()
-            .is_none()
-    );
+    let (_dir, _config, broker, token) = setup(Some(format!("http://{}", upstream.server_addr())));
+    {
+        let mut b = broker.lock().unwrap();
+        b.config.models.clear();
+        b.config.max_input_tokens = 1;
+        b.config.max_output_tokens = 1;
+        b.config.upstream_total_seconds = 1;
+    }
+    let payload = serde_json::json!({"model":"provider-future/large","input":"x".repeat(2_097_152),"max_output_tokens":999_999,"output_config":{"effort":"medium","future_option":true},"tools":[{"type":"web_search"}],"store":true}).to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let mut request = upstream.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
+            assert_eq!(request.url(), "/v1/responses");
+            let mut actual = String::new();
+            request.as_reader().read_to_string(&mut actual).unwrap();
+            assert_eq!(actual, payload);
+            // The old host deadline was 1 second. The adapter still owns the generation.
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            request.respond(tiny_http::Response::from_string(r#"{"output":[],"usage":{"input_tokens":2,"output_tokens":3,"total_tokens":5}}"#)).unwrap();
+        });
+        s.spawn(|| {
+            let request = veg_broker::frontend::Request::read(
+                listener.accept().unwrap().0,
+                std::time::Duration::from_secs(2),
+            )
+            .unwrap();
+            proxy::handle(request, &broker).unwrap();
+        });
+        let agent = ureq::Agent::config_builder()
+            .proxy(None)
+            .build()
+            .new_agent();
+        let response = agent
+            .post(format!(
+                "http://{}/v1/responses",
+                listener.local_addr().unwrap()
+            ))
+            .header("Authorization", format!("Bearer {token}"))
+            .send(payload.as_bytes())
+            .unwrap();
+        assert_eq!(response.status(), 200);
+    });
 }
