@@ -4,7 +4,9 @@
 
 Decision 57 and [simple multi-provider delivery](../../docs/decisions/simple-multi-provider.md)
 supersede the historical Codex-only setup notes below. The checked v8 template
-allows Codex and Claude OAuth; other providers remain wildcard-excluded.
+allows Codex, Claude and xAI; other providers remain wildcard-excluded.
+Grok model requests require the separate, exact passkey-approved broker model
+grant and a matching live catalog entry; account sign-in alone grants no access.
 The checker accepts the closed provider enum used by owner-session login.
 Claude model discovery uses authenticated loopback `/v1/models`; the broker
 intersects it with the approved route and validates IDs. The account inventory

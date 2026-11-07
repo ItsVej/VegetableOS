@@ -36,6 +36,7 @@ export type Setup = {
         whole_machine?: boolean;
         mcp_delivery?: string;
         claude_delivery?: string;
+        grok_delivery?: string;
         state: string;
         size?: string | null;
         cpus?: string | null;

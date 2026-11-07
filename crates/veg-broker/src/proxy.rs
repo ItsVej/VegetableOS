@@ -281,21 +281,23 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         serde_json::from_slice(&bytes).unwrap_or(Value::Null)
     };
     let config = shared.lock().map_err(|_| "lock")?.config.clone();
-    // Only approved Claude routes discover models; a failed catalog denies all Claude.
-    let catalog = if (config.models.iter().any(|m| crate::route::claude_model(m))
+    // Only approved dynamic routes discover models; catalog failures deny Claude/Grok.
+    let catalog = if (config
+        .models
+        .iter()
+        .any(|m| crate::route::claude_model(m) || crate::route::grok_model(m))
         || config.catalog_providers.iter().any(|p| p == "claude"))
         && (models
             || text_only(&body)
                 && body["model"]
                     .as_str()
-                    .is_some_and(crate::route::claude_model))
+                    .is_some_and(|m| crate::route::claude_model(m) || crate::route::grok_model(m)))
     {
         let credential = shared.lock().map_err(|_| "lock")?.credential();
-        if let Ok(catalog) = credential.and_then(|key| crate::route::claude_catalog(&config, &key))
-        {
+        if let Ok(catalog) = credential.and_then(|key| crate::route::model_catalog(&config, &key)) {
             catalog
         } else if models {
-            // A Claude catalog outage must not hide independently approved GPT models.
+            // A dynamic catalog outage must not hide independently approved GPT models.
             Vec::new()
         } else {
             shared
@@ -373,6 +375,8 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
                     .is_some_and(|m| m.starts_with("claude-"))
                     || !["", "2023-06-01"]
                         .contains(&header(&request, "anthropic-version").as_str())))
+            || (body["model"].as_str().is_some_and(crate::route::grok_model)
+                && path != "/v1/responses")
             || body.get("store").is_some_and(|v| v != false)
             || body.get("include").is_some_and(|v| {
                 !v.as_array()
