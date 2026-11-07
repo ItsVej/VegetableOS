@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory() as root:
     merge(home, (('opencode', str(home / 'missing')),))
     assert not settings.exists(), 'absent CLI must not be registered'
     merge(home, providers)
-    assert json.loads(settings.read_bytes()) == {'providerInstances': {'opencode': {'driver': 'opencode', 'enabled': True}}}
+    assert json.loads(settings.read_bytes()) == {'providerInstances': {'opencode': {'driver': 'opencode', 'enabled': True, 'config': {'binaryPath': '/usr/local/bin/opencode'}}}}
     assert stat.S_IMODE(settings.stat().st_mode) == 0o600
     assert settings.stat().st_uid == os.getuid()
     before = settings.stat()
@@ -37,6 +37,7 @@ with tempfile.TemporaryDirectory() as root:
     settings.chmod(0o640)
     merge(home, providers)
     owner['providerInstances']['opencode']['enabled'] = True
+    owner['providerInstances']['opencode']['config']['binaryPath'] = '/usr/local/bin/opencode'
     assert json.loads(settings.read_bytes()) == owner
     assert stat.S_IMODE(settings.stat().st_mode) == 0o640
     owner['providerInstances']['opencode']['enabled'] = False
@@ -54,7 +55,7 @@ with tempfile.TemporaryDirectory() as root:
     settings.write_text(json.dumps(owner))
     merge(home, providers)
     assert stat.S_IMODE(settings.stat().st_mode) == 0o640, 'special mode bits must not be copied'
-    for driver, binary in [('antigravity','/usr/local/bin/agy_acp_server.par'),('muse','/usr/local/bin/muse')]:
+    for driver, binary in [('opencode','/usr/local/bin/opencode'),('antigravity','/usr/local/bin/agy_acp_server.par'),('muse','/usr/local/bin/muse')]:
         manual = ((driver, str(executable)),)
         settings.write_text('{}')
         merge(home, manual)

@@ -18,6 +18,8 @@ const providers: Record<string, string> = {
   "kimi-ai": "Kimi AI",
   xai: "xAI",
   meta: "Meta",
+  opencode: "OpenCode Console",
+  "opencode-go": "OpenCode Go",
 };
 export function Models() {
   const machines = useMachines();
@@ -152,7 +154,17 @@ export function Models() {
                 ))}
               </select>
             </label>
-            {provider === "codex" ? (
+            {provider === "opencode" || provider === "opencode-go" ? (
+              <OpenCodeKey
+                node={hub.node}
+                provider={provider}
+                configured={data?.accounts.some((account) => account.provider === provider) ?? false}
+                onSaved={() => {
+                  void inventory.refetch();
+                  void route.refetch();
+                }}
+              />
+            ) : provider === "codex" ? (
               <ChatGPT
                 node={hub.node}
                 done={false}
@@ -244,5 +256,77 @@ export function Models() {
         )}
       </section>
     </div>
+  );
+}
+
+function OpenCodeKey({
+  node,
+  provider,
+  configured,
+  onSaved,
+}: {
+  node: string;
+  provider: string;
+  configured: boolean;
+  onSaved: () => void;
+}) {
+  const [key, setKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState("");
+  async function save(value: string) {
+    setBusy(true);
+    setStatus("");
+    setKey("");
+    try {
+      await request("POST", `/owner/nodes/${encodeURIComponent(node)}/model-key`, {
+        provider,
+        api_key: value,
+      });
+      setStatus(
+        (value
+          ? "Key saved on your hub. OpenCode checks entitlement when you use a model."
+          : provider === "opencode"
+            ? "Free OpenCode models connected; Console credits are disabled."
+            : "OpenCode Go key removed.") +
+          " Open a new OpenCode session to refresh models. First-time connection setup still needs your passkey.",
+      );
+      onSaved();
+    } catch {
+      setStatus("Could not save the key. Try again after any provider sign-in finishes.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <form
+      onSubmit={(event) => {
+        event.preventDefault();
+        void save(key);
+      }}
+    >
+      <p>
+        {provider === "opencode-go"
+          ? "Use your OpenCode Go subscription key. There is no fallback to pay-as-you-go credits."
+          : "Free OpenCode models need no key. Add a Console key only to use your pay-as-you-go credits."}{" "}
+        Keys stay on the hub.
+      </p>
+      <label>
+        OpenCode API key
+        <input type="password" autoComplete="off" value={key} onChange={(e) => setKey(e.target.value)} />
+      </label>
+      <button type="submit" disabled={busy || !key}>
+        {busy ? "Saving…" : "Save OpenCode key"}
+      </button>
+      {(provider === "opencode" || configured) && (
+        <button type="button" disabled={busy} onClick={() => void save("")}>
+          {provider === "opencode"
+            ? configured
+              ? "Remove key; use free models"
+              : "Connect free models"
+            : "Remove OpenCode Go key"}
+        </button>
+      )}
+      <p role="status">{status}</p>
+    </form>
   );
 }

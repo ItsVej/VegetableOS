@@ -179,6 +179,51 @@ pub(crate) fn sync(body: &str) -> Result<Value, String> {
     }
 }
 
+/// Advisory metadata only, executed without root privileges inside the guest.
+pub(crate) fn installed(workspace: &str) -> Result<Value, String> {
+    crate::workspace::validate_name(workspace)?;
+    if !crate::workspace::get_instance(workspace)?.is_some_and(|v| v["status_code"] == 103) {
+        return Ok(json!({"state":"stopped","skills":[]}));
+    }
+    let output = crate::workspace::command_status(
+        "/usr/bin/incus",
+        &[
+            "exec",
+            &format!("ws-{workspace}"),
+            "--",
+            "/usr/sbin/runuser",
+            "-u",
+            "ubuntu",
+            "--",
+            "/usr/bin/python3",
+            "-c",
+            include_str!("../../../templates/ubuntu-26.04/installed-skills.py"),
+        ],
+        None,
+    )
+    .map_err(|_| "installed skills unavailable")?;
+    if output.len() > 1_048_576 {
+        return Err("installed skills too large".into());
+    }
+    let value: Value = serde_json::from_str(&output).map_err(|_| "installed skills unavailable")?;
+    let skills = value["skills"]
+        .as_array()
+        .ok_or("installed skills unavailable")?;
+    if value["state"] != "running"
+        || skills.len() > 512
+        || skills.iter().any(|skill| {
+            [("name", 128), ("description", 2048), ("location", 512)]
+                .iter()
+                .any(|(key, limit)| skill[*key].as_str().is_none_or(|text| text.len() > *limit))
+        })
+    {
+        return Err("installed skills unavailable".into());
+    }
+    Ok(
+        json!({"state":"running", "skills":skills.iter().map(|skill| json!({"name":skill["name"], "description":skill["description"], "location":skill["location"]})).collect::<Vec<_>>()}),
+    )
+}
+
 /// Root control shares validation and delivery with owner-session saves.
 pub(crate) fn mcp(args: &[String]) -> Result<Value, String> {
     let workspace = args.get(1).ok_or("missing MCP workspace")?;

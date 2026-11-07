@@ -27,6 +27,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends perl make \
 # Separate invocations keep veg-node's authz feature out of veg-hub.
 RUN CARGO_INCREMENTAL=0 cargo build --locked --release -p veg-hub
 COPY templates/ubuntu-26.04/fleet-instructions.py templates/ubuntu-26.04/fleet-instructions.py
+COPY templates/ubuntu-26.04/installed-skills.py templates/ubuntu-26.04/installed-skills.py
+COPY templates/ubuntu-26.04/opencode-launch.py templates/ubuntu-26.04/opencode-launch.py
 COPY templates/ubuntu-26.04/t3-provision.sh templates/ubuntu-26.04/t3-provision.sh
 COPY templates/ubuntu-26.04/t3-provider-settings.py templates/ubuntu-26.04/t3-provider-settings.py
 COPY templates/ubuntu-26.04/t3-connect.sh templates/ubuntu-26.04/t3-connect.sh
@@ -136,6 +138,7 @@ COPY templates/runner/veg-garm-runner.service templates/runner/veg-runner-sweep.
 COPY templates/runner/github-endpoints.json templates/runner/install-host.sh /usr/share/vegetableos/runner/
 COPY deploy/garm/garm.container /usr/share/containers/systemd/garm.container
 COPY deploy/garm/vegetableos-garm-admission.socket deploy/garm/vegetableos-garm-admission@.service /usr/lib/systemd/system/
+COPY deploy/cliproxyapi/opencode-models.json /usr/share/vegetableos/cliproxyapi/opencode-models.json
 COPY deploy/cliproxyapi/config.json /usr/share/vegetableos/cliproxyapi/config.json
 COPY deploy/cliproxyapi/LICENSE /usr/share/licenses/cliproxyapi/LICENSE
 COPY deploy/cliproxyapi/check.sh /usr/libexec/vegetableos-cliproxyapi-check

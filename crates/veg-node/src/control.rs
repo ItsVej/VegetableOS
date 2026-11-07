@@ -263,7 +263,7 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             serde_json::from_str::<crate::workspace_delete::Request>(body)
                 .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
         }
-        [verb, name] if verb == "workspace-network-show" => {
+        [verb, name] if verb == "workspace-network-show" || verb == "workspace-skills-list" => {
             crate::workspace::validate_name(name).is_ok()
         }
         [verb, body] if verb == "workspace-network-set" => {

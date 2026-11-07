@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { request } from "@/lib/api";
-import { type Configuration, type Skill, getAddSkillDisabledReason } from "./instructions";
+import { type Configuration, getAddSkillDisabledReason, type Skill } from "./instructions";
 import { Button } from "./ui/button";
 
 export function applies(skill: Skill, workspace: string) {
@@ -51,6 +51,17 @@ export function WorkspaceSkills({ workspace }: { workspace: string }) {
     queryFn: () => request("GET", "/owner/instructions") as Promise<Configuration>,
     refetchInterval: 60000,
   });
+  const [node = "", name = ""] = workspace.split("/");
+  const installed = useQuery({
+    queryKey: ["installed-skills", workspace],
+    queryFn: () =>
+      request(
+        "GET",
+        `/owner/nodes/${encodeURIComponent(node)}/workspaces/${encodeURIComponent(name)}/skills`,
+      ) as Promise<{ state: string; skills: { name: string; description: string; location: string }[] }>,
+    refetchInterval: 60000,
+    retry: false,
+  });
   const [draft, setDraft] = useState<Configuration | null>(null);
   const [skill, setSkill] = useState<Skill>({ name: "", repo: "", subpath: "", commit: "", enabled: true });
   const [status, setStatus] = useState("");
@@ -82,6 +93,36 @@ export function WorkspaceSkills({ workspace }: { workspace: string }) {
     <section aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`}>Skills</h3>
       <p>Changes here apply only to this workspace. Re-pin or remove a skill fleet-wide in Settings.</p>
+      <h4>
+        Installed in this workspace
+        {installed.data?.state === "running" && ` (${installed.data.skills.length})`}
+      </h4>
+      <p>Includes skills installed directly by you or an agent.</p>
+      {installed.isPending && <p>Checking installed skills…</p>}
+      {installed.isError && (
+        <p role="alert">
+          Could not read installed skills.{" "}
+          <button type="button" onClick={() => void installed.refetch()}>
+            Retry
+          </button>
+        </p>
+      )}
+      {installed.data?.state === "stopped" && <p>Start this workspace to see its installed skills.</p>}
+      {installed.data?.state === "running" &&
+        (installed.data.skills.length ? (
+          <ul>
+            {installed.data.skills.map((s) => (
+              <li key={s.location}>
+                <strong>{s.name}</strong>
+                {s.description && <p>{s.description}</p>}
+                <code>{s.location}</code>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p>No installed skills found.</p>
+        ))}
+      <h4>Managed skills</h4>
       {query.isError && <p role="alert">Could not load skills.</p>}
       {config && (
         <fieldset disabled={saving}>

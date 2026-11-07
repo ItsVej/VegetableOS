@@ -151,6 +151,7 @@ fn extend_paths(spec: &mut Value) {
         {"name":"node","in":"path","required":true,"schema":{"type":"string"}},
         {"name":"provider","in":"query","schema":{"enum":["codex","claude","antigravity","kimi","kimi-ai","xai","meta"],"default":"codex"}}
     ]);
+    spec["paths"]["/owner/nodes/{node}/model-key"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","required":["provider","api_key"],"additionalProperties":false,"properties":{"provider":{"type":"string","enum":["opencode","opencode-go"]},"api_key":{"type":"string","writeOnly":true,"maxLength":4096}}}}}});
     spec["paths"]["/owner/nodes/{node}/model-login/callback"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","required":["url"],"additionalProperties":false,"properties":{"url":{"type":"string","maxLength":4096}}}}}});
     spec["paths"]["/owner/nodes/{node}/model-route"]["post"]["responses"]["200"]["content"]["application/json"]
         ["schema"] = json!({"$ref":"#/components/schemas/Pending"});

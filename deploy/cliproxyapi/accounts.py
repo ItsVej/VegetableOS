@@ -8,8 +8,71 @@ import stat
 import sys
 import subprocess
 import urllib.request
+import tempfile
 
 ROOT = Path('/var/lib/vegetableos/cliproxyapi')
+CATALOG = Path('/usr/share/vegetableos/cliproxyapi/opencode-models.json')
+
+
+def opencode_keys(root):
+    path = root / 'opencode-keys.json'
+    if not path.exists() and not path.is_symlink():
+        return {}
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > 16384:
+        raise ValueError('unsafe OpenCode store')
+    keys = json.loads(path.read_text())
+    if not isinstance(keys, dict) or any(p not in ('opencode', 'opencode-go') or not valid_key(k) for p, k in keys.items()):
+        raise ValueError('invalid OpenCode store')
+    return keys
+
+
+def valid_key(key):
+    return isinstance(key, str) and 0 < len(key) <= 4096 and all(32 < ord(c) < 127 for c in key)
+
+
+def configuration(root, template, catalog):
+    template['access']['api-keys'] = [(root / 'broker-key').read_text().strip()]
+    groups = []
+    keys = opencode_keys(root)
+    # Console translates text models across APIs; use its documented OpenAI
+    # endpoint for all models: https://opencode.ai/docs/console/models/
+    for provider, data in catalog.items():
+        key = keys.get(provider)
+        models = [{'name': model, 'alias': provider + '/' + model, 'display-name': row['name']} for model, row in data['models'].items() if key or (provider == 'opencode' and row['free'])]
+        if models:
+            groups.append({'name': provider, 'base-url': 'https://opencode.ai/inference/' + ('go/' if provider == 'opencode-go' else '') + 'openai/v1',
+                           'headers': {'User-Agent': '$User-Agent', 'x-opencode-session': '$x-opencode-session'},
+                           'keys': [{'api-key': key or 'public'}], 'models': models})
+    template.setdefault('api-keys', {})['openai-compatibility'] = groups
+    return template
+
+
+def set_key(root, provider, key):
+    if provider not in ('opencode', 'opencode-go') or (key and not valid_key(key)):
+        raise ValueError('invalid OpenCode key')
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError('unsafe adapter store')
+    keys = opencode_keys(root)
+    if key:
+        keys[provider] = key
+    else:
+        keys.pop(provider, None)
+    # The parent is the existing root-only adapter directory. Never put the key
+    # in argv, the guest, account metadata, journals or a returned response.
+    with tempfile.NamedTemporaryFile(mode='w', dir=root, prefix='.opencode-', delete=False) as file:
+        path = Path(file.name)
+        try:
+            json.dump(keys, file)
+            file.flush()
+            os.fsync(file.fileno())
+            os.replace(path, root / 'opencode-keys.json')
+        finally:
+            path.unlink(missing_ok=True)
+    subprocess.run(['/usr/libexec/vegetableos-cliproxyapi-check'], check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    (root / 'ready').touch(mode=0o600)
+    return {'state': 'saved', 'provider': provider, 'configured': bool(key)}
 
 
 def accounts(root):
@@ -54,6 +117,7 @@ def ordered_models(models):
 
 def inventory(root):
     rows = accounts(root)
+    rows.extend({'provider': provider, 'name': 'OpenCode Go' if provider == 'opencode-go' else 'OpenCode Console', 'health': 'key saved; entitlement checked by OpenCode', 'quota': 'not reported'} for provider in opencode_keys(root))
     models = []
     available = False
     try:
@@ -83,6 +147,7 @@ def inventory(root):
 
 def remove(root):
     accounts(root)  # Validate everything before mutating the route.
+    opencode_keys(root)
     (root / 'ready').unlink(missing_ok=True)
     subprocess.run(['/usr/bin/systemctl', 'stop', 'cliproxyapi.service'], check=True,
                    timeout=30, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -90,6 +155,7 @@ def remove(root):
     if directory.exists():
         for path in directory.iterdir():
             path.unlink()
+    (root / 'opencode-keys.json').unlink(missing_ok=True)
     return {'state': 'signed-out'}
 
 
@@ -99,6 +165,11 @@ if __name__ == '__main__':
             print(json.dumps(inventory(ROOT)))
         elif sys.argv[1:] == ['remove']:
             print(json.dumps(remove(ROOT)))
+        elif sys.argv[1:] == ['configuration']:
+            print(json.dumps(configuration(ROOT, json.load(sys.stdin), json.loads(CATALOG.read_text()))))
+        elif sys.argv[1:] == ['key']:
+            data = json.load(sys.stdin)
+            print(json.dumps(set_key(ROOT, data['provider'], data['api_key'])))
         else:
             raise ValueError('invalid action')
     except Exception:

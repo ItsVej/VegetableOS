@@ -22,7 +22,9 @@ mod updates;
 pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/models"),
     ("post", "/owner/models/remove"),
+    ("post", "/owner/nodes/{node}/model-key"),
     ("get", "/owner/instructions"),
+    ("get", "/owner/nodes/{node}/workspaces/{name}/skills"),
     ("post", "/owner/instructions"),
     ("get", "/owner/nodes/{node}/workspaces/{name}/t3-login"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/t3-login"),
@@ -85,7 +87,9 @@ fn routes(inbox: Shared) -> Router {
         let handler = match (*method, *path) {
             ("get", "/owner/models") => get(models),
             ("post", "/owner/models/remove") => post(models_remove),
+            ("post", "/owner/nodes/{node}/model-key") => post(model_key),
             ("get", "/owner/instructions") => get(crate::instructions::read),
+            ("get", "/owner/nodes/{node}/workspaces/{name}/skills") => get(workspace_skills),
             ("post", "/owner/instructions") => {
                 post(crate::instructions::edit).layer(DefaultBodyLimit::max(1024 * 1024))
             }
@@ -282,6 +286,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             "GET",
             "/owner/models"
             | "/owner/instructions"
+            | "/owner/nodes/{node}/workspaces/{name}/skills"
             | "/owner/nodes/{node}/workspaces/{name}/t3-login"
             | "/owner/nodes/{node}/model-login"
             | "/owner/nodes/{node}/start-work"
@@ -308,6 +313,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/workspaces/{name}/t3-login/cancel"
             | "/owner/nodes/{node}/model-login/cancel"
             | "/owner/nodes/{node}/model-login/callback"
+            | "/owner/nodes/{node}/model-key"
             | "/owner/nodes/{node}/model-route"
             | "/owner/nodes/{node}/github-connect"
             | "/owner/nodes/{node}/t3-connect"
@@ -1131,6 +1137,13 @@ mod runtime_budget {
     }
 }
 
+async fn workspace_skills(
+    State(s): State<Shared>,
+    Path((n, w)): Path<(String, String)>,
+) -> Result<Value> {
+    node(s, n, vec!["workspace-skills-list".into(), w]).await
+}
+
 async fn start_work(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
     node(s, n, vec!["start-work-status".into()]).await
 }
@@ -1149,6 +1162,11 @@ async fn login_action(
     headers: axum::http::HeaderMap,
     action: &str,
 ) -> Result<Value> {
+    // Provider credentials and callbacks must never enter the remote-node relay,
+    // whose general control transport may place arguments in a process command.
+    if n != login_hub()? {
+        return Err(error("provider accounts are managed on the hub"));
+    }
     let token =
         crate::owner::session_token(&headers).ok_or_else(|| error("owner session required"))?;
     let owner = veg_common::identity::digest_hex(token.as_bytes());
@@ -1158,17 +1176,41 @@ async fn login_action(
     }
     Ok(value)
 }
-async fn models_action(s: Shared, headers: axum::http::HeaderMap, action: &str) -> Result<Value> {
+fn login_hub() -> std::result::Result<String, (StatusCode, String)> {
     let identity: Value =
         serde_json::from_slice(&std::fs::read(local_paths().0).map_err(error)?).map_err(error)?;
-    let hub = identity["node_id"]
+    identity["node_id"]
         .as_str()
-        .ok_or_else(|| error("hub unavailable"))?;
-    login_action(s, hub.into(), headers, action).await
+        .map(str::to_owned)
+        .ok_or_else(|| error("hub unavailable"))
+}
+async fn models_action(s: Shared, headers: axum::http::HeaderMap, action: &str) -> Result<Value> {
+    login_action(s, login_hub()?, headers, action).await
 }
 async fn models(State(s): State<Shared>, headers: axum::http::HeaderMap) -> Result<Value> {
     models_action(s, headers, "list").await
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelKey {
+    provider: String,
+    api_key: String,
+}
+async fn model_key(
+    State(s): State<Shared>,
+    Path(n): Path<String>,
+    headers: axum::http::HeaderMap,
+    Json(v): Json<ModelKey>,
+) -> Result<Value> {
+    let provider = Some(v.provider.as_str())
+        .filter(|p| ["opencode", "opencode-go"].contains(p))
+        .ok_or_else(|| error("invalid OpenCode provider"))?;
+    let key = Some(v.api_key.as_str())
+        .filter(|k| k.len() <= 4096 && k.bytes().all(|b| b.is_ascii_graphic()))
+        .ok_or_else(|| error("invalid OpenCode key"))?;
+    login_action(s, n, headers, &format!("key:{provider}:{key}")).await
+}
+
 async fn models_remove(State(s): State<Shared>, headers: axum::http::HeaderMap) -> Result<Value> {
     models_action(s, headers, "remove").await
 }
@@ -1360,15 +1402,15 @@ mod login_transport_tests {
     }
     #[tokio::test]
     async fn login_is_session_scoped_ephemeral_and_not_cached() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let directory = tempfile::tempdir().unwrap();
+        let identity = directory.path().join("identity.json");
+        let socket = directory.path().join("control.sock");
+        std::fs::write(&identity, r#"{"node_id":"a"}"#).unwrap();
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         let inbox: Shared = Arc::default();
-        inbox
-            .lock()
-            .await
-            .relay
-            .seen
-            .insert("a".into(), crate::rollup::now());
         let app = router_session(inbox.clone(), "/unused".into(), 0);
-        let task = tokio::spawn(async move {
+        let client = LOCAL_PATHS.scope((identity, socket), async {
             app.oneshot(
                 Request::builder()
                     .uri("/owner/nodes/a/model-login")
@@ -1379,35 +1421,36 @@ mod login_transport_tests {
             .await
             .unwrap()
         });
-        let command = loop {
-            let mut i = inbox.lock().await;
-            let c = crate::aggregate::exchange(&mut i, "a", &json!({}));
-            if !c.is_null() {
-                break c;
-            }
-            drop(i);
-            tokio::task::yield_now().await;
+        let server = async {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut bytes = Vec::new();
+            stream.read_to_end(&mut bytes).await.unwrap();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&bytes).unwrap(),
+                json!([
+                    "model-login",
+                    "poll",
+                    veg_common::identity::digest_hex("ab".repeat(32).as_bytes())
+                ])
+            );
+            stream
+                .write_all(
+                    json!({"result":{"state":"waiting","code":"SYNTHETIC-CODE"}})
+                        .to_string()
+                        .as_bytes(),
+                )
+                .await
+                .unwrap();
         };
-        assert_eq!(
-            command["args"],
-            json!([
-                "model-login",
-                "poll",
-                veg_common::identity::digest_hex("ab".repeat(32).as_bytes())
-            ])
-        );
-        crate::aggregate::exchange(
-            &mut *inbox.lock().await,
-            "a",
-            &json!({"id":command["id"],"result":{"state":"waiting","code":"SYNTHETIC-CODE"}}),
-        );
-        let response = task.await.unwrap();
+        let (response, ()) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            tokio::join!(client, server)
+        })
+        .await
+        .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()["cache-control"], "no-store");
         let i = inbox.lock().await;
-        assert!(i.requests.is_empty());
-        assert!(i.telemetry.is_empty());
-        assert!(i.relay.pending.is_empty());
+        assert!(i.requests.is_empty() && i.telemetry.is_empty() && i.relay.pending.is_empty());
     }
 }
 
@@ -1974,4 +2017,36 @@ async fn t3_login_cancel(
     headers: axum::http::HeaderMap,
 ) -> Result<Value> {
     t3_login_action(s, n, workspace, headers, "cancel").await
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn provider_keys_and_callbacks_never_enter_the_remote_node_relay() {
+    let directory = tempfile::tempdir().unwrap();
+    let identity = directory.path().join("identity.json");
+    std::fs::write(&identity, r#"{"node_id":"local-hub"}"#).unwrap();
+    let socket = directory.path().join("unused.sock");
+    let state: Shared = Arc::default();
+    LOCAL_PATHS
+        .scope((identity, socket), async {
+            for action in [
+                "key:opencode-go:fixture-key",
+                "callback:http://localhost:54545/oauth-callback?code=fixture&state=fixture",
+                "start",
+            ] {
+                let result = login_action(
+                    state.clone(),
+                    "remote-node".into(),
+                    axum::http::HeaderMap::new(),
+                    action,
+                )
+                .await;
+                assert_eq!(
+                    result.unwrap_err().1,
+                    "provider accounts are managed on the hub"
+                );
+            }
+            assert!(state.lock().await.relay.pending.is_empty());
+        })
+        .await;
 }

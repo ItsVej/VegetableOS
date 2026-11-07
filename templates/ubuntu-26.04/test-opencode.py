@@ -49,18 +49,23 @@ class Harness(unittest.TestCase):
         os.environ['OPENCODE_CONFIG_CONTENT'] = 'untrusted'
         os.environ['OPENCODE_PASSWORD'] = 't3-local-password'
         os.environ['OPENCODE_SERVER_PASSWORD'] = 'legacy-local-password'
+        launcher.catalog = lambda token: ['opencode/big-pickle', 'opencode/new-model', 'opencode-go/glm-5.3', 'gpt-6.1-sol']
         env = launcher.environment('workspace-capability', json.loads((ROOT / 'opencode.json').read_text()))
         self.assertNotIn('OPENAI_API_KEY', env)
         self.assertEqual(env['OPENCODE_PASSWORD'], 't3-local-password')
         self.assertEqual(env['OPENCODE_SERVER_PASSWORD'], 'legacy-local-password')
         self.assertEqual(env['OPENCODE_DISABLE_AUTOUPDATE'], 'true')
         config = json.loads(env['OPENCODE_CONFIG_CONTENT'])
-        self.assertEqual(config['providers']['vegetableos']['settings'], {'baseURL': 'http://10.231.0.1:8444/v1', 'apiKey': 'workspace-capability'})
+        self.assertEqual(config['providers']['opencode-host']['settings'], {'baseURL': 'http://10.231.0.1:8444/v1', 'apiKey': 'workspace-capability'})
         self.assertEqual(config['mcp']['servers']['veg-mcp']['command'], ['/usr/local/bin/veg-guest', 'mcp'])
         self.assertEqual(config['mcp']['servers']['veg-mcp']['timeout'], {k: 930000 for k in ('startup', 'catalog', 'execution')})
-        self.assertEqual(config['providers']['vegetableos']['package'], '@opencode/ai/providers/openai/responses')
-        self.assertEqual(config['policies'][:2], [{'action':'provider.use','resource':'*','effect':'deny'}, {'action':'provider.use','resource':'vegetableos','effect':'allow'}])
-        self.assertEqual(config['providers']['vegetableos']['models']['gpt-6.1-sol']['limit'], {'context':32768,'input':24576,'output':8192})
+        self.assertEqual(config['providers']['opencode-host']['package'], '@opencode/ai/providers/openai-compatible')
+        self.assertEqual(config['policies'][:2], [{'action':'provider.use','resource':'*','effect':'deny'}, {'action':'provider.use','resource':'opencode-host','effect':'allow'}])
+        self.assertEqual(set(config['providers']['opencode-host']['models']), {'big-pickle', 'new-model'})
+        self.assertEqual(config['providers']['opencode-host']['canonical'], 'opencode')
+        self.assertEqual(config['providers']['opencode-go-host']['models']['glm-5.3']['modelID'], 'opencode-go/glm-5.3')
+        self.assertEqual(config['model'], 'opencode-host/big-pickle')
+        self.assertNotIn('vegetableos', config['providers'])
         for args in [['auth', 'login'], ['--print-logs', 'auth', 'login'], ['acp', '--login'], ['acp', '--login=openai']]:
             with self.assertRaises(ValueError):
                 launcher.validate(args)
