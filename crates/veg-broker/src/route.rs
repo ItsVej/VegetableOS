@@ -45,6 +45,11 @@ pub fn gemini_model(model: &str) -> bool {
     vendor_model(model, "gemini-")
 }
 
+#[must_use]
+pub fn muse_model(model: &str) -> bool {
+    vendor_model(model, "muse-")
+}
+
 fn vendor_model(model: &str, prefix: &str) -> bool {
     model.len() <= 128
         && model.strip_prefix(prefix).is_some_and(|suffix| {
@@ -90,7 +95,7 @@ pub fn claude_version(model: &str) -> (u64, u64, u8, u64, &str) {
 
 /// Exact model approvals remain exact. Only a separately signed catalog grant
 /// permits all served Claude IDs; signing in alone cannot expand a route.
-/// Grok and Gemini remain exact-model and require live availability.
+/// Grok, Gemini and Muse remain exact-model and require live availability.
 #[must_use]
 pub fn served_models(
     configured: &[String],
@@ -100,7 +105,8 @@ pub fn served_models(
     let mut models: Vec<_> = configured
         .iter()
         .filter(|m| {
-            !claude_model(m) && (!(grok_model(m) || gemini_model(m)) || catalog.contains(m))
+            !claude_model(m)
+                && (!(grok_model(m) || gemini_model(m) || muse_model(m)) || catalog.contains(m))
         })
         .cloned()
         .collect();
@@ -144,7 +150,7 @@ pub fn model_catalog(config: &Config, credential: &str) -> Result<Vec<String>> {
     Ok(data
         .iter()
         .filter_map(|item| item["id"].as_str())
-        .filter(|m| claude_model(m) || grok_model(m) || gemini_model(m))
+        .filter(|m| claude_model(m) || grok_model(m) || gemini_model(m) || muse_model(m))
         .map(str::to_owned)
         .collect())
 }

@@ -60,6 +60,9 @@ pub const CLAUDE_MODEL: &str = "claude-sonnet-4-5-20250929";
 /// Exact native Grok model; enabling it requires a new model-route approval.
 pub const GROK_MODEL: &str = "grok-4.7";
 /// Exact subscription-backed Gemini model exposed by the hub Antigravity adapter.
+/// Encoded request byte ceiling bound by fresh model-route approvals.
+pub const MODEL_REQUEST_BYTES: u64 = 1_048_576;
+pub const MUSE_MODEL: &str = "muse-wonder-1.0";
 pub const GEMINI_MODEL: &str = "gemini-3.8-flash-high";
 
 pub mod instructions;

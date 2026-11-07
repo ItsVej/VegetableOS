@@ -10,7 +10,7 @@ import sys
 
 # Only CLIs provisioned by VegetableOS belong here. Codex and claudeAgent are
 # T3 defaults and need no entry. Future provisioned drivers need one row.
-PROVIDERS = (("opencode", "/usr/local/bin/opencode"), ("pi", "/usr/local/bin/pi"), ("grok", "/usr/local/bin/grok"), ("antigravity", "/usr/local/bin/agy_acp_server.par"))
+PROVIDERS = (("opencode", "/usr/local/bin/opencode"), ("pi", "/usr/local/bin/pi"), ("grok", "/usr/local/bin/grok"), ("antigravity", "/usr/local/bin/agy_acp_server.par"), ("muse", "/usr/local/bin/muse"))
 MAX_BYTES = 1024 * 1024
 
 
@@ -72,14 +72,15 @@ def merge(home, providers=PROVIDERS):
             if entry.get("driver") != driver or entry.get("enabled") is not True:
                 entry.update(driver=driver, enabled=True)
                 changed = True
-            if driver == "antigravity":
+            manual={"antigravity":"/usr/local/bin/agy_acp_server.par","muse":"/usr/local/bin/muse"}
+            if driver in manual:
                 config = entry.setdefault("config", {})
                 if not isinstance(config, dict):
                     raise ValueError("provider configuration must be an object")
                 # The managed T3 cache otherwise takes precedence over PATH.
                 # Preserve an explicit owner binary override.
                 if "binaryPath" not in config:
-                    config["binaryPath"] = "/usr/local/bin/agy_acp_server.par"
+                    config["binaryPath"] = manual[driver]
                     changed = True
         if not changed:
             return

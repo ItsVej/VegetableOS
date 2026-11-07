@@ -16,7 +16,7 @@ enum Wire {
     Messages,
     Gemini,
 }
-const MAX_BODY: u64 = 1_048_576;
+const MAX_BODY: u64 = veg_common::MODEL_REQUEST_BYTES;
 const MAX_EVENT: u64 = 4_194_304;
 fn header(r: &Request, name: &'static str) -> String {
     r.headers()
@@ -262,7 +262,9 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     } else {
         Wire::OpenAi
     };
-    let models = path == "/v1/models" && request.method() == &tiny_http::Method::Get;
+    let muse_models = path == "/muse-code/models" && request.method() == &tiny_http::Method::Get;
+    let models =
+        (path == "/v1/models" && request.method() == &tiny_http::Method::Get) || muse_models;
     if !(models
         || request.method() == &tiny_http::Method::Post
             && (gemini.is_some()
@@ -359,12 +361,14 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
         crate::route::claude_model(m)
             || crate::route::grok_model(m)
             || crate::route::gemini_model(m)
+            || crate::route::muse_model(m)
     }) || config.catalog_providers.iter().any(|p| p == "claude"))
         && (models
             || valid_body
                 && (crate::route::claude_model(&request_model)
                     || crate::route::grok_model(&request_model)
-                    || crate::route::gemini_model(&request_model)))
+                    || crate::route::gemini_model(&request_model)
+                    || crate::route::muse_model(&request_model)))
     {
         let credential = shared.lock().map_err(|_| "lock")?.credential();
         if let Ok(catalog) = credential.and_then(|key| crate::route::model_catalog(&config, &key)) {
@@ -409,7 +413,9 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     if !models
         && (bytes.len() as u64 > config.max_input_tokens
             || !valid_body
-            || (crate::route::grok_model(&request_model) && path != "/v1/responses")
+            || ((crate::route::grok_model(&request_model)
+                || crate::route::muse_model(&request_model))
+                && path != "/v1/responses")
             || (crate::route::gemini_model(&request_model) != gemini.is_some())
             || !served_models.contains(&request_model)
             || !shared
@@ -468,7 +474,9 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     if models {
         guard.usage = Some(0);
         guard.finish()?;
-        let data = json!({"object":"list","data":served_models.iter().filter(|m| shared.lock().is_ok_and(|b| b.model_allowed(&token, m))).map(|m| json!({"id":m,"object":"model","owned_by":"host"})).collect::<Vec<_>>()});
+        let data = json!({"object":"list","data":served_models.iter()
+            .filter(|m| (!muse_models || *m == veg_common::MUSE_MODEL) && shared.lock().is_ok_and(|b| b.model_allowed(&token, m)))
+            .map(|m| if muse_models {json!({"id":m,"object":"model","owned_by":"host","metadata":{"muse-code":{"release_date":"2026-10-12","is_hidden":false,"limit":{"context":1_007_997,"output":config.max_output_tokens.min(128_000)}}}})} else {json!({"id":m,"object":"model","owned_by":"host"})}).collect::<Vec<_>>()});
         request
             .respond(Response::from_string(data.to_string()).with_header(json_header()))
             .map_err(|_| "downstream")?;

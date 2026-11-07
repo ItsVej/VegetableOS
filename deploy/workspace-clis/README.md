@@ -1,7 +1,7 @@
 # Host-fetched workspace CLIs
 
 The node fetches reviewed runtime artifacts into its private cache when a
-workspace starts. `install.py` handles Claude, Grok and Antigravity, records availability
+workspace starts. `install.py` handles Claude, Grok, Antigravity and Muse, records availability
 separately, and skips repeat delivery only when the executable and launcher
 match. Installation failure leaves other clients available. No vendor executable
 is run on the host or baked into a redistributed image. The host image embeds
@@ -159,3 +159,70 @@ redaction and usage settlement. The native probe also passed in an isolated
 Linux network namespace with only loopback enabled, including file/MCP tools,
 cancellation and resumed prompting. That does not replace actual fleet firewall
 or subscription acceptance.
+
+
+## Muse (#VOBP9T104)
+
+Meta Muse Code **1.4.14-R7309.1** is a proprietary runtime fetched directly from
+its [versioned download](https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.14-R7309.1&file=muse-x86-linux).
+Its size and SHA-256 were independently checked against the vendor's versioned
+manifest: `414927192` bytes,
+`0809aac7cb58d18f5022b6d05e02aa1974683c0ec430e5f04d25b60ed17de2da`.
+No Muse executable, vendor source or SDK dependency is redistributed in the
+image/template. The node verifies the raw artifact, transfers it into the VM
+and installs the launcher and vendor attribution through the shared installer.
+Vendor code never runs on the node. Allow roughly 400 MiB for the executable,
+plus temporary delivery space.
+
+T3 0.1.6 uses Muse's native MSP through `@muse-code/sdk` 1.4.6. The launcher
+executes the native process directly, preserving MSP, session MCP and history.
+Private XDG config/data/cache directories under `~/.veg-muse` keep the workspace
+capability bearer profile separate from owner configuration. HOME stays intact.
+No Meta credential is supplied to the guest. Native contributor mode and updates
+are disabled. T3 registration follows verified installation and preserves owner
+opt-outs and binary overrides. Installation availability appears in Canopy.
+
+Only exact `muse-wonder-1.0` is added through a fresh model-route passkey. A
+matching live hub Meta catalog entry is also required. Native catalog access at
+`/muse-code/models` is authenticated and filtered by the same token scope as
+inference; CI remains Codex-only. Catalog metadata describes the native model's
+1,007,997-token context and the smaller of the approved/native output limits.
+The broker's independent encoded-request byte limit still applies: context
+metadata does not promise that every token-length conversation fits that limit.
+Muse inference uses only Responses. Other providers' Meta aliases remain
+excluded; there is no cross-vendor substitution or automatic metered fallback.
+
+Real native tool requests exceeded the previous 131,072-byte limit. Preparing
+the new route explicitly binds a **1,048,576-byte (1 MiB)** input ceiling into
+the owner's passkey approval for the route. The legacy configuration field
+`max_input_tokens` measures encoded request bytes; Canopy now labels it correctly.
+Loading an existing policy never raises its limit. Existing exact grants and
+input limits remain effective until the owner approves the new operation.
+
+Fixture checks: `node --test scripts/workspace-muse.test.mjs`. The opt-in native
+probe requires a separately installed SDK matching T3's pin:
+
+```sh
+node deploy/workspace-clis/probe-muse.mjs --binary /path/to/pinned/muse \
+  --sdk /path/to/node_modules/@muse-code/sdk
+```
+
+The probe verifies the exact native executable, then exercises the real MSP
+handshake, authenticated catalog, streamed file/MCP tools and results,
+cancellation, process restart and resumed prompting against synthetic local
+Responses. It also passed in a Linux network namespace with only loopback
+available. It uses no Meta account or real model. Add
+`--requests /private/path/native-requests.json` for an exclusive mode-0600
+capture of the synthetic native requests, then replay them through the actual
+HTTP broker:
+
+```sh
+VEG_MUSE_NATIVE_REQUESTS=/private/path/native-requests.json \
+  cargo test -p veg-broker --test broker muse_replays_real_native -- --ignored
+```
+
+Keep captures local; native instructions and tool schemas are not repository
+fixtures. The replay checks exact route/model, host-only credential injection,
+redaction and usage settlement. Real Meta sign-in, subscription entitlement,
+owner passkey, privileged Incus delivery and a live T3 fleet turn remain separate
+acceptance checks. A mock endpoint cannot establish any of them.

@@ -25,6 +25,12 @@ PINS = {
         'binary_sha256': 'b702950aa5827d855e493278ab6215a4e0f5bceb5bba6c6243a9f55cdd143b0a',
         'notice': 'Grok Build 1.0.77. xAI. Package licence: Apache-2.0; fetched directly at runtime, not redistributed by VegetableOS. Source: https://github.com/xai-org/grok-build\n',
     },
+    'muse': {
+        'version': '1.4.14-R7309.1', 'size': 414927192,
+        'sha256': '0809aac7cb58d18f5022b6d05e02aa1974683c0ec430e5f04d25b60ed17de2da',
+        'url': 'https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&version=1.4.14-R7309.1&file=muse-x86-linux',
+        'notice': 'Meta Muse Code 1.4.14-R7309.1. Copyright Meta. Proprietary runtime fetched directly from the vendor; not redistributed by VegetableOS. Vendor documentation: https://dev.meta.ai/docs/muse-code\n',
+    },
     'antigravity': {
         'version': '1.4.1', 'size': 336170339,
         'sha256': '2e37012ceb2a5c7fc7309b6e6596234fb637ee3c62a5199f65d4cbe777871384',

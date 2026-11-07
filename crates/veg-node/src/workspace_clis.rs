@@ -28,6 +28,10 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
             "antigravity",
             include_str!("../../../deploy/workspace-clis/antigravity-launch.py"),
         ),
+        (
+            "muse",
+            include_str!("../../../deploy/workspace-clis/muse-launch.py"),
+        ),
     ] {
         let installed = install(project, name, launcher).is_ok();
         let state = if installed { "ready" } else { "unavailable" };
@@ -106,6 +110,7 @@ fn failed_install_is_visible_and_does_not_abort_workspace_provisioning() {
     assert_eq!(status("demo"), "unavailable");
     assert_eq!(delivery("demo", "grok"), "unavailable");
     assert_eq!(delivery("demo", "antigravity"), "unavailable");
+    assert_eq!(delivery("demo", "muse"), "unavailable");
     crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
     crate::snapshot::TEST_ROOT.with(|r| *r.borrow_mut() = None);
