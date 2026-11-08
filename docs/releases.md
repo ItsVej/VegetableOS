@@ -17,8 +17,13 @@ change itself is an owner action and has not been performed by this task.
 
 ## Keys and format
 
-[The single pinned key list](../releases/keys.json) pins the owner's production key (decision 61, label
-`owner release key 2026-11`). Production verification fails closed with "no release key pinned" if the list is ever empty. The public TEST
+[The single pinned key list](../releases/keys.json) pins the owner's production keys (decision 61). The
+`owner release key 2026-11-08` key signs new releases after the owner authorized
+replacement of the unavailable original key on 2026-11-08. The original
+`owner release key 2026-11` pin remains trusted for existing releases; there is
+no evidence of compromise. Older verifiers need this updated pin list through a
+trusted source/CLI update before they can verify newly signed media. No reinstall
+is required to update the verifier. Production verification fails closed with "no release key pinned" if the list is ever empty. The public TEST
 key lives only in `fixtures/releases/keys.json` and is passed explicitly by tests.
 `publish` refuses an empty pin list, any list containing that fixture key (by
 public-key bytes, regardless of label), and an unpinned signing key.
