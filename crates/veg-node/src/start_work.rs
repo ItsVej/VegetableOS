@@ -236,18 +236,26 @@ pub(crate) fn status() -> Result<Value, String> {
     let model = fs::read("/etc/vegetableos/broker/config.json")
         .ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
-    let model_configured = model
+    let model_configured = model.as_ref().is_some_and(|v| {
+        v["route"] == "subscription"
+            && ["http://127.0.0.1:8317", "http://127.0.0.1:8318"]
+                .contains(&v["upstream"].as_str().unwrap_or_default())
+    });
+    let adapter = if model
         .as_ref()
-        .is_some_and(|v| v["route"] == "subscription" && v["upstream"] == "http://127.0.0.1:8317");
+        .is_some_and(|v| v["upstream"] == "http://127.0.0.1:8318")
+    {
+        "vegetableos-model-relay.service"
+    } else {
+        "cliproxyapi.service"
+    };
     let model_ready = model_configured
-        && ["cliproxyapi.service", "veg-broker.service"]
-            .iter()
-            .all(|unit| {
-                std::process::Command::new("/usr/bin/systemctl")
-                    .args(["is-active", "--quiet", unit])
-                    .status()
-                    .is_ok_and(|s| s.success())
-            });
+        && [adapter, "veg-broker.service"].iter().all(|unit| {
+            std::process::Command::new("/usr/bin/systemctl")
+                .args(["is-active", "--quiet", unit])
+                .status()
+                .is_ok_and(|s| s.success())
+        });
     // A presentation hint from the last validated login. The checker writes expected.json;
     // keep polling side-effect free and revalidate the store in prepare/apply instead.
     let signed_in = std::path::Path::new("/var/lib/vegetableos/cliproxyapi/ready").is_file();
@@ -355,7 +363,9 @@ fn model_status(
     legacy: bool,
     signed_in: bool,
 ) -> Value {
-    let _ = config; // Model inventory and request options are delegated to CLIProxyAPI.
+    if config.is_some_and(|v| v["upstream"] == "http://127.0.0.1:8318") {
+        return json!({"managed_by_hub":true,"state":if running==Some(true){"done"}else{"unavailable"},"reason":if running==Some(true){"Uses the shared hub subscriptions. Sign in to providers once on the hub."}else{"The hub model relay is not running. Provider sign-in belongs on the hub, not this machine."}});
+    }
     chatgpt_status(running, legacy, signed_in)
 }
 
@@ -1305,4 +1315,54 @@ fn creation_digest_binds_whole_machine_and_each_size() {
         operation.parameters = request.parameters().unwrap();
         assert_ne!(original, operation.digest(), "{field}");
     }
+}
+
+/// An adopted spoke uses the hub connection, never a copied provider credential.
+pub(crate) fn remote_model_setup() -> Result<(), String> {
+    if crate::init::effective_uid()? != "0"
+        || fs::read_to_string("/etc/vegetableos/role")
+            .map_err(|_| "node role unavailable")?
+            .trim()
+            != "node"
+    {
+        return Err("model relay setup requires an adopted node".into());
+    }
+    // The required activation service has already verified the committed receipt.
+    crate::init::safe_path(std::path::Path::new("/var/lib/vegetableos/tls/local.json"))?;
+    let directory = std::path::Path::new("/etc/vegetableos/broker");
+    fs::create_dir_all(directory).map_err(|_| "broker directory unavailable")?;
+    let path = directory.join("config.json");
+    let previous = fs::read(&path).ok();
+    let parameters = route_parameters(previous.as_deref(), veg_broker::now() / 86400)?;
+    let mut config: Value = serde_json::from_str(&parameters["broker_config"])
+        .map_err(|_| "broker configuration unavailable")?;
+    config["upstream"] = json!("http://127.0.0.1:8318");
+    config["credential_file"] = Value::Null;
+    if previous.is_some() {
+        let existing = veg_broker::Config::load(&path)?;
+        if existing.upstream.as_deref() != Some("http://127.0.0.1:8318")
+            || existing.credential_file.is_some()
+        {
+            return Err(
+                "existing node model route needs migration; credentials were not changed".into(),
+            );
+        }
+        return Ok(());
+    }
+    let mut file = tempfile::NamedTempFile::new_in(directory)
+        .map_err(|_| "model relay configuration failed")?;
+    file.as_file()
+        .set_permissions(fs::Permissions::from_mode(0o600))
+        .map_err(|_| "model relay configuration failed")?;
+    file.write_all(config.to_string().as_bytes())
+        .map_err(|_| "model relay configuration failed")?;
+    file.as_file()
+        .sync_all()
+        .map_err(|_| "model relay configuration failed")?;
+    veg_broker::Config::load(file.path())?.validate_policy()?;
+    file.persist_noclobber(path)
+        .map_err(|_| "model relay configuration changed")?;
+    fs::File::open(directory)
+        .and_then(|d| d.sync_all())
+        .map_err(|_| "model relay configuration failed".into())
 }

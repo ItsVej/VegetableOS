@@ -97,3 +97,5 @@ pub mod workspace_mcp;
 pub mod workspace_ssh;
 
 pub mod t3_runtime;
+
+pub mod model_transport;

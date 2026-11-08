@@ -23,7 +23,7 @@ ProtectHome=yes
 StateDirectory=vegetableos/broker
 StateDirectoryMode=0700
 TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro
-BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker/config.json /var/lib/vegetableos/cliproxyapi/broker-key
+BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker/config.json -/var/lib/vegetableos/cliproxyapi/broker-key
 # /run is already visible; connecting to its socket needs no writable bind mount.
 PrivateTmp=yes
 PrivateDevices=yes

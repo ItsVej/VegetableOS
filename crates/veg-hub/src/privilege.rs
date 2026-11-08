@@ -29,8 +29,7 @@ pub(crate) fn prepare() -> Result<(), Box<dyn std::error::Error>> {
     if root.join("adoption.json").exists() {
         let bytes = fs::read(root.join("adoption.json"))?;
         adoption = serde_json::from_slice(&bytes)?;
-        let installed: serde_json::Value =
-            serde_json::from_slice(&fs::read(root.join("fleet.json"))?)?;
+        let installed: serde_json::Value = crate::bootstrap::discovery_identity(root)?;
         let key = zeroize::Zeroizing::new(fs::read_to_string(root.join("hub-identity.pkcs8"))?);
         if installed["fleet_id"] != adoption["fleet_id"]
             || installed["hub_public_key"] != veg_common::identity::public_key(key.trim())?

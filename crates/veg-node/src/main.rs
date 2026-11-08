@@ -53,6 +53,10 @@ fn main() -> std::process::ExitCode {
         workspace_access::print_audit()
     } else if args == ["t3-login-server"] {
         t3_login::serve()
+    } else if args == ["model-hub-addresses"] {
+        telemetry::hub_addresses().map(|addresses| println!("{}", serde_json::json!(addresses)))
+    } else if args == ["model-relay-setup"] {
+        start_work::remote_model_setup()
     } else if args == ["model-login-server"] {
         model_login::serve()
     } else if args == ["dashboard-console"] {

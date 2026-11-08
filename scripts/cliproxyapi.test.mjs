@@ -95,11 +95,7 @@ test("image check rejects wildcard binding, auto-start and missing config", () =
       brokerUnit + "\nPrivatePIDs=no\n",
       brokerUnit + "\nPrivatePIDs=\n",
       brokerUnit.replace("/var/lib/vegetableos:ro", ""),
-      brokerUnit.replace(" /var/lib/vegetableos/cliproxyapi/broker-key", ""),
-      brokerUnit.replace(
-        "/var/lib/vegetableos/cliproxyapi/broker-key",
-        "-/var/lib/vegetableos/cliproxyapi/broker-key",
-      ),
+      brokerUnit.replace(" -/var/lib/vegetableos/cliproxyapi/broker-key", ""),
       brokerUnit + "\nBindReadOnlyPaths=/var/lib/vegetableos/cliproxyapi/auth\n",
       brokerUnit + "\nBindReadOnlyPaths=/var/lib/vegetableos\n",
       brokerUnit + "\nBindPaths=/var/lib/vegetableos/cliproxyapi\n",
@@ -114,8 +110,8 @@ test("image check rejects wildcard binding, auto-start and missing config", () =
     put(
       brokerPath,
       brokerUnit.replace(
-        " /var/lib/vegetableos/cliproxyapi/broker-key",
-        "\nBindReadOnlyPaths=/var/lib/vegetableos/cliproxyapi/broker-key",
+        " -/var/lib/vegetableos/cliproxyapi/broker-key",
+        "\nBindReadOnlyPaths=-/var/lib/vegetableos/cliproxyapi/broker-key",
       ),
     );
     assert.equal(run(), 0);

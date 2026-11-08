@@ -49,7 +49,7 @@ export type Setup = {
     | null;
   workspace_listing?: "available" | "unavailable";
   workspace_status?: Step;
-  chatgpt: Step;
+  chatgpt: Step & { managed_by_hub?: boolean };
   github: Step & {
     connection?: string;
     install_url?: string;
@@ -602,7 +602,16 @@ export function StartWork({
         ) : (
           <>
             {(step === "Connect ChatGPT" || step === "Turn on ChatGPT" || step === "Update ChatGPT") &&
-              node && (
+              node &&
+              (data.chatgpt.managed_by_hub ? (
+                <div>
+                  <p>{data.chatgpt.reason}</p>
+                  <p>
+                    Manage shared provider accounts in Canopy’s Models page. No sign-in is needed on this
+                    machine.
+                  </p>
+                </div>
+              ) : (
                 <ChatGPT
                   key={`${node}-${step}`}
                   node={node}
@@ -612,7 +621,7 @@ export function StartWork({
                   updateRequired={data.chatgpt.update_required ?? false}
                   autoStart
                 />
-              )}
+              ))}
             {step === "Connect GitHub" && node && <GitHubConnect node={node} status={data.github} />}
             {step === "Open in T3 Code" &&
               ((data.workspaces?.length ?? 0) ? (
