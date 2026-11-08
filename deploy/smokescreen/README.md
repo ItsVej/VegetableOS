@@ -87,3 +87,17 @@ one-hour cap. Pending requests, guest headers and ledger records alone cannot ch
 Expired/replayed/mismatched/unpinned assertions cannot write grants. Removal stays a local root
 edit, serialized with `workspaces/policy.lock` and written atomically. See
 [owner authorisation](../../docs/owner-authorisation.md) for the command and signed fields.
+
+## Owner-selected network access
+
+The root-owned workspace network grant is also consumed by the sandboxed proxy.
+It contains only permissions and protected IPv4 addresses, and is readable (0644
+under a 0755 directory), never writable, by its DynamicUser. Legacy settings are
+migrated by tmpfiles. With internet enabled, arbitrary public IPv4 destinations
+and ports need no hostname approval. With LAN enabled, RFC1918 devices are
+reachable too. The guard checks every DNS answer, rejects known appliance/control
+addresses and other guest classes, and pins the selected numeric address. Public
+connections use smokescreen; explicitly approved LAN traffic connects directly
+under the guard's scoped sandbox. HTTP forwards origin-form requests and removes
+proxy credentials; CONNECT preserves end-to-end bytes. Without the selected
+permission, existing exact hostname grants retain their original scope.

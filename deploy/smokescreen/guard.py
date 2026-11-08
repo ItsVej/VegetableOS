@@ -16,6 +16,7 @@ import sys
 import os
 import time
 import threading
+from urllib.parse import urlsplit
 
 HOST = '10.231.0.1'
 PORT = 4750
@@ -32,15 +33,24 @@ def backend_config():
     return 'ip: 127.0.0.1\nport: 4751\n'
 
 
-def destination(target, allowed):
+def destination(target, allowed, internet=False):
+    if internet:
+        target = target.lower()
     if not isinstance(allowed, list) or not all(isinstance(h, str) for h in allowed):
         raise ValueError('policy must be a list of strings')
-    match = re.fullmatch(r'([a-z0-9-]+(?:\.[a-z0-9-]+)+):443', target)
-    if not match or match[1] not in allowed:
+    match = re.fullmatch(r'([a-z0-9-]+(?:\.[a-z0-9-]+)+):([1-9][0-9]{0,4})', target)
+    if not match or int(match[2]) > 65535 or (not internet and (match[2] != '443' or match[1] not in allowed)):
         raise ValueError('destination not allowed')
     host = match[1]
     if len(host) > 253 or any(len(p) > 63 or p.startswith('-') or p.endswith('-') for p in host.split('.')):
         raise ValueError('invalid hostname')
+    if internet:
+        try:
+            ipaddress.ip_address(host)
+        except ValueError:
+            pass
+        else:
+            return host
     if re.fullmatch(r'(?:[0-9]+|0x[0-9a-f]+)', host.rsplit('.', 1)[-1]):
         raise ValueError('numeric final label denied')
     try:
@@ -73,19 +83,52 @@ def workspace_policy(identity, allowed, address):
     return allowed
 
 
-def checked_addresses(addresses):
+def network_access(identity):
+    # This non-secret, root-written policy is readable by the DynamicUser guard.
+    path = POLICIES / 'workspaces' / 'network' / f"{identity['workspace']}.json"
+    try:
+        grant = json.loads(path.read_text())
+        controls = grant['control_addresses']
+        if not isinstance(controls, list) or not controls or not all(isinstance(ip, str) for ip in controls):
+            raise ValueError('missing protected controls')
+        protected = POLICIES / 'workspaces' / 'network-controls' / 'addresses.json'
+        if protected.exists():
+            controls += json.loads(protected.read_text())
+        controls = [str(ipaddress.IPv4Address(ip)) for ip in controls]
+        return grant['policy'].get('internet') is True, grant['policy'].get('local_network') is True, controls
+    except (FileNotFoundError, PermissionError):
+        return False, False, []
+
+
+def local_controls():
+    addresses = set()
+    previous = None
+    for line in pathlib.Path('/proc/net/fib_trie').read_text().splitlines():
+        match = re.search(r'(\d+(?:\.\d+){3})$', line)
+        if match:
+            previous = str(ipaddress.IPv4Address(match[1]))
+        elif '/32 host LOCAL' in line and previous:
+            addresses.add(previous)
+    if not addresses:
+        raise ValueError('local control addresses unavailable')
+    return addresses
+
+
+def checked_addresses(addresses, local_network=False, controls=()):
     if not addresses:
         raise ValueError('no DNS answers')
     for address in addresses:
         ip = ipaddress.ip_address(address)
-        if ip.version != 4 or not ip.is_global or ip.is_multicast or ip.is_reserved:
-            raise ValueError('non-public IPv4 destination denied')
+        lan = any(ip in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16'))
+        guest = ip in ipaddress.ip_network('10.231.0.0/16') or ip in ipaddress.ip_network('10.232.0.0/14')
+        if ip.version != 4 or ip.is_multicast or ip.is_reserved or address in controls or guest or not (ip.is_global or local_network and lan):
+            raise ValueError('destination outside owner network scope')
     return sorted(set(addresses))
 
 
-def resolve(host):
+def resolve(host, local_network=False, controls=()):
     return checked_addresses([r[4][0] for r in socket.getaddrinfo(
-        host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM) if r[0] == socket.AF_INET])
+        host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM) if r[0] == socket.AF_INET], local_network, controls)
 
 
 def headers(stream):
@@ -129,24 +172,42 @@ class Guard(socketserver.BaseRequestHandler):
             # Bound threads, headers and time. Ignore every guest proxy header.
             data = headers(self.request)
             method, target, version = data.split(b'\r\n', 1)[0].decode('ascii').split(' ')
-            if method != 'CONNECT' or version not in ('HTTP/1.0','HTTP/1.1'):
-                raise ValueError('CONNECT only')
+            if not re.fullmatch('[A-Z]+', method) or version not in ('HTTP/1.0','HTTP/1.1'):
+                raise ValueError('invalid request line')
             identity = json.loads((STATE / f'{self.client_address[0]}.json').read_text())
             template = identity['template']
             if not re.fullmatch(r'[a-z0-9.-]+', template):
                 raise ValueError('invalid template')
             allowed = json.loads((POLICIES / f'{template}.json').read_text())
             allowed = workspace_policy(identity, allowed, self.client_address[0])
-            host = destination(target, allowed)
-            addresses = resolve(host)
-            with socket.create_connection(('127.0.0.1',4751),10) as upstream:
+            internet, local_network, controls = network_access(identity)
+            forwarded = None
+            if method != 'CONNECT':
+                url = urlsplit(target)
+                if not (internet or local_network) or url.scheme != 'http' or not url.hostname or url.username or url.password or url.fragment:
+                    raise ValueError('HTTP forwarding requires internet permission')
+                target = f'{url.hostname}:{url.port or 80}'
+                path = (url.path or '/') + ('?' + url.query if url.query else '')
+                fields = [line for line in data.split(b'\r\n')[1:-2] if line.split(b':', 1)[0].lower() not in (b'connection', b'proxy-connection', b'proxy-authorization')]
+                forwarded = f'{method} {path} {version}\r\n'.encode() + b'\r\n'.join(fields) + b'\r\nConnection: close\r\n\r\n'
+            host = destination(target, allowed, internet or local_network)
+            port = int(target.rsplit(':', 1)[1])
+            addresses = resolve(host, local_network, set(controls) | local_controls())
+            private = not ipaddress.ip_address(addresses[0]).is_global
+            if not internet and not (host in allowed and port == 443) and not all(not ipaddress.ip_address(ip).is_global for ip in addresses):
+                raise ValueError('internet access disabled')
+            with socket.create_connection((addresses[0],port) if private else ('127.0.0.1',4751),10) as upstream:
                 # Numeric CONNECT pins the checked answer. Smokescreen applies
                 # its own private-range checks too. Never pass role/auth headers.
-                upstream.sendall(f'CONNECT {addresses[0]}:443 HTTP/1.1\r\nHost: {addresses[0]}:443\r\n\r\n'.encode())
-                response = headers(upstream)
-                if response.split(b' ',2)[1:2] != [b'200']:
-                    raise ValueError('smokescreen denied destination')
-                self.request.sendall(b'HTTP/1.1 200 Connection Established\r\n\r\n')
+                if not private:
+                    upstream.sendall(f'CONNECT {addresses[0]}:{port} HTTP/1.1\r\nHost: {addresses[0]}:{port}\r\n\r\n'.encode())
+                    response = headers(upstream)
+                    if response.split(b' ',2)[1:2] != [b'200']:
+                        raise ValueError('smokescreen denied destination')
+                if forwarded is None:
+                    self.request.sendall(b'HTTP/1.1 200 Connection Established\r\n\r\n')
+                else:
+                    upstream.sendall(forwarded)
                 tunnel(self.request, upstream)
         except (OSError, ValueError, KeyError, UnicodeError, TypeError, IndexError):
             try:

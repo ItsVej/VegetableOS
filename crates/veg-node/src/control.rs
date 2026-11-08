@@ -266,6 +266,10 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         [verb, name] if verb == "workspace-network-show" || verb == "workspace-skills-list" => {
             crate::workspace::validate_name(name).is_ok()
         }
+        [verb, body] if verb == "network-controls-sync" => {
+            serde_json::from_str::<Vec<std::net::Ipv4Addr>>(body)
+                .is_ok_and(|v| !v.is_empty() && v.len() <= 256)
+        }
         [verb, body] if verb == "workspace-network-set" => {
             serde_json::from_str::<crate::workspace_network::Request>(body)
                 .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
@@ -371,7 +375,6 @@ const LOCAL_ONLY: &[&str] = &[
     "owner-resume",
     "owner-cancel-prepare",
     "owner-cancel",
-    "network-control-addresses",
     "bootstrap",
     "adoption-fence",
     "adoption-mint",

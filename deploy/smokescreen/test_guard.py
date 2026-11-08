@@ -79,6 +79,60 @@ class PolicyTests(unittest.TestCase):
         with guard.Server(('192.0.2.123', 0), guard.Guard) as server:
             self.assertEqual(server.server_address[0], '192.0.2.123')
 
+    def test_owner_internet_grant_controls_real_proxy_handler(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            state = root / 'state'; state.mkdir()
+            policies = root / 'policies'; policies.mkdir()
+            network = policies / 'workspaces' / 'network'; network.mkdir(parents=True)
+            (state / '10.231.1.2.json').write_text(json.dumps({'workspace':'alpha','template':'test'}))
+            (policies / 'test.json').write_text('[]')
+            protected = policies / 'workspaces' / 'network-controls'
+            protected.mkdir()
+            (protected / 'addresses.json').write_text(json.dumps(['192.168.1.91']))
+            grant = network / 'alpha.json'
+            for enabled, lan, request, dns, accepted in [
+                (True, False, b'CONNECT api.github.com:443 HTTP/1.1', ['140.82.112.6'], True),
+                (True, False, b'CONNECT registry.npmjs.org:443 HTTP/1.1', ['104.16.30.34'], True),
+                (False, False, b'CONNECT api.github.com:443 HTTP/1.1', ['140.82.112.6'], False),
+                ('true', False, b'CONNECT api.github.com:443 HTTP/1.1', ['140.82.112.6'], False),
+                (True, False, b'GET http://example.com/test?q=1 HTTP/1.1', ['93.184.216.34'], True),
+                (False, False, b'GET http://example.com/test HTTP/1.1', ['93.184.216.34'], False),
+                (True, False, b'CONNECT example.com:8080 HTTP/1.1', ['93.184.216.34'], True),
+                (True, False, b'CONNECT example.com:9443 HTTP/1.1', ['93.184.216.34'], True),
+                (True, False, b'CONNECT example.com:443 HTTP/1.1', ['192.168.1.89'], False),
+                (False, True, b'CONNECT example.com:22 HTTP/1.1', ['192.168.1.210'], True),
+                (False, True, b'CONNECT example.com:22 HTTP/1.1', ['192.168.1.90'], False),
+                (False, True, b'CONNECT example.com:22 HTTP/1.1', ['192.168.1.91'], False),
+                (False, True, b'CONNECT example.com:22 HTTP/1.1', ['192.168.1.89'], False),
+                (False, True, b'CONNECT example.com:443 HTTP/1.1', ['93.184.216.34'], False),
+                (True, True, b'CONNECT example.com:443 HTTP/1.1', ['93.184.216.35'], False),
+                (True, True, b'CONNECT example.com:443 HTTP/1.1', ['10.231.1.3'], False),
+            ]:
+                with self.subTest(enabled=enabled, request=request, dns=dns):
+                    grant.write_text(json.dumps({'policy':{'internet':enabled,'local_network':lan},'control_addresses':['192.168.1.89','93.184.216.35']}))
+                    client, upstream = Mock(), Mock()
+                    upstream.__enter__ = Mock(return_value=upstream)
+                    upstream.__exit__ = Mock(return_value=False)
+                    frames = [request + b'\r\nHost: example.com\r\nX-Allow-Internet: true\r\nProxy-Authorization: private-proxy-value\r\n\r\n', b'HTTP/1.1 200 OK\r\n\r\n']
+                    with patch.object(guard, 'STATE', state), patch.object(guard, 'POLICIES', policies), patch.object(guard, 'headers', side_effect=frames), patch.object(guard.socket, 'getaddrinfo', return_value=[(socket.AF_INET,socket.SOCK_STREAM,0,'',(ip,443)) for ip in dns]), patch.object(guard.socket, 'create_connection', return_value=upstream), patch.object(guard, 'local_controls', return_value={'192.168.1.90'}), patch.object(guard, 'tunnel') as tunnel:
+                        guard.Guard(client, ('10.231.1.2', 100), Mock())
+                    self.assertEqual(tunnel.called, accepted)
+                    if not accepted:
+                        self.assertIn(b'403 Forbidden', client.sendall.call_args.args[0])
+                    elif request.startswith(b'GET '):
+                        forwarded = upstream.sendall.call_args.args[0]
+                        self.assertTrue(forwarded.startswith(b'GET /test?q=1 HTTP/1.1'))
+                        self.assertNotIn(b'Proxy-Authorization', forwarded)
+                        self.assertIn(b'Connection: close', forwarded)
+
+    def test_kernel_local_controls_include_secondary_addresses(self):
+        text = "|-- 192.168.1.90\n /32 host LOCAL\n|-- 192.168.1.91\n /32 host LOCAL\n|-- 192.168.1.255\n /32 link BROADCAST\n"
+        with patch.object(pathlib.Path, 'read_text', return_value=text):
+            self.assertEqual(guard.local_controls(), {'192.168.1.90','192.168.1.91'})
+        with patch.object(pathlib.Path, 'read_text', return_value=''):
+            with self.assertRaises(ValueError): guard.local_controls()
+
     def test_bad_backend_response_denied(self):
         identity, policy, upstream, client = Mock(), Mock(), Mock(), Mock()
         identity.read_text.return_value = '{"template":"test"}'

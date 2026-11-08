@@ -24,6 +24,8 @@ StateDirectory=vegetableos/broker
 StateDirectoryMode=0700
 TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro
 BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker/config.json -/var/lib/vegetableos/cliproxyapi/broker-key
+# Non-secret owner network flags for request_egress status; never writable by the broker.
+BindReadOnlyPaths=-/etc/vegetableos/egress/workspaces/network
 # /run is already visible; connecting to its socket needs no writable bind mount.
 PrivateTmp=yes
 PrivateDevices=yes

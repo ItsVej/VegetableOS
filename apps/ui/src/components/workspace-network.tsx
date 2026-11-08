@@ -12,12 +12,12 @@ const boxes = [
   [
     "local_network",
     "Allow local network",
-    "A compromised workspace could attack other devices on your private LAN. Control-service ports, including SSH (22), remain blocked.",
+    "A compromised workspace could attack other devices on your private LAN. SSH and other device services are allowed. VegetableOS appliance and control addresses remain blocked.",
   ],
   [
     "internet",
     "Allow internet",
-    "A compromised workspace could send data to the internet or attack public services. Control-service ports, including SSH (22), remain blocked; GitHub SSH uses the managed port-443 route; other Git SSH hosts need a supported HTTPS-port endpoint.",
+    "A compromised workspace could send data to the internet or attack public services. Public services and ports are allowed without per-domain approvals. VegetableOS appliance and control addresses remain blocked.",
   ],
 ] as const;
 export function WorkspaceNetwork({ node, workspace }: { node: string; workspace: string }) {

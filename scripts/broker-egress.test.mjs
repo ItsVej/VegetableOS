@@ -9,6 +9,7 @@ test("broker guest endpoint preserves peers and survives delayed bridge creation
       .split("\n")
       .filter((line) => line.startsWith(`${key}=`))
       .map((line) => line.slice(key.length + 1));
+  assert.ok(values("BindReadOnlyPaths").includes("-/etc/vegetableos/egress/workspaces/network"));
   assert.deepEqual(values("IPAddressAllow"), ["localhost", "10.231.0.0/16"]);
   assert.deepEqual(values("IPAddressDeny"), ["any"]);
   assert.deepEqual(values("After"), ["network.target incus.service", "vegetableos-node-tenant.socket"]);

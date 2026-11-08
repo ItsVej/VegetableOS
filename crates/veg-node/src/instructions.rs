@@ -42,15 +42,15 @@ fn load() -> Result<Option<Config>, String> {
     }
 }
 pub(crate) fn provision(project: &str) -> Result<(), String> {
-    if let Some(config) = load()? {
-        let warning = deliver(project, &config)?;
-        if !warning.is_empty() {
-            eprintln!("instructions: {warning}");
-        }
+    let warning = deliver(project, load()?.as_ref())?;
+    if !warning.is_empty() {
+        eprintln!("instructions: {warning}");
     }
     Ok(())
 }
-fn deliver(project: &str, config: &Config) -> Result<String, String> {
+
+fn deliver(project: &str, configured: Option<&Config>) -> Result<String, String> {
+    let config = configured.cloned().unwrap_or_default();
     config.validate()?;
     crate::workspace::validate_name(project)?;
     let node = if !config.workspace_mcp.is_empty()
@@ -76,6 +76,7 @@ fn deliver(project: &str, config: &Config) -> Result<String, String> {
         }
     }
     payload["mcp_packages"] = json!(packages);
+    payload["builtin_only"] = json!(configured.is_none());
     let output = crate::workspace::command_status(
         "/usr/bin/incus",
         &[
@@ -164,7 +165,7 @@ pub(crate) fn sync(body: &str) -> Result<Value, String> {
     for (project, _) in crate::workspace::allocations()? {
         // Runtime allocations have different instance names and no workspace disk.
         if crate::workspace::get_instance(&project)?.is_some_and(|v| v["status_code"] == 103) {
-            match deliver(&project, &config) {
+            match deliver(&project, Some(&config)) {
                 Ok(warning) => warnings |= !warning.is_empty(),
                 Err(_) => errors.push(format!("{project}: guest instructions delivery failed")),
             }
@@ -266,10 +267,34 @@ mod tests {
             }));
         });
         assert_eq!(
-            deliver("demo", &Config::default()).unwrap_err(),
+            deliver("demo", Some(&Config::default())).unwrap_err(),
             "guest instructions delivery failed"
         );
         crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+    }
+    #[test]
+    fn no_saved_config_still_migrates_builtin_guidance() {
+        let root = tempfile::tempdir().unwrap();
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let observed = calls.clone();
+        crate::panic::EFFECT.with(|e| {
+            *e.borrow_mut() = Some(Box::new(move |name, value| {
+                observed.set(observed.get() + 1);
+                assert_eq!(name, "workspace-command");
+                assert!(
+                    value[1][5]
+                        .as_str()
+                        .unwrap()
+                        .contains("LEGACY_ACCESS_INSTRUCTIONS")
+                );
+                Ok(json!({"success":true,"stdout":"installed","stderr":""}))
+            }));
+        });
+        provision("demo").unwrap();
+        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
+        crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+        assert_eq!(calls.get(), 1);
     }
     #[test]
     fn delivery_uses_fixed_python_and_shared_warning_tolerant_runner() {
@@ -284,8 +309,8 @@ mod tests {
                 Ok(json!({"success":true,"stdout":"installed","stderr":"harmless warning"}))
             }));
         });
-        deliver("demo", &Config::default()).unwrap();
-        assert!(deliver("../bad", &Config::default()).is_err());
+        deliver("demo", Some(&Config::default())).unwrap();
+        assert!(deliver("../bad", Some(&Config::default())).is_err());
         crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
     }
 }

@@ -886,6 +886,12 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         return crate::instructions::installed(workspace);
     }
     let _operation_guard = ws::operation_lock()?;
+    if let [action, body] = args
+        && action == "network-controls-sync"
+    {
+        return crate::workspace_network::sync_controls(body);
+    }
+
     let value = match args {
         [action, ..]
             if matches!(
