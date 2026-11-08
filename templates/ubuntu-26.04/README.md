@@ -137,8 +137,8 @@ archive at build time. Volta upstream is unmaintained; it remains pinned at
 **2.0.2** because the toolkit plan selects it. Moving Node ownership to mise
 requires a founder decision. No `volta install` or first-login download runs. Mise is
 available for explicit project tasks/version selection, with automatic installs
-disabled; `MISE_OFFLINE=1` and `MISE_DISABLE_UPDATE_WARNING=1` suppress remote
-checks and update warnings. Global mise activation and its shim directory are deliberately absent.
+disabled. `MISE_OFFLINE=0` permits explicitly requested installs through the
+workspace network policy; `MISE_DISABLE_UPDATE_WARNING=1` suppresses update warnings. Global mise activation and its shim directory are deliberately absent.
 Projects selecting different versions must arrange permitted, verified inputs
 explicitly: the template does not promise uncached project pins work offline.
 Rustup's default toolchain and self-update opt-out are preconfigured; its
