@@ -18,10 +18,15 @@ RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 CapabilityBoundingSet=
 TasksMax=128
 MemoryMax=128M
-# Numeric backend is the only connect destination. DNS uses the node resolver.
+# Public traffic uses the numeric loopback backend. Approved LAN traffic connects directly.
+# DNS uses the node resolver.
 IPAddressDeny=any
 IPAddressAllow=localhost
 IPAddressAllow=10.231.0.0/16
+# The guard checks the owner LAN grant and denies appliance/guest addresses first.
+IPAddressAllow=10.0.0.0/8
+IPAddressAllow=172.16.0.0/12
+IPAddressAllow=192.168.0.0/16
 
 [Install]
 WantedBy=multi-user.target

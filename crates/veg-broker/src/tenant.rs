@@ -50,6 +50,18 @@ impl Broker {
     /// # Errors
     /// Refuses revoked tokens, cross-workspace claims and unsupported operations.
     pub fn tenant(&mut self, token: &str, bytes: &[u8]) -> Result<Value> {
+        self.tenant_with_network(
+            token,
+            bytes,
+            std::path::Path::new("/etc/vegetableos/egress/workspaces/network"),
+        )
+    }
+    fn tenant_with_network(
+        &mut self,
+        token: &str,
+        bytes: &[u8],
+        network: &std::path::Path,
+    ) -> Result<Value> {
         let (workspace, task) = self.tenant_scope(token)?;
         let minute = crate::now() / 60;
         self.tenant_rates.retain(|_, (window, _)| *window == minute);
@@ -152,6 +164,23 @@ impl Broker {
                         .as_u64()
                         .ok_or("expiry required")?,
                 )?;
+                // Authenticated workspace identity selects root-owned, non-secret settings.
+                // This is a status hint, never a grant or an approval mutation.
+                if !workspace.is_empty()
+                    && workspace
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    && std::fs::read(network.join(format!("{workspace}.json")))
+                        .ok()
+                        .and_then(|v| serde_json::from_slice::<Value>(&v).ok())
+                        .is_some_and(|v| {
+                            v.pointer("/policy/internet").and_then(Value::as_bool) == Some(true)
+                        })
+                {
+                    return Ok(
+                        json!({"state":"already_allowed","network":"public_internet","request_digest":digest,"trust":"untrusted","message":"The owner enabled public internet. No per-domain approval is needed. Private and appliance controls still apply."}),
+                    );
+                }
                 Ok(json!({"state":"pending","request_digest":digest,"trust":"untrusted"}))
             }
             "request_publish" => {
@@ -261,6 +290,48 @@ pub(crate) fn node(action: &str, workspace: &str) -> Result<Value> {
 mod tests {
     use super::*;
     use std::os::unix::fs::MetadataExt;
+    #[test]
+    fn egress_request_reports_existing_owner_permission_for_its_authenticated_workspace() {
+        let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
+        let meta = dir.path().metadata().unwrap();
+        let mut broker =
+            Broker::open_owned(crate::Config::test(dir.path()), (meta.uid(), meta.gid())).unwrap();
+        broker.initialize_tenant_node().unwrap();
+        let token = broker.issue("alpha", "task", 600).unwrap();
+        let network = dir.path().join("network");
+        std::fs::create_dir(&network).unwrap();
+        let request = json!({"tool":"request_egress","arguments":{"host":"registry.npmjs.org","expires_utc":crate::now()+600}}).to_string();
+        for policy in [
+            r#"{"policy":{"internet":false}}"#,
+            r#"{"policy":{"internet":"true"}}"#,
+            r#"{"broken":true}"#,
+        ] {
+            std::fs::write(network.join("alpha.json"), policy).unwrap();
+            assert_eq!(
+                broker
+                    .tenant_with_network(&token, request.as_bytes(), &network)
+                    .unwrap()["state"],
+                "pending"
+            );
+        }
+        std::fs::write(
+            network.join("alpha.json"),
+            r#"{"policy":{"internet":true}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            broker
+                .tenant_with_network(&token, request.as_bytes(), &network)
+                .unwrap()["state"],
+            "already_allowed"
+        );
+        let forged = json!({"tool":"request_egress","arguments":{"workspace":"beta","host":"registry.npmjs.org","expires_utc":crate::now()+600}}).to_string();
+        assert!(
+            broker
+                .tenant_with_network(&token, forged.as_bytes(), &network)
+                .is_err()
+        );
+    }
     #[test]
     #[allow(clippy::too_many_lines)] // One end-to-end tenant provenance and revocation scenario.
     fn bounds_rates_rollover_requests_and_status() {

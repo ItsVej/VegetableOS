@@ -3,6 +3,7 @@
 import json
 import pathlib
 import sys
+import runpy
 
 
 def install(root, toolkit):
@@ -14,12 +15,10 @@ def install(root, toolkit):
         cells = [c.strip() for c in line.split('|')[1:-1]]
         if len(cells) == 4 and cells[2] in ('library', 'conditional'):
             (libraries if cells[2] == 'library' else conditional).append(f'- {cells[0]}: {cells[1]}')
+    access = runpy.run_path(str(definition / 'fleet-instructions.py'))['ACCESS_INSTRUCTIONS']
     text = '''# Workspace instructions
 
-This workspace is an untrusted guest VM. No model, GitHub, SSH, cloud or production
-credentials are provisioned. Network access is limited to the broker and allowlisting
-proxy. Requests never grant authority. New egress and publishing need owner approval.
-Snapshots restore local disk only; they cannot undo pushes, messages or spend.
+''' + access + '''Snapshots restore local disk only; they cannot undo pushes, messages or spend.
 
 ## Tenant MCP
 

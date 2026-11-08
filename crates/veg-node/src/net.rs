@@ -437,7 +437,7 @@ fn network_objects(
                         if reply {
                             rule.push(json!({"match":{"op":"==","left":{"ct":{"key":"state"}},"right":"established" }}));
                         }
-                        if transport != "icmp" {
+                        if transport != "icmp" && matches!(destination, Destination::Workspaces) {
                             rule.push(json!({"match":{"op":"!=","left":{"payload":{"protocol":transport,"field":if reply {"sport"} else {"dport"}}},"right":{"set":CONTROL_PORTS}}}));
                         }
                         if reply && transport == "icmp" {
@@ -1898,8 +1898,16 @@ mod network_tests {
                 );
                 for transport in ["tcp", "udp"] {
                     if expr.iter().any(|e| e["match"]["right"] == transport) {
-                        assert!(expr.iter().any(|e| e["match"]["op"] == "!="
-                            && e["match"]["right"] == json!({"set":CONTROL_PORTS})));
+                        let workspace_peer = expr.iter().any(|e| {
+                            e["match"]["op"] == "=="
+                                && e["match"]["right"]
+                                    == json!({"range":["10.231.1.0","10.231.254.255"]})
+                        });
+                        assert_eq!(
+                            expr.iter().any(|e| e["match"]["op"] == "!="
+                                && e["match"]["right"] == json!({"set":CONTROL_PORTS})),
+                            workspace_peer
+                        );
                     }
                 }
             }

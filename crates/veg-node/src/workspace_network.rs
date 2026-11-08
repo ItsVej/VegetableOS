@@ -1,7 +1,7 @@
 //! Decision 65: fixed owner-control verbs only; never exposed through either MCP.
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::{fs, path::PathBuf};
+use std::{fs, os::unix::fs::PermissionsExt, path::PathBuf};
 #[derive(Clone, Copy, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Policy {
@@ -29,17 +29,10 @@ fn valid_controls(addresses: &[std::net::Ipv4Addr]) -> bool {
             !ip.is_unspecified() && !ip.is_multicast() && !ip.is_loopback() && !ip.is_broadcast()
         })
 }
-/// Root derives these from its own hub configuration, never from browser JSON,
+/// Root derives these from its own node configuration, never from browser JSON,
 /// DNS, mDNS, the Assistant or guest input. Include the pinned adoption bind even
 /// if it is currently absent from the NIC (the socket uses `FreeBind`).
 pub(crate) fn control_addresses() -> Result<Value, String> {
-    if fs::read_to_string("/etc/vegetableos/role")
-        .map_err(|e| e.to_string())?
-        .trim()
-        != "hub"
-    {
-        return Err("hub only".into());
-    }
     let mut addresses = std::collections::BTreeSet::new();
     let interfaces: Value = serde_json::from_str(&crate::workspace::command(
         "/usr/sbin/ip",
@@ -90,6 +83,67 @@ fn path(name: &str) -> PathBuf {
     }
     PathBuf::from("/etc/vegetableos/egress/workspaces/network").join(format!("{name}.json"))
 }
+fn protected_path() -> PathBuf {
+    #[cfg(test)]
+    if let Some(root) = crate::panic::test_root() {
+        return root.join("network-controls/addresses.json");
+    }
+    PathBuf::from("/etc/vegetableos/egress/workspaces/network-controls/addresses.json")
+}
+
+fn protected() -> Result<Vec<std::net::Ipv4Addr>, String> {
+    let file = protected_path();
+    safe(&file)?;
+    match fs::read(file) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+/// Dispatched under the shared workspace operation lock; never call concurrently with policy writes.
+pub(crate) fn sync_controls(body: &str) -> Result<Value, String> {
+    let supplied: Vec<std::net::Ipv4Addr> =
+        serde_json::from_str(body).map_err(|e| e.to_string())?;
+    if !valid_controls(&supplied) {
+        return Err("invalid protected controls".into());
+    }
+    crate::panic::allow_operations()?;
+    let mut addresses: std::collections::BTreeSet<_> =
+        protected()?.into_iter().chain(supplied).collect();
+    let local = control_addresses()?;
+    for address in local["addresses"]
+        .as_array()
+        .ok_or("local controls unavailable")?
+    {
+        addresses.insert(
+            address
+                .as_str()
+                .ok_or("invalid local control")?
+                .parse::<std::net::Ipv4Addr>()
+                .map_err(|_| "invalid local control")?,
+        );
+    }
+    let addresses: Vec<_> = addresses.into_iter().collect();
+    if !valid_controls(&addresses) {
+        return Err("too many protected controls".into());
+    }
+    let file = protected_path();
+    safe(&file)?;
+    let parent = file.parent().ok_or("control directory missing")?;
+    fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    fs::set_permissions(parent, fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+    let changed = crate::init::write_changed(
+        &protected_path(),
+        &serde_json::to_string(&addresses).map_err(|e| e.to_string())?,
+        0o644,
+        false,
+    )?;
+    if changed || crate::net::check().is_err() {
+        crate::net::ensure()?;
+    }
+    Ok(json!({"protected":addresses.len()}))
+}
+
 pub(crate) fn read(name: &str) -> Result<Policy, String> {
     Ok(read_grant(name)?.policy)
 }
@@ -99,7 +153,10 @@ fn read_grant(name: &str) -> Result<Grant, String> {
     safe(&file)?;
     match fs::read(file) {
         Ok(bytes) => {
-            let grant: Grant = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            let mut grant: Grant = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+            grant.control_addresses.extend(protected()?);
+            grant.control_addresses.sort_unstable();
+            grant.control_addresses.dedup();
             if grant.policy != Policy::default() && !valid_controls(&grant.control_addresses) {
                 return Err("invalid persisted hub controls".into());
             }
@@ -167,10 +224,16 @@ pub(crate) fn apply(body: &str) -> Result<Value, String> {
         crate::workspace::stop_bounded(&request.workspace, &mut crate::workspace::command)?;
     }
     audit(&request.workspace, previous.policy, request.policy)?;
+    // The unprivileged proxy reads these non-secret, root-owned settings.
     let file = path(&request.workspace);
     safe(&file)?;
     fs::create_dir_all(file.parent().ok_or("network directory missing")?)
         .map_err(|e| e.to_string())?;
+    fs::set_permissions(
+        file.parent().ok_or("network directory missing")?,
+        fs::Permissions::from_mode(0o755),
+    )
+    .map_err(|e| e.to_string())?;
     crate::init::write_changed(
         &file,
         &serde_json::to_string(&Grant {
@@ -178,14 +241,14 @@ pub(crate) fn apply(body: &str) -> Result<Value, String> {
             control_addresses: request.control_addresses,
         })
         .map_err(|e| e.to_string())?,
-        0o600,
+        0o644,
         false,
     )?;
     install_or_restore(crate::net::ensure, || {
         crate::init::write_changed(
             &file,
             &serde_json::to_string(&previous).map_err(|e| e.to_string())?,
-            0o600,
+            0o644,
             false,
         )
         .map(|_| ())
@@ -355,5 +418,42 @@ fn show_does_not_wait_for_a_workspace_operation() {
     let _guard = crate::workspace::operation_lock().unwrap();
     let result = crate::panic::dispatch(&["workspace-network-show".into(), "demo".into()]);
     assert_eq!(result.unwrap_err(), "workspace reservation missing");
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+}
+
+#[test]
+fn controls_sync_contends_on_the_workspace_operation_lock() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    let guard = crate::workspace::operation_lock().unwrap();
+    let result =
+        crate::panic::dispatch(&["network-controls-sync".into(), r#"["192.168.1.89"]"#.into()]);
+    drop(guard);
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
+    assert_eq!(result.unwrap_err(), crate::workspace::BUSY);
+}
+
+#[test]
+fn fleet_exclusions_migrate_persisted_grants_without_changing_permission_flags() {
+    let root = tempfile::tempdir().unwrap();
+    crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
+    fs::create_dir(root.path().join("network")).unwrap();
+    fs::create_dir(root.path().join("network-controls")).unwrap();
+    fs::write(root.path().join("network/demo.json"), r#"{"policy":{"other_workspaces":false,"local_network":true,"internet":false},"control_addresses":["192.168.1.89"]}"#).unwrap();
+    fs::write(
+        root.path().join("network-controls/addresses.json"),
+        r#"["192.168.1.90"]"#,
+    )
+    .unwrap();
+    let grant = read_grant("demo").unwrap();
+    assert!(grant.policy.local_network);
+    assert!(!grant.policy.internet && !grant.policy.other_workspaces);
+    assert_eq!(grant.control_addresses.len(), 2);
+    assert!(
+        grant
+            .control_addresses
+            .contains(&"192.168.1.90".parse().unwrap())
+    );
+    assert!(sync_controls(r#"["0.0.0.0"]"#).is_err());
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }

@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "7b494e4199e525da1edeafa037750bd00c00888a7372423673c15b499a65abfd",
+  "grammar_sha256": "0c4bd20b87fffd214f23786b28aa06c58c25e3bb1d0315d8340e06f8739b6f71",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -739,6 +739,12 @@
         "/var/lib/vegetableos/.veg-node-<pid>"
       ],
       "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "network-controls-sync": {
+      "writes": ["/run/vegetableos/operation.lock", "/etc/vegetableos/egress/workspaces/network-controls"],
+      "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     }

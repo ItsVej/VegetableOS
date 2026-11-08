@@ -125,3 +125,15 @@ loopback model catalogue, returning only generic account labels and model IDs.
 Removal first deletes the readiness marker, stops `cliproxyapi.service`, then
 unlinks the validated root-only auth files. It never starts a model route or
 widens policy. No credential or management API is exposed to the guest or owner UI.
+
+## T118 protected-address synchronization
+
+`network-control-addresses` is read-only metadata on every node. The new
+`network-controls-sync` verb is a narrowing-only, root-validated address union:
+it writes only the root-owned non-secret `egress/workspaces/network-controls`
+registry. It takes the same workspace operation lock as owner permission changes
+and checks panic containment before reconciling the nft fence. The existing
+routing service performs delegated sysctl changes; no direct sysctl/module or
+credential writes are added. Host-local addresses independently come from kernel
+routing data in the proxy. Root synchronization updates exclusions in persisted
+grants without changing their owner-selected flags.

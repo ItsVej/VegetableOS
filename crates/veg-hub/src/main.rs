@@ -136,6 +136,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         loop {
             interval.tick().await;
             instructions::sync_local(&maintenance).await;
+            if api::sync_network_controls(&maintenance).await.is_err() {
+                eprintln!("network control protection sync unavailable");
+            }
             if let Err(error) =
                 rollup::run(&maintenance, |store| store.maintain(rollup::now())).await
             {

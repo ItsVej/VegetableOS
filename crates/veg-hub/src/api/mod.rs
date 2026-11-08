@@ -1777,6 +1777,50 @@ mod github_route_tests {
     }
 }
 
+pub(crate) async fn sync_network_controls(s: &Shared) -> Result<Value> {
+    let identity: Value =
+        serde_json::from_slice(&std::fs::read(local_paths().0).map_err(error)?).map_err(error)?;
+    let hub = identity["node_id"]
+        .as_str()
+        .ok_or_else(|| error("hub identity unavailable"))?
+        .to_owned();
+    let local = local_node(hub.clone(), vec!["network-control-addresses".into()]).await?;
+    let mut addresses: std::collections::BTreeSet<std::net::Ipv4Addr> =
+        serde_json::from_value(local["addresses"].clone()).map_err(error)?;
+    let mut nodes = Vec::new();
+    {
+        let inbox = s.lock().await;
+        if let Some(adoption) = &inbox.adoption {
+            let adoption = adoption.lock().map_err(error)?;
+            let enrolled = adoption.enrolled().map_err(error)?;
+            for machine in adoption.list().map_err(error)? {
+                let id = format!("node-{}", &machine.fingerprint[..58]);
+                if enrolled.contains(&id) && id != hub {
+                    nodes.push(id);
+                    if let Some(std::net::SocketAddr::V4(address)) = machine.address {
+                        addresses.insert(*address.ip());
+                    }
+                }
+            }
+        }
+    }
+    let body = serde_json::to_string(&addresses).map_err(error)?;
+    let _ = local_node(hub, vec!["network-controls-sync".into(), body.clone()]).await?;
+    let mut pending = tokio::task::JoinSet::new();
+    for id in nodes {
+        let state = s.clone();
+        let body = body.clone();
+        pending.spawn(
+            async move { node(state, id, vec!["network-controls-sync".into(), body]).await },
+        );
+        if pending.len() >= 8 {
+            let _ = pending.join_next().await;
+        }
+    }
+    while pending.join_next().await.is_some() {}
+    Ok(Json(json!(addresses)))
+}
+
 async fn workspace_network_show(
     State(s): State<Shared>,
     Path((n, name)): Path<(String, String)>,
@@ -1798,15 +1842,7 @@ async fn workspace_network_set(
     let parsed: Policy =
         serde_json::from_value(policy.clone()).map_err(|_| error("invalid network policy"))?;
     let policy = json!({"other_workspaces":parsed.other_workspaces,"local_network":parsed.local_network,"internet":parsed.internet});
-    let identity: Value =
-        serde_json::from_slice(&std::fs::read(local_paths().0).map_err(error)?).map_err(error)?;
-    let hub = identity["node_id"]
-        .as_str()
-        .ok_or_else(|| error("hub identity unavailable"))?;
-    let controls = local_node(hub.into(), vec!["network-control-addresses".into()]).await?;
-    let addresses = controls["addresses"]
-        .as_array()
-        .ok_or_else(|| error("hub control addresses unavailable"))?;
+    let addresses = sync_network_controls(&s).await?.0;
     node(
         s,
         n,
@@ -1988,7 +2024,7 @@ mod workspace_network_tests {
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         LOCAL_PATHS.scope((identity,socket), async {
             let server = async {
-                for verb in ["network-control-addresses","workspace-network-set"] {
+                for verb in ["network-control-addresses","network-controls-sync","workspace-network-set"] {
                     let (mut stream,_) = listener.accept().await.unwrap();
                     let mut bytes = Vec::new();
                     stream.read_to_end(&mut bytes).await.unwrap();
@@ -1996,7 +2032,7 @@ mod workspace_network_tests {
                     assert_eq!(args[0],verb);
                     if verb == "workspace-network-set" {
                         let body: Value = serde_json::from_str(args[1].as_str().unwrap()).unwrap();
-                        assert_eq!(body["control_addresses"],json!(["192.168.1.2","93.184.216.34"]));
+                        assert_eq!(body["control_addresses"],json!(["93.184.216.34","192.168.1.2"]));
                         assert_eq!(body["workspace"],"demo");
                     }
                     let result = if verb == "network-control-addresses" {json!({"addresses":["192.168.1.2","93.184.216.34"]})} else {json!({"policy":{"other_workspaces":false,"local_network":true,"internet":true},"restart_required":true})};

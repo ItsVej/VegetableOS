@@ -598,10 +598,12 @@ fn configure_network(project: &str) -> Result<(), String> {
     // guest listener. The root-owned netplan survives guest reboot.
     // Remove cloud-init's earlier matching definition and prevent its regeneration.
     let address = network_address(project)?;
+    let policy = crate::workspace_network::read(project)?;
+    let status = serde_json::to_string(&policy).map_err(|e| e.to_string())?;
     let script = format!(
-        "set -eu; {}; {}",
+        "set -eu; {}; {}; mkdir -p /etc/vegetableos; printf '%s\\n' '{status}' > /etc/vegetableos/network-policy.json; chmod 644 /etc/vegetableos/network-policy.json",
         hostname_script(project)?,
-        network_script(&address, crate::workspace_network::read(project)?.internet)
+        network_script(&address, policy.internet)
     );
     let name = format!("ws-{project}");
     for _ in 0..120 {
@@ -1768,9 +1770,6 @@ mod tests {
             crate::panic::EFFECT.with(|e| {
                 *e.borrow_mut() = Some(Box::new(move |name, value| {
                     recorded.borrow_mut().push((name.to_owned(), value.clone()));
-                    if name == "workspace-ssh-provision" && !ssh_available {
-                        return Err("SSH setup needs repair".into());
-                    }
                     Ok(match value["command"].as_str() {
                         Some("binding_live") => json!("true"),
                         _ => json!("ok"),
@@ -1785,6 +1784,9 @@ mod tests {
                     recorded.borrow_mut().push((name.to_owned(), value.clone()));
                     if name == "workspace-ssh-provision" && !ssh_available {
                         return Err("SSH setup needs repair".into());
+                    }
+                    if name == "workspace-command" {
+                        return Ok(json!({"success":true,"stdout":"installed","stderr":""}));
                     }
                     Ok(match value["command"].as_str() {
                         Some("binding_live") => {
@@ -1819,7 +1821,8 @@ mod tests {
             assert_eq!(calls[9].1["cli"], "opencode");
             assert_eq!(calls[10].0, "t3-provider-settings");
             assert_eq!(calls[11].0, "workspace-mcp");
-            assert_eq!(calls[12].1["command"], "binding_live");
+            assert_eq!(calls[12].0, "workspace-command");
+            assert_eq!(calls[13].1["command"], "binding_live");
             assert_eq!(
                 calls
                     .iter()

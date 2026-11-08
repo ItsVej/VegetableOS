@@ -37,7 +37,7 @@ awk '
       p=entries[i]
       if (p == "") continue
       if (p == "/var/lib/vegetableos/cliproxyapi/broker-key" || p == "-/var/lib/vegetableos/cliproxyapi/broker-key") keybound=1
-      else if (p != "/var/lib/vegetableos/snapshots" && p != "/etc/vegetableos/broker/config.json") exit 1
+      else if (p != "/var/lib/vegetableos/snapshots" && p != "/etc/vegetableos/broker/config.json" && p != "-/etc/vegetableos/egress/workspaces/network") exit 1
     }
     state = settings["StateDirectory"]
     gsub(/^[ \t]+|[ \t]+$/, "", state)
