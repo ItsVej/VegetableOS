@@ -2777,7 +2777,7 @@ they need no deferred protocol work. The gate remains last in this stack.
   - Commit: `#VOBP9T21: Centralize and harden the hub model adapter`
 
 - [ ] #VOBP9T22 Stream broker requests over fleet mTLS. Depends on #VOBP9T21.
-  - Status: **Queued, not in this round; superseded in part by #VOBP9T70.** Original scope below is retained for re-scoping under decisions 64–67.
+  - Status: **Superseded by #VOBP9T115 under decision 73.** The historical limits/grants below are not current requirements.
   - Scope: Add bounded streams on the existing node listener: veg-hub checks certificate/node ID only, then hands off over a peer-checked Unix socket to a separate root-owned or dedicated-user model-ingress relay. Only that relay reads the adapter key and enforces independently stored grants/day/concurrency limits. Bind route revision and reservation context; keep streams separate from command polling. Propagate cancellation through relay request context to CLIProxyAPI and its upstream HTTP call. Retire each spoke adapter/key only after a working relay cutover, with draining and atomic switch; never copy OAuth stores.
   - Evidence: Two-node fixtures, wrong certificate/path, revocation, backpressure, cancellation and hub-down charging; panic remains responsive. Prove veg-hub cannot read the key, compromised spokes cannot exceed grants, upstream calls abort, and Codex works before/after spoke retirement.
   - PR: stream broker requests over fleet mtls.
@@ -3345,7 +3345,16 @@ Retired IDs are permanent; the fresh follow-up IDs above replace their scope:
   - Review: [Account routing](../reviews/p9/VOBP9T114.md).
   - Commit: `#VOBP9T114: Enable configurable subscription session affinity`
 
-- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, #VOBP9T98, #VOBP9T99, #VOBP9T100, #VOBP9T101, #VOBP9T102, #VOBP9T103, #VOBP9T105, #VOBP9T104, #VOBP9T106, #VOBP9T107, #VOBP9T108 #VOBP9T109 and #VOBP9T110 and #VOBP9T111 and #VOBP9T112 and #VOBP9T113 and #VOBP9T114, plus #VOBP9T18 and #VOBP9T70.
+- [ ] #VOBP9T115 Make joining and hub subscriptions work across physical nodes. Depends on #VOBP9T114. Implements decision 77 and replaces T22's transport scope under decision 73.
+  - Enable generic-hub discovery as well as fleet media; preserve pinned identity and node-verified passkey adoption, and reconcile a missing listener/firewall.
+  - Use the existing authenticated node ingress with a separate credential-owning hub relay. Spokes keep only fleet TLS and their local workspace broker capabilities; no provider credentials, per-model approvals or model request limits are added.
+  - Exercise streaming, cancellation, TLS trust, wrong-node denial, native headers and private-key redaction. Require the full gate and independent Opus review before merge.
+  - Validation: full gate passed (123.83 s, 332 UI / 116 script tests), hermetic adoption and real HTTP/TLS/cancellation tests pass. Founder authorized independent Sol instead of rate-limited Opus; CLEAN REVIEW after minor startup/header-redaction fixes and actual sandbox verification.
+  - Updated installations include the relay services; live hub rollout and physical-node/media acceptance are recorded separately.
+  - Review: [Fleet joining and shared models](../reviews/p9/VOBP9T115.md).
+  - Commit: `#VOBP9T115: Connect fleet nodes to shared hub subscriptions`
+
+- [ ] #VOBP9T38 Independent AI review gate. The owner is a fresh, read-only Opus `code-reviewer` session that wrote no code in this phase (Sol implements; Opus co-authors the commits and runs the per-PR reviews). Depends on #VOBP9T1–#VOBP9T3 and #VOBP9T5, #VOBP9T7, #VOBP9T9, #VOBP9T11, #VOBP9T12, #VOBP9T14 and #VOBP9T16, #VOBP9T48, #VOBP9T49, #VOBP9T50, #VOBP9T51, #VOBP9T52, #VOBP9T53, #VOBP9T54, #VOBP9T55, #VOBP9T56, #VOBP9T57, #VOBP9T58, #VOBP9T59, #VOBP9T60 and #VOBP9T61–#VOBP9T69, #VOBP9T71, #VOBP9T72, #VOBP9T73, #VOBP9T74, #VOBP9T75, #VOBP9T76, #VOBP9T77, #VOBP9T80, #VOBP9T78, #VOBP9T79, #VOBP9T81, #VOBP9T82, #VOBP9T83, #VOBP9T85, #VOBP9T86, #VOBP9T84, #VOBP9T87, #VOBP9T88, #VOBP9T90, #VOBP9T89, #VOBP9T91, #VOBP9T92, #VOBP9T93, #VOBP9T94, #VOBP9T95, #VOBP9T96, #VOBP9T97, #VOBP9T98, #VOBP9T99, #VOBP9T100, #VOBP9T101, #VOBP9T102, #VOBP9T103, #VOBP9T105, #VOBP9T104, #VOBP9T106, #VOBP9T107, #VOBP9T108 #VOBP9T109 and #VOBP9T110 and #VOBP9T111 and #VOBP9T112 and #VOBP9T113 and #VOBP9T114 and #VOBP9T115, plus #VOBP9T18 and #VOBP9T70.
   - Review:
     - Inspect the full stack and the drill evidence.
     - Confirm every PR has a `CLEAN REVIEW` from Opus.

@@ -1,6 +1,5 @@
 [Unit]
 Description=Reconcile LAN adoption after local owner registration
-ConditionPathExists=/var/lib/vegetableos/fleet.json
 ConditionKernelCommandLine=!veg.install
 
 [Timer]

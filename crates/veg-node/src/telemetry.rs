@@ -25,6 +25,16 @@ pub(crate) fn submit_approval(value: &serde_json::Value) -> Result<(), String> {
 pub(crate) fn workspace_ssh_key() -> Result<serde_json::Value, String> {
     send("workspace-ssh-key", &serde_json::json!({}))
 }
+/// Shared discovery for telemetry and the separate credential-isolated model relay.
+pub(crate) fn hub_addresses() -> Result<Vec<std::net::SocketAddr>, String> {
+    let media: serde_json::Value = match fs::read("/var/lib/vegetableos/fleet.json") {
+        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
+        Err(_) => return Err("fleet discovery state unavailable".into()),
+    };
+    veg_node::fleet::hub_addresses(media["fleet_id"].as_str().unwrap_or_default())
+}
+
 fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, String> {
     let path = Path::new("/var/lib/vegetableos/tls/local.json");
     crate::init::safe_path(path)?;
@@ -53,18 +63,12 @@ fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, Str
     let mut stream = cached_connection(
         &HUB,
         || {
-            let addresses = if fs::read_to_string("/etc/vegetableos/role")
-                .is_ok_and(|r| r.trim() == "hub")
-            {
-                vec!["127.0.0.1:9443".parse().map_err(|_| "address")?]
-            } else {
-                let media: serde_json::Value = match fs::read("/var/lib/vegetableos/fleet.json") {
-                    Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| e.to_string())?,
-                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => serde_json::Value::Null,
-                    Err(e) => return Err(e.to_string()),
+            let addresses =
+                if fs::read_to_string("/etc/vegetableos/role").is_ok_and(|r| r.trim() == "hub") {
+                    vec!["127.0.0.1:9443".parse().map_err(|_| "address")?]
+                } else {
+                    hub_addresses()?
                 };
-                veg_node::fleet::hub_addresses(media["fleet_id"].as_str().unwrap_or_default())?
-            };
             Ok(addresses)
         },
         |address| {

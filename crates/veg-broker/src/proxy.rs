@@ -301,28 +301,7 @@ pub fn handle(request: impl Into<Request>, shared: &Shared) -> Result<()> {
     let mut outbound = agent
         .post(format!("{}{upstream_path}", base.trim_end_matches('/')))
         .header("Content-Type", "application/json");
-    for name in [
-        "anthropic-version",
-        "anthropic-beta",
-        "openai-beta",
-        "user-agent",
-        "x-opencode-session",
-        "x-claude-code-session-id",
-        "x-claude-code-agent-id",
-        "x-claude-code-parent-agent-id",
-        "session-id",
-        "session_id",
-        "thread-id",
-        "thread_id",
-        "x-codex-parent-thread-id",
-        "x-codex-turn-metadata",
-        "x-openai-subagent",
-        "x-http-session-id",
-        "x-session-id",
-        "x-session-affinity",
-        "x-parent-session-id",
-        "x-parent-session-affinity",
-    ] {
+    for &name in veg_common::model_transport::HEADERS {
         if matches!(name, "user-agent" | "x-opencode-session")
             && !request_model.starts_with("opencode/")
             && !request_model.starts_with("opencode-go/")

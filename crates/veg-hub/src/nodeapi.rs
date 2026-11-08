@@ -41,6 +41,10 @@ struct Connection {
 pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>) -> Router {
     let routes = match listener {
         Listener::Node => Router::new()
+            .route(
+                "/nodes/{id}/models/{*path}",
+                axum::routing::any(model_infer).layer(DefaultBodyLimit::disable()),
+            )
             .route("/nodes/{id}/telemetry", post(telemetry))
             .route("/nodes/{id}/control", post(control))
             .route("/nodes/{id}/workspace-ssh-key", post(workspace_ssh_key))
@@ -61,6 +65,17 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
             inbox,
         })
 }
+async fn model_infer(
+    State(c): State<Connection>,
+    Path((id, _)): Path<(String, String)>,
+    request: axum::extract::Request,
+) -> axum::response::Response {
+    if !authz::permitted(c.listener, &c.principal, Route::Models(&id)) {
+        return axum::response::IntoResponse::into_response(StatusCode::FORBIDDEN);
+    }
+    crate::model_transport::from_node(&id, request).await
+}
+
 async fn unknown(State(c): State<Connection>) -> StatusCode {
     if authz::permitted(c.listener, &c.principal, Route::Unknown) {
         StatusCode::NO_CONTENT

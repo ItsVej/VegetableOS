@@ -58,6 +58,8 @@ vegetableos-hub.service
 vegetableos-incus-boot.service
 vegetableos-ledger-export.timer
 vegetableos-ledger-migrate.service
+vegetableos-model-ingress.service
+vegetableos-model-relay.service
 vegetableos-model-route.service
 vegetableos-monitoring.timer
 vegetableos-retire-assistant.service

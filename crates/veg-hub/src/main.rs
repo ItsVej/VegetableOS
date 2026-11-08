@@ -8,6 +8,7 @@ mod authz;
 mod bootstrap;
 mod fleet_mcp;
 mod instructions;
+mod model_transport;
 mod nodeapi;
 mod openapi;
 mod owner;
@@ -50,6 +51,14 @@ fn file_lock(path: &Path) -> std::io::Result<FileLock> {
 #[allow(clippy::too_many_lines)] // Startup wiring stays in one place.
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(mode) = std::env::args()
+        .nth(1)
+        .filter(|s| ["model-relay", "model-ingress"].contains(&s.as_str()))
+    {
+        return model_transport::serve(&mode)
+            .await
+            .map_err(|e| e as Box<dyn std::error::Error>);
+    }
     if std::env::args().nth(1).as_deref() == Some("bootstrap") {
         return bootstrap::run();
     }
@@ -288,9 +297,11 @@ async fn serve_nodes(
         };
         let (acceptor, tls, inbox) = (acceptor.clone(), tls.clone(), inbox.clone());
         tokio::spawn(async move {
-            let _permit = permit;
-            let _ = tokio::time::timeout(Duration::from_secs(30), async {
-                let Ok(stream) = acceptor.accept(socket).await else {
+            let permit = permit;
+            {
+                let Ok(Ok(stream)) =
+                    tokio::time::timeout(Duration::from_secs(10), acceptor.accept(socket)).await
+                else {
                     return;
                 };
                 let Some(peer) = stream
@@ -314,15 +325,28 @@ async fn serve_nodes(
                 if principal == Principal::Anonymous {
                     return;
                 }
-                let app = nodeapi::router(Listener::Node, principal, inbox);
-                let _ = hyper::server::conn::http1::Builder::new()
-                    .serve_connection(
-                        hyper_util::rt::TokioIo::new(stream),
-                        hyper_util::service::TowerToHyperService::new(app),
-                    )
-                    .await;
-            })
-            .await;
+                drop(permit); // Only TLS handshakes share capacity; generations cannot starve control.
+                let peer = peer.as_ref().to_vec();
+                let app = nodeapi::router(Listener::Node, principal, inbox.clone());
+                let builder = hyper::server::conn::http1::Builder::new();
+                let connection = builder.serve_connection(
+                    hyper_util::rt::TokioIo::new(stream),
+                    hyper_util::service::TowerToHyperService::new(app),
+                );
+                tokio::pin!(connection);
+                let mut revocation = tokio::time::interval(Duration::from_secs(5));
+                loop {
+                    tokio::select! {
+                        _ = &mut connection => break,
+                        _ = revocation.tick() => {
+                            if nodeapi::serving_principal(&tls, &peer) == Principal::Anonymous {
+                                let adopted = inbox.lock().await.adoption.clone();
+                                if !adopted.is_some_and(|hub| hub.lock().is_ok_and(|h| h.principal(&peer).is_some())) { break; }
+                            }
+                        }
+                    }
+                }
+            }
         });
     }
     #[allow(unreachable_code)]

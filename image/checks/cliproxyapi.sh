@@ -36,7 +36,7 @@ awk '
     for (i=1; i<=n; i++) {
       p=entries[i]
       if (p == "") continue
-      if (p == "/var/lib/vegetableos/cliproxyapi/broker-key") keybound=1
+      if (p == "/var/lib/vegetableos/cliproxyapi/broker-key" || p == "-/var/lib/vegetableos/cliproxyapi/broker-key") keybound=1
       else if (p != "/var/lib/vegetableos/snapshots" && p != "/etc/vegetableos/broker/config.json") exit 1
     }
     state = settings["StateDirectory"]

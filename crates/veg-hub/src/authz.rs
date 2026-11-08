@@ -16,6 +16,7 @@ pub enum Principal {
 pub enum Route<'a> {
     Telemetry(&'a str),
     Metrics(&'a str),
+    Models(&'a str),
     PendingRequest(&'a str),
     OwnerStatus,
     OwnerRead,
@@ -32,7 +33,10 @@ pub fn permitted(listener: Listener, principal: &Principal, route: Route<'_>) ->
         (
             Listener::Node,
             Principal::Node(id),
-            Route::Telemetry(target) | Route::Metrics(target) | Route::PendingRequest(target),
+            Route::Telemetry(target)
+            | Route::Metrics(target)
+            | Route::PendingRequest(target)
+            | Route::Models(target),
         ) => id == target,
         (
             Listener::Owner,
@@ -62,6 +66,10 @@ mod tests {
                 for target in ["a", "b"] {
                     assert_eq!(
                         permitted(listener, &principal, Route::Metrics(target)),
+                        listener == Listener::Node && principal == Principal::Node(target.into())
+                    );
+                    assert_eq!(
+                        permitted(listener, &principal, Route::Models(target)),
                         listener == Listener::Node && principal == Principal::Node(target.into())
                     );
                 }

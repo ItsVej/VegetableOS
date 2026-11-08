@@ -1,0 +1,33 @@
+[Unit]
+Description=Credential-isolated model connection to the fleet hub
+After=network-online.target vegetableos-activation.service
+Wants=network-online.target
+Requires=vegetableos-activation.service
+ConditionKernelCommandLine=!veg.install
+ConditionPathExists=/var/lib/vegetableos/tls/local.json
+
+[Service]
+Type=exec
+User=root
+ExecCondition=/usr/bin/grep -qx node /etc/vegetableos/role
+ExecStartPre=/usr/bin/veg-node model-relay-setup
+ExecStart=/usr/bin/veg-hub model-relay
+ExecStartPost=/usr/bin/systemctl --no-block start veg-broker.service
+Restart=on-failure
+RestartSec=5
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ReadWritePaths=/etc/vegetableos/broker /var/lib/vegetableos/tls
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

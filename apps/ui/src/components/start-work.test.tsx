@@ -908,3 +908,38 @@ it("warns about a failed availability refresh and recovers without losing the na
     vi.unstubAllGlobals();
   }
 });
+
+it("never starts provider login or a route approval on a hub-managed node", async () => {
+  const fetcher = vi.fn(
+    async (path: string) =>
+      new Response(
+        JSON.stringify(
+          path === "/owner/nodes"
+            ? [{ node: "node-a", name: "Second machine", state: "Ready" }]
+            : path === "/owner/approvals"
+              ? []
+              : {
+                  ...setup,
+                  chatgpt: {
+                    state: "unavailable",
+                    reason: "The hub model relay is not running.",
+                    managed_by_hub: true,
+                  },
+                },
+        ),
+      ),
+  );
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <StartWork />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Connect ChatGPT" }));
+    expect(await screen.findByText(/No sign-in is needed on this machine/)).toBeVisible();
+    expect(fetcher.mock.calls.some(([path]) => /model-login|model-route/.test(path))).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

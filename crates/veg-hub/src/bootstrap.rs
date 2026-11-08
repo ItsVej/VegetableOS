@@ -1,7 +1,12 @@
 //! Local installer-to-adoption configuration; no media means no bootstrap listener.
 use serde_json::{Value, json};
 use std::io::Write;
-use std::{fs, os::unix::fs::MetadataExt, path::Path, process::Command};
+use std::{
+    fs,
+    os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt},
+    path::Path,
+    process::Command,
+};
 pub fn run() -> Result<(), Box<dyn std::error::Error>> {
     let state = Path::new("/var/lib/vegetableos");
     cleanup_on_failure(state, || bootstrap(state))
@@ -22,22 +27,12 @@ fn cleanup_on_failure(
 }
 #[allow(clippy::too_many_lines)] // Root bootstrap validates before changing configuration.
 fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    if !state.join("fleet.json").exists() {
-        return Ok(());
-    }
     if !rustix::process::geteuid().is_root() {
         return Err("bootstrap requires root".into());
     }
-    if fs::read_to_string("/etc/vegetableos/role")?.trim() != "hub"
-        || !state.join("fleet.json").exists()
-    {
+    if fs::read_to_string("/etc/vegetableos/role")?.trim() != "hub" {
         return Ok(());
     }
-    let meta = fs::symlink_metadata(state.join("fleet.json"))?;
-    if !meta.is_file() || meta.uid() != 0 || meta.mode() & 0o777 != 0o600 {
-        return Err("unsafe fleet media state".into());
-    }
-    let media: Value = serde_json::from_slice(&fs::read(state.join("fleet.json"))?)?;
     let hostname = fs::read_to_string("/etc/hostname")?;
     let store = veg_common::authz::Store::open(&state.join("authorization"), hostname.trim())
         .map_err(|e| e.to_string())?;
@@ -45,6 +40,7 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     let owner = store.export_owner().map_err(|e| e.to_string())?;
+    let media = discovery_identity(state)?;
     if let Some(pin) = media.get("owner_passkey").filter(|v| !v.is_null()) {
         let pin = serde_json::from_value(pin.clone())?;
         store
@@ -102,6 +98,12 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Vec<_>>();
     veg_common::validation::owner_keys(&keys)?;
     let config = json!({"fleet_id":media["fleet_id"],"owner":owner,"owner_ssh_keys":keys,"owner_username":veg_common::owner_user::configured(Path::new("/")),"listen":format!("{ip}:443"),"interface":interface});
+    let fence_missing = !Command::new("/usr/sbin/nft")
+        .args(["list", "table", "inet", "veg_adoption"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()?
+        .success();
     // nft batches apply atomically; all non-uplink ingress is dropped, including guest bridges.
     let rules = firewall_rules(interface);
     let mut child = Command::new("/usr/sbin/nft")
@@ -123,7 +125,29 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
         != Some(serde_json::to_vec(&config)?.as_slice());
     temp.persist(state.join("adoption.json"))?;
     fs::File::open(state)?.sync_all()?;
-    if changed
+    // Publish only the public identity for the unprivileged LAN advertiser.
+    let public_dir = Path::new("/etc/vegetableos");
+    let mut public = tempfile::NamedTempFile::new_in(public_dir)?;
+    public.write_all(
+        serde_json::to_string(
+            &json!({"fleet_id":media["fleet_id"],"hub_public_key":media["hub_public_key"]}),
+        )?
+        .as_bytes(),
+    )?;
+    public
+        .as_file()
+        .set_permissions(fs::Permissions::from_mode(0o644))?;
+    public.as_file().sync_all()?;
+    public.persist(public_dir.join("fleet-public.json"))?;
+    fs::File::open(public_dir)?.sync_all()?;
+    if !Command::new("/usr/bin/systemctl")
+        .args(["--no-block", "start", "vegetableos-fleet-discovery.service"])
+        .status()?
+        .success()
+    {
+        return Err("hub discovery startup failed".into());
+    }
+    if (changed || fence_missing || !service_active("vegetableos-adoption.socket"))
         && !Command::new("/usr/bin/systemctl")
             .arg("daemon-reload")
             .status()?
@@ -131,7 +155,7 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("adoption socket generation failed".into());
     }
-    if changed
+    if (changed || fence_missing || !service_active("vegetableos-adoption.socket"))
         && !Command::new("/usr/bin/systemctl")
             .args([
                 "--no-block",
@@ -148,6 +172,60 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn service_active(unit: &str) -> bool {
+    Command::new("/usr/bin/systemctl")
+        .args(["is-active", "--quiet", unit])
+        .status()
+        .is_ok_and(|s| s.success())
+}
+
+/// Generic hubs need discovery too, but never synthesize a media join credential.
+pub(crate) fn discovery_identity(state: &Path) -> Result<Value, Box<dyn std::error::Error>> {
+    let media = state.join("fleet.json");
+    let path = if media.exists() {
+        media
+    } else {
+        state.join("discovery.json")
+    };
+    if !path.exists() {
+        let secret_path = state.join("hub-identity.pkcs8");
+        if !secret_path.exists() {
+            let (key, _) = veg_common::identity::generate()?;
+            let mut secret = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&secret_path)?;
+            secret.write_all(key.as_bytes())?;
+            secret.sync_all()?;
+        }
+        let meta = fs::symlink_metadata(&secret_path)?;
+        if !meta.is_file()
+            || meta.uid() != rustix::process::geteuid().as_raw()
+            || meta.mode() & 0o777 != 0o600
+        {
+            return Err("unsafe discovery identity".into());
+        }
+        let key = zeroize::Zeroizing::new(fs::read_to_string(secret_path)?);
+        let public = veg_common::identity::public_key(key.trim())?;
+        let uuid = fs::read_to_string("/proc/sys/kernel/random/uuid")?;
+        let value = json!({"fleet_id":uuid.trim(), "hub_public_key":public});
+        let mut file = tempfile::NamedTempFile::new_in(state)?;
+        file.write_all(serde_json::to_string(&value)?.as_bytes())?;
+        file.as_file().sync_all()?;
+        file.persist_noclobber(&path)?;
+        fs::File::open(state)?.sync_all()?;
+    }
+    let meta = fs::symlink_metadata(&path)?;
+    if !meta.is_file()
+        || meta.uid() != rustix::process::geteuid().as_raw()
+        || meta.mode() & 0o777 != 0o600
+    {
+        return Err("unsafe discovery state".into());
+    }
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+
 fn firewall_rules(interface: &str) -> String {
     format!(
         "add table inet veg_adoption\nflush table inet veg_adoption\nadd chain inet veg_adoption input {{ type filter hook input priority -200; policy accept; }}\nadd rule inet veg_adoption input iifname != \"{interface}\" ip daddr != 127.0.0.1 tcp dport {{ 443, 9443 }} drop\n"
@@ -158,10 +236,15 @@ fn firewall_rules(interface: &str) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn bootstrap_without_media_does_nothing() {
+    fn generic_discovery_identity_is_stable_without_a_join_credential() {
         let dir = tempfile::tempdir().unwrap();
-        cleanup_on_failure(dir.path(), || bootstrap(dir.path())).unwrap();
-        assert!(!dir.path().join("adoption.json").exists());
+        let first = discovery_identity(dir.path()).unwrap();
+        assert_eq!(discovery_identity(dir.path()).unwrap(), first);
+        assert!(veg_common::validation::valid_uuid(
+            first["fleet_id"].as_str().unwrap()
+        ));
+        assert!(first.get("verifier").is_none());
+        assert!(!dir.path().join("fleet.json").exists());
     }
     #[test]
     fn failed_bootstrap_removes_stale_config() {
