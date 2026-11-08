@@ -15,6 +15,15 @@ fn send(b: &proxy::Shared, token: &str, path: &str, stream: bool) -> (u16, Strin
     send_data(b, token, path, &data)
 }
 fn send_data(b: &proxy::Shared, token: &str, path: &str, data: &str) -> (u16, String) {
+    send_headers(b, token, path, data, &[])
+}
+fn send_headers(
+    b: &proxy::Shared,
+    token: &str,
+    path: &str,
+    data: &str,
+    headers: &[(&str, &str)],
+) -> (u16, String) {
     let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
     let addr = server.server_addr().to_ip().unwrap();
     std::thread::scope(|s| {
@@ -24,13 +33,15 @@ fn send_data(b: &proxy::Shared, token: &str, path: &str, data: &str) -> (u16, St
             .http_status_as_error(false)
             .build()
             .new_agent();
-        let mut response = agent
+        let mut outgoing = agent
             .post(format!("http://{addr}{path}"))
             .header("Authorization", format!("Bearer {token}"))
             .header("X-Veg-Workspace", "ws")
-            .header("X-Veg-Task", "task")
-            .send(data.as_bytes())
-            .unwrap();
+            .header("X-Veg-Task", "task");
+        for (name, value) in headers {
+            outgoing = outgoing.header(*name, *value);
+        }
+        let mut response = outgoing.send(data.as_bytes()).unwrap();
         let status = response.status().as_u16();
         let mut out = String::new();
         response
@@ -517,6 +528,9 @@ fn anthropic_messages_replace_guest_auth_and_record_cache_and_stream_usage() {
                 assert!(r.headers().iter().any(|h| h.field.equiv("Authorization") && h.value.as_str() == "Bearer HOST-ONLY-SECRET"));
                 assert!(!r.headers().iter().any(|h| h.value.as_str().contains(&token)));
                 assert!(r.headers().iter().any(|h| h.field.equiv("anthropic-version") && h.value.as_str() == "2023-06-01"));
+                for (name, value) in [("x-claude-code-session-id","root-session"),("x-claude-code-agent-id","child-agent"),("x-claude-code-parent-agent-id","parent-agent"),("session_id","codex-root"),("thread-id","codex-child"),("thread_id","codex-child-alias"),("x-codex-parent-thread-id","codex-parent"),("x-session-affinity","generic-session")] {
+                    assert!(r.headers().iter().any(|h| h.field.equiv(name) && h.value.as_str() == value));
+                }
                 let mut body = String::new(); r.as_reader().read_to_string(&mut body).unwrap();
                 let v: serde_json::Value = serde_json::from_str(&body).unwrap();
                 assert_eq!(v["max_tokens"], 10);
@@ -528,7 +542,22 @@ fn anthropic_messages_replace_guest_auth_and_record_cache_and_stream_usage() {
                 r.respond(tiny_http::Response::from_string(output)).unwrap();
             });
             let data = serde_json::json!({"model":"claude-opus-4-7","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Grep","input":{"type":"rust","prompt":"find main"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"found"}]}],"max_tokens":10,"stream":streaming,"thinking":{"type":"adaptive"},"output_config":{"effort":"medium"}}).to_string();
-            let (status, body) = send_data(&broker, &token, "/v1/messages?beta=true", &data);
+            let (status, body) = send_headers(
+                &broker,
+                &token,
+                "/v1/messages?beta=true",
+                &data,
+                &[
+                    ("x-claude-code-session-id", "root-session"),
+                    ("x-claude-code-agent-id", "child-agent"),
+                    ("x-claude-code-parent-agent-id", "parent-agent"),
+                    ("session_id", "codex-root"),
+                    ("thread-id", "codex-child"),
+                    ("thread_id", "codex-child-alias"),
+                    ("x-codex-parent-thread-id", "codex-parent"),
+                    ("x-session-affinity", "generic-session"),
+                ],
+            );
             assert_eq!(status, 200);
             assert!(!body.contains("HOST-ONLY-SECRET"));
         });

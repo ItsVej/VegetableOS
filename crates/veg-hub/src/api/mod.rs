@@ -23,6 +23,7 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("get", "/owner/models"),
     ("get", "/owner/workspace-ssh-key"),
     ("post", "/owner/models/remove"),
+    ("post", "/owner/models/routing"),
     ("post", "/owner/nodes/{node}/model-key"),
     ("get", "/owner/instructions"),
     ("get", "/owner/nodes/{node}/workspaces/{name}/skills"),
@@ -89,6 +90,7 @@ fn routes(inbox: Shared) -> Router {
             ("get", "/owner/models") => get(models),
             ("get", "/owner/workspace-ssh-key") => get(crate::workspace_ssh::public),
             ("post", "/owner/models/remove") => post(models_remove),
+            ("post", "/owner/models/routing") => post(model_routing),
             ("post", "/owner/nodes/{node}/model-key") => post(model_key),
             ("get", "/owner/instructions") => get(crate::instructions::read),
             ("get", "/owner/nodes/{node}/workspaces/{name}/skills") => get(workspace_skills),
@@ -310,6 +312,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
         (
             "POST",
             "/owner/models/remove"
+            | "/owner/models/routing"
             | "/owner/instructions"
             | "/owner/nodes/{node}/workspaces/{name}/t3-login"
             | "/owner/nodes/{node}/model-login"
@@ -1214,6 +1217,35 @@ async fn model_key(
     login_action(s, n, headers, &format!("key:{provider}:{key}")).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ModelRouting {
+    enabled: bool,
+    subagents: bool,
+    ttl_minutes: u16,
+    rebind_on: String,
+}
+async fn model_routing(
+    State(s): State<Shared>,
+    headers: axum::http::HeaderMap,
+    Json(v): Json<ModelRouting>,
+) -> Result<Value> {
+    if !(1..=1440).contains(&v.ttl_minutes) || !["quota", "any"].contains(&v.rebind_on.as_str()) {
+        return Err(error("invalid account routing settings"));
+    }
+    models_action(
+        s,
+        headers,
+        &format!(
+            "routing:{}:{}:{}:{}",
+            u8::from(v.enabled),
+            u8::from(v.subagents),
+            v.ttl_minutes,
+            v.rebind_on
+        ),
+    )
+    .await
+}
 async fn models_remove(State(s): State<Shared>, headers: axum::http::HeaderMap) -> Result<Value> {
     models_action(s, headers, "remove").await
 }

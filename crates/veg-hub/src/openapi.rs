@@ -171,11 +171,18 @@ fn extend_paths(spec: &mut Value) {
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
     push_paths(spec);
+    spec["components"]["schemas"]["AccountRouting"] = json!({"type":"object","additionalProperties":false,"required":["enabled","subagents","ttl_minutes","rebind_on"],"properties":{"enabled":{"type":"boolean"},"subagents":{"type":"boolean"},"ttl_minutes":{"type":"integer","minimum":1,"maximum":1440},"rebind_on":{"enum":["quota","any"]}}});
+    spec["paths"]["/owner/models"]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+        ["properties"]["routing"] = json!({"$ref":"#/components/schemas/AccountRouting"});
+    spec["paths"]["/owner/models/routing"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"$ref":"#/components/schemas/AccountRouting"}}}});
 }
 fn response_schema(method: &str, path: &str) -> Value {
     match (method, path) {
         ("get", "/owner/models") => {
             json!({"type":"object","required":["accounts","models","models_available","providers"],"properties":{"accounts":{"type":"array","items":{"type":"object","required":["provider","name"],"properties":{"provider":{"enum":["codex","claude","anthropic","antigravity","kimi","kimi-ai","xai","meta"]},"name":{"type":"string"},"health":{"type":"string"},"quota":{"type":"string"}}}},"models":{"type":"array","items":{"type":"string"}},"models_available":{"type":"boolean"},"providers":{"type":"array","items":{"type":"string"}}},"description":"Redacted hub-only provider accounts and live model discovery; never credentials."})
+        }
+        ("post", "/owner/models/routing") => {
+            json!({"type":"object","additionalProperties":false,"required":["routing","active"],"properties":{"routing":{"$ref":"#/components/schemas/AccountRouting"},"active":{"type":"boolean"}}})
         }
         ("post", "/owner/models/remove") => {
             json!({"type":"object","required":["state"],"properties":{"state":{"const":"signed-out"}}})

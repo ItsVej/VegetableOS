@@ -28,7 +28,11 @@
   "routing": {
     "retry": {
       "request-retry": 0
-    }
+    },
+    "session-affinity": true,
+    "session-affinity-subagents": true,
+    "session-affinity-ttl": "60m",
+    "session-affinity-rebind-on": "quota"
   },
   "observability": {
     "logs": {

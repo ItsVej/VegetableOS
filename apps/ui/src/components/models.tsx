@@ -1,3 +1,4 @@
+import { AccountRouting, type Routing } from "./account-routing";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { request } from "@/lib/api";
@@ -6,6 +7,7 @@ import { ProviderLogin } from "./provider-login";
 import { ChatGPT, type Setup } from "./start-work";
 
 type Inventory = {
+  routing?: Routing;
   accounts: { provider: string; name: string; health?: string; quota?: string }[];
   models: string[];
   models_available: boolean;
@@ -199,6 +201,13 @@ export function Models() {
           </>
         )}
       </section>
+      {data?.routing && (
+        <AccountRouting
+          settings={data.routing}
+          disabled={busy || loginBusy}
+          onSaved={() => inventory.refetch()}
+        />
+      )}
       <section className="card models-card">
         <h2>Models offered by your hub</h2>
         <p className="muted">This list does not confirm that a route works.</p>
