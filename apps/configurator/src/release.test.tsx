@@ -78,7 +78,7 @@ it.each([
   media.personalize.mockClear();
 });
 
-it("production pins the owner key and refuses test-signed releases", async () => {
+it("production pins the owner keys and refuses test-signed releases", async () => {
   render(<App />);
   expect(screen.queryByText(/No release key pinned yet\. Verification is unavailable/)).toBeNull();
   expect(screen.queryByText(/pinned yet/)).toBeNull();
@@ -86,6 +86,10 @@ it("production pins the owner key and refuses test-signed releases", async () =>
     {
       label: "owner release key 2026-11",
       public_key: "b0afb1686c19ef502f045b788675707c23c81ac409e0a1a3d69d0c73dc183e4c",
+    },
+    {
+      label: "owner release key 2026-11-08",
+      public_key: "8549ca30d7745d2d2ab8f877b6090b79fc86f3fb89905b0519ce702d99fb5ea2",
     },
   ]);
   expect(pinnedKeys.some((p) => keys.some((t) => t.public_key === p.public_key))).toBe(false);

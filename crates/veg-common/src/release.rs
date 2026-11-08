@@ -310,14 +310,19 @@ mod tests {
             verify_with(&[], b"", "").unwrap_err(),
             "no release key pinned"
         );
-        // Production pins only the owner's key: never the TEST fixture key, and a
+        // Production pins only the owner's keys: never the TEST fixture key, and a
         // release signed with the fixture key is refused.
         let production: Vec<ReleaseKey> = serde_json::from_str(KEYS).unwrap();
-        assert_eq!(production.len(), 1);
+        assert_eq!(production.len(), 2);
         assert_eq!(production[0].label, "owner release key 2026-11");
         assert_eq!(
             production[0].public_key,
             "b0afb1686c19ef502f045b788675707c23c81ac409e0a1a3d69d0c73dc183e4c"
+        );
+        assert_eq!(production[1].label, "owner release key 2026-11-08");
+        assert_eq!(
+            production[1].public_key,
+            "8549ca30d7745d2d2ab8f877b6090b79fc86f3fb89905b0519ce702d99fb5ea2"
         );
         assert!(
             production
