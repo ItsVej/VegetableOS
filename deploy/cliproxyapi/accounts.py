@@ -31,7 +31,54 @@ def valid_key(key):
     return isinstance(key, str) and 0 < len(key) <= 4096 and all(32 < ord(c) < 127 for c in key)
 
 
+ROUTING_DEFAULTS = {'enabled': True, 'subagents': True, 'ttl_minutes': 60, 'rebind_on': 'quota'}
+
+
+def validate_routing(value):
+    if (not isinstance(value, dict) or set(value) != set(ROUTING_DEFAULTS)
+            or type(value['enabled']) is not bool or type(value['subagents']) is not bool
+            or type(value['ttl_minutes']) is not int or not 1 <= value['ttl_minutes'] <= 1440
+            or value['rebind_on'] not in ('quota', 'any')):
+        raise ValueError('invalid account routing settings')
+    return value
+
+
+def routing(root):
+    path = root / 'routing.json'
+    if not path.exists() and not path.is_symlink():
+        return dict(ROUTING_DEFAULTS)
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o600 or info.st_nlink != 1 or info.st_size > 4096:
+        raise ValueError('unsafe routing settings')
+    return validate_routing(json.loads(path.read_text()))
+
+
+def set_routing(root, value):
+    validate_routing(value)
+    root.mkdir(mode=0o700, exist_ok=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+        raise ValueError('unsafe adapter store')
+    routing(root)  # Refuse unsafe existing files before mutation.
+    with tempfile.NamedTemporaryFile(mode='w', dir=root, prefix='.routing-', delete=False) as file:
+        path = Path(file.name)
+        try:
+            os.fchmod(file.fileno(), 0o600)
+            json.dump(value, file)
+            file.flush()
+            os.fsync(file.fileno())
+            os.replace(path, root / 'routing.json')
+        finally:
+            path.unlink(missing_ok=True)
+    active = subprocess.run(['/usr/bin/systemctl','is-active','--quiet','cliproxyapi.service'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+    if active:
+        subprocess.run(['/usr/libexec/vegetableos-cliproxyapi-check'], check=True, timeout=15, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return {'routing': value, 'active': active}
+
+
 def configuration(root, template, catalog):
+    settings = routing(root)
+    template.setdefault('routing', {}).update({'session-affinity':settings['enabled'], 'session-affinity-subagents':settings['subagents'], 'session-affinity-ttl':str(settings['ttl_minutes'])+'m', 'session-affinity-rebind-on':settings['rebind_on']})
     template['access']['api-keys'] = [(root / 'broker-key').read_text().strip()]
     groups = []
     keys = opencode_keys(root)
@@ -142,7 +189,7 @@ def inventory(root):
         available = True
     except (OSError, ValueError, KeyError, TypeError):
         pass
-    return {'accounts': rows, 'models': ordered_models(models), 'models_available': available, 'providers': ['codex','claude','antigravity','kimi','kimi-ai','xai','meta']}
+    return {'routing': routing(root), 'accounts': rows, 'models': ordered_models(models), 'models_available': available, 'providers': ['codex','claude','antigravity','kimi','kimi-ai','xai','meta']}
 
 
 def remove(root):
@@ -167,6 +214,8 @@ if __name__ == '__main__':
             print(json.dumps(remove(ROOT)))
         elif sys.argv[1:] == ['configuration']:
             print(json.dumps(configuration(ROOT, json.load(sys.stdin), json.loads(CATALOG.read_text()))))
+        elif len(sys.argv) == 6 and sys.argv[1] == 'routing' and sys.argv[2] in ('0','1') and sys.argv[3] in ('0','1'):
+            print(json.dumps(set_routing(ROOT, {'enabled':sys.argv[2]=='1','subagents':sys.argv[3]=='1','ttl_minutes':int(sys.argv[4]),'rebind_on':sys.argv[5]})))
         elif sys.argv[1:] == ['key']:
             data = json.load(sys.stdin)
             print(json.dumps(set_key(ROOT, data['provider'], data['api_key'])))

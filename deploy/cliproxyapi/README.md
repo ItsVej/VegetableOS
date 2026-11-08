@@ -271,3 +271,19 @@ Additional required containment-2 evidence (not run here):
    no SIGTERM handler, so the unit stops it with `KillSignal=SIGKILL`. After the stop,
    `systemctl show -p Result,ActiveState veg-broker` must report `Result=success` and
    `ActiveState=inactive` (`SuccessExitStatus=SIGKILL`), not a failed unit.
+
+## Account routing
+
+Models → Account routing configures CLIProxyAPI's native session affinity. It is
+enabled by default with parent-account inheritance for subagents, 60-minute
+binding retention and quota/access-failure rebinding. New conversations use the
+native round-robin selector. Temporary failures can fail over for one request
+without permanently moving the conversation.
+
+The signed-in owner may disable affinity, toggle subagent inheritance, set binding
+retention (1–1440 minutes), or rebind after any account-attributed failure. These
+are stored root-only in `routing.json`; explicit overrides survive config rebuilds.
+Saving while the adapter runs regenerates its existing config inode for its native
+watcher, without restarting workspaces. Changing settings can reset bindings.
+Session/parent headers and original request bodies reach CLIProxyAPI unchanged;
+credentials remain host-only. Retention does not extend provider cache TTL.

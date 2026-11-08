@@ -1,6 +1,27 @@
 {
   "components": {
     "schemas": {
+      "AccountRouting": {
+        "additionalProperties": false,
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "rebind_on": {
+            "enum": ["quota", "any"]
+          },
+          "subagents": {
+            "type": "boolean"
+          },
+          "ttl_minutes": {
+            "maximum": 1440,
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": ["enabled", "subagents", "ttl_minutes", "rebind_on"],
+        "type": "object"
+      },
       "Approval": {
         "additionalProperties": false,
         "properties": {
@@ -833,6 +854,9 @@
                         "type": "string"
                       },
                       "type": "array"
+                    },
+                    "routing": {
+                      "$ref": "#/components/schemas/AccountRouting"
                     }
                   },
                   "required": ["accounts", "models", "models_available", "providers"],
@@ -946,6 +970,83 @@
           }
         ],
         "summary": "POST /owner/models/remove"
+      }
+    },
+    "/owner/models/routing": {
+      "post": {
+        "parameters": [],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountRouting"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": false,
+                  "properties": {
+                    "active": {
+                      "type": "boolean"
+                    },
+                    "routing": {
+                      "$ref": "#/components/schemas/AccountRouting"
+                    }
+                  },
+                  "required": ["routing", "active"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Success"
+          },
+          "400": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Invalid request"
+          },
+          "403": {
+            "description": "Owner session required"
+          },
+          "409": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node rejected operation or containment incomplete"
+          },
+          "503": {
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Node transport unavailable"
+          }
+        },
+        "security": [
+          {
+            "AccessIdentity": [],
+            "OwnerSession": []
+          }
+        ],
+        "summary": "POST /owner/models/routing"
       }
     },
     "/owner/nodes": {

@@ -66,8 +66,26 @@ fn provider_key(action: &str) -> Option<(&str, &str)> {
         && key.bytes().all(|b| b.is_ascii_graphic()))
     .then_some((provider, key))
 }
+fn routing_action(action: &str) -> Option<Vec<&str>> {
+    let fields: Vec<_> = action.split(':').collect();
+    (fields.len() == 5
+        && fields[0] == "routing"
+        && ["0", "1"].contains(&fields[1])
+        && ["0", "1"].contains(&fields[2])
+        && fields[3]
+            .parse::<u16>()
+            .is_ok_and(|n| (1..=1440).contains(&n))
+        && ["quota", "any"].contains(&fields[4]))
+    .then_some(fields)
+}
+fn account_operation(action: &str) -> bool {
+    matches!(action, "list" | "remove")
+        || provider_key(action).is_some()
+        || routing_action(action).is_some()
+}
 pub(crate) fn valid(action: &str, owner: &str) -> bool {
-    (provider_key(action).is_some()
+    (routing_action(action).is_some()
+        || provider_key(action).is_some()
         || matches!(action, "start" | "poll" | "cancel" | "list" | "remove")
         || action
             .strip_prefix("start:")
@@ -102,13 +120,11 @@ pub(crate) fn request(action: &str, owner: &str) -> Result<Value, String> {
     }
     let mut socket = connection.ok_or("login service unavailable")?;
     socket
-        .set_read_timeout(Some(Duration::from_secs(
-            if action == "remove" || provider_key(action).is_some() {
-                60
-            } else {
-                5
-            },
-        )))
+        .set_read_timeout(Some(Duration::from_secs(if account_operation(action) {
+            60
+        } else {
+            5
+        })))
         .map_err(|_| "login unavailable")?;
     socket
         .write_all(format!("{action} {owner}").as_bytes())
@@ -390,6 +406,22 @@ fn account_request(login: &Mutex<Login>, path: &str, run: impl FnOnce() -> Value
     json!({"error":"login busy or unavailable"})
 }
 fn account_action(action: &str) -> Value {
+    if let Some(fields) = routing_action(action) {
+        return Command::new("/usr/bin/timeout")
+            .arg("25")
+            .arg("/usr/libexec/vegetableos-model-accounts")
+            .args(fields)
+            .env_clear()
+            .env("PATH", "/usr/bin:/bin")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success() && o.stdout.len() <= 65536)
+            .and_then(|o| serde_json::from_slice(&o.stdout).ok())
+            .unwrap_or_else(|| json!({"error":"routing update unavailable"}));
+    }
+
     if let Some((provider, key)) = provider_key(action) {
         if !helper("prepare") {
             return json!({"error":"OpenCode configuration unavailable"});
@@ -465,7 +497,7 @@ pub(crate) fn serve() -> Result<(), String> {
         let response = if let [action, owner] = words.as_slice()
             && valid(action, owner)
         {
-            if matches!(*action, "list" | "remove") || provider_key(action).is_some() {
+            if account_operation(action) {
                 account_request(&login, "/run/vegetableos/model-login.lock", || {
                     account_action(action)
                 })
@@ -803,4 +835,23 @@ fn callback_prompts_deliver_stdin_once_and_verify_success() {
             );
         }
     }
+}
+
+#[test]
+fn routing_actions_are_closed_and_owner_scoped() {
+    let owner = "a".repeat(64);
+    for action in ["routing:1:1:60:quota", "routing:0:0:1440:any"] {
+        assert!(valid(action, &owner));
+        assert!(account_operation(action));
+    }
+    for action in [
+        "routing:1:1:0:quota",
+        "routing:1:1:1441:quota",
+        "routing:true:1:60:any",
+        "routing:1:1:60:any:extra",
+        "routing:1:1:60:evil",
+    ] {
+        assert!(!valid(action, &owner));
+    }
+    assert!(!valid("routing:1:1:60:quota", "guest"));
 }
