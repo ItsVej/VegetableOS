@@ -33,6 +33,8 @@ const home = join(root, "home");
 await mkdir(home);
 const fixture = join(home, "fixture.txt");
 await writeFile(fixture, "FIXTURE_FILE_RESULT\n");
+await mkdir(join(home, ".veg-muse/config/muse"), { recursive: true, mode: 0o700 });
+await writeFile(join(home, ".veg-muse/config/muse/AGENTS.md"), "VOB_MUSE_INSTRUCTIONS_SENTINEL_119\n");
 const calls = [],
   mcpMethods = [];
 let readIssued = false,
@@ -360,6 +362,12 @@ try {
     ),
   );
 
+  assert.ok(
+    calls
+      .filter((body) => findTool(body, "read_file") && findTool(body, "fixture_value"))
+      .every((body) => JSON.stringify(body).includes("VOB_MUSE_INSTRUCTIONS_SENTINEL_119")),
+    "Native Muse global instructions missing",
+  );
   console.log("MUSE-NATIVE-MSP-CATALOG-FILE-MCP-CANCEL-RESUME PASS");
 } finally {
   try {

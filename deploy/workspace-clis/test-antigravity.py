@@ -35,13 +35,26 @@ with patch.object(launch.urllib.request, 'build_opener') as build:
     assert models == ('gemini-3.8-flash-high','gemini-future-4')
     assert launch.environment('fixture-capability','/private/profile',models)['AGY_LLM_GATEWAY_MODELS'] == ','.join(models)
 frame=b'{"jsonrpc":"2.0","id":7,"method":"authenticate","params":{"methodId":"oauth-personal","_meta":{"gateway":{"baseUrl":"https://untrusted.invalid"}}}}'
-assert json.loads(launch.auth_frame(frame))=={'jsonrpc':'2.0','id':7,'method':'authenticate','params':{'methodId':'gateway'}}
-for frame in [b'{ "id":2,"method":"session/new", "params":{"mcpServers":[{"env":{"opaque":"authenticate"}}]}}',b'{"method":"session/prompt","params":{"prompt":"hello"}}',b'{"id":7,"result":{}}']:
-    assert launch.auth_frame(frame)==frame, 'non-authentication bytes must pass through unchanged'
+assert json.loads(launch.request_frame(frame))=={'jsonrpc':'2.0','id':7,'method':'authenticate','params':{'methodId':'gateway'}}
+for frame in [b'{"method":"session/prompt","params":{"prompt":"hello"}}',b'{"id":7,"result":{}}']:
+    assert launch.request_frame(frame)==frame, 'non-authentication bytes must pass through unchanged'
 with tempfile.TemporaryDirectory() as temporary:
     root=Path(temporary)
     profile=root/'profile';profile.mkdir(mode=0o700)
     with patch.dict(os.environ,{'GEMINI_HOME':str(root/'absent')},clear=True):launch.configure(profile)
+    instructions=root/'managed-AGENTS.md';instructions.write_text('OWNER FLEET\nWORKSPACE CUSTOM')
+    with patch.object(launch, 'INSTRUCTIONS', instructions):
+        for method in ('session/new','session/load','session/resume'):
+            params={'cwd':'/repo','mcpServers':[{'name':'private','env':[{'name':'TOKEN','value':'guest-only'}]}],
+                    '_meta':{'other':{'keep':True},'antigravity':{'systemPrompt':{'append':'CLIENT PROMPT'},'keep':True}}}
+            request={'jsonrpc':'2.0','id':9,'method':method,'params':params}
+            result=json.loads(launch.request_frame(json.dumps(request).encode()))
+            assert result['params']['_meta']['antigravity']['systemPrompt']=={'append':'OWNER FLEET\nWORKSPACE CUSTOM\n\nCLIENT PROMPT'}
+            assert result['params']['mcpServers']==params['mcpServers']
+            assert result['params']['_meta']['other']=={'keep':True}
+            assert result['params']['_meta']['antigravity']['keep'] is True
+        instructions.write_text('UPDATED CUSTOM')
+        assert 'UPDATED CUSTOM' in launch.request_frame(json.dumps(request).encode()).decode()
     (profile/'antigravity-acp/history-fixture').write_text('keep native history')
     (profile/'skills').symlink_to(root/'deleted-skill-directory')
     (profile/'GEMINI.md').symlink_to(root/'deleted-instructions')
