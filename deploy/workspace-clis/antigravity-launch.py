@@ -18,6 +18,7 @@ MODEL = 'gemini-3.8-flash-high'
 BINARY = '/usr/local/libexec/antigravity-1.4.1/server.par'
 HARNESS = '/usr/local/libexec/antigravity-1.4.1/localharness_external'
 MAX_FRAME = 16 * 1024 * 1024
+INSTRUCTIONS = Path('/etc/vegetableos/fleet-instructions/AGENTS.md')
 
 
 def capability():
@@ -84,18 +85,29 @@ def configure(profile):
         (profile/'skills').symlink_to('/etc/vegetableos/skills')
 
 
-def auth_frame(line):
-    # ACP MCP definitions and all other payloads remain opaque guest-local bytes.
-    # Only authenticate is decoded; nothing is logged, stored or sent to the host.
-    if b'authenticate' not in line:
+def request_frame(line):
+    # ACP 1.4.1 does not load the linked global GEMINI.md. Use its native append
+    # extension on new/resumed sessions; preserve the client's prompt and MCP data.
+    if not any(method in line for method in (b'authenticate', b'session/new', b'session/load', b'session/resume')):
         return line
     value = json.loads(line)
-    if isinstance(value, dict) and value.get('method') == 'authenticate':
-        # Ignore owner-account keys/URLs: the child only receives the capability
-        # gateway from its environment. Native success/error is passed unchanged.
+    if not isinstance(value, dict):
+        return line
+    method = value.get('method')
+    if method == 'authenticate':
         value['params'] = {'methodId':'gateway'}
-        return json.dumps(value, separators=(',', ':')).encode()
-    return line
+    elif method in ('session/new', 'session/load', 'session/resume'):
+        instructions = INSTRUCTIONS if INSTRUCTIONS.is_file() else Path('/usr/share/vegetableos/AGENTS.md')
+        if not instructions.is_file():
+            return line
+        meta = value['params'].setdefault('_meta', {}).setdefault('antigravity', {})
+        existing = meta.get('systemPrompt', {}).get('append', '')
+        if not isinstance(existing, str):
+            raise ValueError('invalid session instructions')
+        meta['systemPrompt'] = {'append':instructions.read_text() + ('\n\n' + existing if existing else '')}
+    else:
+        return line
+    return json.dumps(value, separators=(',', ':')).encode()
 
 
 def relay(child, input_fd):
@@ -114,7 +126,7 @@ def relay(child, input_fd):
             line, pending = pending.split(b'\n', 1)
             if len(line) > MAX_FRAME:
                 raise ValueError('ACP frame limit')
-            child.stdin.write(auth_frame(line)+b'\n')
+            child.stdin.write(request_frame(line)+b'\n')
             child.stdin.flush()
         if len(pending) > MAX_FRAME:
             raise ValueError('ACP frame limit')

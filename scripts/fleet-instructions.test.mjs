@@ -28,6 +28,7 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
         "os.fchown(child, *home_owner())",
         `assert home_owner() == (1234, 5678); os.fchown(child, os.getuid(), os.getgid()); pathlib.Path('${root}/ownership-called').write_text('yes')`,
       )
+      .replace("os.fchown(fd, *home_owner())", "os.fchown(fd, os.getuid(), os.getgid())")
       .replaceAll("'/etc/", `'${root}/etc/`)
       .replaceAll("'/usr/", `'${root}/usr/`)
       .replaceAll("'/home/", `'${root}/home/`)
@@ -35,7 +36,8 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
     mkdirSync(join(root, "usr/share/vegetableos"), { recursive: true });
     writeFileSync(join(root, "usr/share/vegetableos/AGENTS.md"), "BUILTIN SAFETY");
     mkdirSync(join(root, "usr/local/bin"), { recursive: true });
-    for (const name of ["codex", "claude", "opencode"]) writeFileSync(join(root, "usr/local/bin", name), "");
+    for (const name of ["codex", "claude", "opencode", "grok", "agy_acp_server.par", "muse", "pi"])
+      writeFileSync(join(root, "usr/local/bin", name), "");
     const config = {
       agents: "OWNER GUIDANCE",
       skills: [
@@ -49,15 +51,21 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
     };
     const run = () =>
       spawnSync("python3", ["-c", script], { input: JSON.stringify(config), encoding: "utf8" });
+    const instructionPaths = [
+      "workspace/AGENTS.md",
+      "home/ubuntu/AGENTS.md",
+      "home/ubuntu/.codex/AGENTS.md",
+      "home/ubuntu/.claude/CLAUDE.md",
+      "home/ubuntu/.config/opencode/AGENTS.md",
+      "home/ubuntu/.gemini/GEMINI.md",
+      "home/ubuntu/.veg-grok/AGENTS.md",
+      "home/ubuntu/.veg-muse/config/muse/AGENTS.md",
+      "home/ubuntu/.veg-pi/AGENTS.md",
+    ];
     for (let i = 0; i < 2; i++) {
       const result = run();
       assert.equal(result.status, 0, result.stderr);
-      for (const path of [
-        "workspace/AGENTS.md",
-        "home/ubuntu/.codex/AGENTS.md",
-        "home/ubuntu/.claude/CLAUDE.md",
-        "home/ubuntu/.config/opencode/AGENTS.md",
-      ]) {
+      for (const path of instructionPaths) {
         assert.equal(
           readFileSync(join(root, path), "utf8"),
           "BUILTIN SAFETY\n\n## Owner fleet instructions\n\nOWNER GUIDANCE",
@@ -73,6 +81,15 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
         assert.equal(readFileSync(join(root, path, "fleet-review/nested/file"), "utf8"), "hello");
       }
       assert.equal(statSync(join(root, "etc/vegetableos/fleet-instructions/AGENTS.md")).mode & 0o777, 0o644);
+    }
+    for (const profile of [
+      ".veg-grok",
+      ".veg-pi",
+      ".veg-muse",
+      ".veg-muse/config",
+      ".veg-muse/config/muse",
+    ]) {
+      assert.equal(statSync(join(root, "home/ubuntu", profile)).mode & 0o777, 0o700);
     }
     // A guest-controlled malformed harness file must not prevent instruction
     // delivery/startup, and missing template binaries must be visible warnings.
@@ -116,12 +133,7 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
     assert.equal(readFileSync(join(root, "ownership-called"), "utf8"), "yes");
     config.workspace_agents = { "node/demo": "WORKSPACE GUIDANCE" };
     assert.equal(run().status, 0);
-    for (const path of [
-      "workspace/AGENTS.md",
-      "home/ubuntu/.codex/AGENTS.md",
-      "home/ubuntu/.claude/CLAUDE.md",
-      "home/ubuntu/.config/opencode/AGENTS.md",
-    ]) {
+    for (const path of instructionPaths) {
       assert.equal(
         readFileSync(join(root, path), "utf8"),
         "BUILTIN SAFETY\n\n## Owner fleet instructions\n\nOWNER GUIDANCE\n\n## Owner workspace instructions\n\nWORKSPACE GUIDANCE",

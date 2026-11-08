@@ -33,7 +33,9 @@ class Handler(BaseHTTPRequestHandler):
         assert self.headers.get('Authorization')=='Bearer fixture-workspace-capability'
         body=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
         assert body['model']=='grok-4.7' and body['store'] is False
-        requests.append(body);count=len(requests)
+        driving=any(tool.get('name')=='read_file' for tool in body.get('tools',[]))
+        if driving:requests.append(body)
+        count=len(requests) if driving else 6
         if count==5:
             waiting.set();finish.wait(10)
         if count<=3:
@@ -73,6 +75,7 @@ for line in sys.stdin:
 """
     profile=root/'profile';launch.BROKER='http://127.0.0.1:'+str(server.server_port)
     launch.configure(profile,('grok-4.7',))
+    (profile/'AGENTS.md').write_text('VOB_GROK_INSTRUCTIONS_SENTINEL_119\n')
     env=launch.environment('fixture-workspace-capability',profile)
     env['HOME']=str(root)
     process=subprocess.Popen([str(args.binary.resolve()),'--permission-mode','default','agent','stdio'],cwd=root,env=env,
@@ -121,6 +124,7 @@ for line in sys.stdin:
         if not mcp_ready:receive('mcp')
         result=request(4,'session/prompt',{'sessionId':session,'prompt':[{'type':'text','text':'Read fixture.txt and reply hello.'}]})
         assert result['stopReason']=='end_turn' and len(requests)==4
+        assert all('VOB_GROK_INSTRUCTIONS_SENTINEL_119' in json.dumps(body) for body in requests), 'Native Grok global instructions missing'
         outputs=[item.get('output','') for item in requests[3]['input'] if item.get('type')=='function_call_output']
         assert any('vegetableos fixture value' in output for output in outputs)
         assert any('fixture MCP value' in output for output in outputs)
@@ -130,6 +134,7 @@ for line in sys.stdin:
         send(None,'session/cancel',{'sessionId':session})
         cancelled=receive(5)
         assert cancelled.get('result',{}).get('stopReason')=='cancelled', cancelled
+        assert 'VOB_GROK_INSTRUCTIONS_SENTINEL_119' in json.dumps(requests[-1]), 'Native Grok continuation instructions missing'
         print('GROK-ACP PASS: pinned binary; initialize; cached-token capability auth; native model; session MCP discovery and tool call; streamed tool/result/follow-up; cancellation')
     finally:
         finish.set();os.killpg(process.pid,signal.SIGKILL);process.communicate(timeout=5)

@@ -120,14 +120,34 @@ def install(config):
         if text:
             combined += '\n\n## Owner workspace instructions\n\n' + text
     write(root + '/AGENTS.md', combined)
+    optional_link('/home/ubuntu/AGENTS.md', root + '/AGENTS.md', warnings)
     optional_link('/workspace/AGENTS.md', root + '/AGENTS.md', warnings)
     optional_link('/workspace/CLAUDE.md', root + '/AGENTS.md', warnings)
     clients = [('/usr/local/bin/codex', '/home/ubuntu/.codex/AGENTS.md', '/home/ubuntu/.agents/skills'),
                ('/usr/local/bin/claude', '/home/ubuntu/.claude/CLAUDE.md', '/home/ubuntu/.claude/skills'),
-               ('/usr/local/bin/opencode', '/home/ubuntu/.config/opencode/AGENTS.md', '/home/ubuntu/.config/opencode/skills')]
+               ('/usr/local/bin/opencode', '/home/ubuntu/.config/opencode/AGENTS.md', '/home/ubuntu/.config/opencode/skills'),
+               ('/usr/local/bin/agy_acp_server.par', '/home/ubuntu/.gemini/GEMINI.md', '/home/ubuntu/.gemini/config/skills'),
+               ('/usr/local/bin/grok', '/home/ubuntu/.veg-grok/AGENTS.md', '/home/ubuntu/.veg-grok/skills'),
+               ('/usr/local/bin/muse', '/home/ubuntu/.veg-muse/config/muse/AGENTS.md', '/home/ubuntu/.veg-muse/config/muse/skills'),
+               ('/usr/local/bin/pi', '/home/ubuntu/.veg-pi/AGENTS.md', '/home/ubuntu/.veg-pi/skills')]
     destinations = ['/etc/vegetableos/skills']
     for binary, instructions, skills in clients:
         if pathlib.Path(binary).exists():
+            # Launchers require these capability profiles to remain private and user-owned.
+            try:
+                if '/.veg-' in instructions:
+                    parts = instructions.split('/')
+                    start = next(i for i, part in enumerate(parts) if part.startswith('.veg-'))
+                    for end in range(start + 1, len(parts)):
+                        fd = directory('/'.join(parts[:end]))
+                        try:
+                            os.fchmod(fd, 0o700)
+                            os.fchown(fd, *home_owner())
+                        finally:
+                            os.close(fd)
+            except OSError:
+                warnings.append('home instructions directory unavailable')
+                continue
             optional_link(instructions, root + '/AGENTS.md', warnings)
             destinations.append(skills)
             if binary == '/usr/local/bin/codex':

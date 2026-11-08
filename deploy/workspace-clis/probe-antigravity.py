@@ -28,6 +28,7 @@ class Handler(BaseHTTPRequestHandler):
         assert self.headers.get('Authorization')=='Bearer fixture-workspace-capability'
         size=int(self.headers.get('Content-Length','0'));assert size<2000000
         body=json.loads(self.rfile.read(size));calls.append(body)
+        assert 'VOB_CUSTOM_INSTRUCTIONS_SENTINEL_119' in json.dumps(body), 'managed instructions missing from native request'
         assert self.path.split('?')[0]=='/v1beta/models/gemini-3.8-flash:streamGenerateContent'
         assert body['generationConfig']['thinkingConfig']['thinkingLevel']=='high'
         if len(calls)==1:
@@ -53,6 +54,7 @@ source=Path(__file__).with_name('antigravity-launch.py').resolve()
 # disposable user task directory, as it does under T3's managed runtime temp.
 with tempfile.TemporaryDirectory(prefix='veg-agy-probe-') as temporary:
     root=Path(temporary);home=root/'home';home.mkdir();runtime_tmp=root/'tmp';runtime_tmp.mkdir()
+    instructions=root/'managed-AGENTS.md';instructions.write_text('VOB_CUSTOM_INSTRUCTIONS_SENTINEL_119\n')
     fixture=home/'fixture.txt';fixture.write_text('FIXTURE_TOOL_RESULT\n')
     mcp_script = 'TRACE='+repr(str(root/'mcp-trace'))+'\n'+"""import json,sys
 for line in sys.stdin:
@@ -64,7 +66,7 @@ for line in sys.stdin:
  print(json.dumps({'jsonrpc':'2.0','id':value['id'],'result':result}),flush=True)
 """
     wrapper=root/'launcher.py'
-    wrapper.write_text("import importlib.util,sys\ns=importlib.util.spec_from_file_location('launcher',"+repr(str(source))+");m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\nm.BINARY="+repr(str(args.binary.resolve()))+"\nm.HARNESS="+repr(str(args.harness.resolve()))+"\nm.BROKER="+repr('http://127.0.0.1:'+str(server.server_port))+"\nm.capability=lambda:'fixture-workspace-capability'\nsys.exit(m.main())\n")
+    wrapper.write_text("import importlib.util,sys\ns=importlib.util.spec_from_file_location('launcher',"+repr(str(source))+");m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\nm.BINARY="+repr(str(args.binary.resolve()))+"\nm.HARNESS="+repr(str(args.harness.resolve()))+"\nm.BROKER="+repr('http://127.0.0.1:'+str(server.server_port))+"\nm.INSTRUCTIONS=__import__('pathlib').Path("+repr(str(instructions))+")\nm.capability=lambda:'fixture-workspace-capability'\nsys.exit(m.main())\n")
     env={'HOME':str(home),'TMPDIR':str(runtime_tmp),'PATH':'/usr/bin:/bin'}
     p=subprocess.Popen(['/usr/bin/python3',str(wrapper),'--uid='],cwd=home,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
     pending=b''

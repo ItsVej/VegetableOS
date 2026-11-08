@@ -47,11 +47,27 @@ only when that CLI's `/usr/local/bin` executable exists:
 | Claude Code (if installed) | `/home/ubuntu/.claude/CLAUDE.md` | `/home/ubuntu/.claude/skills/` | [Memory](https://code.claude.com/docs/en/memory), [skills](https://code.claude.com/docs/en/skills) |
 | OpenCode (if installed) | `/home/ubuntu/.config/opencode/AGENTS.md` | `/home/ubuntu/.config/opencode/skills/` | [Rules](https://opencode.ai/docs/rules/), [skills](https://opencode.ai/docs/skills/) |
 
-These upstream locations are **unverified against current upstream documentation**:
-implementation was offline under a no-network constraint. They are explicit
-compatibility targets, tested as filesystem destinations, not a claim of live
-CLI discovery. The checked-in template installs Codex; it does not add Claude
-or change model routing. Verify discovery with actual pinned CLIs before release.
+| Grok | `/home/ubuntu/.veg-grok/AGENTS.md` (`GROK_HOME`) | `/home/ubuntu/.veg-grok/skills/` | [Rules](https://docs.x.ai/build/features/project-rules) |
+| Pi | `/home/ubuntu/.veg-pi/AGENTS.md` (`PI_CODING_AGENT_DIR`) | `/home/ubuntu/.veg-pi/skills/` | [Resource loader](https://github.com/earendil-works/pi-mono/blob/main/packages/coding-agent/src/core/resource-loader.ts) |
+| Muse | `/home/ubuntu/.veg-muse/config/muse/AGENTS.md` (private XDG config) | `/home/ubuntu/.veg-muse/config/muse/skills/` | [Context](https://dev.meta.ai/docs/muse-code/configuration) |
+| Antigravity | `/home/ubuntu/.gemini/GEMINI.md`; ACP receives composed text through its native append extension | `/home/ubuntu/.gemini/config/skills/` | [Rules](https://antigravity.google/docs/rules) |
+
+The installer checks every installed service, including private launcher profiles.
+Private Grok, Pi and Muse directories remain user-owned mode 0700. Existing files
+are displaced rather than discarded; project instructions remain in the repository.
+
+The pinned Antigravity ACP 1.4.1 does not inject its linked global `GEMINI.md` into
+model requests. On `session/new`, `session/load` and `session/resume`, the gateway
+therefore reads the composed file and supplies it through the native
+`_meta.antigravity.systemPrompt.append` extension. Existing client append text,
+MCP definitions and unrelated metadata are preserved. No prompt is sent to the
+host or a separate provider. New/resumed sessions load the latest installed text;
+already-running sessions follow their native context-refresh behavior.
+
+The opt-in native probes for Antigravity, Grok and Muse assert synthetic instruction
+markers in actual coding requests as well as exercising file/MCP tools, cancellation
+and resume where supported. Auxiliary title/reminder requests are separate from
+coding turns. These probes use synthetic loopback model responses, not real accounts.
 
 Canonical files/directories are root-owned and not writable by ubuntu. Home and
 workspace directories remain writable, so an agent can replace a link for its
