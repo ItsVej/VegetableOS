@@ -132,6 +132,14 @@ Session cookie files must be private (`chmod 600`) and contain only the header
 value, without the `Cookie:` prefix. CLI list omits cached skill contents.
 
 
+## Direct GitHub work
+
+For owner-requested repository work, an authorized workspace GitHub account can
+use `git push` and `gh pr create` directly. A tenant `request_publish` proposal is
+for the separate host-managed publisher and does not block these direct commands.
+The publisher keeps its existing exact-change approval and binding checks.
+Inherited template tool descriptions are migrated without changing owner text.
+
 ## Workspace AGENTS.md (decision 65)
 
 Canopy's workspace Set up includes optional workspace AGENTS.md. The installed file

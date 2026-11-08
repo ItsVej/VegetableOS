@@ -38,7 +38,7 @@ that needs a credential or new network reach goes through the tenant MCP (`reque
 | jq | Query, construct, and transform JSON. | install | T2 |
 | yq (Mike Farah) | Read and update YAML in Ansible and infrastructure configuration. | install | T2 |
 | Git | Version control, isolated worktrees, patches, and change inspection. | install | T2 |
-| GitHub CLI (`gh`) | Read public PR, issue and repository data through the proxy; publishing goes through `request_publish`. | install | T2 |
+| GitHub CLI (`gh`) | Use `git push` and `gh pr create` directly for owner-requested repository work with the authorized GitHub account. `request_publish` is only for the separate host-managed publisher; its pending requests do not block direct GitHub operations. | install | T2 |
 | curl | Default HTTP client for APIs and downloads. | install | T2 |
 | OpenSSH | Client tooling for repositories and scripts that expect it. No keys are provisioned and no host is directly reachable. | install | T2 |
 | rsync | Efficient local copies of repositories, artifacts, and results. | install | T2 |

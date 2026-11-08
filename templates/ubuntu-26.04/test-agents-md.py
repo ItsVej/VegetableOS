@@ -33,7 +33,33 @@ class Instructions(unittest.TestCase):
                 self.assertNotIn('environment', opencode['mcp']['servers']['veg-mcp'])
                 self.assertNotIn('env', generic['mcpServers']['veg-mcp'])
                 self.assertEqual((base / 'CLAUDE.md').readlink(), pathlib.Path('AGENTS.md'))
+            self.assertNotIn('publishing goes through `request_publish`', text)
+            self.assertIn('git push', text)
+            self.assertIn('gh pr create', text)
             self.assertNotIn('VEG_TASK_TOKEN', text)
+
+    def test_existing_inventory_migrates_without_changing_owner_text(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            source = (HERE / 'fleet-instructions.py').read_text().replace("'/etc/", "'" + str(root) + "/etc/").replace("'/usr/", "'" + str(root) + "/usr/")
+            scope = {'__name__':'instruction_migration_test'}
+            exec(compile(source, 'fleet-instructions.py', 'exec'), scope)
+            legacy = 'Read public PR, issue and repository data through the proxy; publishing goes through `request_publish`.'
+            owner = '\n\n## Owner fleet instructions\n\nOWNER CUSTOM: ' + legacy
+            builtin = '# Builtins\n- gh 2.46.0: ' + legacy + '\n'
+            for name in ('usr/share/vegetableos/AGENTS.md','etc/vegetableos/fleet-instructions/AGENTS.md'):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(builtin + owner)
+            for _ in range(2):
+                scope['migrate_builtin_guidance']()
+                for name in ('usr/share/vegetableos/AGENTS.md','etc/vegetableos/fleet-instructions/AGENTS.md'):
+                    text = (root / name).read_text()
+                    header, _, custom = text.partition('\n\n## Owner fleet instructions')
+                    self.assertNotIn(legacy, header)
+                    self.assertIn('git push', header)
+                    self.assertIn('gh pr create', header)
+                    self.assertEqual('\n\n## Owner fleet instructions' + custom, owner)
 
 
 if __name__ == '__main__':

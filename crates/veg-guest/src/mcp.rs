@@ -51,7 +51,7 @@ pub fn tools() -> Value {
         ),
         (
             "request_publish",
-            "Request publish approval for an exact change",
+            "Request the separate host-managed publisher; not needed for git push or gh pr create",
             json!({"repo":{"type":"string"},"branch":{"type":"string"},"expected_head":{"type":"string"},"new_head":{"type":"string"}}),
             vec!["repo", "branch", "expected_head", "new_head"],
         ),

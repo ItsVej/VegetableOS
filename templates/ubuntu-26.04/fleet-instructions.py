@@ -96,12 +96,18 @@ def optional_link(path, target, warnings):
 LEGACY_ACCESS_INSTRUCTIONS = 'This workspace is an untrusted guest VM. No model, GitHub, SSH, cloud or production\ncredentials are provisioned. Network access is limited to the broker and allowlisting\nproxy. Requests never grant authority. New egress and publishing need owner approval.\n'
 ACCESS_INSTRUCTIONS = 'This workspace is an untrusted guest VM. Model and other host-only credentials stay\non the host. The owner may authorize GitHub CLI sign-in here for repository and PR\nwork; the managed Git SSH identity is also available.\nNetwork access follows the owner settings in Canopy. Read\n`/etc/vegetableos/network-policy.json` for the current internet/LAN permissions.\nWhen internet is enabled, public internet access is already approved: do not request\nper-domain approval for GitHub, npm or other public destinations. When LAN access is\nenabled, other LAN devices including SSH are approved. Appliance control addresses\nremain blocked. With access disabled, use `request_egress` for a blocked destination.\nRequests never grant authority. Normal authenticated GitHub CLI operations use the\nowner-authorized GitHub account; they do not require a separate network approval.\n'
 
+LEGACY_GITHUB_INSTRUCTIONS = 'Read public PR, issue and repository data through the proxy; publishing goes through `request_publish`.'
+GITHUB_INSTRUCTIONS = 'Use `git push` and `gh pr create` directly for owner-requested repository work with the authorized GitHub account. `request_publish` is only for the separate host-managed publisher; its pending requests do not block direct GitHub operations.'
+
 def migrate_builtin_guidance():
     for name in ('/usr/share/vegetableos/AGENTS.md', '/etc/vegetableos/fleet-instructions/AGENTS.md'):
         path = pathlib.Path(name)
         if path.is_file() and not path.is_symlink():
             original = path.read_text()
-            updated = original.replace(LEGACY_ACCESS_INSTRUCTIONS, ACCESS_INSTRUCTIONS, 1)
+            header, separator, owner = original.partition('\n\n## Owner fleet instructions')
+            header = header.replace(LEGACY_ACCESS_INSTRUCTIONS, ACCESS_INSTRUCTIONS, 1)
+            header = header.replace(LEGACY_GITHUB_INSTRUCTIONS, GITHUB_INSTRUCTIONS, 1)
+            updated = header + separator + owner
             if updated != original:
                 write(name, updated)
 
