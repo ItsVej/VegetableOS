@@ -178,8 +178,14 @@ grep -qxF 'd /var/lib/vegetableos/snapshots 0700 root root - -' /usr/lib/tmpfile
 [ "$(state veg-broker.service)" = static ] || fail=1
 # Main + control + 64 workers + 64 watchdogs + 256 header readers = 386;
 # reserve the remainder of 512 for upstream/runtime helper threads.
-for setting in 'After=network.target incus.service' 'StartLimitIntervalSec=0' 'Restart=on-failure' 'RestartSec=2s' 'IPAddressAllow=10.231.0.0/16' 'TasksMax=512' 'KillSignal=SIGKILL' 'SuccessExitStatus=SIGKILL' 'User=root' 'UMask=0077' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' 'ProtectSystem=strict' 'ProtectHome=yes' 'PrivateDevices=yes' 'SystemCallFilter=@system-service' 'IPAddressDeny=any' 'IPAddressAllow=localhost' 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' 'StateDirectory=vegetableos/broker' 'StateDirectoryMode=0700' 'TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro' 'BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker/config.json /var/lib/vegetableos/cliproxyapi/broker-key'; do
+for setting in 'After=network.target incus.service' 'StartLimitIntervalSec=0' 'Restart=on-failure' 'RestartSec=2s' 'IPAddressAllow=10.231.0.0/16' 'TasksMax=512' 'KillSignal=SIGKILL' 'SuccessExitStatus=SIGKILL' 'User=root' 'UMask=0077' 'NoNewPrivileges=yes' 'CapabilityBoundingSet=' 'ProtectSystem=strict' 'ProtectHome=yes' 'PrivateDevices=yes' 'SystemCallFilter=@system-service' 'IPAddressDeny=any' 'IPAddressAllow=localhost' 'RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6' 'StateDirectory=vegetableos/broker' 'StateDirectoryMode=0700' 'TemporaryFileSystem=/var/lib/vegetableos:ro /etc/vegetableos:ro' 'BindReadOnlyPaths=/var/lib/vegetableos/snapshots /etc/vegetableos/broker/config.json -/var/lib/vegetableos/cliproxyapi/broker-key'; do
   grep -qxF "$setting" /usr/lib/systemd/system/veg-broker.service || fail=1
+done
+
+# Known startup prerequisites: the read-only namespace must keep the role visible,
+# and the root process must be a socket-group member without adding capabilities.
+for setting in 'User=root' 'Group=veg-hub' 'CapabilityBoundingSet=' 'BindReadOnlyPaths=/var/lib/vegetableos/cliproxyapi /etc/vegetableos/broker /etc/vegetableos/role' 'InaccessiblePaths=-/var/lib/vegetableos/cliproxyapi/auth'; do
+  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-model-ingress.service || { echo "model ingress missing $setting"; fail=1; }
 done
 
 for setting in 'ListenStream=/run/vegetableos/node-tenant.sock' 'SocketMode=0600' 'Accept=yes' 'SocketUser=root'; do
