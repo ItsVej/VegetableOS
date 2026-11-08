@@ -205,7 +205,9 @@ impl Broker {
                 };
                 binding.validate(Trust::Untrusted)?;
 
-                Ok(json!({"state":"pending","operation_digest":op}))
+                Ok(
+                    json!({"state":"pending","operation_digest":op,"scope":"host_managed_publisher","blocks_direct_git":false,"message":"This proposal is only for the separate host-managed publisher. For owner-requested work with an authorized workspace GitHub account, run git push and gh pr create directly. This pending proposal does not block those commands."}),
+                )
             }
             _ => Err("unknown tool".into()),
         }
@@ -599,6 +601,14 @@ mod tests {
         }
         let result = b.tenant(&token, &call("request_publish", json!({"repo":"owner/repo","branch":"agent/task","expected_head":"0".repeat(40),"new_head":"a".repeat(40)}))).unwrap();
         assert_eq!(result["state"], "pending");
+        assert_eq!(result["scope"], "host_managed_publisher");
+        assert_eq!(result["blocks_direct_git"], false);
+        assert!(
+            result["message"]
+                .as_str()
+                .unwrap()
+                .contains("git push and gh pr create directly")
+        );
         let rows = b.ledger.records_for_day(crate::now() / 86400).unwrap();
         assert!(
             !rows
