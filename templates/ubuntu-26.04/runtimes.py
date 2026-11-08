@@ -132,7 +132,7 @@ def install(root, cache, artifacts):
            'HTTP_PROXY': 'http://10.231.0.1:4750',
            'no_proxy': '127.0.0.1,localhost,10.231.0.1', 'NO_PROXY': '127.0.0.1,localhost,10.231.0.1',
            'VOLTA_HOME': '/home/ubuntu/.volta', 'DO_NOT_TRACK': '1',
-           'MISE_DISABLE_UPDATE_WARNING': '1', 'MISE_OFFLINE': '1',
+           'MISE_DISABLE_UPDATE_WARNING': '1', 'MISE_OFFLINE': '0',
            'PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS': 'false',
            'DOTNET_CLI_TELEMETRY_OPTOUT': '1',
            'DOTNET_SKIP_FIRST_TIME_EXPERIENCE': '1', 'DOTNET_NOLOGO': '1',

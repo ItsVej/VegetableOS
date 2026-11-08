@@ -276,7 +276,7 @@ class CacheTest(unittest.TestCase):
             for key in ('DOTNET_CLI_TELEMETRY_OPTOUT=1', 'DOTNET_NOLOGO=1', 'DO_NOT_TRACK=1',
                         'no_proxy=127.0.0.1,localhost,10.231.0.1',
                         'NO_PROXY=127.0.0.1,localhost,10.231.0.1',
-                        'MISE_OFFLINE=1', 'MISE_DISABLE_UPDATE_WARNING=1',
+                        'MISE_OFFLINE=0', 'MISE_DISABLE_UPDATE_WARNING=1',
                         'PNPM_CONFIG_MANAGE_PACKAGE_MANAGER_VERSIONS=false', 'VOLTA_HOME=/home/ubuntu/.volta'):
                 self.assertIn(key + '\n', env)
             self.assertNotIn('$HOME', env)

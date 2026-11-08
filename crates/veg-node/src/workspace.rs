@@ -614,7 +614,20 @@ fn configure_network(project: &str) -> Result<(), String> {
         )
         .is_ok()
         {
-            return Ok(());
+            return command_status(
+                "/usr/bin/incus",
+                &[
+                    "exec",
+                    &name,
+                    "--",
+                    "/usr/bin/python3",
+                    "-I",
+                    "-c",
+                    include_str!("../../../templates/ubuntu-26.04/mise-environment.py"),
+                ],
+                None,
+            )
+            .map(|_| ());
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
