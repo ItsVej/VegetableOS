@@ -707,6 +707,7 @@ fn target_for(current: Option<&Target>, fleet: bool) -> Result<Target> {
                     version: 1,
                     largest: Largest::InternalSsd,
                     wipe: true,
+                    force: false,
                 }))
             }
             0 => Ok(Target::Blank(Blank::Blank)),
@@ -727,7 +728,10 @@ fn target_for(current: Option<&Target>, fleet: bool) -> Result<Target> {
                 if !erase_gate(&format!("the disk with serial {serial}"))? {
                     continue;
                 }
-                Ok(Target::Serial(SerialTarget { serial }))
+                Ok(Target::Serial(SerialTarget {
+                    serial,
+                    force: false,
+                }))
             }
             _ => {
                 note(
@@ -1084,6 +1088,7 @@ fn disk_rule(bus: usize, min_gib: u64, max_gib: u64, model: String) -> Result<Ta
             model,
         },
         wipe: true,
+        force: false,
     }))
 }
 fn assemble(
@@ -2137,6 +2142,7 @@ mod tests {
             version: 1,
             largest: Largest::InternalSsd,
             wipe: true,
+            force: false,
         });
         let summary = target_summary(&c.install.target);
         assert!(summary.contains("Largest internal SSD"));

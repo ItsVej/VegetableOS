@@ -85,7 +85,7 @@ COPY image/brand/ /brand/
 RUN sh /brand/render.sh && cd / && sha256sum --check /brand/vej-pod.sha256
 
 # Fedora 44 (current stable); resolved with docker buildx imagetools inspect.
-FROM quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c AS host
+FROM quay.io/fedora/fedora-bootc:44@sha256:48acc5756156da584890a4e7cb75ecb3f42e0d63ddbd78c3e8867536a27c7482 AS host
 LABEL org.opencontainers.image.version="0.1.0-beta"
 RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     --mount=type=bind,from=starship,target=/mnt/starship \

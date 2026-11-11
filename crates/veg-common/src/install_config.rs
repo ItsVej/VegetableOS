@@ -131,6 +131,33 @@ pub enum Target {
     Rule(RuleTarget),
     Largest(LargestTarget),
 }
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_false(b: &bool) -> bool {
+    !*b
+}
+
+impl Target {
+    #[must_use]
+    pub fn force(&self) -> bool {
+        match self {
+            Self::Blank(_) => false,
+            Self::Serial(t) => t.force,
+            Self::Rule(t) => t.force,
+            Self::Largest(t) => t.force,
+        }
+    }
+
+    pub fn set_force(&mut self, force: bool) {
+        match self {
+            Self::Blank(_) => (),
+            Self::Serial(t) => t.force = force,
+            Self::Rule(t) => t.force = force,
+            Self::Largest(t) => t.force = force,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Blank {
@@ -140,12 +167,16 @@ pub enum Blank {
 #[serde(deny_unknown_fields)]
 pub struct SerialTarget {
     pub serial: String,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub force: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RuleTarget {
     pub rule: DiskRule,
     pub wipe: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub force: bool,
 }
 /// Target schema version, independent of the single/fleet media version.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -154,6 +185,8 @@ pub struct LargestTarget {
     pub version: u32,
     pub largest: Largest,
     pub wipe: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub force: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Largest {

@@ -286,6 +286,7 @@ fn rule() -> veg_common::install_config::Target {
             model: "FAKE MODEL".into(),
         },
         wipe: true,
+        force: false,
     })
 }
 #[test]
@@ -338,6 +339,7 @@ fn config_serial_can_choose_a_data_disk() {
     let snapshot = Snapshot::parse(include_str!("../fixtures/data.json")).unwrap();
     let target = Target::Serial(SerialTarget {
         serial: "INTERNAL".into(),
+        force: false,
     });
     assert_eq!(
         select_target(&snapshot, &target, "/dev/sdb").unwrap().name,
@@ -411,6 +413,7 @@ fn fleet_overrides_preserve_target_guards_and_reject_cross_disk_selection() {
         hostname: Some("veg-xps-01".into()),
         target: Some(Target::Serial(SerialTarget {
             serial: "INTERNAL".into(),
+            force: false,
         })),
     });
     assert_eq!(
@@ -628,6 +631,7 @@ fn largest_fleet_default_and_dmi_override_obey_claim_and_serial_guards() {
     );
     c.fleet.install.target = Target::Serial(SerialTarget {
         serial: "absent".into(),
+        force: false,
     });
     c.fleet.overrides.push(Override {
         storage: None,

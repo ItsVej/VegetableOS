@@ -422,11 +422,20 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
     // Serial targets explicitly authorise erasure in the existing config schema;
     // generic veg.disk hints do not authorise releasing active storage.
     let wipe = release::wipe_authorised(config_target);
+    let force = release::force_authorised(config_target)
+        || cmdline
+            .split_ascii_whitespace()
+            .any(|a| a == "veg.force" || a == "veg.force_wipe");
     if wipe {
         log(&format!(
-            "config authorises wiping serial={} model={}",
+            "config authorises wiping serial={} model={}{}",
             veg_install::terminal_text(disk.serial.as_deref().unwrap_or("unknown")),
-            veg_install::terminal_text(disk.model.as_deref().unwrap_or("unknown"))
+            veg_install::terminal_text(disk.model.as_deref().unwrap_or("unknown")),
+            if force {
+                " (force wipe authorised)"
+            } else {
+                ""
+            }
         ));
     }
     release::release(
@@ -434,6 +443,7 @@ fn run(args: &[String], candidates: &mut String) -> Result<(), String> {
         Path::new("/proc"),
         &disk.name,
         wipe,
+        force,
         |message| log(&veg_install::terminal_text(message)),
         |program, args| {
             if program != "pvs" {

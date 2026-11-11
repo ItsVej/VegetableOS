@@ -42,17 +42,19 @@ function hostname(v: unknown) {
 }
 export function validateTarget(v: unknown): void {
   if (v === "blank") return;
-  const t = table(v, ["serial", "rule", "wipe", "version", "largest"], "install.target");
+  const t = table(v, ["serial", "rule", "wipe", "version", "largest", "force"], "install.target");
+  if ("force" in t && typeof t.force !== "boolean") fail("target.force");
+  const nonForceKeys = Object.keys(t).filter((k) => k !== "force");
   if ("largest" in t) {
-    if (Object.keys(t).length !== 3 || t.version !== 1 || t.largest !== "internal-ssd" || t.wipe !== true)
+    if (nonForceKeys.length !== 3 || t.version !== 1 || t.largest !== "internal-ssd" || t.wipe !== true)
       fail("target.largest", "Check target.largest (version = 1, largest = internal-ssd, wipe = true).");
     return;
   }
   if ("serial" in t) {
-    if (Object.keys(t).length !== 1 || !text(t.serial)) fail("target.serial");
+    if (nonForceKeys.length !== 1 || !text(t.serial)) fail("target.serial");
     return;
   }
-  if (Object.keys(t).some((k) => !["rule", "wipe"].includes(k))) fail("target.rule");
+  if (Object.keys(t).some((k) => !["rule", "wipe", "force"].includes(k))) fail("target.rule");
   const r = table(t.rule, ["bus", "min_size", "max_size", "model"], "target.rule");
   if (t.wipe !== true) fail("target.rule.wipe");
   if (!["usb", "sata", "nvme", "scsi", "virtio"].includes(String(r.bus))) fail("target.rule.bus");
