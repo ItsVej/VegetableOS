@@ -45,6 +45,8 @@ pub mod monitoring;
 
 pub mod release;
 
+pub mod template_store;
+
 pub mod adoption_control;
 
 pub mod updates;

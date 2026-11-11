@@ -260,9 +260,10 @@ pub(crate) fn status() -> Result<Value, String> {
     // keep polling side-effect free and revalidate the store in prepare/apply instead.
     let signed_in = std::path::Path::new("/var/lib/vegetableos/cliproxyapi/ready").is_file();
     let template_status = crate::workspace::template_fingerprint();
+    let installing = template_status.is_err() && crate::template::kick();
     // No keys, token files, device codes or publisher configuration cross this boundary.
     Ok(
-        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str)),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
+        json!({"frozen":crate::panic::frozen_status(),"template":crate::workspace::TEMPLATE,"resource_availability":sizing,"availability_error":availability_error,"defaults":{"size_gib":64.min(free),"vcpu":4.min(available_cpu),"memory_gib":8.min(available_memory)},"capacity":{"size_gib":free.min(1024),"vcpu":available_cpu.min(64),"memory_gib":available_memory.min(256)},"orphan_repository_bindings":orphan_repository_bindings(workspaces.as_deref()),"whole_machine":whole_machine.as_ref().and_then(|names| names.first()),"whole_machine_available":sizing.as_ref().is_some_and(|v| v["single_workspace_available"] == true) && workspaces.as_ref().is_some_and(Vec::is_empty) && whole_machine.as_ref().is_some_and(Vec::is_empty),"workspaces":workspaces,"workspace_listing":if workspaces.is_some(){"available"}else{"unavailable"},"workspace_status":workspace_status(has_workspaces, resources.is_ok(), template_status.as_ref().err().map(String::as_str), installing),"chatgpt":model_status(model.as_ref(), model_configured.then_some(model_ready), legacy_model, signed_in),"github":crate::github::status(),"t3":{"state":if has_workspaces {"in progress"}else{"not started"},"reason":"Open workspace Set up to sign in with T3 Connect, or connect over SSH instead."}}),
     )
 }
 fn orphan_repository_bindings(workspaces: Option<&[Value]>) -> Option<Vec<Value>> {
@@ -294,7 +295,7 @@ fn unavailable_incus_keeps_workspace_status_available() {
         panic!("no volumes without Incus")
     });
     assert_eq!(json!(rows), Value::Null);
-    let step = workspace_status(false, false, None);
+    let step = workspace_status(false, false, None, false);
     assert_eq!(step["state"], "unavailable");
     assert!(
         step["reason"]
@@ -338,13 +339,15 @@ fn workspace_status(
     has_workspaces: bool,
     storage_ready: bool,
     template_error: Option<&str>,
+    installing: bool,
 ) -> Value {
-    json!({"state": if has_workspaces {"done"} else if !storage_ready || template_error.is_some() {"unavailable"} else {"not started"},
-        "reason": if let Some(error) = template_error {format!("New workspaces need the template. {}", veg_common::validation::workspace_prepare_message(error))} else if !storage_ready {"Workspace storage is unavailable. Provision or repair it in machine settings.".to_owned()} else {String::new()}})
+    let installing_reason = "New workspaces need the template. The workspace template is being installed on this machine.";
+    json!({"state": if has_workspaces {"done"} else if !storage_ready || (template_error.is_some() && !installing) {"unavailable"} else if installing {"in progress"} else {"not started"},
+        "reason": if !storage_ready {"Workspace storage is unavailable. Provision or repair it in machine settings.".to_owned()} else if installing {installing_reason.to_owned()} else if let Some(error) = template_error {format!("New workspaces need the template. {}", veg_common::validation::workspace_prepare_message(error))} else {String::new()}})
 }
 #[test]
 fn existing_workspaces_stay_done_without_template() {
-    let status = workspace_status(true, true, Some("workspace template missing"));
+    let status = workspace_status(true, true, Some("workspace template missing"), false);
     assert_eq!(status["state"], "done");
     assert!(
         status["reason"]
@@ -353,8 +356,23 @@ fn existing_workspaces_stay_done_without_template() {
             .contains("New workspaces need the template")
     );
     assert_eq!(
-        workspace_status(false, true, Some("missing"))["state"],
+        workspace_status(false, true, Some("missing"), false)["state"],
         "unavailable"
+    );
+    let installing = workspace_status(
+        false,
+        true,
+        Some("versioned template is not imported"),
+        true,
+    );
+    assert_eq!(installing["state"], "in progress");
+    assert_eq!(
+        installing["reason"],
+        "New workspaces need the template. The workspace template is being installed on this machine."
+    );
+    assert_eq!(
+        workspace_status(true, true, Some("versioned template is not imported"), true)["state"],
+        "done"
     );
 }
 fn model_status(

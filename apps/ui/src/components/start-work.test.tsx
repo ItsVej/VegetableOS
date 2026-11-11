@@ -188,6 +188,35 @@ it("turns on an existing sign-in without starting device login", async () => {
   }
 });
 
+it("disables creation while the template installs", async () => {
+  const reason =
+    "New workspaces need the template. The workspace template is being installed on this machine.";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (path: string) =>
+      Response.json(
+        path === "/owner/nodes"
+          ? [{ node: "aubergine", name: "Aubergine", state: "Ready" }]
+          : path === "/owner/approvals"
+            ? []
+            : { ...setup, workspace_status: { state: "in progress", reason } },
+      ),
+    ),
+  );
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <StartWork />
+      </QueryClientProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
+    expect(await screen.findByRole("status")).toHaveTextContent(/being installed/);
+    expect(screen.getByRole("button", { name: "Prepare approval" })).toBeDisabled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("summarizes signed-in ChatGPT and reports missing template honestly", () => {
   const data: Setup = {
     ...setup,

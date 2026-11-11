@@ -133,6 +133,8 @@ fn main() -> std::process::ExitCode {
         }
     } else if args.first().is_some_and(|s| s == "pool") {
         pool::run(&args[1..])
+    } else if args == ["template", "ensure"] {
+        template::ensure()
     } else if let [verb, action, directory] = args.as_slice()
         && verb == "template"
         && action == "import"

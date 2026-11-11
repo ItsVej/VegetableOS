@@ -254,7 +254,8 @@ export function StartWork({
       queryFn: () =>
         request("GET", `/owner/nodes/${encodeURIComponent(n.node)}/start-work`) as Promise<Setup>,
       retry: false,
-      refetchInterval: 30000,
+      refetchInterval: (query) =>
+        query.state.data?.workspace_status?.state === "in progress" ? 5000 : 30000,
     })),
   });
   const approvals = useQuery({
@@ -396,8 +397,11 @@ export function StartWork({
                 {nodes[index]?.model ? ` · ${nodes[index].model}` : ""}
               </p>
             )}
-            {data.workspace_status?.state === "unavailable" && (
-              <p role="alert">{data.workspace_status.reason}</p>
+            {(data.workspace_status?.state === "unavailable" ||
+              data.workspace_status?.state === "in progress") && (
+              <p role={data.workspace_status.state === "in progress" ? "status" : "alert"}>
+                {data.workspace_status.reason}
+              </p>
             )}
             <label>
               Workspace name
@@ -596,7 +600,8 @@ export function StartWork({
                 data.defaults.size_gib < 1 ||
                 data.defaults.vcpu < 1 ||
                 data.defaults.memory_gib < 1 ||
-                data.workspace_status?.state === "unavailable"
+                data.workspace_status?.state === "unavailable" ||
+                data.workspace_status?.state === "in progress"
               }
               type="submit"
             >

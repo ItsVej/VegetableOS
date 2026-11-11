@@ -69,3 +69,4 @@ vegetableos-t3-edge.service
 vegetableos-update-health.service
 vegetableos-vej-export-broker.timer
 vegetableos-vej-export-node.timer
+vegetableos-workspace-template.service

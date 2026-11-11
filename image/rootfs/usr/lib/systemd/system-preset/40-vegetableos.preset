@@ -23,6 +23,7 @@ disable veg-publisher@.service
 enable vegetableos-adoption.service
 enable vegetableos-activation.service
 enable vegetableos-fleet-agent.service
+enable vegetableos-workspace-template.service
 enable vegetableos-adoption-config.service
 enable vegetableos-adoption-config.timer
 enable vegetableos-activation.path

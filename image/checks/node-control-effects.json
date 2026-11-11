@@ -26,8 +26,8 @@
       "sysctl_writes": []
     },
     "start-work-status": {
-      "writes": [],
-      "services": [],
+      "writes": ["/run/vegetableos/template-ensure.stamp"],
+      "services": ["start --no-block vegetableos-workspace-template.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
