@@ -229,7 +229,9 @@ export function ApprovalScreen({
   return (
     <Card>
       <CardHeader>
-        <span className="state-pill">
+        <span
+          className={`state-pill ${outcomeUnknown ? "state-awaiting" : done ? "state-online" : expired ? "state-offline" : "state-awaiting"}`}
+        >
           {outcomeUnknown
             ? "Result unconfirmed"
             : done

@@ -50,6 +50,14 @@ export function approvalQueueStatus(row: Queue[number], now: number): string {
   if (row?.expired || (op?.expires ?? Infinity) * 1000 <= now) return "Expired";
   return op?.expires ? `Pending · ${approvalTimeLeft(op.expires, now)}` : "Pending";
 }
+// Pill tone follows the state language from the Machines page: amber while a decision is open, grey when gone.
+export function approvalQueueStatusTone(row: Queue[number], now: number): string {
+  const status = approvalQueueStatus(row, now);
+  if (status === "Expired") return "state-offline";
+  if (status.includes("unconfirmed"))
+    return status.includes("Checked by you") ? "state-hub" : "state-awaiting";
+  return "state-awaiting";
+}
 export function Home({ area = "approvals" }: { area?: "approvals" | "machines" | "agents" | "safety" }) {
   const client = useQueryClient();
   const [now, setNow] = useState(Date.now);
@@ -269,7 +277,10 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
                         {row?.canonical?.operation?.node === "batch"
                           ? "Selected machines"
                           : machineName(row?.canonical?.operation?.node ?? "")}{" "}
-                        · <span className="state-pill">{approvalQueueStatus(row, now)}</span>
+                        ·{" "}
+                        <span className={`state-pill ${approvalQueueStatusTone(row, now)}`}>
+                          {approvalQueueStatus(row, now)}
+                        </span>
                       </small>
                     </span>
                   </Button>

@@ -659,48 +659,57 @@ export function StartWork({
         )}
       </section>
     ) : null;
+  const machineChoice =
+    nodes.length > 1 ? (
+      <label className="machine-choice">
+        Machine
+        <select
+          value={node ?? ""}
+          onChange={(e) => {
+            setSelected(e.target.value);
+            setStep("");
+          }}
+        >
+          {nodes.map((n) => (
+            <option key={n.node} value={n.node}>
+              {n.name || n.node}
+            </option>
+          ))}
+        </select>
+      </label>
+    ) : null;
   return (
     <div id="start-work">
       {data?.whole_machine && (
-        <p role="status">
-          Whole machine: {data.whole_machine}. Delete it before creating another workspace. If creation was
-          interrupted, inspect partial state on the node.
+        <p role="status" className="whole-machine-notice">
+          <Icon name="machines" />
+          <span>
+            Whole machine: {data.whole_machine}. Delete it before creating another workspace. If creation was
+            interrupted, inspect partial state on the node.
+          </span>
         </p>
       )}
-      {nodes.length > 1 && (
-        <label className="machine-choice">
-          Machine
-          <select
-            value={node ?? ""}
-            onChange={(e) => {
-              setSelected(e.target.value);
-              setStep("");
-            }}
-          >
-            {nodes.map((n) => (
-              <option key={n.node} value={n.node}>
-                {n.name || n.node}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      {compact && (
-        <div className="section-heading">
-          <button type="button" onClick={() => open("New workspace")}>
-            New workspace
-          </button>
-          {data && !(data.workspaces?.length ?? 0) ? (
-            <a href="/models">Manage models</a>
-          ) : (
-            <button type="button" onClick={() => open("Start workspace")}>
-              Start workspace
+      {compact ? (
+        <div className="start-work-bar">
+          {machineChoice}
+          <div className="start-work-actions">
+            <button type="button" className="setup-primary" onClick={() => open("New workspace")}>
+              New workspace
             </button>
-          )}
+            {data && !(data.workspaces?.length ?? 0) ? (
+              <a className="setup-secondary" href="/models">
+                Manage models
+              </a>
+            ) : (
+              <button type="button" className="setup-secondary" onClick={() => open("Start workspace")}>
+                Start workspace
+              </button>
+            )}
+          </div>
         </div>
-      )}
-      {!compact && (
+      ) : (
         <>
+          {machineChoice}
           <div className="section-heading">
             <h2>Start work</h2>
           </div>
@@ -714,7 +723,7 @@ export function StartWork({
         </>
       )}
       {!data?.defaults ? (
-        <p role="status">
+        <p role="status" className="setup-status-note">
           {machines.isPending || status[index]?.isPending
             ? "Checking setup…"
             : "Setup unavailable. Reconnect to the hub or provision a workspace pool on this machine."}

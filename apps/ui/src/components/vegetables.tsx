@@ -56,9 +56,9 @@ export function VegIcon({ name }: { name: string }) {
     broccoli: "m9 15-1 6h8l-1-6M7 14C0 15 1 7 6 7 5 1 12 1 13 5c5-4 10 2 7 6 5 5-4 9-7 4-3 4-6 3-6-1Z",
     mushroom: "M3 13a9 9 0 0 1 18 0H3Zm7 0-1 8h6l-1-8M7 9h.01M12 6h.01M16 10h.01",
   };
+  const safeName = (name || "").toLowerCase();
   const key =
-    Object.keys(paths).find((k) => name.toLowerCase().includes(k)) ??
-    (name.toLowerCase().includes("wheat") ? "corn" : "sprout");
+    Object.keys(paths).find((k) => safeName.includes(k)) ?? (safeName.includes("wheat") ? "corn" : "sprout");
   return (
     <svg className="ic veg-icon" viewBox="0 0 24 24" aria-hidden="true">
       <path d={paths[key]} />

@@ -13,10 +13,20 @@ import { type Machine, VegIcon } from "./vegetables";
 import { StatusPill } from "./workspace-status";
 
 const machineState = (state: string) => (state.toLowerCase() === "ready" ? "Online" : state);
+const stateClass = (state?: string) => {
+  if (!state) return "";
+  const s = state.toLowerCase();
+  if (s === "ready" || s === "online") return "state-online";
+  if (s === "offline") return "state-offline";
+  if (s === "awaiting approval" || s === "discovered") return "state-awaiting";
+  return `state-${s.replace(/\s+/g, "-")}`;
+};
 
-export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; welcome?: ReactNode }) {
-  const [selected, setSelected] = useState(() =>
-    location.hash.startsWith("#machine-") ? decodeURIComponent(location.hash.slice(9)) : "",
+export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fleetView?: boolean }) {
+  const [selected, setSelected] = useState<string>(() =>
+    typeof window !== "undefined" && location.hash.startsWith("#machine-")
+      ? decodeURIComponent(location.hash.slice(9))
+      : "",
   );
   const drawer = useRef<HTMLElement>(null);
   const opener = useRef<HTMLElement | null>(null);
@@ -68,25 +78,36 @@ export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; wel
         <div className="fleet-overview">
           <ul className="node-grid">
             {nodes.data?.map((n) => (
-              <li key={n.node} className={selected === n.node ? "selected" : undefined}>
-                <VegIcon name={n.name} />
-                <h3>{n.name || "Unnamed machine"}</h3>
-                {(hardwareName(n) || n.role === "hub") && (
-                  <p className="muted machine-hardware">
-                    {hardwareName(n)}
-                    {n.role === "hub" && <span className="state-pill">Hub</span>}
+              <li key={n.node} className={`machine-node-card ${selected === n.node ? "selected" : ""}`}>
+                <div className="card-top-row">
+                  <div className="card-icon-title">
+                    <VegIcon name={n.name} />
+                    <div className="card-heading-group">
+                      <div className="card-name-line">
+                        <h3>{n.name || "Unnamed machine"}</h3>
+                        {n.role === "hub" && <span className="state-pill state-hub">Hub</span>}
+                      </div>
+                      {hardwareName(n) && <p className="muted machine-hardware">{hardwareName(n)}</p>}
+                    </div>
+                  </div>
+                  <p className={`state-pill ${stateClass(n.state)}`}>
+                    <span className="state-dot" aria-hidden="true" />
+                    {machineState(n.state)}
                   </p>
-                )}
-                <p className="state-pill">{machineState(n.state)}</p>
-                <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
-                <button
-                  type="button"
-                  className="card-open"
-                  aria-expanded={selected === n.node}
-                  onClick={() => setSelected(selected === n.node ? "" : n.node)}
-                >
-                  View machine →
-                </button>
+                </div>
+                <div className="card-metrics-row">
+                  <MachineMeters node={n.node} onAlert={() => setSelected(n.node)} />
+                </div>
+                <div className="card-bottom-row">
+                  <button
+                    type="button"
+                    className="card-open"
+                    aria-expanded={selected === n.node}
+                    onClick={() => setSelected(selected === n.node ? "" : n.node)}
+                  >
+                    View machine →
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
@@ -120,27 +141,57 @@ export function Nodes({ fleetView = false, welcome }: { fleetView?: boolean; wel
             }}
           >
             <div className="sheet-handle" />
-            <div className="drawer-head">
-              <VegIcon name={nodes.data?.find((n) => n.node === selected)?.name ?? ""} />
-              <div>
-                <h2>{nodes.data?.find((n) => n.node === selected)?.name ?? "Machine"}</h2>
-
-                <span className="state-pill">
-                  {machineState(nodes.data?.find((n) => n.node === selected)?.state ?? "Unknown")}
-                </span>
-                <p className="muted">
-                  Seen {relativeTime(seen.data?.find((n) => n.node === selected)?.last_seen ?? 0)}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="drawer-close"
-                aria-label="Close machine details"
-                onClick={close}
-              >
-                <Icon name="close" />
-              </button>
-            </div>
+            {(() => {
+              const sel = Array.isArray(nodes.data) ? nodes.data.find((n) => n.node === selected) : undefined;
+              const lastSeen = Array.isArray(seen.data)
+                ? seen.data.find((n) => n.node === selected)?.last_seen
+                : undefined;
+              const seenText = !lastSeen || lastSeen <= 0 ? "First boot" : `Seen ${relativeTime(lastSeen)}`;
+              return (
+                <>
+                  <div className="drawer-head">
+                    <div className="drawer-icon-wrap">
+                      <VegIcon name={sel?.name ?? ""} />
+                    </div>
+                    <div className="drawer-title-col">
+                      <div className="drawer-title-row">
+                        <h2>{sel?.name ?? "Machine"}</h2>
+                        {sel?.role === "hub" && <span className="state-pill state-hub">Hub</span>}
+                      </div>
+                      <div className="drawer-status-meta">
+                        <span className={`state-pill ${stateClass(sel?.state)}`}>
+                          <span className="state-dot" aria-hidden="true" />
+                          {machineState(sel?.state ?? "Unknown")}
+                        </span>
+                        <span className="muted seen-stamp">{seenText}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="drawer-close"
+                      aria-label="Close machine details"
+                      onClick={close}
+                    >
+                      <Icon name="close" />
+                    </button>
+                  </div>
+                  {sel?.state === "Awaiting approval" && (
+                    <div className="drawer-approval-notice">
+                      <div className="notice-body">
+                        <strong>Awaiting Passkey Approval</strong>
+                        <p>
+                          This machine booted from installer media and is waiting for your signature before it
+                          can join your garden.
+                        </p>
+                        <button type="button" className="notice-action" onClick={close}>
+                          Review &amp; approve machine ↓
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
             <Workspaces key={selected} node={selected} />
             <MachineWork node={selected} />
             <MachineHealthDetails node={selected} />
@@ -224,30 +275,36 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
     : undefined;
   return (
     <div className="machine-meters">
-      <Gauge name="cpu_percent" points={metrics.data?.points ?? []} />
-      <Gauge name="memory_percent" points={metrics.data?.points ?? []} />
-      <Gauge name="pool_data_percent" points={metrics.data?.points ?? []} />
+      <div className="metrics-bars">
+        <Gauge name="cpu_percent" points={metrics.data?.points ?? []} />
+        <Gauge name="memory_percent" points={metrics.data?.points ?? []} />
+        <Gauge name="pool_data_percent" points={metrics.data?.points ?? []} />
+      </div>
       {Boolean(metrics.data?.active_alerts?.length) && (
-        <button type="button" onClick={onAlert}>
+        <button type="button" className="alert-badge-btn" onClick={onAlert}>
           Needs attention
         </button>
       )}
       {metrics.data?.points?.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
         <Gauge name="battery_percent" points={metrics.data.points} />
       )}
-      {whole && <p>Whole machine: {whole}</p>}
+      {whole && <p className="whole-machine-tag">Whole machine: {whole}</p>}
       <div className="machine-counts">
         {count !== undefined && (
-          <span>
+          <span className="count-pill">
             {count} {count === 1 ? "workspace" : "workspaces"}
           </span>
         )}
         {taskCount !== undefined && (
-          <span>
+          <span className="count-pill">
             {taskCount} {taskCount === 1 ? "task" : "tasks"}
           </span>
         )}
-        {Array.isArray(paused.data) && <span>{paused.data.length} paused</span>}
+        {Array.isArray(paused.data) && (
+          <span className={`count-pill ${paused.data.length ? "paused" : ""}`}>
+            {paused.data.length} paused
+          </span>
+        )}
       </div>
     </div>
   );
