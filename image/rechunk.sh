@@ -31,9 +31,17 @@ docker run --rm --network=none --mount "type=image,source=$image,target=/chunkah
         --threads 4 --compressed --tag "$output" > "$archive"
 loaded=$(docker load --input "$archive")
 printf '%s\n' "$loaded"
+loaded_id=""
 if id=$(printf '%s\n' "$loaded" | sed -n 's/^Loaded image ID: //p') && [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
-    docker tag "$id" "$output" 2>/dev/null || true
+    loaded_id="$id"
+elif tag=$(printf '%s\n' "$loaded" | sed -n 's/^Loaded image: //p') && [ -n "$tag" ]; then
+    loaded_id=$(docker images -q "$tag" 2>/dev/null | head -n 1 || true)
 fi
-if [[ "$output" != */* ]]; then
+if [ -n "$loaded_id" ]; then
+    docker tag "$loaded_id" "$output" 2>/dev/null || true
+    if [[ "$output" != */* ]]; then
+        docker tag "$loaded_id" "docker.io/library/$output" 2>/dev/null || true
+    fi
+elif [[ "$output" != */* ]]; then
     docker tag "$output" "docker.io/library/$output" 2>/dev/null || true
 fi
