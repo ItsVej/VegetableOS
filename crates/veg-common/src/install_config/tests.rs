@@ -81,6 +81,50 @@ fn complete_cloudflare_and_network() {
         .is_ok()
     );
 }
+
+#[test]
+fn target_force_flag_serialization_and_mutation() {
+    let largest: Target = toml::from_str(
+        r#"
+        version = 1
+        largest = "internal-ssd"
+        wipe = true
+        force = true
+        "#,
+    )
+    .unwrap();
+    assert!(largest.force());
+    let mut largest_default: Target = toml::from_str(
+        r#"
+        version = 1
+        largest = "internal-ssd"
+        wipe = true
+        "#,
+    )
+    .unwrap();
+    assert!(!largest_default.force());
+    largest_default.set_force(true);
+    assert!(largest_default.force());
+
+    let serial: Target = toml::from_str(
+        r#"
+        serial = "SAMSUNG-123"
+        force = true
+        "#,
+    )
+    .unwrap();
+    assert!(serial.force());
+
+    let rule: Target = toml::from_str(
+        r#"
+        rule = { bus = "nvme", min_size = 1073741824, max_size = 2147483648, model = "Test" }
+        wipe = true
+        force = true
+        "#,
+    )
+    .unwrap();
+    assert!(rule.force());
+}
 #[test]
 fn secrets_and_diagnostics_redact() {
     let secret: Secret = serde_json::from_str("\"FAKE-DO-NOT-DISPLAY\"").unwrap();

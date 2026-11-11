@@ -352,7 +352,7 @@ fn setup_hub_block_import_round_trips_into_fleet_media() {
         toml::to_string(&imported_hub).unwrap()
     );
     let output = dir.path().join("fleet.iso");
-    personalize(&source, &config, &output, true, Some(&block)).unwrap();
+    personalize(&source, &config, &output, true, Some(&block), false).unwrap();
     let mut file = File::open(output).unwrap();
     let partition = locate(&mut file).unwrap();
     assert_eq!(
@@ -370,6 +370,7 @@ fn setup_hub_block_import_round_trips_into_fleet_media() {
         &dir.path().join("fleet.iso"),
         true,
         Some(&block),
+        false,
     )
     .unwrap_err();
     assert_eq!(
@@ -386,6 +387,29 @@ fn setup_hub_block_import_round_trips_into_fleet_media() {
     fs::write(&block, "credentials_json = 'FAKE-DO-NOT-ECHO'").unwrap();
     let error = load_config(&config, Some(&block)).unwrap_err();
     assert!(!error.contains("FAKE-DO-NOT-ECHO"));
+}
+
+#[test]
+fn personalize_force_wipe_sets_target_force_flag() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("generic.iso");
+    fixture(&source);
+    let config = dir.path().join("single.toml");
+    let text = CONFIG.replace(
+        "target = \"blank\"",
+        "target = { version = 1, largest = \"internal-ssd\", wipe = true }",
+    );
+    fs::write(&config, text).unwrap();
+    let output = dir.path().join("forced.iso");
+    personalize(&source, &config, &output, false, None, true).unwrap();
+    let mut file = File::open(output).unwrap();
+    let partition = locate(&mut file).unwrap();
+    let read_back = read_config(&mut file, &partition).unwrap().unwrap();
+    let parsed = MediaConfig::parse(&read_back).unwrap();
+    match parsed {
+        MediaConfig::Single(c) => assert!(c.install.target.force()),
+        MediaConfig::Fleet(_) => panic!("expected single config"),
+    }
 }
 
 #[test]

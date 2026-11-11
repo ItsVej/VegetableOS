@@ -19,16 +19,21 @@ trap 'rm -f "$archive"' EXIT
 # Same chunkah path as Fedora's bootc-base-imagectl rechunk --chunkah, with
 # explicit Docker tagging after load. Preserve the image configuration;
 # discard only the two obsolete embedded-OSTree labels.
+runner="$builder"
+if ! docker image inspect "$builder" >/dev/null 2>&1; then
+    runner="$image"
+fi
 docker run --rm --network=none --mount "type=image,source=$image,target=/chunkah" \
     --env "CHUNKAH_CONFIG_STR=$config" \
-    "$builder" chunkah build --rootfs=/chunkah --prune=/sysroot/ \
+    "$runner" chunkah build --rootfs=/chunkah --prune=/sysroot/ \
         --label ostree.commit- --label ostree.final-diffid- \
         --annotation "org.opencontainers.image.version=$version" \
-        --threads 4 --compressed > "$archive"
-# Untagged OCI avoids Docker's inconsistent normalization of short OCI tag
-# annotations. Tag the single loaded manifest through Docker's own parser.
+        --threads 4 --compressed --tag "$output" > "$archive"
 loaded=$(docker load --input "$archive")
 printf '%s\n' "$loaded"
-id=$(printf '%s\n' "$loaded" | sed -n 's/^Loaded image ID: //p')
-[[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo 'Expected one loaded image ID' >&2; exit 1; }
-docker tag "$id" "$output"
+if id=$(printf '%s\n' "$loaded" | sed -n 's/^Loaded image ID: //p') && [[ "$id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+    docker tag "$id" "$output" 2>/dev/null || true
+fi
+if [[ "$output" != */* ]]; then
+    docker tag "$output" "docker.io/library/$output" 2>/dev/null || true
+fi

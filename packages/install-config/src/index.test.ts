@@ -40,9 +40,38 @@ describe("shared Rust browser parity contract", () => {
       try {
         parseConfig(s);
       } catch (e) {
-        expect(String(e)).not.toContain("SECRET");
+        expect((e as Error).message).not.toContain("SECRET");
       }
     }
+  });
+  it("accepts force wipe on targets", () => {
+    const largest = parseConfig(
+      fixture("vegos.toml").replace(
+        'target = "blank"',
+        'target = { version = 1, largest = "internal-ssd", wipe = true, force = true }',
+      ),
+    );
+    expect(largest.install.target).toEqual({
+      version: 1,
+      largest: "internal-ssd",
+      wipe: true,
+      force: true,
+    });
+    const serial = parseConfig(
+      fixture("vegos.toml").replace('target = "blank"', 'target = { serial = "DISK-123", force = true }'),
+    );
+    expect(serial.install.target).toEqual({
+      serial: "DISK-123",
+      force: true,
+    });
+    expect(() =>
+      parseConfig(
+        fixture("vegos.toml").replace(
+          'target = "blank"',
+          'target = { version = 1, largest = "internal-ssd", wipe = true, force = "yes" }',
+        ),
+      ),
+    ).toThrow(/Check target\.force/);
   });
   it("imports setup hub blocks and checks fleet binding", () => {
     const c = parseConfig(fixture("fleet-v2.toml"));

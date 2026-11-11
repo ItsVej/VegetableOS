@@ -43,7 +43,7 @@ fn save_config(path: &Path, text: &str) -> Result<(), String> {
         .map_err(|e| e.error.to_string())?;
     Ok(())
 }
-pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
+pub const USAGE: &str = "usage: veg iso personalize [--iso <generic>] [--config <vegos.toml>] [--hub-block <hub.toml>] [--out <personal> | --device <disk> [--erase ERASE]] [--fleet] [--plain] [--force-wipe] | veg iso inspect <iso> | veg iso scrub [--full] <device|iso>";
 #[cfg(test)]
 use veg_common::media::{BASIC_DATA, number};
 use veg_common::media::{Partition, locate, read_config};
@@ -202,14 +202,33 @@ pub(crate) fn setup_missing_hub(
         _ => Ok(None),
     }
 }
+fn apply_force_wipe(text: &str, force_wipe: bool) -> Result<Zeroizing<String>, String> {
+    if !force_wipe {
+        return Ok(Zeroizing::new(text.to_owned()));
+    }
+    let mut config = MediaConfig::parse(text)?;
+    match &mut config {
+        MediaConfig::Single(c) => c.install.target.set_force(true),
+        MediaConfig::Fleet(c) => c.fleet.install.target.set_force(true),
+    }
+    let encoded = match &config {
+        MediaConfig::Single(c) => toml::to_string(c),
+        MediaConfig::Fleet(c) => toml::to_string(c),
+    }
+    .map_err(|e| format!("cannot encode config: {e}"))?;
+    Ok(Zeroizing::new(encoded))
+}
+
 fn personalize(
     input: &Path,
     config: &Path,
     output: &Path,
     fleet: bool,
     hub: Option<&Path>,
+    force_wipe: bool,
 ) -> Result<(), String> {
-    let text = load_config(config, hub)?;
+    let raw_text = load_config(config, hub)?;
+    let text = apply_force_wipe(&raw_text, force_wipe)?;
     let is_fleet = matches!(MediaConfig::parse(&text)?, MediaConfig::Fleet(_));
     if fleet && !is_fleet {
         return Err("--fleet needs a version 2 config".into());
@@ -465,12 +484,29 @@ fn summary(c: &InstallConfig) -> String {
         c.machine.hostname,
         c.machine.role,
         c.owner.ssh_keys.len(),
-        match c.install.target {
+        match &c.install.target {
             veg_common::install_config::Target::Blank(_) => "blank",
-            veg_common::install_config::Target::Serial(_) => "serial",
-            veg_common::install_config::Target::Rule(_) => "rule (wipe)",
-            veg_common::install_config::Target::Largest(_) =>
-                "largest internal SSD (wipe; >=64 GiB; within 2% of largest is a tie; unplug external storage; Thunderbolt/USB4 devices abort)",
+            veg_common::install_config::Target::Serial(s) => {
+                if s.force {
+                    "serial (force wipe)"
+                } else {
+                    "serial"
+                }
+            }
+            veg_common::install_config::Target::Rule(r) => {
+                if r.force {
+                    "rule (wipe; force wipe)"
+                } else {
+                    "rule (wipe)"
+                }
+            }
+            veg_common::install_config::Target::Largest(l) => {
+                if l.force {
+                    "largest internal SSD (wipe; force wipe; >=64 GiB; within 2% of largest is a tie; unplug external storage; Thunderbolt/USB4 devices abort)"
+                } else {
+                    "largest internal SSD (wipe; >=64 GiB; within 2% of largest is a tie; unplug external storage; Thunderbolt/USB4 devices abort)"
+                }
+            }
         },
         c.network.wifi.is_some(),
         c.cloudflare.is_some(),
@@ -532,6 +568,7 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     }
     let plain = args[1..].iter().any(|arg| arg == "--plain");
     let fleet = args[1..].iter().any(|arg| arg == "--fleet");
+    let force_wipe = args[1..].iter().any(|arg| arg == "--force-wipe");
     if args[1..]
         .iter()
         .filter(|arg| arg.as_str() == "--plain")
@@ -548,10 +585,18 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     {
         return Err(USAGE.into());
     }
+    if args[1..]
+        .iter()
+        .filter(|arg| arg.as_str() == "--force-wipe")
+        .count()
+        > 1
+    {
+        return Err(USAGE.into());
+    }
     let (media_args, setup_args) = split_setup_args(&args[1..])?;
     let options: Vec<_> = media_args
         .iter()
-        .filter(|arg| !matches!(arg.as_str(), "--plain" | "--fleet"))
+        .filter(|arg| !matches!(arg.as_str(), "--plain" | "--fleet" | "--force-wipe"))
         .collect();
     let (mut iso, mut config, mut out, mut device, mut erase, mut hub) =
         (None, None, None, None, None, None);
@@ -622,16 +667,27 @@ fn run_inner(args: &[String]) -> Result<(), String> {
     }
     if let Some(config) = config {
         if let Some(device) = device {
-            let text = load_config(config, hub)?;
+            let raw_text = load_config(config, hub)?;
+            let text = apply_force_wipe(&raw_text, force_wipe)?;
             let is_fleet = matches!(MediaConfig::parse(&text)?, MediaConfig::Fleet(_));
             if fleet && !is_fleet {
                 return Err("--fleet needs a version 2 config".into());
             }
             device::personalize(iso.ok_or(USAGE)?, &text, device, erase.is_some())
         } else {
-            personalize(iso.ok_or(USAGE)?, config, out.ok_or(USAGE)?, fleet, hub)
+            personalize(
+                iso.ok_or(USAGE)?,
+                config,
+                out.ok_or(USAGE)?,
+                fleet,
+                hub,
+                force_wipe,
+            )
         }
     } else {
+        if force_wipe {
+            return Err("--force-wipe requires --config".into());
+        }
         wizard::run(iso, out, plain, fleet, device, erase.is_some(), &setup_args)
             .map_err(|e| e.to_string())
     }

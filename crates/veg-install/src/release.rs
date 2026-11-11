@@ -20,6 +20,11 @@ pub fn wipe_authorised(target: Option<&veg_common::install_config::Target>) -> b
     })
 }
 
+/// Target authorises force wiping despite inactive multi-device/RAID/LUKS signatures.
+pub fn force_authorised(target: Option<&veg_common::install_config::Target>) -> bool {
+    target.is_some_and(veg_common::install_config::Target::force)
+}
+
 fn read(path: &Path) -> Result<String, String> {
     fs::read_to_string(path).map_err(|e| format!("cannot inspect {}: {e}", path.display()))
 }
@@ -115,6 +120,7 @@ pub fn release(
     proc: &Path,
     disk: &str,
     wipe: bool,
+    force: bool,
     mut log: impl FnMut(&str),
     mut run: impl FnMut(&str, &[&str]) -> Result<String, String>,
 ) -> Result<(), String> {
@@ -194,9 +200,15 @@ pub fn release(
                 "crypto_LUKS" | "btrfs" | "zfs_member" | "bcache" | "drbd"
             ) || s.contains("raid")
         }) {
-            return Err(
-                "RAID or encrypted target storage or multi-device filesystem cannot be proved contained; refusing".into(),
-            );
+            if force {
+                log(&format!(
+                    "Multi-device, RAID or encrypted signature on /dev/{device}; force wipe authorised"
+                ));
+            } else {
+                return Err(
+                    "RAID or encrypted target storage or multi-device filesystem cannot be proved contained; refusing".into(),
+                );
+            }
         }
     }
     if !wipe && (!holders.is_empty() || !swaps.is_empty()) {
@@ -313,6 +325,7 @@ mod tests {
                 &self.dir.path().join("proc"),
                 &self.disk,
                 wipe,
+                false,
                 |_| {},
                 |cmd, args| {
                     if cmd == "pvs" {
@@ -478,6 +491,7 @@ mod tests {
                 &f.dir.path().join("proc"),
                 &f.disk,
                 true,
+                false,
                 |_| {},
                 |cmd, _| match cmd {
                     "pvs" => Ok(r#"{"report":[{"pv":[]}]}"#.into()),
@@ -526,6 +540,31 @@ mod tests {
             assert_eq!(wipe_authorised(Some(&target)), expected, "{json}");
         }
         assert!(!wipe_authorised(None)); // veg.disk or generic blank selection
+
+        for (json, expected) in [
+            (r#"{"serial":"S4UJNF0MC82269"}"#, false),
+            (r#"{"serial":"S4UJNF0MC82269","force":true}"#, true),
+            (
+                r#"{"version":1,"largest":"internal-ssd","wipe":true}"#,
+                false,
+            ),
+            (
+                r#"{"version":1,"largest":"internal-ssd","wipe":true,"force":true}"#,
+                true,
+            ),
+            (
+                r#"{"rule":{"bus":"sata","min_size":1,"max_size":2,"model":"disk"},"wipe":true}"#,
+                false,
+            ),
+            (
+                r#"{"rule":{"bus":"sata","min_size":1,"max_size":2,"model":"disk"},"wipe":true,"force":true}"#,
+                true,
+            ),
+        ] {
+            let target: Target = serde_json::from_str(json).unwrap();
+            assert_eq!(force_authorised(Some(&target)), expected, "{json}");
+        }
+        assert!(!force_authorised(None));
     }
 }
 
