@@ -8,8 +8,10 @@ import { MachineRecovery } from "./machine-recovery";
 import { relativeTime } from "./records";
 import { RepositoryBinding } from "./repository-binding";
 import { Icon } from "./shell";
-import type { Setup } from "./start-work";
+import { StartWork, type Setup } from "./start-work";
 import { type Machine, VegIcon } from "./vegetables";
+import { ActionMessages, useWorkspaceAction } from "./workspace-action";
+import { Button } from "./ui/button";
 import { StatusPill } from "./workspace-status";
 
 const machineState = (state: string) => (state.toLowerCase() === "ready" ? "Online" : state);
@@ -339,14 +341,25 @@ export function Workspaces({
   node,
   machine,
   headingLevel = 3,
+  newWorkspace = false,
+  createOpen = false,
+  onCreate,
+  onCloseCreate,
 }: {
   node: string;
   machine?: string;
   headingLevel?: 2 | 3;
+  newWorkspace?: boolean;
+  createOpen?: boolean;
+  onCreate?: () => void;
+  onCloseCreate?: () => void;
 }) {
   const machines = useMachines();
   const isHub = machines.data?.some((m) => m.node === node && m.role === "hub") === true;
   const headingId = useId();
+  const noticeId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const machineName = machine ?? node;
   const Heading = headingLevel === 2 ? "h2" : "h3";
   const WorkspaceHeading = headingLevel === 2 ? "h3" : "h4";
   const status = useQuery({
@@ -356,9 +369,53 @@ export function Workspaces({
     refetchInterval: 30000,
   });
   const data = status.data;
+  const wholeMachine = data?.whole_machine || null;
+  const header = newWorkspace ? (
+    <div className="machine-work-head">
+      <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
+      <Button
+        ref={triggerRef}
+        type="button"
+        variant="outline"
+        size="xs"
+        aria-expanded={createOpen}
+        aria-controls={`create-${node}`}
+        aria-label={`New workspace on ${machineName}`}
+        aria-disabled={wholeMachine ? true : undefined}
+        aria-describedby={wholeMachine ? noticeId : undefined}
+        onClick={() => {
+          if (wholeMachine) return;
+          onCreate?.();
+        }}
+      >
+        New workspace
+      </Button>
+    </div>
+  ) : (
+    <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
+  );
   return (
     <section className="machine-work workspace-list" aria-labelledby={headingId} key={node}>
-      <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
+      {header}
+      {wholeMachine && (
+        <p role="status" className="whole-machine-notice" id={noticeId}>
+          <Icon name="machines" />
+          <span>
+            Whole machine: {wholeMachine}. Delete it before creating another workspace. If creation was
+            interrupted, inspect partial state on the node.
+          </span>
+        </p>
+      )}
+      {createOpen && (
+        <StartWork
+          machine={isHub ? { node, name: machineName, role: "hub" } : { node, name: machineName }}
+          open
+          onClose={() => {
+            triggerRef.current?.focus();
+            onCloseCreate?.();
+          }}
+        />
+      )}
       {isHub &&
         data?.orphan_repository_bindings?.map((binding) => (
           <div key={binding.name} className="panel">
@@ -383,7 +440,12 @@ export function Workspaces({
                       {visibleText(workspace.name, true)}
                     </a>
                   </WorkspaceHeading>
-                  <StatusPill state={workspace.state} />
+                  <div className="workspace-card-side">
+                    <StatusPill state={workspace.state} />
+                    {workspace.state === "Stopped" && (
+                      <WorkspaceCardStart node={node} name={workspace.name} />
+                    )}
+                  </div>
                 </div>
                 <p className="workspace-card-meta">
                   {machine && <span>{machine}</span>}
@@ -398,9 +460,43 @@ export function Workspaces({
             ))}
           </ul>
         ) : (
-          <p className="help">No workspaces on this machine yet.</p>
+          <div className="workspace-empty">
+            <p className="help">No workspaces on this machine yet.</p>
+            {newWorkspace && (
+              <div className="workspace-empty-actions">
+                <Button type="button" onClick={() => onCreate?.()}>
+                  Create workspace
+                </Button>
+                {isHub && (
+                  <a className="setup-secondary" href="/models">
+                    Manage models
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
         ))}
     </section>
+  );
+}
+
+function WorkspaceCardStart({ node, name }: { node: string; name: string }) {
+  const action = useWorkspaceAction(node, name, "Stopped");
+  return (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        size="xs"
+        aria-label={action.accessibleLabel}
+        aria-busy={action.busy}
+        disabled={action.busy}
+        onClick={() => void action.run()}
+      >
+        {action.label}
+      </Button>
+      <ActionMessages message={action.message} failed={action.failed} />
+    </>
   );
 }
 

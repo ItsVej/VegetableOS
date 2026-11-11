@@ -13,7 +13,8 @@
       "!research",
       "!plans",
       "!target",
-      "!fixtures/releases"
+      "!fixtures/releases",
+      "!image/rootfs/etc/issue.d/*"
     ]
   },
   "formatter": {

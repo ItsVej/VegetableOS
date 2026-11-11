@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { WorkspacesOverview } from "./workspaces-overview";
 afterEach(() => {
   cleanup();
@@ -50,4 +50,55 @@ it("keeps reachable machines visible and links to workspace setup", async () => 
   expect(screen.getByRole("link", { name: "demo" })).toHaveAttribute("href", "/workspaces/one/demo/setup");
   expect(screen.getByText("Stopped")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Delete demo" })).toBeNull();
+});
+
+it("opens one create form at a time under the machine that owns it", async () => {
+  const fetcher = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () =>
+      url === "/owner/nodes"
+        ? [
+            { node: "one", name: "Carrot", state: "Ready" },
+            { node: "two", name: "Pea", state: "Ready" },
+          ]
+        : { workspaces: [], templates: {} },
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <WorkspacesOverview />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "New workspace on Pea" }));
+  expect(document.getElementById("create-two")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "New workspace on Carrot" }));
+  expect(document.getElementById("create-two")).toBeNull();
+  expect(document.getElementById("create-one")).not.toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  expect(document.getElementById("create-one")).toBeNull();
+});
+
+it("opens the hub's create form for an old GitHub callback", async () => {
+  const before = location.pathname + location.search + location.hash;
+  history.replaceState(null, "", "/workspaces?github_callback=1&state=public-state&code=public-code");
+  const fetcher = vi.fn(async () => ({
+    ok: true,
+    json: async () => [
+      { node: "hub", name: "Basil", state: "Ready", role: "hub" },
+      { node: "leaf", name: "Aubergine", state: "Ready" },
+    ],
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <WorkspacesOverview />
+      </QueryClientProvider>,
+    );
+    await vi.waitFor(() => expect(document.getElementById("create-hub")).not.toBeNull());
+    expect(document.getElementById("create-leaf")).toBeNull();
+  } finally {
+    history.replaceState(null, "", before);
+    vi.unstubAllGlobals();
+  }
 });

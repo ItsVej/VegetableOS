@@ -103,8 +103,8 @@ it("lists workspaces as cards that open the workspace page, including incomplete
   expect(screen.getByText("Running")).toBeVisible();
   expect(screen.getByText("64GiB")).toBeVisible();
   expect(screen.getByText("Incomplete")).toBeVisible();
-  // Cards never start, stop or delete; those live on the workspace page.
-  expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  // A stopped card starts inline; delete stays on the workspace page.
+  expect(screen.getByRole("button", { name: "Start workspace partial" })).toBeVisible();
 });
 
 it("shows listing unavailable when Incus cannot list workspaces", async () => {

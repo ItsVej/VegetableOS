@@ -683,7 +683,7 @@ it("consumes an old GitHub callback on Workspaces without a saved return path", 
   try {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <StartWork compact />
+        <StartWork machine={{ node: "hub", name: "Basil" }} open />
       </QueryClientProvider>,
     );
     await waitFor(() =>

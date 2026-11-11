@@ -2770,7 +2770,7 @@ input[type="checkbox"] {
   color: var(--primary-text);
   padding-block: 12px;
 }
-#start-work .whole-machine-notice {
+.whole-machine-notice {
   display: flex;
   align-items: flex-start;
   gap: 10px;
@@ -2782,45 +2782,13 @@ input[type="checkbox"] {
   padding: 12px 14px;
   margin: 0 0 12px;
 }
-#start-work .whole-machine-notice .ic {
+.whole-machine-notice .ic {
   width: 18px;
   height: 18px;
   flex-shrink: 0;
   margin-top: 1px;
 }
-#start-work .start-work-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  padding: 14px 16px;
-  background: var(--card);
-  border: 1px solid var(--border);
-  border-radius: 12px;
-  margin-bottom: 16px;
-}
-#start-work .start-work-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-#start-work .start-work-actions .setup-primary {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-}
-#start-work .start-work-actions .setup-primary:hover {
-  filter: brightness(1.05);
-}
-#start-work .start-work-actions .setup-secondary {
-  border-color: var(--border);
-}
-#start-work .start-work-actions .setup-secondary:hover {
-  background: var(--card-2);
-  color: var(--primary-text);
-  border-color: var(--border-strong);
-}
-#start-work .setup-status-note {
+.setup-status-note {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -4112,15 +4080,21 @@ button[data-slot="button"][data-size="icon-lg"] {
   background: none;
   margin-bottom: 32px;
 }
-.workspaces-overview .workspace-list > h2 {
+.machine-work-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.machine-work-head h2 {
   font-size: 14.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
   text-transform: none;
   color: var(--text);
-  margin-bottom: 12px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
 }
 .workspace-cards {
   display: grid;
@@ -4181,6 +4155,13 @@ button[data-slot="button"][data-size="icon-lg"] {
   font-size: var(--fs-sm);
   color: var(--text-2);
 }
+.workspace-card-side {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .workspace-card-open {
   display: inline-flex;
   align-items: center;
@@ -4197,9 +4178,21 @@ button[data-slot="button"][data-size="icon-lg"] {
 .workspace-card:hover .workspace-card-open .ic {
   transform: translateX(3px);
 }
-.workspaces-overview #start-work .section-heading {
-  justify-content: flex-start;
-  margin-bottom: 28px;
+.workspace-empty {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 20px;
+  border: 1px dashed var(--border);
+  border-radius: var(--r-panel);
+  background: color-mix(in srgb, var(--card) 55%, transparent);
+}
+.workspace-empty-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 @media (max-width: 960px) {

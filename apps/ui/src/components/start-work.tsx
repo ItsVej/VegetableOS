@@ -219,25 +219,34 @@ export function Checklist({
   );
 }
 export function StartWork({
-  compact = false,
   onNext,
+  machine,
+  open,
+  onClose,
 }: {
-  compact?: boolean;
   onNext?: (next: string) => void;
+  /** Fixed target machine: the component renders a single form panel instead of the machine picker. */
+  machine?: { node: string; name?: string; role?: string; model?: string };
+  open?: boolean;
+  onClose?: () => void;
 }) {
   const client = useQueryClient();
   const [selected, setSelected] = useState("");
+  const fixed = Boolean(machine);
   const [step, setStep] = useState(
     ["github_callback", "github_installed"].some((key) => new URLSearchParams(location.search).has(key))
       ? "Connect GitHub"
-      : "",
+      : fixed
+        ? "New workspace"
+        : "",
   );
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [wholeMachine, setWholeMachine] = useState(false);
   const [allocation, setAllocation] = useState<Setup["defaults"] | null>(null);
   const machines = useMachines();
-  const nodes = Array.isArray(machines.data) ? machines.data : [];
+  const nodes: { node: string; name?: string; role?: string; model?: string }[] =
+    fixed && machine ? [machine] : Array.isArray(machines.data) ? machines.data : [];
   const status = useQueries({
     queries: nodes.map((n) => ({
       queryKey: ["start-work", n.node],
@@ -272,6 +281,9 @@ export function StartWork({
   const returnFocus = useRef<HTMLElement | null>(null);
   const returnFocusLabel = useRef("");
   const panelHeading = useRef<HTMLHeadingElement>(null);
+  // Boolean: run the focus effect when the panel first appears, not on every 30s refetch.
+  const hasData = Boolean(data);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: focus must also fire when the panel first renders after setup data arrives
   useEffect(() => {
     if (step) panelHeading.current?.focus();
     else if (returnFocus.current?.isConnected) returnFocus.current.focus();
@@ -279,11 +291,11 @@ export function StartWork({
       [...document.querySelectorAll<HTMLButtonElement>("#start-work button")]
         .find((button) => button.textContent?.trim() === returnFocusLabel.current)
         ?.focus();
-  }, [step]);
+  }, [step, hasData]);
   useEffect(() => {
     if (data) onNext?.(setupProgress(data).complete ? "" : setupProgress(data).next);
   }, [data, onNext]);
-  const open = (s: string) => {
+  const openPanel = (s: string) => {
     returnFocus.current = document.activeElement as HTMLElement;
     returnFocusLabel.current = returnFocus.current.textContent?.trim() ?? "";
     setStep(s);
@@ -329,7 +341,7 @@ export function StartWork({
     }
   }
   const panel =
-    step && data ? (
+    step && data?.defaults ? (
       <section className="get-started" aria-label={step}>
         <div className="section-heading">
           <h3 ref={panelHeading} tabIndex={-1}>
@@ -339,12 +351,11 @@ export function StartWork({
                 ? "Workspace details"
                 : step}
           </h3>
-          {compact && (
+          {fixed && (
             <button
               type="button"
               onClick={() => {
-                setStep("");
-                returnFocus.current?.focus();
+                onClose?.();
               }}
             >
               Close
@@ -678,9 +689,10 @@ export function StartWork({
         </select>
       </label>
     ) : null;
+  if (fixed && !open) return null;
   return (
-    <div id="start-work">
-      {data?.whole_machine && (
+    <div id={fixed ? `create-${node}` : "start-work"}>
+      {!fixed && data?.whole_machine && (
         <p role="status" className="whole-machine-notice">
           <Icon name="machines" />
           <span>
@@ -689,25 +701,7 @@ export function StartWork({
           </span>
         </p>
       )}
-      {compact ? (
-        <div className="start-work-bar">
-          {machineChoice}
-          <div className="start-work-actions">
-            <button type="button" className="setup-primary" onClick={() => open("New workspace")}>
-              New workspace
-            </button>
-            {data && !(data.workspaces?.length ?? 0) ? (
-              <a className="setup-secondary" href="/models">
-                Manage models
-              </a>
-            ) : (
-              <button type="button" className="setup-secondary" onClick={() => open("Start workspace")}>
-                Start workspace
-              </button>
-            )}
-          </div>
-        </div>
-      ) : (
+      {!fixed && (
         <>
           {machineChoice}
           <div className="section-heading">
@@ -727,15 +721,16 @@ export function StartWork({
           {machines.isPending || status[index]?.isPending
             ? "Checking setup…"
             : "Setup unavailable. Reconnect to the hub or provision a workspace pool on this machine."}
-        </p>
-      ) : (
-        <>
-          {compact ? (
-            panel
-          ) : (
-            <Checklist data={data} action={open} onClose={() => setStep("")} active={step} panel={panel} />
+          {fixed && (
+            <button type="button" onClick={() => onClose?.()}>
+              Close
+            </button>
           )}
-        </>
+        </p>
+      ) : fixed ? (
+        panel
+      ) : (
+        <Checklist data={data} action={openPanel} onClose={() => setStep("")} active={step} panel={panel} />
       )}
     </div>
   );
