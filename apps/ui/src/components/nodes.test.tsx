@@ -169,7 +169,7 @@ it("names an interrupted whole-machine reservation on the machine card", async (
       <Nodes />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("Whole machine: partial")).toBeVisible();
+  expect(await screen.findByText("Workspace partial takes the whole machine")).toBeVisible();
 });
 
 it("shows paused work on the card before opening machine recovery", async () => {

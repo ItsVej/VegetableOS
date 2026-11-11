@@ -3020,6 +3020,7 @@ input[type="checkbox"] {
 }
 .workspace-mode:has(input:disabled) {
   cursor: not-allowed;
+  opacity: 0.5;
 }
 .workspace-mode small {
   display: block;
@@ -4095,6 +4096,21 @@ button[data-slot="button"][data-size="icon-lg"] {
   letter-spacing: -0.01em;
   text-transform: none;
   color: var(--text);
+}
+.machine-create-panel {
+  margin-block: 12px;
+}
+.machine-create-panel .get-started {
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-panel);
+  background: var(--card);
+}
+.machine-create-panel .section-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 1rem;
 }
 .workspace-cards {
   display: grid;

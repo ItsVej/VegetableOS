@@ -2,10 +2,11 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { ApiError, request } from "@/lib/api";
 import { useMachines } from "@/lib/machines";
+import { DesktopConnectionGuide } from "./desktop-connection-guide";
 import { GitHubConnect } from "./github-connect";
 import { Icon } from "./shell";
+import { Button } from "./ui/button";
 import { WorkspaceAction } from "./workspace-action";
-import { DesktopConnectionGuide } from "./desktop-connection-guide";
 
 type State = "not started" | "in progress" | "done" | "unavailable";
 type Step = { state: State; reason: string; approval_pending?: boolean; update_required?: boolean };
@@ -281,17 +282,23 @@ export function StartWork({
   const returnFocus = useRef<HTMLElement | null>(null);
   const returnFocusLabel = useRef("");
   const panelHeading = useRef<HTMLHeadingElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
   // Boolean: run the focus effect when the panel first appears, not on every 30s refetch.
   const hasData = Boolean(data);
   // biome-ignore lint/correctness/useExhaustiveDependencies: focus must also fire when the panel first renders after setup data arrives
   useEffect(() => {
-    if (step) panelHeading.current?.focus();
-    else if (returnFocus.current?.isConnected) returnFocus.current.focus();
+    if (step) {
+      if (fixed && step === "New workspace") {
+        nameInputRef.current?.focus();
+      } else {
+        panelHeading.current?.focus();
+      }
+    } else if (returnFocus.current?.isConnected) returnFocus.current.focus();
     else if (returnFocusLabel.current)
       [...document.querySelectorAll<HTMLButtonElement>("#start-work button")]
         .find((button) => button.textContent?.trim() === returnFocusLabel.current)
         ?.focus();
-  }, [step, hasData]);
+  }, [step, hasData, fixed]);
   useEffect(() => {
     if (data) onNext?.(setupProgress(data).complete ? "" : setupProgress(data).next);
   }, [data, onNext]);
@@ -348,18 +355,22 @@ export function StartWork({
             {step === "Connect ChatGPT"
               ? "Sign in to ChatGPT"
               : step === "New workspace"
-                ? "Workspace details"
+                ? fixed
+                  ? `New workspace on ${nodes[index]?.name ?? node}`
+                  : "Workspace details"
                 : step}
           </h3>
           {fixed && (
-            <button
+            <Button
               type="button"
+              variant="ghost"
+              size="xs"
               onClick={() => {
                 onClose?.();
               }}
             >
               Close
-            </button>
+            </Button>
           )}
         </div>
         {step === "New workspace" && message.startsWith("Ready") ? (
@@ -378,17 +389,20 @@ export function StartWork({
               void submit(e.currentTarget);
             }}
           >
-            <p className="workspace-machine">
-              Creating on <strong>{nodes[index]?.name || node}</strong>
-              {nodes[index]?.role === "hub" ? " · Hub" : ""}
-              {nodes[index]?.model ? ` · ${nodes[index].model}` : ""}
-            </p>
+            {!fixed && (
+              <p className="workspace-machine">
+                Creating on <strong>{nodes[index]?.name || node}</strong>
+                {nodes[index]?.role === "hub" ? " · Hub" : ""}
+                {nodes[index]?.model ? ` · ${nodes[index].model}` : ""}
+              </p>
+            )}
             {data.workspace_status?.state === "unavailable" && (
               <p role="alert">{data.workspace_status.reason}</p>
             )}
             <label>
               Workspace name
               <input
+                ref={nameInputRef}
                 placeholder="shop"
                 name="name"
                 required
@@ -691,13 +705,13 @@ export function StartWork({
     ) : null;
   if (fixed && !open) return null;
   return (
-    <div id={fixed ? `create-${node}` : "start-work"}>
+    <div id={fixed ? `create-${node}` : "start-work"} className={fixed ? "machine-create-panel" : ""}>
       {!fixed && data?.whole_machine && (
         <p role="status" className="whole-machine-notice">
-          <Icon name="machines" />
+          <Icon name="alert" />
           <span>
-            Whole machine: {data.whole_machine}. Delete it before creating another workspace. If creation was
-            interrupted, inspect partial state on the node.
+            Workspace {data.whole_machine} takes this whole machine. Delete it before creating another
+            workspace. If its creation was interrupted, inspect partial state on the node.
           </span>
         </p>
       )}
@@ -722,9 +736,9 @@ export function StartWork({
             ? "Checking setup…"
             : "Setup unavailable. Reconnect to the hub or provision a workspace pool on this machine."}
           {fixed && (
-            <button type="button" onClick={() => onClose?.()}>
+            <Button type="button" variant="ghost" size="xs" onClick={() => onClose?.()}>
               Close
-            </button>
+            </Button>
           )}
         </p>
       ) : fixed ? (

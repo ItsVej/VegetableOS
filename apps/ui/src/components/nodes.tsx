@@ -1,7 +1,7 @@
-import { visibleText } from "@/lib/approval";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
+import { visibleText } from "@/lib/approval";
 import { useMachines } from "@/lib/machines";
 import { Gauge } from "./machine-metrics";
 import { MachineRecovery } from "./machine-recovery";
@@ -9,9 +9,9 @@ import { relativeTime } from "./records";
 import { RepositoryBinding } from "./repository-binding";
 import { Icon } from "./shell";
 import { StartWork, type Setup } from "./start-work";
+import { Button } from "./ui/button";
 import { type Machine, VegIcon } from "./vegetables";
 import { ActionMessages, useWorkspaceAction } from "./workspace-action";
-import { Button } from "./ui/button";
 import { StatusPill } from "./workspace-status";
 
 const machineState = (state: string) => (state.toLowerCase() === "ready" ? "Online" : state);
@@ -290,7 +290,7 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
       {metrics.data?.points?.some((p) => Number.isFinite(p.metrics.battery_percent)) && (
         <Gauge name="battery_percent" points={metrics.data.points} />
       )}
-      {whole && <p className="whole-machine-tag">Whole machine: {whole}</p>}
+      {whole && <p className="whole-machine-tag">Workspace {whole} takes the whole machine</p>}
       <div className="machine-counts">
         {count !== undefined && (
           <span className="count-pill">
@@ -378,11 +378,13 @@ export function Workspaces({
         type="button"
         variant="outline"
         size="xs"
+        className={wholeMachine ? "opacity-50 pointer-events-none" : ""}
         aria-expanded={createOpen}
         aria-controls={`create-${node}`}
         aria-label={`New workspace on ${machineName}`}
         aria-disabled={wholeMachine ? true : undefined}
         aria-describedby={wholeMachine ? noticeId : undefined}
+        disabled={Boolean(wholeMachine)}
         onClick={() => {
           if (wholeMachine) return;
           onCreate?.();
@@ -399,10 +401,10 @@ export function Workspaces({
       {header}
       {wholeMachine && (
         <p role="status" className="whole-machine-notice" id={noticeId}>
-          <Icon name="machines" />
+          <Icon name="alert" />
           <span>
-            Whole machine: {wholeMachine}. Delete it before creating another workspace. If creation was
-            interrupted, inspect partial state on the node.
+            Workspace {wholeMachine} takes this whole machine. Delete it before creating another workspace. If
+            its creation was interrupted, inspect partial state on the node.
           </span>
         </p>
       )}
@@ -448,24 +450,23 @@ export function Workspaces({
                   </div>
                 </div>
                 <p className="workspace-card-meta">
-                  {machine && <span>{machine}</span>}
                   <span>{workspace.size || "Disk size unavailable"}</span>
                   {workspace.delete_blocked_reason && <span>Incomplete</span>}
                 </p>
                 <span className="workspace-card-open" aria-hidden="true">
-                  Open
+                  {workspace.state === "Stopped" ? "Setup" : "Open"}
                   <Icon name="arrow-right" />
                 </span>
               </li>
             ))}
           </ul>
-        ) : (
+        ) : createOpen ? null : (
           <div className="workspace-empty">
             <p className="help">No workspaces on this machine yet.</p>
             {newWorkspace && (
               <div className="workspace-empty-actions">
                 <Button type="button" onClick={() => onCreate?.()}>
-                  Create workspace
+                  New workspace
                 </Button>
                 {isHub && (
                   <a className="setup-secondary" href="/models">
@@ -491,7 +492,10 @@ function WorkspaceCardStart({ node, name }: { node: string; name: string }) {
         aria-label={action.accessibleLabel}
         aria-busy={action.busy}
         disabled={action.busy}
-        onClick={() => void action.run()}
+        onClick={(e) => {
+          e.stopPropagation();
+          void action.run();
+        }}
       >
         {action.label}
       </Button>
