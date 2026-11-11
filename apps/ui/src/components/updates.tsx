@@ -119,7 +119,11 @@ export function Updates() {
           </div>
           <div className="update-state">
             {row.error ? (
-              <p role="alert">{row.error}</p>
+              row.error === "unknown node" ? (
+                <span className="state-pill pending">Pending adoption</span>
+              ) : (
+                <p role="alert">{row.error}</p>
+              )
             ) : (
               row.result && (
                 <>

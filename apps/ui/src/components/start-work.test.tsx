@@ -683,7 +683,7 @@ it("consumes an old GitHub callback on Workspaces without a saved return path", 
   try {
     render(
       <QueryClientProvider client={new QueryClient()}>
-        <StartWork compact />
+        <StartWork machine={{ node: "hub", name: "Basil" }} open />
       </QueryClientProvider>,
     );
     await waitFor(() =>
@@ -782,7 +782,7 @@ it("names an interrupted whole-machine reservation and hides the option", async 
       <StartWork />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText(/Whole machine: partial/)).toBeVisible();
+  expect(await screen.findByText(/Workspace partial takes this whole machine/)).toBeVisible();
   fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
   expect(screen.queryByRole("radio", { name: /Single workspace/ })).toBeDisabled();
 });

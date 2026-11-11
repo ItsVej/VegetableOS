@@ -154,7 +154,11 @@ export function Adoption({ credentialId }: { credentialId: string }) {
               409: "Adoption refused: conflicting name, unavailable machine, or node rejection.",
             }[err.status] ?? err.message)
           : err instanceof Error
-            ? err.message
+            ? err.message.includes("timed out or was not allowed") ||
+              err.message.includes("w3.org") ||
+              err.name === "NotAllowedError"
+              ? "Passkey approval was cancelled or timed out. Please try again when ready."
+              : err.message
             : "Adoption refused.",
       );
     } finally {
@@ -399,30 +403,58 @@ export function Adoption({ credentialId }: { credentialId: string }) {
       </datalist>
       {rows.length > 1 && reviewButton}
       {batch && (
-        <div>
-          <h3>Review this batch</h3>
-          <p>
-            Exactly {Object.keys(batch.operation.parameters).length} selected machines. One passkey approval;
-            each node verifies it.
-          </p>
+        <div className="batch-review-card">
+          <div className="batch-review-header">
+            <h3>Review this batch</h3>
+            <p className="muted">
+              Exactly {Object.keys(batch.operation.parameters).length} selected machines. One passkey
+              approval; each node verifies it.
+            </p>
+          </div>
           {Object.entries(batch.machines).map(([fp, machine]) => (
-            <div key={fp}>
-              <h4>
-                {machine.name} · {machine.hostname}
-              </h4>
-              <p>
-                Model: {machine.model} · Disk serial: {machine.disk_serial}
-              </p>
-              <p>Fingerprint: {fp}</p>
-              <p>Owner SSH public keys: {machine.owner_ssh_keys.join("; ")}</p>
-              <p>
-                Approve this machine identity, hostname, certificates and owner SSH public keys. The hub
-                encrypts the full provisioning payload directly to the node. Hub-computed payload digest:{" "}
-                {batch.operation.parameters[fp]}
-              </p>
+            <div key={fp} className="batch-machine-entry">
+              <div className="batch-machine-header">
+                <div className="batch-title-group">
+                  <h4>{machine.name}</h4>
+                  <span className="hostname-pill">{machine.hostname}</span>
+                </div>
+                <div className="batch-specs-strip">
+                  <span className="spec-badge">
+                    <span className="spec-key">Model</span>
+                    <span className="spec-val">{machine.model}</span>
+                  </span>
+                  <span className="spec-badge">
+                    <span className="spec-key">Disk</span>
+                    <code className="spec-val">{machine.disk_serial}</code>
+                  </span>
+                </div>
+              </div>
+              <div className="batch-crypto-details">
+                <div className="crypto-item">
+                  <span className="crypto-label">Console Fingerprint</span>
+                  <code className="crypto-code break-all">{fp}</code>
+                </div>
+                {machine.owner_ssh_keys?.length > 0 && (
+                  <details className="key-details">
+                    <summary>Owner SSH public keys ({machine.owner_ssh_keys.length})</summary>
+                    <pre className="key-block break-all">{machine.owner_ssh_keys.join("\n")}</pre>
+                  </details>
+                )}
+                <div className="crypto-item digest-item">
+                  <p className="payload-approval-text">
+                    Approve this machine identity, hostname, certificates and owner SSH public keys. The hub
+                    encrypts the full provisioning payload directly to the node.
+                  </p>
+                  <div className="digest-row">
+                    <span className="crypto-label">Hub-computed payload digest</span>
+                    <code className="crypto-code break-all">{batch.operation.parameters[fp]}</code>
+                  </div>
+                </div>
+              </div>
             </div>
           ))}
           <Button
+            className="approve-passkey-button"
             disabled={busy || !ready}
             onClick={() =>
               run(async () => {

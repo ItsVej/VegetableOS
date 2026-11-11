@@ -1,4 +1,5 @@
 export function relativeTime(seconds: number) {
+  if (!seconds || seconds <= 0 || !Number.isFinite(seconds)) return "Not seen yet";
   const age = Math.max(0, Date.now() / 1000 - seconds);
   if (age < 60) return "just now";
   if (age < 3600) return `${Math.floor(age / 60)} min ago`;

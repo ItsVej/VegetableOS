@@ -16,7 +16,7 @@ export function Gauge({ name, points }: { name: string; points: Point[] }) {
     .map((p) => p.metrics[name])
     .filter((v): v is number => v !== undefined && Number.isFinite(v))
     .at(-1);
-  if (last === undefined) return <p>{labels[name] ?? name}: unavailable</p>;
+  if (last === undefined) return <p className="metric-unavailable">{labels[name] ?? name}: unavailable</p>;
   const battery = name === "battery_percent";
   return (
     <div className={`metric-card${battery && last <= 20 ? " attention" : ""}`}>
