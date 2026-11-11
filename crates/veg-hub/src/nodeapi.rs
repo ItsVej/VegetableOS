@@ -53,7 +53,9 @@ pub fn router(listener: Listener, principal: Principal, inbox: Arc<Mutex<Inbox>>
                 post(ledger).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
             )
             .route("/nodes/{id}/metrics", post(metrics))
-            .route("/nodes/{id}/requests", post(request)),
+            .route("/nodes/{id}/requests", post(request))
+            .route("/nodes/{id}/workspace-template", get(template_index))
+            .route("/nodes/{id}/workspace-template/{part}", get(template_part)),
         Listener::Owner => Router::new().route("/owner/status", get(owner_status)),
     };
     routes
@@ -142,6 +144,24 @@ async fn control(
 }
 async fn telemetry(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
     submit(c, id, body, false).await
+}
+async fn template_index(
+    State(c): State<Connection>,
+    Path(id): Path<String>,
+) -> axum::response::Response {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return axum::response::IntoResponse::into_response(StatusCode::FORBIDDEN);
+    }
+    crate::template_store::index().await
+}
+async fn template_part(
+    State(c): State<Connection>,
+    Path((id, part)): Path<(String, String)>,
+) -> axum::response::Response {
+    if !authz::permitted(c.listener, &c.principal, Route::Telemetry(&id)) {
+        return axum::response::IntoResponse::into_response(StatusCode::FORBIDDEN);
+    }
+    crate::template_store::part(part).await
 }
 async fn metrics(State(c): State<Connection>, Path(id): Path<String>, body: Bytes) -> StatusCode {
     if !authz::permitted(c.listener, &c.principal, Route::Metrics(&id)) {
@@ -703,5 +723,116 @@ mod monitoring_tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+    #[tokio::test]
+    #[allow(clippy::too_many_lines)] // One store covers auth, length, mismatch and symlink refusal.
+    async fn enrolled_node_downloads_its_template_and_others_are_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let alias = veg_common::template_store::ALIAS;
+        let disk_name = format!("{alias}.qcow2");
+        let meta_name = format!("{alias}.metadata.tar.xz");
+        fs::write(dir.path().join(&disk_name), b"disk").unwrap();
+        fs::write(dir.path().join(&meta_name), b"meta").unwrap();
+        let index = serde_json::json!({
+            "template_version": "3.6.1",
+            "artifacts": [
+                {"file": disk_name, "size_bytes": 4, "sha256": "a".repeat(64)},
+                {"file": meta_name, "size_bytes": 4, "sha256": "b".repeat(64)}
+            ]
+        })
+        .to_string();
+        fs::write(dir.path().join("artifacts.json"), &index).unwrap();
+        let store = dir.path().to_owned();
+        let get = |method: &str, uri: &str, principal: Principal| {
+            let store = store.clone();
+            let method = method.to_owned();
+            let uri = uri.to_owned();
+            async move {
+                crate::template_store::scope(store, async move {
+                    router(Listener::Node, principal, Arc::default())
+                        .oneshot(
+                            axum::http::Request::builder()
+                                .method(method.as_str())
+                                .uri(uri.as_str())
+                                .body(axum::body::Body::empty())
+                                .unwrap(),
+                        )
+                        .await
+                        .unwrap()
+                })
+                .await
+            }
+        };
+        let index_response = get(
+            "GET",
+            "/nodes/a/workspace-template",
+            Principal::Node("a".into()),
+        )
+        .await;
+        assert_eq!(index_response.status(), StatusCode::OK);
+        assert_eq!(
+            index_response
+                .headers()
+                .get("content-length")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            index.len().to_string()
+        );
+        let body = axum::body::to_bytes(index_response.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        assert_eq!(body, index);
+        let disk = get(
+            "GET",
+            "/nodes/a/workspace-template/disk",
+            Principal::Node("a".into()),
+        )
+        .await;
+        assert_eq!(
+            disk.headers()
+                .get("content-length")
+                .unwrap()
+                .to_str()
+                .unwrap(),
+            "4"
+        );
+        let disk_body = axum::body::to_bytes(disk.into_body(), 1024).await.unwrap();
+        assert_eq!(disk_body, "disk");
+        for principal in [
+            Principal::Anonymous,
+            Principal::Owner,
+            Principal::Node("b".into()),
+        ] {
+            let response = get("GET", "/nodes/a/workspace-template/disk", principal).await;
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+        let missing = get(
+            "GET",
+            "/nodes/a/workspace-template/qcow2",
+            Principal::Node("a".into()),
+        )
+        .await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        fs::write(dir.path().join(&disk_name), b"disks").unwrap();
+        let mismatched = get(
+            "GET",
+            "/nodes/a/workspace-template/disk",
+            Principal::Node("a".into()),
+        )
+        .await;
+        assert_eq!(mismatched.status(), StatusCode::NOT_FOUND);
+        fs::write(dir.path().join(&disk_name), b"disk").unwrap();
+        std::os::unix::fs::symlink(dir.path().join(&meta_name), dir.path().join("link")).unwrap();
+        fs::remove_file(dir.path().join(&disk_name)).unwrap();
+        std::os::unix::fs::symlink(dir.path().join(&meta_name), dir.path().join(&disk_name))
+            .unwrap();
+        let linked = get(
+            "GET",
+            "/nodes/a/workspace-template/disk",
+            Principal::Node("a".into()),
+        )
+        .await;
+        assert_eq!(linked.status(), StatusCode::NOT_FOUND);
     }
 }

@@ -148,7 +148,7 @@ pub(crate) fn command_output(
 }
 
 use serde_json::{Value, json};
-pub(crate) const TEMPLATE: &str = "ubuntu-26.04-3.6.1";
+pub(crate) const TEMPLATE: &str = veg_common::template_store::ALIAS;
 fn tap_name(project: &str) -> String {
     // IFNAMSIZ is 16 including NUL. Incus refuses a name already in use; a
     // truncated-digest collision fails creation rather than sharing a port.

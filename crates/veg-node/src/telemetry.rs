@@ -7,6 +7,7 @@ use std::{
     fs,
     io::{Read, Write},
     net::TcpStream,
+    os::unix::fs::OpenOptionsExt,
     path::Path,
     sync::{Arc, Mutex},
     time::Duration,
@@ -36,15 +37,23 @@ pub(crate) fn hub_addresses() -> Result<Vec<std::net::SocketAddr>, String> {
 }
 
 fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, String> {
+    let body = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    if body.len() > 8 * 1024 * 1024 {
+        return Err("telemetry exceeds ingress bound".into());
+    }
+    let (mut stream, node_id) = connect(Duration::from_secs(3))?;
+    write!(stream,"POST /nodes/{node_id}/{route} HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",body.len()).map_err(|e|e.to_string())?;
+    stream.write_all(&body).map_err(|e| e.to_string())?;
+    receive(&mut stream)
+}
+fn connect(
+    read_timeout: Duration,
+) -> Result<(StreamOwned<ClientConnection, TcpStream>, String), String> {
     let path = Path::new("/var/lib/vegetableos/tls/local.json");
     crate::init::safe_path(path)?;
     let tls: veg_common::tls::FleetTls =
         serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
-    let body = serde_json::to_vec(value).map_err(|e| e.to_string())?;
-    if body.len() > 8 * 1024 * 1024 {
-        return Err("telemetry exceeds ingress bound".into());
-    }
     let mut roots = RootCertStore::empty();
     roots
         .add(tls.ca.clone().into())
@@ -60,7 +69,7 @@ fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, Str
             )
             .map_err(|e| e.to_string())?;
     let config = Arc::new(config);
-    let mut stream = cached_connection(
+    let stream = cached_connection(
         &HUB,
         || {
             let addresses =
@@ -75,7 +84,7 @@ fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, Str
             let socket = TcpStream::connect_timeout(&address, Duration::from_secs(3))
                 .map_err(|_| "hub unavailable")?;
             socket
-                .set_read_timeout(Some(Duration::from_secs(3)))
+                .set_read_timeout(Some(read_timeout))
                 .map_err(|e| e.to_string())?;
             socket
                 .set_write_timeout(Some(Duration::from_secs(3)))
@@ -95,9 +104,140 @@ fn send(route: &str, value: &serde_json::Value) -> Result<serde_json::Value, Str
             Ok(stream)
         },
     )?;
-    write!(stream,"POST /nodes/{}/{route} HTTP/1.1\r\nHost: veg-hub.local\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",tls.node_id,body.len()).map_err(|e|e.to_string())?;
-    stream.write_all(&body).map_err(|e| e.to_string())?;
-    receive(&mut stream)
+    Ok((stream, tls.node_id.clone()))
+}
+/// Template index only. This is a separate GET: `receive` stays capped at 1 MiB.
+pub(crate) fn get(route: &str, limit: usize) -> Result<Vec<u8>, String> {
+    if route != "workspace-template" {
+        return Err("unknown template route".into());
+    }
+    let (mut stream, node_id) = connect(Duration::from_secs(120))?;
+    write_get(&mut stream, &node_id, route)?;
+    let length = content_length(&read_head(&mut stream)?)?;
+    let limit = u64::try_from(limit).map_err(|_| "template index too large")?;
+    if length > limit {
+        return Err("template index too large".into());
+    }
+    let mut bytes = vec![0; usize::try_from(length).map_err(|_| "template index too large")?];
+    stream
+        .read_exact(&mut bytes)
+        .map_err(|_| "incomplete hub response")?;
+    Ok(bytes)
+}
+/// Stream one template part to `path` and keep it only when the size and hash match.
+pub(crate) fn get_file(route: &str, path: &Path, size: u64, sha256: &str) -> Result<(), String> {
+    if !matches!(
+        route,
+        "workspace-template/metadata" | "workspace-template/disk"
+    ) || size == 0
+        || size > veg_common::template_store::MAX_DISK
+        || sha256.len() != 64
+    {
+        return Err("template artifact size or hash is invalid".into());
+    }
+    let (mut stream, node_id) = connect(Duration::from_secs(120))?;
+    write_get(&mut stream, &node_id, route)?;
+    if content_length(&read_head(&mut stream)?)? != size {
+        return Err("template artifact size mismatch".into());
+    }
+    let mut output = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|_| "cannot stage template artifact")?;
+    let saved = (|| {
+        write_hashed(&mut stream, &mut output, size, sha256)?;
+        output
+            .sync_all()
+            .map_err(|_| "cannot stage template artifact".to_owned())
+    })();
+    if saved.is_err() {
+        let _ = fs::remove_file(path);
+    }
+    saved
+}
+fn write_get(stream: &mut impl Write, node_id: &str, route: &str) -> Result<(), String> {
+    write!(
+        stream,
+        "GET /nodes/{node_id}/{route} HTTP/1.1\r\nHost: veg-hub.local\r\nConnection: close\r\n\r\n"
+    )
+    .map_err(|_| "hub unavailable".to_owned())
+}
+fn read_head(stream: &mut impl Read) -> Result<Vec<u8>, String> {
+    let mut header = Vec::new();
+    while !header.ends_with(b"\r\n\r\n") {
+        let mut byte = [0];
+        stream
+            .read_exact(&mut byte)
+            .map_err(|_| "incomplete hub response")?;
+        header.push(byte[0]);
+        if header.len() > 8192 {
+            return Err("hub response header too large".into());
+        }
+    }
+    Ok(header)
+}
+fn content_length(header: &[u8]) -> Result<u64, String> {
+    if !header.starts_with(b"HTTP/1.1 200 ") {
+        return Err("workspace template is not available from the hub".into());
+    }
+    let text = String::from_utf8(header.to_vec()).map_err(|_| "invalid HTTP header")?;
+    let mut length = None;
+    for line in text.lines() {
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            return Err("workspace template is not available from the hub".into());
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            if length.is_some() {
+                return Err("workspace template is not available from the hub".into());
+            }
+            length = Some(
+                value
+                    .trim()
+                    .parse::<u64>()
+                    .map_err(|_| "workspace template is not available from the hub")?,
+            );
+        }
+    }
+    length.ok_or_else(|| "workspace template is not available from the hub".into())
+}
+fn write_hashed(
+    stream: &mut impl Read,
+    output: &mut impl Write,
+    size: u64,
+    sha256: &str,
+) -> Result<(), String> {
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut got = 0u64;
+    let mut buffer = [0; 8192];
+    while got < size {
+        let want = usize::try_from(size - got)
+            .unwrap_or(buffer.len())
+            .min(buffer.len());
+        let n = stream
+            .read(&mut buffer[..want])
+            .map_err(|_| "incomplete hub response")?;
+        if n == 0 {
+            return Err("incomplete hub response".into());
+        }
+        output
+            .write_all(&buffer[..n])
+            .map_err(|_| "cannot stage template artifact")?;
+        digest.update(&buffer[..n]);
+        got += u64::try_from(n).map_err(|_| "incomplete hub response")?;
+    }
+    output
+        .flush()
+        .map_err(|_| "cannot stage template artifact")?;
+    if veg_common::identity::hex(digest.finish().as_ref()) == sha256 {
+        Ok(())
+    } else {
+        Err("template artifact sha256 mismatch".into())
+    }
 }
 fn receive(stream: &mut impl Read) -> Result<serde_json::Value, String> {
     let mut header = Vec::new();
@@ -599,5 +739,34 @@ mod tests {
             }))["error"],
             "outcome unknown; do not automatically retry"
         );
+    }
+    #[test]
+    fn template_download_requires_one_content_length_and_refuses_chunked() {
+        assert_eq!(
+            content_length(b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n").unwrap(),
+            4
+        );
+        for header in [
+            &b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 4\r\n\r\n"[..],
+            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
+            b"HTTP/1.1 302 Found\r\nLocation: https://example\r\nContent-Length: 0\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nContent-Length: 5\r\n\r\n",
+            b"HTTP/1.1 200 OK\r\n\r\n",
+        ] {
+            assert!(content_length(header).is_err());
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("part");
+        let mut input = &b"disk"[..];
+        let mut output = fs::File::create(&path).unwrap();
+        write_hashed(
+            &mut input,
+            &mut output,
+            4,
+            &veg_common::identity::digest_hex(b"disk"),
+        )
+        .unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"disk");
+        assert!(write_hashed(&mut &b"disk"[..], &mut output, 4, &"a".repeat(64)).is_err());
     }
 }

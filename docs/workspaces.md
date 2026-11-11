@@ -567,21 +567,29 @@ approved ingress. This boot gate grants no new task or owner authorization.
 
 ## Install the workspace template
 
-The generic image currently does not include the workspace template. Build it
-with the [template builder](../templates/ubuntu-26.04/README.md), then transfer the
-build directory containing `artifacts.json`, the qcow2 disk and metadata archive
-to the node. As root on that node, run:
+The generic image does not include the workspace VM disk. The hub keeps a
+root-owned copy under `/var/lib/vegetableos-hub/workspace-template` that the hub
+process can read. After `ubuntu-26.04-3.6.1` is imported on the hub, that machine
+publishes the copy. Every other machine downloads it over the existing node TLS
+channel, checks each file's size and SHA-256, and imports it into its own Incus
+store. `vegetableos-workspace-template.service` does this at boot. Opening
+workspace creation in Canopy starts the same install when it is not already running.
+
+Import once on the hub, from a trusted local build:
 
 ```sh
 sudo veg-node template import /path/to/template-build
 ```
 
-This checks the version against the node's supported `ubuntu-26.04-3.6.1`, verifies
-both files' exact sizes and SHA-256 hashes, and imports metadata and disk into
-Incus with that alias. The manifest provides integrity checking, not authenticity:
-use artifacts from your trusted local build. Distribution through signed releases
-is future work. Canopy reports a missing template before preparing workspace
-approval; import it on each machine where workspaces will be created.
+The import checks the version against `ubuntu-26.04-3.6.1`, verifies both files'
+exact sizes and SHA-256 hashes, and imports metadata and disk into local Incus
+with that alias. The manifest is an integrity check, not a release signature.
+The enrolled hub is the distributor. Signed release distribution of these bytes
+is still separate: a workspace package refresh accepts only the signed Incus
+fingerprint, and it still does not download the disk. A running image picks up
+this install path on the next VegetableOS update. Canopy reports a missing
+template, and shows the install while it is running, before preparing workspace
+approval.
 
 ## Workspace command access
 

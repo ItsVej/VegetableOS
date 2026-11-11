@@ -52,9 +52,10 @@ release's signed workspace template. Format 3 adds an optional-in-older-formats
 `digest` (`sha256:…`); formats 1 and 2 remain verifiable and report that no
 workspace template is available. Pass a JSON object with these two fields to `cargo xtask release manifest` or
 `publish` with `--workspace-template PATH` to include it before signing.
-Import that exact image locally on each node
-before refreshing; the update never follows an image alias or downloads through
-a new guest egress route. The template version must match the node's supported
+Member machines install the hub's imported copy of this alias automatically and
+check its size and SHA-256. Refresh still requires that copy's Incus fingerprint
+to match the signed digest. Import the signed image on the hub before refreshing;
+the update never follows an image alias or downloads through a guest egress route. The template version must match the node's supported
 configuration version; update VegetableOS first when necessary. Template 3.6.1
 refreshes existing 3.2.0, 3.3.0, 3.4.0, 3.5.0, 3.5.1 and 3.6.0 workspaces through this path once the node supports
 `ubuntu-26.04-3.6.1` and that exact signed fingerprint is imported. This installs

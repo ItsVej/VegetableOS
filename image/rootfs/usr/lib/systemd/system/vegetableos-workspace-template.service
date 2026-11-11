@@ -1,0 +1,16 @@
+[Unit]
+Description=Install the workspace template from the hub
+ConditionKernelCommandLine=!veg.install
+ConditionPathExists=/var/lib/vegetableos/tls/local.json
+After=network-online.target vegetableos-incus-boot.service vegetableos-fleet-agent.service vegetableos-hub.service
+Wants=network-online.target vegetableos-incus-boot.service
+
+[Service]
+Type=oneshot
+User=root
+ExecStart=/usr/bin/veg-node template ensure
+TimeoutStartSec=90min
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
