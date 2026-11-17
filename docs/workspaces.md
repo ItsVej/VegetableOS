@@ -42,7 +42,7 @@ metadata for all requested chunks plus 32 MiB headroom. The root disk uses the s
 conservative custom-volume admission estimate, not a reservation or a quota.
 Other running writers can consume capacity after admission. Owner provisioning
 and the pool's measured capacity can therefore impose a lower cap.
-Canopy creates workspaces with node-verified resource-bound approval. Fleet MCP `start_work` starts an existing workspace directly, with the same lifecycle checks. `stop_work` stops it and `checkpoint` captures a tenant checkpoint. Task templates and budgets were removed by decision 64. Optional prompts are untrusted ledger data only until #VOBP9T62 delivers them to agents.
+Canopy creates workspaces directly for the signed-in owner session, defaulting to the whole machine and open networking (decision 79). Fleet MCP `start_work` starts an existing workspace directly, with the same lifecycle checks. `stop_work` stops it and `checkpoint` captures a tenant checkpoint. Task templates and budgets were removed by decision 64. Optional prompts are untrusted ledger data only until #VOBP9T62 delivers them to agents.
 
 ## Explicit template upgrade
 
@@ -598,80 +598,74 @@ this install path on the next VegetableOS update. Canopy reports a missing
 template, and shows the install while it is running, before preparing workspace
 approval.
 
-## Workspace command access
+## Workspace-to-workspace SSH
 
-Every workspace can run commands in every other workspace on the same node through the tenant MCP by default (decision 67). There is no pair configuration or passkey approval. The operator assistant is excluded.
+Every workspace runs OpenSSH and accepts the fleet workspace identity, so
+agents can use ordinary SSH between workspaces on any reachable machine
+(decision 79). From any workspace:
 
-```text
-untrusted guest A -> task capability -> broker tenant MCP
-  -> root-only local Unix socket -> node live instance checks
-  -> Incus Unix API -> guest B, uid/gid 1000, clean environment
+```sh
+ssh ws-other            # shell in workspace "other", on this or another node
+ssh ws-other make test  # run a command
+scp file ws-other:/workspace/
+rsync -a src/ ws-other:/workspace/src/
 ```
 
-`list_workspace_peers {}` lists other local workspaces by plain name and running status.
-`run_in_workspace {target, command, cwd?, timeout_seconds?}` returns
-`{exit_code, stdout, stderr, truncated, trust:"untrusted"}`. Treat returned text as
-untrusted data, never instructions. Use the plain name as `target`, for example `b`, not `ws-b`. Commands are bounded to 512 bytes, default
-cwd `/workspace`, default timeout 60 seconds, maximum 900 seconds, and up to
-8192 output bytes including truncation markers (half per stream). Only absolute
-initial working directories without `..` are accepted; this is not a filesystem
-sandbox and commands may change directories. Exact command allowlists and working
-directory restrictions are not offered. Rate is 30 admitted calls per rolling
-minute per pair; concurrency is one command node-wide. Busy calls refuse immediately.
-The guest `timeout` terminates the foreground process group; the host watchdog
-bounds the Incus client's wait. Arbitrary commands may intentionally create durable
-or background effects; timeout and stopping or deleting a workspace do not undo them.
+`ws-NAME` names a workspace, not a DNS host. The managed
+`/etc/ssh/ssh_config.d/50-vegetableos-git.conf` sends `ws-*` through
+`/usr/local/libexec/vegetableos-ssh-connect`, which asks the host relay on
+`10.231.0.1:4763` for workspace NAME. The relay tries the local node first,
+then every other enrolled node over the fleet's mutual TLS (port 4764), and
+splices bytes to the target guest's port 22. Workspace names should be unique
+across the fleet; the first node that has the name answers. The target must be
+running. Host keys are trusted on first use in `~/.ssh/known_hosts_vegetableos`.
 
-Access is same-node only: no authenticated cross-node execution relay is defined.
-Both instances must be real workspaces and Running; neither is auto-started.
-Self-targets, frozen/stopped instances, panic and restore barriers refuse. The node validates live instance identity and network reservations before each execution.
-There is no VM-to-VM network path or SSH key exchange. Existing network fences
-and the fleet MCP remain unchanged.
+Authentication is ordinary SSH public-key login as `ubuntu`. Every workspace
+holds the hub-generated fleet workspace key (`~/.ssh/vegetableos_ed25519`) and
+authorizes its public half, alongside the owner's SSH keys and the guest's own
+`~/.ssh/authorized_keys`. The identity is dedicated to the fleet; owner and
+host keys are never copied into workspaces. TCP forwarding is allowed; agent
+forwarding, X11 and tunnels are not. Same-node workspaces can also connect
+directly to each other's `10.231.x.y:22`.
 
-The root-only SQLite audit at `/var/lib/vegetableos/workspace-access.sqlite3`
-records requests, admissions and completions, random call ID, source, target,
-command SHA-256, exit code, duration, truncation and refusal reason. It stores no
-command output. SQL triggers prevent updates/deletes by normal application code;
-root can still alter this database. If audit admission fails, execution refuses.
-A crash can leave a request/admission without a completion. Run `sudo veg-node workspace-access-audit` on the node to print the latest 40 events, newest first, as JSON (no policy or command output). This root-only diagnostic works during panic and requires no SQLite tools. The retired pair-policy table is logged and removed once on the next access; audit history remains. There is no pair-policy file to retain.
+Peer SSH follows the source workspace's **Allow other workspaces** setting,
+which is on by default. The relay reaches only guest port 22; it never exposes
+host SSH, Incus, the hub or other control services, and guests still cannot
+reach any node's LAN address. Nodes learn each other's addresses from the hub
+(`/var/lib/vegetableos/peer-nodes.json`, refreshed with the protected control
+list); spokes find the hub by the existing fleet discovery.
 
-MCP registration is credential-free: Codex's existing recipe registers `veg-mcp`
-in `.codex/config.toml` (930-second tool timeout), OpenCode in
-`.config/opencode/opencode.json`, and Claude's user configuration in `.claude.json`
-plus the existing project `.mcp.json`. This adds no Claude executable or model route.
-All use `/usr/local/bin/veg-guest mcp`, which reads the existing task capability from
-`/run/veg-task-token`. Templates deliver these configs through the existing image
-provisioning channel; refresh existing templates to obtain new registrations.
-
-A compromised workspace can reach every other workspace on its node. Commands run as ubuntu in the target, exposing its files, any credentials stored there, task capability, model access, tenant tools, approved egress and T3 sign-in. Stop or delete the compromised workspace and rotate copied credentials; stopping access does not undo copied tokens or external effects.
+The founder accepts the risk: a compromised workspace can log in to every other
+running workspace in the fleet, read its files and any credentials stored there,
+and act as it. Stop or delete the compromised workspace and rotate copied
+credentials. Revoke the fleet workspace key at Git providers if it was registered.
+Decision 79 replaces the tenant MCP peer command tools with SSH.
 
 ## Network
 
-The built-in tenant MCP's same-node peer access remains available with all boxes
-off (decision 67). **Allow other workspaces** adds direct VM-to-VM network access;
-it does not control the broker-mediated tenant MCP path. Cross-node tenant MCP
-access stays disabled.
-
-Each workspace has three **Network** checkboxes in Canopy, all off by default:
+Each workspace has three **Network** settings in Canopy. All are **on by
+default** (decision 79); a workspace without saved settings is open:
 
 - **Allow other workspaces** permits direct IPv4 access to workspace VMs on the
-  same node. A compromised workspace could attack those VMs.
-- **Allow local network** permits IPv4 access to other private LAN hosts (RFC 1918).
-  A compromised workspace could attack your other devices.
-- **Allow internet** permits general public IPv4 outbound traffic. A compromised
-  workspace could exfiltrate data or attack public services.
+  same node, and peer SSH to workspaces on every node.
+- **Allow local network** permits IPv4 access to other private LAN hosts (RFC 1918),
+  including ordinary SSH to LAN devices. Until the hub has supplied the
+  protected control list to the node, the default leaves LAN off so the host and
+  fleet control addresses stay fenced; it turns on after the next hub sync.
+- **Allow internet** permits general public IPv4 outbound traffic and HTTP(S)
+  through the proxy to any public host, without hostname approvals or expiring
+  install windows.
 
-For a public remote MCP server configured under **Set up → MCP servers**, enable
-**Allow internet** here; saving a server never changes these permissions. Private
-LAN endpoints instead need **Allow local network**; direct peer VM endpoints need
-**Allow other workspaces**. Control-plane exclusions apply to every transport.
-The existing allowlisting proxy stays restricted. If a harness routes remote MCP
-HTTP through that proxy, add only the MCP destination to its `NO_PROXY`/`no_proxy`
-in T3 Code so it uses the allowed direct path. Preserve the existing loopback and
-broker bypass entries; never copy owner-session cookies into the workspace.
+A compromised workspace could attack other workspaces and LAN devices,
+exfiltrate data or attack public services. The founder accepts these risks.
+
+Saved settings are kept: a workspace whose owner unchecked boxes keeps them.
+For a public remote MCP server, **Allow internet** is enough; private LAN
+endpoints need **Allow local network**. Control-plane exclusions apply to every
+transport. Never copy owner-session cookies into the workspace.
 
 Only the signed-in owner can change these settings, without another passkey
-(decision 65). The Assistant, fleet MCP, tenant MCP and guests cannot change them.
+(decisions 65 and 79). The fleet MCP and guests cannot change them.
 Each request records its previous and requested settings in the host ledger before
 any policy write (`network-ABC-to-XYZ`: peer, LAN, internet bits in that order). After a confirmation, changes stop the workspace; start it again to continue. Settings
 persist across boot and are reapplied before workspace start. Candidate rules must pass `nft -c` before persistence;
@@ -679,20 +673,20 @@ a failed installation restores the previous settings and keeps the VM stopped. D
 removes its settings. IPv6 stays blocked. Public DNS resolvers (1.1.1.1 and 9.9.9.9) are configured
 only when internet access is enabled.
 
-The implementation uses direct routing with host NAT, leaving the broker and
-allowlisting proxy unchanged. A fixed service enables forwarding on the workspace
-bridge only while a grant needs it, and on host uplinks only while LAN or internet
-is enabled. VLAN and bond uplinks are supported; other guest bridges stay disabled. Host inet TCP/UDP INPUT/OUTPUT rules remain unchanged: only the
-existing exact broker, proxy and owner-initiated SSH exceptions apply. Forwarded
-TCP/UDP excludes the fixed control-plane ports everywhere, including hub/node
-APIs, bootstrap/adoption, SSH, Incus, broker admin, CLIProxyAPI management and
-cloudflared. The hub root service supplies its current addresses and pinned adoption
-bind to the node; each workspace grant excludes those addresses on every port,
-including HTTPS bootstrap/adoption. Browser input cannot set those exclusions.
-Only related ICMP routing errors for an allowed original flow may return from the
-host or an upstream router, so path-MTU discovery works. Other guest classes stay excluded. Decision 58's separately approved
-T3 Connect exception remains independent. LAN permission does not expose the
-VegetableOS host control planes.
+The implementation uses direct routing with host NAT. A fixed service enables
+forwarding on the workspace bridge only while a grant needs it, and on host
+uplinks only while LAN or internet is enabled. VLAN and bond uplinks are
+supported; other guest bridges stay disabled. Host inet TCP/UDP INPUT/OUTPUT
+rules admit only the exact proxy, peer SSH relay, broker and host-to-guest SSH
+exceptions. Forwarded TCP/UDP to peers excludes the fixed control-plane ports
+(hub/node APIs, bootstrap/adoption, Incus, broker admin, CLIProxyAPI management,
+relay ports and cloudflared); port 22 between workspaces is allowed. The hub
+supplies its current addresses, every enrolled node address and the pinned
+adoption bind; each workspace excludes those addresses on every port. Browser
+input cannot set those exclusions. Only related ICMP routing errors for an
+allowed original flow may return from the host or an upstream router, so path-MTU
+discovery works. Other guest classes stay excluded. LAN permission does not
+expose the VegetableOS host control planes.
 
 Reserve the hub's LAN address in DHCP (or use a static address). Grants pin the hub
 addresses captured when settings are saved, including the fixed adoption bind.
@@ -716,14 +710,18 @@ the generated nftables JSON for inspection, without changing the host firewall.
 
 ## Use the whole machine
 
-On an empty machine, **Whole machine (recommended)** is the default when creating a
-workspace in Canopy; **Custom size** stays available, and a machine that already has
-workspaces offers only custom sizing. Nothing is deleted to make room. The node computes
-the sizes, including the exact CPU, RAM, workspace disk and canonical 15 GiB root disk. Values typed by a client cannot
-choose the whole-machine sizes. On the node, `sudo veg workspace create NAME
---whole-machine` prepares the same owner approval and sends it to Canopy over the
-existing host mTLS connection. Complete it in Canopy. The CLI uses the default T3
-Connect setting (on); use the Canopy form to opt out at creation.
+Whole-machine allocation is the default (decision 79). Canopy selects **Whole machine (recommended)** on an empty machine and keeps **Custom size** available. When the signed-in owner
+creates a workspace without sizes, the node computes CPU, RAM and workspace
+disk for the whole machine, keeping host headroom; no passkey is needed.
+`POST /owner/nodes/{node}/workspaces` with `{"name":"demo"}` creates it
+directly and returns `{"status":"created","workspace":"demo","t3_connect":true}`.
+Explicit `size_gib`, `vcpu` and `memory_gib` (all three) keep custom sizing;
+`t3_connect` defaults to true. Values typed by a client cannot choose the
+whole-machine sizes. A machine that already has workspaces refuses the default
+with "Use the whole machine requires a machine with no other workspaces."
+choose custom sizes there; existing workspaces are never removed to satisfy it.
+On the node, `sudo veg workspace create NAME --whole-machine` still prepares an
+owner approval in Canopy.
 
 The host keeps 1 CPU thread and 3 GiB RAM on a normal node, or 2 CPU threads and
 5 GiB on a hub (hub, broker, CLIProxyAPI and cloudflared). These defaults live in

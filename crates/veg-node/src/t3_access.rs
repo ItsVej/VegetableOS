@@ -13,6 +13,12 @@ pub(crate) fn addresses() -> Result<Vec<String>, String> {
         crate::workspace::get_instance(name).map(|instance| instance.is_some())
     })
 }
+/// Host-to-guest SSH exception on every node: the peer relay reaches guest sshd.
+pub(crate) fn ssh_addresses() -> Result<Vec<String>, String> {
+    existing_addresses(crate::workspace::allocations()?, |name| {
+        crate::workspace::get_instance(name).map(|instance| instance.is_some())
+    })
+}
 fn existing_addresses(
     allocations: Vec<(String, String)>,
     mut exists: impl FnMut(&str) -> Result<bool, String>,
@@ -322,12 +328,17 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
         return result.map(|_| ());
     }
     crate::t3_connect::provision(project)?;
-    if !is_hub() {
-        return Ok(());
-    }
+    // Decision 79: every workspace runs sshd and accepts the fleet workspace key,
+    // so peers on any node can SSH in. Owner keys stay authorized where present.
+    let fleet = crate::workspace_ssh::public_key().unwrap_or_else(|error| {
+        eprintln!("Workspace peer SSH key unavailable: {error}");
+        String::new()
+    });
     provision_at(
         project,
         Path::new("/"),
+        is_hub(),
+        &fleet,
         crate::init::safe_path,
         crate::workspace::command_status,
     )
@@ -335,11 +346,21 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
 fn provision_at(
     project: &str,
     root: &Path,
+    hub: bool,
+    fleet: &str,
     validate: impl FnOnce(&Path) -> Result<(), String>,
     mut run: impl FnMut(&str, &[&str], Option<&str>) -> Result<String, String>,
 ) -> Result<(), String> {
     // Refuse legacy homes before any guest effects in the sandboxed path.
-    let keys = owner_keys_at(root, false, validate)?;
+    let owner = owner_keys_at(root, false, validate);
+    let mut keys = if hub {
+        owner?
+    } else {
+        owner.unwrap_or_default()
+    };
+    if !fleet.trim().is_empty() {
+        keys.push_str(&veg_common::validation::public_key(fleet)?);
+    }
     let name = format!("ws-{project}");
     // The network-stage SSH module deletes host keys. Wait for its oneshot to
     // exit, including degraded cloud-init runs, before generating fresh keys.
@@ -589,6 +610,8 @@ mod owner_key_fallback_tests {
             provision_at(
                 "test",
                 root,
+                true,
+                "",
                 |_| panic!("must not read hidden home"),
                 |_, _, _| panic!("must not touch guest before migration")
             )

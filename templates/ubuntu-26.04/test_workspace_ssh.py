@@ -28,7 +28,9 @@ class WorkspaceSSHTests(unittest.TestCase):
             self.assertEqual(private.stat().st_mode & 0o777, 0o600)
             self.assertEqual(private.read_text(), 'fixture-private')
             self.assertEqual(personal.read_text(), 'Host personal\n    IdentityFile ~/.ssh/personal\n')
-            self.assertIn('Port 443', (root / 'etc/ssh/ssh_config.d/50-vegetableos-git.conf').read_text())
+            config = (root / 'etc/ssh/ssh_config.d/50-vegetableos-git.conf').read_text()
+            self.assertIn('Port 443', config)
+            self.assertIn('Host ws-*', config)
             private.unlink()
             outside = root / 'untouched'
             outside.write_text('sentinel')
@@ -69,6 +71,45 @@ class WorkspaceSSHTests(unittest.TestCase):
             client.close()
             server.close()
             thread.join(timeout=2)
+
+    def test_peer_names_use_the_host_relay(self):
+        import socket
+        import threading
+        from unittest.mock import patch
+        spec = importlib.util.spec_from_file_location('ssh_proxy', Path(__file__).with_name('ssh-connect.py'))
+        proxy = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(proxy)
+        for reply, ok in [(b'OK\nSSH-2.0-peer\r\n', True), (b'NO workspace demo was not found\n', False)]:
+            client, server = socket.socketpair()
+            client.settimeout(1)
+            server.settimeout(1)
+            received = []
+            def respond():
+                request = b''
+                while not request.endswith(b'\n'):
+                    request += server.recv(1)
+                received.append(request)
+                server.sendall(reply)
+            thread = threading.Thread(target=respond)
+            thread.start()
+            try:
+                with patch.object(proxy.socket, 'create_connection', return_value=client) as dial:
+                    if ok:
+                        channel = proxy.peer('ws-demo')
+                        channel.settimeout(1)
+                        self.assertEqual(channel.recv(100), b'SSH-2.0-peer\r\n')
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'not found'):
+                            proxy.peer('ws-demo')
+                    self.assertEqual(dial.call_args.args[0], ('10.231.0.1', 4763))
+                self.assertEqual(received, [b'ws-demo\n'])
+            finally:
+                client.close()
+                server.close()
+                thread.join(timeout=2)
+        for bad in ['ws-', 'ws-Demo', 'ws-a.b', 'demo']:
+            with self.assertRaises(ValueError):
+                proxy.peer(bad)
 
     def test_directory_swap_cannot_redirect_private_writes(self):
         from unittest.mock import patch

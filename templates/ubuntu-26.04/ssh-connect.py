@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""OpenSSH ProxyCommand through the workspace's existing CONNECT proxy."""
+"""OpenSSH ProxyCommand: GitHub through the CONNECT proxy, peers through the host relay."""
 import re
 import socket
 import sys
@@ -25,6 +25,26 @@ def connect(host, port):
     return channel
 
 
+def peer(host):
+    """Decision 79: `ssh ws-NAME` reaches workspace NAME on any reachable fleet node."""
+    if not re.fullmatch(r'ws-[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?', host):
+        raise ValueError('peer SSH requires a workspace name such as ws-demo')
+    channel = socket.create_connection(('10.231.0.1', 4763), timeout=30)
+    channel.sendall(host.encode() + b'\n')
+    response = b''
+    while not response.endswith(b'\n'):
+        part = channel.recv(1)
+        if not part or len(response) >= 512:
+            channel.close()
+            raise ValueError('peer SSH relay unavailable')
+        response += part
+    if response != b'OK\n':
+        channel.close()
+        raise ValueError(response.decode(errors='replace').strip().removeprefix('NO ') or 'peer SSH refused')
+    channel.settimeout(None)
+    return channel
+
+
 def relay(channel):
     def upload():
         try:
@@ -41,7 +61,8 @@ def relay(channel):
 
 if __name__ == '__main__':
     try:
-        with connect(*sys.argv[1:]) as channel:
+        host, port = sys.argv[1:]
+        with (peer(host) if host.startswith('ws-') and port == '22' else connect(host, port)) as channel:
             relay(channel)
     except (OSError, ValueError, TypeError) as error:
         sys.exit(str(error))

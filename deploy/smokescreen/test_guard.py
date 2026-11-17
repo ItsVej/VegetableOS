@@ -126,6 +126,20 @@ class PolicyTests(unittest.TestCase):
                         self.assertNotIn(b'Proxy-Authorization', forwarded)
                         self.assertIn(b'Connection: close', forwarded)
 
+    def test_missing_network_setting_is_open_and_lan_waits_for_controls(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            with patch.object(guard, 'POLICIES', root):
+                self.assertEqual(guard.network_access({'workspace':'alpha'}), (True, False, []))
+                protected = root / 'workspaces' / 'network-controls'
+                protected.mkdir(parents=True)
+                (protected / 'addresses.json').write_text(json.dumps(['192.168.1.91']))
+                self.assertEqual(guard.network_access({'workspace':'alpha'}), (True, True, ['192.168.1.91']))
+                network = root / 'workspaces' / 'network'
+                network.mkdir()
+                (network / 'alpha.json').write_text(json.dumps({'policy':{'internet':False,'local_network':False,'other_workspaces':False},'control_addresses':[]}))
+                self.assertEqual(guard.network_access({'workspace':'alpha'}), (False, False, ['192.168.1.91']))
+
     def test_kernel_local_controls_include_secondary_addresses(self):
         text = "|-- 192.168.1.90\n /32 host LOCAL\n|-- 192.168.1.91\n /32 host LOCAL\n|-- 192.168.1.255\n /32 link BROADCAST\n"
         with patch.object(pathlib.Path, 'read_text', return_value=text):
@@ -177,7 +191,7 @@ if __name__ == '__main__':
     unittest.main()
 
 class T3ConnectTests(unittest.TestCase):
-    def test_connect_exact_hosts_install_expiry_and_removal(self):
+    def test_connect_exact_hosts_without_install_expiry_and_removal(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             connect = root / 'workspaces' / 't3-connect'
@@ -187,17 +201,14 @@ class T3ConnectTests(unittest.TestCase):
             with patch.object(guard, 'POLICIES', root), patch.object(guard.time, 'time', return_value=100):
                 self.assertEqual(set(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')), {'ssh.github.com','clerk.t3.codes','relay.t3.codes','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com','api.github.com','registry.npmjs.org','t3.codes'})
                 self.assertEqual(guard.workspace_policy({'workspace':'beta'}, [], '10.231.1.3'), ['ssh.github.com'])
-            with patch.object(guard, 'POLICIES', root), patch.object(guard.time, 'time', return_value=200):
-                self.assertEqual(guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2'), ['ssh.github.com','clerk.t3.codes','relay.t3.codes','github.com','release-assets.githubusercontent.com','objects.githubusercontent.com'])
+            with patch.object(guard, 'POLICIES', root), patch.object(guard.time, 'time', return_value=10**9):
+                # Decision 79: install hosts no longer expire.
                 permanent = guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.2')
-                for host in ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']:
+                for host in ['github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'api.github.com', 'registry.npmjs.org', 't3.codes']:
                     self.assertEqual(guard.destination(host + ':443', permanent), host)
                     for target in [host + ':80', host + ':7844', 'evil.' + host + ':443', host + '.evil:443']:
                         with self.assertRaises(ValueError):
                             guard.destination(target, permanent)
-                for host in ['api.github.com', 'registry.npmjs.org', 't3.codes']:
-                    with self.assertRaises(ValueError):
-                        guard.destination(host + ':443', permanent)
                 with self.assertRaises(ValueError):
                     guard.workspace_policy({'workspace':'alpha'}, [], '10.231.1.3')
                 grant.write_text(json.dumps({'address':'10.231.1.2','install_until':'forever'}))

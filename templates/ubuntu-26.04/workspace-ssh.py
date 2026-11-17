@@ -85,6 +85,15 @@ Host github.com
     StrictHostKeyChecking yes
     UserKnownHostsFile /etc/vegetableos/github_known_hosts
     ProxyCommand /usr/local/libexec/vegetableos-ssh-connect %h %p
+# Decision 79: `ssh ws-NAME` reaches another workspace on any reachable node.
+Host ws-*
+    User ubuntu
+    Port 22
+    IdentitiesOnly yes
+    IdentityFile /home/ubuntu/.ssh/vegetableos_ed25519
+    StrictHostKeyChecking accept-new
+    UserKnownHostsFile ~/.ssh/known_hosts_vegetableos
+    ProxyCommand /usr/local/libexec/vegetableos-ssh-connect %h %p
 Host *
     IdentityFile /home/ubuntu/.ssh/vegetableos_ed25519
     IdentityFile ~/.ssh/id_rsa

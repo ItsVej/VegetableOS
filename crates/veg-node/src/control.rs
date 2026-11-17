@@ -272,6 +272,11 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         [verb, name] if verb == "workspace-network-show" || verb == "workspace-skills-list" => {
             crate::workspace::validate_name(name).is_ok()
         }
+        [verb, body] if verb == "workspace-peers-sync" => {
+            body.len() < 65536
+                && serde_json::from_str::<Vec<crate::peer_ssh::Peer>>(body)
+                    .is_ok_and(|p| crate::peer_ssh::valid_peers(&p))
+        }
         [verb, body] if verb == "network-controls-sync" => {
             serde_json::from_str::<Vec<std::net::Ipv4Addr>>(body)
                 .is_ok_and(|v| !v.is_empty() && v.len() <= 256)
@@ -285,6 +290,15 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         }
         [verb, body] if verb == "prepare-workspace" => {
             serde_json::from_str::<crate::start_work::Create>(body).is_ok_and(|r| r.valid())
+        }
+        [verb, body] if verb == "workspace-create" => {
+            body.len() < 4096
+                && serde_json::from_str::<crate::start_work::Request>(body)
+                    .is_ok_and(|r| crate::workspace::validate_name(&r.name).is_ok())
+        }
+        [verb, body] if verb == "t3-connect-set" => {
+            serde_json::from_str::<crate::t3_connect::Request>(body)
+                .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
         }
         [verb, body] if verb == "apply" => {
             #[derive(serde::Deserialize)]

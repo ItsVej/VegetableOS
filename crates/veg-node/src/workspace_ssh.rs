@@ -35,6 +35,10 @@ fn key() -> Result<KeyPair, String> {
     pair.validate()?;
     Ok(pair)
 }
+/// The fleet workspace identity's public half, authorized by every workspace sshd.
+pub(crate) fn public_key() -> Result<String, String> {
+    Ok(key()?.public_key.clone())
+}
 pub(crate) fn provision(project: &str) -> Result<(), String> {
     crate::workspace::validate_name(project)?;
     #[cfg(test)]

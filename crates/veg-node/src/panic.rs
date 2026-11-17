@@ -872,6 +872,11 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
     {
         return crate::workspace_network::show(name);
     }
+    if let [action, body] = args
+        && action == "workspace-peers-sync"
+    {
+        return crate::peer_ssh::sync(body);
+    }
     if args == ["network-control-addresses"] {
         return crate::workspace_network::control_addresses();
     }
@@ -933,6 +938,8 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
             crate::workspace_network::apply(body)?
         }
         [action, body] if action == "prepare-t3-connect" => crate::t3_connect::prepare(body)?,
+        [action, body] if action == "t3-connect-set" => crate::t3_connect::set(body)?,
+        [action, body] if action == "workspace-create" => crate::start_work::create_direct(body)?,
         [action, body] if action == "prepare-workspace" => {
             let prepared = (|| -> Result<Value, String> {
                 let mut request: crate::start_work::Create =

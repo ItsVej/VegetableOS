@@ -2206,7 +2206,19 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Pending"
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "restart_required": {
+                      "type": "boolean"
+                    },
+                    "status": {
+                      "const": "applied"
+                    }
+                  },
+                  "required": ["status", "restart_required", "message"],
+                  "type": "object"
                 }
               }
             },
@@ -2514,10 +2526,11 @@
                     "type": "integer"
                   },
                   "t3_connect": {
-                    "description": "Explicit owner choice; checked by default in Canopy. Bound into the creation passkey approval.",
+                    "default": true,
                     "type": "boolean"
                   },
                   "template": {
+                    "description": "Defaults to the node's current template.",
                     "type": "string"
                   },
                   "vcpu": {
@@ -2526,12 +2539,11 @@
                     "type": "integer"
                   },
                   "whole_machine": {
-                    "default": false,
-                    "description": "Node computes fixed sizes, reserves host headroom and binds them into the creation approval.",
+                    "description": "Defaults to true when size_gib, vcpu and memory_gib are all omitted. The node computes fixed sizes and keeps host headroom.",
                     "type": "boolean"
                   }
                 },
-                "required": ["name", "template", "size_gib", "vcpu", "memory_gib", "t3_connect"],
+                "required": ["name"],
                 "type": "object"
               }
             }
@@ -2543,7 +2555,20 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Pending"
+                  "description": "Created directly for the signed-in owner session; the workspace is stopped until started.",
+                  "properties": {
+                    "status": {
+                      "const": "created"
+                    },
+                    "t3_connect": {
+                      "type": "boolean"
+                    },
+                    "workspace": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["status", "workspace", "t3_connect"],
+                  "type": "object"
                 }
               }
             },
