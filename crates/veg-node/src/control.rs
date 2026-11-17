@@ -263,6 +263,12 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             serde_json::from_str::<crate::workspace_delete::Request>(body)
                 .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
         }
+        [verb, name] if verb == "workspace-snapshots" => {
+            crate::workspace::validate_name(name).is_ok()
+        }
+        [verb, name, snapshot] if verb == "prepare-restore" => {
+            crate::workspace::validate_name(name).is_ok() && snapshot.len() <= 64
+        }
         [verb, name] if verb == "workspace-network-show" || verb == "workspace-skills-list" => {
             crate::workspace::validate_name(name).is_ok()
         }
@@ -401,6 +407,8 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         "workspace-start" => crate::workspace::owner_lifecycle("start", &args[1]),
         "workspace-stop" => crate::workspace::owner_lifecycle("stop", &args[1]),
         "bootstrap" => bootstrap_relay(&args[1]),
+        "workspace-snapshots" => crate::snapshot::owner_list(&args[1]),
+        "prepare-restore" => crate::snapshot::owner_prepare_restore(&args[1], &args[2]),
         "update-packages-all" => crate::updates::all_packages(args[1] == "true"),
         "owner-start"
         | "owner-candidate"

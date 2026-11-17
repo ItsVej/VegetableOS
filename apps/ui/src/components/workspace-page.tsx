@@ -16,7 +16,7 @@ export type Tab = "setup" | "agent-context" | "network" | "settings";
 export type Workspace = NonNullable<Setup["workspaces"]>[number];
 export const tabs: [Tab, string][] = [
   ["setup", "Set up"],
-  ["agent-context", "Agent context"],
+  ["agent-context", "Instructions"],
   ["network", "Network"],
   ["settings", "Settings"],
 ];
@@ -151,17 +151,18 @@ export function WorkspacePage({
           <ActionMessages message={action.message} failed={action.failed} />
         </div>
       </header>
+      {listing.data?.frozen && (
+        <p className="notice" role="alert">
+          <strong>{machineName} is frosted.</strong> Agents on it are stopped.{" "}
+          <a href={`/settings/machines#machine-${encodeURIComponent(node)}`}>Thaw this machine</a>
+        </p>
+      )}
       {listing.isPending && <p role="status">Checking workspaces…</p>}
       {(listing.error || (listing.data && !Array.isArray(listing.data.workspaces))) && (
         <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>
       )}
       {listing.isSuccess && Array.isArray(listing.data?.workspaces) && !found && (
-        <div>
-          <p role="status">Workspace not found on this machine. Return to Workspaces to check its name.</p>
-          {/github_(callback|installed)/.test(location.search) && (
-            <a href={`/workspaces${location.search}`}>Continue GitHub setup in Workspaces</a>
-          )}
-        </div>
+        <p role="status">Workspace not found on this machine. Return to Workspaces to check its name.</p>
       )}
       {found && workspace && (
         <>

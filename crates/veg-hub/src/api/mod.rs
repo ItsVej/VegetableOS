@@ -49,6 +49,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/workspaces"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/stop"),
+    ("get", "/owner/nodes/{node}/workspaces/{name}/snapshots"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/checkpoint"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/restore"),
     ("post", "/owner/passkey"),
     ("get", "/owner/updates"),
     ("post", "/owner/updates"),
@@ -118,6 +121,11 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/stop") => post(stop_workspace),
+            ("get", "/owner/nodes/{node}/workspaces/{name}/snapshots") => get(workspace_snapshots),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/checkpoint") => {
+                post(workspace_checkpoint)
+            }
+            ("post", "/owner/nodes/{node}/workspaces/{name}/restore") => post(workspace_restore),
             ("post", "/owner/passkey") => post(passkey::action),
             ("get", "/owner/updates") => get(updates::plan),
             ("post", "/owner/updates") => post(updates::prepare),
@@ -301,6 +309,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/ledgers"
             | "/owner/metrics"
             | "/owner/nodes/{node}/workspaces/{name}/network"
+            | "/owner/nodes/{node}/workspaces/{name}/snapshots"
             | "/owner/nodes/{node}/metrics"
             | "/owner/nodes/{node}/workspaces/{workspace}/metrics"
             | "/owner/tasks"
@@ -328,6 +337,8 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/workspaces"
             | "/owner/nodes/{node}/workspaces/{name}/start"
             | "/owner/nodes/{node}/workspaces/{name}/stop"
+            | "/owner/nodes/{node}/workspaces/{name}/checkpoint"
+            | "/owner/nodes/{node}/workspaces/{name}/restore"
             | "/owner/updates"
             | "/owner/updates/packages"
             | "/owner/nodes/{node}/thaw"
@@ -1148,6 +1159,32 @@ async fn workspace_skills(
     Path((n, w)): Path<(String, String)>,
 ) -> Result<Value> {
     node(s, n, vec!["workspace-skills-list".into(), w]).await
+}
+
+// Recovery reuses the node's snapshot journal, tenant checkpoint and restore approval.
+async fn workspace_snapshots(
+    State(s): State<Shared>,
+    Path((n, w)): Path<(String, String)>,
+) -> Result<Value> {
+    node(s, n, vec!["workspace-snapshots".into(), w]).await
+}
+async fn workspace_checkpoint(
+    State(s): State<Shared>,
+    Path((n, w)): Path<(String, String)>,
+) -> Result<Value> {
+    node(s, n, vec!["fleet".into(), "checkpoint".into(), w]).await
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreRequest {
+    snapshot: String,
+}
+async fn workspace_restore(
+    State(s): State<Shared>,
+    Path((n, w)): Path<(String, String)>,
+    Json(r): Json<RestoreRequest>,
+) -> Result<Value> {
+    prepare(s, n, vec!["prepare-restore".into(), w, r.snapshot]).await
 }
 
 async fn start_work(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {

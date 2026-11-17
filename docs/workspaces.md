@@ -400,8 +400,15 @@ pre-restore pair, verifies both snapshots exist, then rolls back the VM root
 and its dedicated custom block volume. A failed pre-snapshot aborts rollback.
 The pre-restore pair is listed as a clean snapshot and can itself be restored.
 Restore always leaves the VM **stopped**, so the owner can inspect it before
-starting it. No network API or fleet MCP restore tool exists. Node-verified
-passkey gating is #VOBP4T2; this Phase 2 entry is root-only and CLI-only.
+starting it. No fleet MCP restore tool exists. Node-verified
+passkey gating is #VOBP4T2.
+
+In Canopy, a workspace's **Settings → Recovery** lists complete checkpoints
+(`GET /owner/nodes/{node}/workspaces/{name}/snapshots`), saves one now
+(`POST …/checkpoint`, the existing tenant checkpoint) and prepares a restore
+(`POST …/restore` with `{"snapshot": NAME}`). The restore is the same node-issued
+single-use `restore` operation as `veg restore --prepare`; approve it with your
+passkey in Approvals. A frosted machine shows a **Thaw this machine** link.
 
 Each snapshot name binds its kind and creation time (`clean-<unix seconds>-<nanoseconds>`
 or `crash-<unix seconds>-<nanoseconds>`). Both Incus snapshot namespaces use that
@@ -709,9 +716,10 @@ the generated nftables JSON for inspection, without changing the host firewall.
 
 ## Use the whole machine
 
-On an empty machine, choose **Use the whole machine** when creating a workspace.
-The node computes the sizes, and the passkey approval shows the exact CPU, RAM,
-workspace disk and canonical 15 GiB root disk. Values typed by a client cannot
+On an empty machine, **Whole machine (recommended)** is the default when creating a
+workspace in Canopy; **Custom size** stays available, and a machine that already has
+workspaces offers only custom sizing. Nothing is deleted to make room. The node computes
+the sizes, including the exact CPU, RAM, workspace disk and canonical 15 GiB root disk. Values typed by a client cannot
 choose the whole-machine sizes. On the node, `sudo veg workspace create NAME
 --whole-machine` prepares the same owner approval and sends it to Canopy over the
 existing host mTLS connection. Complete it in Canopy. The CLI uses the default T3
@@ -749,7 +757,7 @@ through the normal node-local delete path before retrying.
 
 ## Clone Git repositories
 
-Open **Settings → Agent defaults → Workspace SSH key** and copy the public key.
+Open **Settings → Global instructions → Workspace SSH key** and copy the public key.
 Register it with GitHub under **Settings → SSH and GPG keys → New SSH key**, or
 add it as a read-only deploy key to a repository. The key has only the permissions
 you grant at the Git service. Every workspace shares this identity.

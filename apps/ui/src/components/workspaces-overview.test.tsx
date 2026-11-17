@@ -77,28 +77,3 @@ it("opens one create form at a time under the machine that owns it", async () =>
   fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(document.getElementById("create-one")).toBeNull();
 });
-
-it("opens the hub's create form for an old GitHub callback", async () => {
-  const before = location.pathname + location.search + location.hash;
-  history.replaceState(null, "", "/workspaces?github_callback=1&state=public-state&code=public-code");
-  const fetcher = vi.fn(async () => ({
-    ok: true,
-    json: async () => [
-      { node: "hub", name: "Basil", state: "Ready", role: "hub" },
-      { node: "leaf", name: "Aubergine", state: "Ready" },
-    ],
-  }));
-  vi.stubGlobal("fetch", fetcher);
-  try {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <WorkspacesOverview />
-      </QueryClientProvider>,
-    );
-    await vi.waitFor(() => expect(document.getElementById("create-hub")).not.toBeNull());
-    expect(document.getElementById("create-leaf")).toBeNull();
-  } finally {
-    history.replaceState(null, "", before);
-    vi.unstubAllGlobals();
-  }
-});

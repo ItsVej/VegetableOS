@@ -167,6 +167,7 @@ fn extend_paths(spec: &mut Value) {
         spec["paths"]["/owner/nodes/{node}/workspaces/{name}/network"][method]["responses"]["200"]
             ["content"] = json!({"application/json":{"schema":{"type":"object","required":["workspace","policy"],"properties":{"workspace":{"type":"string"},"policy":network,"rules":{"type":"array","items":{"type":"object","additionalProperties":true}},"restart_required":{"type":"boolean"}}}}});
     }
+    spec["paths"]["/owner/nodes/{node}/workspaces/{name}/restore"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["snapshot"],"properties":{"snapshot":{"type":"string","maxLength":64}}}}}});
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["requestBody"] = json!({"required":true,"content":{"application/json":{"schema":{"type":"object","additionalProperties":false,"required":["workspace","enabled"],"properties":{"workspace":{"type":"string"},"enabled":{"type":"boolean"}}}}}});
     spec["paths"]["/owner/nodes/{node}/t3-connect"]["post"]["responses"]["200"]["content"] =
         json!({"application/json":{"schema":{"$ref":"#/components/schemas/Pending"}}});
@@ -203,7 +204,18 @@ fn response_schema(method: &str, path: &str) -> Value {
         }
         (_, "/owner/openapi.json") => json!({"$ref":"#/components/schemas/OpenAPI"}),
         (_, "/owner/panic") => json!({"$ref":"#/components/schemas/FleetResult"}),
-        ("post", "/owner/nodes/{node}/thaw" | "/owner/nodes/{node}/tasks/{task}/clear-pause") => {
+        ("get", "/owner/nodes/{node}/workspaces/{name}/snapshots") => {
+            json!({"type":"object","required":["scope","snapshots"],"properties":{"scope":{"type":"string"},"snapshots":{"type":"array","items":{"type":"object","required":["name","kind","created","expires"],"properties":{"name":{"type":"string"},"kind":{"enum":["clean","crash","tenant","change"]},"created":{"type":"integer"},"expires":{"type":"integer"}}}}}})
+        }
+        ("post", "/owner/nodes/{node}/workspaces/{name}/checkpoint") => {
+            json!({"type":"object","required":["workspace","status"],"properties":{"workspace":{"type":"string"},"status":{"const":"ok"}}})
+        }
+        (
+            "post",
+            "/owner/nodes/{node}/thaw"
+            | "/owner/nodes/{node}/tasks/{task}/clear-pause"
+            | "/owner/nodes/{node}/workspaces/{name}/restore",
+        ) => {
             json!({"$ref":"#/components/schemas/Pending"})
         }
         _ => json!({"$ref":"#/components/schemas/Result"}),

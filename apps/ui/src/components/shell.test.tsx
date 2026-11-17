@@ -191,12 +191,3 @@ it("keeps the monitoring notification pointed at activity", async () => {
   await waitFor(() => expect(router.state.location.pathname).toBe("/settings/machines"));
   expect(router.state.location.hash).toBe("monitoring");
 });
-
-it("preserves opaque GitHub callback bytes through the old root redirect", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, json: async () => [] }));
-  sessionStorage.setItem("veg-github-return", "/workspaces/one/demo/settings");
-  const search = "?github_callback=1&code=12345678901234567890&state=1e400";
-  const router = mount(`/${search}`);
-  await waitFor(() => expect(router.state.location.pathname).toBe("/workspaces/one/demo/settings"));
-  expect(router.state.location.searchStr).toBe(search);
-});

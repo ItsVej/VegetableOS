@@ -12,7 +12,7 @@ export function SettingsNavigation({ area }: { area: string }) {
       {[
         ["approvals", "Approvals"],
         ["machines", "Machines"],
-        ["agents", "Agent defaults"],
+        ["agents", "Global instructions"],
         ["safety", "Safety & account"],
       ].map(([id, label]) => (
         <a

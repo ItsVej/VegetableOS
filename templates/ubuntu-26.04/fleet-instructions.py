@@ -86,6 +86,39 @@ def link(path, target):
         os.close(fd)
 
 
+def workspace_link(path, target, warnings):
+    """Link /workspace guidance only where the owner or a repository has no file of its own."""
+    parent, name = path.rsplit('/', 1)
+    try:
+        fd = directory(parent)
+    except OSError:
+        warnings.append('home or workspace link unavailable')
+        return
+    try:
+        try:
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        except FileNotFoundError:
+            info = None
+        if info is not None and not stat.S_ISLNK(info.st_mode):
+            return  # Repository-owned instructions stay untouched.
+        prefix = '.veg-displaced-'
+        displaced = sorted((n for n in os.listdir(fd)
+                            if n.startswith(prefix) and n.endswith('-' + name)
+                            and n[len(prefix):-len(name) - 1].isdigit()),
+                           key=lambda n: int(n[len(prefix):-len(name) - 1]))
+        if info is not None:
+            os.unlink(name, dir_fd=fd)
+        if displaced:
+            # Earlier releases moved repository files aside; put the newest one back.
+            os.rename(displaced[-1], name, src_dir_fd=fd, dst_dir_fd=fd)
+        else:
+            os.symlink(target, name, dir_fd=fd)
+    except OSError:
+        warnings.append('home or workspace link unavailable')
+    finally:
+        os.close(fd)
+
+
 def optional_link(path, target, warnings):
     try:
         link(path, target)
@@ -127,8 +160,8 @@ def install(config):
             combined += '\n\n## Owner workspace instructions\n\n' + text
     write(root + '/AGENTS.md', combined)
     optional_link('/home/ubuntu/AGENTS.md', root + '/AGENTS.md', warnings)
-    optional_link('/workspace/AGENTS.md', root + '/AGENTS.md', warnings)
-    optional_link('/workspace/CLAUDE.md', root + '/AGENTS.md', warnings)
+    workspace_link('/workspace/AGENTS.md', root + '/AGENTS.md', warnings)
+    workspace_link('/workspace/CLAUDE.md', root + '/AGENTS.md', warnings)
     clients = [('/usr/local/bin/codex', '/home/ubuntu/.codex/AGENTS.md', '/home/ubuntu/.agents/skills'),
                ('/usr/local/bin/claude', '/home/ubuntu/.claude/CLAUDE.md', '/home/ubuntu/.claude/skills'),
                ('/usr/local/bin/opencode', '/home/ubuntu/.config/opencode/AGENTS.md', '/home/ubuntu/.config/opencode/skills'),

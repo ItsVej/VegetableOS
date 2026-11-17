@@ -45,8 +45,10 @@ After an unexpected hub restart, inspect every machine's progress before
 requesting another update. Never automatically replay an ambiguous operation.
 Real bootc staging, health checks and rollback still require validation on hardware.
 
-In Canopy, open a workspace’s **Settings → Update workspace packages**.
-This template refresh moves that workspace to the
+In Canopy, open a workspace’s **Settings → Replace system disk** and confirm.
+This is maintenance and recovery, separate from routine agent CLI updates, which
+run inside the workspace with each CLI's own update command. If the machine
+refuses, Canopy shows its reason. This template refresh moves that workspace to the
 release's signed workspace template. Format 3 adds an optional-in-older-formats
 `workspace_template` object containing `version` and an immutable Incus image
 `digest` (`sha256:…`); formats 1 and 2 remain verifiable and report that no

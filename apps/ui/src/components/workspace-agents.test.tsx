@@ -22,11 +22,15 @@ it("saves and clears only workspace text with the draft revision and escaped pre
       <WorkspaceAgents workspace="node/demo" />
     </QueryClientProvider>,
   );
-  const textarea = await screen.findByLabelText("Workspace AGENTS.md", { selector: "textarea" });
+  const textarea = await screen.findByLabelText("Addition for this workspace (optional)", {
+    selector: "textarea",
+  });
   fireEvent.change(textarea, { target: { value: "<script>text</script>" } });
-  expect(screen.getByText("<script>text</script>", { selector: "pre" })).toBeInTheDocument();
+  expect(screen.getByText(/<script>text<\/script>/, { selector: "pre" })).toHaveTextContent(
+    "## Owner fleet instructions fleet text ## Owner workspace instructions <script>text</script>",
+  );
   client.setQueryData(["instructions"], { ...initial, revision: "newer" });
-  fireEvent.click(screen.getByRole("button", { name: "Save workspace AGENTS.md" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save workspace instructions" }));
   await waitFor(() => expect(fetch.mock.calls.some(([, o]) => o?.method === "POST")).toBe(true));
   const first = JSON.parse(String(fetch.mock.calls.find(([, o]) => o?.method === "POST")?.[1]?.body));
   expect(first).toMatchObject({
@@ -34,10 +38,8 @@ it("saves and clears only workspace text with the draft revision and escaped pre
     revision: "initial",
     workspace_agents: { "node/demo": "<script>text</script>", "other/demo": "keep" },
   });
-  await waitFor(() =>
-    expect(screen.getByRole("button", { name: "Clear workspace AGENTS.md" })).toBeEnabled(),
-  );
-  fireEvent.click(screen.getByRole("button", { name: "Clear workspace AGENTS.md" }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Clear workspace addition" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Clear workspace addition" }));
   await waitFor(() => expect(fetch.mock.calls.filter(([, o]) => o?.method === "POST")).toHaveLength(2));
   const second = JSON.parse(String(fetch.mock.calls.filter(([, o]) => o?.method === "POST")[1]?.[1]?.body));
   expect(second.workspace_agents).toEqual({ "other/demo": "keep" });
@@ -53,10 +55,13 @@ it("refuses oversized UTF-8 workspace text before saving", async () => {
       <WorkspaceAgents workspace="node/demo" />
     </QueryClientProvider>,
   );
-  fireEvent.change(await screen.findByLabelText("Workspace AGENTS.md", { selector: "textarea" }), {
-    target: { value: "é".repeat(32769) },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Save workspace AGENTS.md" }));
+  fireEvent.change(
+    await screen.findByLabelText("Addition for this workspace (optional)", { selector: "textarea" }),
+    {
+      target: { value: "é".repeat(32769) },
+    },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Save workspace instructions" }));
   expect(screen.getByRole("status")).toHaveTextContent("65536 bytes");
   expect(fetch.mock.calls.every(([, o]) => o?.method !== "POST")).toBe(true);
 });

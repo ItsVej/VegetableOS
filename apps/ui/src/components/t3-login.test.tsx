@@ -17,13 +17,17 @@ it("shows the validated device prompt, copies the code and connects", async () =
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: copy } });
   render(<T3Login node="n" workspace="demo" />);
   await waitFor(() => expect(fetch).toHaveBeenCalled());
-  fireEvent.click(screen.getByRole("button", { name: "Set up T3 Connect" }));
+  fireEvent.click(screen.getByRole("button", { name: "Sign in to T3 Connect" }));
   expect(await screen.findByText("Approve in T3")).toBeVisible();
   expect(screen.getByRole("link", { name: "Open sign-in page" })).toHaveAttribute("target", "_blank");
   fireEvent.click(screen.getByRole("button", { name: "Copy code" }));
   expect(copy).toHaveBeenCalledWith("BCDF-GHJK");
   state = { state: "connected" };
-  expect(await screen.findByText("Connected", {}, { timeout: 3000 })).toBeVisible();
+  // Setup finished is reported as such; live tunnel health is only visible in the T3 app.
+  expect(
+    await screen.findByText(/^Signed in\. Canopy started T3 Connect/, {}, { timeout: 3000 }),
+  ).toBeVisible();
+  expect(screen.getByRole("button", { name: "Sign in again" })).toBeVisible();
   expect(screen.queryByText("BCDF-GHJK")).toBeNull();
 });
 it("offers retry after failure and cancellation while waiting", async () => {
@@ -138,7 +142,7 @@ it.each([
   ["failed", "node panic active; passkey thaw required", "This machine is frosted"],
   ["failed", "T3 runtime download already in progress; retry shortly", "T3 is still downloading"],
   ["failed", "Invalid T3 verification URL", "T3 sent a sign-in link Canopy doesn’t recognise"],
-  ["failed", "T3 Connect must be enabled", "T3 Connect is off for this workspace"],
+  ["failed", "T3 Connect must be enabled", "T3 Connect is not allowed for this workspace"],
   ["failed", "workspace restore pending", "This workspace is still being restored"],
   ["failed", "T3 login unavailable", "Canopy lost contact with the sign-in"],
   ["failed", "T3 up exited with code 1", "Signed in, but T3 Connect didn’t start"],

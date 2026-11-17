@@ -121,14 +121,24 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
     writeFileSync(join(root, "workspace/AGENTS.md/kept"), "keep me");
     rmSync(join(root, "home/ubuntu/.agents/skills/fleet-review"));
     mkdirSync(join(root, "home/ubuntu/.agents/skills/fleet-review"));
+    rmSync(join(root, "workspace/CLAUDE.md"));
+    writeFileSync(join(root, "workspace/CLAUDE.md"), "REPOSITORY CLAUDE");
     assert.equal(run().status, 0);
-    assert.ok(
-      readdirSync(join(root, "workspace")).some(
-        (n) =>
-          n.startsWith(".veg-displaced-") &&
-          readFileSync(join(root, "workspace", n, "kept"), "utf8") === "keep me",
-      ),
+    // Repository-owned workspace guidance is never displaced or replaced.
+    assert.equal(readFileSync(join(root, "workspace/AGENTS.md/kept"), "utf8"), "keep me");
+    assert.equal(readFileSync(join(root, "workspace/CLAUDE.md"), "utf8"), "REPOSITORY CLAUDE");
+    assert.equal(
+      readdirSync(join(root, "workspace")).some((n) => n.startsWith(".veg-displaced-")),
+      false,
     );
+    // A file displaced by an earlier release is restored in place of the managed link.
+    rmSync(join(root, "workspace/AGENTS.md"), { recursive: true });
+    rmSync(join(root, "workspace/CLAUDE.md"));
+    assert.equal(run().status, 0);
+    writeFileSync(join(root, "workspace/.veg-displaced-1-CLAUDE.md"), "OLD REPOSITORY CLAUDE");
+    assert.equal(run().status, 0);
+    assert.equal(readFileSync(join(root, "workspace/CLAUDE.md"), "utf8"), "OLD REPOSITORY CLAUDE");
+    rmSync(join(root, "workspace/CLAUDE.md"));
     assert.equal(statSync(join(root, "home/ubuntu/.agents/skills")).uid, process.getuid());
     assert.equal(readFileSync(join(root, "ownership-called"), "utf8"), "yes");
     config.workspace_agents = { "node/demo": "WORKSPACE GUIDANCE" };

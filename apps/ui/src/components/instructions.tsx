@@ -2,7 +2,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { request } from "@/lib/api";
 import { useMachineNames } from "./vegetables";
-import type { McpEntry } from "./workspace-mcp";
 import { Button } from "./ui/button";
 export type Skill = {
   name: string;
@@ -13,16 +12,37 @@ export type Skill = {
   workspaces?: string[] | null | undefined;
   excluded_workspaces?: string[] | undefined;
 };
+type Delivery = { revision?: string; status?: string; error?: string };
 export type Configuration = {
   agents: string;
   workspace_agents?: Record<string, string>;
-  workspace_mcp?: Record<string, Record<string, McpEntry>>;
-  mcp_catalog?: { name: string; version: string }[];
+  /** Retained owner MCP data; Canopy no longer edits it but always sends it back unchanged. */
+  workspace_mcp?: Record<string, unknown>;
   skills: Skill[];
-  machines: Record<string, { revision?: string; status?: string; error?: string }>;
+  machines: Record<string, Delivery>;
   revision: string;
   store_error?: string | null;
 };
+export function sourceEdit(config: Configuration) {
+  return {
+    agents: config.agents,
+    ...(config.workspace_mcp === undefined ? {} : { workspace_mcp: config.workspace_mcp }),
+    revision: config.revision,
+    ...(config.workspace_agents === undefined ? {} : { workspace_agents: config.workspace_agents }),
+    skills: config.skills.map(
+      ({ name, repo, subpath, commit, enabled, workspaces, excluded_workspaces }) => ({
+        name,
+        repo,
+        subpath,
+        commit,
+        enabled,
+        ...(workspaces === undefined ? {} : { workspaces }),
+        ...(excluded_workspaces === undefined ? {} : { excluded_workspaces }),
+      }),
+    ),
+  };
+}
+export const GLOBAL_INSTRUCTIONS_HREF = "/settings/agent-defaults";
 export function getAddSkillDisabledReason(
   skill: { name: string; repo: string; commit: string },
   existingNames: string[],
@@ -36,24 +56,43 @@ export function getAddSkillDisabledReason(
     return `Skill "${skill.name}" already exists in the list.`;
   }
   if (!skill.repo.trim()) return "Enter a repository URL.";
-  const trimmedCommit = skill.commit.trim();
-  if (!trimmedCommit) return "Enter an exact 40-character lowercase hexadecimal commit SHA.";
-  if (/[A-F]/.test(skill.commit)) {
-    return "Commit SHA must use lowercase letters (a–f).";
-  }
-  if (skill.commit.length !== 40) {
-    return `Commit SHA must be exactly 40 characters (currently ${skill.commit.length}). Branch or tag names are not accepted.`;
-  }
-  if (!/^[a-f0-9]{40}$/.test(skill.commit)) {
-    return "Commit SHA must contain only hexadecimal characters (0–9, a–f). Branch or tag names are not accepted.";
+  // An empty commit means "latest": the hub pins the current commit when you save.
+  if (skill.commit && !/^[a-f0-9]{40}$/.test(skill.commit)) {
+    return "Leave the commit empty for the latest version, or enter a full 40-character lowercase commit SHA.";
   }
   return null;
 }
-
-export function Instructions() {
-  const client = useQueryClient();
+/** Saved on the hub is not the same as installed: report each machine's acknowledgement. */
+export function deliveryText(result: Delivery, revision: string) {
+  if (result.error) return `Not delivered yet: ${result.error}. Retrying automatically.`;
+  if (result.revision !== revision)
+    return "Waiting for this machine. Offline machines catch up when they reconnect.";
+  return result.status?.includes("warnings")
+    ? "Delivered with warnings. Check the workspace’s agent configuration."
+    : "Delivered to running workspaces. Stopped workspaces get it when they start.";
+}
+export function DeliveryStatus({ config, node }: { config: Configuration; node?: string | undefined }) {
   const machineName = useMachineNames();
-  const query = useQuery({
+  const rows = Object.entries(config.machines ?? {}).filter(([id]) => !node || id === node);
+  return (
+    <div className="delivery-status">
+      <h3>Delivery</h3>
+      {rows.length ? (
+        <ul>
+          {rows.map(([id, result]) => (
+            <li key={id}>
+              <strong>{machineName(id)}</strong>: {deliveryText(result, config.revision)}
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="help">No machine has reported this revision yet.</p>
+      )}
+    </div>
+  );
+}
+export function useInstructions() {
+  return useQuery({
     queryKey: ["instructions"],
     queryFn: async () => {
       const value = (await request("GET", "/owner/instructions")) as Configuration;
@@ -61,37 +100,32 @@ export function Instructions() {
         throw new Error("Instructions unavailable");
       return value;
     },
+    refetchInterval: 30000,
   });
+}
+export const errorText = (error: unknown, fallback: string) =>
+  error instanceof Error && error.message ? error.message : fallback;
+
+export function Instructions() {
+  const client = useQueryClient();
+  const query = useInstructions();
   const [draft, setDraft] = useState<Configuration | null>(null);
   const [repo, setRepo] = useState("");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const config = draft ?? query.data;
+  const setSkills = (skills: Skill[]) => config && setDraft({ ...config, skills });
   async function save() {
     if (!config) return;
     setBusy(true);
     setStatus("");
     try {
-      await request("POST", "/owner/instructions", {
-        agents: config.agents,
-        skills: config.skills.map(
-          ({ name, repo, subpath, commit, enabled, workspaces, excluded_workspaces }) => ({
-            name,
-            repo,
-            subpath,
-            commit,
-            enabled,
-            workspaces,
-            excluded_workspaces,
-          }),
-        ),
-        revision: config.revision,
-      });
+      await request("POST", "/owner/instructions", sourceEdit(config));
       setDraft(null);
       await client.invalidateQueries({ queryKey: ["instructions"] });
-      setStatus("Saved. Offline machines sync when they reconnect.");
+      setStatus("Saved on the hub. Delivery to each machine is shown below.");
     } catch (e) {
-      setStatus(String(e));
+      setStatus(errorText(e, "Could not save global instructions."));
     } finally {
       setBusy(false);
     }
@@ -119,38 +153,40 @@ export function Instructions() {
       )
         throw new Error("Enter a GitHub repository URL.");
       if (config.skills.some((s) => s.name === name)) throw new Error("This skill name is already in use.");
-      setDraft({
-        ...config,
-        skills: [...config.skills, { name, repo, subpath: "", commit: "", enabled: true }],
-      });
+      setSkills([...config.skills, { name, repo, subpath: "", commit: "", enabled: true }]);
       setRepo("");
       setStatus("Added. Save to apply.");
     } catch (e) {
-      setStatus(String(e));
+      setStatus(errorText(e, "Enter a GitHub repository URL."));
     }
   }
   return (
     <section aria-labelledby="instructions-title">
-      <h1 id="instructions-title">Agent defaults</h1>
+      <h1 id="instructions-title">Global instructions</h1>
       <p>
-        Default instructions and skills for your workspaces. Change a workspace’s choices in its Agent context
-        tab.
+        Every agent in every workspace reads these, after VegetableOS’s built-in guidance. A workspace can add
+        its own text in its Instructions tab. AGENTS.md and CLAUDE.md files in your repositories stay as they
+        are, and agents read them as usual.
       </p>
-      {query.isPending && <p role="status">Loading agent defaults…</p>}
-      {query.isError && <p role="alert">Could not load agent defaults. Try again when the hub returns.</p>}
+      {query.isPending && <p role="status">Loading global instructions…</p>}
+      {query.isError && (
+        <p role="alert">Could not load global instructions. Try again when the hub returns.</p>
+      )}
       {query.data?.store_error && <p role="alert">{query.data.store_error}</p>}
       {config && (
         <fieldset disabled={busy}>
           <legend>Instructions and skills</legend>
           <label>
-            Fleet AGENTS.md
+            Global instructions
             <textarea
-              aria-label="Fleet AGENTS.md"
               value={config.agents}
               onChange={(e) => setDraft({ ...config, agents: e.target.value })}
             />
           </label>
           <h2>Skills</h2>
+          <p className="help">
+            Skills from GitHub, installed in every workspace unless a workspace turns them off.
+          </p>
           <ul className="default-skills">
             {config.skills.map((skill, index) => (
               <li key={skill.name}>
@@ -159,17 +195,39 @@ export function Instructions() {
                     type="checkbox"
                     checked={skill.enabled}
                     onChange={(e) =>
-                      setDraft({
-                        ...config,
-                        skills: config.skills.map((s, i) =>
-                          i === index ? { ...s, enabled: e.target.checked } : s,
-                        ),
-                      })
+                      setSkills(
+                        config.skills.map((s, i) => (i === index ? { ...s, enabled: e.target.checked } : s)),
+                      )
                     }
                   />{" "}
                   {skill.name}
                 </label>
-                <p className="help">{skill.repo}</p>
+                <p className="help">
+                  {skill.repo} · {skill.commit ? `pinned ${skill.commit.slice(0, 7)}` : "latest on save"}
+                </p>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Update ${skill.name} to latest`}
+                  disabled={!skill.commit}
+                  onClick={() => {
+                    setSkills(config.skills.map((s, i) => (i === index ? { ...s, commit: "" } : s)));
+                    setStatus(`${skill.name} updates to its latest commit when you save.`);
+                  }}
+                >
+                  Update to latest
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  aria-label={`Remove ${skill.name}`}
+                  onClick={() => {
+                    setSkills(config.skills.filter((_, i) => i !== index));
+                    setStatus(`${skill.name} is removed when you save.`);
+                  }}
+                >
+                  Remove
+                </Button>
               </li>
             ))}
           </ul>
@@ -186,7 +244,7 @@ export function Instructions() {
             <Button variant="outline" disabled={!repo.trim()} onClick={add}>
               Add skill
             </Button>
-            <Button onClick={() => void save()}>{busy ? "Saving…" : "Save agent defaults"}</Button>
+            <Button onClick={() => void save()}>{busy ? "Saving…" : "Save global instructions"}</Button>
           </div>
         </fieldset>
       )}
@@ -203,17 +261,7 @@ export function Instructions() {
         </Button>
       )}
       <p role="status">{status}</p>
-      {Object.entries(query.data?.machines ?? {}).some(
-        ([, result]) => result.error || result.revision !== query.data?.revision,
-      ) && (
-        <p className="help">
-          {Object.entries(query.data?.machines ?? {})
-            .filter(([, result]) => result.error || result.revision !== query.data?.revision)
-            .map(([node]) => machineName(node))
-            .join(", ")}{" "}
-          — defaults not picked up yet.
-        </p>
-      )}
+      {query.data && <DeliveryStatus config={query.data} />}
     </section>
   );
 }

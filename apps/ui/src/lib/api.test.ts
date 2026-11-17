@@ -13,7 +13,7 @@ it("does not expose arbitrary diagnostic bodies from other routes", async () => 
   await expect(request("POST", "/owner/nodes/hub/thaw")).rejects.toThrow("Hub error 500");
 });
 
-it.each([400, 401, 403, 422, 429, 502])("hides non-conflict workspace responses (%s)", async (status) => {
+it.each([401, 403, 422, 429, 502])("hides non-refusal workspace responses (%s)", async (status) => {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockResolvedValue(new Response("<html>Access or diagnostic</html>", { status })),
@@ -32,4 +32,14 @@ it("explains unconfirmed approvals without exposing non-409 diagnostic bodies", 
   await expect(request("POST", "/owner/approvals", {})).rejects.toThrow(
     "The machine did not confirm the result. Check its state before creating another request.",
   );
+});
+
+it("carries node refusals for system replacement and recovery", async () => {
+  const message = "workspace has active task bindings; stop tasks or force template refresh";
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(message, { status: 409 })),
+  );
+  await expect(request("POST", "/owner/updates/packages", {})).rejects.toThrow(message);
+  await expect(request("POST", "/owner/nodes/hub/workspaces/demo/restore", {})).rejects.toThrow(message);
 });

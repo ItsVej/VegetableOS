@@ -1,19 +1,11 @@
 import { useMachines } from "@/lib/machines";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Workspaces } from "./nodes";
 
 export function WorkspacesOverview() {
   const nodes = useMachines();
   // One create form open at a time: the node id of the machine whose form is open.
   const [openForm, setOpenForm] = useState<string | null>(null);
-  // An old GitHub callback lands here without a saved return path; open the hub's form so
-  // StartWork can consume it.
-  useEffect(() => {
-    if (!["github_callback", "github_installed"].some((key) => new URLSearchParams(location.search).has(key)))
-      return;
-    const hub = nodes.data?.find((machine) => machine.role === "hub");
-    if (hub) setOpenForm(hub.node);
-  }, [nodes.data]);
   return (
     <main className="workspaces-overview">
       <header className="page-head">
