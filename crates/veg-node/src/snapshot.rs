@@ -317,6 +317,8 @@ fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
                 | "antigravity-install.json"
                 | "muse-install.json"
                 | "opencode-install.json"
+                | "codex-install.json"
+                | "agy-install.json"
                 | CAPTURE_FREEZE
         ) {
             continue;

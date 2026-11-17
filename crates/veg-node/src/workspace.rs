@@ -1823,19 +1823,19 @@ mod tests {
             assert_eq!(calls[2].0, "wait-guest-ready");
             assert_eq!(calls[3].0, "t3-provision");
             assert_eq!(calls[4].0, "workspace-ssh-provision");
-            assert_eq!(calls[5].0, "workspace-clis");
-            assert_eq!(calls[5].1["cli"], "claude");
-            assert_eq!(calls[6].0, "workspace-clis");
-            assert_eq!(calls[6].1["cli"], "grok");
-            assert_eq!(calls[7].0, "workspace-clis");
-            assert_eq!(calls[7].1["cli"], "antigravity");
-            assert_eq!(calls[8].0, "workspace-clis");
-            assert_eq!(calls[8].1["cli"], "muse");
-            assert_eq!(calls[9].1["cli"], "opencode");
-            assert_eq!(calls[10].0, "t3-provider-settings");
-            assert_eq!(calls[11].0, "workspace-mcp");
-            assert_eq!(calls[12].0, "workspace-command");
-            assert_eq!(calls[13].1["command"], "binding_live");
+            let clis: Vec<_> = calls[5..12]
+                .iter()
+                .map(|c| (c.0.as_str(), c.1["cli"].clone()))
+                .collect();
+            let expected: Vec<_> = crate::workspace_clis::CLIS
+                .iter()
+                .map(|c| ("workspace-clis", json!(c.0)))
+                .collect();
+            assert_eq!(clis, expected);
+            assert_eq!(calls[12].0, "t3-provider-settings");
+            assert_eq!(calls[13].0, "workspace-mcp");
+            assert_eq!(calls[14].0, "workspace-command");
+            assert_eq!(calls[15].1["command"], "binding_live");
             assert_eq!(
                 calls
                     .iter()

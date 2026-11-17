@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Run the pinned real Grok ACP against a synthetic local Responses endpoint."""
+"""Run a native Grok ACP against a synthetic local Responses endpoint."""
 import argparse
 import importlib.util
 import json
@@ -22,8 +22,7 @@ def load(name):
     return module
 
 parser=argparse.ArgumentParser();parser.add_argument('--binary',type=Path,required=True)
-args=parser.parse_args();installer=load('install');launch=load('grok-launch')
-pin=installer.PINS['grok'];installer.verify(args.binary,pin['binary_size'],pin['binary_sha256'])
+args=parser.parse_args();launch=load('grok-launch')
 requests=[];waiting=threading.Event();finish=threading.Event()
 
 class Handler(BaseHTTPRequestHandler):
@@ -135,7 +134,7 @@ for line in sys.stdin:
         cancelled=receive(5)
         assert cancelled.get('result',{}).get('stopReason')=='cancelled', cancelled
         assert 'VOB_GROK_INSTRUCTIONS_SENTINEL_119' in json.dumps(requests[-1]), 'Native Grok continuation instructions missing'
-        print('GROK-ACP PASS: pinned binary; initialize; cached-token capability auth; native model; session MCP discovery and tool call; streamed tool/result/follow-up; cancellation')
+        print('GROK-ACP PASS: native binary; initialize; cached-token capability auth; native model; session MCP discovery and tool call; streamed tool/result/follow-up; cancellation')
     finally:
         finish.set();os.killpg(process.pid,signal.SIGKILL);process.communicate(timeout=5)
         server.shutdown();server.server_close()

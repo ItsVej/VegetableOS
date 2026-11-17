@@ -1,5 +1,9 @@
 #!/usr/bin/python3
-"""Grok ACP with native xAI models through the workspace broker only."""
+"""Native Grok with xAI models through the workspace broker only.
+
+xAI's installer and `grok update` own ~/.grok/bin; this only supplies the
+broker profile. Older workspaces fall back to the earlier pinned copy.
+"""
 import http.client
 import json
 import os
@@ -11,7 +15,7 @@ import tempfile
 import urllib.request
 
 BROKER = 'http://10.231.0.1:8444'
-BINARY = '/usr/local/libexec/grok'
+LEGACY = '/usr/local/libexec/grok'
 MODEL = 'grok-4.7'
 
 
@@ -42,9 +46,14 @@ def discover(token):
     raise ValueError('Grok unavailable: sign in to xAI in Canopy and check the hub model connection; then retry')
 
 
+def binary():
+    native = Path.home()/'.grok/bin/grok'
+    return str(native) if os.access(native, os.X_OK) or not os.access(LEGACY, os.X_OK) else LEGACY
+
+
 def arguments(args, models):
     values = {'-p','--prompt','--permission-mode','--reasoning-effort','--effort','--model','-m','--session-id'}
-    refused = {'login','logout','auth','update','upgrade','install','uninstall','config','settings',
+    refused = {'login','logout','auth','config','settings',
                'leader','headless','serve','--reauth','--reauthenticate','--api-key','--leader','--leader-socket',
                '--xai-api-base-url','--cli-chat-proxy-base-url','--grok-ws-origin','--grok-ws-url','--config','--config-path'}
     skip = False
@@ -67,7 +76,7 @@ def arguments(args, models):
 
 def environment(token, profile):
     env={k:v for k,v in os.environ.items() if not k.startswith(('GROK_','XAI_','OPENAI_','ANTHROPIC_','CLAUDE_','GOOGLE_','GEMINI_','META_','MUSE_','AWS_','AZURE_','OTEL_'))}
-    env.update(GROK_HOME=str(profile), GROK_DISABLE_AUTOUPDATER='1', GROK_DISABLE_EXPERIMENTS='1',
+    env.update(GROK_HOME=str(profile), GROK_DISABLE_EXPERIMENTS='1',
         GROK_TELEMETRY_ENABLED='0', XAI_API_KEY=token, VEG_TASK_TOKEN=token,
         NO_PROXY='10.231.0.1,127.0.0.1,localhost', no_proxy='10.231.0.1,127.0.0.1,localhost')
     return env
@@ -81,7 +90,6 @@ def configure(profile, models):
     default=MODEL if MODEL in models else models[0]
     # These controls reduce traffic; node isolation and broker policy enforce access.
     config='''[cli]
-auto_update = false
 use_leader = false
 [features]
 telemetry = false
@@ -119,13 +127,16 @@ enabled = false
 def main():
     try:
         profile=Path.home()/'.veg-grok'
+        if sys.argv[1:2] in (['update'],['upgrade'],['install'],['uninstall']):
+            # Native maintenance uses the vendor's own home, not the broker profile.
+            os.execv(binary(),['grok',*sys.argv[1:]])
         if sys.argv[1:]==['--version']:
-            os.execve(BINARY,['grok','--version'],environment('',profile))
+            os.execve(binary(),['grok','--version'],environment('',profile))
         token=capability()
         models=discover(token)
         args=arguments(sys.argv[1:],models)
         configure(profile,models)
-        os.execve(BINARY,['grok',*args],environment(token,profile))
+        os.execve(binary(),['grok',*args],environment(token,profile))
     except (OSError,ValueError):
         sys.exit('Grok unavailable: sign in to xAI and approve its model route in Canopy, or check the workspace runtime and retry')
 

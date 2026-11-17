@@ -3,7 +3,8 @@ model = "gpt-6.1-sol"
 model_provider = "vegetableos"
 forced_login_method = "api"
 cli_auth_credentials_store = "ephemeral"
-check_for_update_on_startup = false
+# Native updates stay on; this also overrides older home configs that disabled them.
+check_for_update_on_startup = true
 web_search = "disabled"
 
 [model_providers.vegetableos]

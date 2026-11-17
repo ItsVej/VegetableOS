@@ -1,5 +1,6 @@
 #!/usr/bin/python3
-"""Pinned ACP gateway, with T3 0.1.6's eager OAuth request mapped locally."""
+"""T3's pinned ACP runtime through the broker gateway, with T3 0.1.6's eager
+OAuth request mapped locally. The runtime and its harness sit beside this file."""
 import json
 import os
 from pathlib import Path
@@ -15,8 +16,9 @@ import http.client
 
 BROKER = 'http://10.231.0.1:8444'
 MODEL = 'gemini-3.8-flash-high'
-BINARY = '/usr/local/libexec/antigravity-1.4.1/server.par'
-HARNESS = '/usr/local/libexec/antigravity-1.4.1/localharness_external'
+RUNTIME = Path(__file__).resolve().parent
+BINARY = str(RUNTIME/'server.par')
+HARNESS = str(RUNTIME/'localharness_external')
 MAX_FRAME = 16 * 1024 * 1024
 INSTRUCTIONS = Path('/etc/vegetableos/fleet-instructions/AGENTS.md')
 

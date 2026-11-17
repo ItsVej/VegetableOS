@@ -712,7 +712,12 @@ ChatGPT login or provider secret. Provider/profile overrides and login are refus
 by the launcher. The VM firewall remains authoritative even if root bypasses it.
 `no_proxy` and `NO_PROXY` explicitly exclude the broker; inherited egress proxy
 settings remain available for approved tool downloads. Hosted web search, image
-generation, plugins, telemetry, remote discovery and update checks are disabled.
+generation, plugins, telemetry and remote discovery are disabled. Update checks
+stay on: the node runs OpenAI's standalone installer once in each workspace, and
+`codex update` then maintains `~/.local/bin/codex` natively. The template copy in
+`/usr/local/libexec/codex` is only the fallback until that install exists; OpenCode
+follows the same pattern with `~/.opencode/bin` and `opencode upgrade`
+([workspace CLIs](../../deploy/workspace-clis/README.md)).
 Select a host-allowlisted model with `--model` when the task template requires it.
 
 Run `python3 recipes/codex/test_codex.py` for config/pin checks and

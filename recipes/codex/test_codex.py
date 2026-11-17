@@ -46,7 +46,7 @@ class ConfigTest(unittest.TestCase):
         # Codex passes the task token through to veg-mcp; veg-mcp also reads /run/veg-task-token itself.
         self.assertEqual(config['mcp_servers']['veg-mcp']['env_vars'], ['VEG_TASK_TOKEN'])
         self.assertFalse(config['analytics']['enabled'])
-        self.assertFalse(config['check_for_update_on_startup'])
+        self.assertTrue(config['check_for_update_on_startup'])
         self.assertEqual(config['forced_login_method'], 'api')
         self.assertEqual(config['web_search'], 'disabled')
         self.assertFalse(config['features']['image_generation'])
@@ -194,12 +194,22 @@ class LauncherTest(unittest.TestCase):
              patch.dict(os.environ, {k: 'canary' for k in
                  ('OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CHATGPT_BASE_URL', 'CODEX_API_KEY', 'VEG_TASK_TOKEN')}), \
              patch.object(launcher.os, 'execv') as execute, \
+             patch.object(launcher.os, 'access', return_value=False), \
              patch.object(launcher.Path, 'read_text', return_value=(ROOT / 'codex.toml').read_text()):
             launcher.main()
             self.assertFalse(any(k in os.environ for k in
                 ('OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CHATGPT_BASE_URL', 'CODEX_API_KEY')))
             self.assertEqual(os.environ['NO_PROXY'], '10.231.0.1,127.0.0.1,localhost')
             self.assertEqual(execute.call_args.args[0], '/usr/local/libexec/codex')
+        # A native standalone install takes over from the template fallback.
+        with patch.object(sys, 'argv', ['codex', 'update']), \
+             patch.dict(os.environ, {'VEG_TASK_TOKEN': 'canary', 'HOME': '/home/ubuntu'}), \
+             patch.object(launcher.os, 'execv') as execute, \
+             patch.object(launcher.os, 'access', return_value=True), \
+             patch.object(launcher.Path, 'read_text', return_value=(ROOT / 'codex.toml').read_text()):
+            launcher.main()
+            self.assertEqual(execute.call_args.args[0], '/home/ubuntu/.local/bin/codex')
+            self.assertEqual(execute.call_args.args[1][-1], 'update')
 
 
 def live(binary):

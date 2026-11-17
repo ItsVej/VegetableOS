@@ -1,5 +1,9 @@
 #!/usr/bin/python3
-"""T3 SSH-mode Claude CLI: a workspace capability, never a vendor credential."""
+"""Native Claude Code through the broker: a workspace capability, never a vendor credential.
+
+Claude's own installer and updater own the binary under ~/.local; this only
+supplies broker settings. Older workspaces fall back to the earlier pinned copy.
+"""
 import http.client
 import os
 import json
@@ -9,6 +13,12 @@ from pathlib import Path
 import sys
 
 MODEL = 'claude-sonnet-4-5-20250929'
+LEGACY = '/usr/local/libexec/claude'
+
+
+def binary():
+    native = Path.home()/'.local/bin/claude'
+    return str(native) if os.access(native, os.X_OK) or not os.access(LEGACY, os.X_OK) else LEGACY
 
 
 def validate_token(token):
@@ -53,8 +63,6 @@ def environment(token, models=(MODEL,)):
                ANTHROPIC_DEFAULT_OPUS_MODEL=defaults['opus'], ANTHROPIC_DEFAULT_HAIKU_MODEL=defaults['haiku'],
                CLAUDE_CODE_SUBAGENT_MODEL=newest['sonnet'] or model, CLAUDE_CODE_SUBAGENT_MODEL_FORCE='1',
                ANTHROPIC_DEFAULT_FABLE_MODEL=defaults['fable'], VEG_TASK_TOKEN=token,
-               CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1', DISABLE_AUTOUPDATER='1',
-               DISABLE_UPDATES='1', CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL='1',
                CLAUDE_CODE_DISABLE_AUTO_MEMORY='1',
                NO_PROXY='10.231.0.1,127.0.0.1,localhost', no_proxy='10.231.0.1,127.0.0.1,localhost')
     return env
@@ -68,4 +76,4 @@ if __name__ == '__main__':
         env = environment(token, discover_models(token))
     except (OSError, ValueError):
         sys.exit('Workspace capability unavailable; start the workspace')
-    os.execve('/usr/local/libexec/claude', ['claude', *sys.argv[1:]], env)
+    os.execve(binary(), ['claude', *sys.argv[1:]], env)
