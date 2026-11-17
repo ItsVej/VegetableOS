@@ -65,7 +65,14 @@ Baseline: `6ae3200b` on `origin/master`. Plan reference remains `VOB`. Parent in
   - Conflicts/resources: sole documentation writer; no runtime or deployment action.
   - Delivery: same integration PR; commit `#VOBP11T6: Record final review and PR evidence`.
 
-Dependency edges: T1 -> T2, T1 -> T3, T1 -> T4; T2/T3/T4 -> T5; T5 -> T6. T2, T3 and T4 were implemented independently after T1 and accepted at integration. The existing local gate passed; all independent review findings are resolved. The graph is acyclic; their outputs cover the retained CLI, access and owner-workflow outcomes. Failed inputs block T5; unrelated implementations may finish. Existing repositories, snapshots and credentials must be retained during feature retirement; no reset or destructive cleanup is a retry strategy.
+- [x] #VOBP11T7 Bound optional startup installs and refresh peer SSH certificates.
+  - Owner/write scope: integrator; workspace CLI startup, peer SSH service, related documentation and review evidence.
+  - Inputs/depends on: merged T6 and two fresh Sol reviews.
+  - Output: one shared optional-install deadline that leaves core startup time; the relay reloads renewed certificates through a daily systemd restart.
+  - Acceptance/evidence: narrow existing checks, the required local gate and independent Opus review; no live deployment or extensive new test suite.
+  - Delivery: follow-up PR on master; commit `#VOBP11T7: Bound CLI startup installs and refresh peer SSH certificates`.
+
+Dependency edges: T1 -> T2, T1 -> T3, T1 -> T4; T2/T3/T4 -> T5; T5 -> T6; T6 -> T7. T2, T3 and T4 were implemented independently after T1 and accepted at integration. The existing local gate passed; all initial independent review findings are resolved. The graph is acyclic; their outputs cover the retained CLI, access and owner-workflow outcomes. Failed inputs block T5; unrelated implementations may finish. Existing repositories, snapshots and credentials must be retained during feature retirement; no reset or destructive cleanup is a retry strategy.
 
 ## Objective
 

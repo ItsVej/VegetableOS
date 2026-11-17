@@ -38,8 +38,10 @@ Running a vendor binary directly bypasses the broker. It then asks for the
 vendor's own sign-in, which VegetableOS doesn't supply.
 
 A failed install is recorded as `unavailable` and doesn't stop the workspace
-or the other CLIs. The next start retries it. Installs need workspace internet
-access.
+or the other CLIs. Optional installs share a two-minute startup budget; when it
+runs out, startup continues with the installed clients. Broker wrappers still
+refresh. The next start retries missing clients, or you can use the vendor's
+installer inside the workspace. Installs need workspace internet access.
 
 ### Existing workspaces
 

@@ -1,9 +1,11 @@
 //! Vendor installers own workspace CLIs and their updates. The node only keeps
 //! root broker wrappers current and runs a missing CLI's native installer.
 use std::io::Write;
+use std::time::{Duration, Instant};
 
 const ACP_LAUNCHER: &str = "/home/ubuntu/.local/share/vegetableos/antigravity-acp/launch.py";
 const CODEX_CONFIG: &str = include_str!("../../../recipes/codex/codex.toml");
+const NATIVE_INSTALL_BUDGET: Duration = Duration::from_secs(120);
 
 /// (CLI, root wrapper path, wrapper). Antigravity's ACP launcher lives beside
 /// its user-owned runtime instead; the root path is only a link to it.
@@ -65,8 +67,11 @@ pub(crate) fn delivery(project: &str, name: &str) -> &'static str {
 }
 pub(crate) fn provision(project: &str) -> Result<(), String> {
     crate::workspace::validate_name(project)?;
+    // Optional downloads share two minutes, leaving time for core startup within
+    // the node-control deadline. Broker wrappers still refresh after it expires.
+    let deadline = Instant::now() + NATIVE_INSTALL_BUDGET;
     for (name, path, launcher) in CLIS {
-        let installed = install(project, name, path, launcher);
+        let installed = install(project, name, path, launcher, deadline);
         let state = if installed.is_ok() {
             "ready"
         } else {
@@ -82,7 +87,13 @@ pub(crate) fn provision(project: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn install(project: &str, name: &str, path: &str, launcher: &str) -> Result<(), String> {
+fn install(
+    project: &str,
+    name: &str,
+    path: &str,
+    launcher: &str,
+    deadline: Instant,
+) -> Result<(), String> {
     crate::workspace::validate_name(project)?;
     #[cfg(test)]
     if let Some(result) = crate::panic::effect(
@@ -95,7 +106,7 @@ fn install(project: &str, name: &str, path: &str, launcher: &str) -> Result<(), 
     if name == "antigravity" {
         // Swap the link only once the runtime is ready, so a failed download
         // keeps an earlier working runtime.
-        native(&instance, name, launcher)?;
+        native(&instance, name, launcher, deadline)?;
         return run(
             &instance,
             &["--", "/usr/bin/ln", "-sfn", ACP_LAUNCHER, path],
@@ -113,7 +124,7 @@ fn install(project: &str, name: &str, path: &str, launcher: &str) -> Result<(), 
             "644",
         )?;
     }
-    native(&instance, name, "")
+    native(&instance, name, "", deadline)
 }
 
 /// Atomically replace one root-owned file without following guest links.
@@ -146,7 +157,18 @@ with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.veg-',delete=False) as
 }
 
 /// The vendor's own installer, as ubuntu, only when the CLI is missing.
-fn native(instance: &str, name: &str, input: &str) -> Result<(), String> {
+fn native(instance: &str, name: &str, input: &str, deadline: Instant) -> Result<(), String> {
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    if remaining.is_zero() {
+        return Err(
+            "startup install budget exhausted; install the CLI in the workspace or retry start"
+                .into(),
+        );
+    }
+    let timeout = remaining.as_secs_f64().to_string();
+    let outer_timeout = (remaining + Duration::from_secs(5))
+        .as_secs_f64()
+        .to_string();
     run(
         instance,
         &[
@@ -162,6 +184,11 @@ fn native(instance: &str, name: &str, input: &str) -> Result<(), String> {
             "HOME=/home/ubuntu",
             "USER=ubuntu",
             "LOGNAME=ubuntu",
+            // Bound the installer inside the VM too: killing the Incus client
+            // alone does not guarantee its guest process has stopped.
+            "/usr/bin/timeout",
+            "--signal=KILL",
+            &timeout,
             "/bin/bash",
             "-c",
             include_str!("../../../deploy/workspace-clis/install.sh"),
@@ -169,7 +196,7 @@ fn native(instance: &str, name: &str, input: &str) -> Result<(), String> {
             name,
         ],
         input,
-        if name == "antigravity" { "960" } else { "300" },
+        &outer_timeout,
     )
     .map_err(|_| "native install failed; check workspace internet access and retry start".into())
 }
@@ -202,6 +229,15 @@ fn run(instance: &str, args: &[&str], input: &str, timeout: &str) -> Result<(), 
     } else {
         Err("guest command failed".into())
     }
+}
+
+#[test]
+fn exhausted_install_budget_skips_guest_commands() {
+    assert!(
+        native("unused", "claude", "", Instant::now())
+            .unwrap_err()
+            .contains("budget exhausted")
+    );
 }
 
 #[test]
