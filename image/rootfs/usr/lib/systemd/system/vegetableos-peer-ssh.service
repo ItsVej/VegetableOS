@@ -9,6 +9,9 @@ User=root
 ExecStart=/usr/bin/veg-node peer-ssh-relay
 Restart=on-failure
 RestartSec=2
+# Reload renewed fleet certificates without waiting for an OS update or failure.
+# ponytail: a daily restart can interrupt SSH; reload in process if uptime needs it.
+RuntimeMaxSec=1d
 
 [Install]
 WantedBy=multi-user.target

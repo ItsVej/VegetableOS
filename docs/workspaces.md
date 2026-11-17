@@ -635,6 +635,9 @@ reach any node's LAN address. Nodes learn each other's addresses from the hub
 (`/var/lib/vegetableos/peer-nodes.json`, refreshed with the protected control
 list); spokes find the hub by the existing fleet discovery.
 
+The peer SSH relay restarts daily to pick up renewed fleet certificates. Active
+sessions through the relay disconnect at that restart; reconnect to continue.
+
 The founder accepts the risk: a compromised workspace can log in to every other
 running workspace in the fleet, read its files and any credentials stored there,
 and act as it. Stop or delete the compromised workspace and rotate copied
