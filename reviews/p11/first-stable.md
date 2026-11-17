@@ -1,6 +1,8 @@
 # First-stable simplification — Phase 11
 
+PR [#126](https://github.com/ItsVej/VegetableOS/pull/126).
 Branch: `vob/p11/t1-simplify-first-stable`; base: `6ae3200b`.
+Validated final implementation commit: `f51746cb` (the following delivery-evidence commit changes documentation only).
 Founder contract: decision 79 in `research/council/beta-conclusion.md` and the
 Phase 11 contracts at the top of `plans/beta-phased-plan.md`.
 
@@ -97,5 +99,8 @@ Only review evidence and plan-status documentation changed after that gate.
 
 Initial axes: Standards 1 hard finding; Spec 2 findings. All are resolved.
 Final parent verdict after satisfying the independent Opus recheck: **CLEAN REVIEW**.
-PR number and final commit are added when GitHub assigns the PR; reviewed code
-revisions above remain distinct from evidence-only amendments.
+Reviewed code revisions above remain distinct from the final implementation and
+evidence-only commits. The final implementation applies the exact requested pinned
+Node fallback, handles version/help before profile creation, and updates the old
+publisher and CLI-count regression expectations. The recorded full gate covers
+that final code tree.

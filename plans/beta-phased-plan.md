@@ -49,7 +49,7 @@ Baseline: `6ae3200b` on `origin/master`. Plan reference remains `VOB`. Parent in
   - Acceptance/evidence: existing UI typecheck/build and focused checks; integration review record.
   - Conflicts/resources: separate checkout; coordinate network API and CLI status contracts at integration.
   - Delivery: isolated commit returned to integrator; commit `#VOBP11T4: Simplify workspace setup instructions and recovery`.
-- [x] #VOBP11T5 Integrate the reduced runtime and merge first-stable simplification.
+- [x] #VOBP11T5 Integrate and validate the reduced runtime for merge.
   - Owner/write scope: integrator; image/services, deferred subsystem entrypoints, shared assembly, migration compatibility, review record and conflict resolution.
   - Inputs/depends on: accepted T2, T3 and T4 commits.
   - Output: one coherent PR on master; record all input commits and reviewed code SHA in reviews/p11.
@@ -57,7 +57,15 @@ Baseline: `6ae3200b` on `origin/master`. Plan reference remains `VOB`. Parent in
   - Conflicts/resources: sole integration writer; serialize resource-heavy checks on this host.
   - Delivery: integration PR, all task commits retained; commit `#VOBP11T5: Integrate the simplified first-stable runtime`.
 
-Dependency edges: T1 -> T2, T1 -> T3, T1 -> T4; T2/T3/T4 -> T5. T2, T3 and T4 were implemented independently after T1 and accepted at integration. The existing local gate passed; all independent review findings are resolved. The graph is acyclic; their outputs cover the retained CLI, access and owner-workflow outcomes. Failed inputs block T5; unrelated implementations may finish. Existing repositories, snapshots and credentials must be retained during feature retirement; no reset or destructive cleanup is a retry strategy.
+- [x] #VOBP11T6 Record the assigned GitHub delivery evidence.
+  - Owner/write scope: integrator; Phase 11 plan status and review record only.
+  - Inputs/depends on: T5 validated implementation and assigned PR #126.
+  - Output: exact PR, implementation revision and review dispositions in reviews/p11/first-stable.md.
+  - Acceptance/evidence: Markdown links and diff checks; implementation tree unchanged.
+  - Conflicts/resources: sole documentation writer; no runtime or deployment action.
+  - Delivery: same integration PR; commit `#VOBP11T6: Record final review and PR evidence`.
+
+Dependency edges: T1 -> T2, T1 -> T3, T1 -> T4; T2/T3/T4 -> T5; T5 -> T6. T2, T3 and T4 were implemented independently after T1 and accepted at integration. The existing local gate passed; all independent review findings are resolved. The graph is acyclic; their outputs cover the retained CLI, access and owner-workflow outcomes. Failed inputs block T5; unrelated implementations may finish. Existing repositories, snapshots and credentials must be retained during feature retirement; no reset or destructive cleanup is a retry strategy.
 
 ## Objective
 
