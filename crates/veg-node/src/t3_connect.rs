@@ -235,6 +235,16 @@ pub(crate) fn apply(op: &Operation, assertion: Value) -> Result<Value, String> {
             &serde_json::from_value(assertion).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
+    enact(&request, address, until)
+}
+/// Signed-in owner-session toggle (decision 79): no passkey, same stop-and-apply effect.
+pub(crate) fn set(body: &str) -> Result<Value, String> {
+    let request: Request = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    gate(request.enabled)?;
+    let (address, _) = binding(&request)?;
+    enact(&request, address, 0)
+}
+fn enact(request: &Request, address: String, until: u64) -> Result<Value, String> {
     let path = path(&request.workspace);
     safe_path(&path)?;
     let stop_error = apply_policy(
@@ -598,16 +608,18 @@ fn created_grants_are_scoped_stopped_only_and_opt_out_writes_nothing() {
 #[test]
 fn permanent_and_install_hosts_match_guard_policy() {
     let guard = include_str!("../../../deploy/smokescreen/guard.py");
+    // Decision 79: install hosts no longer expire; the guard allows both lists.
     let permanent = format!(
         "allowed = allowed + [{}]",
-        HOSTS.map(|h| format!("'{h}'")).join(", ")
-    );
-    let temporary = format!(
-        "allowed += [{}]",
-        INSTALL.map(|h| format!("'{h}'")).join(", ")
+        HOSTS
+            .iter()
+            .chain(INSTALL.iter())
+            .map(|h| format!("'{h}'"))
+            .collect::<Vec<_>>()
+            .join(", ")
     );
     assert!(guard.contains(&permanent));
-    assert!(guard.contains(&temporary));
+    assert!(!guard.contains("install_until'] > time.time()"));
     assert_eq!(
         HOSTS,
         [

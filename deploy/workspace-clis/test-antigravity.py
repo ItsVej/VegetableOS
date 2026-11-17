@@ -1,18 +1,12 @@
 #!/usr/bin/python3
-"""Exercise actual bounded guest installer and the local ACP auth adapter."""
-import hashlib
+"""Exercise the local ACP auth adapter and its runtime location."""
 import importlib.util
 import io
 import json
 import os
 from pathlib import Path
-import stat
-import subprocess
-import sys
 import tempfile
-from types import SimpleNamespace
 from unittest.mock import patch
-import zipfile
 
 HERE=Path(__file__).resolve().parent
 
@@ -21,7 +15,9 @@ def load(file):
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
 
-install=load(HERE/'install.py');launch=load(HERE/'antigravity-launch.py')
+launch=load(HERE/'antigravity-launch.py')
+# The runtime and harness sit beside the launcher's real path, as T3 requires.
+assert launch.BINARY==str(HERE/'server.par') and launch.HARNESS==str(HERE/'localharness_external')
 with patch.dict(os.environ,{'AGY_LLM_GATEWAY_API_KEY':'vendor-secret','GOOGLE_API_KEY':'vendor-secret','GEMINI_HOME':'vendor-secret','PYTHONPATH':'vendor-secret'},clear=True):
     env=launch.environment('fixture-capability','/private/profile')
     assert 'vendor-secret' not in str(env)
@@ -61,56 +57,4 @@ with tempfile.TemporaryDirectory() as temporary:
     launch.configure(profile)
     assert (profile/'antigravity-acp/history-fixture').read_text()=='keep native history'
     assert json.loads((profile/'antigravity-acp/settings.json').read_text())=={'auth':{'type':'gateway'}}
-    raw=b'fixture ACP bytes, never executed';harness=b'fixture harness bytes, never executed'
-    def archive(extra=False,symlink=False):
-        output=io.BytesIO()
-        with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as bundle:
-            for name,data in [('agy_acp_server.par',raw),('localharness_external',harness)]:
-                info=zipfile.ZipInfo(name);info.external_attr=((stat.S_IFLNK if symlink else stat.S_IFREG)|0o755)<<16
-                bundle.writestr(info,data)
-            if extra:bundle.writestr('unexpected',b'no')
-        return output.getvalue()
-    data=archive()
-    pin=dict(install.PINS['antigravity'],size=len(data),sha256=hashlib.sha256(data).hexdigest(),binary_size=len(raw),binary_sha256=hashlib.sha256(raw).hexdigest(),harness_size=len(harness),harness_sha256=hashlib.sha256(harness).hexdigest())
-    script=install.GUEST_INSTALL_ANTIGRAVITY.replace('/usr/local',str(root/'usr/local')).replace('/usr/share/doc',str(root/'usr/share/doc'))
-    launcher='#!/usr/bin/python3\n# fixture\n'
-    notices=b'fixture native notices\n'
-    notice_exit=0
-    def native_notices(command,**kwargs):
-        assert command[-2:]==['--uid=','--notices']
-        assert kwargs['cwd']==kwargs['env']['HOME']==kwargs['env']['TMPDIR']
-        assert kwargs['user']==kwargs['group']==1000 and kwargs['extra_groups']==[]
-        assert kwargs['timeout']==60
-        kwargs['stdout'].write(notices);kwargs['stdout'].flush()
-        return SimpleNamespace(returncode=notice_exit)
-    def guest():
-        with patch.object(sys,'stdin',SimpleNamespace(buffer=io.BytesIO(data))),patch.object(subprocess,'run',side_effect=native_notices),patch.object(os,'chown') as chown:
-            exec(script,{'PIN':pin,'NAME':'antigravity','LAUNCHER':launcher})
-            chown.assert_called_once()
-            assert chown.call_args.args[1:]==(1000,1000)
-    guest();destination=root/'usr/local/libexec/antigravity-1.4.1'
-    assert (destination/'server.par').read_bytes()==raw
-    assert (destination/'localharness_external').read_bytes()==harness
-    assert (root/'usr/local/bin/agy_acp_server.par').resolve()==destination/'launch.py'
-    assert (destination/'launch.py').read_text()==launcher
-    assert 'fixture native notices' in (root/'usr/share/doc/vegetableos/antigravity/NOTICE').read_text()
-    orphan=destination/'.server.par-99999999';orphan.write_bytes(b'stale partial')
-    guest();assert not orphan.exists()
-    for notices,notice_exit in [(b'',0),(b'error',1)]:
-        try:guest()
-        except ValueError:pass
-        else:raise AssertionError('empty or failed notices accepted')
-    notices=b'fixture native notices\n';notice_exit=0
-    # Both artifacts must verify before either replaces a known installation.
-    pin['harness_sha256']='0'*64
-    try:guest()
-    except ValueError:pass
-    else:raise AssertionError('invalid sibling digest accepted')
-    assert (destination/'server.par').read_bytes()==raw and (destination/'localharness_external').read_bytes()==harness
-    assert not list(destination.glob('.*-*'))
-    for data in (archive(extra=True),archive(symlink=True)):
-        pin.update(size=len(data),sha256=hashlib.sha256(data).hexdigest())
-        try:guest()
-        except ValueError:pass
-        else:raise AssertionError('unsafe ZIP members accepted')
-print('ANTIGRAVITY-INSTALL-AUTH PASS')
+print('ANTIGRAVITY-AUTH PASS')

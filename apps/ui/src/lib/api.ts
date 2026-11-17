@@ -27,17 +27,24 @@ export async function request(method: "GET" | "POST", path: string, body?: unkno
     // Approval and workspace conflicts expose closed owner-safe messages. 5xx/52x bodies may come
     // from Cloudflare (a slow start can exceed its ~100 s limit), so they are never shown.
     const lifecycle = /^\/owner\/nodes\/[^/]+\/workspaces\/[^/]+\/(?:start|stop)$/.test(path);
+    // Node refusals for these owner actions are short plain text; React renders them escaped.
+    // 401/403/429 may be Cloudflare Access pages, so only hub (400) and node (409) refusals qualify.
+    const explained =
+      [400, 409].includes(response.status) &&
+      (path === "/owner/updates/packages" ||
+        /^\/owner\/nodes\/[^/]+\/(?:workspaces|t3-connect)$/.test(path) ||
+        /^\/owner\/nodes\/[^/]+\/workspaces\/[^/]+\/(?:checkpoint|restore)$/.test(path));
     const message =
       method === "POST" &&
-      ((response.status === 409 &&
-        (path === "/owner/approvals" || /^\/owner\/nodes\/[^/]+\/workspaces$/.test(path))) ||
+      (explained ||
+        (response.status === 409 && path === "/owner/approvals") ||
         (path === "/owner/instructions" && response.status >= 400 && response.status < 500) ||
         (path === "/owner/passkey" && [400, 409].includes(response.status)) ||
         (lifecycle && [404, 409].includes(response.status)) ||
         (/^\/owner\/nodes\/[^/]+\/workspace-delete$/.test(path) &&
           response.status >= 400 &&
           response.status < 500))
-        ? await response.text()
+        ? (await response.text()).slice(0, 500)
         : undefined;
     throw new ApiError(
       response.status,

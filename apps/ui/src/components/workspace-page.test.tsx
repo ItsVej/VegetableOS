@@ -84,10 +84,10 @@ it("opens Set up with the name, status, machine, summary rail and tab links", as
   expect((await screen.findAllByText("Stopped"))[0]).toBeVisible();
   expect(screen.getAllByText("Carrot")[0]).toBeVisible();
   const tabs = within(screen.getByRole("navigation", { name: "Workspace sections" })).getAllByRole("link");
-  expect(tabs.map((a) => a.textContent)).toEqual(["Set up", "Agent context", "Network", "Settings"]);
+  expect(tabs.map((a) => a.textContent)).toEqual(["Set up", "Instructions", "Network", "Settings"]);
   expect(tabs[0]).toHaveAttribute("aria-current", "page");
   expect(tabs[3]).toHaveAttribute("href", "/workspaces/node-one/test/settings");
-  expect(screen.getByRole("button", { name: "Enable T3 Connect" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Allow T3 Connect" })).toBeVisible();
   expect(screen.getByText("veg workspace ssh-config test --write")).not.toBeVisible();
   fireEvent.click(screen.getByText("Connect over SSH instead"));
   expect(screen.getByText("veg workspace ssh-config test --write")).toBeVisible();
@@ -99,7 +99,7 @@ it("opens Set up with the name, status, machine, summary rail and tab links", as
   expect(screen.getByText("Registered")).toBeVisible();
   expect(screen.getByText(/This workspace is stopped/)).toBeVisible();
   expect(screen.getAllByRole("button", { name: "Start workspace test" })).toHaveLength(1);
-  expect(screen.getByText(/Any process in this workspace/)).not.toBeVisible();
+  expect(screen.queryByText(/curl -fsSL/)).toBeNull();
 });
 
 it("starts from the header, then stops from the actions menu, refreshing the state", async () => {
@@ -149,15 +149,15 @@ it.each([
   expect(await screen.findByRole("alert")).toHaveTextContent(message);
 });
 
-it("keeps resources, repository, T3 Connect, usage and the exact-name delete in Settings", async () => {
+it("keeps resources, Git access, recovery, usage and the exact-name delete in Settings", async () => {
   stub({ hub: true });
   const router = mount("/workspaces/node-one/test/settings");
   expect(await screen.findByRole("heading", { name: "Resources", level: 2 })).toBeVisible();
   for (const value of ["64GiB", "4", "8GiB", "ubuntu-test"]) expect(screen.getByText(value)).toBeVisible();
   expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
-  expect(await screen.findByRole("button", { name: "Connect repository" })).toBeVisible();
-  expect(screen.getByText("Not connected")).toBeVisible();
-  expect(screen.getByRole("button", { name: "Enable T3 Connect" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "shared workspace SSH key" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Connect repository" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Save a checkpoint now" })).toBeVisible();
   expect(screen.getByText("Show model requests")).toBeVisible();
   expect(screen.getByRole("button", { name: "Delete test" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Delete partial" })).toBeNull();
@@ -169,7 +169,7 @@ it("keeps resources, repository, T3 Connect, usage and the exact-name delete in 
   expect(screen.queryByRole("button", { name: "Delete partial" })).toBeNull();
 });
 
-it("routes Delete from the actions menu to the danger zone and hides binding off the hub", async () => {
+it("routes Delete from the actions menu to the danger zone", async () => {
   stub();
   const router = mount("/workspaces/node-one/test/setup");
   fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
@@ -178,7 +178,6 @@ it("routes Delete from the actions menu to the danger zone and hides binding off
   expect(router.state.location.hash).toBe("danger-zone");
   expect(await screen.findByRole("button", { name: "Delete test" })).toBeVisible();
   await waitFor(() => expect(screen.getByRole("heading", { name: "Danger zone" })).toHaveFocus());
-  expect(screen.getByText("Repository binding is available only on the hub.")).toBeVisible();
 });
 
 it("moves focus to the danger zone when Delete is chosen on the Settings tab", async () => {
@@ -190,7 +189,7 @@ it("moves focus to the danger zone when Delete is chosen on the Settings tab", a
   await waitFor(() => expect(screen.getByRole("heading", { name: "Danger zone" })).toHaveFocus());
 });
 
-it("keeps the Agent context and Network tabs deep-linkable", async () => {
+it("keeps the Instructions and Network tabs deep-linkable", async () => {
   stub();
   mount("/workspaces/node-one/test/network");
   expect(await screen.findByLabelText("Allow internet")).toBeVisible();
@@ -199,7 +198,11 @@ it("keeps the Agent context and Network tabs deep-linkable", async () => {
   stub();
   mount("/workspaces/node-one/test/agent-context");
   expect(await screen.findByRole("heading", { name: "Skills" })).toBeVisible();
-  expect(screen.getByRole("heading", { name: "MCP servers" })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Edit Global instructions" })).toHaveAttribute(
+    "href",
+    "/settings/agent-defaults",
+  );
+  expect(screen.queryByRole("heading", { name: "MCP servers" })).toBeNull();
 });
 
 it("reports a missing workspace without inventing a page for it", async () => {
@@ -210,15 +213,17 @@ it("reports a missing workspace without inventing a page for it", async () => {
   expect(screen.queryByRole("navigation", { name: "Workspace sections" })).toBeNull();
 });
 
-it("refreshes the known workspace with no selectors and keeps the signed-refresh endpoint", async () => {
+it("names system disk replacement separately and confirms before using the signed-refresh endpoint", async () => {
   const fetcher = stub();
   mount("/workspaces/node-one/test/settings");
-  const button = await screen.findByRole("button", { name: "Update workspace packages" });
-  expect(button).toBeEnabled();
+  const button = await screen.findByRole("button", { name: "Replace system disk…" });
+  expect(screen.getByText(/Update agent CLIs inside the workspace/)).toBeVisible();
   expect(screen.getByText(/A checkpoint comes first. Then the workspace stops/)).toBeVisible();
   expect(screen.queryByRole("combobox")).toBeNull();
   fireEvent.click(button);
-  await screen.findByText(/Workspace packages updated/);
+  expect(fetcher.mock.calls.some(([url]) => url === "/owner/updates/packages")).toBe(false);
+  fireEvent.click(screen.getByRole("button", { name: "Stop workspace and replace system disk" }));
+  await screen.findByText(/System disk replaced/);
   const call = fetcher.mock.calls.find(([url]) => url === "/owner/updates/packages");
   expect(call).toBeDefined();
   const options = call![1]!;
@@ -245,12 +250,65 @@ it("refreshes the workspace listing after a package request fails after stopping
   });
   vi.stubGlobal("fetch", fetcher);
   mount("/workspaces/node-one/test/settings");
-  const button = await screen.findByRole("button", { name: "Update workspace packages" });
+  fireEvent.click(await screen.findByRole("button", { name: "Replace system disk…" }));
   const count = () => fetcher.mock.calls.filter(([url]) => url.endsWith("/start-work")).length;
   const before = count();
-  fireEvent.click(button);
-  await screen.findByText(/Hub error 500/);
+  fireEvent.click(screen.getByRole("button", { name: "Stop workspace and replace system disk" }));
+  await screen.findByText("System disk not replaced: Hub error 500");
   await waitFor(() => expect(count()).toBeGreaterThan(before));
   expect(await screen.findByText("Stopped")).toBeVisible();
-  expect(button).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Replace system disk…" })).toBeEnabled();
+});
+
+it("carries the machine's refusal reason for system disk replacement", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, options?: RequestInit) =>
+      url === "/owner/updates/packages" && options?.method === "POST"
+        ? { ok: false, status: 409, text: async () => "workspace has active task bindings; stop tasks" }
+        : {
+            ok: true,
+            json: async () =>
+              url === "/owner/nodes"
+                ? [{ node: "node-one", name: "Carrot", state: "Ready" }]
+                : url.endsWith("/start-work")
+                  ? { workspaces: [workspace] }
+                  : {},
+          },
+    ),
+  );
+  mount("/workspaces/node-one/test/settings");
+  fireEvent.click(await screen.findByRole("button", { name: "Replace system disk…" }));
+  fireEvent.click(screen.getByRole("button", { name: "Stop workspace and replace system disk" }));
+  expect(
+    await screen.findByText("System disk not replaced: workspace has active task bindings; stop tasks"),
+  ).toBeVisible();
+});
+
+it("lists checkpoints, prepares a restore for approval and links a frosted machine to thaw", async () => {
+  const fetcher = vi.fn(async (url: string, options?: RequestInit) => ({
+    ok: true,
+    json: async () =>
+      url === "/owner/nodes"
+        ? [{ node: "node-one", name: "Carrot", state: "Ready" }]
+        : url.endsWith("/start-work")
+          ? { frozen: true, workspaces: [workspace] }
+          : url.endsWith("/snapshots")
+            ? { scope: "local", snapshots: [{ name: "tenant-1-0", kind: "tenant", created: 1, expires: 2 }] }
+            : options?.method === "POST" && url.endsWith("/restore")
+              ? { operation: { kind: "restore" }, digest: "d" }
+              : {},
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  mount("/workspaces/node-one/test/settings");
+  const thaw = await screen.findAllByRole("link", { name: "Thaw this machine" });
+  expect(thaw[0]).toHaveAttribute("href", "/settings/machines#machine-node-one");
+  fireEvent.click(await screen.findByRole("button", { name: /^Restore checkpoint from/ }));
+  expect(await screen.findByRole("link", { name: "Review in Approvals" })).toHaveAttribute(
+    "href",
+    "/settings/approvals",
+  );
+  const restore = fetcher.mock.calls.find(([url]) => url.endsWith("/restore"));
+  expect(restore?.[0]).toBe("/owner/nodes/node-one/workspaces/test/restore");
+  expect(JSON.parse(String(restore?.[1]?.body))).toEqual({ snapshot: "tenant-1-0" });
 });

@@ -6,7 +6,6 @@ import { useMachines } from "@/lib/machines";
 import { Gauge } from "./machine-metrics";
 import { MachineRecovery } from "./machine-recovery";
 import { relativeTime } from "./records";
-import { RepositoryBinding } from "./repository-binding";
 import { Icon } from "./shell";
 import { StartWork, type Setup } from "./start-work";
 import { Button } from "./ui/button";
@@ -418,13 +417,6 @@ export function Workspaces({
           }}
         />
       )}
-      {isHub &&
-        data?.orphan_repository_bindings?.map((binding) => (
-          <div key={binding.name} className="panel">
-            <p>Missing workspace: {binding.name}. Unbind its repository before recovering retained state.</p>
-            <RepositoryBinding node={node} workspace={binding.name} status={binding} />
-          </div>
-        ))}
       {status.isPending && <p role="status">Checking workspaces…</p>}
       {(status.error || (data && !Array.isArray(data.workspaces))) && (
         <p role="alert">Workspace listing unavailable. Try again when this machine returns.</p>

@@ -42,7 +42,6 @@ systemd-resolved.service
 systemd-sysext.service
 systemd-tpm2-clear.service
 systemd-userdbd.socket
-veg-vej.service
 vegetableos-activation.path
 vegetableos-activation.service
 vegetableos-adoption-config.service
@@ -62,11 +61,11 @@ vegetableos-model-ingress.service
 vegetableos-model-relay.service
 vegetableos-model-route.service
 vegetableos-monitoring.timer
+vegetableos-peer-ssh.service
 vegetableos-retire-assistant.service
+vegetableos-retire-features.service
 vegetableos-snapshots.timer
 vegetableos-t3-dns.service
 vegetableos-t3-edge.service
 vegetableos-update-health.service
-vegetableos-vej-export-broker.timer
-vegetableos-vej-export-node.timer
 vegetableos-workspace-template.service

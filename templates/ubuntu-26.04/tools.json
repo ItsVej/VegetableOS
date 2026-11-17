@@ -204,7 +204,7 @@
       "source_url": "https://github.com/cli/cli",
       "package": "gh",
       "package_version": "2.46.0-4",
-      "purpose": "Use `git push` and `gh pr create` directly for owner-requested repository work with the authorized GitHub account. `request_publish` is only for the separate host-managed publisher; its pending requests do not block direct GitHub operations.",
+      "purpose": "Use `git push` and `gh pr create` directly for owner-requested repository work with the authorized GitHub account.",
       "command": ["gh", "--version"],
       "pattern": "(^|[^0-9])2\\.46\\.0([^0-9.]|$)"
     },

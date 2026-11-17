@@ -1,5 +1,6 @@
 #!/bin/bash
-# Node supplies canonical owner PUBLIC keys over Incus vsock; no runtime download.
+# Node supplies canonical owner and fleet-workspace PUBLIC keys over Incus vsock.
+# Decision 79: ordinary SSH; peers log in with the fleet workspace identity.
 set -euo pipefail
 systemctl stop ssh.service ssh.socket
 # Ignore guest-supplied paths when replacing the root-managed SSH policy/key file.
@@ -17,7 +18,7 @@ PasswordAuthentication no
 KbdInteractiveAuthentication no
 AuthenticationMethods publickey
 PubkeyAuthentication yes
-AuthorizedKeysFile /etc/ssh/vegetableos-owner.keys
+AuthorizedKeysFile /etc/ssh/vegetableos-owner.keys .ssh/authorized_keys
 AuthorizedKeysCommand none
 TrustedUserCAKeys none
 HostbasedAuthentication no
@@ -27,13 +28,11 @@ PermitUserRC no
 AllowAgentForwarding no
 X11Forwarding no
 AllowStreamLocalForwarding no
-AllowTcpForwarding local
+AllowTcpForwarding yes
 PermitTunnel no
 GatewayPorts no
+Subsystem sftp internal-sftp
 CFG
-printf 'PermitOpen' >> /etc/ssh/sshd_config
-for port in $(seq 3773 3972); do printf ' 127.0.0.1:%s' "$port" >> /etc/ssh/sshd_config; done
-printf '\n' >> /etc/ssh/sshd_config
 usermod --password '*' ubuntu
 ssh-keygen -A
 mkdir -p /run/sshd

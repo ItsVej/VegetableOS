@@ -1,5 +1,10 @@
 # T3 Code workspace remote access (#VOBP4T9)
 
+Decision 79: signed-in owners create workspaces and change T3 Connect directly,
+without a separate operation approval. Internet, LAN and peer SSH are on by default.
+Use managed setup below; historical passkey/install-window descriptions in older
+bench evidence do not describe the current owner workflow.
+
 Status: transport implemented for the **combined beta hub/node**. Local checks are
 recorded in the task handoff; the Incus suite and a real desktop/Access session
 still require the ProBook bench and owner workstation. This is not live evidence.
@@ -311,31 +316,21 @@ rather than the image's `ubuntu` (#VOBP9T94). A workspace whose T3 service was a
 running keeps the old label until that service restarts: **Try again** in Canopy, or a
 workspace restart.
 
-<details>
-<summary>Do it yourself instead</summary>
-
-Expand **Connect over SSH instead**, run `veg workspace ssh-config NAME --write`
-on your computer, then `ssh veg-workspace-NAME`. As ubuntu, use the manual commands
-below, approve the device code, then select the environment in T3 Code or mobile.
-
-</details>
+Canopy has one T3 Connect journey: the workspace's **Set up** tab shows
+**Allow T3 Connect** (the workspace permission), then **Sign in to T3** (the
+managed install, device sign-in and service start), then opening the environment
+in T3 Code or mobile. **Signed in** means that this setup run finished and started
+the service; it is not live tunnel health. Canopy cannot see whether an earlier
+sign-in is still online, so check the T3 app, and use **Sign in again** to
+reconnect. **Connect over SSH instead** remains the owner fallback.
 
 ### Enable an existing workspace (decision 58)
 
-In Canopy, open the machine's workspace list and select **Enable T3 Connect**.
-Review the canonical operation in Approvals and approve with your passkey. The node checks
-its pinned key, digest, single use and expiry; a hub session cannot enable it. Approval stops
-the workspace to close existing connections. Start it again from Canopy.
-Use the managed setup above, or expand **Do it yourself instead** in Canopy and
-SSH into it as `ubuntu`:
-
-```sh
-curl -fsSL https://t3.codes/install.sh | sh
-t3 connect login --headless
-t3 up --connect
-```
-
-Approve the device code in your browser. T3 starts its background service. VegetableOS writes
+In Canopy, open the workspace's **Set up** tab and select **Allow T3 Connect**.
+Machines that apply the owner's choice directly (decision 79) change it at once;
+older machines still return a passkey operation, and Canopy links to Approvals for it.
+Then use **Sign in to T3** in the same tab. Canopy no longer shows manual install
+commands. T3 starts its background service. VegetableOS writes
 only `~/.t3/service.env`, idempotently through Incus on every start, with `NODE_USE_ENV_PROXY=1`,
 `HTTPS_PROXY` and `HTTP_PROXY` set to `http://10.231.0.1:4750`,
 `NO_PROXY=localhost,127.0.0.1,::1`, `T3CODE_TELEMETRY_ENABLED=false` and

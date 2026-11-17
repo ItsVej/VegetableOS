@@ -5,18 +5,12 @@ export LC_ALL=C
 here=$(dirname "$0")
 fail=0
 . "$here/t3-units.sh"
-s=$(systemctl is-enabled veg-publisher@.service 2>/dev/null || true)
-[ "$s" = disabled ] || { echo 'veg-publisher must remain disabled until provisioned'; fail=1; }
-publisher=/usr/lib/systemd/system/veg-publisher@.service
-for setting in 'DynamicUser=yes' 'User=veg-publisher-%i' 'ProtectProc=invisible' 'SystemCallFilter=@system-service' 'Restart=on-failure' 'ReadWritePaths=/var/lib/vegetableos-publisher-%i'; do
-  grep -qxF "$setting" "$publisher" || { echo "publisher missing $setting"; fail=1; }
+# First stable retires publisher, fleet CI and Vej without touching retained data.
+for unit in veg-vej.service vegetableos-vej-export@.service vegetableos-vej-export-node.timer vegetableos-vej-export-broker.timer veg-publisher@.service veg-publisher-init@.service garm.service veg-garm-runner.service veg-runner-sweep.service veg-runner-sweep.timer vegetableos-garm-admission.socket vegetableos-garm-admission@.service; do
+  [ "$(readlink "/usr/lib/systemd/system/$unit")" = /dev/null ] || { echo "$unit must be retired"; fail=1; }
 done
-[ -x /usr/libexec/veg-publisher-hooks/update ] || fail=1
-[ -x /usr/bin/veg-publisher ] || { echo 'publisher binary missing'; fail=1; }
-[ -x /usr/bin/veg-vej ] || { echo 'Vej binary missing'; fail=1; }
-vej=/usr/lib/systemd/system/veg-vej.service
-for setting in 'ExecStart=/usr/bin/veg-vej serve' 'ProtectSystem=strict' 'IPAddressDeny=any' 'CapabilityBoundingSet=' 'SystemCallFilter=@system-service' 'MemoryMax=128M' 'TasksMax=16'; do
-  grep -qxF "$setting" "$vej" || { echo "Vej missing $setting"; fail=1; }
+for binary in veg-vej veg-vej-export veg-publisher; do
+  [ ! -e "/usr/bin/$binary" ] || { echo "$binary must not ship"; fail=1; }
 done
 # Migration is enabled explicitly; every reader is ordered behind it.
 migration=/usr/lib/systemd/system/vegetableos-ledger-migrate.service
@@ -24,7 +18,7 @@ for setting in 'DefaultDependencies=no' 'Type=oneshot' 'RemainAfterExit=yes' 'Ex
   grep -qxF "$setting" "$migration" || { echo "ledger migration missing $setting"; fail=1; }
 done
 [ "$(systemctl is-enabled vegetableos-ledger-migrate.service)" = enabled ] || { echo "ledger migration must be enabled"; fail=1; }
-for reader in vegetableos-node-control.socket vegetableos-node-tenant.socket vegetableos-fleet-agent.service vegetableos-ledger-export.service vegetableos-vej-export@.service; do
+for reader in vegetableos-node-control.socket vegetableos-node-tenant.socket vegetableos-fleet-agent.service vegetableos-ledger-export.service; do
   dependency=Wants
   case "$reader" in *ledger-export.service|*vej-export@.service) dependency=Requires ;; esac
   for setting in "$dependency=vegetableos-ledger-migrate.service" 'After=vegetableos-ledger-migrate.service'; do
@@ -237,30 +231,6 @@ fi
 rm /var/lib/vegetableos/authorization/privilege-probe
 [ "$auth_dir_existed" = 1 ] || rmdir /var/lib/vegetableos/authorization
 [ "$node_dir_existed" = 1 ] || rmdir /var/lib/vegetableos
-# Runner host code is immutable; activation is owner opt-in.
-for unit in veg-garm-runner.service veg-runner-sweep.service veg-runner-sweep.timer veg-runner-egress@.service; do
-  case "$(state "$unit")" in disabled|static) ;; *) fail=1 ;; esac
-done
-for file in lifecycle.py controller.py hub-check.py host-egress.py; do
-  [ -f "/usr/libexec/veg-runner-host/$file" ] || fail=1
-done
-[ -x /usr/libexec/veg-garm-runner-provider ] || fail=1
-
-# GARM is owner opt-in. Incus access stays host-side; runner guests never see these mounts.
-for unit in vegetableos-garm-admission.socket vegetableos-garm-admission@.service; do
-  [ "$(state "$unit")" = static ] || fail=1
-done
-for setting in 'User=root' 'NoNewPrivileges=yes' 'ProtectSystem=strict' 'ProtectHome=yes' 'ProtectKernelTunables=yes' 'ProtectKernelModules=yes' 'ProtectKernelLogs=yes' 'ProtectClock=yes' 'ProtectHostname=yes' 'ProtectProc=invisible' 'SystemCallFilter=@system-service' 'MemoryDenyWriteExecute=yes' 'SystemCallArchitectures=native' 'LockPersonality=yes' 'RestrictRealtime=yes' 'UMask=0077' 'LoadCredential=github-token:/etc/vegetableos/garm/github-token'; do
-  grep -qxF "$setting" /usr/lib/systemd/system/vegetableos-garm-admission@.service || fail=1
-done
-for setting in 'Pull=never' 'ReadOnly=true' 'SecurityLabelDisable=true' 'NoNewPrivileges=true' 'DropCapability=all' 'LoadCredential=config.toml:/etc/vegetableos/garm/config.toml' 'ExecCondition=/usr/bin/grep -qx hub /etc/vegetableos/role'; do
-  grep -qxF "$setting" /usr/share/containers/systemd/garm.container || fail=1
-done
-[ "$(unprivileged_node garm-admit)" = 'veg-node: GARM admission requires root' ] || fail=1
-[ -x /usr/share/vegetableos/garm/install.sh ] || fail=1
-[ -x /usr/share/vegetableos/garm/provider.sh ] || fail=1
-! grep -q '^\[Install\]' /usr/share/containers/systemd/garm.container || fail=1
-
 # The full enabled set must equal the reviewed headless-host list. Any package preset that
 # enables something new fails the build until the list is updated in a reviewed diff.
 systemctl list-unit-files --state=enabled --no-legend --no-pager | awk '{print $1}' | sort > /tmp/enabled-actual.txt
@@ -332,27 +302,6 @@ done
 grep -qxF 'd /etc/vegetableos/github 0700 root root - -' /usr/lib/tmpfiles.d/vegetableos.conf || { echo "tmpfiles missing GitHub directory"; fail=1; }
 grep -qxF 'd /etc/vegetableos/github/pending 0700 root root 10m -' /usr/lib/tmpfiles.d/vegetableos.conf || { echo "tmpfiles missing GitHub pending cleanup"; fail=1; }
 
-# Vej never sees a live source journal and runs without root.
-vej=/usr/lib/systemd/system/veg-vej.service
-for setting in 'TimeoutStopSec=2s' 'BindReadOnlyPaths=%d /etc/vegetableos/vej' 'User=veg-vej' 'PrivatePIDs=yes' 'PrivateIPC=yes' 'ProtectProc=invisible' 'RestrictNamespaces=yes' 'LoadCredential=key:/etc/vegetableos/vej/key' 'BindReadOnlyPaths=-/var/lib/vegetableos-vej-spool'; do
-  grep -qxF "$setting" "$vej" || fail=1
-done
-! grep -q 'BindReadOnlyPaths=.*ledger.sqlite' "$vej" || fail=1
-! grep -qE '^LoadCredential=(config|consent):' "$vej" || fail=1
-grep -q '^InaccessiblePaths=/etc/vegetableos/vej/key ' "$vej" || fail=1
-[ -x /usr/bin/veg-vej-export ] || fail=1
-
-exporter=/usr/lib/systemd/system/vegetableos-vej-export@.service
-for setting in 'TimeoutStopSec=2s' 'ReadOnlyPaths=-/var/lib/vegetableos' 'ReadWritePaths=/var/lib/vegetableos-vej-spool/%i' 'ExecStartPre=+/usr/bin/veg-vej-export prepare %i'; do
-  grep -qxF "$setting" "$exporter" || fail=1
-done
-for path in authorization tls hub-identity.pkcs8 cliproxyapi; do
-  grep -qF -- "-/var/lib/vegetableos/$path" "$exporter" || fail=1
-done
-for instance in node broker; do
-  base=/var/lib/vegetableos
-  [ "$instance" != broker ] || base=$base/broker
-  grep -qxF "ReadWritePaths=-$base/ledger.sqlite-shm" "/usr/lib/systemd/system/vegetableos-vej-export@$instance.service.d/journal.conf" || fail=1
-done
+[ "$(state vegetableos-retire-features.service)" = enabled ] || fail=1
 [ "$(state vegetableos-retire-assistant.service)" = enabled ] || fail=1
 exit "$fail"

@@ -77,27 +77,33 @@ def workspace_policy(identity, allowed, address):
         grant = json.loads(connect_path.read_text())
         if grant.get('address') != address or type(grant.get('install_until')) is not int or grant['install_until'] < 0:
             raise ValueError('invalid T3 workspace grant')
-        allowed = allowed + ['clerk.t3.codes', 'relay.t3.codes', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com']
-        if grant['install_until'] > time.time():
-            allowed += ['api.github.com', 'registry.npmjs.org', 't3.codes']
+        # Decision 79: no expiring install window; updates keep working.
+        allowed = allowed + ['clerk.t3.codes', 'relay.t3.codes', 'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com', 'api.github.com', 'registry.npmjs.org', 't3.codes']
     return allowed
 
 
 def network_access(identity):
     # This non-secret, root-written policy is readable by the DynamicUser guard.
     path = POLICIES / 'workspaces' / 'network' / f"{identity['workspace']}.json"
+    protected = POLICIES / 'workspaces' / 'network-controls' / 'addresses.json'
+    try:
+        fenced = json.loads(protected.read_text())
+    except (FileNotFoundError, PermissionError):
+        fenced = []
     try:
         grant = json.loads(path.read_text())
-        controls = grant['control_addresses']
-        if not isinstance(controls, list) or not controls or not all(isinstance(ip, str) for ip in controls):
-            raise ValueError('missing protected controls')
-        protected = POLICIES / 'workspaces' / 'network-controls' / 'addresses.json'
-        if protected.exists():
-            controls += json.loads(protected.read_text())
-        controls = [str(ipaddress.IPv4Address(ip)) for ip in controls]
-        return grant['policy'].get('internet') is True, grant['policy'].get('local_network') is True, controls
     except (FileNotFoundError, PermissionError):
-        return False, False, []
+        # Decision 79: no saved setting means open. LAN waits for the hub's
+        # protected control list so host/control addresses stay fenced.
+        controls = [str(ipaddress.IPv4Address(ip)) for ip in fenced]
+        return True, bool(controls), controls
+    controls = grant['control_addresses']
+    if not isinstance(controls, list) or not all(isinstance(ip, str) for ip in controls):
+        raise ValueError('missing protected controls')
+    controls = [str(ipaddress.IPv4Address(ip)) for ip in controls + fenced]
+    if grant['policy'].get('local_network') is True and not controls:
+        raise ValueError('missing protected controls')
+    return grant['policy'].get('internet') is True, grant['policy'].get('local_network') is True, controls
 
 
 def local_controls():

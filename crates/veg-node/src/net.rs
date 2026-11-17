@@ -287,8 +287,43 @@ fn insert_exception(objects: &mut Vec<Value>, family: &str, chain: &str, expr: &
 pub(crate) fn connect_policy(address: &str) -> Value {
     json!(objects_connect(&[], &[address.to_owned()]))
 }
+/// Decision 79: workspace guests (only) reach the host peer SSH relay.
+fn peer_relay_objects(objects: &mut Vec<Value>) {
+    for (family, chains) in [
+        ("bridge", vec!["prerouting", "input", "output"]),
+        ("inet", vec!["input", "output"]),
+    ] {
+        for chain in chains {
+            let reply = chain == "output";
+            let iface = match (family, reply) {
+                ("bridge", true) => "obrname",
+                ("bridge", false) => "ibrname",
+                (_, true) => "oifname",
+                (_, false) => "iifname",
+            };
+            let mut expr = vec![
+                json!({"match":{"op":"==","left":{"meta":{"key":iface}},"right":BRIDGE}}),
+                json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":if reply {"saddr"} else {"daddr"}}},"right":veg_common::egress::HOST}}),
+                json!({"match":{"op":"==","left":{"payload":{"protocol":"tcp","field":if reply {"sport"} else {"dport"}}},"right":veg_common::egress::PEER_SSH_PORT}}),
+            ];
+            if family == "bridge" {
+                expr.insert(1,json!({"match":{"op":"==","left":{"payload":{"protocol":"ether","field":"type"}},"right":"ip"}}));
+                expr.insert(2,json!({"match":{"op":"==","left":{"payload":{"protocol":"ip","field":"protocol"}},"right":"tcp"}}));
+            }
+            if reply {
+                expr.push(json!({"match":{"op":"==","left":{"ct":{"key":"state"}},"right":"established"}}));
+            }
+            expr.extend([
+                json!({"counter":{"packets":0,"bytes":0}}),
+                json!({"accept":null}),
+            ]);
+            insert_exception(objects, family, chain, &expr);
+        }
+    }
+}
 fn approved_workspace_objects(ssh: &[String]) -> Result<Vec<Value>, String> {
     let mut objects = objects_connect(ssh, &crate::t3_connect::addresses()?);
+    peer_relay_objects(&mut objects);
     for (address, grant) in crate::workspace_network::policies()? {
         network_objects(
             &mut objects,
@@ -346,7 +381,8 @@ enum Destination {
     Internet,
 }
 const CONTROL_PORTS: &[u16] = &[
-    22, 2375, 2376, 4750, 4751, 4761, 4762, 5354, 7844, 8317, 8443, 8444, 9080, 9443, 20241,
+    22, 2375, 2376, 4750, 4751, 4761, 4762, 4763, 4764, 5354, 7844, 8317, 8443, 8444, 9080, 9443,
+    20241,
 ];
 fn prefix(address: &str, len: u8) -> Value {
     json!({"prefix":{"addr":address,"len":len}})
@@ -438,7 +474,10 @@ fn network_objects(
                             rule.push(json!({"match":{"op":"==","left":{"ct":{"key":"state"}},"right":"established" }}));
                         }
                         if transport != "icmp" && matches!(destination, Destination::Workspaces) {
-                            rule.push(json!({"match":{"op":"!=","left":{"payload":{"protocol":transport,"field":if reply {"sport"} else {"dport"}}},"right":{"set":CONTROL_PORTS}}}));
+                            // Decision 79: ordinary peer SSH (22) is open between workspaces.
+                            let ports: Vec<_> =
+                                CONTROL_PORTS.iter().filter(|p| **p != 22).collect();
+                            rule.push(json!({"match":{"op":"!=","left":{"payload":{"protocol":transport,"field":if reply {"sport"} else {"dport"}}},"right":{"set":ports}}}));
                         }
                         if reply && transport == "icmp" {
                             let mut related = rule.clone();
@@ -791,7 +830,7 @@ pub fn check() -> Result<(), String> {
     let rules = crate::workspace::command("/usr/sbin/nft", &["-j", "list", "ruleset"], None)?;
     validate_fence(
         &serde_json::from_str(&rules).map_err(|e| e.to_string())?,
-        approved_workspace_objects(&crate::t3_access::addresses()?)?,
+        approved_workspace_objects(&crate::t3_access::ssh_addresses()?)?,
         TABLE,
     )
 }
@@ -1032,7 +1071,7 @@ mod boot_tests {
 }
 
 pub fn ensure() -> Result<(), String> {
-    install_workspace_fence(&crate::t3_access::addresses()?)?;
+    install_workspace_fence(&crate::t3_access::ssh_addresses()?)?;
     if crate::incus::api("GET", "/networks/vegbr-ws", None, true)?.is_none() {
         crate::incus::api(
             "POST",
@@ -1905,7 +1944,8 @@ mod network_tests {
                         });
                         assert_eq!(
                             expr.iter().any(|e| e["match"]["op"] == "!="
-                                && e["match"]["right"] == json!({"set":CONTROL_PORTS})),
+                                && e["match"]["right"]
+                                    == json!({"set":CONTROL_PORTS.iter().filter(|p| **p != 22).collect::<Vec<_>>()})),
                             workspace_peer
                         );
                     }
@@ -2011,4 +2051,41 @@ fn network_rules_round_trip_through_isolated_kernel_when_available() {
         validate_fence(&live, objects, TABLE)
             .unwrap_or_else(|error| panic!("combination {bits}: {error}"));
     }
+}
+
+#[test]
+fn peer_relay_is_a_workspace_only_host_exception() {
+    let mut objects = objects_at(&[]);
+    peer_relay_objects(&mut objects);
+    let relay: Vec<_> = objects
+        .iter()
+        .filter(|o| o.to_string().contains("4763"))
+        .collect();
+    assert_eq!(relay.len(), 5);
+    for rule in &relay {
+        let text = rule.to_string();
+        assert!(text.contains("vegbr-ws") && text.contains(veg_common::egress::HOST));
+    }
+    // Each exception precedes its chain's interface drop.
+    for rule in relay {
+        let (family, chain) = (&rule["rule"]["family"], &rule["rule"]["chain"]);
+        let position = |pred: &dyn Fn(&Value) -> bool| objects.iter().position(pred).unwrap();
+        let at = position(&|o| o == rule);
+        let drop = position(&|o| {
+            &o["rule"]["family"] == family
+                && &o["rule"]["chain"] == chain
+                && o.to_string().contains("\"drop\"")
+        });
+        assert!(at < drop);
+    }
+    assert!(
+        !serde_json::to_string(&runner_objects())
+            .unwrap()
+            .contains("4763")
+    );
+    assert!(
+        !serde_json::to_string(&operator_objects())
+            .unwrap()
+            .contains("4763")
+    );
 }

@@ -1,39 +1,32 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { request } from "@/lib/api";
-import { GitHubConnect } from "./github-connect";
-import type { Setup } from "./start-work";
+import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
-import { RepositoryBinding } from "./repository-binding";
-import { T3Connect } from "./t3-connect";
-import { WorkspaceDelete } from "./workspace-delete";
-import { useIsHub, useWorkspace } from "./workspace-page";
+import { request } from "@/lib/api";
+import { errorText } from "./instructions";
 import { Button } from "./ui/button";
+import { WorkspaceDelete } from "./workspace-delete";
+import { useWorkspace } from "./workspace-page";
+import { WorkspaceRecovery } from "./workspace-recovery";
 import { WorkspaceUsage } from "./workspace-usage";
 
 export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; workspace: string }) {
-  const { workspace } = useWorkspace(node, name);
+  const { workspace, listing } = useWorkspace(node, name);
   const client = useQueryClient();
-  const isHub = useIsHub(node);
-  const status = useQuery({
-    queryKey: ["start-work", node],
-    queryFn: () => request("GET", `/owner/nodes/${encodeURIComponent(node)}/start-work`) as Promise<Setup>,
-    enabled: isHub,
-    retry: false,
-  });
-  const [refreshing, setRefreshing] = useState(false);
-  const [refreshStatus, setRefreshStatus] = useState("");
-  async function refreshPackages() {
-    setRefreshing(true);
-    setRefreshStatus("");
+  const [confirming, setConfirming] = useState(false);
+  const [replacing, setReplacing] = useState(false);
+  const [replaceStatus, setReplaceStatus] = useState("");
+  async function replaceSystem() {
+    setReplacing(true);
+    setReplaceStatus("");
     try {
       await request("POST", "/owner/updates/packages", { node, workspace: name });
-      setRefreshStatus("Workspace packages updated. The workspace is stopped; start it when you are ready.");
+      setReplaceStatus("System disk replaced. The workspace is stopped; start it when you are ready.");
     } catch (error) {
-      setRefreshStatus(String(error));
+      setReplaceStatus(`System disk not replaced: ${errorText(error, "the machine refused.")}`);
     } finally {
       await client.invalidateQueries({ queryKey: ["start-work", node] });
-      setRefreshing(false);
+      setReplacing(false);
+      setConfirming(false);
     }
   }
   const ready = workspace !== undefined;
@@ -41,7 +34,7 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
   // "Delete workspace…" lands here, also from this tab; move focus so keyboard and screen-reader users know where they are.
   useEffect(() => {
     if (ready && hash === "danger-zone") document.getElementById("danger-title")?.focus();
-    if (ready && hash === "repository-title") document.getElementById("repository-title")?.focus();
+    if (ready && hash === "recovery") document.getElementById("recovery-title")?.focus();
   }, [ready, hash]);
   if (!workspace) return null;
   return (
@@ -77,48 +70,60 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
           </div>
         </dl>
       </section>
-      <section className="panel" aria-labelledby="repository-title">
+      <section className="panel" aria-labelledby="git-title">
         <div className="panel-head">
-          <h2 id="repository-title" tabIndex={-1}>
-            Repository
+          <h2 id="git-title">Git and GitHub</h2>
+          <p>
+            Agents use normal <code>git</code> and <code>gh</code> commands. Add the{" "}
+            <a href="/settings/agent-defaults#ssh-key">shared workspace SSH key</a> to your Git provider, or
+            sign in with <code>gh auth login</code> inside the workspace.
+          </p>
+        </div>
+      </section>
+      <section className="panel" id="recovery" aria-labelledby="recovery-title">
+        <div className="panel-head">
+          <h2 id="recovery-title" tabIndex={-1}>
+            Recovery
           </h2>
-          <p>Lets agents open pull requests on one GitHub repository. Binding needs your passkey.</p>
-          <p>
-            For cloning, add the <a href="/settings/agent-defaults#ssh-key">shared workspace SSH key</a> to
-            your Git provider.
-          </p>
+          <p>Save a checkpoint before risky work, and restore one if something goes wrong.</p>
         </div>
-        {isHub ? (
-          <>
-            <RepositoryBinding node={node} workspace={workspace.name} status={workspace.repository_binding} />
-            {status.data?.github && (
-              <GitHubConnect node={node} workspace={workspace.name} status={status.data.github} />
-            )}
-          </>
-        ) : (
-          <p className="help">Repository binding is available only on the hub.</p>
+        {listing.data?.frozen && (
+          <p role="alert">
+            This machine is frosted.{" "}
+            <a href={`/settings/machines#machine-${encodeURIComponent(node)}`}>Thaw this machine</a> before
+            starting work again.
+          </p>
         )}
+        <WorkspaceRecovery node={node} workspace={workspace.name} />
       </section>
-      <section className="panel" aria-labelledby="t3-connect-title">
+      <section className="panel" aria-labelledby="system-title">
         <div className="panel-head">
-          <h2 id="t3-connect-title">T3 Connect</h2>
-          <p>Connect this workspace to T3 Code and mobile with your T3 account.</p>
-        </div>
-        <T3Connect node={node} workspace={workspace.name} enabled={Boolean(workspace.t3_connect)} />
-      </section>
-      <section className="panel" aria-labelledby="packages-title">
-        <div className="panel-head">
-          <h2 id="packages-title">Update workspace packages</h2>
+          <h2 id="system-title">Replace system disk</h2>
           <p>
-            A checkpoint comes first. Then the workspace stops and its system disk is replaced from a verified
-            signed release. Only /workspace is kept; files and sign-ins elsewhere on the system disk are
-            replaced. Stop active tasks first.
+            Maintenance and recovery, not routine updates. Update agent CLIs inside the workspace with their
+            own update commands.
+          </p>
+          <p>
+            A checkpoint comes first. Then the workspace stops and its system disk is replaced from the
+            verified signed release. Only /workspace is kept; files and sign-ins elsewhere on the system disk
+            are replaced.
           </p>
         </div>
-        <Button variant="outline" disabled={refreshing} onClick={() => void refreshPackages()}>
-          {refreshing ? "Updating workspace packages…" : "Update workspace packages"}
-        </Button>
-        <p role="status">{refreshStatus}</p>
+        {confirming ? (
+          <div className="confirm-actions">
+            <Button disabled={replacing} onClick={() => void replaceSystem()}>
+              {replacing ? "Replacing system disk…" : "Stop workspace and replace system disk"}
+            </Button>
+            <Button variant="outline" disabled={replacing} onClick={() => setConfirming(false)}>
+              Cancel
+            </Button>
+          </div>
+        ) : (
+          <Button variant="outline" onClick={() => setConfirming(true)}>
+            Replace system disk…
+          </Button>
+        )}
+        <p role="status">{replaceStatus}</p>
       </section>
       <section className="panel" aria-labelledby="usage-title">
         <div className="panel-head">

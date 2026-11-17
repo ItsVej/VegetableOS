@@ -6,7 +6,7 @@ export function mcpDeliveryText(delivery: string | undefined) {
     case "ready":
       return "Registered";
     case "template-refresh-required":
-      return "System refresh required: veg-guest is missing or unusable.";
+      return "Replace the system disk in Settings: veg-guest is missing or unusable.";
     case "error":
       return "Registration failed. Check CLI configuration syntax and paths, then start again. Existing settings were preserved.";
     default:

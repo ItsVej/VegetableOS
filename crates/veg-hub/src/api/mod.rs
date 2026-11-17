@@ -49,6 +49,9 @@ pub const ROUTES: &[(&str, &str)] = &[
     ("post", "/owner/nodes/{node}/workspaces"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/start"),
     ("post", "/owner/nodes/{node}/workspaces/{name}/stop"),
+    ("get", "/owner/nodes/{node}/workspaces/{name}/snapshots"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/checkpoint"),
+    ("post", "/owner/nodes/{node}/workspaces/{name}/restore"),
     ("post", "/owner/passkey"),
     ("get", "/owner/updates"),
     ("post", "/owner/updates"),
@@ -118,6 +121,11 @@ fn routes(inbox: Shared) -> Router {
             ("post", "/owner/nodes/{node}/workspaces") => post(create_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/start") => post(start_workspace),
             ("post", "/owner/nodes/{node}/workspaces/{name}/stop") => post(stop_workspace),
+            ("get", "/owner/nodes/{node}/workspaces/{name}/snapshots") => get(workspace_snapshots),
+            ("post", "/owner/nodes/{node}/workspaces/{name}/checkpoint") => {
+                post(workspace_checkpoint)
+            }
+            ("post", "/owner/nodes/{node}/workspaces/{name}/restore") => post(workspace_restore),
             ("post", "/owner/passkey") => post(passkey::action),
             ("get", "/owner/updates") => get(updates::plan),
             ("post", "/owner/updates") => post(updates::prepare),
@@ -301,6 +309,7 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/ledgers"
             | "/owner/metrics"
             | "/owner/nodes/{node}/workspaces/{name}/network"
+            | "/owner/nodes/{node}/workspaces/{name}/snapshots"
             | "/owner/nodes/{node}/metrics"
             | "/owner/nodes/{node}/workspaces/{workspace}/metrics"
             | "/owner/tasks"
@@ -328,6 +337,8 @@ fn classify(method: &str, path: &str) -> Route<'static> {
             | "/owner/nodes/{node}/workspaces"
             | "/owner/nodes/{node}/workspaces/{name}/start"
             | "/owner/nodes/{node}/workspaces/{name}/stop"
+            | "/owner/nodes/{node}/workspaces/{name}/checkpoint"
+            | "/owner/nodes/{node}/workspaces/{name}/restore"
             | "/owner/updates"
             | "/owner/updates/packages"
             | "/owner/nodes/{node}/thaw"
@@ -961,7 +972,7 @@ mod multinode_remediation {
                 stream.read_to_end(&mut bytes).unwrap();
                 assert_eq!(
                     serde_json::from_slice::<Value>(&bytes).unwrap()[0],
-                    "prepare-workspace"
+                    "workspace-create"
                 );
                 stream
                     .write_all(json!({"error":message}).to_string().as_bytes())
@@ -977,10 +988,8 @@ mod multinode_remediation {
             server.join().unwrap();
             let (status, body) = result.unwrap_err();
             assert_eq!(status, StatusCode::CONFLICT);
-            assert_eq!(
-                body,
-                veg_common::validation::workspace_prepare_message(message)
-            );
+            assert_eq!(body, create_message(message));
+            assert!(!body.contains("secret"));
             assert!(state.lock().await.requests.is_empty());
         }
     }
@@ -1015,10 +1024,8 @@ mod multinode_remediation {
             );
             let (status, body) = task.await.unwrap().unwrap_err();
             assert_eq!(status, StatusCode::CONFLICT);
-            assert_eq!(
-                body,
-                veg_common::validation::workspace_prepare_message(message)
-            );
+            assert_eq!(body, create_message(message));
+            assert!(!body.contains("secret"));
             assert!(s.lock().await.requests.is_empty());
         }
     }
@@ -1150,6 +1157,32 @@ async fn workspace_skills(
     node(s, n, vec!["workspace-skills-list".into(), w]).await
 }
 
+// Recovery reuses the node's snapshot journal, tenant checkpoint and restore approval.
+async fn workspace_snapshots(
+    State(s): State<Shared>,
+    Path((n, w)): Path<(String, String)>,
+) -> Result<Value> {
+    node(s, n, vec!["workspace-snapshots".into(), w]).await
+}
+async fn workspace_checkpoint(
+    State(s): State<Shared>,
+    Path((n, w)): Path<(String, String)>,
+) -> Result<Value> {
+    node(s, n, vec!["fleet".into(), "checkpoint".into(), w]).await
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RestoreRequest {
+    snapshot: String,
+}
+async fn workspace_restore(
+    State(s): State<Shared>,
+    Path((n, w)): Path<(String, String)>,
+    Json(r): Json<RestoreRequest>,
+) -> Result<Value> {
+    prepare(s, n, vec!["prepare-restore".into(), w, r.snapshot]).await
+}
+
 async fn start_work(State(s): State<Shared>, Path(n): Path<String>) -> Result<Value> {
     node(s, n, vec!["start-work-status".into()]).await
 }
@@ -1158,8 +1191,20 @@ async fn create_workspace(
     Path(n): Path<String>,
     Json(v): Json<Value>,
 ) -> Result<Value> {
-    // Root performs the closed typed validation and all resource admission.
-    prepare(s, n, vec!["prepare-workspace".into(), v.to_string()]).await
+    // Decision 79: the signed-in owner session creates directly; root performs the
+    // closed typed validation, whole-machine default and all resource admission.
+    node(s, n, vec!["workspace-create".into(), v.to_string()])
+        .await
+        .map_err(|(status, message)| (status, create_message(&message)))
+}
+/// Closed creation errors: safe preparation refusals, otherwise the creation summary.
+fn create_message(message: &str) -> String {
+    let safe = veg_common::validation::workspace_prepare_message(message);
+    if safe.starts_with("This machine could not prepare") {
+        veg_common::validation::approval_message("workspace-create", message)
+    } else {
+        safe.to_owned()
+    }
 }
 
 async fn login_action(
@@ -1788,6 +1833,8 @@ pub(crate) async fn sync_network_controls(s: &Shared) -> Result<Value> {
     let mut addresses: std::collections::BTreeSet<std::net::Ipv4Addr> =
         serde_json::from_value(local["addresses"].clone()).map_err(error)?;
     let mut nodes = Vec::new();
+    // Decision 79: enrolled node addresses also form the peer SSH relay directory.
+    let mut peers = Vec::new();
     {
         let inbox = s.lock().await;
         if let Some(adoption) = &inbox.adoption {
@@ -1796,23 +1843,37 @@ pub(crate) async fn sync_network_controls(s: &Shared) -> Result<Value> {
             for machine in adoption.list().map_err(error)? {
                 let id = format!("node-{}", &machine.fingerprint[..58]);
                 if enrolled.contains(&id) && id != hub {
-                    nodes.push(id);
                     if let Some(std::net::SocketAddr::V4(address)) = machine.address {
                         addresses.insert(*address.ip());
+                        peers.push(json!({"node":id,"address":address.ip()}));
                     }
+                    nodes.push(id);
                 }
             }
         }
     }
     let body = serde_json::to_string(&addresses).map_err(error)?;
-    let _ = local_node(hub, vec!["network-controls-sync".into(), body.clone()]).await?;
+    let peers = json!(peers).to_string();
+    let _ = local_node(
+        hub.clone(),
+        vec!["network-controls-sync".into(), body.clone()],
+    )
+    .await?;
+    let _ = local_node(hub, vec!["workspace-peers-sync".into(), peers.clone()]).await;
     let mut pending = tokio::task::JoinSet::new();
     for id in nodes {
         let state = s.clone();
         let body = body.clone();
-        pending.spawn(
-            async move { node(state, id, vec!["network-controls-sync".into(), body]).await },
-        );
+        let peers = peers.clone();
+        pending.spawn(async move {
+            let _ = node(
+                state.clone(),
+                id.clone(),
+                vec!["workspace-peers-sync".into(), peers],
+            )
+            .await;
+            node(state, id, vec!["network-controls-sync".into(), body]).await
+        });
         if pending.len() >= 8 {
             let _ = pending.join_next().await;
         }
@@ -1859,7 +1920,9 @@ async fn t3_connect(
     Path(n): Path<String>,
     Json(v): Json<Value>,
 ) -> Result<Value> {
-    prepare(s, n, vec!["prepare-t3-connect".into(), v.to_string()]).await
+    // Decision 79: owner-session toggle without a passkey; the node stops the
+    // workspace and applies the same T3 Connect exception.
+    node(s, n, vec!["t3-connect-set".into(), v.to_string()]).await
 }
 
 async fn delete_workspace(
@@ -2024,7 +2087,7 @@ mod workspace_network_tests {
         let listener = tokio::net::UnixListener::bind(&socket).unwrap();
         LOCAL_PATHS.scope((identity,socket), async {
             let server = async {
-                for verb in ["network-control-addresses","network-controls-sync","workspace-network-set"] {
+                for verb in ["network-control-addresses","network-controls-sync","workspace-peers-sync","workspace-network-set"] {
                     let (mut stream,_) = listener.accept().await.unwrap();
                     let mut bytes = Vec::new();
                     stream.read_to_end(&mut bytes).await.unwrap();
@@ -2034,6 +2097,9 @@ mod workspace_network_tests {
                         let body: Value = serde_json::from_str(args[1].as_str().unwrap()).unwrap();
                         assert_eq!(body["control_addresses"],json!(["93.184.216.34","192.168.1.2"]));
                         assert_eq!(body["workspace"],"demo");
+                    }
+                    if verb == "workspace-peers-sync" {
+                        assert_eq!(args[1], "[]");
                     }
                     let result = if verb == "network-control-addresses" {json!({"addresses":["192.168.1.2","93.184.216.34"]})} else {json!({"policy":{"other_workspaces":false,"local_network":true,"internet":true},"restart_required":true})};
                     stream.write_all(json!({"result":result}).to_string().as_bytes()).await.unwrap();

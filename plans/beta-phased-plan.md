@@ -2,6 +2,71 @@
 
 Plan reference: VOB
 
+## Current first-stable direction (2026-11-17)
+
+Founder [decision 79](../research/council/beta-conclusion.md) supersedes conflicting scope and acceptance requirements below. The phase history remains as implementation evidence, not an obligation to ship every historical feature. Phase 11 implements this direction; live deployment remains a separate owner action.
+
+Implement in this order, reusing existing paths and deleting replaced machinery:
+
+1. Make retained CLIs ordinary workspace installs with working native updates. Remove updater blocks and competing binary ownership; do not add a VegetableOS agent updater. Separate system-disk replacement from routine CLI maintenance and preserve useful error reasons.
+2. Make Global instructions easy to find and edit, with workspace additions, preserved repository files and truthful delivery status. Complete basic skill add/update/remove without a new configuration framework.
+3. Default creation to whole-machine allocation. Open internet, LAN and peer SSH by default, including reachable cross-node workspaces. Replace tenant peer execution with SSH; remove hostname approvals and expiring install windows. Keep basic owner authentication and host/control separation.
+4. Consolidate T3 setup/reconnect and workspace recovery. Remove superseded installation instructions and misleading success states.
+5. Retire publisher flows without losing retained repositories or data. Defer GARM/CI, Vej, general catalog/custom MCP UX and browser installation from the release contract. Keep joining, shared subscriptions, VMs, resource headroom, checkpoints and signed system updates.
+6. Smoke-check the actual owner workflow: install and native CLI update; create with whole-machine/open defaults; SSH between workspaces; save global and workspace instructions; connect T3 and do real work; restart and recover a checkpoint. Use narrow existing checks for touched code. Do not build an extensive test or security program to complete this simplification.
+
+No live node has been changed by recording this direction. Preserve existing workspaces and credentials during implementation. This scope update does not publish the repository or deploy a release.
+
+### Phase 11 execution contracts
+
+Baseline: `6ae3200b` on `origin/master`. Plan reference remains `VOB`. Parent integration owns delivery on `vob/p11/t1-simplify-first-stable`, targeting `master`. Three isolated implementation checkouts may run concurrently; only the integrator edits image assembly, shared plan/review records and lockfiles. No live deployment is part of this change.
+
+- [x] #VOBP11T1 Record the accepted first-stable contract.
+  - Owner/write scope: integrator; AGENTS.md and these two planning/decision documents.
+  - Inputs/depends on: founder decision 79; none.
+  - Output: committed scope for every implementation checkout.
+  - Acceptance/evidence: Markdown links and diff checks; integration review record.
+  - Conflicts/resources: exclusive planning ownership.
+  - Delivery: integration branch; commit `#VOBP11T1: Record the first-stable simplification contract`.
+- [x] #VOBP11T2 Use normal workspace CLI installs and native updates.
+  - Owner/write scope: CLI implementer; workspace CLI installers/launchers, template tool installation and provisioning, associated existing checks and CLI maintenance docs. Image assembly changes are handed to integrator.
+  - Inputs/depends on: T1 committed contract.
+  - Output: independently committed implementation; existing-workspace migration preserves working installs and uses native writable installation locations; centralized provider credentials remain on the hub.
+  - Acceptance/evidence: retained launchers allow normal updates, startup does not reinstall optional clients, targeted existing checks; integration review record.
+  - Conflicts/resources: separate checkout; coordinate shared workspace lifecycle edits with T3 through integration.
+  - Delivery: isolated commit returned to integrator; commit `#VOBP11T2: Use native workspace CLI installation and updates`.
+- [x] #VOBP11T3 Open workspace networking and enable peer SSH by default.
+  - Owner/write scope: networking implementer; Rust network/SSH/creation defaults, guest SSH setup, associated existing checks and networking docs. UI and image assembly changes are handed to integrator.
+  - Inputs/depends on: T1 committed contract.
+  - Output: independently committed implementation; internet/LAN/peer SSH defaults, cross-node reachable peer transport, routine owner-session setup and whole-machine backend default; preserve host/control separation and existing data.
+  - Acceptance/evidence: narrow network/default/SSH checks and compile checks; integration review record. No new exhaustive security suite.
+  - Conflicts/resources: separate checkout; shared workspace lifecycle edits resolved by integrator.
+  - Delivery: isolated commit returned to integrator; commit `#VOBP11T3: Open workspace access and default to whole-machine allocation`.
+- [x] #VOBP11T4 Simplify owner setup, instructions and recovery.
+  - Owner/write scope: UI implementer; apps/ui, guest instruction delivery, owner instruction API, associated existing checks and owner workflow docs. Network backend and installer changes are handed to integrator.
+  - Inputs/depends on: T1 committed contract.
+  - Output: independently committed implementation; global instructions and skill management, default whole-machine/open creation UI, one T3 setup flow, truthful errors/status, recovery access, retired publisher/catalog/custom-MCP/Vej/GARM product surfaces.
+  - Acceptance/evidence: existing UI typecheck/build and focused checks; integration review record.
+  - Conflicts/resources: separate checkout; coordinate network API and CLI status contracts at integration.
+  - Delivery: isolated commit returned to integrator; commit `#VOBP11T4: Simplify workspace setup instructions and recovery`.
+- [x] #VOBP11T5 Integrate and validate the reduced runtime for merge.
+  - Owner/write scope: integrator; image/services, deferred subsystem entrypoints, shared assembly, migration compatibility, review record and conflict resolution.
+  - Inputs/depends on: accepted T2, T3 and T4 commits.
+  - Output: one coherent PR on master; record all input commits and reviewed code SHA in reviews/p11.
+  - Acceptance/evidence: existing local gate, bounded available smoke checks, independent Opus review with findings fixed, GitHub merge requirements satisfied; disclose unavailable live hardware checks.
+  - Conflicts/resources: sole integration writer; serialize resource-heavy checks on this host.
+  - Delivery: integration PR, all task commits retained; commit `#VOBP11T5: Integrate the simplified first-stable runtime`.
+
+- [x] #VOBP11T6 Record the assigned GitHub delivery evidence.
+  - Owner/write scope: integrator; Phase 11 plan status and review record only.
+  - Inputs/depends on: T5 validated implementation and assigned PR #126.
+  - Output: exact PR, implementation revision and review dispositions in reviews/p11/first-stable.md.
+  - Acceptance/evidence: Markdown links and diff checks; implementation tree unchanged.
+  - Conflicts/resources: sole documentation writer; no runtime or deployment action.
+  - Delivery: same integration PR; commit `#VOBP11T6: Record final review and PR evidence`.
+
+Dependency edges: T1 -> T2, T1 -> T3, T1 -> T4; T2/T3/T4 -> T5; T5 -> T6. T2, T3 and T4 were implemented independently after T1 and accepted at integration. The existing local gate passed; all independent review findings are resolved. The graph is acyclic; their outputs cover the retained CLI, access and owner-workflow outcomes. Failed inputs block T5; unrelated implementations may finish. Existing repositories, snapshots and credentials must be retained during feature retirement; no reset or destructive cleanup is a retry strategy.
+
 ## Objective
 
 Build the 10-week, founder-dogfooded VegetableOS beta defined in [`research/council/beta-conclusion.md`](../research/council/beta-conclusion.md). That document is the final v7.1, approved by the council. The beta is a fleet of spare machines owned by the founder. The machines are:

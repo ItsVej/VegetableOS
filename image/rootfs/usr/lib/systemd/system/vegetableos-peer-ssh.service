@@ -1,0 +1,14 @@
+[Unit]
+Description=VegetableOS workspace peer SSH relay
+After=network-online.target vegetableos-incus-boot.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=root
+ExecStart=/usr/bin/veg-node peer-ssh-relay
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

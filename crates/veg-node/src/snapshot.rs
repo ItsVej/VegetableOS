@@ -317,6 +317,9 @@ fn rows(project: &str) -> Result<Vec<Snapshot>, String> {
                 | "antigravity-install.json"
                 | "muse-install.json"
                 | "opencode-install.json"
+                | "codex-install.json"
+                | "agy-install.json"
+                | "pi-install.json"
                 | CAPTURE_FREEZE
         ) {
             continue;
@@ -1152,6 +1155,24 @@ fn tick() -> Result<(), String> {
             clock()?.to_string().as_bytes(),
         )
     }
+}
+/// Owner recovery listing: complete local snapshot pairs, newest first.
+pub(crate) fn owner_list(project: &str) -> Result<Value, String> {
+    ws::validate_name(project)?;
+    let mut snapshots = rows(project)?;
+    snapshots.sort_by_key(|s| std::cmp::Reverse(s.order()));
+    Ok(
+        json!({"scope":RESTORE_SCOPE,"snapshots":snapshots.iter().map(|s| json!({"name":s.name,"kind":s.kind,"created":s.created,"expires":s.expires()})).collect::<Vec<_>>()}),
+    )
+}
+/// Prepare a passkey-bound restore of an existing pair; the Approvals flow applies it.
+pub(crate) fn owner_prepare_restore(project: &str, name: &str) -> Result<Value, String> {
+    ws::validate_name(project)?;
+    Snapshot::parse(name)?;
+    if !rows(project)?.iter().any(|s| s.name == name) {
+        return Err("no complete snapshot pair with that name".into());
+    }
+    crate::approve::pending_restore(project, name)
 }
 pub(crate) fn accepts(args: &[String]) -> bool {
     matches!(args, [a] if a == "snapshot-tick")

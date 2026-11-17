@@ -4,6 +4,19 @@ VegetableOS gives agents a fleet of spare computers you own. The beta's source o
 [`research/council/beta-conclusion.md`](research/council/beta-conclusion.md), and the execution plan is
 [`plans/beta-phased-plan.md`](plans/beta-phased-plan.md) (plan reference `VOB`).
 
+## Current founder direction (2026-11-17; decision 79)
+
+Decision 79 and the first-stable section at the top of the plan override conflicting historical rules below. These are implementation targets, not claims about deployed behavior:
+
+- Use ordinary workspace CLI installs and native updates. Remove custom updater blocks and competing executable ownership; do not build another managed agent updater. Keep proprietary binaries out of redistributed releases and keep existing hub provider secrets on the hub.
+- Make Global instructions obvious, with workspace additions and preserved repository-owned files.
+- Keep whole-machine allocation and make it the default; retain custom sizing and safe host headroom.
+- Open internet, LAN and ordinary peer SSH by default, including reachable cross-node workspaces. Replace tenant peer execution with SSH. Remove per-host approvals and download windows; keep basic owner authentication and host/control separation.
+- Retire the publisher without losing retained data. Defer GARM/CI, Vej, general catalog/custom MCP UX and browser installation from first stable. Keep joining, shared subscriptions, VMs, checkpoints and signed system releases.
+- Consolidate T3 setup and recovery. Validate with narrow existing checks and a short real-workflow smoke check; no extensive new testing or security-drill program.
+
+Recording this direction does not deploy changes, publish the repository or authorize destructive migration of existing data.
+
 ## Invariants (never break these)
 
 1. **The model is never the security boundary.** Isolation and deterministic policy enforce. Vej (Pea) only

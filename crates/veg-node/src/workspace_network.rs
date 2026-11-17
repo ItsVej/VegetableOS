@@ -157,13 +157,25 @@ fn read_grant(name: &str) -> Result<Grant, String> {
             grant.control_addresses.extend(protected()?);
             grant.control_addresses.sort_unstable();
             grant.control_addresses.dedup();
-            if grant.policy != Policy::default() && !valid_controls(&grant.control_addresses) {
+            if grant.policy.local_network && !valid_controls(&grant.control_addresses) {
                 return Err("invalid persisted hub controls".into());
             }
             Ok(grant)
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Grant::default()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(open(protected()?)),
         Err(e) => Err(e.to_string()),
+    }
+}
+/// Decision 79: a workspace without saved settings is open. LAN waits for the
+/// hub's protected control list, so host/control addresses always stay fenced.
+fn open(control_addresses: Vec<std::net::Ipv4Addr>) -> Grant {
+    Grant {
+        policy: Policy {
+            other_workspaces: true,
+            local_network: valid_controls(&control_addresses),
+            internet: true,
+        },
+        control_addresses,
     }
 }
 fn safe(file: &std::path::Path) -> Result<(), String> {
@@ -319,7 +331,12 @@ fn audit_to(
 fn defaults_persistence_and_removal() {
     let root = tempfile::tempdir().unwrap();
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = Some(root.path().into()));
-    assert_eq!(read("demo").unwrap(), Policy::default());
+    let unsynced = Policy {
+        other_workspaces: true,
+        local_network: false,
+        internet: true,
+    };
+    assert_eq!(read("demo").unwrap(), unsynced);
     fs::create_dir_all(path("demo").parent().unwrap()).unwrap();
     let policy = Policy {
         other_workspaces: true,
@@ -338,7 +355,16 @@ fn defaults_persistence_and_removal() {
     assert_eq!(read("demo").unwrap(), policy);
     assert!(read("../demo").is_err());
     forget("demo").unwrap();
-    assert_eq!(read("demo").unwrap(), Policy::default());
+    assert_eq!(read("demo").unwrap(), unsynced);
+    fs::create_dir_all(protected_path().parent().unwrap()).unwrap();
+    fs::write(protected_path(), r#"["192.168.1.2"]"#).unwrap();
+    assert_eq!(
+        read_grant("demo").unwrap(),
+        Grant {
+            policy,
+            control_addresses: vec!["192.168.1.2".parse().unwrap()],
+        }
+    );
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);
 }
 

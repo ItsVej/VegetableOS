@@ -1,5 +1,5 @@
 {
-  "grammar_sha256": "0c4bd20b87fffd214f23786b28aa06c58c25e3bb1d0315d8340e06f8739b6f71",
+  "grammar_sha256": "aea409b90bafb9caaa1695ad820337271707ad9f0c4292cdc79701f0c5dde7c7",
   "verbs": {
     "adoption-fence": {
       "writes": [],
@@ -745,6 +745,50 @@
     "network-controls-sync": {
       "writes": ["/run/vegetableos/operation.lock", "/etc/vegetableos/egress/workspaces/network-controls"],
       "services": ["restart vegetableos-workspace-routing.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-create": {
+      "writes": [
+        "/etc/vegetableos/egress/workspaces/t3-connect",
+        "/run/vegetableos/operation.lock",
+        "/var/lib/vegetableos-egress",
+        "/var/lib/vegetableos/runtime-profiles",
+        "/var/lib/vegetableos/snapshots",
+        "/etc/ssh/vegetableos-jump.staged",
+        "/etc/ssh/sshd_config.staged",
+        "/etc/ssh/vegetableos-jump.conf",
+        "/etc/ssh/vegetableos-jump.previous",
+        "/etc/ssh/.veg-node-<pid>",
+        "/var/lib/vegetableos/ledger.sqlite",
+        "/var/lib/vegetableos/mcp-<project>.json",
+        "/var/lib/vegetableos/.tmp<random>"
+      ],
+      "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "t3-connect-set": {
+      "writes": ["/run/vegetableos/operation.lock", "/etc/vegetableos/egress/workspaces/t3-connect"],
+      "services": ["restart vegetableos-workspace-routing.service"],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-peers-sync": {
+      "writes": ["/var/lib/vegetableos/peer-nodes.json"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-snapshots": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-restore": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
+      "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     }

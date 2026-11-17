@@ -1,5 +1,9 @@
 #!/usr/bin/python3
-"""Native Muse MSP using a private capability-only broker bearer profile."""
+"""Native Muse MSP using a private capability-only broker bearer profile.
+
+Meta's launcher in ~/.local/bin owns the binary and its updates; older
+workspaces fall back to the earlier pinned copy.
+"""
 import json
 import os
 from pathlib import Path
@@ -9,8 +13,13 @@ import sys
 import tempfile
 
 BROKER='http://10.231.0.1:8444'
-BINARY='/usr/local/libexec/muse'
+LEGACY='/usr/local/libexec/muse'
 MODEL='muse-wonder-1.0'
+
+
+def binary():
+    native=Path.home()/'.local/bin/muse'
+    return str(native) if os.access(native,os.X_OK) or not os.access(LEGACY,os.X_OK) else LEGACY
 
 
 def capability():
@@ -25,7 +34,7 @@ def environment(profile):
         'MUSE_','META_','AGY_','ANTIGRAVITY_','GOOGLE_','GEMINI_','OPENAI_',
         'ANTHROPIC_','CLAUDE_','XAI_','GROK_','AWS_','AZURE_','OTEL_'))}
     env.update(XDG_CONFIG_HOME=str(profile/'config'),XDG_DATA_HOME=str(profile/'data'),
-        XDG_CACHE_HOME=str(profile/'cache'),MUSE_NO_AUTO_UPDATE='1',
+        XDG_CACHE_HOME=str(profile/'cache'),
         NO_PROXY='10.231.0.1,127.0.0.1,localhost',no_proxy='10.231.0.1,127.0.0.1,localhost')
     return env
 
@@ -53,7 +62,7 @@ def configure(profile,token):
 
 
 def arguments(args):
-    if args and args[0] in ('login','logout','auth','config','update','upgrade'):
+    if args and args[0] in ('login','logout','auth','config'):
         raise ValueError('Muse accounts and endpoints are managed by Canopy')
     # Honest-caller protection only; deterministic broker and node policy enforce.
     for i, arg in enumerate(args):
@@ -69,12 +78,15 @@ def arguments(args):
 
 def main():
     try:
+        if sys.argv[1:2] in (['update'], ['upgrade'], ['install'], ['--help'], ['--version'], ['-V']):
+            # Native maintenance uses native settings, never the broker bearer profile.
+            os.execv(binary(), ['muse', *sys.argv[1:]])
         profile=Path.home()/'.veg-muse'
         if sys.argv[1:] in (['--version'],['-V']):
-            os.execve(BINARY,['muse','--version'],environment(profile))
+            os.execve(binary(),['muse','--version'],environment(profile))
         args=arguments(sys.argv[1:])
         configure(profile,capability())
-        os.execve(BINARY,['muse',*args],environment(profile))
+        os.execve(binary(),['muse',*args],environment(profile))
     except (OSError,ValueError):
         sys.exit('Muse unavailable: check its runtime, sign in to Meta in Canopy and check the hub model connection')
 

@@ -5,7 +5,7 @@ import { Button } from "./ui/button";
 type Status = { state: string; url?: string | null; code?: string | null; reason?: string | null };
 type Explanation = { title: string; body: string };
 
-const SELF_SERVE = "If it keeps failing, use “Do it yourself instead” below.";
+const SELF_SERVE = "If it keeps failing, connect over SSH instead (below) while this is fixed.";
 
 /** Turn the node's fixed failure reasons into plain owner guidance. Unknown reasons stay generic. */
 export function explainT3Failure(state: string, reason?: string | null): Explanation {
@@ -43,12 +43,12 @@ export function explainT3Failure(state: string, reason?: string | null): Explana
   if (r.startsWith("Invalid T3 verification URL") || r.startsWith("Invalid T3 device code"))
     return {
       title: "T3 sent a sign-in link Canopy doesn’t recognise",
-      body: `T3 may have changed how it signs in. Use “Do it yourself instead” below for now; a VegetableOS update will fix this.`,
+      body: `T3 may have changed how it signs in. Connect over SSH instead (below) for now; a VegetableOS update will fix this.`,
     };
   if (r === "T3 Connect must be enabled")
     return {
-      title: "T3 Connect is off for this workspace",
-      body: "Turn on T3 Connect for this workspace first, then try again.",
+      title: "T3 Connect is not allowed for this workspace",
+      body: "Allow T3 Connect above first, then try again.",
     };
   if (r === "workspace restore pending")
     return {
@@ -150,7 +150,7 @@ export function T3Login({ node, workspace }: { node: string; workspace: string }
       )}
       <p role="status" aria-live="polite" hidden={failed}>
         {status.state === "connected"
-          ? "Connected"
+          ? "Signed in. Canopy started T3 Connect in this workspace. The T3 app shows whether it is online now."
           : status.state === "cancelling"
             ? "Cancelling…"
             : failed
@@ -159,7 +159,7 @@ export function T3Login({ node, workspace }: { node: string; workspace: string }
                 ? status.url && status.code
                   ? "Approve in T3"
                   : "Preparing T3 Connect…"
-                : "Sign in with a dedicated T3 account for the fleet. Canopy installs T3 and starts its persistent service for you."}
+                : "Sign in with a dedicated T3 account for the fleet. Canopy installs T3 and starts its service. This page cannot see whether an earlier sign-in is still online; check the T3 app, and sign in again to reconnect."}
       </p>
       {notice && <p role="status">{notice}</p>}
       {waiting && status.url && status.code && (
@@ -193,7 +193,7 @@ export function T3Login({ node, workspace }: { node: string; workspace: string }
         </Button>
       ) : (
         <Button disabled={busy} onClick={() => void act()}>
-          {failed ? "Try again" : status.state === "connected" ? "Reconnect" : "Set up T3 Connect"}
+          {failed ? "Try again" : status.state === "connected" ? "Sign in again" : "Sign in to T3 Connect"}
         </Button>
       )}
     </div>

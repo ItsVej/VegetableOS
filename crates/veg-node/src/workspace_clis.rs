@@ -1,5 +1,55 @@
-//! Vendor CLI artifacts stay node-local; no guest download or provider secret.
+//! Vendor installers own workspace CLIs and their updates. The node only keeps
+//! root broker wrappers current and runs a missing CLI's native installer.
 use std::io::Write;
+
+const ACP_LAUNCHER: &str = "/home/ubuntu/.local/share/vegetableos/antigravity-acp/launch.py";
+const CODEX_CONFIG: &str = include_str!("../../../recipes/codex/codex.toml");
+
+/// (CLI, root wrapper path, wrapper). Antigravity's ACP launcher lives beside
+/// its user-owned runtime instead; the root path is only a link to it.
+pub(crate) const CLIS: [(&str, &str, &str); 8] = [
+    (
+        "pi",
+        "/usr/local/bin/pi",
+        include_str!("../../../templates/ubuntu-26.04/pi-launch.py"),
+    ),
+    (
+        "claude",
+        "/usr/local/bin/claude",
+        include_str!("../../../deploy/workspace-clis/claude-launch.py"),
+    ),
+    (
+        "codex",
+        "/usr/local/bin/codex",
+        include_str!("../../../recipes/codex/codex-launch.py"),
+    ),
+    (
+        "grok",
+        "/usr/local/bin/grok",
+        include_str!("../../../deploy/workspace-clis/grok-launch.py"),
+    ),
+    (
+        "antigravity",
+        "/usr/local/bin/agy_acp_server.par",
+        include_str!("../../../deploy/workspace-clis/antigravity-launch.py"),
+    ),
+    (
+        "agy",
+        "/usr/local/bin/agy",
+        include_str!("../../../deploy/workspace-clis/agy-launch.py"),
+    ),
+    (
+        "muse",
+        "/usr/local/bin/muse",
+        include_str!("../../../deploy/workspace-clis/muse-launch.py"),
+    ),
+    (
+        "opencode",
+        "/usr/local/bin/opencode",
+        include_str!("../../../templates/ubuntu-26.04/opencode-launch.py"),
+    ),
+];
+
 pub(crate) fn status(project: &str) -> &'static str {
     delivery(project, "claude")
 }
@@ -15,42 +65,24 @@ pub(crate) fn delivery(project: &str, name: &str) -> &'static str {
 }
 pub(crate) fn provision(project: &str) -> Result<(), String> {
     crate::workspace::validate_name(project)?;
-    for (name, launcher) in [
-        (
-            "claude",
-            include_str!("../../../deploy/workspace-clis/claude-launch.py"),
-        ),
-        (
-            "grok",
-            include_str!("../../../deploy/workspace-clis/grok-launch.py"),
-        ),
-        (
-            "antigravity",
-            include_str!("../../../deploy/workspace-clis/antigravity-launch.py"),
-        ),
-        (
-            "muse",
-            include_str!("../../../deploy/workspace-clis/muse-launch.py"),
-        ),
-        (
-            "opencode",
-            include_str!("../../../templates/ubuntu-26.04/opencode-launch.py"),
-        ),
-    ] {
-        let installed = install(project, name, launcher).is_ok();
-        let state = if installed { "ready" } else { "unavailable" };
+    for (name, path, launcher) in CLIS {
+        let installed = install(project, name, path, launcher);
+        let state = if installed.is_ok() {
+            "ready"
+        } else {
+            "unavailable"
+        };
         if let Ok(dir) = crate::snapshot::directory(project) {
             crate::snapshot::durable(&dir, &format!("{name}-install.json"), state.as_bytes())?;
         }
-        if !installed {
-            eprintln!(
-                "{name} unavailable: node artifact or guest install failed; other agents remain available"
-            );
+        if let Err(error) = installed {
+            eprintln!("{name} unavailable: {error}; other agents remain available");
         }
     }
     Ok(())
 }
-fn install(project: &str, name: &str, launcher: &str) -> Result<(), String> {
+
+fn install(project: &str, name: &str, path: &str, launcher: &str) -> Result<(), String> {
     crate::workspace::validate_name(project)?;
     #[cfg(test)]
     if let Some(result) = crate::panic::effect(
@@ -59,30 +91,93 @@ fn install(project: &str, name: &str, launcher: &str) -> Result<(), String> {
     ) {
         return result.map(|_| ());
     }
-    if name == "opencode" {
-        return crate::workspace::command_status("/usr/bin/incus", &["exec", &format!("ws-{project}"), "--", "/usr/bin/python3", "-I", "-c", r"
-import os,pathlib,sys,tempfile
-path=pathlib.Path('/usr/local/bin/opencode')
-assert path.parent.is_dir() and not path.parent.is_symlink() and path.parent.stat().st_uid==0
-assert not path.is_symlink() and pathlib.Path('/usr/local/libexec/opencode').is_file()
-with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.opencode-',delete=False) as file:
- temporary=pathlib.Path(file.name)
- try:
-  file.write(sys.stdin.buffer.read(65537));file.flush();os.fchmod(file.fileno(),0o755);os.fsync(file.fileno());os.replace(temporary,path)
- finally:temporary.unlink(missing_ok=True)
-"], Some(launcher)).map(|_| ()).map_err(|_| "OpenCode launcher update unavailable".into());
+    let instance = format!("ws-{project}");
+    if name == "antigravity" {
+        // Swap the link only once the runtime is ready, so a failed download
+        // keeps an earlier working runtime.
+        native(&instance, name, launcher)?;
+        return run(
+            &instance,
+            &["--", "/usr/bin/ln", "-sfn", ACP_LAUNCHER, path],
+            "",
+            "30",
+        )
+        .map_err(|_| "Antigravity launcher link unavailable".into());
     }
-    let mut child = std::process::Command::new("/usr/bin/timeout")
-        .args([
-            "--signal=KILL",
-            if name == "antigravity" { "600" } else { "300" },
+    root_file(&instance, path, launcher, "755")?;
+    if name == "codex" {
+        root_file(
+            &instance,
+            "/etc/vegetableos/codex.toml",
+            CODEX_CONFIG,
+            "644",
+        )?;
+    }
+    native(&instance, name, "")
+}
+
+/// Atomically replace one root-owned file without following guest links.
+fn root_file(instance: &str, path: &str, content: &str, mode: &str) -> Result<(), String> {
+    run(
+        instance,
+        &[
+            "--",
             "/usr/bin/python3",
             "-I",
             "-c",
-            include_str!("../../../deploy/workspace-clis/install.py"),
+            r"
+import os,pathlib,sys,tempfile
+path=pathlib.Path(sys.argv[1]);mode=int(sys.argv[2],8)
+path.parent.mkdir(parents=True,exist_ok=True)
+assert not path.parent.is_symlink() and path.parent.stat().st_uid==0
+with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.veg-',delete=False) as file:
+ temporary=pathlib.Path(file.name)
+ try:
+  file.write(sys.stdin.buffer.read(65537));file.flush();os.fchmod(file.fileno(),mode);os.fsync(file.fileno());os.replace(temporary,path)
+ finally:temporary.unlink(missing_ok=True)
+",
+            path,
+            mode,
+        ],
+        content,
+        "30",
+    )
+    .map_err(|_| format!("{path} update unavailable"))
+}
+
+/// The vendor's own installer, as ubuntu, only when the CLI is missing.
+fn native(instance: &str, name: &str, input: &str) -> Result<(), String> {
+    run(
+        instance,
+        &[
+            "--user",
+            "1000",
+            "--group",
+            "1000",
+            "--cwd",
+            "/home/ubuntu",
+            "--",
+            "/usr/bin/env",
+            "-i",
+            "HOME=/home/ubuntu",
+            "USER=ubuntu",
+            "LOGNAME=ubuntu",
+            "/bin/bash",
+            "-c",
+            include_str!("../../../deploy/workspace-clis/install.sh"),
+            "install.sh",
             name,
-            project,
-        ])
+        ],
+        input,
+        if name == "antigravity" { "960" } else { "300" },
+    )
+    .map_err(|_| "native install failed; check workspace internet access and retry start".into())
+}
+
+fn run(instance: &str, args: &[&str], input: &str, timeout: &str) -> Result<(), String> {
+    let mut child = std::process::Command::new("/usr/bin/timeout")
+        .args(["--signal=KILL", timeout, "/usr/bin/incus", "exec", instance])
+        .args(args)
         .env_clear()
         .env("PATH", "/usr/bin:/bin")
         .env("HOME", "/root")
@@ -94,21 +189,18 @@ with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.opencode-',delete=Fals
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
-        .map_err(|_| "CLI installer unavailable")?;
+        .map_err(|_| "incus unavailable")?;
+    // Dropping stdin after writing gives the guest end-of-file.
     child
         .stdin
         .take()
-        .ok_or("CLI installer stdin unavailable")?
-        .write_all(launcher.as_bytes())
-        .map_err(|_| "CLI installer unavailable")?;
-    if child
-        .wait()
-        .map_err(|_| "CLI installer unavailable")?
-        .success()
-    {
+        .ok_or("incus stdin unavailable")?
+        .write_all(input.as_bytes())
+        .map_err(|_| "incus stdin unavailable")?;
+    if child.wait().map_err(|_| "incus unavailable")?.success() {
         Ok(())
     } else {
-        Err("CLI installation unavailable; verify node connectivity and artifact pin".into())
+        Err("guest command failed".into())
     }
 }
 

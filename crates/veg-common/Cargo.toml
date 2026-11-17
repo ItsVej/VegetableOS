@@ -13,7 +13,7 @@ authz = ["dep:webauthn-rs-core", "dep:url", "dep:openssl"]
 
 [dependencies]
 serde-saphyr = { version = "2", default-features = false, features = ["deserialize"] }
-rusqlite = { version = "0.38", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
 serde_cbor_2 = "0.13"

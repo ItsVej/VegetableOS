@@ -4053,11 +4053,19 @@ button[data-slot="button"][data-size="icon-lg"] {
   margin-top: 4px;
 }
 .t3-connect > .help,
-.repository-binding > .help {
-  margin-top: 12px;
+.recovery-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
 }
-.t3-connect .disclosure {
-  margin-top: 16px;
+.recovery-list > li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
 }
 .panel > details > summary {
   padding: 0 0 8px;

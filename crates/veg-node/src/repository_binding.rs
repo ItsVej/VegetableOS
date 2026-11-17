@@ -180,6 +180,9 @@ fn unbind_parameters(old: &str, repository: &str) -> Result<BTreeMap<String, Str
 }
 pub(crate) fn prepare(body: &str) -> Result<Value, String> {
     let r: Request = serde_json::from_str(body).map_err(|e| e.to_string())?;
+    if r.enabled {
+        return Err("The host publisher is retired. Use git and gh inside the workspace.".into());
+    }
     let p = parameters(&r, None)?;
     let op = crate::approve::enrolled_store()?
         .issue(
@@ -247,7 +250,11 @@ pub(crate) fn apply(
     consume: impl FnOnce() -> Result<(), String>,
 ) -> Result<Value, String> {
     let enabled = match op.kind.as_str() {
-        "repository-bind" => true,
+        "repository-bind" => {
+            return Err(
+                "The host publisher is retired. Use git and gh inside the workspace.".into(),
+            );
+        }
         "repository-unbind" => false,
         _ => return Err("invalid repository operation".into()),
     };
@@ -419,19 +426,11 @@ fn acceptable_config(path: &Path, fresh: &str, previous: Option<&str>) -> Result
     }
 }
 pub(crate) fn delete_allowed(workspace: &str) -> Result<(), String> {
-    let old = match fs::read_to_string(record(workspace)) {
-        Ok(v) => v,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "absent".into(),
-        Err(e) => return Err(e.to_string()),
-    };
-    if pending(workspace).exists()
-        || (old != "absent"
-            && serde_json::from_str::<Value>(&old).map_err(|e| e.to_string())?["enabled"] == true)
-    {
-        return Err("Unbind the repository in Canopy before deleting this workspace.".into());
-    }
-    Ok(())
+    // Publisher receivers have their own retained storage. Deleting a workspace
+    // must not require the retired binding UI or delete that recovery data.
+    crate::workspace::validate_name(workspace)
 }
+
 fn require_absent(path: &Path) -> Result<(), String> {
     match fs::symlink_metadata(path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -655,84 +654,28 @@ mod tests {
 }
 
 #[cfg(test)]
-mod drift_tests {
+mod retired_tests {
     use super::*;
     #[test]
-    fn apply_keeps_the_uuid_selected_during_preparation() {
-        crate::panic::EFFECT.with(|e| {
-            *e.borrow_mut() = Some(Box::new(|name, v| {
-                match name {
-                    "repository-parameters" => {
-                        let uuid = v["approved_uuid"].as_str();
-                        let mut p =
-                            crate::repository_storage::test_parameters("demo", uuid).unwrap();
-                        p.insert("repository".into(), "owner/repo".into());
-                        Ok(json!(p))
-                    }
-                    // Stop after apply's real parameter reconstruction and drift check.
-                    "repository-previous" => Err("round trip verified".into()),
-                    _ => panic!("unexpected effect {name}"),
-                }
-            }));
-        });
-        let request = Request {
-            workspace: "demo".into(),
-            repository: "owner/repo".into(),
-            enabled: true,
-        };
-        let prepared = parameters(&request, None).unwrap();
+    fn retired_binding_is_refused_before_consuming_an_old_approval() {
         let op = Operation {
             kind: "repository-bind".into(),
             target: "demo".into(),
             node: "hub".into(),
-            parameters: prepared,
+            parameters: BTreeMap::new(),
             id: [0; 32],
             expires: 300,
         };
-        assert_eq!(
-            apply(&op, || panic!("must not mutate")).unwrap_err(),
-            "round trip verified"
+        assert!(
+            apply(&op, || panic!("retired approval consumed"))
+                .unwrap_err()
+                .contains("retired")
         );
-        crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
-    }
-    #[test]
-    fn apply_rebuilds_before_consuming_and_never_consumes_changed_discovery() {
-        let p = BTreeMap::from([
-            ("repository".into(), "owner/repo".into()),
-            ("repository_id".into(), "42".into()),
-        ]);
-        let op = Operation {
-            kind: "repository-bind".into(),
-            target: "demo".into(),
-            node: "hub".into(),
-            parameters: p.clone(),
-            id: [0; 32],
-            expires: 300,
-        };
-        for field in [
-            "repository_id",
-            "installation_id",
-            "default_branch",
-            "receiver_digest",
-            "publication_digest",
-            "previous",
-            "workspace_identity",
-        ] {
-            let mut fresh = p.clone();
-            fresh.insert(field.into(), "changed".into());
-            crate::panic::EFFECT.with(|e| {
-                *e.borrow_mut() = Some(Box::new(move |name, v| {
-                    assert_eq!(name, "repository-parameters");
-                    assert_eq!(v["workspace"], "demo");
-                    Ok(json!(fresh))
-                }));
-            });
-            assert_eq!(
-                apply(&op, || panic!("consumed drift")).unwrap_err(),
-                "repository operation drift"
-            );
-            crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
-        }
+        assert!(
+            prepare(r#"{"workspace":"demo","repository":"owner/repo","enabled":true}"#)
+                .unwrap_err()
+                .contains("retired")
+        );
     }
 }
 
@@ -811,7 +754,7 @@ mod recovery_tests {
 mod pending_tests {
     use super::*;
     #[test]
-    fn pending_is_visible_and_blocks_delete_without_a_committed_binding() {
+    fn retired_publisher_state_is_retained_without_blocking_workspace_deletion() {
         let d = tempfile::tempdir().unwrap();
         TEST_RECORDS.with(|r| *r.borrow_mut() = Some(d.path().into()));
         assert_eq!(status("demo")["state"], "not connected");
@@ -823,10 +766,15 @@ mod pending_tests {
         let status = status("demo");
         assert_eq!(status["state"], "needs recovery");
         assert_eq!(status["reason"], "apply_incomplete");
-        assert!(delete_allowed("demo").unwrap_err().contains("Unbind"));
+        delete_allowed("demo").unwrap();
+        assert!(pending("demo").exists());
         fs::remove_file(pending("demo")).unwrap();
         fs::write(record("demo"), r#"{"enabled":true}"#).unwrap();
-        assert!(delete_allowed("demo").is_err());
+        delete_allowed("demo").unwrap();
+        assert_eq!(
+            fs::read_to_string(record("demo")).unwrap(),
+            r#"{"enabled":true}"#
+        );
         fs::write(record("demo"), r#"{"enabled":false}"#).unwrap();
         delete_allowed("demo").unwrap();
         TEST_RECORDS.with(|r| *r.borrow_mut() = None);

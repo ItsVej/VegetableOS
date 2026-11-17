@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+# Only services are retired. Repository LVs, runner VMs, snapshots and credentials
+# are retained for owner recovery; no data path is removed or reformatted.
+units='veg-vej.service vegetableos-vej-export-node.timer vegetableos-vej-export-broker.timer vegetableos-vej-export@node.service vegetableos-vej-export@broker.service garm.service veg-garm-runner.service veg-runner-sweep.timer veg-runner-sweep.service vegetableos-garm-admission.socket'
+instances=$(systemctl list-units --all --plain --no-legend 'veg-publisher@*.service' 'veg-publisher-init@*.service' 'vegetableos-garm-admission@*.service' | awk '{print $1}')
+for unit in $units $instances; do
+    systemctl disable --now "$unit" 2>/dev/null || true
+    systemctl mask "$unit"
+done
+systemctl daemon-reload
+printf '%s\n' 'Publisher, fleet CI and Vej retired. Existing repositories, VMs and state are retained.'

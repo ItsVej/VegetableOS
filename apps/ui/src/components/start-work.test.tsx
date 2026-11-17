@@ -9,14 +9,12 @@ const setup: Setup = {
   capacity: { size_gib: 100, vcpu: 8, memory_gib: 16 },
   workspaces: [],
   chatgpt: { state: "not started", reason: "Sign in on the hub" },
-  github: { state: "in progress", reason: "Provisioning publisher" },
   t3: { state: "unavailable", reason: "Create a workspace first" },
 };
 it("shows each state with its reason and an explicit action", () => {
   const action = vi.fn();
   render(<Checklist data={setup} action={action} />);
-  expect(screen.getAllByText("Optional")).toHaveLength(2);
-  expect(screen.getByText("In progress")).toBeVisible();
+  expect(screen.getAllByText("Optional")).toHaveLength(1);
   expect(screen.getByText("Needs setup")).toBeVisible();
   expect(screen.getByRole("button", { name: "Create workspace" })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Create workspace" }));
@@ -26,7 +24,6 @@ it("collapses on the critical path even when optional connections are unavailabl
   const done: Setup = {
     ...setup,
     chatgpt: { state: "done", reason: "" },
-    github: { state: "unavailable", reason: "" },
     t3: { state: "in progress", reason: "" },
     workspaces: [{ name: "demo", state: "Running" }],
   };
@@ -211,7 +208,7 @@ it("disables creation while the template installs", async () => {
     );
     fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
     expect(await screen.findByRole("status")).toHaveTextContent(/being installed/);
-    expect(screen.getByRole("button", { name: "Prepare approval" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create workspace" })).toBeDisabled();
   } finally {
     vi.unstubAllGlobals();
   }
@@ -470,7 +467,7 @@ it("keeps setup steps visible when workspace listing is unavailable", () => {
     />,
   );
   expect(screen.getByText(/Provision or repair/)).toBeVisible();
-  expect(screen.getByText("Provisioning publisher")).toBeVisible();
+  expect(screen.queryByText(/GitHub/)).toBeNull();
   expect(screen.getByRole("button", { name: "Connect ChatGPT" })).toBeVisible();
   expect(screen.getByText("Create a workspace first")).toBeVisible();
 });
@@ -597,7 +594,7 @@ it("clarifies external client connection and provides SSH copy tools", async () 
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Open in T3 Code" }));
-    expect(screen.getByText("Set up T3 Connect")).toBeVisible();
+    expect(screen.getByText("Sign in to T3")).toBeVisible();
     fireEvent.click(screen.getByText("Connect over SSH instead"));
     expect(screen.getByRole("button", { name: "Copy command" })).toBeVisible();
     expect(screen.getByText(/veg workspace ssh-config demo --write/)).toBeVisible();
@@ -681,7 +678,7 @@ it.each([true, false])("creates with T3 Connect %s bound into the request", asyn
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
-    const checkbox = screen.getByRole("checkbox", { name: "Connect with T3 Connect (recommended)" });
+    const checkbox = screen.getByRole("checkbox", { name: "Allow T3 Connect (recommended)" });
     expect(checkbox).toBeChecked();
     if (!enabled) fireEvent.click(checkbox);
     fireEvent.change(screen.getByLabelText("Workspace name"), { target: { value: "demo" } });
@@ -689,44 +686,12 @@ it.each([true, false])("creates with T3 Connect %s bound into the request", asyn
     await waitFor(() => expect(fetcher.mock.calls.some(([, opts]) => opts?.method === "POST")).toBe(true));
     const post = fetcher.mock.calls.find(([, opts]) => opts?.method === "POST")!;
     expect(JSON.parse(post[1]!.body as string)).toMatchObject({ name: "demo", t3_connect: enabled });
-  } finally {
-    vi.unstubAllGlobals();
-  }
-});
-
-it("consumes an old GitHub callback on Workspaces without a saved return path", async () => {
-  const before = location.pathname + location.search + location.hash;
-  history.replaceState(null, "", "/workspaces?github_callback=1&state=public-state&code=public-code");
-  const fetcher = vi.fn(async (path: string, options?: RequestInit) => ({
-    ok: true,
-    json: async () =>
-      options?.method === "POST"
-        ? {}
-        : path === "/owner/nodes"
-          ? [{ node: "hub", name: "Basil", state: "ready", role: "hub" }]
-          : path.endsWith("/start-work")
-            ? setup
-            : [],
-  }));
-  vi.stubGlobal("fetch", fetcher);
-  try {
-    render(
-      <QueryClientProvider client={new QueryClient()}>
-        <StartWork machine={{ node: "hub", name: "Basil" }} open />
-      </QueryClientProvider>,
+    // A direct owner-session create (no pending operation) links straight to the new workspace.
+    expect(await screen.findByRole("link", { name: "Open demo" })).toHaveAttribute(
+      "href",
+      "/workspaces/hub/demo/setup",
     );
-    await waitFor(() =>
-      expect(
-        fetcher.mock.calls.some(
-          ([path, options]) =>
-            path === "/owner/nodes/hub/github-connect" &&
-            JSON.parse(String(options?.body ?? "{}")).action === "convert",
-        ),
-      ).toBe(true),
-    );
-    expect(location.search).toBe("");
   } finally {
-    history.replaceState(null, "", before);
     vi.unstubAllGlobals();
   }
 });
@@ -765,10 +730,10 @@ it.each([true, false])("offers whole machine only on an empty machine: %s", asyn
       </QueryClientProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
-    const option = screen.queryByRole("radio", { name: /Single workspace/ });
+    const option = screen.queryByRole("radio", { name: /Whole machine/ });
     if (empty) {
-      expect(option).toBeVisible();
-      fireEvent.click(option!);
+      // Whole machine is the default on an empty machine.
+      expect(option).toBeChecked();
       expect(screen.getByLabelText("CPU (vCPU)")).toBeDisabled();
       expect(screen.getByRole("meter", { name: "CPU allocation" })).toHaveAttribute("value", "6");
       expect(screen.getByRole("meter", { name: "Memory allocation" })).toHaveAttribute("max", "27");
@@ -786,7 +751,10 @@ it.each([true, false])("offers whole machine only on an empty machine: %s", asyn
         JSON.parse(fetcher.mock.calls.find(([, opts]) => opts?.method === "POST")![1]!.body as string)
           .whole_machine,
       ).toBe(true);
-    } else expect(option).toBeDisabled();
+    } else {
+      expect(option).toBeDisabled();
+      expect(screen.getByRole("radio", { name: /Custom size/ })).toBeChecked();
+    }
   } finally {
     vi.unstubAllGlobals();
   }
@@ -813,7 +781,7 @@ it("names an interrupted whole-machine reservation and hides the option", async 
   );
   expect(await screen.findByText(/Workspace partial takes this whole machine/)).toBeVisible();
   fireEvent.click(await screen.findByRole("button", { name: "Create workspace" }));
-  expect(screen.queryByRole("radio", { name: /Single workspace/ })).toBeDisabled();
+  expect(screen.queryByRole("radio", { name: /Whole machine/ })).toBeDisabled();
 });
 
 it("preserves the device code and cancel action through a transient poll failure", async () => {
@@ -927,12 +895,12 @@ it("warns about a failed availability refresh and recovers without losing the na
     unavailable = true;
     fireEvent.click(screen.getByRole("button", { name: "Refresh availability" }));
     expect(await screen.findByText(/Could not refresh availability/)).toBeVisible();
-    expect(screen.getByRole("button", { name: "Prepare approval" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Create workspace" })).toBeDisabled();
     unavailable = false;
     fireEvent.click(screen.getByRole("button", { name: "Refresh availability" }));
     await waitFor(() => expect(screen.queryByText(/Could not refresh availability/)).not.toBeInTheDocument());
     expect(screen.getByLabelText("Workspace name")).toHaveValue("demo");
-    expect(screen.getByRole("button", { name: "Prepare approval" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Create workspace" })).toBeEnabled();
   } finally {
     vi.unstubAllGlobals();
   }

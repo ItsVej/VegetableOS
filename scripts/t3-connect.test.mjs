@@ -63,16 +63,11 @@ test("T3 service environment is exact, idempotent and removed on disable", () =>
 test("proxy T3 hosts exactly match the approved Rust policy", () => {
   const rust = readFileSync("crates/veg-node/src/t3_connect.rs", "utf8");
   const guard = readFileSync("deploy/smokescreen/guard.py", "utf8");
-  for (const [constant, pattern] of [
-    ["HOSTS", /allowed = allowed \+ \[(.*?)\]/g],
-    ["INSTALL", /allowed \+= \[(.*?)\]/g],
-  ]) {
-    const expected = rustHosts(rust, constant).sort();
-    const actual = [...guard.matchAll(pattern)]
-      .flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((v) => v[1]))
-      .sort();
-    assert.deepEqual(actual, expected);
-  }
+  const expected = [...rustHosts(rust, "HOSTS"), ...rustHosts(rust, "INSTALL")].sort();
+  const actual = [...guard.matchAll(/allowed = allowed \+ \[(.*?)\]/g)]
+    .flatMap((m) => [...m[1].matchAll(/'([^']+)'/g)].map((v) => v[1]))
+    .sort();
+  assert.deepEqual(actual, expected);
 });
 
 test("approval summary names every signed T3 host and edge prefix", () => {

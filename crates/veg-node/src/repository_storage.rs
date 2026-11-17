@@ -479,11 +479,3 @@ mod validation_tests {
         }
     }
 }
-
-#[cfg(test)]
-pub(crate) fn test_parameters(
-    ws: &str,
-    approved_uuid: Option<&str>,
-) -> Result<BTreeMap<String, String>, String> {
-    parameters_in_pool(ws, approved_uuid, true)
-}

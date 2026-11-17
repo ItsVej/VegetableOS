@@ -87,17 +87,12 @@ describe("DesktopConnectionGuide", () => {
   });
 });
 
-it("leads with T3 Connect and keeps SSH secondary", () => {
+it("leads with one managed T3 Connect path and keeps SSH secondary", () => {
   render(<DesktopConnectionGuide workspaceName="demo" enabled />);
   const headings = screen.getAllByRole("heading").map((h) => h.textContent);
-  expect(headings.slice(0, 3)).toEqual([
-    "T3 Connect is on",
-    "Set up T3 Connect",
-    "Open from T3 Code or mobile",
-  ]);
-  fireEvent.click(screen.getByText("Do it yourself instead"));
-  expect(screen.getByText("t3 connect login --headless")).toBeVisible();
-  expect(screen.getByText("t3 up --connect")).toBeVisible();
+  expect(headings.slice(0, 3)).toEqual(["Allow T3 Connect", "Sign in to T3", "Open from T3 Code or mobile"]);
+  expect(screen.queryByText("Do it yourself instead")).toBeNull();
+  expect(screen.queryByText(/curl -fsSL/)).toBeNull();
   expect(screen.getByText("veg workspace ssh-config demo --write")).not.toBeVisible();
   fireEvent.click(screen.getByText("Connect over SSH instead"));
   expect(screen.getByText("veg workspace ssh-config demo --write")).toBeVisible();

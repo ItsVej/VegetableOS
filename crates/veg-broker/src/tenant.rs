@@ -113,9 +113,7 @@ impl Broker {
         let allowed: &[&str] = match r.tool.as_str() {
             "metrics" => &["workspace"],
             "status" | "checkpoint" | "usage" | "list_workspace_peers" => &[],
-            "run_in_workspace" => &["target", "command", "cwd", "timeout_seconds"],
             "request_egress" => &["host", "expires_utc"],
-            "request_publish" => &["repo", "branch", "expected_head", "new_head"],
             "ask_owner" => &["message"],
             _ => return Err("unknown tenant tool".into()),
         };
@@ -139,14 +137,6 @@ impl Broker {
             ),
             "list_workspace_peers" => {
                 Ok(json!({"node_action":"workspace-peers","workspace":workspace}))
-            }
-            "run_in_workspace" => {
-                let request: veg_common::workspace_access::Run =
-                    serde_json::from_value(r.arguments).map_err(|_| "invalid workspace command")?;
-                request.validate()?;
-                Ok(
-                    json!({"node_action":format!("workspace-run {}",serde_json::to_string(&request).map_err(|_| "invalid command")?),"workspace":workspace}),
-                )
             }
             "metrics" => Ok(json!({"node_action":"metrics","workspace":workspace})),
             "checkpoint" => Ok(json!({"node_action":"checkpoint","workspace":workspace})),
@@ -183,32 +173,7 @@ impl Broker {
                 }
                 Ok(json!({"state":"pending","request_digest":digest,"trust":"untrusted"}))
             }
-            "request_publish" => {
-                let repo = text("repo")?;
-                let branch = text("branch")?;
-                let expected = text("expected_head")?;
-                let new = text("new_head")?;
-                // Same canonical tuple as the publisher. Approval alone never publishes:
-                // publisher still validates its host-owned repo, staging and exact binding.
-                let op = veg_common::identity::digest_hex(
-                    &serde_json::to_vec(&(&node, &task, &workspace, repo, branch, expected, new))
-                        .map_err(|_| "binding")?,
-                );
-                let binding = Payload::PublishBinding {
-                    task: task.clone(),
-                    repo: repo.into(),
-                    branch: branch.into(),
-                    expected_head_sha: expected.into(),
-                    new_head: Some(new.into()),
-                    request: Some(digest.clone()),
-                    payload_digest: op.clone(),
-                };
-                binding.validate(Trust::Untrusted)?;
 
-                Ok(
-                    json!({"state":"pending","operation_digest":op,"scope":"host_managed_publisher","blocks_direct_git":false,"message":"This proposal is only for the separate host-managed publisher. For owner-requested work with an authorized workspace GitHub account, run git push and gh pr create directly. This pending proposal does not block those commands."}),
-                )
-            }
             _ => Err("unknown tool".into()),
         }
     }
@@ -546,7 +511,7 @@ mod tests {
         }
     }
     #[test]
-    fn token_scope_and_publish_are_untrusted_and_pending() {
+    fn token_scope_is_enforced_and_retired_tools_are_refused() {
         let dir = tempfile::tempdir_in(std::env::var("HOME").unwrap()).unwrap();
         let m = dir.path().metadata().unwrap();
         let mut b =
@@ -560,15 +525,9 @@ mod tests {
         };
         assert!(b.tenant("invalid", &call("status", json!({}))).is_err());
         let command = json!({"target":"beta","command":"pwd"});
-        let result = b
-            .tenant(&token, &call("run_in_workspace", command.clone()))
-            .unwrap();
-        assert_eq!(result["workspace"], "alpha");
         assert!(
-            result["node_action"]
-                .as_str()
-                .unwrap()
-                .starts_with("workspace-run ")
+            b.tenant(&token, &call("run_in_workspace", command.clone()))
+                .is_err()
         );
         for key in ["source", "workspace", "task"] {
             let mut spoof = command.clone();
@@ -599,16 +558,7 @@ mod tests {
         ] {
             assert!(b.tenant(&token, &call(forbidden, json!({}))).is_err());
         }
-        let result = b.tenant(&token, &call("request_publish", json!({"repo":"owner/repo","branch":"agent/task","expected_head":"0".repeat(40),"new_head":"a".repeat(40)}))).unwrap();
-        assert_eq!(result["state"], "pending");
-        assert_eq!(result["scope"], "host_managed_publisher");
-        assert_eq!(result["blocks_direct_git"], false);
-        assert!(
-            result["message"]
-                .as_str()
-                .unwrap()
-                .contains("git push and gh pr create directly")
-        );
+        assert!(b.tenant(&token, &call("request_publish", json!({"repo":"owner/repo","branch":"agent/task","expected_head":"0".repeat(40),"new_head":"a".repeat(40)}))).is_err());
         let rows = b.ledger.records_for_day(crate::now() / 86400).unwrap();
         assert!(
             !rows

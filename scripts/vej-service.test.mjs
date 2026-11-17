@@ -35,8 +35,8 @@ test("Vej has an independent bounded sandbox and no default IP egress", () => {
   assert.match(service, /socket_peercred/);
   assert.match(service, /cred.uid.as_raw\(\) != hub_uid/);
   assert.match(service, /from_mode\(0o660\)/);
-  assert.match(read("image/Containerfile"), /systemctl enable veg-vej\.service/);
-  assert.ok(read("image/checks/enabled-units.txt").split("\n").includes("veg-vej.service"));
+  assert.doesNotMatch(read("image/Containerfile"), /systemctl enable veg-vej\.service/);
+  assert.ok(!read("image/checks/enabled-units.txt").split("\n").includes("veg-vej.service"));
 });
 test("hub has no key or scoring execution and guests have no socket mount", () => {
   for (const p of ["crates/veg-hub/src/push.rs", "crates/veg-hub/src/attention.rs"])

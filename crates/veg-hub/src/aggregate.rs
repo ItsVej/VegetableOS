@@ -26,7 +26,13 @@ pub async fn dispatch(
     } else {
         None
     };
-    let workspace = args.first().is_some_and(|a| a == "prepare-workspace");
+    let workspace = args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "prepare-workspace" | "workspace-create"));
+    let connect = args.first().is_some_and(|a| a == "t3-connect-set");
+    let system_refresh = args
+        .first()
+        .is_some_and(|a| matches!(a.as_str(), "update-packages" | "update-packages-all"));
     {
         let mut i = inbox.lock().await;
         let known = i
@@ -74,10 +80,22 @@ pub async fn dispatch(
         Ok(Ok(v)) => Err((
             StatusCode::CONFLICT,
             if workspace {
-                veg_common::validation::workspace_prepare_message(v["error"].as_str().unwrap_or(""))
-                    .into()
+                let message = v["error"].as_str().unwrap_or("");
+                let safe = veg_common::validation::workspace_prepare_message(message);
+                if safe.starts_with("This machine could not prepare") {
+                    veg_common::validation::approval_message("workspace-create", message)
+                } else {
+                    safe.into()
+                }
+            } else if connect {
+                veg_common::validation::approval_message(
+                    "t3-connect",
+                    v["error"].as_str().unwrap_or(""),
+                )
             } else if let Some(kind) = approval_kind {
                 veg_common::validation::approval_message(&kind, v["error"].as_str().unwrap_or(""))
+            } else if system_refresh {
+                refresh_message(v["error"].as_str().unwrap_or("")).into()
             } else {
                 "node refused operation".into()
             },
@@ -86,6 +104,23 @@ pub async fn dispatch(
             StatusCode::GATEWAY_TIMEOUT,
             "outcome unknown; do not automatically retry".into(),
         )),
+    }
+}
+// Fixed node diagnostics survive the relay; arbitrary stderr and URLs do not.
+fn refresh_message(message: &str) -> &str {
+    match message {
+        "signed release has no workspace template"
+        | "release template is unsupported by this node; update the OS first"
+        | "signed workspace template must be imported locally first"
+        | "signed template identity mismatch"
+        | "workspace has active task bindings; stop tasks or force template refresh"
+        | "checkpoint unavailable"
+        | "no release key pinned yet"
+        | "release download failed"
+        | "workspace is frozen; thaw it first" => message,
+        _ => {
+            "Workspace system replacement failed. Inspect the machine's update status before retrying."
+        }
     }
 }
 pub fn exchange(i: &mut Inbox, node: &str, reply: &Value) -> Value {

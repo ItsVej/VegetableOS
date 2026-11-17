@@ -263,8 +263,19 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
             serde_json::from_str::<crate::workspace_delete::Request>(body)
                 .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
         }
+        [verb, name] if verb == "workspace-snapshots" => {
+            crate::workspace::validate_name(name).is_ok()
+        }
+        [verb, name, snapshot] if verb == "prepare-restore" => {
+            crate::workspace::validate_name(name).is_ok() && snapshot.len() <= 64
+        }
         [verb, name] if verb == "workspace-network-show" || verb == "workspace-skills-list" => {
             crate::workspace::validate_name(name).is_ok()
+        }
+        [verb, body] if verb == "workspace-peers-sync" => {
+            body.len() < 65536
+                && serde_json::from_str::<Vec<crate::peer_ssh::Peer>>(body)
+                    .is_ok_and(|p| crate::peer_ssh::valid_peers(&p))
         }
         [verb, body] if verb == "network-controls-sync" => {
             serde_json::from_str::<Vec<std::net::Ipv4Addr>>(body)
@@ -279,6 +290,15 @@ pub(crate) fn validate(args: &[String]) -> Result<(), String> {
         }
         [verb, body] if verb == "prepare-workspace" => {
             serde_json::from_str::<crate::start_work::Create>(body).is_ok_and(|r| r.valid())
+        }
+        [verb, body] if verb == "workspace-create" => {
+            body.len() < 4096
+                && serde_json::from_str::<crate::start_work::Request>(body)
+                    .is_ok_and(|r| crate::workspace::validate_name(&r.name).is_ok())
+        }
+        [verb, body] if verb == "t3-connect-set" => {
+            serde_json::from_str::<crate::t3_connect::Request>(body)
+                .is_ok_and(|r| crate::workspace::validate_name(&r.workspace).is_ok())
         }
         [verb, body] if verb == "apply" => {
             #[derive(serde::Deserialize)]
@@ -401,6 +421,8 @@ pub(crate) fn dispatch(args: &[String]) -> Result<Value, String> {
         "workspace-start" => crate::workspace::owner_lifecycle("start", &args[1]),
         "workspace-stop" => crate::workspace::owner_lifecycle("stop", &args[1]),
         "bootstrap" => bootstrap_relay(&args[1]),
+        "workspace-snapshots" => crate::snapshot::owner_list(&args[1]),
+        "prepare-restore" => crate::snapshot::owner_prepare_restore(&args[1], &args[2]),
         "update-packages-all" => crate::updates::all_packages(args[1] == "true"),
         "owner-start"
         | "owner-candidate"

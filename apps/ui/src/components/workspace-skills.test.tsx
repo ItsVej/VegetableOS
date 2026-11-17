@@ -58,7 +58,7 @@ it("adds a new skill only here", async () => {
   for (const [label, value] of [
     ["Folder name", "review"],
     ["Repository URL", skill.repo],
-    ["Commit SHA", skill.commit],
+    ["Commit SHA (optional; empty means latest)", skill.commit],
   ] as const)
     fireEvent.change(screen.getByLabelText(label), { target: { value } });
   fireEvent.click(screen.getByRole("button", { name: "Add skill here" }));
@@ -82,9 +82,11 @@ it("fleet drafts retain their original revision across cache refreshes", async (
       <Instructions />
     </QueryClientProvider>,
   );
-  fireEvent.change(await screen.findByLabelText("Fleet AGENTS.md"), { target: { value: "draft" } });
+  fireEvent.change(await screen.findByLabelText("Global instructions", { selector: "textarea" }), {
+    target: { value: "draft" },
+  });
   client.setQueryData(["instructions"], { ...initial, revision: "newer" });
-  fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save global instructions" }));
   await waitFor(() => expect(fetch.mock.calls.some(([, o]) => o?.method === "POST")).toBe(true));
   expect(JSON.parse(String(fetch.mock.calls.find(([, o]) => o?.method === "POST")?.[1]?.body)).revision).toBe(
     "original",

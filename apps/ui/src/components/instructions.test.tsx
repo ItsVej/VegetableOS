@@ -22,7 +22,7 @@ it("adds a fleet skill by URL and leaves pin resolution to the host", async () =
   fireEvent.click(screen.getByRole("button", { name: "Add skill" }));
   expect(screen.getByText("Added. Save to apply.")).toBeVisible();
   expect(screen.queryByLabelText("Commit SHA")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save global instructions" }));
   await waitFor(() => expect(fetcher.mock.calls.some((call) => call[1]?.method === "POST")).toBe(true));
   const call = fetcher.mock.calls.find((call) => call[1]?.method === "POST")!;
   expect(JSON.parse(String(call[1]?.body)).skills[0]).toMatchObject({
@@ -61,7 +61,7 @@ it("toggles an existing skill without changing workspace targeting or its pin", 
   );
   fireEvent.click(await screen.findByRole("checkbox", { name: "review" }));
   expect(screen.queryByText("a".repeat(40))).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save global instructions" }));
   await waitFor(() => expect(fetcher.mock.calls.some((call) => call[1]?.method === "POST")).toBe(true));
   const call = fetcher.mock.calls.find((call) => call[1]?.method === "POST")!;
   const skill = JSON.parse(String(call[1]?.body)).skills[0];
@@ -89,14 +89,14 @@ it("can discard a new skill after a failed save without reloading the page", asy
     target: { value: "https://github.com/private/skill" },
   });
   fireEvent.click(screen.getByRole("button", { name: "Add skill" }));
-  fireEvent.click(screen.getByRole("button", { name: "Save agent defaults" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save global instructions" }));
   await screen.findByText(/Skill unavailable/);
   fireEvent.click(screen.getByRole("button", { name: "Discard unsaved changes" }));
   expect(screen.queryByRole("checkbox", { name: "skill" })).toBeNull();
-  expect(screen.getByLabelText("Fleet AGENTS.md")).toHaveValue("Rules");
+  expect(screen.getByLabelText("Global instructions", { selector: "textarea" })).toHaveValue("Rules");
 });
 
-it("only names machines that have not picked up the saved defaults", async () => {
+it("reports saved and delivered separately for each machine", async () => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => ({
@@ -106,12 +106,17 @@ it("only names machines that have not picked up the saved defaults", async () =>
           ? [
               { node: "raw-a", name: "Basil" },
               { node: "raw-b", name: "Carrot" },
+              { node: "raw-c", name: "Daikon" },
             ]
           : {
               agents: "Rules",
               skills: [],
               revision: "r1",
-              machines: { "raw-a": { revision: "old" }, "raw-b": { revision: "r1" } },
+              machines: {
+                "raw-a": { revision: "old" },
+                "raw-b": { revision: "r1", status: "synced; stopped workspaces apply on start" },
+                "raw-c": { revision: "r1", error: "demo: guest instructions delivery failed" },
+              },
             },
     })),
   );
@@ -120,7 +125,34 @@ it("only names machines that have not picked up the saved defaults", async () =>
       <Instructions />
     </QueryClientProvider>,
   );
-  expect(await screen.findByText("Basil — defaults not picked up yet.")).toBeVisible();
-  expect(screen.queryByText(/Carrot/)).toBeNull();
-  expect(screen.queryByText("Machine sync")).toBeNull();
+  expect(await screen.findByText(/Waiting for this machine/)).toBeVisible();
+  expect(screen.getByText(/Delivered to running workspaces/)).toBeVisible();
+  expect(screen.getByText(/Not delivered yet: demo: guest instructions delivery failed/)).toBeVisible();
+});
+it("updates a skill to latest or removes it on save", async () => {
+  const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => ({
+    ok: true,
+    json: async () => ({
+      agents: "Rules",
+      skills: [
+        { name: "one", repo: "https://github.com/a/one", subpath: "", commit: "a".repeat(40), enabled: true },
+        { name: "two", repo: "https://github.com/a/two", subpath: "", commit: "b".repeat(40), enabled: true },
+      ],
+      machines: {},
+      revision: "r1",
+    }),
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <Instructions />
+    </QueryClientProvider>,
+  );
+  fireEvent.click(await screen.findByRole("button", { name: "Update one to latest" }));
+  fireEvent.click(screen.getByRole("button", { name: "Remove two" }));
+  fireEvent.click(screen.getByRole("button", { name: "Save global instructions" }));
+  await waitFor(() => expect(fetcher.mock.calls.some((call) => call[1]?.method === "POST")).toBe(true));
+  const body = JSON.parse(String(fetcher.mock.calls.find((call) => call[1]?.method === "POST")![1]?.body));
+  expect(body.skills).toHaveLength(1);
+  expect(body.skills[0]).toMatchObject({ name: "one", commit: "" });
 });

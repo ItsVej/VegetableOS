@@ -17,10 +17,7 @@ fn inventory_and_arguments_are_closed() {
             "checkpoint",
             "ledger_query",
             "metrics",
-            "panic",
-            "propose_change",
-            "install_recipe",
-            "add_skill"
+            "panic"
         ]
     );
     for tool in inventory()["tools"].as_array().unwrap() {

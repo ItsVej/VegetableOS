@@ -3,7 +3,6 @@ import { type ReactNode, useCallback, useEffect, useRef, useState } from "react"
 import { ApiError, request } from "@/lib/api";
 import { useMachines } from "@/lib/machines";
 import { DesktopConnectionGuide } from "./desktop-connection-guide";
-import { GitHubConnect } from "./github-connect";
 import { Icon } from "./shell";
 import { Button } from "./ui/button";
 import { WorkspaceAction } from "./workspace-action";
@@ -12,7 +11,6 @@ type State = "not started" | "in progress" | "done" | "unavailable";
 type Step = { state: State; reason: string; approval_pending?: boolean; update_required?: boolean };
 export type Setup = {
   frozen?: boolean | null;
-  orphan_repository_bindings?: { name: string; state: string; repository?: string; reason?: string }[];
   availability_error?: string | null;
   resource_availability?: {
     size_gib: number;
@@ -32,7 +30,6 @@ export type Setup = {
     | {
         name: string;
         delete_blocked_reason?: string | null;
-        repository_binding?: { state: string; repository?: string; reason?: string };
         t3_connect?: boolean;
         whole_machine?: boolean;
         mcp_delivery?: string;
@@ -51,11 +48,6 @@ export type Setup = {
   workspace_listing?: "available" | "unavailable";
   workspace_status?: Step;
   chatgpt: Step & { managed_by_hub?: boolean };
-  github: Step & {
-    connection?: string;
-    install_url?: string;
-    installations?: { id: number; repositories: { name: string; default_branch: string }[] }[];
-  };
   t3: Step;
 };
 export function setupProgress(data: Partial<Setup> = {}) {
@@ -118,7 +110,6 @@ export function Checklist({
       "Choose a workspace, then connect with T3 Code.",
     ],
     ["Open in T3 Code", data.t3, "Create a workspace first, then open it in T3 Code on your own computer."],
-    ["Connect GitHub", data.github, "Let agents open pull requests on repositories you choose."],
   ];
   const next = steps.findIndex(([, step]) => step.state !== "done");
   if (progress.complete && !active)
@@ -128,8 +119,7 @@ export function Checklist({
           <Icon name="check" />
           <span>
             ChatGPT connected · {data.workspaces?.length ?? 0} workspace
-            {(data.workspaces?.length ?? 0) === 1 ? "" : "s"} · Task running · GitHub{" "}
-            {data.github.state === "done" ? "connected" : "not set up"}
+            {(data.workspaces?.length ?? 0) === 1 ? "" : "s"} · Task running
           </span>
         </span>
         <div className="setup-summary-actions">
@@ -234,16 +224,12 @@ export function StartWork({
   const client = useQueryClient();
   const [selected, setSelected] = useState("");
   const fixed = Boolean(machine);
-  const [step, setStep] = useState(
-    ["github_callback", "github_installed"].some((key) => new URLSearchParams(location.search).has(key))
-      ? "Connect GitHub"
-      : fixed
-        ? "New workspace"
-        : "",
-  );
+  const [step, setStep] = useState(fixed ? "New workspace" : "");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
-  const [wholeMachine, setWholeMachine] = useState(false);
+  // null follows the default: the whole machine when it is free, otherwise a custom size.
+  const [wholeChoice, setWholeChoice] = useState<boolean | null>(null);
+  const [created, setCreated] = useState("");
   const [allocation, setAllocation] = useState<Setup["defaults"] | null>(null);
   const machines = useMachines();
   const nodes: { node: string; name?: string; role?: string; model?: string }[] =
@@ -254,7 +240,7 @@ export function StartWork({
       queryFn: () =>
         request("GET", `/owner/nodes/${encodeURIComponent(n.node)}/start-work`) as Promise<Setup>,
       retry: false,
-      refetchInterval: (query) =>
+      refetchInterval: (query: { state: { data?: Setup | undefined } }) =>
         query.state.data?.workspace_status?.state === "in progress" ? 5000 : 30000,
     })),
   });
@@ -280,6 +266,11 @@ export function StartWork({
     raw && pending && raw.chatgpt.state === "in progress"
       ? { ...raw, chatgpt: { ...raw.chatgpt, reason: "Waiting for your approval", approval_pending: true } }
       : raw;
+  const wholeAvailable = Boolean(
+    data?.resource_availability && data.whole_machine_available && data.workspaces?.length === 0,
+  );
+  const wholeMachine = wholeChoice ?? wholeAvailable;
+  const setWholeMachine = setWholeChoice;
   const returnFocus = useRef<HTMLElement | null>(null);
   const returnFocusLabel = useRef("");
   const panelHeading = useRef<HTMLHeadingElement>(null);
@@ -307,9 +298,10 @@ export function StartWork({
     returnFocus.current = document.activeElement as HTMLElement;
     returnFocusLabel.current = returnFocus.current.textContent?.trim() ?? "";
     setStep(s);
-    setWholeMachine(false);
+    setWholeMachine(null);
     setAllocation(null);
     setMessage("");
+    setCreated("");
   };
   async function submit(form: HTMLFormElement) {
     if (!data || !node || busy) return;
@@ -318,7 +310,8 @@ export function StartWork({
     const fields = new FormData(form);
     try {
       if (step === "New workspace") {
-        await request("POST", `/owner/nodes/${encodeURIComponent(node)}/workspaces`, {
+        const name = String(fields.get("name") ?? "");
+        const result = (await request("POST", `/owner/nodes/${encodeURIComponent(node)}/workspaces`, {
           name: fields.get("name"),
           template: fields.get("template"),
           size_gib: Number(fields.get("size_gib") ?? data.defaults.size_gib),
@@ -326,9 +319,16 @@ export function StartWork({
           memory_gib: Number(fields.get("memory_gib") ?? data.defaults.memory_gib),
           t3_connect: fields.has("t3_connect"),
           whole_machine: wholeMachine,
-        });
-        await client.invalidateQueries({ queryKey: ["approvals"] });
-        setMessage("Ready for your approval. The workspace stays off until you start it.");
+        })) as { operation?: unknown } | null;
+        if (result && typeof result === "object" && "operation" in result) {
+          // Older machines still ask for a creation passkey.
+          await client.invalidateQueries({ queryKey: ["approvals"] });
+          setMessage("Ready for your approval. The workspace stays off until you start it.");
+        } else {
+          await client.invalidateQueries({ queryKey: ["start-work"] });
+          setCreated(name);
+          setMessage("Created");
+        }
       } else {
         await request(
           "POST",
@@ -374,7 +374,17 @@ export function StartWork({
             </Button>
           )}
         </div>
-        {step === "New workspace" && message.startsWith("Ready") ? (
+        {step === "New workspace" && created && node ? (
+          <div role="status">
+            <p>Workspace {created} is ready. It stays off until you start it.</p>
+            <a
+              className="setup-primary"
+              href={`/workspaces/${encodeURIComponent(node)}/${encodeURIComponent(created)}/setup`}
+            >
+              Open {created}
+            </a>
+          </div>
+        ) : step === "New workspace" && message.startsWith("Ready") ? (
           <div role="status">
             <p>{message}</p>
             <a className="setup-primary" href="/approvals">
@@ -421,6 +431,20 @@ export function StartWork({
             </small>
             <fieldset className="workspace-modes">
               <legend>How much of this machine?</legend>
+              <label className="workspace-mode" data-selected={wholeMachine}>
+                <input
+                  type="radio"
+                  name="sizing"
+                  checked={wholeMachine}
+                  disabled={!wholeAvailable}
+                  aria-describedby="single-workspace-help"
+                  onChange={() => setWholeMachine(true)}
+                />
+                <span>
+                  <strong>Whole machine (recommended)</strong>
+                  <small>All available CPU, memory and workspace storage, after host reserves.</small>
+                </span>
+              </label>
               <label className="workspace-mode" data-selected={!wholeMachine}>
                 <input
                   type="radio"
@@ -433,36 +457,18 @@ export function StartWork({
                   <small>Choose limits and leave room for other workspaces.</small>
                 </span>
               </label>
-              <label className="workspace-mode" data-selected={wholeMachine}>
-                <input
-                  type="radio"
-                  name="sizing"
-                  checked={wholeMachine}
-                  disabled={
-                    !data.resource_availability ||
-                    !data.whole_machine_available ||
-                    data.workspaces?.length !== 0
-                  }
-                  aria-describedby="single-workspace-help"
-                  onChange={() => setWholeMachine(true)}
-                />
-                <span>
-                  <strong>Single workspace · Use the whole machine</strong>
-                  <small>All available CPU, memory and workspace storage, after host reserves.</small>
-                </span>
-              </label>
               <p id="single-workspace-help" className="help">
                 {!data.resource_availability
-                  ? "Single workspace needs resource availability from the machine. Update the node or check its capacity, then reopen this form."
-                  : data.whole_machine_available && data.workspaces?.length === 0
-                    ? "Single workspace requires an empty machine. Sizes stay fixed; delete this workspace before creating another."
+                  ? "Whole machine needs resource availability from the machine. Update the node or check its capacity, then reopen this form."
+                  : wholeAvailable
+                    ? "Whole machine needs an empty machine. Sizes stay fixed; delete this workspace before creating another."
                     : data.whole_machine
                       ? `This machine is reserved for ${data.whole_machine}. Delete it before creating another workspace.`
-                      : "Single workspace is unavailable. The machine must have no other workspaces, including stopped ones. Choose an empty machine or delete existing workspaces first."}
+                      : "Whole machine is unavailable because this machine already has workspaces, including stopped ones. Custom size is selected instead."}
               </p>
             </fieldset>
             <fieldset className="workspace-resources">
-              <legend>{wholeMachine ? "Single workspace allocation" : "Resource limits"}</legend>
+              <legend>{wholeMachine ? "Whole machine allocation" : "Resource limits"}</legend>
               <p className="help">
                 {data.resource_availability
                   ? `Available after host reserves (${data.resource_availability.host_vcpu} vCPU and ${data.resource_availability.host_memory_gib} GiB memory) and existing VM allocations, including stopped VMs. Storage keeps safety headroom.`
@@ -568,20 +574,19 @@ export function StartWork({
                   defaultChecked
                   aria-describedby="workspace-t3-help"
                 />
-                <strong>Connect with T3 Connect (recommended)</strong>
+                <strong>Allow T3 Connect (recommended)</strong>
               </label>
               <p id="workspace-t3-help" className="help">
-                Any process can open an internet tunnel, ending this workspace’s egress-allowlist protection.
-                Use a dedicated T3 account for the fleet.{" "}
-                <a href="https://github.com/ItsVej/VegetableOS/blob/master/docs/runbooks/t3-code.md#t3-connect-default-decision-68">
-                  Risk details
-                </a>{" "}
-                Uncheck to connect over SSH instead.
+                Open this workspace from T3 Code and T3 mobile with your T3 account. Use a dedicated T3
+                account for the fleet. Uncheck to connect over SSH only.
               </p>
             </div>
             <p className="help">
-              Next: review the exact sizes in Approvals and sign with your passkey. Capacity is checked again.
-              The workspace is created stopped; start it when ready.
+              Internet, local network and SSH to your other workspaces are on by default. Change them later in
+              the workspace’s Network tab.
+            </p>
+            <p className="help">
+              Capacity is checked again on the machine. The workspace is created stopped.
             </p>
             {(data.defaults.size_gib < 1 || data.defaults.vcpu < 1 || data.defaults.memory_gib < 1) && (
               <p role="alert">
@@ -605,7 +610,7 @@ export function StartWork({
               }
               type="submit"
             >
-              {busy ? "Preparing…" : "Prepare approval"}
+              {busy ? "Creating…" : "Create workspace"}
             </button>
           </form>
         ) : step === "Start workspace" ? (
@@ -652,7 +657,6 @@ export function StartWork({
                   autoStart
                 />
               ))}
-            {step === "Connect GitHub" && node && <GitHubConnect node={node} status={data.github} />}
             {step === "Open in T3 Code" &&
               ((data.workspaces?.length ?? 0) ? (
                 <>
@@ -684,7 +688,7 @@ export function StartWork({
               ))}
           </>
         )}
-        {message && !message.startsWith("Ready") && (
+        {message && !message.startsWith("Ready") && !created && (
           <p role={step === "New workspace" ? "alert" : "status"}>{message}</p>
         )}
       </section>

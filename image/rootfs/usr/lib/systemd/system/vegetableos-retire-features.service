@@ -1,0 +1,12 @@
+[Unit]
+Description=Retire publisher fleet CI and Vej without deleting data
+After=local-fs.target
+Before=vegetableos-hub.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/libexec/veg-retire-features
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

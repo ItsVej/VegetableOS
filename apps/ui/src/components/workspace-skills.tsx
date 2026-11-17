@@ -1,7 +1,15 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { request } from "@/lib/api";
-import { type Configuration, getAddSkillDisabledReason, type Skill } from "./instructions";
+import {
+  type Configuration,
+  errorText,
+  getAddSkillDisabledReason,
+  GLOBAL_INSTRUCTIONS_HREF,
+  type Skill,
+  sourceEdit,
+  useInstructions,
+} from "./instructions";
 import { Button } from "./ui/button";
 
 export function applies(skill: Skill, workspace: string) {
@@ -24,33 +32,10 @@ export function targetSkill(skill: Skill, workspace: string, enabled: boolean): 
       : [...new Set([...(skill.excluded_workspaces ?? []), workspace])],
   };
 }
-export function sourceEdit(config: Configuration) {
-  return {
-    agents: config.agents,
-    ...(config.workspace_mcp === undefined ? {} : { workspace_mcp: config.workspace_mcp }),
-    revision: config.revision,
-    ...(config.workspace_agents === undefined ? {} : { workspace_agents: config.workspace_agents }),
-    skills: config.skills.map(
-      ({ name, repo, subpath, commit, enabled, workspaces, excluded_workspaces }) => ({
-        name,
-        repo,
-        subpath,
-        commit,
-        enabled,
-        ...(workspaces === undefined ? {} : { workspaces }),
-        ...(excluded_workspaces === undefined ? {} : { excluded_workspaces }),
-      }),
-    ),
-  };
-}
 export function WorkspaceSkills({ workspace }: { workspace: string }) {
   const id = useId();
   const client = useQueryClient();
-  const query = useQuery({
-    queryKey: ["instructions"],
-    queryFn: () => request("GET", "/owner/instructions") as Promise<Configuration>,
-    refetchInterval: 60000,
-  });
+  const query = useInstructions();
   const [node = "", name = ""] = workspace.split("/");
   const installed = useQuery({
     queryKey: ["installed-skills", workspace],
@@ -81,9 +66,9 @@ export function WorkspaceSkills({ workspace }: { workspace: string }) {
       await request("POST", "/owner/instructions", sourceEdit(config));
       setDraft(null);
       await client.invalidateQueries({ queryKey: ["instructions"] });
-      setStatus("Saved. Stopped workspaces apply on start; offline machines sync on reconnect.");
+      setStatus("Saved on the hub. Delivery is shown in this workspace’s Instructions section.");
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Could not save skills.");
+      setStatus(errorText(error, "Could not save skills."));
     } finally {
       setSaving(false);
     }
@@ -92,7 +77,10 @@ export function WorkspaceSkills({ workspace }: { workspace: string }) {
   return (
     <section aria-labelledby={`${id}-title`}>
       <h3 id={`${id}-title`}>Skills</h3>
-      <p>Changes here apply only to this workspace. Re-pin or remove a skill fleet-wide in Settings.</p>
+      <p>
+        Changes here apply only to this workspace. Update or remove a skill everywhere in{" "}
+        <a href={GLOBAL_INSTRUCTIONS_HREF}>Global instructions</a>.
+      </p>
       <h4>
         Installed in this workspace
         {installed.data?.state === "running" && ` (${installed.data.skills.length})`}
@@ -176,7 +164,7 @@ export function WorkspaceSkills({ workspace }: { workspace: string }) {
               />
             </label>
             <label>
-              Commit SHA
+              Commit SHA (optional; empty means latest)
               <input value={skill.commit} onChange={(e) => setSkill({ ...skill, commit: e.target.value })} />
             </label>
             <Button

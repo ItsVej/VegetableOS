@@ -37,7 +37,8 @@ class Pi(unittest.TestCase):
             env = launcher.environment(launcher.capability(), '/private')
             self.assertEqual(env['T3_PI_MCP_CONFIG'], 'extension-data')
             self.assertEqual(env['HTTP_PROXY'], 'proxy')
-            self.assertEqual(env['PI_OFFLINE'], '1')
+            self.assertNotIn('PI_OFFLINE', env)
+            self.assertNotIn('PI_SKIP_VERSION_CHECK', env)
             self.assertEqual(env['PI_CODING_AGENT_DIR'], '/private')
             self.assertIn('10.231.0.1', env['NO_PROXY'])
             self.assertNotIn('OPENAI_API_KEY', env)
@@ -60,13 +61,24 @@ class Pi(unittest.TestCase):
     def test_t3_argv(self):
         args = ['--mode', 'rpc', '--session', '/tmp/t3 session.jsonl', '-e', '/tmp/t3 extension.ts',
                 '--provider', 'vegetableos', '--model', 'gpt-6.1-sol']
-        self.assertEqual(launcher.arguments(args), ['--no-approve', '--no-extensions', *args])
+        self.assertEqual(launcher.arguments(args), ['--no-approve', *args])
         self.assertEqual(launcher.arguments(['--no-session'])[-1], '--no-session')
         for args in (['-p', 'install'], ['--session', 'login'], ['-e', 'auth']):
             self.assertEqual(launcher.arguments(args)[-len(args):], args)
         auth = ['auth', 'check', '--provider', 'vegetableos', '--json', '--no-refresh']
         self.assertEqual(launcher.arguments(auth), auth)
-        for args in (['--login'], ['login'], ['auth', 'login'], ['auth', 'print-api-key'], ['install', 'npm:foo'],
+        with patch.object(launcher.sys, 'argv', ['pi', 'update']), \
+                patch.object(launcher, 'profile', return_value=Path('/private')), \
+                patch.object(launcher, 'capability', side_effect=AssertionError('maintenance requested a token')), \
+                patch.object(launcher, 'execute') as execute:
+            launcher.main()
+            self.assertEqual(execute.call_args.args[0], ['update'])
+        with patch.object(launcher.sys, 'argv', ['pi', '--version']), \
+                patch.object(launcher, 'profile', side_effect=AssertionError('version created a profile')), \
+                patch.object(launcher, 'execute') as execute:
+            launcher.main()
+            self.assertEqual(execute.call_args.args[0], ['--version'])
+        for args in (['--login'], ['login'], ['auth', 'login'], ['auth', 'print-api-key'],
                      ['--api-key=secret'], ['--provider', 'openai'], ['--model', 'openai/gpt-6.1-sol'],
                      ['--model', 'grok-4'], ['--models', '*']):
             with self.assertRaises(ValueError):
@@ -85,7 +97,14 @@ class Pi(unittest.TestCase):
             self.assertEqual([m['api'] for m in provider['models']], ['openai-responses', 'anthropic-messages'])
             settings = json.loads((directory / 'settings.json').read_text())
             self.assertEqual(settings['defaultModel'], 'gpt-6.1-sol')
-            self.assertEqual(settings['packages'], [])
+            self.assertNotIn('packages', settings)
+            settings['packages'] = ['npm:owner-package']
+            settings['extensions'] = ['./owner-extension.ts']
+            (directory / 'settings.json').write_text(json.dumps(settings))
+            launcher.configure(directory)
+            updated = json.loads((directory / 'settings.json').read_text())
+            self.assertEqual(updated['packages'], settings['packages'])
+            self.assertEqual(updated['extensions'], settings['extensions'])
             self.assertEqual((directory / 'auth.json').read_text(), '{}')
             self.assertTrue(all(p.stat().st_mode & 0o777 == 0o600 for p in directory.iterdir()))
 

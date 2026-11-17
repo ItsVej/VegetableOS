@@ -1,5 +1,9 @@
 #!/usr/bin/python3
-"""T3's CLI gets only a workspace capability; no upstream login is needed."""
+"""T3's CLI gets only a workspace capability; no upstream login is needed.
+
+OpenCode's installer and `opencode upgrade` own ~/.opencode/bin; the template
+copy is the fallback until that native install exists.
+"""
 import json
 import os
 from pathlib import Path
@@ -55,7 +59,7 @@ def environment(token, config):
             env[key] = os.environ[key]
     env.update(VEG_TASK_TOKEN=token, OPENCODE_CONFIG_CONTENT=json.dumps(config),
                OPENCODE_DISABLE_MODELS_FETCH='true', OPENCODE_DISABLE_PROJECT_CONFIG='true',
-               OPENCODE_DISABLE_CLAUDE_CODE='true', OPENCODE_DISABLE_AUTOUPDATE='true',
+               OPENCODE_DISABLE_CLAUDE_CODE='true',
                NO_PROXY='10.231.0.1,127.0.0.1,localhost', no_proxy='10.231.0.1,127.0.0.1,localhost')
     return env
 
@@ -69,10 +73,14 @@ def validate(args):
 
 
 if __name__ == '__main__':
+    native = Path.home()/'.opencode/bin/opencode'
+    binary = str(native) if os.access(native, os.X_OK) else '/usr/local/libexec/opencode'
+    if sys.argv[1:2] in (['upgrade'], ['--version'], ['--help']):
+        os.execv(binary, ['opencode', *sys.argv[1:]])
     validate(sys.argv[1:])
     try:
         token = os.environ.get('VEG_TASK_TOKEN') or Path('/run/veg-task-token').read_text().strip()
     except OSError:
         sys.exit('Task token unavailable; start the task through the node')
     config = json.loads(Path('/etc/vegetableos/workspace-opencode.json').read_text())
-    os.execve('/usr/local/libexec/opencode', ['opencode', *sys.argv[1:]], environment(token, config))
+    os.execve(binary, ['opencode', *sys.argv[1:]], environment(token, config))

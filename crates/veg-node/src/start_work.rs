@@ -15,6 +15,62 @@ pub(crate) struct Create {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub whole_machine: bool,
 }
+/// Owner-session creation (decision 79). Omitted sizes mean the whole machine;
+/// explicit sizes keep custom allocation. T3 Connect defaults on.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Request {
+    pub name: String,
+    #[serde(default)]
+    pub template: Option<String>,
+    #[serde(default)]
+    pub size_gib: Option<u64>,
+    #[serde(default)]
+    pub vcpu: Option<u16>,
+    #[serde(default)]
+    pub memory_gib: Option<u16>,
+    #[serde(default)]
+    pub t3_connect: Option<bool>,
+    #[serde(default)]
+    pub whole_machine: Option<bool>,
+}
+impl Request {
+    pub(crate) fn into_create(self) -> Result<Create, String> {
+        let custom = [
+            self.size_gib.is_some(),
+            self.vcpu.is_some(),
+            self.memory_gib.is_some(),
+        ];
+        let whole_machine = self.whole_machine.unwrap_or(!custom.contains(&true));
+        if !whole_machine && custom.contains(&false) {
+            return Err("invalid workspace request".into());
+        }
+        let create = Create {
+            name: self.name,
+            template: self
+                .template
+                .unwrap_or_else(|| crate::workspace::TEMPLATE.into()),
+            // Whole-machine sizes are always computed by root; typed values are ignored.
+            size_gib: self.size_gib.unwrap_or(1),
+            vcpu: self.vcpu.unwrap_or(1),
+            memory_gib: self.memory_gib.unwrap_or(1),
+            t3_connect: self.t3_connect.unwrap_or(true),
+            whole_machine,
+        };
+        if !create.valid() {
+            return Err("invalid workspace request".into());
+        }
+        Ok(create)
+    }
+}
+/// Create directly for the signed-in owner session; no passkey (decision 79).
+pub(crate) fn create_direct(body: &str) -> Result<Value, String> {
+    let request: Request = serde_json::from_str(body).map_err(|_| "invalid workspace request")?;
+    let mut create = request.into_create()?;
+    create.compute()?;
+    create.admit()?;
+    create.create()
+}
 impl Create {
     pub(crate) fn valid(&self) -> bool {
         crate::workspace::validate_name(&self.name).is_ok()
@@ -1075,6 +1131,41 @@ fn deletion_availability_validates_instance_template_and_disk() {
                 .contains("sudo veg-node workspace delete demo")
         );
     }
+}
+
+#[test]
+fn owner_request_defaults_to_whole_machine_and_t3_connect() {
+    let create = serde_json::from_value::<Request>(json!({"name":"demo"}))
+        .unwrap()
+        .into_create()
+        .unwrap();
+    assert!(create.whole_machine && create.t3_connect);
+    assert_eq!(create.template, crate::workspace::TEMPLATE);
+    let custom = serde_json::from_value::<Request>(
+        json!({"name":"demo","size_gib":64,"vcpu":4,"memory_gib":8,"t3_connect":false}),
+    )
+    .unwrap()
+    .into_create()
+    .unwrap();
+    assert!(!custom.whole_machine && !custom.t3_connect);
+    assert_eq!(
+        (custom.size_gib, custom.vcpu, custom.memory_gib),
+        (64, 4, 8)
+    );
+    for body in [
+        json!({"name":"demo","vcpu":4}),
+        json!({"name":"demo","whole_machine":false}),
+        json!({"name":"../demo"}),
+        json!({"name":"demo","template":"other"}),
+    ] {
+        assert!(
+            serde_json::from_value::<Request>(body)
+                .unwrap()
+                .into_create()
+                .is_err()
+        );
+    }
+    assert!(serde_json::from_value::<Request>(json!({"name":"demo","extra":1})).is_err());
 }
 
 #[test]

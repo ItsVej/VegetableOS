@@ -66,7 +66,7 @@ class Harness(unittest.TestCase):
         self.assertNotIn('OPENAI_API_KEY', env)
         self.assertEqual(env['OPENCODE_PASSWORD'], 't3-local-password')
         self.assertEqual(env['OPENCODE_SERVER_PASSWORD'], 'legacy-local-password')
-        self.assertEqual(env['OPENCODE_DISABLE_AUTOUPDATE'], 'true')
+        self.assertNotIn('OPENCODE_DISABLE_AUTOUPDATE', env)
         config = json.loads(env['OPENCODE_CONFIG_CONTENT'])
         self.assertEqual(config['providers']['opencode-host']['settings'], {'baseURL': 'http://10.231.0.1:8444/v1', 'apiKey': 'workspace-capability'})
         self.assertEqual(config['mcp']['servers']['veg-mcp']['command'], ['/usr/local/bin/veg-guest', 'mcp'])

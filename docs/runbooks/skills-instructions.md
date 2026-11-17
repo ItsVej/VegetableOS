@@ -1,10 +1,12 @@
 # Fleet skills and instructions
 
-In Canopy Settings, **Skills & instructions** is available only to the signed-in
-owner. Enter an HTTPS GitHub repository URL, optional relative subdirectory, and
-an exact lowercase 40-character commit SHA. Add the skill and save. To update,
-replace its commit and save explicitly; branches never float. Disable or remove
-entries and save to remove their managed links from workspaces.
+In Canopy Settings, **Global instructions** is available only to the signed-in
+owner, and each workspace's **Instructions** tab links to it. Global instructions
+are the fleet AGENTS.md. Add a skill by HTTPS GitHub repository URL; the hub pins
+the current commit when you save. **Update to latest** re-pins on the next save,
+and **Remove** drops it; branches never float. Saving reports **Saved on the hub**;
+each machine's delivery is shown separately as delivered, waiting or not delivered
+with its reason.
 
 The UTF-8 fleet AGENTS.md is limited to 64 KiB. The hub stores the complete
 configuration and fetched contents atomically, mode 0600, under
@@ -37,7 +39,9 @@ whole configuration per machine; each skill shares that revision/status.
 The template's `/usr/share/vegetableos/AGENTS.md` is always the fixed header.
 Fleet text is appended under **Owner fleet instructions**. The composed file is
 root-owned 0644 at `/etc/vegetableos/fleet-instructions/AGENTS.md`, linked from
-`/workspace/AGENTS.md` and `/workspace/CLAUDE.md`. Skills use the dedicated
+`/workspace/AGENTS.md` and `/workspace/CLAUDE.md` only when no repository-owned file
+exists there. Existing files at those two paths are never displaced, and a file an
+earlier release displaced as `.veg-displaced-<timestamp>-<name>` is moved back. Skills use the dedicated
 `fleet-<folder-name>` namespace under `/etc/vegetableos/skills/`, with CLI links
 only when that CLI's `/usr/local/bin` executable exists:
 
@@ -80,8 +84,8 @@ Assistant, guests and tenant MCP have no configuration mutation route; existing
 No live GitHub requests, VM provisioning, image builds or fleet tests were run
 for this implementation. Local fixtures exercise delivery and hostile paths.
 
-Non-link entries at managed link destinations are moved beside the destination as
-`.veg-displaced-<timestamp>-<name>`. Inspect these copies to recover local guidance.
+Outside `/workspace`, non-link entries at managed link destinations are moved beside the
+destination as `.veg-displaced-<timestamp>-<name>`. Inspect these copies to recover local guidance.
 Home/workspace link failures produce bounded warnings; canonical `/etc` failures
 refuse delivery. Managed files are replaced on each sync; this is intentional.
 
@@ -135,14 +139,15 @@ value, without the `Cookie:` prefix. CLI list omits cached skill contents.
 ## Direct GitHub work
 
 For owner-requested repository work, an authorized workspace GitHub account can
-use `git push` and `gh pr create` directly. A tenant `request_publish` proposal is
-for the separate host-managed publisher and does not block these direct commands.
-The publisher keeps its existing exact-change approval and binding checks.
+use `git push` and `gh pr create` directly. The host publisher and its
+`request_publish` tool are retired under decision 79. Existing receiver repositories
+and configuration are retained for owner recovery.
 Inherited template tool descriptions are migrated without changing owner text.
 
 ## Workspace AGENTS.md (decision 65)
 
-Canopy's workspace Set up includes optional workspace AGENTS.md. The installed file
+Canopy's workspace **Instructions** tab includes the optional workspace addition and a
+preview of the composed text. The installed file
 combines the unchanged built-in guidance, fleet text, then workspace text, with
 separate headings. Save pushes to running workspaces through the existing node
 sync, and stopped workspaces apply on start. Clear removes only the workspace

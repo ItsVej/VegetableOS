@@ -2,6 +2,10 @@
 pub const HOST: &str = "10.231.0.1";
 pub const BROKER_PORT: u16 = 8444;
 pub const PROXY_PORT: u16 = 4750;
+/// Decision 79: guest-facing peer SSH relay on the bridge address.
+pub const PEER_SSH_PORT: u16 = 4763;
+/// Node-to-node peer SSH relay over fleet mTLS.
+pub const FLEET_SSH_PORT: u16 = 4764;
 
 /// Stable /16 address; collisions linearly probe the next free slot under the node workspace lock.
 #[must_use]

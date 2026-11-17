@@ -486,10 +486,7 @@ export function Adoption({ credentialId }: { credentialId: string }) {
         <Button variant="outline" disabled={busy} onClick={() => machines.refetch()}>
           Refresh machines
         </Button>
-        <p>
-          Choose an unused name or type your own. Pea, Pepper and Pumpkin can also name Vej models; here you
-          are naming a machine.
-        </p>
+        <p>Choose an unused name or type your own. Here you are naming a machine.</p>
         <details>
           <summary>Find a machine manually (typed-code fallback)</summary>
           <p>Enter the console LAN address, fingerprint and pairing code when discovery is unavailable.</p>

@@ -20,6 +20,7 @@ mod model_login;
 mod monitoring;
 mod net;
 mod panic;
+mod peer_ssh;
 mod pool;
 mod repository_binding;
 mod repository_storage;
@@ -51,6 +52,8 @@ fn main() -> std::process::ExitCode {
         owner_command(&args)
     } else if args == ["workspace-access-audit"] {
         workspace_access::print_audit()
+    } else if args == ["peer-ssh-relay"] {
+        peer_ssh::serve()
     } else if args == ["t3-login-server"] {
         t3_login::serve()
     } else if args == ["model-hub-addresses"] {

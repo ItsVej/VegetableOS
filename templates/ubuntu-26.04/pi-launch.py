@@ -9,9 +9,10 @@ from pathlib import Path
 import sys
 import stat
 import tempfile
+import shutil
 
 MODELS = ('gpt-6.1-sol', 'claude-sonnet-4-5-20250929')
-NODE = '/home/ubuntu/.volta/tools/image/node/24.19.0/bin/node'
+NODE = shutil.which('node') or '/home/ubuntu/.volta/tools/image/node/24.19.0/bin/node'
 BROKER_URL = 'http://10.231.0.1:8444'
 CLI = '/opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js'
 
@@ -58,8 +59,8 @@ def arguments(args):
         if arg == '--':
             break
         key = arg.split('=', 1)[0]
-        if key in ('login', 'logout', 'install', 'remove', 'uninstall', 'update', '--api-key', '--login', '--logout', '--models', '--approve', '-a', 'auth', 'config'):
-            raise ValueError('Provider accounts and packages are managed by VegetableOS')
+        if key in ('login', 'logout', '--api-key', '--login', '--logout', '--models', '--approve', '-a', 'auth', 'config'):
+            raise ValueError('Provider accounts are managed by Canopy')
         if key in ('--provider', '--model'):
             value = arg.split('=', 1)[1] if '=' in arg else (args[i + 1] if i + 1 < len(args) else '')
             if key == '--provider' and value != 'vegetableos':
@@ -75,14 +76,14 @@ def arguments(args):
         defaults += ['--provider', 'vegetableos']
     if not any(a.split('=', 1)[0] == '--model' for a in options):
         defaults += ['--model', MODELS[0]]
-    return ['--no-approve', '--no-extensions', *defaults, *args]
+    return ['--no-approve', *defaults, *args]
 
 
 def environment(token, directory):
     env = {k: v for k, v in os.environ.items()
            if k != 'GH_TOKEN' and not k.startswith(('PI_', 'OPENAI_', 'ANTHROPIC_', 'GOOGLE_', 'GEMINI_', 'AWS_', 'AZURE_', 'XAI_', 'GROQ_', 'MISTRAL_', 'OPENROUTER_', 'DEEPSEEK_', 'CEREBRAS_', 'ZAI_', 'COPILOT_', 'GITHUB_', 'NODE_', 'FIREWORKS_', 'TOGETHER_', 'AI_GATEWAY_', 'NVIDIA_', 'KIMI_', 'BEDROCK_', 'VERTEX_', 'ANT_LING_', 'QWEN_', 'RADIUS_', 'MINIMAX_', 'MOONSHOT_', 'HF_', 'BASETEN_', 'OPENCODE_', 'CLOUDFLARE_', 'XIAOMI_'))}
     env.update(VEG_TASK_TOKEN=token, PI_CODING_AGENT_DIR=str(directory),
-               PI_OFFLINE='1', PI_SKIP_VERSION_CHECK='1', PI_TELEMETRY='0',
+               PI_TELEMETRY='0', VOLTA_HOME=str(Path.home() / '.volta'),
                NO_PROXY='10.231.0.1,127.0.0.1,localhost', no_proxy='10.231.0.1,127.0.0.1,localhost')
     return env
 
@@ -98,11 +99,15 @@ def configure(directory):
     write_config(directory, 'models.json', json.dumps({'providers': {'vegetableos': {
         'baseUrl': BROKER_URL + '/v1', 'apiKey': '$VEG_TASK_TOKEN',
         'authHeader': True, 'models': models}}}))
-    write_config(directory, 'settings.json', json.dumps({
+    settings_file = directory / 'settings.json'
+    settings = json.loads(settings_file.read_text()) if settings_file.is_file() else {}
+    if not isinstance(settings, dict):
+        raise ValueError('Pi settings must be an object')
+    settings.update({
         'defaultProvider': 'vegetableos', 'defaultModel': MODELS[0],
         'enabledModels': ['vegetableos/' + m for m in MODELS],
-        'packages': [], 'extensions': [],
-        'compaction': {'enabled': True, 'reserveTokens': 8192, 'keepRecentTokens': 8192}}))
+        'compaction': {'enabled': True, 'reserveTokens': 8192, 'keepRecentTokens': 8192}})
+    write_config(directory, 'settings.json', json.dumps(settings))
     write_config(directory, 'auth.json', '{}')
 
 
@@ -129,17 +134,28 @@ def write_config(directory, name, content):
         Path(temporary).unlink(missing_ok=True)
 
 
+def execute(args, env):
+    for native in (Path.home() / '.volta/bin/pi', Path.home() / '.local/bin/pi'):
+        if os.access(native, os.X_OK):
+            os.execve(str(native), ['pi', *args], env)
+    os.execve(NODE, [NODE, CLI, *args], env)
+
+
 def main():
     global MODELS
     try:
-        if sys.argv[1:] == ['--version']:
-            os.execve(NODE, [NODE, CLI, '--version'], environment('', '/nonexistent'))
+        if sys.argv[1:2] in (['--version'], ['--help']):
+            execute(sys.argv[1:], environment('', '/nonexistent'))
+            return
+        directory = profile()
+        if sys.argv[1:2] in (['install'], ['update'], ['remove'], ['uninstall'], ['list']):
+            execute(sys.argv[1:], environment('', directory))
+            return
         token = capability()
         MODELS = discover_models(token)
         args = arguments(sys.argv[1:])
-        directory = profile()
         configure(directory)
-        os.execve(NODE, [NODE, CLI, *args], environment(token, directory))
+        execute(args, environment(token, directory))
     except (OSError, ValueError) as error:
         sys.exit(str(error))
 

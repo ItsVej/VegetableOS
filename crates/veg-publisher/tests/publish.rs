@@ -1367,7 +1367,7 @@ fn committed_workflows_pass_real_tree_and_guest_escalations_fail() {
             ),
             (
                 "review.yml",
-                include_str!("../../../.github/workflows/review.yml"),
+                include_str!("../../../deploy/garm/review.yml"),
             ),
             (
                 "image.yml",
@@ -1385,7 +1385,7 @@ fn committed_workflows_pass_real_tree_and_guest_escalations_fail() {
         if mutation == "ordinary" {
             fs::write(work.join("readme"), "ordinary with valid default workflows").unwrap();
         } else {
-            let source = include_str!("../../../.github/workflows/review.yml");
+            let source = include_str!("../../../deploy/garm/review.yml");
             let changed = match mutation {
                 "contents" => source.replace("contents: read", "contents: write"),
                 "packages" => {
@@ -1455,7 +1455,7 @@ fn opencode_project_configuration_requires_passkey() {
 #[test]
 fn review_workflow_uses_broker_default_model() {
     let workflow: serde_json::Value =
-        serde_saphyr::from_str(include_str!("../../../.github/workflows/review.yml")).unwrap();
+        serde_saphyr::from_str(include_str!("../../../deploy/garm/review.yml")).unwrap();
     assert_eq!(
         workflow["jobs"]["review"]["env"]["REVIEW_MODEL"],
         veg_common::DEFAULT_MODEL
@@ -1464,7 +1464,7 @@ fn review_workflow_uses_broker_default_model() {
 
 #[test]
 fn shared_policy_rejects_unavailable_job_contexts() {
-    let source = include_str!("../../../.github/workflows/review.yml");
+    let source = include_str!("../../../deploy/garm/review.yml");
     for context in ["runner", "env", "steps", "job", "unknown"] {
         let changed = source.replace(
             "REVIEW_MODEL: gpt-6.1-sol",
@@ -1479,7 +1479,7 @@ fn shared_policy_rejects_unavailable_job_contexts() {
     for (filename, source) in [
         (
             "review.yml",
-            include_str!("../../../.github/workflows/review.yml"),
+            include_str!("../../../deploy/garm/review.yml"),
         ),
         (
             "image.yml",

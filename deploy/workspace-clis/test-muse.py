@@ -1,14 +1,10 @@
 #!/usr/bin/python3
-"""Capability-only Muse profile and actual raw-artifact guest install checks."""
-import hashlib
+"""Capability-only Muse profile checks; Meta's launcher owns installs and updates."""
 import importlib.util
-import io
 import json
 import os
 from pathlib import Path
-import sys
 import tempfile
-from types import SimpleNamespace
 from unittest.mock import patch
 
 HERE=Path(__file__).resolve().parent
@@ -18,14 +14,13 @@ def load(name):
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
 
-install=load('install');launch=load('muse-launch')
-assert install.PINS['muse']['version']=='1.4.14-R7309.1'
+launch=load('muse-launch')
 with patch.dict(os.environ,{'META_API_KEY':'vendor-secret','MUSE_HOME':'vendor-secret','OPENAI_API_KEY':'vendor-secret','XDG_CONFIG_HOME':'owner-config'},clear=True):
     env=launch.environment(Path('/private/profile'))
     assert 'vendor-secret' not in str(env) and 'owner-config' not in str(env)
     assert env['XDG_CONFIG_HOME']=='/private/profile/config'
     assert env['XDG_DATA_HOME']=='/private/profile/data'
-    assert env['MUSE_NO_AUTO_UPDATE']=='1'
+    assert 'MUSE_NO_AUTO_UPDATE' not in env
 for args in [['login'],['auth'],['--base-url=https://meta.ai'],['serve','--provider','local'],['serve','--model','gpt-other'],['serve','-c','endpoint_transport={}']]:
     try:launch.arguments(args)
     except ValueError:pass
@@ -50,17 +45,4 @@ with tempfile.TemporaryDirectory() as temporary:
     except ValueError:pass
     else:raise AssertionError('symlink credential file accepted')
     assert victim.read_text()=='preserve owner'
-    raw=b'fixture raw Muse artifact, never executed\n'
-    pin=dict(install.PINS['muse'],size=len(raw),sha256=hashlib.sha256(raw).hexdigest())
-    script=install.GUEST_INSTALL.replace('/usr/local',str(root/'usr/local')).replace('/usr/share/doc',str(root/'usr/share/doc'))
-    def guest():
-        with patch.object(sys,'stdin',SimpleNamespace(buffer=io.BytesIO(raw))):
-            exec(script,{'PIN':pin,'NAME':'muse','LAUNCHER':'#!/usr/bin/python3\n# fixture\n'})
-    guest();binary=root/'usr/local/libexec/muse';assert binary.read_bytes()==raw
-    assert 'Meta Muse Code' in (root/'usr/share/doc/vegetableos/muse/NOTICE').read_text()
-    pin['sha256']='0'*64
-    try:guest()
-    except ValueError:pass
-    else:raise AssertionError('corrupt raw artifact accepted')
-    assert binary.read_bytes()==raw
-print('MUSE-INSTALL-PROFILE PASS')
+print('MUSE-PROFILE PASS')

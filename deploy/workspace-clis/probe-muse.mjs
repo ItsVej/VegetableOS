@@ -1,8 +1,6 @@
 #!/usr/bin/env node
 // Opt-in real MSP probe. SDK 1.4.6 matches T3 0.1.6; no vendor account is used.
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { chmod, mkdir, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -17,14 +15,11 @@ const options = Object.fromEntries(
 );
 assert(
   options["--binary"] && options["--sdk"],
-  "--binary <verified Muse> --sdk <SDK 1.4.6 package directory> required",
+  "--binary <native Muse> --sdk <SDK 1.4.6 package directory> required",
 );
 const binary = resolve(options["--binary"]),
   sdkPath = resolve(options["--sdk"]);
 assert.equal(JSON.parse(await readFile(join(sdkPath, "package.json"), "utf8")).version, "1.4.6");
-const hash = createHash("sha256");
-for await (const chunk of createReadStream(binary)) hash.update(chunk);
-assert.equal(hash.digest("hex"), "0809aac7cb58d18f5022b6d05e02aa1974683c0ec430e5f04d25b60ed17de2da");
 const { spawnMspConnection, MuseClient, readSessionDurability } = await import(
   pathToFileURL(join(sdkPath, "dist/src/index.js")).href
 );
@@ -265,7 +260,7 @@ const launcher = fileURLToPath(new URL("muse-launch.py", import.meta.url));
 const wrapper = join(root, "launcher.py");
 await writeFile(
   wrapper,
-  `#!/usr/bin/python3\nimport importlib.util,sys\ns=importlib.util.spec_from_file_location('launcher',${JSON.stringify(launcher)});m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\nm.BINARY=${JSON.stringify(binary)}\nm.BROKER=${JSON.stringify(endpoint)}\nm.capability=lambda:'fixture-workspace-capability'\nsys.exit(m.main())\n`,
+  `#!/usr/bin/python3\nimport importlib.util,sys\ns=importlib.util.spec_from_file_location('launcher',${JSON.stringify(launcher)});m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\nm.binary=lambda:${JSON.stringify(binary)}\nm.BROKER=${JSON.stringify(endpoint)}\nm.capability=lambda:'fixture-workspace-capability'\nsys.exit(m.main())\n`,
 );
 await chmod(wrapper, 0o700);
 const config = {

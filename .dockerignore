@@ -50,6 +50,10 @@ templates/ubuntu-26.04/*
 !templates/ubuntu-26.04/t3-service.env
 !recipes/
 recipes/*
+!recipes/codex/
+recipes/codex/*
+!recipes/codex/codex.toml
+!recipes/codex/codex-launch.py
 !recipes/rakazo/
 recipes/rakazo/*
 !recipes/rakazo/manifest.json
@@ -101,6 +105,7 @@ templates/runner/*
 
 !templates/ubuntu-26.04/installed-skills.py
 !templates/ubuntu-26.04/opencode-launch.py
+!templates/ubuntu-26.04/pi-launch.py
 
 !templates/ubuntu-26.04/workspace-ssh.py
 !templates/ubuntu-26.04/ssh-connect.py

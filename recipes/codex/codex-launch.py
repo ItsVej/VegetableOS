@@ -1,5 +1,9 @@
 #!/usr/bin/python3
-"""Always apply root-owned broker defaults, including for non-login execs."""
+"""Always apply root-owned broker defaults, including for non-login execs.
+
+The standalone installer and `codex update` own ~/.local/bin/codex; the template
+copy is the fallback until that native install exists.
+"""
 import json
 import os
 import re
@@ -107,6 +111,10 @@ def task_token():
 
 def main():
     args = sys.argv[1:]
+    native = Path.home() / '.local/bin/codex'
+    binary = str(native) if os.access(native, os.X_OK) else '/usr/local/libexec/codex'
+    if args[:1] in (['update'], ['--version'], ['--help']):
+        os.execv(binary, ['codex', *args])
     validate(args)
     task_token()
     for name in ('OPENAI_API_KEY', 'OPENAI_BASE_URL', 'CHATGPT_BASE_URL', 'CODEX_API_KEY'):
@@ -114,7 +122,7 @@ def main():
     os.environ['NO_PROXY'] = os.environ['no_proxy'] = '10.231.0.1,127.0.0.1,localhost'
     os.environ['CODEX_HOME'] = str(Path.home() / '.codex')
     config = tomllib.loads(Path('/etc/vegetableos/codex.toml').read_text())
-    os.execv('/usr/local/libexec/codex', ['codex', *arguments(config), *args])
+    os.execv(binary, ['codex', *arguments(config), *args])
 
 
 if __name__ == '__main__':

@@ -63,6 +63,11 @@ pub(crate) fn restore(project: &str, snapshot: &str, file: &str) -> Result<(), S
         .map_err(|e| e.to_string())
 }
 pub(crate) fn prepare_restore(project: &str, snapshot: &str) -> Result<(), String> {
+    println!("{}", pending_restore(project, snapshot)?);
+    Ok(())
+}
+/// Canopy and the root CLI issue the same single-use restore approval.
+pub(crate) fn pending_restore(project: &str, snapshot: &str) -> Result<serde_json::Value, String> {
     let op = enrolled_store()?
         .issue(
             "restore",
@@ -71,11 +76,7 @@ pub(crate) fn prepare_restore(project: &str, snapshot: &str) -> Result<(), Strin
             veg_common::authz::DEFAULT_TTL,
         )
         .map_err(|e| e.to_string())?;
-    println!(
-        "{}",
-        serde_json::json!({"operation":op,"digest":veg_common::identity::hex(&op.digest())})
-    );
-    Ok(())
+    Ok(serde_json::json!({"operation":op,"digest":veg_common::identity::hex(&op.digest())}))
 }
 pub(crate) fn break_glass(project: &str, snapshot: &str) -> Result<(), String> {
     let dir = Path::new("/var/lib/vegetableos/authorization");
