@@ -259,63 +259,8 @@ fn stage_grant(
         .map_err(|e| e.to_string())
 }
 
-pub(super) fn publish(config: &str, binding: &str, args: &[String]) -> Result<(), String> {
-    #[cfg(test)]
-    if let Some(result) = crate::panic::effect(
-        "relay-publish",
-        serde_json::json!({"config":config,"binding":binding,"args":args}),
-    ) {
-        return result.map(|_| ());
-    }
-
-    let path = Path::new(config);
-    veg_publisher::private_file(path)?;
-    let c: veg_publisher::Config =
-        serde_json::from_slice(&std::fs::read(path).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    let b: veg_publisher::Binding =
-        serde_json::from_slice(&std::fs::read(binding).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())?;
-    let node = super::node_identity(Path::new("/var/lib/vegetableos/tls/local.json"))?;
-    if c.node != node || c.ledger != Path::new(veg_common::ledger::DEFAULT_PATH) {
-        return Err("publisher node/ledger mismatch".into());
-    }
-    veg_publisher::private_file(&c.key)?;
-    veg_publisher::publication_repository(&c.publish_repo)?;
-    veg_publisher::production_destination(&c)?;
-    let mut l = Ledger::open(&c.ledger)?;
-    veg_publisher::require_pending(&c, &l, &b)?;
-    let parameters = BTreeMap::from([
-        ("operation_digest".into(), b.digest(&c)),
-        ("request".into(), b.id.clone()),
-        ("repo".into(), b.repo.clone()),
-        ("branch".into(), b.branch.clone()),
-        ("new_head".into(), b.new_head.clone()),
-        ("expected_head".into(), b.expected_head.clone()),
-        ("task".into(), c.task.clone()),
-        ("workspace".into(), c.workspace.clone()),
-    ]);
-    if args == ["--prepare"] {
-        finish(
-            &mut super::store(&node)?,
-            "publish",
-            &c.workspace,
-            parameters,
-            args,
-        )?;
-        return Ok(());
-    }
-    veg_publisher::publish_authorized(&c, &mut l, &b, || {
-        finish(
-            &mut super::store(&node)?,
-            "publish",
-            &c.workspace,
-            parameters,
-            args,
-        )?
-        .ok_or("approval required".into())
-        .map(|_| ())
-    })
+pub(super) fn publish(_config: &str, _binding: &str, _args: &[String]) -> Result<(), String> {
+    Err("The host publisher is retired. Use git and gh inside the workspace.".into())
 }
 
 #[cfg(test)]

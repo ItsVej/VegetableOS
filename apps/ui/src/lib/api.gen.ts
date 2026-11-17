@@ -1596,7 +1596,12 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            "application/json": components["schemas"]["Pending"];
+            "application/json": {
+              message: string;
+              restart_required: boolean;
+              /** @constant */
+              status: "applied";
+            };
           };
         };
         /** @description Invalid request */
@@ -1893,17 +1898,15 @@ export interface paths {
       requestBody: {
         content: {
           "application/json": {
-            memory_gib: number;
+            memory_gib?: number;
             name: string;
-            size_gib: number;
-            /** @description Explicit owner choice; checked by default in Canopy. Bound into the creation passkey approval. */
-            t3_connect: boolean;
-            template: string;
-            vcpu: number;
-            /**
-             * @description Node computes fixed sizes, reserves host headroom and binds them into the creation approval.
-             * @default false
-             */
+            size_gib?: number;
+            /** @default true */
+            t3_connect?: boolean;
+            /** @description Defaults to the node's current template. */
+            template?: string;
+            vcpu?: number;
+            /** @description Defaults to true when size_gib, vcpu and memory_gib are all omitted. The node computes fixed sizes and keeps host headroom. */
             whole_machine?: boolean;
           };
         };
@@ -1915,7 +1918,12 @@ export interface paths {
             [name: string]: unknown;
           };
           content: {
-            "application/json": components["schemas"]["Pending"];
+            "application/json": {
+              /** @constant */
+              status: "created";
+              t3_connect: boolean;
+              workspace: string;
+            };
           };
         };
         /** @description Invalid request */

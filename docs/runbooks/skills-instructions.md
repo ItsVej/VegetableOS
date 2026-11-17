@@ -139,9 +139,9 @@ value, without the `Cookie:` prefix. CLI list omits cached skill contents.
 ## Direct GitHub work
 
 For owner-requested repository work, an authorized workspace GitHub account can
-use `git push` and `gh pr create` directly. A tenant `request_publish` proposal is
-for the separate host-managed publisher and does not block these direct commands.
-The publisher keeps its existing exact-change approval and binding checks.
+use `git push` and `gh pr create` directly. The host publisher and its
+`request_publish` tool are retired under decision 79. Existing receiver repositories
+and configuration are retained for owner recovery.
 Inherited template tool descriptions are migrated without changing owner text.
 
 ## Workspace AGENTS.md (decision 65)

@@ -7,7 +7,12 @@ const CODEX_CONFIG: &str = include_str!("../../../recipes/codex/codex.toml");
 
 /// (CLI, root wrapper path, wrapper). Antigravity's ACP launcher lives beside
 /// its user-owned runtime instead; the root path is only a link to it.
-pub(crate) const CLIS: [(&str, &str, &str); 7] = [
+pub(crate) const CLIS: [(&str, &str, &str); 8] = [
+    (
+        "pi",
+        "/usr/local/bin/pi",
+        include_str!("../../../templates/ubuntu-26.04/pi-launch.py"),
+    ),
     (
         "claude",
         "/usr/local/bin/claude",

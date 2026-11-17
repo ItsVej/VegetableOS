@@ -27,7 +27,7 @@ def connect(host, port):
 
 def peer(host):
     """Decision 79: `ssh ws-NAME` reaches workspace NAME on any reachable fleet node."""
-    if not re.fullmatch(r'ws-[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?', host):
+    if not re.fullmatch(r'ws-[a-z](?:[a-z0-9-]{0,38}[a-z0-9])?(?:\.[a-z0-9][a-z0-9-]{0,62})?', host):
         raise ValueError('peer SSH requires a workspace name such as ws-demo')
     channel = socket.create_connection(('10.231.0.1', 4763), timeout=30)
     channel.sendall(host.encode() + b'\n')

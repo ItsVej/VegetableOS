@@ -69,6 +69,8 @@ def environment(token, models=(MODEL,)):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:2] in (['update'], ['install'], ['--version'], ['--help']):
+        os.execv(binary(), ['claude', *sys.argv[1:]])
     if sys.argv[1:2] in (['login'], ['auth']):
         sys.exit('Provider accounts are managed by Canopy on the hub')
     try:

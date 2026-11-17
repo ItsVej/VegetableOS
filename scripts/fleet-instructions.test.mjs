@@ -117,6 +117,11 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
       assert.equal(readFileSync(join(root, path), "utf8"), content);
     }
     rmSync(join(root, "workspace/AGENTS.md"));
+    writeFileSync(join(root, "workspace/REPOSITORY-RULES.md"), "REPOSITORY SYMLINK");
+    symlinkSync("REPOSITORY-RULES.md", join(root, "workspace/AGENTS.md"));
+    assert.equal(run().status, 0);
+    assert.equal(readFileSync(join(root, "workspace/AGENTS.md"), "utf8"), "REPOSITORY SYMLINK");
+    rmSync(join(root, "workspace/AGENTS.md"));
     mkdirSync(join(root, "workspace/AGENTS.md"));
     writeFileSync(join(root, "workspace/AGENTS.md/kept"), "keep me");
     rmSync(join(root, "home/ubuntu/.agents/skills/fleet-review"));

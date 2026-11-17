@@ -79,7 +79,7 @@ class WorkspaceSSHTests(unittest.TestCase):
         spec = importlib.util.spec_from_file_location('ssh_proxy', Path(__file__).with_name('ssh-connect.py'))
         proxy = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(proxy)
-        for reply, ok in [(b'OK\nSSH-2.0-peer\r\n', True), (b'NO workspace demo was not found\n', False)]:
+        for reply, ok, host in [(b'OK\nSSH-2.0-peer\r\n', True, 'ws-demo'), (b'OK\nSSH-2.0-peer\r\n', True, 'ws-demo.node-a'), (b'NO workspace demo was not found\n', False, 'ws-demo')]:
             client, server = socket.socketpair()
             client.settimeout(1)
             server.settimeout(1)
@@ -95,19 +95,19 @@ class WorkspaceSSHTests(unittest.TestCase):
             try:
                 with patch.object(proxy.socket, 'create_connection', return_value=client) as dial:
                     if ok:
-                        channel = proxy.peer('ws-demo')
+                        channel = proxy.peer(host)
                         channel.settimeout(1)
                         self.assertEqual(channel.recv(100), b'SSH-2.0-peer\r\n')
                     else:
                         with self.assertRaisesRegex(ValueError, 'not found'):
-                            proxy.peer('ws-demo')
+                            proxy.peer(host)
                     self.assertEqual(dial.call_args.args[0], ('10.231.0.1', 4763))
-                self.assertEqual(received, [b'ws-demo\n'])
+                self.assertEqual(received, [host.encode() + b'\n'])
             finally:
                 client.close()
                 server.close()
                 thread.join(timeout=2)
-        for bad in ['ws-', 'ws-Demo', 'ws-a.b', 'demo']:
+        for bad in ['ws-', 'ws-Demo', 'ws-a..b', 'demo']:
             with self.assertRaises(ValueError):
                 proxy.peer(bad)
 

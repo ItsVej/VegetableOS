@@ -18,7 +18,7 @@ futures-util = "0.3"
 veg-vej = { path = "../veg-vej" }
 veg-common = { workspace = true, features = ["authz"] }
 serde.workspace = true
-rusqlite = { version = "0.38", features = ["bundled"] }
+rusqlite = { version = "0.41", features = ["bundled"] }
 ring = "0.17.14"
 mdns-sd = { version = "0.17", default-features = false }
 zeroize = { version = "1", features = ["derive"] }

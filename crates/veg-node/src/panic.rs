@@ -2151,8 +2151,14 @@ mod tests {
             copy.set(true);
             Ok(Value::Null)
         })));
-        apply(a).unwrap();
-        assert!(called.get());
+        let result = apply(a);
+        if kind == "publish" {
+            assert!(result.unwrap_err().contains("publisher is retired"));
+            assert!(!called.get());
+        } else {
+            result.unwrap();
+            assert!(called.get());
+        }
         assert!(
             !fixture
                 .0
@@ -2166,7 +2172,7 @@ mod tests {
         relay_apply("egress");
     }
     #[test]
-    fn apply_relays_publish_binding_and_approval() {
+    fn apply_refuses_retired_publish_binding_and_approval() {
         relay_apply("publish");
     }
     #[test]

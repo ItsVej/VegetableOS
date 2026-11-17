@@ -31,10 +31,14 @@ export function T3Connect({
       if (result && typeof result === "object" && "operation" in result) {
         await client.invalidateQueries({ queryKey: ["approvals"] });
         setReview(true);
-        setMessage("Approve this change with your passkey. Approval restarts the workspace.");
+        setMessage("Approve this change with your passkey. It stops the workspace; start it afterwards.");
       } else {
         await client.invalidateQueries({ queryKey: ["start-work", node] });
-        setMessage(enabled ? "T3 Connect turned off." : "T3 Connect allowed. Sign in below.");
+        setMessage(
+          enabled
+            ? "T3 Connect turned off. The workspace is stopped."
+            : "T3 Connect allowed. Start the workspace, then sign in below.",
+        );
       }
     } catch (error) {
       setMessage(`T3 Connect was not changed: ${errorText(error, "the machine refused.")}`);

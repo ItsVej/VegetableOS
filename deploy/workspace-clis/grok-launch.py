@@ -138,7 +138,7 @@ def main():
         configure(profile,models)
         os.execve(binary(),['grok',*args],environment(token,profile))
     except (OSError,ValueError):
-        sys.exit('Grok unavailable: sign in to xAI and approve its model route in Canopy, or check the workspace runtime and retry')
+        sys.exit('Grok unavailable: check its installation and the shared xAI connection in Canopy')
 
 
 if __name__=='__main__':

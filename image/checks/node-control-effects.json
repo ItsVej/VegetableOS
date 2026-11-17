@@ -20,20 +20,14 @@
       "sysctl_writes": []
     },
     "adoption-mint": {
-      "writes": [
-        "/var/lib/vegetableos/adoption-mints.jsonl"
-      ],
+      "writes": ["/var/lib/vegetableos/adoption-mints.jsonl"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "start-work-status": {
-      "writes": [
-        "/run/vegetableos/template-ensure.stamp"
-      ],
-      "services": [
-        "start --no-block vegetableos-workspace-template.service"
-      ],
+      "writes": ["/run/vegetableos/template-ensure.stamp"],
+      "services": ["start --no-block vegetableos-workspace-template.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -84,48 +78,26 @@
       "sysctl_writes": []
     },
     "t3-login": {
-      "writes": [
-        "/run/vegetableos",
-        "/var/lib/vegetableos"
-      ],
-      "services": [
-        "start vegetableos-t3-login.service"
-      ],
+      "writes": ["/run/vegetableos", "/var/lib/vegetableos"],
+      "services": ["start vegetableos-t3-login.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "model-login": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/run/vegetableos"
-      ],
-      "services": [
-        "start vegetableos-model-login.service"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/run/vegetableos"],
+      "services": ["start vegetableos-model-login.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "panic": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos",
-        "/run/vegetableos"
-      ],
-      "services": [
-        "stop veg-broker.service (fallback)"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos", "/run/vegetableos"],
+      "services": ["stop veg-broker.service (fallback)"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "fleet/panic": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos",
-        "/run/vegetableos"
-      ],
-      "services": [
-        "stop veg-broker.service (fallback)"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos", "/run/vegetableos"],
+      "services": ["stop veg-broker.service (fallback)"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -170,10 +142,7 @@
         "/var/lib/vegetableos/mcp-<project>.json",
         "/var/lib/vegetableos/.tmp<random>"
       ],
-      "services": [
-        "reload sshd.service",
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -185,11 +154,7 @@
         "/etc/vegetableos/broker/config.json",
         "/etc/vegetableos/broker/.staged"
       ],
-      "services": [
-        "daemon-reload",
-        "start cliproxyapi.service",
-        "start/restart veg-broker.service"
-      ],
+      "services": ["daemon-reload", "start cliproxyapi.service", "start/restart veg-broker.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -215,9 +180,7 @@
         "/var/lib/vegetableos/workspace-ssh.json",
         "/var/lib/vegetableos/.veg-node-<pid>"
       ],
-      "services": [
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -241,10 +204,7 @@
         "/var/lib/vegetableos/workspace-ssh.json",
         "/var/lib/vegetableos/.veg-node-<pid>"
       ],
-      "services": [
-        "reload sshd.service",
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -306,9 +266,7 @@
         "/var/lib/vegetableos/mcp-<project>.json",
         "/var/lib/vegetableos/.tmp<random>"
       ],
-      "services": [
-        "reload sshd.service (start only)"
-      ],
+      "services": ["reload sshd.service (start only)"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -380,46 +338,31 @@
       "sysctl_writes": []
     },
     "update-apply": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/update.json"
-      ],
-      "services": [
-        "start --no-block vegetableos-update-apply.service"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/update.json"],
+      "services": ["start --no-block vegetableos-update-apply.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "update-stage": {
       "writes": [],
-      "services": [
-        "start vegetableos-update-stage.service"
-      ],
+      "services": ["start vegetableos-update-stage.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "update-undo": {
       "writes": [],
-      "services": [
-        "start vegetableos-update-undo.service"
-      ],
+      "services": ["start vegetableos-update-undo.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "update-packages": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "update-packages-all": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -444,10 +387,7 @@
         "/var/lib/vegetableos/workspace-ssh.json",
         "/var/lib/vegetableos/.veg-node-<pid>"
       ],
-      "services": [
-        "reload sshd.service (start only)",
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["reload sshd.service (start only)", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -466,16 +406,12 @@
         "/run/vegetableos",
         "/var/lib/vegetableos"
       ],
-      "services": [
-        "reload sshd.service (start only)"
-      ],
+      "services": ["reload sshd.service (start only)"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "github-connect": {
-      "writes": [
-        "/etc/vegetableos/github"
-      ],
+      "writes": ["/etc/vegetableos/github"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -503,10 +439,7 @@
       "sysctl_writes": []
     },
     "prepare-t3-connect": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -517,17 +450,12 @@
         "/var/lib/vegetableos/authorization",
         "/etc/vegetableos/egress/workspaces/t3-connect"
       ],
-      "services": [
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "prepare-workspace-delete": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/var/lib/vegetableos/authorization"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/var/lib/vegetableos/authorization"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -549,10 +477,7 @@
         "/var/lib/vegetableos/authorization",
         "/etc/vegetableos/egress/workspaces/t3-connect"
       ],
-      "services": [
-        "reload sshd.service",
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -642,10 +567,7 @@
         "/var/lib/vegetableos/workspace-ssh.json",
         "/var/lib/vegetableos/.veg-node-<pid>"
       ],
-      "services": [
-        "reload sshd.service (start only)",
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["reload sshd.service (start only)", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": [],
       "validation": "Normal lifecycle checks and operator exclusion. Log and remove obsolete mappings. After successful start, record an optional prompt of at most 8192 UTF-8 bytes in one untrusted work_prompt ledger row; no agent delivery in T61. Prompts must be nonempty and contain no controls except tabs/line breaks. Remote fleet agents use the root-only fleet-start-stdin entry point, keeping data out of argv."
@@ -662,9 +584,7 @@
         "/etc/ssh/vegetableos-jump.previous",
         "/etc/ssh/.veg-node-<pid>"
       ],
-      "services": [
-        "reload sshd.service (start only)"
-      ],
+      "services": ["reload sshd.service (start only)"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -698,9 +618,7 @@
       "sysctl_writes": []
     },
     "workspace-mcp-list": {
-      "writes": [
-        "/run/vegetableos/operation.lock"
-      ],
+      "writes": ["/run/vegetableos/operation.lock"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -717,9 +635,7 @@
         "/etc/vegetableos/egress/workspaces/network",
         "/var/lib/vegetableos/ledger.sqlite"
       ],
-      "services": [
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -730,25 +646,19 @@
       "sysctl_writes": []
     },
     "owner-start": {
-      "writes": [
-        "/var/lib/vegetableos/authorization/owner.sqlite3"
-      ],
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "owner-candidate": {
-      "writes": [
-        "/var/lib/vegetableos/authorization/owner.sqlite3"
-      ],
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "owner-prepare": {
-      "writes": [
-        "/var/lib/vegetableos/authorization/owner.sqlite3"
-      ],
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -772,17 +682,13 @@
       "sysctl_writes": []
     },
     "owner-recovery": {
-      "writes": [
-        "/var/lib/vegetableos/authorization/owner.sqlite3"
-      ],
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "owner-complete": {
-      "writes": [
-        "/var/lib/vegetableos/authorization/owner.sqlite3"
-      ],
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -797,33 +703,25 @@
       "sysctl_writes": []
     },
     "owner-archives": {
-      "writes": [
-        "/var/lib/vegetableos/authorization/owner.sqlite3"
-      ],
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "owner-resume": {
-      "writes": [
-        "/var/lib/vegetableos/authorization/owner.sqlite3"
-      ],
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "owner-cancel-prepare": {
-      "writes": [
-        "/var/lib/vegetableos/authorization/owner.sqlite3"
-      ],
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "owner-cancel": {
-      "writes": [
-        "/var/lib/vegetableos/authorization/owner.sqlite3"
-      ],
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
@@ -845,13 +743,8 @@
       "sysctl_writes": []
     },
     "network-controls-sync": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/etc/vegetableos/egress/workspaces/network-controls"
-      ],
-      "services": [
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/etc/vegetableos/egress/workspaces/network-controls"],
+      "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
@@ -871,42 +764,38 @@
         "/var/lib/vegetableos/mcp-<project>.json",
         "/var/lib/vegetableos/.tmp<random>"
       ],
-      "services": [
-        "reload sshd.service",
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "services": ["reload sshd.service", "restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "t3-connect-set": {
-      "writes": [
-        "/run/vegetableos/operation.lock",
-        "/etc/vegetableos/egress/workspaces/t3-connect"
-      ],
-      "services": [
-        "restart vegetableos-workspace-routing.service"
-      ],
+      "writes": ["/run/vegetableos/operation.lock", "/etc/vegetableos/egress/workspaces/t3-connect"],
+      "services": ["restart vegetableos-workspace-routing.service"],
       "kernel_modules": [],
       "sysctl_writes": []
     },
     "workspace-peers-sync": {
-      "writes": [
-        "/var/lib/vegetableos/peer-nodes.json"
-      ],
+      "writes": ["/var/lib/vegetableos/peer-nodes.json"],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "workspace-snapshots": {
+      "writes": [],
+      "services": [],
+      "kernel_modules": [],
+      "sysctl_writes": []
+    },
+    "prepare-restore": {
+      "writes": ["/var/lib/vegetableos/authorization/owner.sqlite3"],
       "services": [],
       "kernel_modules": [],
       "sysctl_writes": []
     }
   },
   "boot_only": {
-    "entrypoints": [
-      "incus-boot",
-      "incus-fence"
-    ],
-    "kernel_modules": [
-      "br_netfilter",
-      "nf_conntrack_bridge"
-    ],
+    "entrypoints": ["incus-boot", "incus-fence"],
+    "kernel_modules": ["br_netfilter", "nf_conntrack_bridge"],
     "sysctl_writes": [
       "net.bridge.bridge-nf-call-iptables=1",
       "net.bridge.bridge-nf-call-ip6tables=1",

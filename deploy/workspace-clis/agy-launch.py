@@ -23,7 +23,7 @@ def acp():
 def main():
     binary = str(Path.home()/'.local/bin/agy')
     args = sys.argv[1:]
-    if args[:1] in (['update'], ['install'], ['changelog'], ['help'], ['--version']):
+    if args[:1] in (['update'], ['upgrade'], ['install'], ['changelog'], ['help'], ['--help'], ['--version']):
         os.execv(binary, ['agy', *args])
     try:
         launch = acp()

@@ -1,6 +1,6 @@
 # VegetableOS beta: council conclusion
 
-**Status:** Historical beta conclusion, amended by the founder decisions below. **Decision 79 defines the current first-stable direction**; its implementation is pending. The council reconverged on v7.1 in round 10: Opus, Sol and Grok were all satisfied at 9/10. **Date:** 2026-10-27.
+**Status:** Historical beta conclusion, amended by the founder decisions below. **Decision 79 defines the current first-stable direction**; its implementation is recorded in Phase 11; live deployment is separate. The council reconverged on v7.1 in round 10: Opus, Sol and Grok were all satisfied at 9/10. **Date:** 2026-10-27.
 
 **Current model policy:** Decision 57 below supersedes historical no-Claude and ChatGPT-only restrictions. Decisions 64–67 and the 2026-11-05 simple implementation direction take precedence over the original multi-provider design.
 

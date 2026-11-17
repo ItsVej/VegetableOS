@@ -20,7 +20,11 @@ it.each([true, false])("applies the owner's T3 Connect choice directly (%s)", as
   expect(screen.getByText(enabled ? "Allowed" : "Not allowed")).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: enabled ? "Turn off T3 Connect" : "Allow T3 Connect" }));
   expect(
-    await screen.findByText(enabled ? "T3 Connect turned off." : "T3 Connect allowed. Sign in below."),
+    await screen.findByText(
+      enabled
+        ? "T3 Connect turned off. The workspace is stopped."
+        : "T3 Connect allowed. Start the workspace, then sign in below.",
+    ),
   ).toBeVisible();
   expect(screen.queryByRole("link", { name: "Review in Approvals" })).toBeNull();
   expect(fetch).toHaveBeenCalledWith(

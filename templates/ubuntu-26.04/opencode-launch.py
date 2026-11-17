@@ -73,12 +73,14 @@ def validate(args):
 
 
 if __name__ == '__main__':
+    native = Path.home()/'.opencode/bin/opencode'
+    binary = str(native) if os.access(native, os.X_OK) else '/usr/local/libexec/opencode'
+    if sys.argv[1:2] in (['upgrade'], ['--version'], ['--help']):
+        os.execv(binary, ['opencode', *sys.argv[1:]])
     validate(sys.argv[1:])
     try:
         token = os.environ.get('VEG_TASK_TOKEN') or Path('/run/veg-task-token').read_text().strip()
     except OSError:
         sys.exit('Task token unavailable; start the task through the node')
     config = json.loads(Path('/etc/vegetableos/workspace-opencode.json').read_text())
-    native = Path.home()/'.opencode/bin/opencode'
-    binary = str(native) if os.access(native, os.X_OK) else '/usr/local/libexec/opencode'
     os.execve(binary, ['opencode', *sys.argv[1:]], environment(token, config))

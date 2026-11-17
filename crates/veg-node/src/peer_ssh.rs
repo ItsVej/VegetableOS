@@ -111,7 +111,7 @@ fn spawn(slots: &Arc<Mutex<usize>>, work: impl FnOnce() -> Result<(), String> + 
 fn line(stream: &mut impl Read) -> Result<String, String> {
     let mut bytes = Vec::new();
     let mut byte = [0];
-    while bytes.len() <= 64 {
+    while bytes.len() <= 128 {
         stream.read_exact(&mut byte).map_err(|e| e.to_string())?;
         if byte[0] == b'\n' {
             return String::from_utf8(bytes).map_err(|_| "invalid request".into());
@@ -160,13 +160,32 @@ fn outbound(mut guest: TcpStream, config: &Arc<ClientConfig>, node: &str) -> Res
         let _ = guest.write_all(b"NO other workspaces are disabled for this workspace\n");
         return Err(format!("{source}: other workspaces disabled"));
     }
-    let name = target(&line(&mut guest)?)?;
+    let request = line(&mut guest)?;
+    let (workspace, machine) = request
+        .split_once('.')
+        .map_or((request.as_str(), None), |(workspace, machine)| {
+            (workspace, Some(machine))
+        });
+    let name = target(workspace)?;
+    if machine.is_some_and(|m| !veg_common::validation::valid_team(m)) {
+        return Err("invalid peer machine".into());
+    }
     guest.set_read_timeout(None).map_err(|e| e.to_string())?;
-    if let Some(peer) = local(&name)? {
+    let here = machine.is_none_or(|m| m == node || (m == "hub" && crate::t3_access::is_hub()));
+    if here && let Some(peer) = local(&name)? {
         guest.write_all(b"OK\n").map_err(|e| e.to_string())?;
         return splice_plain(guest, peer);
     }
     for (address, server) in peers(node)? {
+        if machine.is_some_and(|m| {
+            if m == "hub" {
+                server != "veg-hub.local"
+            } else {
+                server != format!("{m}.nodes.vegetableos.invalid")
+            }
+        }) {
+            continue;
+        }
         let Ok(mut remote) = remote(config, address, &server) else {
             continue;
         };
@@ -386,7 +405,7 @@ mod tests {
             assert!(target(bad).is_err(), "{bad}");
         }
         assert_eq!(line(&mut &b"demo\nrest"[..]).unwrap(), "demo");
-        assert!(line(&mut &[b'a'; 80][..]).is_err());
+        assert!(line(&mut &[b'a'; 160][..]).is_err());
     }
     #[test]
     fn peer_directory_is_bounded() {

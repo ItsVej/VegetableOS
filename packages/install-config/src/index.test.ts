@@ -51,7 +51,7 @@ describe("shared Rust browser parity contract", () => {
         'target = { version = 1, largest = "internal-ssd", wipe = true, force = true }',
       ),
     );
-    expect(largest.install.target).toEqual({
+    expect((largest.install as Record<string, unknown>).target).toEqual({
       version: 1,
       largest: "internal-ssd",
       wipe: true,
@@ -60,7 +60,7 @@ describe("shared Rust browser parity contract", () => {
     const serial = parseConfig(
       fixture("vegos.toml").replace('target = "blank"', 'target = { serial = "DISK-123", force = true }'),
     );
-    expect(serial.install.target).toEqual({
+    expect((serial.install as Record<string, unknown>).target).toEqual({
       serial: "DISK-123",
       force: true,
     });

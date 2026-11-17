@@ -4,7 +4,7 @@ Plan reference: VOB
 
 ## Current first-stable direction (2026-11-17)
 
-Founder [decision 79](../research/council/beta-conclusion.md) supersedes conflicting scope and acceptance requirements below. The phase history remains as implementation evidence, not an obligation to ship every historical feature. The changes listed here are pending implementation.
+Founder [decision 79](../research/council/beta-conclusion.md) supersedes conflicting scope and acceptance requirements below. The phase history remains as implementation evidence, not an obligation to ship every historical feature. Phase 11 implements this direction; live deployment remains a separate owner action.
 
 Implement in this order, reusing existing paths and deleting replaced machinery:
 
@@ -21,35 +21,35 @@ No live node has been changed by recording this direction. Preserve existing wor
 
 Baseline: `6ae3200b` on `origin/master`. Plan reference remains `VOB`. Parent integration owns delivery on `vob/p11/t1-simplify-first-stable`, targeting `master`. Three isolated implementation checkouts may run concurrently; only the integrator edits image assembly, shared plan/review records and lockfiles. No live deployment is part of this change.
 
-- [ ] #VOBP11T1 Record the accepted first-stable contract.
+- [x] #VOBP11T1 Record the accepted first-stable contract.
   - Owner/write scope: integrator; AGENTS.md and these two planning/decision documents.
   - Inputs/depends on: founder decision 79; none.
   - Output: committed scope for every implementation checkout.
   - Acceptance/evidence: Markdown links and diff checks; integration review record.
   - Conflicts/resources: exclusive planning ownership.
   - Delivery: integration branch; commit `#VOBP11T1: Record the first-stable simplification contract`.
-- [ ] #VOBP11T2 Use normal workspace CLI installs and native updates.
+- [x] #VOBP11T2 Use normal workspace CLI installs and native updates.
   - Owner/write scope: CLI implementer; workspace CLI installers/launchers, template tool installation and provisioning, associated existing checks and CLI maintenance docs. Image assembly changes are handed to integrator.
   - Inputs/depends on: T1 committed contract.
   - Output: independently committed implementation; existing-workspace migration preserves working installs and uses native writable installation locations; centralized provider credentials remain on the hub.
   - Acceptance/evidence: retained launchers allow normal updates, startup does not reinstall optional clients, targeted existing checks; integration review record.
   - Conflicts/resources: separate checkout; coordinate shared workspace lifecycle edits with T3 through integration.
   - Delivery: isolated commit returned to integrator; commit `#VOBP11T2: Use native workspace CLI installation and updates`.
-- [ ] #VOBP11T3 Open workspace networking and enable peer SSH by default.
+- [x] #VOBP11T3 Open workspace networking and enable peer SSH by default.
   - Owner/write scope: networking implementer; Rust network/SSH/creation defaults, guest SSH setup, associated existing checks and networking docs. UI and image assembly changes are handed to integrator.
   - Inputs/depends on: T1 committed contract.
   - Output: independently committed implementation; internet/LAN/peer SSH defaults, cross-node reachable peer transport, routine owner-session setup and whole-machine backend default; preserve host/control separation and existing data.
   - Acceptance/evidence: narrow network/default/SSH checks and compile checks; integration review record. No new exhaustive security suite.
   - Conflicts/resources: separate checkout; shared workspace lifecycle edits resolved by integrator.
   - Delivery: isolated commit returned to integrator; commit `#VOBP11T3: Open workspace access and default to whole-machine allocation`.
-- [ ] #VOBP11T4 Simplify owner setup, instructions and recovery.
+- [x] #VOBP11T4 Simplify owner setup, instructions and recovery.
   - Owner/write scope: UI implementer; apps/ui, guest instruction delivery, owner instruction API, associated existing checks and owner workflow docs. Network backend and installer changes are handed to integrator.
   - Inputs/depends on: T1 committed contract.
   - Output: independently committed implementation; global instructions and skill management, default whole-machine/open creation UI, one T3 setup flow, truthful errors/status, recovery access, retired publisher/catalog/custom-MCP/Vej/GARM product surfaces.
   - Acceptance/evidence: existing UI typecheck/build and focused checks; integration review record.
   - Conflicts/resources: separate checkout; coordinate network API and CLI status contracts at integration.
   - Delivery: isolated commit returned to integrator; commit `#VOBP11T4: Simplify workspace setup instructions and recovery`.
-- [ ] #VOBP11T5 Integrate the reduced runtime and merge first-stable simplification.
+- [x] #VOBP11T5 Integrate the reduced runtime and merge first-stable simplification.
   - Owner/write scope: integrator; image/services, deferred subsystem entrypoints, shared assembly, migration compatibility, review record and conflict resolution.
   - Inputs/depends on: accepted T2, T3 and T4 commits.
   - Output: one coherent PR on master; record all input commits and reviewed code SHA in reviews/p11.
@@ -57,7 +57,7 @@ Baseline: `6ae3200b` on `origin/master`. Plan reference remains `VOB`. Parent in
   - Conflicts/resources: sole integration writer; serialize resource-heavy checks on this host.
   - Delivery: integration PR, all task commits retained; commit `#VOBP11T5: Integrate the simplified first-stable runtime`.
 
-Dependency edges: T1 -> T2, T1 -> T3, T1 -> T4; T2/T3/T4 -> T5. T2, T3 and T4 are the initial ready implementation tasks after T1. The graph is acyclic; their outputs cover the retained CLI, access and owner-workflow outcomes. Failed inputs block T5; unrelated implementations may finish. Existing repositories, snapshots and credentials must be retained during feature retirement; no reset or destructive cleanup is a retry strategy.
+Dependency edges: T1 -> T2, T1 -> T3, T1 -> T4; T2/T3/T4 -> T5. T2, T3 and T4 were implemented independently after T1 and accepted at integration. The existing local gate passed; all independent review findings are resolved. The graph is acyclic; their outputs cover the retained CLI, access and owner-workflow outcomes. Failed inputs block T5; unrelated implementations may finish. Existing repositories, snapshots and credentials must be retained during feature retirement; no reset or destructive cleanup is a retry strategy.
 
 ## Objective
 

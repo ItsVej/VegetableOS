@@ -3,10 +3,16 @@
 # location and later updates; this only runs it once, when the CLI is missing.
 set -euo pipefail
 name=$1
-export SHELL=/bin/sh CODEX_NON_INTERACTIVE=1 MUSE_NO_MODIFY_PATH=1
+export SHELL=/bin/sh CODEX_NON_INTERACTIVE=1 MUSE_NO_MODIFY_PATH=1 VOLTA_HOME="$HOME/.volta"
 # Install directories already on PATH: installers then leave shell rc files
 # alone, so the root wrappers in /usr/local/bin stay the commands people run.
-export PATH="$HOME/.local/bin:$HOME/.grok/bin:$HOME/.opencode/bin:/usr/local/bin:/usr/bin:/bin"
+export PATH="$HOME/.local/bin:$HOME/.grok/bin:$HOME/.opencode/bin:$HOME/.volta/bin:/usr/local/bin:/usr/bin:/bin"
+# Ubuntu's login profile prepends ~/.local/bin after /etc/profile.d is read.
+# Keep broker launchers first while leaving native installations user-writable.
+profile_line='export PATH="/usr/local/bin:$PATH" # VegetableOS broker launchers'
+if ! grep -qxF "$profile_line" "$HOME/.profile" 2>/dev/null; then
+    printf '\n%s\n' "$profile_line" >> "$HOME/.profile"
+fi
 # run_installer URL INTERPRETER [INSTALLER ARGS...]
 run_installer() {
     local script shell=$2
@@ -23,6 +29,7 @@ grok) bin=$HOME/.grok/bin/grok ;;
 agy) bin=$HOME/.local/bin/agy ;;
 muse) bin=$HOME/.local/bin/muse ;;
 opencode) bin=$HOME/.opencode/bin/opencode ;;
+pi) bin=$HOME/.volta/bin/pi ;;
 antigravity)
     # T3's Antigravity driver needs Google's ACP runtime, at the version T3
     # 0.1.6 pins, with its harness beside the launcher's real path.
@@ -53,6 +60,7 @@ antigravity)
     ;;
 *) exit 2 ;;
 esac
+[[ $name == pi && -x $HOME/.local/bin/pi ]] && exit 0
 [[ -x $bin ]] && exit 0
 case $name in
 claude) run_installer https://claude.ai/install.sh bash ;;
@@ -61,5 +69,6 @@ grok) run_installer https://x.ai/cli/install.sh bash ;;
 agy) run_installer https://antigravity.google/cli/install.sh bash ;;
 muse) run_installer https://dev.meta.ai/install.sh bash ;;
 opencode) run_installer https://opencode.ai/install bash --no-modify-path ;;
+pi) npm install --global @earendil-works/pi-coding-agent ;;
 esac
 [[ -x $bin ]]

@@ -795,3 +795,7 @@ no rotation button yet. Operator rotation requires replacing the hub's
 `/var/lib/vegetableos/workspace-ssh.json` cache on every node, and reprovisioning
 every workspace; stopped guests receive the replacement on their next start.
 SSH setup failures are reported without stopping or refusing a workspace.
+
+Peer SSH uses `ssh ws-NAME` (also scp/rsync). When names repeat on different machines,
+use `ssh ws-NAME.hub` or `ssh ws-NAME.NODE-ID` with the machine’s node ID. The target
+must be running. Host keys are remembered on first use.

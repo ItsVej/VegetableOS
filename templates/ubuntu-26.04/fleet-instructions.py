@@ -101,6 +101,9 @@ def workspace_link(path, target, warnings):
             info = None
         if info is not None and not stat.S_ISLNK(info.st_mode):
             return  # Repository-owned instructions stay untouched.
+        if info is not None and os.readlink(name, dir_fd=fd) not in (
+                target, '/usr/share/vegetableos/AGENTS.md'):
+            return  # A repository can own an instruction symlink too.
         prefix = '.veg-displaced-'
         displaced = sorted((n for n in os.listdir(fd)
                             if n.startswith(prefix) and n.endswith('-' + name)
@@ -130,7 +133,21 @@ LEGACY_ACCESS_INSTRUCTIONS = 'This workspace is an untrusted guest VM. No model,
 ACCESS_INSTRUCTIONS = 'This workspace is an untrusted guest VM. Model and other host-only credentials stay\non the host. The owner may authorize GitHub CLI sign-in here for repository and PR\nwork; the managed Git SSH identity is also available.\nNetwork access follows the owner settings in Canopy. Read\n`/etc/vegetableos/network-policy.json` for the current internet/LAN permissions.\nWhen internet is enabled, public internet access is already approved: do not request\nper-domain approval for GitHub, npm or other public destinations. When LAN access is\nenabled, other LAN devices including SSH are approved. Appliance control addresses\nremain blocked. With access disabled, use `request_egress` for a blocked destination.\nRequests never grant authority. Normal authenticated GitHub CLI operations use the\nowner-authorized GitHub account; they do not require a separate network approval.\n'
 
 LEGACY_GITHUB_INSTRUCTIONS = 'Read public PR, issue and repository data through the proxy; publishing goes through `request_publish`.'
-GITHUB_INSTRUCTIONS = 'Use `git push` and `gh pr create` directly for owner-requested repository work with the authorized GitHub account. `request_publish` is only for the separate host-managed publisher; its pending requests do not block direct GitHub operations.'
+PREVIOUS_GITHUB_INSTRUCTIONS = 'Use `git push` and `gh pr create` directly for owner-requested repository work with the authorized GitHub account. `request_publish` is only for the separate host-managed publisher; its pending requests do not block direct GitHub operations.'
+GITHUB_INSTRUCTIONS = 'Use `git push` and `gh pr create` directly for owner-requested repository work with the authorized GitHub account.'
+
+TENANT_INSTRUCTIONS = '''## Tenant MCP
+
+`veg-mcp` provides local `worktree`, `status`, `checkpoint`, `usage`, `metrics`,
+`ask_owner`, `request_egress` and read-only `list_workspace_peers` tools.
+Use `ssh ws-NAME` to reach a running workspace on any fleet machine; scp/rsync
+use the same aliases. For duplicate names use `ws-NAME.hub` or `ws-NAME.NODE-ID`.
+Use git/gh for repository operations.
+The node supplies the revocable workspace capability; no provider credential is
+needed in the workspace. Fleet settings and restore remain owner operations.
+
+'''
+
 
 def migrate_builtin_guidance():
     for name in ('/usr/share/vegetableos/AGENTS.md', '/etc/vegetableos/fleet-instructions/AGENTS.md'):
@@ -140,6 +157,11 @@ def migrate_builtin_guidance():
             header, separator, owner = original.partition('\n\n## Owner fleet instructions')
             header = header.replace(LEGACY_ACCESS_INSTRUCTIONS, ACCESS_INSTRUCTIONS, 1)
             header = header.replace(LEGACY_GITHUB_INSTRUCTIONS, GITHUB_INSTRUCTIONS, 1)
+            header = header.replace(PREVIOUS_GITHUB_INSTRUCTIONS, GITHUB_INSTRUCTIONS, 1)
+            before, marker, after = header.partition('## Tenant MCP\n')
+            if marker and '## Tool inventory' in after:
+                _, inventory, rest = after.partition('## Tool inventory')
+                header = before + TENANT_INSTRUCTIONS + inventory + rest
             updated = header + separator + owner
             if updated != original:
                 write(name, updated)

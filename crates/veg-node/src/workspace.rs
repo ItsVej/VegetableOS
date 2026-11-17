@@ -1823,7 +1823,8 @@ mod tests {
             assert_eq!(calls[2].0, "wait-guest-ready");
             assert_eq!(calls[3].0, "t3-provision");
             assert_eq!(calls[4].0, "workspace-ssh-provision");
-            let clis: Vec<_> = calls[5..12]
+            let after_clis = 5 + crate::workspace_clis::CLIS.len();
+            let clis: Vec<_> = calls[5..after_clis]
                 .iter()
                 .map(|c| (c.0.as_str(), c.1["cli"].clone()))
                 .collect();
@@ -1832,10 +1833,10 @@ mod tests {
                 .map(|c| ("workspace-clis", json!(c.0)))
                 .collect();
             assert_eq!(clis, expected);
-            assert_eq!(calls[12].0, "t3-provider-settings");
-            assert_eq!(calls[13].0, "workspace-mcp");
-            assert_eq!(calls[14].0, "workspace-command");
-            assert_eq!(calls[15].1["command"], "binding_live");
+            assert_eq!(calls[after_clis].0, "t3-provider-settings");
+            assert_eq!(calls[after_clis + 1].0, "workspace-mcp");
+            assert_eq!(calls[after_clis + 2].0, "workspace-command");
+            assert_eq!(calls[after_clis + 3].1["command"], "binding_live");
             assert_eq!(
                 calls
                     .iter()

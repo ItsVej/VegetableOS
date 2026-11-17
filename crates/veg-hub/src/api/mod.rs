@@ -1024,11 +1024,7 @@ mod multinode_remediation {
             );
             let (status, body) = task.await.unwrap().unwrap_err();
             assert_eq!(status, StatusCode::CONFLICT);
-            // aggregate.rs (integration-owned) must relay `workspace-create` errors like
-            // `prepare-workspace` so safe refusals survive; until then they are closed.
-            assert!(
-                body == create_message(message) || body == create_message("node refused operation")
-            );
+            assert_eq!(body, create_message(message));
             assert!(!body.contains("secret"));
             assert!(s.lock().await.requests.is_empty());
         }

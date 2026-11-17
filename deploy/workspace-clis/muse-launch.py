@@ -78,6 +78,9 @@ def arguments(args):
 
 def main():
     try:
+        if sys.argv[1:2] in (['update'], ['upgrade'], ['install'], ['--help'], ['--version'], ['-V']):
+            # Native maintenance uses native settings, never the broker bearer profile.
+            os.execv(binary(), ['muse', *sys.argv[1:]])
         profile=Path.home()/'.veg-muse'
         if sys.argv[1:] in (['--version'],['-V']):
             os.execve(binary(),['muse','--version'],environment(profile))

@@ -1,5 +1,10 @@
 # T3 Code workspace remote access (#VOBP4T9)
 
+Decision 79: signed-in owners create workspaces and change T3 Connect directly,
+without a separate operation approval. Internet, LAN and peer SSH are on by default.
+Use managed setup below; historical passkey/install-window descriptions in older
+bench evidence do not describe the current owner workflow.
+
 Status: transport implemented for the **combined beta hub/node**. Local checks are
 recorded in the task handoff; the Incus suite and a real desktop/Access session
 still require the ProBook bench and owner workstation. This is not live evidence.

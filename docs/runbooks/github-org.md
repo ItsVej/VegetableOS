@@ -1,5 +1,10 @@
 # GitHub workflow policy (#VOBP7T3)
 
+First-stable decision 79 retires automatic fleet CI and the host publisher. The old
+review workflow is retained only as a fixture at `deploy/garm/review.yml`; it is not
+an active GitHub workflow. The publisher-specific setup below is historical and
+is not required for ordinary authorized workspace Git/gh operations.
+
 Owner-run instructions for `ItsVej/VegetableOS`; none of these remote mutations
 are performed by the implementation or the offline test. Repeat repository settings
 for every admitted private repository. An unavailable API/plan feature is a failed
@@ -13,7 +18,7 @@ The workflow inventory is:
 | `ci.yml` | Existing non-draft `ci` label opt-in, or dispatch | contents read | GitHub hosted |
 | `image.yml` | `v*` tags or dispatch on master/v* only | contents read, packages write | GitHub hosted, build/ISO artifacts and GHCR publication |
 | `release.yml` | `v*` tag push only | contents read | GitHub hosted ubuntu-24.04; unsigned ISO workflow artifact only |
-| `review.yml` | Same-repository private PR only | contents read, pull-requests write | `vegetableos-ci` repository pool |
+| Fleet review | Deferred; archived fixture only | None issued | Not scheduled |
 
 There are no schedules or new branch-push jobs. Release publishing is owner-side only; see [signed releases](../releases.md). Write grants use an explicit per-job
 allowlist: review gets pull-requests write; image gets packages write only for

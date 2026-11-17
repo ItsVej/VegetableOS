@@ -119,3 +119,8 @@ binary overrides.
 None of these establish a live subscription turn. After deployment, start a
 workspace with internet enabled. Confirm each CLI's native install and its
 `… update` or `… --version`, and run one T3 turn through the broker.
+
+Pi is installed with the workspace’s existing npm/Volta toolchain. Update the CLI
+with `npm install --global @earendil-works/pi-coding-agent`; `pi install`, `pi update`
+and `pi remove` manage its native packages. Package and extension settings survive
+broker configuration refreshes. The template copy remains an offline fallback.
