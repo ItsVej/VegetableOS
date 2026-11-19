@@ -1,4 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
+import { api } from "@/lib/api";
 import { UpdateBadge } from "./updates";
 export function SettingsNavigation({ area }: { area: string }) {
   const navigation = useRef<HTMLElement>(null);
@@ -23,8 +25,20 @@ export function SettingsNavigation({ area }: { area: string }) {
         >
           {label}
           {id === "machines" && <UpdateBadge />}
+          {id === "approvals" && <ApprovalCount />}
         </a>
       ))}
     </nav>
   );
+}
+
+/** Pending approvals, read from the shell's queue query without fetching on its own. */
+function ApprovalCount() {
+  const queue = useQuery({ queryKey: ["approvals"], queryFn: api.queue, enabled: false });
+  const count = Array.isArray(queue.data) ? queue.data.length : 0;
+  return count > 0 ? (
+    <span role="img" className="nav-badge" aria-label={`${count} pending`}>
+      {count}
+    </span>
+  ) : null;
 }

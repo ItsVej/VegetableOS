@@ -7,7 +7,13 @@ import { routeTree } from "./routeTree.gen";
 import "./index.css";
 
 const queryClient = new QueryClient();
-const router = createRouter({ ...routerSearch, routeTree, context: { queryClient } });
+const router = createRouter({
+  ...routerSearch,
+  routeTree,
+  context: { queryClient },
+  // Pages cross-fade where the browser supports view transitions; reduced motion turns it off in CSS.
+  defaultViewTransition: true,
+});
 
 declare module "@tanstack/react-router" {
   interface Register {

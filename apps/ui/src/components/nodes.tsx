@@ -2,6 +2,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { api, request } from "@/lib/api";
 import { visibleText } from "@/lib/approval";
+import { spaced } from "@/lib/utils";
 import { useMachines } from "@/lib/machines";
 import { Gauge } from "./machine-metrics";
 import { MachineRecovery } from "./machine-recovery";
@@ -114,6 +115,7 @@ export function Nodes({ welcome, fleetView = false }: { welcome?: ReactNode; fle
           </ul>
           {welcome}
         </div>
+        {selected && <div className="drawer-scrim" aria-hidden="true" onClick={close} />}
         {selected && (
           <aside
             className="machine-drawer"
@@ -301,7 +303,7 @@ function MachineMeters({ node, onAlert }: { node: string; onAlert: () => void })
             {taskCount} {taskCount === 1 ? "task" : "tasks"}
           </span>
         )}
-        {Array.isArray(paused.data) && (
+        {Array.isArray(paused.data) && paused.data.length > 0 && (
           <span className={`count-pill ${paused.data.length ? "paused" : ""}`}>
             {paused.data.length} paused
           </span>
@@ -369,26 +371,35 @@ export function Workspaces({
   });
   const data = status.data;
   const wholeMachine = data?.whole_machine || null;
+  const machineInfo = machines.data?.find((m) => m.node === node);
+  const offline = machineInfo?.state === "Offline";
+  const machineMeta = [machineInfo?.model, machineInfo?.state === "Offline" ? "offline" : undefined]
+    .filter(Boolean)
+    .join(" · ");
   const header = newWorkspace ? (
     <div className="machine-work-head">
+      <VegIcon name={machineName} />
       <Heading id={headingId}>{machine ?? "Workspaces"}</Heading>
+      {isHub && <span className="state-pill state-hub">Hub</span>}
+      {machineMeta && <span className="machine-head-meta">{machineMeta}</span>}
       <Button
         ref={triggerRef}
         type="button"
         variant="outline"
         size="xs"
-        className={wholeMachine ? "opacity-50 pointer-events-none" : ""}
         aria-expanded={createOpen}
         aria-controls={`create-${node}`}
         aria-label={`New workspace on ${machineName}`}
-        aria-disabled={wholeMachine ? true : undefined}
+        aria-disabled={wholeMachine || offline ? true : undefined}
         aria-describedby={wholeMachine ? noticeId : undefined}
-        disabled={Boolean(wholeMachine)}
+        disabled={Boolean(wholeMachine) || offline}
+        title={offline ? `${machineName} is offline` : undefined}
         onClick={() => {
-          if (wholeMachine) return;
+          if (wholeMachine || offline) return;
           onCreate?.();
         }}
       >
+        <Icon name="plus" />
         New workspace
       </Button>
     </div>
@@ -408,6 +419,16 @@ export function Workspaces({
         </p>
       )}
       {createOpen && (
+        <div
+          className="drawer-scrim create-scrim"
+          aria-hidden="true"
+          onClick={() => {
+            triggerRef.current?.focus();
+            onCloseCreate?.();
+          }}
+        />
+      )}
+      {createOpen && (
         <StartWork
           machine={isHub ? { node, name: machineName, role: "hub" } : { node, name: machineName }}
           open
@@ -425,7 +446,7 @@ export function Workspaces({
         (data.workspaces.length ? (
           <ul className="workspace-cards">
             {data.workspaces.map((workspace) => (
-              <li key={workspace.name} className="workspace-card">
+              <li key={workspace.name} className="workspace-card" data-state={workspace.state}>
                 <div className="workspace-card-head">
                   <WorkspaceHeading>
                     <a
@@ -434,21 +455,22 @@ export function Workspaces({
                       {visibleText(workspace.name, true)}
                     </a>
                   </WorkspaceHeading>
-                  <div className="workspace-card-side">
-                    <StatusPill state={workspace.state} />
-                    {workspace.state === "Stopped" && (
-                      <WorkspaceCardStart node={node} name={workspace.name} />
-                    )}
-                  </div>
+                  <StatusPill state={workspace.state} />
                 </div>
                 <p className="workspace-card-meta">
-                  <span>{workspace.size || "Disk size unavailable"}</span>
-                  {workspace.delete_blocked_reason && <span>Incomplete</span>}
+                  {workspace.cpus && <span>{workspace.cpus} vCPU</span>}
+                  {workspace.memory && <span>{spaced(workspace.memory)} RAM</span>}
+                  <span>{workspace.size ? `${spaced(workspace.size)} disk` : "Disk size unavailable"}</span>
+                  {workspace.whole_machine && <span className="tag">Whole machine</span>}
+                  {workspace.delete_blocked_reason && <span className="tag warn">Incomplete</span>}
                 </p>
-                <span className="workspace-card-open" aria-hidden="true">
-                  {workspace.state === "Stopped" ? "Setup" : "Open"}
-                  <Icon name="arrow-right" />
-                </span>
+                <div className="workspace-card-foot">
+                  {workspace.state === "Stopped" && <WorkspaceCardStart node={node} name={workspace.name} />}
+                  <span className="workspace-card-open" aria-hidden="true">
+                    {workspace.state === "Stopped" ? "Set up" : "Open"}
+                    <Icon name="arrow-right" />
+                  </span>
+                </div>
               </li>
             ))}
           </ul>

@@ -57,7 +57,12 @@ export function T3Connect({
               : "Allow T3 Connect to reach this workspace from T3 Code and T3 mobile with your T3 account."}
           </p>
         </div>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => void toggle()}>
+        <Button
+          type="button"
+          variant={enabled ? "ghost" : "outline"}
+          disabled={busy}
+          onClick={() => void toggle()}
+        >
           {busy ? "Saving…" : enabled ? "Turn off T3 Connect" : "Allow T3 Connect"}
         </Button>
       </div>

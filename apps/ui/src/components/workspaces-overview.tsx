@@ -1,6 +1,9 @@
-import { useMachines } from "@/lib/machines";
+import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
+import { api } from "@/lib/api";
+import { useMachines } from "@/lib/machines";
 import { Workspaces } from "./nodes";
+import { Icon } from "./shell";
 
 export function WorkspacesOverview() {
   const nodes = useMachines();
@@ -14,6 +17,7 @@ export function WorkspacesOverview() {
           <p className="subtitle">A private computer for each project. Open one to connect T3 Code.</p>
         </div>
       </header>
+      <PendingApprovals />
       {nodes.isPending && <p role="status">Checking machines…</p>}
       {nodes.error && <p role="alert">Machines unavailable. Try again when the hub returns.</p>}
       {nodes.data?.length === 0 && <p>No machines or workspaces yet. Add a machine in Settings to begin.</p>}
@@ -30,5 +34,28 @@ export function WorkspacesOverview() {
         />
       ))}
     </main>
+  );
+}
+
+/** Reads the shell's approval queue from the cache, so the overview adds no request of its own. */
+function PendingApprovals() {
+  // Observes the shell's ["approvals"] query without fetching on its own.
+  const queue = useQuery({ queryKey: ["approvals"], queryFn: api.queue, enabled: false });
+  const count = Array.isArray(queue.data) ? queue.data.length : 0;
+  if (!count) return null;
+  return (
+    <a className="approvals-callout" href="/settings/approvals">
+      <span className="count" aria-hidden="true">
+        {count}
+      </span>
+      <span>
+        <strong>{count === 1 ? "1 request is" : `${count} requests are`} waiting for your passkey.</strong>{" "}
+        <span>Review what will change before a machine acts.</span>
+      </span>
+      <span className="go">
+        Review
+        <Icon name="arrow-right" />
+      </span>
+    </a>
   );
 }

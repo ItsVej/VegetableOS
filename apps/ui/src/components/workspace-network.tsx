@@ -61,7 +61,8 @@ export function WorkspaceNetwork({ node, workspace }: { node: string; workspace:
     <fieldset className="workspace-network" disabled={busy || !status.data}>
       <legend>Network</legend>
       <p>
-        All permissions start off. Changes stop this workspace. VegetableOS control services stay blocked.
+        Each change applies as soon as you confirm it and stops this workspace. VegetableOS control services
+        stay blocked.
       </p>
       {status.isPending && <p role="status">Loading network settings…</p>}
       {status.isError && <p role="alert">Network settings unavailable.</p>}

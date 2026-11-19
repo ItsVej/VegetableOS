@@ -106,12 +106,33 @@ export function Models() {
             {data.accounts.map((account) => (
               <li key={`${account.provider}-${account.name}`}>
                 <strong>{account.name}</strong>
-                <span>
+                <span className="account-meta">
                   {providers[account.provider] ?? account.provider}
-                  {account.health && ` · Health: ${account.health}`}
-                  {account.quota && ` · Quota: ${account.quota}`}
-                  {account.provider === "codex" &&
-                    ` · ChatGPT route ${route.isLoading ? "checking" : route.isError || !route.data?.chatgpt ? "unknown" : route.data.chatgpt.state === "done" ? "on" : route.data.chatgpt.state === "unavailable" ? "unavailable" : "off"}`}
+                  {account.quota && ` · ${account.quota}`}
+                </span>
+                <span className="account-pills">
+                  {account.health && (
+                    <span
+                      className={`state-pill ${account.health === "ok" ? "state-online" : "state-awaiting"}`}
+                    >
+                      <span className="state-dot" aria-hidden="true" />
+                      {account.health === "ok" ? "Healthy" : `Health: ${account.health}`}
+                    </span>
+                  )}
+                  {account.provider === "codex" && (
+                    <span className="state-pill">
+                      ChatGPT route{" "}
+                      {route.isLoading
+                        ? "checking"
+                        : route.isError || !route.data?.chatgpt
+                          ? "unknown"
+                          : route.data.chatgpt.state === "done"
+                            ? "on"
+                            : route.data.chatgpt.state === "unavailable"
+                              ? "unavailable"
+                              : "off"}
+                    </span>
+                  )}
                 </span>
               </li>
             ))}
@@ -215,7 +236,7 @@ export function Models() {
           <p>{inventory.isError ? "Model availability is unknown." : "Loading models…"}</p>
         ) : data.models_available ? (
           data.models.length ? (
-            <ul className="models-list">
+            <ul className="models-list model-chips">
               {data.models.map((model) => (
                 <li key={model}>{model}</li>
               ))}
@@ -236,29 +257,37 @@ export function Models() {
         ) : !route.data ? (
           <p>Checking workspace delivery…</p>
         ) : route.data.workspaces?.length ? (
-          <ul className="models-list">
-            {route.data.workspaces.map((w) => (
-              <li key={w.name}>
-                <strong>{w.name}</strong>
-                {(
-                  [
-                    ["Claude Code", w.claude_delivery],
-                    ["Grok", w.grok_delivery],
-                    ["Antigravity", w.antigravity_delivery],
-                    ["Muse Code", w.muse_delivery],
-                  ] as const
-                ).map(([label, state]) => (
-                  <span key={label}>
-                    {label}:{" "}
-                    {state === "ready"
-                      ? "Ready"
-                      : state === "unavailable"
-                        ? "Unavailable"
-                        : "Not yet checked"}
-                  </span>
-                ))}
-              </li>
-            ))}
+          <ul className="models-list agent-rows">
+            {route.data.workspaces.map((w) => {
+              const agents = [
+                ["Claude Code", w.claude_delivery],
+                ["Grok", w.grok_delivery],
+                ["Antigravity", w.antigravity_delivery],
+                ["Muse Code", w.muse_delivery],
+              ] as const;
+              const unchecked = agents.every(([, state]) => state !== "ready" && state !== "unavailable");
+              return (
+                <li key={w.name}>
+                  <strong>{w.name}</strong>
+                  {unchecked ? (
+                    <span className="agents-unchecked">
+                      {agents.length} agents · not yet checked. Starting the workspace checks them.
+                    </span>
+                  ) : (
+                    agents.map(([label, state]) => (
+                      <span key={label} data-state={state ?? "unchecked"}>
+                        {label}:{" "}
+                        {state === "ready"
+                          ? "Ready"
+                          : state === "unavailable"
+                            ? "Unavailable"
+                            : "Not yet checked"}
+                      </span>
+                    ))
+                  )}
+                </li>
+              );
+            })}
           </ul>
         ) : (
           <p>No workspace delivery reported.</p>

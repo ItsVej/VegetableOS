@@ -46,7 +46,7 @@ it("keeps reachable machines visible and links to workspace setup", async () => 
   expect(screen.queryByRole("heading", { name: "Workspace access" })).not.toBeInTheDocument();
   expect(fetcher.mock.calls.every(([url]) => !url.endsWith("/workspace-access"))).toBe(true);
   expect(container.querySelector("table")).toBeNull();
-  expect(screen.getByText(/64GiB/)).toBeVisible();
+  expect(screen.getByText(/64 GiB/)).toBeVisible();
   expect(screen.getByRole("link", { name: "demo" })).toHaveAttribute("href", "/workspaces/one/demo/setup");
   expect(screen.getByText("Stopped")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Delete demo" })).toBeNull();

@@ -208,7 +208,7 @@ export function DesktopConnectionGuide({
   return (
     <div className="connection-guide">
       <ol className="steps">
-        <li>
+        <li data-step={enabled ? "done" : "active"}>
           <span className="step-number" aria-hidden="true">
             1
           </span>
@@ -221,7 +221,7 @@ export function DesktopConnectionGuide({
             )}
           </div>
         </li>
-        <li>
+        <li data-step={enabled ? "active" : undefined}>
           <span className="step-number" aria-hidden="true">
             2
           </span>

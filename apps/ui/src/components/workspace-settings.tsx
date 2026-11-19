@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { request } from "@/lib/api";
+import { spaced } from "@/lib/utils";
 import { errorText } from "./instructions";
 import { Button } from "./ui/button";
 import { WorkspaceDelete } from "./workspace-delete";
@@ -47,9 +48,9 @@ export function WorkspaceSettingsTab({ node, workspace: name }: { node: string; 
         <dl className="facts facts-grid">
           {(
             [
-              ["Disk", workspace.size],
+              ["Disk", workspace.size && spaced(workspace.size)],
               ["CPUs", workspace.cpus],
-              ["Memory", workspace.memory],
+              ["Memory", workspace.memory && spaced(workspace.memory)],
               ["System version", workspace.template],
             ] as const
           ).map(([label, value]) => (

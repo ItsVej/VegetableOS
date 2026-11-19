@@ -5,6 +5,7 @@ import type * as React from "react";
 import { request } from "@/lib/api";
 import { visibleText } from "@/lib/approval";
 import { useMachines } from "@/lib/machines";
+import { spaced } from "@/lib/utils";
 import { Icon } from "./shell";
 import type { Setup } from "./start-work";
 import { Button } from "./ui/button";
@@ -100,9 +101,10 @@ export function WorkspacePage({
         </div>
         {found && (
           <div className="workspace-actions">
-            {running ? (
+            {running && tab === "setup" ? null : running ? (
               <Link
-                className="button-primary"
+                // On Set up the steps hold this action; elsewhere the header offers a quiet way back to it.
+                className="button-primary button-quiet"
                 to={tabPath("setup")}
                 params={{ node, workspace: name }}
                 hash="connect"
@@ -203,7 +205,7 @@ function Rail({ node, workspace, stopped }: { node: string; workspace: Workspace
         <dl className="facts">
           <div>
             <dt>Disk</dt>
-            <dd>{workspace.size ?? "Unavailable"}</dd>
+            <dd>{workspace.size ? spaced(workspace.size) : "Unavailable"}</dd>
           </div>
           <div>
             <dt>CPUs</dt>
@@ -211,7 +213,7 @@ function Rail({ node, workspace, stopped }: { node: string; workspace: Workspace
           </div>
           <div>
             <dt>Memory</dt>
-            <dd>{workspace.memory ?? "Unavailable"}</dd>
+            <dd>{workspace.memory ? spaced(workspace.memory) : "Unavailable"}</dd>
           </div>
         </dl>
         {stopped && <p className="rail-note">Stopped workspaces use no CPU or memory.</p>}

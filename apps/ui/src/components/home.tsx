@@ -134,6 +134,19 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
   const previousSelection = useRef<string | null>(null);
   const triggerRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const lastSelectedIndexRef = useRef<number>(-1);
+  // On wide screens the detail pane is always visible, so open the first request once instead of an empty
+  // pane. Focus stays where it is: the selection is marked as already handled for the focus effect below.
+  const autoSelected = useRef(false);
+  const firstRow = rows[0];
+  useEffect(() => {
+    if (area !== "approvals" || autoSelected.current || selectedApproval !== null || !firstRow) return;
+    if (navigatedHash.current) return;
+    if (typeof window.matchMedia !== "function" || !window.matchMedia("(min-width: 801px)").matches) return;
+    autoSelected.current = true;
+    const key = rowKey(firstRow);
+    previousSelection.current = key;
+    setSelectedApproval(key);
+  }, [area, firstRow, selectedApproval]);
 
   useEffect(() => {
     if (previousSelection.current === selectedApproval) return;
@@ -287,6 +300,15 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
                 ))}
               </nav>
             )}
+            {rows.length > 0 && selectedApproval === null && (
+              <div className="approval-placeholder" aria-hidden="true">
+                <Icon name="shield" />
+                <p>
+                  <strong>Select a request to review it.</strong>
+                  You will see exactly what changes before your passkey approves it.
+                </p>
+              </div>
+            )}
             {rows
               .filter((row) => selectedApproval !== null && rowKey(row) === selectedApproval)
               .map((row) => (
@@ -317,8 +339,8 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
       )}
       {area === "agents" && (
         <>
-          <WorkspaceSSHKey />
           <Instructions />
+          <WorkspaceSSHKey />
         </>
       )}
       {area === "safety" && (
@@ -328,6 +350,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
           <Notifications />
           <section>
             <h2>Stop all work</h2>
+            <p>Frost stops every agent on every machine at once. Thawing needs your passkey.</p>
             <Panic
               run={() => api.post("/owner/panic")}
               onSettled={() => void client.invalidateQueries({ queryKey: ["start-work"] })}

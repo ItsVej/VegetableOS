@@ -54,7 +54,7 @@ it.each([true, false])("shows battery percentage only on a laptop (%s)", async (
     </QueryClientProvider>,
   );
   await screen.findByRole("heading", { name: "Carrot" });
-  await screen.findByText("CPU (%): unavailable");
+  await screen.findByText("CPU: unavailable");
   if (laptop) {
     const meter = await screen.findByRole("meter", { name: "Battery (%)" });
     expect(meter).toHaveValue(17);
@@ -101,7 +101,7 @@ it("lists workspaces as cards that open the workspace page, including incomplete
     "/workspaces/node-one/partial/setup",
   );
   expect(screen.getByText("Running")).toBeVisible();
-  expect(screen.getByText("64GiB")).toBeVisible();
+  expect(screen.getByText("64 GiB disk")).toBeVisible();
   expect(screen.getByText("Incomplete")).toBeVisible();
   // A stopped card starts inline; delete stays on the workspace page.
   expect(screen.getByRole("button", { name: "Start workspace partial" })).toBeVisible();

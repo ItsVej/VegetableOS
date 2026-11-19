@@ -78,8 +78,8 @@ export function SignIn({
         <div className="brand-mark">
           <Icon />
         </div>
-        <h1>{overlay ? "Welcome back" : "Sign in with your passkey"}</h1>
-        <p>Canopy · your garden</p>
+        <h1>{overlay ? "Welcome back" : "Sign in to Canopy"}</h1>
+        <p>Your garden of private workspaces</p>
         <Button
           ref={buttonRef}
           disabled={busy}
@@ -196,15 +196,15 @@ function ShellContent() {
       </a>
       <aside className="sidebar">
         <div className="sidebar-inner">
-          <div className="brand">
-            <div className="brand-mark">
+          <a className="brand" href="/workspaces" aria-label="Canopy home">
+            <span className="brand-mark" aria-hidden="true">
               <Icon />
-            </div>
-            <div>
+            </span>
+            <span className="brand-text">
               <strong>Canopy</strong>
-              <small>Your garden</small>
-            </div>
-          </div>
+              <small>VegetableOS</small>
+            </span>
+          </a>
           <nav aria-label="Main">{navigation}</nav>
           <div className="sidebar-foot">
             <Panic
@@ -215,7 +215,12 @@ function ShellContent() {
         </div>
       </aside>
       <div className="topbar">
-        <strong>Canopy</strong>
+        <a className="brand" href="/workspaces" aria-label="Canopy home">
+          <span className="brand-mark" aria-hidden="true">
+            <Icon />
+          </span>
+          <strong>Canopy</strong>
+        </a>
         <Panic
           compact
           run={() => api.post("/owner/panic")}

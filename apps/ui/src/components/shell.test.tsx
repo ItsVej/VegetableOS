@@ -29,7 +29,7 @@ it("shows only sign in on every protected deep link without exposing 403 alerts"
   vi.stubGlobal("fetch", fetcher);
   for (const path of ["/", "/approvals", "/machines", "/models", "/settings"]) {
     mount(path, false);
-    expect(await screen.findByRole("heading", { name: "Sign in with your passkey" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Sign in to Canopy" })).toBeVisible();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("navigation")).toBeNull();
     cleanup();

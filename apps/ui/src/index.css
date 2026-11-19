@@ -3,9 +3,41 @@
 
 @custom-variant dark (&:is(.dark *));
 
+/* ------------------------------------------------------------------
+   Vej brand (ItsVej/Sprouts packages/ui): Fraunces for headings,
+   Vej Sans for text, Vej Mono for labels and code. Fonts are OFL;
+   their notices ship in /fonts/NOTICE.txt.
+   ------------------------------------------------------------------ */
+@font-face {
+  font-family: "Fraunces";
+  src: url("./fonts/Fraunces.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Vej Sans";
+  src: url("./fonts/VejSans.woff2") format("woff2");
+  font-weight: 400 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Vej Sans";
+  src: url("./fonts/VejSans-SemiBold.woff2") format("woff2");
+  font-weight: 600 700;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Vej Mono";
+  src: url("./fonts/VejMono.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans: system-ui, sans-serif;
+  --font-heading: var(--font-display);
+  --font-display: "Fraunces", Georgia, "Times New Roman", serif;
+  --font-sans: "Vej Sans", "Helvetica Neue", Arial, sans-serif;
+  --font-mono: "Vej Mono", ui-monospace, Menlo, Consolas, monospace;
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -38,93 +70,157 @@
   --color-card: var(--card);
   --color-foreground: var(--foreground);
   --color-background: var(--background);
-  --radius-sm: calc(var(--radius) * 0.6);
-  --radius-md: calc(var(--radius) * 0.8);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --radius-xl: 16px;
+  --radius-2xl: 16px;
+  --radius-3xl: 20px;
+  --radius-4xl: 24px;
 }
 
+/* Light (default). Variable names are the app's; values are the Vej palette. */
 :root {
-  --bg: #fafaf9;
-  --card: #ffffff;
-  --card-2: #f5f5f4;
-  --border: #e7e5e4;
-  --border-strong: #78716c;
-  --text: #1c1917;
-  --text-2: #57534e;
-  --text-3: #78716c;
-  --primary: #1f4d3a;
-  --primary-hover: #183e2f;
-  --primary-soft: #e8f0ec;
-  --primary-text: #1f4d3a;
-  --on-primary: #ffffff;
-  --amber: #b45309;
-  --amber-soft: #fbf1e3;
-  --amber-text: #92400e;
-  --panic: #3b6e8f;
-  --panic-hover: #2f5a76;
-  --panic-soft: #eaf1f6;
-  --panic-text: #2b5a78;
-  --danger: #b91c1c;
-  --danger-action: #b91c1c;
-  --danger-soft: #fbeaea;
-  --ok: #15803d;
-  --ok-soft: #e3f2e7;
-  --ok-text: #166534;
-  --info: #2b5a78;
-  --info-soft: #eaf1f6;
-  --ring: #1f4d3a;
-  --shadow: 0 1px 2px rgba(28, 25, 23, 0.04), 0 8px 24px -12px rgba(28, 25, 23, 0.12);
-  --r-card: 12px;
-  --r-ctl: 8px;
-  --mock-bg: #ecebe9;
+  --bg: #f5f2eb; /* paper */
+  --card: #fcfaf5; /* card */
+  --card-2: #efebe2;
+  --card-3: #e8e3d8;
+  --border: #dcd7cb; /* hairline */
+  --border-strong: #7e8279;
+  --text: #15181b; /* ink */
+  --text-2: #565a52;
+  --text-3: #6b6f66;
+  --primary: #245c3a; /* pod */
+  --primary-hover: #1d4c30;
+  --primary-soft: #eaece2;
+  --primary-text: #245c3a;
+  --on-primary: #fcfaf5;
+  --amber: #8a5e0f; /* ochre */
+  --amber-soft: #f4e9d3;
+  --amber-text: #7a530d;
+  --panic: #3d6a85; /* frost */
+  --panic-hover: #335a71;
+  --panic-soft: #e6edf0;
+  --panic-text: #2f5a73;
+  --danger: #9b2c1f; /* clay */
+  --danger-action: #9b2c1f;
+  --danger-soft: #f6e3df;
+  --ok: #245c3a;
+  --ok-soft: #e3ecdf;
+  --ok-text: #245c3a;
+  --info: #2f5a73;
+  --info-soft: #e6edf0;
+  --track: #e5e5dc;
+  --ring: #565a52;
+  --shadow-color: 21 24 27;
+  --shadow: 0 1px 2px rgb(var(--shadow-color) / 0.05);
+  --shadow-hover:
+    0 1px 2px rgb(var(--shadow-color) / 0.05), 0 10px 28px -14px rgb(var(--shadow-color) / 0.22);
+  --shadow-pop: 0 12px 36px -8px rgb(var(--shadow-color) / 0.22), 0 1px 2px rgb(var(--shadow-color) / 0.08);
+  --scrim: rgb(21 24 27 / 0.45);
+  --r-card: 10px;
+  --r-ctl: 6px;
+  --mock-bg: #ece8df;
   --mock-text: #44403c;
+  --code-bg: #141412;
+  --code-text: #ece8df;
+  /* Motion: short and decelerating. Presses answer at once, panels settle, nothing lingers. */
+  --dur-press: 80ms;
+  --dur-fast: 120ms;
+  --dur-base: 180ms;
+  --dur-panel: 240ms;
+  --dur-slow: 360ms;
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-glide: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-slide: cubic-bezier(0.32, 0.72, 0, 1);
   color-scheme: light;
 }
+/* Dark: forced, or following the system unless light is forced. */
 :root[data-theme="dark"] {
   color-scheme: dark;
+  --bg: #141412;
+  --card: #1c1b18;
+  --card-2: #23221e;
+  --card-3: #2b2a26;
+  --border: #35332e;
+  --border-strong: #78756c;
+  --text: #ece8df;
+  --text-2: #b8b4a9;
+  --text-3: #a29e93;
+  --primary: #7cbe8e; /* pod light */
+  --primary-hover: #8fcb9f;
+  --primary-soft: #1c2a22;
+  --primary-text: #7cbe8e;
+  --on-primary: #141412;
+  --amber: #d0a054;
+  --amber-soft: #2a2419;
+  --amber-text: #d0a054;
+  --panic: #8db5cc;
+  --panic-hover: #a0c3d7;
+  --panic-soft: #1a242a;
+  --panic-text: #a6c7da;
+  --danger: #e8907f;
+  --danger-action: #b8412f;
+  --danger-soft: #2e1b18;
+  --ok: #7cbe8e;
+  --ok-soft: #1c2a22;
+  --ok-text: #7cbe8e;
+  --info: #a6c7da;
+  --info-soft: #1a242a;
+  --track: #2b2a26;
+  --ring: #aaa69b;
+  --shadow-color: 0 0 0;
+  --shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+  --shadow-hover: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 30px -14px rgb(0 0 0 / 0.6);
+  --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 1px 2px rgb(0 0 0 / 0.4);
+  --scrim: rgb(0 0 0 / 0.6);
+  --mock-bg: #0e0d0c;
+  --mock-text: #aaa69b;
+  --code-bg: #1b2b22;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
+    --bg: #141412;
+    --card: #1c1b18;
+    --card-2: #23221e;
+    --card-3: #2b2a26;
+    --border: #35332e;
+    --border-strong: #78756c;
+    --text: #ece8df;
+    --text-2: #b8b4a9;
+    --text-3: #a29e93;
+    --primary: #7cbe8e;
+    --primary-hover: #8fcb9f;
+    --primary-soft: #1c2a22;
+    --primary-text: #7cbe8e;
+    --on-primary: #141412;
+    --amber: #d0a054;
+    --amber-soft: #2a2419;
+    --amber-text: #d0a054;
+    --panic: #8db5cc;
+    --panic-hover: #a0c3d7;
+    --panic-soft: #1a242a;
+    --panic-text: #a6c7da;
+    --danger: #e8907f;
+    --danger-action: #b8412f;
+    --danger-soft: #2e1b18;
+    --ok: #7cbe8e;
+    --ok-soft: #1c2a22;
+    --ok-text: #7cbe8e;
+    --info: #a6c7da;
+    --info-soft: #1a242a;
+    --track: #2b2a26;
+    --ring: #aaa69b;
+    --shadow-color: 0 0 0;
+    --shadow: 0 1px 2px rgb(0 0 0 / 0.25);
+    --shadow-hover: 0 1px 2px rgb(0 0 0 / 0.3), 0 12px 30px -14px rgb(0 0 0 / 0.6);
+    --shadow-pop: 0 16px 40px -8px rgb(0 0 0 / 0.6), 0 1px 2px rgb(0 0 0 / 0.4);
+    --scrim: rgb(0 0 0 / 0.6);
+    --mock-bg: #0e0d0c;
+    --mock-text: #aaa69b;
+    --code-bg: #1b2b22;
   }
-}
-:root[data-theme="dark"],
-:root:not([data-theme="light"]).sys-dark {
-  --bg: #141312;
-  --card: #1c1b19;
-  --card-2: #232220;
-  --border: #2e2c29;
-  --border-strong: #6b6661;
-  --text: #f5f5f4;
-  --text-2: #b5aea7;
-  --text-3: #8f8780;
-  --primary: #2f6b52;
-  --primary-hover: #37795e;
-  --primary-soft: #1d3129;
-  --primary-text: #8cc4a6;
-  --on-primary: #ffffff;
-  --amber: #d97706;
-  --amber-soft: #2e2416;
-  --amber-text: #f0b35b;
-  --panic: #4e86aa;
-  --panic-hover: #5a93b8;
-  --panic-soft: #1a2833;
-  --panic-text: #9cc4dd;
-  --danger: #ef4444;
-  --danger-soft: #2e1a1a;
-  --ok: #4ade80;
-  --ok-soft: #14301f;
-  --ok-text: #86efac;
-  --info: #9cc4dd;
-  --info-soft: #1a2833;
-  --ring: #8cc4a6;
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.5);
-  --mock-bg: #0e0d0c;
-  --mock-text: #b5aea7;
 }
 
 /* ------------------------------------------------------------------
@@ -137,17 +233,24 @@
 }
 html {
   -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
+  background: var(--bg);
 }
 body {
   margin: 0;
-  background: var(--mock-bg);
+  background: var(--bg);
   color: var(--text);
-  font-family:
-    -apple-system, BlinkMacSystemFont, "Segoe UI", "SF Pro Text", Inter, Roboto, "Adwaita Sans", "Noto Sans", Ubuntu, Cantarell, "Helvetica Neue", "Liberation Sans", "DejaVu Sans", Arial, system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-size: 15px;
-  line-height: 1.5;
+  line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
   text-rendering: optimizeLegibility;
+  font-feature-settings: "kern", "liga";
+}
+::selection {
+  background: var(--primary);
+  color: var(--on-primary);
 }
 h1,
 h2,
@@ -155,12 +258,17 @@ h3,
 h4 {
   margin: 0;
   font-weight: 600;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
+  letter-spacing: -0.005em;
+  line-height: 1.3;
+  text-wrap: balance;
 }
 h1 {
-  font-size: 28px;
-  letter-spacing: -0.02em;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 34px;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  font-optical-sizing: auto;
 }
 h2 {
   font-size: 17px;
@@ -170,6 +278,7 @@ h3 {
 }
 p {
   margin: 0;
+  text-wrap: pretty;
 }
 ul,
 ol {
@@ -180,6 +289,8 @@ ol {
 a {
   color: var(--primary-text);
   text-decoration: none;
+  text-underline-offset: 4px;
+  transition: color var(--dur-fast) var(--ease-out);
 }
 a:hover {
   text-decoration: underline;
@@ -189,8 +300,11 @@ button {
   color: inherit;
 }
 code,
+kbd,
+samp,
+pre,
 .mono {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
 }
 .num {
@@ -208,7 +322,7 @@ code,
   border: 0;
 }
 :focus-visible {
-  outline: 2px solid var(--ring);
+  outline: 3px solid var(--ring);
   outline-offset: 2px;
   border-radius: 4px;
 }
@@ -241,54 +355,31 @@ code,
 .small {
   font-size: 13px;
 }
-
-* {
+/* Interactive elements animate their colour and elevation; nothing else transitions by default. */
+button,
+summary,
+input,
+select,
+textarea,
+.card,
+[role="tab"] {
   transition-property: background-color, border-color, color, opacity, transform, box-shadow;
-  transition-duration: 180ms;
-  transition-timing-function: ease;
+  transition-duration: var(--dur-base);
+  transition-timing-function: var(--ease-out);
 }
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
   *::after {
-    transition: none !important;
-    animation: none !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
   }
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) {
-    --bg: #141312;
-    --card: #1c1b19;
-    --card-2: #232220;
-    --border: #2e2c29;
-    --border-strong: #6b6661;
-    --text: #f5f5f4;
-    --text-2: #b5aea7;
-    --text-3: #8f8780;
-    --primary: #2f6b52;
-    --primary-hover: #37795e;
-    --primary-soft: #1d3129;
-    --primary-text: #8cc4a6;
-    --on-primary: #ffffff;
-    --amber: #d97706;
-    --amber-soft: #2e2416;
-    --amber-text: #f0b35b;
-    --panic: #4e86aa;
-    --panic-hover: #5a93b8;
-    --panic-soft: #1a2833;
-    --panic-text: #9cc4dd;
-    --danger: #ef4444;
-    --danger-soft: #2e1a1a;
-    --ok: #4ade80;
-    --ok-soft: #14301f;
-    --ok-text: #86efac;
-    --info: #9cc4dd;
-    --info-soft: #1a2833;
-    --ring: #8cc4a6;
-    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 8px 24px -12px rgba(0, 0, 0, 0.5);
-    --mock-bg: #0e0d0c;
-    --mock-text: #b5aea7;
+  ::view-transition-group(*),
+  ::view-transition-old(*),
+  ::view-transition-new(*) {
+    animation-duration: 0s !important;
   }
 }
 
@@ -300,14 +391,11 @@ code,
   --muted: var(--card-2);
   --muted-foreground: var(--text-2);
   --input: var(--border-strong);
-  --radius: 12px;
-  --destructive: #2f5a76;
-  --destructive-foreground: white;
+  --radius: 10px;
+  --destructive: var(--panic);
+  --destructive-foreground: var(--card);
   --accent: var(--primary-soft);
   --accent-foreground: var(--primary-text);
-}
-body {
-  background: var(--bg);
 }
 .skip-link {
   position: absolute;
@@ -1523,7 +1611,7 @@ meter::-moz-meter-bar {
   border-top: 1px solid var(--border);
 }
 .approval-layout details dd {
-  font-family: ui-monospace, monospace;
+  font-family: var(--font-mono);
 }
 @media (max-width: 1100px) {
   .fleet-layout {
@@ -3199,8 +3287,6 @@ input[type="checkbox"] {
 .models-header h1 {
   margin: 0 0 6px;
   font-size: var(--fs-2xl);
-  font-weight: 700;
-  letter-spacing: -0.02em;
 }
 .models-card {
   padding: 24px;
@@ -3300,7 +3386,7 @@ input[type="checkbox"] {
   --fs-md: 15px;
   --fs-lg: 17px;
   --fs-xl: 22px;
-  --fs-2xl: 30px;
+  --fs-2xl: 34px;
   --r-panel: 14px;
 }
 .muted {
@@ -3468,9 +3554,7 @@ button[data-slot="button"][data-size="icon-lg"] {
 }
 .workspace-title h1 {
   font-size: var(--fs-2xl);
-  font-weight: 650;
-  letter-spacing: -0.025em;
-  line-height: 1.15;
+  line-height: 1.12;
   overflow-wrap: anywhere;
 }
 .workspace-meta {
@@ -3695,7 +3779,7 @@ button[data-slot="button"][data-size="icon-lg"] {
 .panel fieldset > ul > li > span {
   color: var(--text-3);
   font-size: 13px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-family: var(--font-mono);
 }
 .panel details[open] > summary {
   margin-bottom: 8px;
@@ -4449,4 +4533,2804 @@ section[aria-label="Replace my passkey"] > button {
     flex-direction: column;
     align-items: flex-start;
   }
+}
+
+/* ==================================================================
+   Canopy redesign on the Vej brand.
+   One authoritative layer for the shell, navigation, controls, status,
+   tabs, cards and motion. Later rules here intentionally win over the
+   older layers above.
+   ================================================================== */
+
+/* ---- Motion primitives ------------------------------------------ */
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.97);
+  }
+}
+@keyframes breathe {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 color-mix(in srgb, currentColor 45%, transparent);
+  }
+  60% {
+    box-shadow: 0 0 0 5px color-mix(in srgb, currentColor 0%, transparent);
+  }
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+::view-transition-old(root) {
+  animation: 140ms var(--ease-out) both fade-out-vt;
+}
+::view-transition-new(root) {
+  animation: 220ms var(--ease-glide) both fade-in-vt;
+}
+@keyframes fade-out-vt {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes fade-in-vt {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+/* The shell stays still while pages change. */
+.sidebar,
+.topbar,
+.bottom-bar {
+  view-transition-name: none;
+}
+.app-shell .sidebar {
+  view-transition-name: canopy-sidebar;
+}
+.app-shell .bottom-bar {
+  view-transition-name: canopy-tabbar;
+}
+::view-transition-group(canopy-sidebar),
+::view-transition-group(canopy-tabbar) {
+  animation: none;
+}
+
+/* ---- Shell ------------------------------------------------------- */
+.app-shell {
+  grid-template-columns: 248px minmax(0, 1fr);
+  background: var(--bg);
+}
+.app-shell .sidebar {
+  background: var(--card);
+  border-right: 1px solid var(--border);
+}
+.app-shell .sidebar-inner {
+  padding: 28px 14px 18px;
+  gap: 0;
+}
+.app-shell .brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 28px;
+  color: var(--text);
+  text-decoration: none;
+  border-radius: var(--r-card);
+}
+.app-shell .brand:hover {
+  text-decoration: none;
+}
+.brand-mark {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--primary);
+  color: var(--on-primary);
+  display: grid;
+  place-items: center;
+  flex: none;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08);
+}
+.brand-mark .ic {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2;
+}
+.brand-text {
+  display: grid;
+  line-height: 1.15;
+}
+.app-shell .brand strong {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 21px;
+  letter-spacing: -0.02em;
+}
+.app-shell .brand small {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-top: 3px;
+}
+.app-shell .sidebar nav {
+  display: grid;
+  gap: 2px;
+}
+.app-shell .sidebar nav a {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 40px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 14.5px;
+  font-weight: 500;
+  text-decoration: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out);
+}
+.app-shell .sidebar nav a:hover {
+  background: var(--card-2);
+  color: var(--text);
+}
+.app-shell .sidebar nav a[aria-current="page"] {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+.app-shell .sidebar nav a::before {
+  content: "";
+  position: absolute;
+  left: -14px;
+  top: 10px;
+  bottom: 10px;
+  width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--primary);
+  transform: scaleY(0);
+  transition: transform var(--dur-panel) var(--ease-glide);
+}
+.app-shell .sidebar nav a[aria-current="page"]::before {
+  transform: scaleY(1);
+}
+.app-shell .sidebar nav .ic {
+  width: 18px;
+  height: 18px;
+}
+.nav-badge {
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: var(--card);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+}
+.app-shell .sidebar-foot {
+  margin-top: auto;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.app-shell .page {
+  padding: 48px 56px 72px;
+  max-width: 1180px;
+  outline: none;
+}
+.app-shell .page > * {
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+
+/* Frost (emergency stop): calm, always reachable, never alarming. */
+.app-shell .panic-entry {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 56px;
+  height: auto;
+  padding: 10px 12px;
+  border-radius: var(--r-card);
+  background: var(--panic-soft);
+  border: 1px solid color-mix(in srgb, var(--panic) 22%, transparent);
+  color: var(--panic-text);
+  font-weight: 600;
+  font-size: 14px;
+  text-align: left;
+  white-space: normal;
+}
+.app-shell .panic-entry:hover {
+  background: color-mix(in srgb, var(--panic-soft) 70%, var(--panic) 12%);
+  border-color: color-mix(in srgb, var(--panic) 40%, transparent);
+}
+.app-shell .panic-entry .ic {
+  width: 20px;
+  height: 20px;
+  transition: transform var(--dur-slow) var(--ease-glide);
+}
+.app-shell .panic-entry:hover .ic {
+  transform: rotate(60deg);
+}
+.app-shell .panic-entry small {
+  color: var(--text-2);
+  font-weight: 400;
+  font-size: 12px;
+  margin-top: 1px;
+}
+
+/* ---- Page header ------------------------------------------------- */
+.page-head,
+.models-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 32px;
+}
+.page-head h1,
+.models-header h1 {
+  font-size: 38px;
+  margin: 0;
+}
+.page-head .subtitle,
+.models-header > p,
+.models-header .subtitle {
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: 16px;
+  max-width: 60ch;
+}
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* ---- Buttons ----------------------------------------------------- */
+button[data-slot="button"],
+a.button-primary,
+.button-primary {
+  border-radius: 8px;
+  font-weight: 500;
+  letter-spacing: 0;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+button[data-slot="button"]:active:not(:disabled):not([aria-haspopup]),
+a.button-primary:active {
+  transform: scale(0.98);
+}
+button[data-slot="button"][data-variant="default"],
+a.button-primary,
+.button-primary {
+  background: var(--primary);
+  color: var(--on-primary);
+  border: 1px solid var(--primary);
+  box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.12);
+}
+button[data-slot="button"][data-variant="default"]:hover:not(:disabled),
+a.button-primary:hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+  text-decoration: none;
+}
+button[data-slot="button"][data-variant="outline"] {
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+}
+button[data-slot="button"][data-variant="outline"]:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+button[data-slot="button"][data-variant="ghost"]:hover:not(:disabled) {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+button[data-slot="button"][data-size="default"] {
+  min-height: 42px;
+  height: auto;
+  padding-inline: 16px;
+  font-size: 14.5px;
+  gap: 8px;
+}
+button[data-slot="button"][data-size="xs"] {
+  min-height: 32px;
+  height: auto;
+  padding-inline: 11px;
+  font-size: 13px;
+  gap: 6px;
+}
+button[data-slot="button"][data-size="xs"] .ic {
+  width: 15px;
+  height: 15px;
+}
+button[data-slot="button"]:disabled,
+button[data-slot="button"][aria-disabled="true"] {
+  opacity: 0.45;
+  box-shadow: none;
+}
+button[data-slot="button"]:focus-visible,
+a.button-primary:focus-visible {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* Plain buttons (forms built without the Button primitive) share the same two looks. */
+.app-shell button:where(:not([data-slot]):not([role]):not([class])),
+.app-shell :is(.setup-primary, .model-primary, .setup-secondary):is(button, a) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  text-decoration: none;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    transform var(--dur-press) var(--ease-out);
+}
+.app-shell button:where(:not([data-slot]):not([role]):not([class])):hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+.app-shell :is(.setup-primary, .model-primary):is(button, a) {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--on-primary);
+  box-shadow: 0 1px 2px rgb(var(--shadow-color) / 0.12);
+}
+.app-shell :is(.setup-primary, .model-primary):is(button, a):hover:not(:disabled) {
+  border-color: var(--primary-hover);
+  background: var(--primary-hover);
+  color: var(--on-primary);
+  text-decoration: none;
+}
+.app-shell .setup-secondary:is(button, a) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+.app-shell .setup-secondary:is(button, a):hover {
+  background: var(--card-2);
+  color: var(--text);
+  text-decoration: none;
+}
+.app-shell button:where(:not([data-slot]):not([role]):not([class])):active:not(:disabled),
+.app-shell :is(.setup-primary, .model-primary):active:not(:disabled) {
+  transform: scale(0.98);
+}
+.app-shell button:where(:not([data-slot]):not([role]):not([class])):disabled,
+.app-shell :is(.setup-primary, .model-primary):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- Status ------------------------------------------------------ */
+.status-pill {
+  gap: 7px;
+  min-height: 24px;
+  padding: 0 9px 0 8px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text-2);
+}
+.status-pill-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--text-3);
+}
+.status-pill[data-tone="running"] {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 22%, transparent);
+  color: var(--ok-text);
+}
+.status-pill[data-tone="running"] .status-pill-dot {
+  background: var(--ok);
+  color: var(--ok);
+  animation: breathe 2.4s var(--ease-out) infinite;
+}
+.status-pill[data-tone="busy"] {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 25%, transparent);
+  color: var(--amber-text);
+}
+.status-pill[data-tone="busy"] .status-pill-dot {
+  background: var(--amber);
+}
+.status-pill[data-tone="frozen"] {
+  background: var(--panic-soft);
+  border-color: color-mix(in srgb, var(--panic) 25%, transparent);
+  color: var(--panic-text);
+}
+.status-pill[data-tone="frozen"] .status-pill-dot {
+  background: var(--panic);
+}
+
+/* ---- Tabs (workspace sections, settings sections) ---------------- */
+.app-shell .tabs,
+.app-shell .settings-links {
+  display: flex;
+  gap: 4px;
+  margin: 0 0 32px;
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  border-radius: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.app-shell .tabs::-webkit-scrollbar,
+.app-shell .settings-links::-webkit-scrollbar {
+  display: none;
+}
+.app-shell .tabs a,
+.app-shell .settings-links a {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 14px;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 14.5px;
+  font-weight: 500;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: color var(--dur-fast) var(--ease-out);
+}
+.app-shell .tabs a:hover,
+.app-shell .settings-links a:hover {
+  color: var(--text);
+  text-decoration: none;
+  background: none;
+}
+.app-shell .tabs a::after,
+.app-shell .settings-links a::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--primary);
+  transform: scaleX(0);
+  transition: transform var(--dur-panel) var(--ease-glide);
+}
+.app-shell .tabs a[aria-current="page"],
+.app-shell .settings-links a[aria-current="page"] {
+  color: var(--text);
+  font-weight: 600;
+  background: none;
+  text-decoration: none;
+}
+.app-shell .tabs a[aria-current="page"]::after,
+.app-shell .settings-links a[aria-current="page"]::after {
+  transform: scaleX(1);
+}
+
+/* ---- Surfaces ---------------------------------------------------- */
+.app-shell main > section,
+.app-shell .card,
+.app-shell main > details,
+.app-shell .panel {
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.app-shell .panel-head h2,
+.app-shell main > section > h2,
+.app-shell .card > h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* Notices: quiet inline callouts with a tinted edge. */
+.whole-machine-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.app-shell .notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-card);
+  border: 1px solid color-mix(in srgb, var(--amber) 22%, transparent);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.whole-machine-notice .ic {
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+}
+.connection-banner {
+  margin: 0 0 24px;
+  padding: 10px 14px;
+  border-radius: var(--r-card);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  border: 1px solid color-mix(in srgb, var(--amber) 22%, transparent);
+  font-size: 14px;
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+
+/* Loading text gets a soft live dot so waiting never looks frozen. */
+.app-shell [role="status"]:is(p):not(.whole-machine-notice):not(.connection-banner):not(:empty) {
+  color: var(--text-2);
+}
+
+/* ---- Forms ------------------------------------------------------- */
+.app-shell input[type="text"],
+.app-shell input[type="number"],
+.app-shell input[type="url"],
+.app-shell input[type="search"],
+.app-shell input:not([type]),
+.app-shell select,
+.app-shell textarea {
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-ctl);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 14.5px;
+  transition:
+    border-color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out);
+}
+.app-shell input:hover:not(:disabled),
+.app-shell select:hover:not(:disabled),
+.app-shell textarea:hover:not(:disabled) {
+  border-color: var(--text-2);
+}
+.app-shell input:focus-visible,
+.app-shell select:focus-visible,
+.app-shell textarea:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 22%, transparent);
+}
+.app-shell input[type="checkbox"],
+.app-shell input[type="radio"] {
+  accent-color: var(--primary);
+}
+.app-shell textarea {
+  font-family: var(--font-mono);
+  font-size: 13.5px;
+  line-height: 1.6;
+}
+
+/* Disclosure chevrons rotate instead of jumping. */
+.app-shell details > summary {
+  cursor: pointer;
+}
+.app-shell details > summary::-webkit-details-marker {
+  display: none;
+}
+.app-shell details[open] > :not(summary) {
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+
+/* ---- Dialogs and menus ------------------------------------------- */
+dialog::backdrop {
+  background: var(--scrim);
+  backdrop-filter: blur(3px);
+  animation: fade-in var(--dur-base) var(--ease-out);
+}
+dialog[open] {
+  animation: pop-in var(--dur-panel) var(--ease-glide);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+dialog h3 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 24px;
+  letter-spacing: -0.02em;
+}
+.menu-list {
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: var(--shadow-pop);
+  padding: 4px;
+  animation: pop-in var(--dur-base) var(--ease-glide);
+  transform-origin: top right;
+}
+.menu-list button {
+  border-radius: 6px;
+}
+.menu-list button:hover,
+.menu-list button:focus-visible {
+  background: var(--card-2);
+}
+
+/* ---- Workspaces overview ----------------------------------------- */
+.workspaces-overview {
+  display: grid;
+  gap: 40px;
+}
+.workspaces-overview > .page-head {
+  margin-bottom: -8px;
+}
+.workspaces-overview .workspace-list {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.machine-work-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 0 12px;
+  margin: 0;
+  border-bottom: 1px solid var(--border);
+}
+.machine-work-head h2 {
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin: 0;
+}
+.machine-work-head .machine-head-meta {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-3);
+}
+.machine-work-head > button {
+  margin-left: auto;
+}
+.machine-work-head .veg-icon {
+  width: 22px;
+  height: 22px;
+  color: var(--primary-text);
+}
+.workspace-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
+  margin: 0;
+  padding: 0;
+}
+.workspaces-overview .workspace-list .workspace-card,
+.workspace-card {
+  position: relative;
+  display: grid;
+  gap: 14px;
+  padding: 18px 18px 16px;
+  margin: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  transition:
+    border-color var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+.workspace-cards > li:nth-child(2) {
+  animation-delay: 40ms;
+}
+.workspace-cards > li:nth-child(3) {
+  animation-delay: 80ms;
+}
+.workspace-cards > li:nth-child(n + 4) {
+  animation-delay: 120ms;
+}
+.workspace-card:hover {
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-1px);
+}
+.workspace-card:has(a:focus-visible) {
+  outline: 3px solid var(--ring);
+  outline-offset: 2px;
+}
+.workspace-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.workspace-card-head h3,
+.workspace-card-head h4 {
+  font-family: var(--font-sans);
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  line-height: 1.35;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.workspace-card-head a {
+  color: var(--text);
+  text-decoration: none;
+}
+.workspace-card-head a:focus-visible {
+  outline: none;
+}
+.workspace-card-head a::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+.workspace-card-side {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+.workspace-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin: -6px 0 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-2);
+}
+.workspace-card-meta > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.workspace-card-meta .tag {
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: var(--card-2);
+  color: var(--text-2);
+}
+.workspace-card-meta .tag.warn {
+  background: var(--amber-soft);
+  color: var(--amber-text);
+}
+.workspace-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+.workspace-card-foot > button,
+.workspace-card-foot [role="status"],
+.workspace-card-foot [role="alert"] {
+  position: relative;
+  z-index: 1;
+}
+.workspace-card-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  color: var(--primary-text);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.workspace-card-open .ic {
+  width: 16px;
+  height: 16px;
+  transition: transform var(--dur-base) var(--ease-glide);
+}
+.workspace-card:hover .workspace-card-open .ic {
+  transform: translateX(3px);
+}
+.workspace-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 20px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-card);
+  background: color-mix(in srgb, var(--card) 55%, transparent);
+}
+.workspace-list > [role="alert"] {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-card);
+  color: var(--text-2);
+  font-size: 14px;
+  background: color-mix(in srgb, var(--card) 55%, transparent);
+}
+.workspace-list > [role="alert"]::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-3);
+  flex: none;
+}
+.approvals-callout {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid color-mix(in srgb, var(--amber) 25%, transparent);
+  border-radius: var(--r-card);
+  background: var(--amber-soft);
+  color: var(--amber-text);
+  text-decoration: none;
+  transition:
+    border-color var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+}
+.approvals-callout:hover {
+  text-decoration: none;
+  border-color: color-mix(in srgb, var(--amber) 50%, transparent);
+}
+.approvals-callout strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.approvals-callout .count {
+  display: grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--amber);
+  color: var(--card);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.approvals-callout .go {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+.approvals-callout .go .ic {
+  width: 16px;
+  height: 16px;
+  transition: transform var(--dur-base) var(--ease-glide);
+}
+.approvals-callout:hover .go .ic {
+  transform: translateX(3px);
+}
+
+/* ---- Section titles carry the brand serif ------------------------- */
+.app-shell .panel-head h2,
+.app-shell .models-card > h2,
+.app-shell main > section > h2:first-child,
+.app-shell .settings-page h2 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.app-shell .panel {
+  padding: 28px;
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow);
+}
+.app-shell .panel-head {
+  margin-bottom: 24px;
+}
+.app-shell .panel-head p {
+  margin-top: 6px;
+  font-size: 14px;
+}
+
+/* ---- Workspace page ---------------------------------------------- */
+.app-shell .workspace-header {
+  margin: 4px 0 28px;
+  align-items: center;
+}
+.app-shell .workspace-title {
+  gap: 6px 14px;
+}
+.app-shell .workspace-title h1 {
+  font-size: 38px;
+}
+.app-shell .workspace-meta {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  color: var(--text-3);
+}
+.app-shell .crumbs a {
+  font-size: 13.5px;
+  color: var(--text-3);
+}
+.app-shell .crumbs a:hover .ic {
+  transform: translateX(-3px);
+}
+.app-shell .crumbs .ic {
+  transition: transform var(--dur-base) var(--ease-glide);
+}
+.app-shell .workspace-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-shell .workspace-actions > a.button-primary,
+.app-shell .workspace-actions > button[data-slot="button"] {
+  min-height: 42px;
+  padding-inline: 18px;
+}
+.app-shell .workspace-actions .menu-trigger {
+  width: 42px;
+  height: 42px;
+}
+.workspace-body {
+  animation: fade-in var(--dur-panel) var(--ease-out);
+}
+@media (min-width: 960px) {
+  .app-shell .workspace-body[data-tab="setup"] {
+    grid-template-columns: minmax(0, 1fr) 280px;
+  }
+}
+@media (max-width: 959px) {
+  .app-shell .workspace-body[data-tab="setup"] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell .workspace-rail {
+    position: static;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  }
+}
+/* Empty live regions stay in the accessibility tree but take no visual space. */
+.app-shell [role="alert"]:empty,
+.app-shell [role="status"]:empty {
+  margin: 0;
+  padding: 0;
+  min-height: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+
+/* Steps: numbered nodes joined by a quiet rail. */
+.app-shell .steps {
+  gap: 0;
+}
+.app-shell .steps > li {
+  position: relative;
+  grid-template-columns: 30px minmax(0, 1fr);
+  gap: 18px;
+  padding: 20px 0;
+  border-top: 0;
+}
+.app-shell .steps > li:first-child {
+  padding-top: 4px;
+}
+.app-shell .steps > li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  left: 14.5px;
+  top: 40px;
+  bottom: -16px;
+  width: 1px;
+  background: var(--border);
+}
+.app-shell .steps > li:first-child:not(:last-child)::before {
+  top: 40px;
+}
+.app-shell .step-number {
+  position: relative;
+  z-index: 1;
+  width: 30px;
+  height: 30px;
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-weight: 400;
+  font-size: 13px;
+}
+.app-shell .step-body {
+  gap: 10px;
+}
+.app-shell .step-body h3 {
+  font-size: 16px;
+  line-height: 30px;
+}
+.app-shell .step-body > p {
+  font-size: 14.5px;
+  line-height: 1.6;
+}
+.app-shell .step-body > button,
+.app-shell .step-body > div > button {
+  justify-self: start;
+  margin-top: 4px;
+}
+.app-shell .copy-block {
+  border-radius: 8px;
+  background: var(--card-2);
+}
+.app-shell .copy-block code {
+  font-size: 13px;
+}
+.app-shell .disclosure {
+  margin-top: 8px;
+}
+.app-shell .disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14.5px;
+  border-radius: 6px;
+}
+.app-shell .disclosure > summary:hover {
+  color: var(--primary-text);
+}
+.app-shell details > summary .ic {
+  transition: transform var(--dur-panel) var(--ease-glide);
+}
+.app-shell details[open] > summary .ic {
+  transform: rotate(180deg);
+}
+
+/* Rail */
+.app-shell .workspace-rail {
+  display: grid;
+  gap: 14px;
+  position: sticky;
+  top: 24px;
+}
+.app-shell .workspace-rail > section {
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.app-shell .rail-title {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  padding-bottom: 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.app-shell .workspace-rail .facts {
+  display: grid;
+  gap: 0;
+  margin: 0;
+}
+.app-shell .workspace-rail .facts > div {
+  display: flex;
+  align-items: baseline;
+  margin: 0;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 0;
+  border-bottom: 1px dashed var(--border);
+}
+.app-shell .workspace-rail .facts > div:last-child {
+  border-bottom: 0;
+}
+.app-shell .workspace-rail .facts dt {
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+.app-shell .workspace-rail .facts dd {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  color: var(--text);
+}
+.app-shell .net-badges {
+  display: grid;
+  gap: 2px;
+  margin: 6px 0 14px;
+}
+.app-shell .net-badges li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 0;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.app-shell .net-badges li[data-on="true"] .status-pill-dot {
+  background: var(--ok);
+}
+.app-shell .net-badges li[data-on="false"] .status-pill-dot {
+  background: var(--text-3);
+}
+.app-shell .rail-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.app-shell .rail-link .ic {
+  width: 15px;
+  height: 15px;
+  transition: transform var(--dur-base) var(--ease-glide);
+}
+.app-shell .rail-link:hover {
+  text-decoration: none;
+}
+.app-shell .rail-link:hover .ic {
+  transform: translateX(3px);
+}
+
+/* Fact rows inside panels */
+.app-shell .facts-rows > div {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: 16px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.app-shell .facts-rows > div:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.app-shell .facts-rows dt {
+  color: var(--text-2);
+  font-size: 14px;
+}
+.app-shell .facts-rows dd {
+  margin: 0;
+  font-size: 14.5px;
+}
+
+/* ---- State pills (machines, approvals, updates) ------------------ */
+.app-shell .state-pill {
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 9px 0 8px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  border: 1px solid var(--border);
+  background: var(--card);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.app-shell .state-pill::before {
+  width: 7px;
+  height: 7px;
+  background: var(--text-3);
+}
+.app-shell .state-pill:has(.state-dot)::before,
+.app-shell .state-pill.state-hub::before {
+  display: none;
+}
+.app-shell .state-pill .state-dot {
+  width: 7px;
+  height: 7px;
+  background: var(--text-3);
+}
+.app-shell .state-pill.state-online {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 22%, transparent);
+  color: var(--ok-text);
+}
+.app-shell .state-pill.state-online .state-dot {
+  background: var(--ok);
+  color: var(--ok);
+  animation: breathe 2.4s var(--ease-out) infinite;
+}
+.app-shell .state-pill.state-awaiting,
+.app-shell .state-pill.pending {
+  background: var(--amber-soft);
+  border-color: color-mix(in srgb, var(--amber) 25%, transparent);
+  color: var(--amber-text);
+}
+.app-shell .state-pill.state-awaiting .state-dot,
+.app-shell .state-pill.pending::before {
+  background: var(--amber);
+}
+.app-shell .state-pill.state-offline {
+  background: var(--card-2);
+  color: var(--text-2);
+}
+.app-shell .state-pill.state-hub {
+  min-height: 20px;
+  padding: 0 7px;
+  border-radius: 4px;
+  border: 0;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+/* ---- Settings ---------------------------------------------------- */
+.app-shell .settings-page {
+  max-width: 1080px;
+}
+.app-shell .settings-page > .settings-links {
+  margin-bottom: 36px;
+}
+.app-shell .settings-links .update-badge,
+.app-shell .settings-links a > span {
+  font-size: 11px;
+}
+.app-shell .fleet-header,
+.app-shell .settings-page .section-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin: 0 0 8px;
+  padding: 0;
+  background: none;
+  color: var(--text);
+}
+.app-shell .fleet-header h1,
+.app-shell .settings-page h1 {
+  font-size: 38px;
+}
+.app-shell #approvals > p {
+  color: var(--text-2);
+  font-size: 16px;
+  margin: 8px 0 0;
+}
+.app-shell #nodes {
+  padding: 0;
+  margin-top: 0;
+  box-shadow: none;
+}
+.app-shell #nodes > .subtitle {
+  margin: 0 0 24px;
+  color: var(--text-2);
+  font-size: 16px;
+}
+
+/* Approvals: list on the left, the request on the right. */
+.app-shell .approval-layout {
+  grid-template-columns: 320px minmax(0, 1fr);
+  gap: 28px;
+  margin-top: 32px;
+  align-items: start;
+}
+@media (max-width: 800px) {
+  .app-shell .approval-layout {
+    grid-template-columns: minmax(0, 1fr);
+    margin-top: 20px;
+  }
+  .app-shell .approval-placeholder {
+    display: none;
+  }
+}
+.app-shell .approval-list {
+  gap: 8px;
+}
+.app-shell .list-label {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin: 0 0 4px;
+}
+.app-shell .approval-list button[data-slot="button"] {
+  display: flex;
+  padding: 14px 16px;
+  border-radius: var(--r-card);
+  border: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  white-space: normal;
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+.app-shell .approval-list button[data-slot="button"]:nth-of-type(2) {
+  animation-delay: 40ms;
+}
+.app-shell .approval-list button[data-slot="button"]:nth-of-type(n + 3) {
+  animation-delay: 80ms;
+}
+.app-shell .approval-list button[data-slot="button"]:hover:not(:disabled):not([aria-pressed="true"]) {
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+  background: var(--card);
+  color: var(--text);
+  box-shadow: var(--shadow-hover);
+}
+.app-shell .approval-list button[aria-pressed="true"] {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.app-shell .approval-list button strong {
+  display: block;
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+.app-shell .approval-list small {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+  font-weight: 400;
+}
+.approval-placeholder {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 14px;
+  min-height: 280px;
+  padding: 32px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--r-card);
+  color: var(--text-2);
+  text-align: center;
+  animation: fade-in var(--dur-slow) var(--ease-out);
+}
+.approval-placeholder .ic {
+  width: 34px;
+  height: 34px;
+  padding: 7px;
+  box-sizing: content-box;
+  border-radius: 50%;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  stroke-width: 1.5;
+}
+.approval-placeholder strong {
+  display: block;
+  color: var(--text);
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 20px;
+  letter-spacing: -0.015em;
+  margin-bottom: 4px;
+}
+.approval-placeholder p {
+  max-width: 34ch;
+  font-size: 14px;
+}
+.app-shell .approval-layout > section {
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+
+/* Machines */
+.app-shell .node-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 14px;
+  margin: 0 0 28px;
+}
+.app-shell .node-grid > li.machine-node-card {
+  display: flex;
+  flex-direction: column;
+  padding: 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: var(--shadow);
+  transition:
+    border-color var(--dur-base) var(--ease-out),
+    box-shadow var(--dur-base) var(--ease-out),
+    transform var(--dur-base) var(--ease-out);
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+.app-shell .node-grid > li.machine-node-card:nth-child(2) {
+  animation-delay: 40ms;
+}
+.app-shell .node-grid > li.machine-node-card:nth-child(n + 3) {
+  animation-delay: 80ms;
+}
+.app-shell .node-grid > li.machine-node-card:hover {
+  border-color: color-mix(in srgb, var(--primary) 35%, var(--border));
+  box-shadow: var(--shadow-hover);
+  transform: translateY(-1px);
+}
+.app-shell .node-grid > li.machine-node-card.selected {
+  border-color: var(--primary);
+  box-shadow:
+    0 0 0 1px var(--primary),
+    var(--shadow-hover);
+}
+.app-shell .card-top-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.app-shell .card-icon-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+.app-shell .card-icon-title .veg-icon {
+  width: 40px;
+  height: 40px;
+  padding: 9px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  stroke-width: 1.6;
+}
+.app-shell .card-name-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.app-shell .card-name-line h3 {
+  font-size: 16.5px;
+  font-weight: 600;
+  margin: 0;
+}
+.app-shell .machine-hardware {
+  margin: 1px 0 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-3);
+}
+.app-shell .machine-meters {
+  margin: 18px 0 0;
+}
+.app-shell .metrics-bars {
+  gap: 10px;
+}
+.app-shell .machine-meters .metric-card {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 5px;
+  padding: 0;
+}
+.app-shell .machine-meters .metric-card p {
+  font-size: 12.5px;
+  min-width: 0;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.app-shell .machine-meters .metric-card meter.sr-only,
+.metric-card meter.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  flex: none;
+}
+.app-shell .machine-meters .metric-card p,
+.app-shell .metric-card > p {
+  margin: 0;
+}
+.meter-track {
+  position: relative;
+  display: block;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--track);
+  overflow: hidden;
+}
+.meter-fill {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--primary);
+  transform-origin: left center;
+  animation: grow-x var(--dur-slow) var(--ease-glide) both;
+  transition: inline-size var(--dur-slow) var(--ease-glide);
+}
+.metric-card[data-level="high"] .meter-fill,
+.metric-card.attention .meter-fill {
+  background: var(--amber);
+}
+@keyframes grow-x {
+  from {
+    transform: scaleX(0);
+  }
+}
+.app-shell .metric-unavailable {
+  margin: 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: 1px dashed var(--border);
+  background: none;
+  text-align: left;
+  font-size: 12.5px;
+}
+.app-shell .metrics-bars:has(.metric-unavailable) {
+  gap: 6px;
+}
+.app-shell .whole-machine-tag {
+  margin-top: 12px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.app-shell .machine-counts {
+  gap: 6px;
+  margin-top: 14px;
+}
+.app-shell .count-pill {
+  padding: 2px 8px;
+  border-radius: 4px;
+  border: 0;
+  background: var(--card-2);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+.app-shell .alert-badge-btn {
+  margin-top: 4px;
+  border-radius: 999px;
+  font-weight: 500;
+}
+.app-shell .card-bottom-row {
+  margin-top: auto;
+  padding-top: 14px;
+  border-top: 0;
+}
+.app-shell .card-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  margin-top: 14px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--card);
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.app-shell .card-open:hover,
+.app-shell .card-open[aria-expanded="true"] {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  text-decoration: none;
+}
+.app-shell .machine-drawer {
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: var(--shadow-pop);
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+
+/* ---- Models ------------------------------------------------------ */
+.app-shell .models-header {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.app-shell .models-header > p {
+  font-size: 16px;
+}
+.app-shell .models-card {
+  padding: 28px;
+  margin-bottom: 16px;
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow);
+}
+.app-shell .models-card > h2 {
+  margin-bottom: 6px;
+}
+.app-shell .models-card > .muted {
+  font-size: 14px;
+}
+.app-shell .models-card button {
+  min-height: 40px;
+  padding: 0 16px;
+  margin: 12px 8px 0 0;
+  border-color: var(--border-strong);
+  border-radius: 8px;
+  font-size: 14px;
+}
+.app-shell .models-card button:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+.app-shell .models-card button.model-primary:hover:not(:disabled) {
+  background: var(--primary-hover);
+  color: var(--on-primary);
+}
+.app-shell .models-card select {
+  min-height: 42px;
+  padding: 0 12px;
+  max-width: 360px;
+}
+.app-shell .models-list {
+  gap: 0;
+  margin: 16px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  overflow: hidden;
+}
+.app-shell .models-list li {
+  padding: 14px 16px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: var(--card);
+}
+.app-shell .models-list li:first-child {
+  border-top: 0;
+}
+.app-shell .models-list li:hover {
+  background: color-mix(in srgb, var(--card-2) 50%, var(--card));
+}
+.app-shell .models-list li strong {
+  font-size: 15px;
+}
+.app-shell .models-list li span {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.app-shell .models-list.model-chips {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  gap: 8px;
+  border: 0;
+  border-radius: 0;
+  overflow: visible;
+}
+.app-shell .models-list.model-chips li {
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--card-2);
+  font-family: var(--font-mono);
+  font-size: 13px;
+}
+.app-shell .models-list.agent-rows li {
+  justify-content: flex-start;
+  gap: 8px 10px;
+}
+.app-shell .models-list.agent-rows li strong {
+  min-width: 140px;
+  margin-right: 8px;
+}
+.app-shell .models-list.agent-rows li span {
+  padding: 2px 8px;
+  border-radius: 4px;
+  background: var(--card-2);
+  font-size: 12px;
+}
+
+/* ---- Global instructions and safety ------------------------------ */
+.app-shell .settings-page > section:has(> h1) {
+  padding: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.app-shell .settings-page > section:has(> h1) > p {
+  color: var(--text-2);
+  font-size: 16px;
+  margin: 8px 0 28px;
+  max-width: 70ch;
+}
+.app-shell .settings-page fieldset {
+  margin: 0;
+  padding: 28px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: var(--card);
+  box-shadow: var(--shadow);
+}
+.app-shell .settings-page fieldset > legend {
+  float: left;
+  width: 100%;
+  margin: 0 0 20px;
+  padding: 0;
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+.app-shell .settings-page fieldset > legend + * {
+  clear: both;
+}
+.app-shell textarea[readonly] {
+  min-height: 0;
+  height: auto;
+  resize: none;
+  background: var(--card-2);
+}
+.app-shell .settings-page h2 + p,
+.app-shell .settings-page h3 + p {
+  color: var(--text-2);
+}
+
+/* ---- Sign in ------------------------------------------------------ */
+.auth {
+  background:
+    radial-gradient(
+      1200px 600px at 50% -10%,
+      color-mix(in srgb, var(--primary) 9%, transparent),
+      transparent 70%
+    ),
+    var(--bg);
+}
+.auth-card {
+  max-width: 420px;
+  padding: 40px 36px 32px;
+  border-radius: 16px;
+  box-shadow: var(--shadow-pop);
+  animation: pop-in var(--dur-slow) var(--ease-glide) backwards;
+}
+.auth-card:has(.console-recovery) {
+  max-width: 420px;
+}
+.auth-card:has(details[open] .console-recovery) {
+  max-width: 760px;
+}
+.auth-card .brand-mark {
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  margin: 0 auto 20px;
+}
+.auth-card .brand-mark .ic {
+  width: 24px;
+  height: 24px;
+}
+.auth-card h1 {
+  font-size: 30px;
+}
+.auth-card button[data-slot="button"] {
+  width: 100%;
+  min-height: 46px;
+  margin-top: 28px;
+}
+.auth-card details {
+  margin-top: 16px;
+  text-align: left;
+}
+
+/* ---- Round 2 refinements ------------------------------------------ */
+/* Steps: a finished step shows a check, the next step is highlighted. */
+.app-shell .steps > li[data-step="done"] .step-number {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: transparent;
+}
+.app-shell .steps > li[data-step="done"] .step-number::after {
+  content: "";
+  position: absolute;
+  left: 10.5px;
+  top: 7px;
+  width: 6px;
+  height: 11px;
+  border-right: 2px solid var(--on-primary);
+  border-bottom: 2px solid var(--on-primary);
+  transform: rotate(45deg);
+}
+.app-shell .steps > li[data-step="done"]:not(:last-child)::before {
+  background: var(--primary);
+  opacity: 0.45;
+}
+.app-shell .steps > li[data-step="active"] .step-number {
+  border-color: var(--primary);
+  color: var(--primary-text);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--primary) 14%, transparent);
+}
+.app-shell .steps > li[data-step="done"] .step-body button[data-variant="ghost"] {
+  justify-self: start;
+  padding-inline: 10px;
+  margin-left: -10px;
+  color: var(--text-2);
+}
+/* On Set up the header link only jumps to the steps, so it is secondary there. */
+.app-shell a.button-primary.button-quiet {
+  background: var(--card);
+  color: var(--text);
+  border-color: var(--border-strong);
+  box-shadow: none;
+}
+.app-shell a.button-primary.button-quiet:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+
+/* Approval risk callout: ink text on an ochre-tinted panel; exact hosts in mono. */
+.app-shell .deletion-warning {
+  margin: 4px 0;
+  padding: 14px 16px;
+  border-left: 3px solid var(--amber);
+  border-radius: 0 8px 8px 0;
+  background: var(--amber-soft);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1.6;
+}
+.app-shell .network-exceptions {
+  display: block;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed color-mix(in srgb, var(--amber) 35%, transparent);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--text-2);
+}
+@media (max-width: 640px) {
+  .app-shell .approval-layout > section,
+  .app-shell .mobile-approval-back {
+    scroll-margin-top: 76px;
+  }
+  .app-shell .approval-layout.has-detail > section {
+    scroll-margin-top: 140px;
+  }
+}
+.app-shell .approvals-callout .count {
+  margin: 0;
+}
+
+/* Machine details open as a side panel that never reflows the grid. */
+@media (min-width: 801px) {
+  .app-shell .fleet-layout {
+    display: block;
+  }
+  .app-shell .machine-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    width: min(440px, 100vw);
+    margin: 0;
+    padding: 28px;
+    overflow-y: auto;
+    border: 0;
+    border-left: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: var(--shadow-pop);
+    animation: slide-in-right var(--dur-panel) var(--ease-glide) backwards;
+  }
+}
+@keyframes slide-in-right {
+  from {
+    transform: translateX(24px);
+    opacity: 0;
+  }
+}
+
+/* Workspace cards keep the same proportions when a machine has one workspace. */
+@media (min-width: 900px) {
+  .workspace-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+.app-shell .machine-drawer .workspace-cards {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Metric rows: label sits on its bar; rows separate clearly. */
+.app-shell .metrics-bars {
+  gap: 12px;
+}
+.app-shell .machine-meters .metric-card {
+  gap: 4px;
+}
+
+/* Global instructions: add a skill beside its URL; save sits apart; delivery is a quiet footer. */
+.skill-add {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 16px;
+}
+.skill-add > label {
+  flex: 1;
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.skill-add input {
+  min-height: 42px;
+  padding: 0 12px;
+}
+.app-shell .save-row {
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+}
+.app-shell .delivery-status {
+  margin-top: 16px;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  background: color-mix(in srgb, var(--card) 60%, transparent);
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.app-shell .delivery-status h3 {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-3);
+  margin-bottom: 6px;
+}
+.app-shell .delivery-status strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* Safety: the in-page Frost control is sized like the sidebar one. */
+.app-shell .settings-page > section .panic-entry {
+  width: fit-content;
+  min-width: 260px;
+}
+
+/* Settings sub-nav count matches the sidebar badge. */
+.app-shell .settings-links .nav-badge {
+  margin-left: 2px;
+}
+
+/* Create workspace: one surface, flat sections, a content-sized primary action. */
+.app-shell .machine-create-panel {
+  margin: 0;
+  animation: rise-in var(--dur-panel) var(--ease-glide) backwards;
+}
+.app-shell .machine-create-panel .get-started {
+  padding: 28px;
+  border-radius: var(--r-card);
+  box-shadow: var(--shadow-hover);
+  border-color: color-mix(in srgb, var(--primary) 30%, var(--border));
+}
+.app-shell .machine-create-panel .section-heading {
+  margin: 0 0 24px;
+  padding: 0;
+}
+.app-shell .machine-create-panel .section-heading h3 {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 22px;
+  letter-spacing: -0.02em;
+}
+.app-shell .panel-close {
+  color: var(--text-2);
+}
+.app-shell .machine-create-panel form {
+  display: grid;
+  gap: 0;
+  max-width: 760px;
+}
+.app-shell .machine-create-panel fieldset {
+  margin: 24px 0 0;
+  padding: 24px 0 0;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+}
+.app-shell .machine-create-panel fieldset > legend {
+  float: left;
+  width: 100%;
+  margin: 0 0 14px;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+}
+.app-shell .machine-create-panel fieldset > legend + * {
+  clear: both;
+}
+.app-shell .machine-create-panel .help,
+.app-shell .machine-create-panel fieldset > p {
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.55;
+}
+.app-shell .machine-create-panel input[type="text"],
+.app-shell .machine-create-panel input:not([type]) {
+  min-height: 42px;
+  padding: 0 12px;
+}
+.app-shell .machine-create-panel button.setup-primary[type="submit"] {
+  justify-self: start;
+  width: auto;
+  min-width: 180px;
+  margin-top: 20px;
+}
+
+/* ---- Round 3 refinements ------------------------------------------ */
+/* Workspace grid keeps one card width whether a machine has one workspace or many. */
+@media (min-width: 900px) {
+  .app-shell .workspaces-overview .workspace-list ul.workspace-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+/* The trigger shows the form it opened. */
+.machine-work-head > button[aria-expanded="true"] {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary-text);
+}
+/* Create form: surface matches its controls; resource columns keep only what decides. */
+.app-shell .machine-create-panel {
+  max-width: 680px;
+}
+.app-shell .machine-create-panel form {
+  max-width: none;
+}
+.app-shell .workspace-resource {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+}
+.app-shell .workspace-resource > small[id$="-help"] {
+  display: none;
+}
+.app-shell .resource-quantity strong {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 26px;
+}
+.app-shell .resource-quantity span {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.app-shell .workspace-resource > small {
+  font-size: 12px;
+  color: var(--text-3);
+}
+.app-shell .workspace-resource input {
+  min-height: 38px;
+  padding: 0 10px;
+  font-family: var(--font-mono);
+}
+/* Side panel scrim (desktop). */
+.drawer-scrim {
+  display: none;
+}
+@media (min-width: 801px) {
+  .drawer-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 39;
+    background: color-mix(in srgb, var(--text) 18%, transparent);
+    backdrop-filter: blur(2px);
+    animation: fade-in var(--dur-base) var(--ease-out);
+  }
+}
+/* Metric rows outside the bar group (battery) keep the row rhythm. */
+.app-shell .machine-meters > .metric-card {
+  display: grid;
+  gap: 4px;
+  margin-top: 12px;
+}
+/* Checkpoints: the action breathes. */
+.app-shell .workspace-main section [data-slot="button"] + ul,
+.app-shell .workspace-main section p + [data-slot="button"] {
+  margin-top: 12px;
+}
+/* Resources facts: five on one row. */
+.app-shell .workspace-main .facts-grid {
+  grid-template-columns: repeat(5, minmax(0, auto));
+  justify-content: space-between;
+  gap: 16px 24px;
+}
+/* Network exceptions read as lines. */
+.app-shell .network-exceptions > span {
+  display: block;
+}
+.app-shell .network-exceptions > span + span {
+  margin-top: 4px;
+}
+/* Skills: flat rows with actions on the title line. */
+.app-shell .default-skills {
+  display: grid;
+  gap: 0;
+  margin: 12px 0 0;
+  border: 1px solid var(--border);
+  border-radius: var(--r-card);
+  overflow: hidden;
+}
+.app-shell .default-skills > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px 8px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 0;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+  background: none;
+}
+.app-shell .default-skills > li:first-child {
+  border-top: 0;
+}
+.app-shell .default-skills > li > label {
+  grid-column: 1;
+  grid-row: 1;
+  font-weight: 600;
+}
+.app-shell .default-skills > li > p {
+  grid-column: 1;
+  grid-row: 2;
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+.app-shell .default-skills > li > button {
+  grid-row: 1 / span 2;
+}
+.agents-unchecked {
+  font-size: 13px;
+  color: var(--text-2);
+}
+@media (max-width: 640px) {
+  /* The steps hold the primary action on Set up; the header link is redundant on phones. */
+  .app-shell a.button-primary.button-quiet {
+    display: none;
+  }
+  .app-shell .workspace-actions {
+    grid-template-columns: auto;
+    justify-content: end;
+  }
+  .app-shell .workspace-header {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  /* Approval detail: tighter frame and the approve action stays in reach. */
+  .app-shell .approval-layout [data-slot="card"] {
+    --card-spacing: 16px;
+    padding-inline: 0;
+    overflow: visible;
+  }
+  .app-shell .deletion-warning {
+    padding: 12px;
+  }
+  .app-shell .approval-actions {
+    position: sticky;
+    bottom: calc(70px + env(safe-area-inset-bottom));
+    z-index: 5;
+    margin-inline: -16px;
+    padding: 12px 16px;
+    background: color-mix(in srgb, var(--card) 92%, transparent);
+    backdrop-filter: blur(10px);
+    border-top: 1px solid var(--border);
+  }
+  .app-shell .approval-actions button[data-slot="button"] {
+    width: 100%;
+  }
+  .app-shell .workspace-main .facts-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .app-shell .default-skills > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell .default-skills > li > button {
+    grid-row: auto;
+    justify-self: start;
+  }
+}
+
+/* ---- Round 4 refinements ------------------------------------------ */
+/* A finished step collapses to one line: title, state, and a quiet undo. */
+.app-shell .steps > li[data-step="done"] .step-body {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+}
+.app-shell .steps > li[data-step="done"] .step-body > h3 {
+  grid-column: 1;
+}
+.app-shell .steps > li[data-step="done"] .t3-connect {
+  grid-column: 2;
+  grid-row: 1;
+}
+.app-shell .steps > li[data-step="done"] .t3-connect .settings-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: nowrap;
+  grid-template-columns: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+}
+.app-shell .steps > li[data-step="done"] .t3-connect .settings-row p {
+  display: none;
+}
+.app-shell .steps > li[data-step="done"] .t3-connect .settings-row > div {
+  display: flex;
+  margin: 0;
+}
+.app-shell .steps > li[data-step="done"] .t3-connect .settings-row strong {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--ok-soft);
+  color: var(--ok-text);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+.app-shell .steps > li[data-step="done"] .t3-connect .settings-row button {
+  min-height: 32px;
+  margin: 0;
+  font-size: 13px;
+}
+.app-shell .steps > li[data-step="done"] .t3-connect [role="status"]:not(:empty) {
+  grid-column: 1 / -1;
+}
+.app-shell .steps > li[data-step="done"] {
+  padding-bottom: 12px;
+}
+@media (max-width: 640px) {
+  .app-shell .steps > li[data-step="done"] .step-body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .app-shell .steps > li[data-step="done"] .t3-connect {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .app-shell .steps > li[data-step="done"] .t3-connect .settings-row {
+    justify-content: space-between;
+  }
+}
+
+/* Create workspace opens in the same right-hand panel as machine details (desktop). */
+@media (min-width: 801px) {
+  .app-shell .machine-create-panel {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    width: min(600px, 100vw);
+    max-width: none;
+    margin: 0;
+    overflow-y: auto;
+    background: var(--card);
+    border-left: 1px solid var(--border);
+    box-shadow: var(--shadow-pop);
+    animation: slide-in-right var(--dur-panel) var(--ease-glide) backwards;
+  }
+  .app-shell .machine-create-panel .get-started {
+    min-height: 100%;
+    padding: 32px;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+  }
+  .app-shell .machine-create-panel .section-heading {
+    position: sticky;
+    top: -32px;
+    z-index: 2;
+    margin: -32px -32px 24px;
+    padding: 24px 32px 16px;
+    background: color-mix(in srgb, var(--card) 94%, transparent);
+    backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+}
+@media (max-width: 800px) {
+  .create-scrim {
+    display: none;
+  }
+}
+
+/* Lists inside cards are flat, divided rows; no box inside a box. */
+.app-shell .models-list:not(.model-chips),
+.app-shell .default-skills {
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+.app-shell .models-list:not(.model-chips) li,
+.app-shell .default-skills > li {
+  padding-inline: 0;
+  background: none;
+}
+.app-shell .models-list:not(.model-chips) li:hover {
+  background: none;
+}
+.app-shell .models-list li .account-meta {
+  font-size: 13px;
+  color: var(--text-2);
+}
+.account-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-left: auto;
+}
+.app-shell .models-list li .account-pills > span {
+  padding: 0 9px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 12.5px;
+}
+.app-shell .models-list li .account-pills > span.state-online {
+  background: var(--ok-soft);
+  border-color: color-mix(in srgb, var(--ok) 22%, transparent);
+  color: var(--ok-text);
+}
+.app-shell .models-list:not(.model-chips):not(.agent-rows) li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+}
+.app-shell .models-list:not(.model-chips):not(.agent-rows) li > strong {
+  grid-column: 1;
+}
+.app-shell .models-list:not(.model-chips):not(.agent-rows) li > .account-meta {
+  grid-column: 1;
+  grid-row: 2;
+}
+.app-shell .models-list:not(.model-chips):not(.agent-rows) li > .account-pills {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+
+/* Content uses the same width as the page header and tabs above it. */
+.app-shell .models-page,
+.app-shell .settings-page:not(:has(.fleet-header, #approvals)),
+.app-shell .workspace-body:not([data-tab="setup"]) > .workspace-main {
+  max-width: none;
+}
+.app-shell .workspace-body:not([data-tab="setup"]) > .workspace-main > * {
+  max-width: none;
+}
+.app-shell .network-exceptions {
+  hyphens: none;
+}
+/* SSH key card rhythm. */
+.app-shell .settings-page section label + textarea + button {
+  margin-top: 10px;
+}
+.app-shell .settings-page section button + p,
+.app-shell .settings-page section button + pre {
+  margin-top: 16px;
+}
+
+/* ---- Round 5 refinements ------------------------------------------ */
+/* Models: two balanced columns on wide screens. */
+@media (min-width: 1180px) {
+  .app-shell .models-page > div:has(> .models-card) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  .app-shell .models-page > div:has(> .models-card) > :not(.models-card) {
+    grid-column: 1 / -1;
+  }
+  .app-shell .models-page .models-card {
+    margin: 0;
+  }
+}
+/* Approval exceptions: each line gets a quiet label (presentation only; the text is unchanged). */
+.app-shell .network-exceptions > span::before {
+  display: block;
+  margin-bottom: 1px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--amber-text);
+}
+.app-shell .network-exceptions > span:nth-child(1)::before {
+  content: "HTTPS 443 · while T3 Connect is on";
+}
+.app-shell .network-exceptions > span:nth-child(2)::before {
+  content: "HTTPS 443 · first hour";
+}
+.app-shell .network-exceptions > span:nth-child(3)::before {
+  content: "Tunnel TCP 7844 and discovery DNS";
+}
+.app-shell .network-exceptions > span + span {
+  margin-top: 10px;
+}
+.app-shell .approval-decline {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.app-shell .approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+@media (max-width: 640px) {
+  .app-shell .approval-actions::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 100%;
+    height: 28px;
+    background: linear-gradient(to bottom, transparent, var(--card));
+    pointer-events: none;
+  }
+  .app-shell .approval-decline {
+    font-size: 12px;
+    text-align: center;
+    width: 100%;
+  }
+  .app-shell .models-list:not(.model-chips):not(.agent-rows) li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell .models-list:not(.model-chips):not(.agent-rows) li > .account-pills {
+    grid-column: 1;
+    grid-row: 3;
+    margin: 6px 0 0;
+  }
+}
+/* Create panel: one row per resource and a primary action that stays in reach. */
+.app-shell .machine-create-panel .workspace-resource-grid {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 18px;
+}
+.app-shell .machine-create-panel .workspace-resource {
+  grid-template-columns: minmax(0, 1fr) 112px;
+  column-gap: 16px;
+  row-gap: 6px;
+  align-items: center;
+}
+.app-shell .machine-create-panel .workspace-resource > label {
+  grid-column: 1;
+  grid-row: 1;
+}
+.app-shell .machine-create-panel .workspace-resource > .resource-quantity {
+  grid-column: 1;
+  grid-row: 2;
+}
+.app-shell .machine-create-panel .workspace-resource > input {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  text-align: right;
+}
+.app-shell .machine-create-panel .workspace-resource > meter {
+  grid-column: 1 / -1;
+  width: 100%;
+}
+.app-shell .machine-create-panel .workspace-resource > small {
+  grid-column: 1 / -1;
+}
+@media (min-width: 801px) {
+  .app-shell .machine-create-panel button.setup-primary[type="submit"] {
+    position: sticky;
+    bottom: 20px;
+    z-index: 2;
+    /* A solid band behind the action so scrolled content never shows beside it. */
+    box-shadow:
+      0 0 0 16px var(--card),
+      -32px 0 0 16px var(--card),
+      160px 0 0 16px var(--card),
+      320px 0 0 16px var(--card),
+      480px 0 0 16px var(--card);
+  }
+}
+.app-shell .panel-close {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+/* Disclosures rely on the chevron alone, in the app and on sign-in. */
+summary::before {
+  display: none;
+}
+/* Quiet ghost actions still read as clickable. */
+.app-shell button[data-slot="button"][data-variant="ghost"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
+}
+/* Agent states read at a glance. */
+.app-shell .models-list.agent-rows li span[data-state="ready"] {
+  background: var(--ok-soft);
+  color: var(--ok-text);
+}
+.app-shell .models-list.agent-rows li span[data-state="unavailable"] {
+  background: none;
+  border: 1px dashed var(--border-strong);
+  color: var(--text-3);
+}
+/* Sibling card footers align. */
+.app-shell .workspace-card-foot {
+  min-height: 46px;
+}
+/* Quiet actions still look clickable. */
+.app-shell .steps > li[data-step="done"] .t3-connect .settings-row button {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
+}
+/* Machine cards navigate like workspace cards. */
+.app-shell .card-open {
+  margin-left: auto;
+  padding: 0 4px;
+  border-color: transparent;
+  background: none;
+  color: var(--primary-text);
+  font-weight: 600;
+}
+.app-shell .card-bottom-row {
+  display: flex;
+}
+/* Open network access is a fact, not a health signal. */
+.app-shell .net-badges li[data-on="true"] .status-pill-dot {
+  background: var(--text-2);
+}
+/* Disabled outline buttons stay legible in dark mode. */
+:root[data-theme="dark"] .app-shell button[data-slot="button"][data-variant="outline"]:disabled {
+  opacity: 0.6;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .app-shell button[data-slot="button"][data-variant="outline"]:disabled {
+    opacity: 0.6;
+  }
+}
+
+/* ---- Mobile ------------------------------------------------------ */
+@media (max-width: 640px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .app-shell .page {
+    padding: 24px 16px calc(96px + env(safe-area-inset-bottom));
+  }
+  .app-shell .topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    min-height: 60px;
+    padding: 8px 16px;
+    background: color-mix(in srgb, var(--bg) 82%, transparent);
+    backdrop-filter: saturate(1.4) blur(14px);
+    -webkit-backdrop-filter: saturate(1.4) blur(14px);
+    border-bottom: 1px solid var(--border);
+  }
+  .app-shell .topbar .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 0;
+    color: var(--text);
+  }
+  .app-shell .topbar .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+  .app-shell .topbar .brand strong {
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 20px;
+    letter-spacing: -0.02em;
+  }
+  .app-shell .topbar .panic-icon {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border-radius: 10px;
+    background: var(--panic-soft);
+    color: var(--panic-text);
+    border: 1px solid color-mix(in srgb, var(--panic) 22%, transparent);
+  }
+  .app-shell .bottom-bar {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+    background: color-mix(in srgb, var(--card) 86%, transparent);
+    backdrop-filter: saturate(1.4) blur(14px);
+    -webkit-backdrop-filter: saturate(1.4) blur(14px);
+    border-top: 1px solid var(--border);
+  }
+  .app-shell .bottom-bar a {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 54px;
+    padding: 6px 4px;
+    border-radius: 10px;
+    color: var(--text-2);
+    font-size: 12px;
+    font-weight: 500;
+    white-space: nowrap;
+    overflow-wrap: normal;
+    text-decoration: none;
+    background: none;
+  }
+  .app-shell .bottom-bar a .ic {
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    transition: transform var(--dur-base) var(--ease-glide);
+  }
+  .app-shell .bottom-bar a[aria-current="page"] {
+    color: var(--primary-text);
+    font-weight: 600;
+    background: none;
+  }
+  .app-shell .bottom-bar a[aria-current="page"] .ic {
+    transform: translateY(-1px);
+  }
+  .app-shell .bottom-bar a::before {
+    content: "";
+    position: absolute;
+    top: 4px;
+    left: 50%;
+    width: 52px;
+    height: 30px;
+    margin-left: -26px;
+    border-radius: 999px;
+    background: var(--primary-soft);
+    opacity: 0;
+    transform: scale(0.6);
+    transition:
+      opacity var(--dur-base) var(--ease-out),
+      transform var(--dur-panel) var(--ease-glide);
+    z-index: -1;
+  }
+  .app-shell .bottom-bar a[aria-current="page"]::before {
+    opacity: 1;
+    transform: scale(1);
+  }
+  .app-shell .bottom-bar .nav-badge {
+    position: absolute;
+    top: 3px;
+    left: calc(50% + 7px);
+    min-width: 17px;
+    height: 17px;
+    padding: 0 4px;
+    margin: 0;
+    font-size: 10px;
+    box-shadow: 0 0 0 2px var(--card);
+  }
+  .approvals-callout > span:nth-child(2) {
+    font-size: 14px;
+  }
+  .approvals-callout > span:nth-child(2) strong + * {
+    display: none;
+  }
+  .nav-full-label {
+    display: none;
+  }
+  .nav-short-label {
+    display: inline;
+  }
+  .page-head h1,
+  .models-header h1 {
+    font-size: 30px;
+  }
+  .page-head .subtitle {
+    font-size: 15px;
+  }
+  .workspace-cards {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .machine-work-head .machine-head-meta {
+    display: none;
+  }
+  .app-shell .panel,
+  .app-shell .models-card,
+  .app-shell .settings-page fieldset {
+    padding: 20px;
+  }
+  .app-shell .tabs a,
+  .app-shell .settings-links a {
+    padding: 0 10px;
+  }
+  .app-shell .workspace-title h1,
+  .app-shell .fleet-header h1,
+  .app-shell .settings-page h1 {
+    font-size: 30px;
+  }
+}
+
+/* Programmatic focus targets (headings, panels with tabindex="-1") do not draw a ring. */
+[tabindex="-1"]:focus {
+  outline: none;
 }
