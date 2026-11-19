@@ -7106,9 +7106,15 @@ dialog h3 {
   border: 1px solid var(--border-strong);
   border-radius: 8px;
 }
-/* Disclosures rely on the chevron alone. */
-.app-shell summary::before {
+/* Disclosures rely on the chevron alone, in the app and on sign-in. */
+summary::before {
   display: none;
+}
+/* Quiet ghost actions still read as clickable. */
+.app-shell button[data-slot="button"][data-variant="ghost"] {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: var(--border-strong);
 }
 /* Agent states read at a glance. */
 .app-shell .models-list.agent-rows li span[data-state="ready"] {
