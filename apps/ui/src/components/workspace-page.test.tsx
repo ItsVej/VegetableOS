@@ -93,7 +93,7 @@ it("opens Set up with the name, status, machine, summary rail and tab links", as
   expect(screen.getByText("veg workspace ssh-config test --write")).toBeVisible();
   expect(screen.getByText("veg-workspace-test")).toBeVisible();
   const rail = screen.getByRole("complementary", { name: "Workspace summary" });
-  for (const value of ["64GiB", "4", "8GiB"]) expect(within(rail).getByText(value)).toBeVisible();
+  for (const value of ["64 GiB", "4", "8 GiB"]) expect(within(rail).getByText(value)).toBeVisible();
   expect(await within(rail).findByText("Local network: allowed")).toBeVisible();
   expect(within(rail).getByText("Internet: off")).toBeVisible();
   expect(screen.getByText("Registered")).toBeVisible();
@@ -111,8 +111,9 @@ it("starts from the header, then stops from the actions menu, refreshing the sta
     "/owner/nodes/node-one/workspaces/test/start",
     expect.objectContaining({ method: "POST" }),
   );
-  expect(await screen.findByRole("link", { name: "Connect T3 Code" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: /Start workspace test/ })).toBeNull();
+  // On Set up the steps carry the T3 Code action, so the header shows only the actions menu.
+  await waitFor(() => expect(screen.queryByRole("button", { name: /Start workspace test/ })).toBeNull());
+  expect(screen.queryByRole("link", { name: "Connect T3 Code" })).toBeNull();
   const more = screen.getByRole("button", { name: "More actions" });
   fireEvent.click(more);
   const menu = screen.getByRole("menu", { name: "More actions" });
@@ -153,7 +154,7 @@ it("keeps resources, Git access, recovery, usage and the exact-name delete in Se
   stub({ hub: true });
   const router = mount("/workspaces/node-one/test/settings");
   expect(await screen.findByRole("heading", { name: "Resources", level: 2 })).toBeVisible();
-  for (const value of ["64GiB", "4", "8GiB", "ubuntu-test"]) expect(screen.getByText(value)).toBeVisible();
+  for (const value of ["64 GiB", "4", "8 GiB", "ubuntu-test"]) expect(screen.getByText(value)).toBeVisible();
   expect(document.querySelector("time")).toHaveAttribute("datetime", "2026-11-03T10:00:00Z");
   expect(screen.getByRole("link", { name: "shared workspace SSH key" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Connect repository" })).toBeNull();

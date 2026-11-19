@@ -16,14 +16,19 @@ export function Gauge({ name, points }: { name: string; points: Point[] }) {
     .map((p) => p.metrics[name])
     .filter((v): v is number => v !== undefined && Number.isFinite(v))
     .at(-1);
-  if (last === undefined) return <p className="metric-unavailable">{labels[name] ?? name}: unavailable</p>;
+  if (last === undefined) return <p className="metric-unavailable">{names[name] ?? name}: unavailable</p>;
   const battery = name === "battery_percent";
+  const high = battery ? last <= 20 : last >= 80;
   return (
-    <div className={`metric-card${battery && last <= 20 ? " attention" : ""}`}>
+    <div
+      className={`metric-card${battery && last <= 20 ? " attention" : ""}`}
+      data-level={high ? "high" : "ok"}
+    >
       <p>
         {names[name] ?? name}: {Math.round(last)}%
       </p>
       <meter
+        className="sr-only"
         aria-label={labels[name] ?? name}
         min={0}
         max={100}
@@ -32,6 +37,10 @@ export function Gauge({ name, points }: { name: string; points: Point[] }) {
         high={battery ? 25 : 95}
         optimum={battery ? 100 : 0}
       />
+      {/* The visual bar; the meter above carries the value for assistive technology. */}
+      <span className="meter-track" aria-hidden="true">
+        <span className="meter-fill" style={{ inlineSize: `${Math.max(2, Math.min(100, last))}%` }} />
+      </span>
     </div>
   );
 }

@@ -224,6 +224,18 @@ export function StartWork({
   const client = useQueryClient();
   const [selected, setSelected] = useState("");
   const fixed = Boolean(machine);
+  // The create form opens as a side panel; Escape closes it like the machine panel.
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    if (!fixed) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !event.defaultPrevented && !document.querySelector("dialog[open]"))
+        closeRef.current?.();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [fixed]);
   const [step, setStep] = useState(fixed ? "New workspace" : "");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -366,11 +378,13 @@ export function StartWork({
               type="button"
               variant="ghost"
               size="xs"
+              className="panel-close"
+              aria-label="Close"
               onClick={() => {
                 onClose?.();
               }}
             >
-              Close
+              <Icon name="close" />
             </Button>
           )}
         </div>
@@ -549,17 +563,20 @@ export function StartWork({
                   })}
                 </div>
               )}
-              <p className="help">
-                vCPUs are logical processors. These are fixed limits, not live usage. Disk capacity is
-                consumed as you write; snapshots share the storage pool. A separate 15 GiB system disk is
-                included.
-              </p>
-              {!wholeMachine && (
+              <details>
+                <summary>Resource details</summary>
                 <p className="help">
-                  Custom size is capped at 64 vCPU, 256 GiB memory and 1,024 GiB workspace disk per workspace,
-                  or less if the machine has less available.
+                  vCPUs are logical processors. These are fixed limits, not live usage. Disk capacity is
+                  consumed as you write; snapshots share the storage pool. A separate 15 GiB system disk is
+                  included.
                 </p>
-              )}
+                {!wholeMachine && (
+                  <p className="help">
+                    Custom size is capped at 64 vCPU, 256 GiB memory and 1,024 GiB workspace disk per
+                    workspace, or less if the machine has less available.
+                  </p>
+                )}
+              </details>
               <input type="hidden" name="template" value={data.template} />
               <details>
                 <summary>System version</summary>

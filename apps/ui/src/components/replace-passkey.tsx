@@ -349,22 +349,24 @@ export function ReplacePasskey() {
           </Button>
         </section>
       )}
-      <Button
-        disabled={busy}
-        variant="outline"
-        onClick={() => {
-          localStorage.removeItem(storage);
-          setRecovery(null);
-          setPending(null);
-          setCancel(null);
-          setStates({});
-        }}
-      >
-        Discard this browser’s cached view
-      </Button>
+      {(recovery || pending) && (
+        <Button
+          disabled={busy}
+          variant="outline"
+          onClick={() => {
+            localStorage.removeItem(storage);
+            setRecovery(null);
+            setPending(null);
+            setCancel(null);
+            setStates({});
+          }}
+        >
+          Discard this browser’s cached view
+        </Button>
+      )}
       {!recovery && (
         <Button
-          variant="outline"
+          variant="ghost"
           disabled={busy}
           onClick={() =>
             void run(async () => setArchives((await action({ action: "archives" })) as typeof archives))

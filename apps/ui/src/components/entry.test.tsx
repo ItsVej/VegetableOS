@@ -23,7 +23,7 @@ afterEach(() => {
 });
 for (const [owner, signed_in, heading] of [
   [false, false, "Welcome to your garden"],
-  [true, false, "Sign in with your passkey"],
+  [true, false, "Sign in to Canopy"],
   [true, true, "Canopy"],
 ] as const) {
   it(`shows ${heading} without leaking dashboard requests before sign-in`, async () => {

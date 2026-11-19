@@ -241,7 +241,10 @@ export function ApprovalScreen({
                 : "Needs your passkey"}
         </span>
         {!outcomeUnknown && !done && !expired && (
-          <p className="muted">Expires in {Math.max(0, Math.ceil((op.expires - now / 1000) / 60))} min</p>
+          <p className="muted num">
+            Expires in {Math.floor(Math.max(0, op.expires - now / 1000) / 60)}:
+            {String(Math.floor(Math.max(0, op.expires - now / 1000) % 60)).padStart(2, "0")}
+          </p>
         )}
         <h2>{approvalTitle(op, machineName(op.node))}</h2>
       </CardHeader>
@@ -320,11 +323,18 @@ export function ApprovalScreen({
             </p>
           )}
           {create && create.t3_connect !== false && (
-            <p className="deletion-warning">
+            <p className="deletion-warning t3-warning">
               T3 Connect permits any process to open its own tunnel over TCP 7844, effectively ending
               egress-allowlist protection for this workspace. Use a dedicated T3 account for the fleet.
               Creating this workspace approves these network exceptions with the same passkey.{" "}
-              {T3_NETWORK_ACCESS}
+              <span className="network-exceptions">
+                {T3_NETWORK_ACCESS.split(/(?<=[;.]) /).map((line, i, all) => (
+                  <span key={line}>
+                    {line}
+                    {i < all.length - 1 ? " " : ""}
+                  </span>
+                ))}
+              </span>
             </p>
           )}
           {op.kind === "model-route" && (
@@ -585,6 +595,9 @@ export function ApprovalScreen({
                   ? "Permanently delete with passkey"
                   : "Approve with passkey"}
             </Button>
+            <p className="approval-decline">
+              Not expecting this? Leave it: the request expires on its own and nothing changes.
+            </p>
           </div>
         )}
         <p className="verify-note">

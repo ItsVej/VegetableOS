@@ -17,5 +17,5 @@ it("shows a labelled latest reading without a sparkline", () => {
 });
 it("shows unavailable instead of a fabricated zero", () => {
   render(<Gauge name="cpu_percent" points={[]} />);
-  expect(screen.getByText("CPU (%): unavailable")).toBeVisible();
+  expect(screen.getByText("CPU: unavailable")).toBeVisible();
 });

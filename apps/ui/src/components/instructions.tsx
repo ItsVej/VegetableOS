@@ -231,19 +231,21 @@ export function Instructions() {
               </li>
             ))}
           </ul>
-          <label>
-            Repository URL
-            <input
-              type="url"
-              value={repo}
-              placeholder="https://github.com/owner/skill"
-              onChange={(e) => setRepo(e.target.value)}
-            />
-          </label>
-          <div className="settings-actions">
+          <div className="skill-add">
+            <label>
+              Repository URL
+              <input
+                type="url"
+                value={repo}
+                placeholder="https://github.com/owner/skill"
+                onChange={(e) => setRepo(e.target.value)}
+              />
+            </label>
             <Button variant="outline" disabled={!repo.trim()} onClick={add}>
               Add skill
             </Button>
+          </div>
+          <div className="settings-actions save-row">
             <Button onClick={() => void save()}>{busy ? "Saving…" : "Save global instructions"}</Button>
           </div>
         </fieldset>
