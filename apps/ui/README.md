@@ -17,8 +17,8 @@ standard credential JSON for the issuing verifier. Registration responses must g
 back to `veg-node approve register-finish` before the node's 120-second timeout.
 The sign-in button obtains a server-issued 48-byte challenge and submits the
 assertion for verification against the pinned owner key. The hub requires a verified
-Access JWT for every network request and issues a five-minute, host-only HttpOnly
-session cookie for API calls. Neither identity nor sign-in can approve operations. No session secret belongs in
+Access JWT for every network request and issues a host-only HttpOnly session cookie
+(renewed on use for 12 hours, at most 7 days) for API calls. Neither identity nor sign-in can approve operations. No session secret belongs in
 JavaScript or browser storage. Import the pinned credential's public base64url ID
 for operation signing. This public identifier is retained in localStorage
 (`veg-public-credential-id`), never a session token or private key; additional nodes use the same public pin.

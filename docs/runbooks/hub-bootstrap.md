@@ -29,16 +29,15 @@ Set token expiry to tomorrow; setup accepts 15 minutes to 48 hours remaining.
 Never pass the token in argv or environment. Automation uses `--non-interactive`
 and one token line on stdin. Revoke it after setup, including failed runs.
 
-Setup adds an email-code IdP if needed, an exact-owner App Launcher policy and
-security-key support for Access MFA. It preserves other IdPs, launcher policies,
-authenticators and the global MFA requirement. VegetableOS's two applications
-admit only the owner, require `security_key` and use 15-minute sessions. Setup
+Setup adds an email-code IdP if needed and preserves other IdPs, App Launcher
+policies and organization MFA settings; it disables MFA only on its own apps. VegetableOS's two applications
+admit only the owner by email code and use 30-day sessions (decision 81). Setup
 reads everything back and verifies unauthenticated redirects to the exact team.
 
 ## First login
 
-1. Open `https://<team>.cloudflareaccess.com`, sign in with the emailed code, go to Account → MFA devices → Add a security key, and tap your key.
-2. Open `https://<ui-hostname>` → enter the code shown at personalise → register your passkey.
+1. Open `https://<ui-hostname>` and sign in with the emailed code.
+2. Enter the code shown at personalise → register your passkey.
 
 ## Install and automatic activation
 

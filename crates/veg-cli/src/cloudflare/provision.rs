@@ -8,6 +8,11 @@ use veg_common::{
 };
 use zeroize::Zeroizing;
 
+/// Access session for both VegetableOS apps (decision 81). Canopy's passkey stays the gate.
+const SESSION: &str = "720h";
+/// Session of apps made before decision 81; setup still recognises and converges them.
+const LEGACY_SESSION: &str = "15m";
+
 // Contains the locally generated tunnel credential, never the setup API token.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -312,7 +317,7 @@ impl<'a, 'b> Transaction<'a, 'b> {
         body["name"] = format!("vegetableos-{}-{kind}", options.fleet).into();
         body["type"] = "self_hosted".into();
         body["domain"] = host.into();
-        body["session_duration"] = "15m".into();
+        body["session_duration"] = SESSION.into();
         let root = collection
             .strip_suffix("/access/apps")
             .ok_or("invalid apps collection")?;
@@ -320,7 +325,7 @@ impl<'a, 'b> Transaction<'a, 'b> {
         body["allowed_idps"] = json!([otp]);
         body["auto_redirect_to_identity"] = true.into();
         body["mfa_config"] = json!({"mfa_disabled":true});
-        let mut owner = json!({"name":"VegetableOS owner", "decision":"allow", "precedence":1, "session_duration":"15m", "include":[{"email":{"email":options.email}}], "exclude":[], "require":[]});
+        let mut owner = json!({"name":"VegetableOS owner", "decision":"allow", "precedence":1, "session_duration":SESSION, "include":[{"email":{"email":options.email}}], "exclude":[], "require":[]});
         if let Some(policy) = policy {
             owner["id"] = id(policy)?.into();
             if !policy["mfa_config"].is_null() {
@@ -1051,9 +1056,12 @@ fn extra_policies(host: &str, unchanged: bool) -> String {
         }
     )
 }
+/// True for the owner policy setup writes, including its pre-decision-81 session.
 fn owner_policy_matches(p: &Value, email: &str) -> bool {
     p["decision"] == "allow"
-        && p["session_duration"] == "15m"
+        && [SESSION, LEGACY_SESSION]
+            .iter()
+            .any(|d| p["session_duration"] == *d)
         && p["include"] == json!([{"email":{"email":email}}])
         && ["require", "exclude"].iter().all(|key| {
             p.get(key)
@@ -1072,18 +1080,19 @@ fn check_app<'a>(
 ) -> Result<&'a str, String> {
     if checked["domain"] != host
         || checked["type"] != "self_hosted"
-        || checked["session_duration"] != "15m"
+        || checked["session_duration"] != SESSION
         || checked["allowed_idps"] != json!([otp])
         || checked["mfa_config"]["mfa_disabled"] != true
         || policies.len() != 1
         || policies.iter().any(|p| {
             p["id"] != policy_id
                 || p["name"] != "VegetableOS owner"
+                || p["session_duration"] != SESSION
                 || !owner_policy_matches(p, email)
         })
     {
         return Err(
-            "Access read-back did not enforce owner-only email-code login and 15-minute sessions"
+            "Access read-back did not enforce owner-only email-code login and 30-day sessions"
                 .into(),
         );
     }
@@ -1142,8 +1151,13 @@ mod tests {
     #[test]
     fn readback_compares_security_invariants_not_response_metadata() {
         let email = "owner@example.invalid";
-        let p = json!({"decision":"allow", "session_duration":"15m", "include":[{"email":{"email":email}}], "mfa_config":null,"created_at":"2026-10-29T00:00:00Z"});
+        let p = json!({"decision":"allow", "session_duration":SESSION, "include":[{"email":{"email":email}}], "mfa_config":null,"created_at":"2026-10-29T00:00:00Z"});
         assert!(owner_policy_matches(&p, email));
+        let mut legacy = p.clone();
+        legacy["session_duration"] = LEGACY_SESSION.into();
+        assert!(owner_policy_matches(&legacy, email));
+        legacy["session_duration"] = "24h".into();
+        assert!(!owner_policy_matches(&legacy, email));
         for (field, value) in [
             ("include", json!([{"everyone":{}}])),
             ("require", json!([{"email":{"email":email}}])),

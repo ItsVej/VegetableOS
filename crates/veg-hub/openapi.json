@@ -503,7 +503,7 @@
     }
   },
   "info": {
-    "description": "Loopback only. Every request requires a verified Access JWT. Owner API requires a five-minute passkey session bound to Access identity; POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. Adopted nodes use a certificate-bound polling relay; unknown and offline nodes fail closed. Thaw retains revoked tokens.",
+    "description": "Loopback only. Every request requires a verified Access JWT. Owner API requires a passkey session bound to Access identity (renewed on use for 12 hours, at most 7 days); POST /auth/start and /auth/finish perform a separate single-use 48-byte challenge ceremony. Node verifies and consumes assertions. Tasks/completions project node telemetry. Queue is a bounded transport cache; node retains durable pending operations. Adopted nodes use a certificate-bound polling relay; unknown and offline nodes fail closed. Thaw retains revoked tokens.",
     "title": "VegetableOS owner API",
     "version": "0.1.0"
   },

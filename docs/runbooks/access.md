@@ -61,9 +61,10 @@ Never save Access JWTs, cookies, tunnel secrets or setup tokens in evidence.
 - [ ] Use **Sign in with passkey**. Inspect server options: challenge decodes to
       48 bytes, exact RP hostname, UV required. Record successful sign-in and a
       cookie named `__Host-veg-owner`, Secure, HttpOnly, SameSite=Strict,
-      Path=/, Max-Age=300, with no Domain attribute.
-- [ ] Confirm owner reads fail without that cookie, after five minutes, and with
-      a different Access identity. Reload/restart requires another passkey sign-in.
+      Path=/, Max-Age=604800, with no Domain attribute.
+- [ ] Confirm owner reads fail without that cookie, after 12 idle hours or 7 days
+      from sign-in, and with a different Access identity. A hub restart requires
+      another passkey sign-in; a page reload keeps the session.
 - [ ] Prepare a harmless test operation. Confirm its separate 32-byte digest
       assertion verifies on the node against the same pin and exact origin.
       Access and sign-in alone must leave the pending operation unapplied.
@@ -109,7 +110,7 @@ to other self-hosted Access apps without `allowed_idps`; review their policies.
 Setup never PUTs the organization or touches the App Launcher. Existing shared
 org MFA and launcher policies stay unchanged; remove them manually if unused.
 Rerunning converges only the two VegetableOS apps to owner email only, OTP IdP,
-15-minute sessions and `mfa_config.mfa_disabled=true`, with no policy MFA override.
+30-day (`720h`) sessions and `mfa_config.mfa_disabled=true`, with no policy MFA override.
 
 ### Cloudflare endpoint evidence (2026-11-02)
 

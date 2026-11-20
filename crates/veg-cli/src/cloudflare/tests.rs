@@ -3082,7 +3082,7 @@ fn fresh_setup_is_otp_owner_only_without_org_or_launcher_writes() {
         .filter(|v| v["type"] == "self_hosted")
     {
         assert_eq!(app["mfa_config"]["mfa_disabled"], true);
-        assert_eq!(app["session_duration"], "15m");
+        assert_eq!(app["session_duration"], "720h");
         assert_eq!(app["allowed_idps"], json!(["otp"]));
     }
     for policy in state.objects.values().filter(|v| v["decision"] == "allow") {
@@ -3161,6 +3161,37 @@ fn missing_inline_sharing_metadata_requires_exact_owner_policy() {
             },
             "does not exactly match",
         );
+    }
+}
+
+#[test]
+fn rerun_converges_fifteen_minute_apps_to_thirty_days() {
+    for field in [None, Some("reusable"), Some("app_count")] {
+        let mock = Mock::new();
+        let dir = test_directory();
+        let mut o = options_at(dir.path());
+        perform(&mock, &o).unwrap();
+        o.force = true;
+        {
+            let mut s = mock.state.lock().unwrap();
+            s.shape = 0;
+            for (path, object) in &mut s.objects {
+                if object["type"] == "self_hosted" || path.contains("/policies/") {
+                    object["session_duration"] = "15m".into();
+                }
+                if let Some(field) = field
+                    && path.contains("/policies/")
+                {
+                    object.as_object_mut().unwrap().remove(field);
+                }
+            }
+        }
+        perform(&mock, &o).unwrap();
+        for (path, object) in mock.objects() {
+            if object["type"] == "self_hosted" || path.contains("/policies/") {
+                assert_eq!(object["session_duration"], "720h", "{field:?} {path}");
+            }
+        }
     }
 }
 

@@ -549,7 +549,7 @@ export function ConsoleRegistration({
             setStatus("");
             try {
               await signIn();
-              setStatus("Signed in for five minutes.");
+              setStatus("Signed in.");
             } catch (e) {
               setSignInError(String(e));
               credInputRef.current?.focus();
