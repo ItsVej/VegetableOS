@@ -19,13 +19,21 @@ and with `type=image` mount support:
 
 ```sh
 cargo xtask image
-cargo xtask image --tag veg:dev
+cargo xtask image --tag veg:dev --template target/template
 ```
+
+The image ships exactly one workspace template. `--template` (default
+`target/template`, where `cargo xtask template` writes) names a directory holding `artifacts.json`,
+`ubuntu-26.04-<version>.metadata.tar.xz` and `ubuntu-26.04-<version>.qcow2`:
+a template build, or `incus image export` of the verified alias
+with the files renamed to those names and `artifacts.json` recording their
+sizes and SHA-256 hashes. `image/checks/template.sh` fails the build unless the
+version matches `veg-node` and both hashes match.
 
 The command builds, rechunks, verifies and lints the image, equivalent to:
 
 ```sh
-docker build -f image/Containerfile -t veg:dev-unrechunked .
+docker build -f image/Containerfile --build-context workspace-template=target/template -t veg:dev-unrechunked .
 bash image/rechunk.sh veg:dev-unrechunked veg:dev
 bash image/verify-rechunk.sh veg:dev-unrechunked veg:dev
 docker run --rm veg:dev bootc container lint --fatal-warnings

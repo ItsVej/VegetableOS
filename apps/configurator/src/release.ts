@@ -1,7 +1,7 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 export type ReleaseKey = { label: string; public_key: string };
-// Matches veg_common::release::MAX_ISO_SIZE: below 4 GiB (decision 63).
-export const MAX_ISO_SIZE = 4 * 1024 ** 3 - 1;
+// Matches veg_common::release::MAX_ISO_SIZE: below 8 GiB (decisions 63 and 80).
+export const MAX_ISO_SIZE = 8 * 1024 ** 3 - 1;
 export class ReleaseVerificationError extends Error {
   constructor(
     public field: "manifest" | "signature" | "iso",

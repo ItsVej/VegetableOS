@@ -4,6 +4,8 @@ use serde::Deserialize;
 
 /// Incus alias this node creates workspaces from.
 pub const ALIAS: &str = "ubuntu-26.04-3.6.1";
+/// Copy shipped read-only in the OS image. Nodes import it and the hub serves it when present.
+pub const IMAGE_STORE: &str = "/usr/share/vegetableos/workspace-template";
 /// Hub copy served to enrolled nodes. The hub process can read this directory.
 pub const HUB_STORE: &str = "/var/lib/vegetableos-hub/workspace-template";
 /// Node copy used for the local Incus import. Root-only, like the rest of node state.

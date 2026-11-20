@@ -4,9 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::io::Read;
 
 pub const KEYS: &str = include_str!("../../../releases/keys.json");
-/// Largest accepted ISO: below 4 GiB (decision 63). The generic ISO outgrew GitHub's 2 GiB
-/// per-asset limit; while the repository is private, media come from an owner-supplied source.
-pub const MAX_ISO_SIZE: u64 = 4 * 1024 * 1024 * 1024 - 1;
+/// Largest accepted ISO: below 8 GiB (decisions 63 and 80). The image ships the workspace
+/// template; while the repository is private, media come from an owner-supplied source.
+pub const MAX_ISO_SIZE: u64 = 8 * 1024 * 1024 * 1024 - 1;
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseKey {

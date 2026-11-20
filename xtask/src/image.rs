@@ -10,19 +10,46 @@ pub fn workspace_root() -> PathBuf {
         .map_or_else(|| PathBuf::from("."), Path::to_path_buf)
 }
 
-fn parse_tag(args: &[String]) -> Result<&str, String> {
-    match args {
-        [] => Ok("veg:dev"),
-        [flag, tag] if flag == "--tag" && !tag.is_empty() && !tag.starts_with('-') => Ok(tag),
-        _ => Err("usage: cargo xtask image [--tag <tag>]".into()),
+const USAGE: &str = "usage: cargo xtask image [--tag <tag>] [--template <dir>]";
+/// Default workspace template directory: artifacts.json plus the two Incus artifacts.
+const TEMPLATE_DIR: &str = "target/template";
+
+fn parse_args(args: &[String]) -> Result<(&str, &str), String> {
+    let (mut tag, mut template) = ("veg:dev", TEMPLATE_DIR);
+    let mut rest = args;
+    while let [flag, value, tail @ ..] = rest {
+        if value.is_empty() || value.starts_with('-') {
+            return Err(USAGE.into());
+        }
+        match flag.as_str() {
+            "--tag" => tag = value,
+            "--template" => template = value,
+            _ => return Err(USAGE.into()),
+        }
+        rest = tail;
+    }
+    if rest.is_empty() {
+        Ok((tag, template))
+    } else {
+        Err(USAGE.into())
     }
 }
 
-fn commands(tag: &str) -> [Command; 4] {
+fn commands(tag: &str, template: &str) -> [Command; 4] {
     let source = format!("{tag}-unrechunked");
+    let context = format!("workspace-template={template}");
     let mut build = Command::new("docker");
     build.current_dir(workspace_root());
-    build.args(["build", "-f", "image/Containerfile", "-t", &source, "."]);
+    build.args([
+        "build",
+        "-f",
+        "image/Containerfile",
+        "--build-context",
+        &context,
+        "-t",
+        &source,
+        ".",
+    ]);
     let mut rechunk = Command::new("bash");
     rechunk.current_dir(workspace_root());
     rechunk.args(["image/rechunk.sh", &source, tag]);
@@ -45,8 +72,17 @@ fn commands(tag: &str) -> [Command; 4] {
 }
 
 pub fn run(args: &[String]) -> Result<(), String> {
-    let tag = parse_tag(args)?;
-    let [build, rechunk, verify, lint] = commands(tag);
+    let (tag, template) = parse_args(args)?;
+    if !workspace_root()
+        .join(template)
+        .join("artifacts.json")
+        .is_file()
+    {
+        return Err(format!(
+            "{template}/artifacts.json is missing: build the workspace template (cargo xtask template) or export it, then pass --template <dir>"
+        ));
+    }
+    let [build, rechunk, verify, lint] = commands(tag, template);
     for mut command in [build, rechunk, verify, lint] {
         let status = command
             .status()
@@ -64,7 +100,7 @@ mod tests {
 
     #[test]
     fn docker_arguments() {
-        let [build, rechunk, verify, lint] = commands("veg:test");
+        let [build, rechunk, verify, lint] = commands("veg:test", "target/template");
         assert_eq!(build.get_program(), "docker");
         assert_eq!(
             build.get_args().collect::<Vec<_>>(),
@@ -72,6 +108,8 @@ mod tests {
                 "build",
                 "-f",
                 "image/Containerfile",
+                "--build-context",
+                "workspace-template=target/template",
                 "-t",
                 "veg:test-unrechunked",
                 "."
@@ -114,10 +152,19 @@ mod tests {
 
     #[test]
     fn tag_parsing() {
-        assert_eq!(parse_tag(&[]), Ok("veg:dev"));
-        assert_eq!(parse_tag(&["--tag".into(), "veg:x".into()]), Ok("veg:x"));
-        assert!(parse_tag(&["--tag".into()]).is_err());
-        assert!(parse_tag(&["--tag".into(), "--bad".into()]).is_err());
-        assert!(parse_tag(&["veg:x".into()]).is_err());
+        let args = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(parse_args(&[]), Ok(("veg:dev", TEMPLATE_DIR)));
+        assert_eq!(
+            parse_args(&args(&["--tag", "veg:x"])),
+            Ok(("veg:x", TEMPLATE_DIR))
+        );
+        assert_eq!(
+            parse_args(&args(&["--template", "/t", "--tag", "veg:x"])),
+            Ok(("veg:x", "/t"))
+        );
+        assert!(parse_args(&args(&["--tag"])).is_err());
+        assert!(parse_args(&args(&["--tag", "--bad"])).is_err());
+        assert!(parse_args(&args(&["veg:x"])).is_err());
+        assert!(parse_args(&args(&["--other", "x"])).is_err());
     }
 }
