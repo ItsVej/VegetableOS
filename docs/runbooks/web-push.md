@@ -18,7 +18,7 @@ state access; subscription writes use atomic rename and fsync.
    hub's public VAPID key and sends the subscription to the owner API.
 3. **List subscribed devices** lists opaque device identifiers. Revoke any device
    here (including a lost phone). All settings routes require Access plus a valid
-   five-minute passkey owner session. Re-enabling explicitly enrolls a revoked device.
+   passkey owner session. Re-enabling explicitly enrolls a revoked device.
    Browser notification permission can also be revoked in browser settings.
 
 `GET /owner/push` returns the public key and opaque device IDs only.

@@ -874,7 +874,7 @@ fn run_setup(args: &[String], interactive: bool, token_prompted: &mut bool) -> R
     note(
         interactive,
         "Verified",
-        "Email-code login is ready. Both VegetableOS apps admit only the owner, with MFA disabled and 15-minute sessions. Shared organization MFA and App Launcher settings were left untouched; remove them manually if unused. Both hostnames redirect to your exact Access team. The hub will activate only the verified config.",
+        "Email-code login is ready. Both VegetableOS apps admit only the owner, with MFA disabled and 30-day sessions. Shared organization MFA and App Launcher settings were left untouched; remove them manually if unused. Both hostnames redirect to your exact Access team. The hub will activate only the verified config.",
     )?;
     let ending = if write_ssh {
         format!("Cloudflare setup complete.\nSSH alias: veg-hub-{}", o.fleet)

@@ -246,8 +246,8 @@ break-glass so every existing barrier assertion still reaches its target.
 
 The owner listener is loopback-only and requires a verified Cloudflare Access
 JWT for every response, including static files and sign-in routes. Owner API
-calls additionally require a five-minute passkey session bound to the Access
-subject and email. Sign-in uses a single-use 48-byte random challenge, a
+calls additionally require a passkey session bound to the Access subject and
+email, renewed on use for 12 hours and ending 7 days after sign-in. Sign-in uses a single-use 48-byte random challenge, a
 120-second lifetime and the root-published owner pin with separate sign-in counters.
 It never creates or consumes a pending operation. Sessions and challenges are
 bounded in memory and lost on restart. The session cookie is Secure, HttpOnly,

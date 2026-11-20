@@ -130,6 +130,46 @@ async fn access_missing_header_rejects_without_network() {
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
 #[tokio::test]
+async fn session_renews_on_use_up_to_its_cap() {
+    let auth = Auth::new(config()).unwrap();
+    let identity = Identity {
+        sub: "person".into(),
+        email: config().email,
+    };
+    let time = now();
+    {
+        let mut sessions = auth.sessions.lock().await;
+        sessions
+            .sessions
+            .insert("idle".into(), (identity.clone(), time + 10, time + MAX));
+        sessions
+            .sessions
+            .insert("capped".into(), (identity.clone(), time + 10, time + 60));
+        sessions
+            .sessions
+            .insert("expired".into(), (identity.clone(), time, time + MAX));
+    }
+    let app = Router::new()
+        .route("/", get(|| async { "ok" }))
+        .layer(axum::middleware::from_fn_with_state(auth.clone(), session));
+    for (token, status) in [("idle", 200), ("capped", 200), ("expired", 403)] {
+        let mut req = Request::builder()
+            .uri("/")
+            .header("cookie", format!("{COOKIE}={token}"))
+            .body(axum::body::Body::empty())
+            .unwrap();
+        req.extensions_mut().insert(identity.clone());
+        assert_eq!(
+            app.clone().oneshot(req).await.unwrap().status().as_u16(),
+            status
+        );
+    }
+    let sessions = auth.sessions.lock().await;
+    assert!(sessions.sessions["idle"].1 >= time + IDLE);
+    assert_eq!(sessions.sessions["capped"].1, time + 60);
+    assert!(!sessions.sessions.contains_key("expired"));
+}
+#[tokio::test]
 async fn session_is_short_lived_identity_bound_and_cannot_replay_challenge() {
     let auth = Auth::new(config()).unwrap();
     let identity = Identity {
@@ -140,7 +180,7 @@ async fn session_is_short_lived_identity_bound_and_cannot_replay_challenge() {
         .lock()
         .await
         .sessions
-        .insert("token".into(), (identity.clone(), now() + 300));
+        .insert("token".into(), (identity.clone(), now() + 300, now() + 600));
     let app = Router::new()
         .route("/", get(|| async { "ok" }))
         .layer(axum::middleware::from_fn_with_state(auth.clone(), session));
@@ -208,7 +248,7 @@ async fn session_is_short_lived_identity_bound_and_cannot_replay_challenge() {
         "HttpOnly",
         "SameSite=Strict",
         "Path=/",
-        "Max-Age=300",
+        "Max-Age=604800",
     ] {
         assert!(value.contains(flag));
     }
@@ -312,6 +352,7 @@ async fn composed_owner_router_protects_static_fallback_api_and_auth() {
                 email: config().email,
             },
             time + 300,
+            time + 600,
         ),
     );
     let dir = tempfile::tempdir().unwrap();

@@ -54,7 +54,7 @@ Insert the USB stick into your spare machine and boot from UEFI USB:
 
 ## 3. Open your garden
 
-Open the dashboard URL. Enter the emailed Cloudflare code, then enter your setup code on Canopy’s welcome screen. Choose **Create your passkey** and use Touch ID, Windows Hello, or your password manager. Canopy signs you in and opens the dashboard. Later visits ask only for your passkey after the Cloudflare email code.
+Open the dashboard URL. Enter the emailed Cloudflare code, then enter your setup code on Canopy’s welcome screen. Choose **Create your passkey** and use Touch ID, Windows Hello, or your password manager. Canopy signs you in and opens the dashboard. After that, Cloudflare asks for an email code about once a month per browser. Canopy asks for your passkey again after 12 hours without an open dashboard, 7 days after you signed in, or after the hub restarts.
 
 Cloudflare is the front door. Your VegetableOS passkey authorises sign-in and approvals; SSH also requires your owner SSH key. No extra Cloudflare MFA or App Launcher enrollment is needed.
 

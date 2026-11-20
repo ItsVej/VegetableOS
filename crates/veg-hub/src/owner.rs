@@ -21,7 +21,10 @@ use veg_common::install_config::OwnerAccess;
 type Shared = Arc<Auth>;
 type Failure = StatusCode;
 const COOKIE: &str = "__Host-veg-owner";
-const TTL: u64 = 300;
+/// Owner sign-in renews on use for `IDLE` and ends `MAX` after the passkey (decision 81).
+/// Approvals still need their own passkey ceremony.
+const IDLE: u64 = 12 * 3600;
+const MAX: u64 = 7 * 24 * 3600;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
     sub: String,
@@ -58,7 +61,8 @@ struct Cache {
 #[derive(Default)]
 struct Sessions {
     challenges: BTreeMap<String, (Identity, u64, Vec<u8>)>,
-    sessions: BTreeMap<String, (Identity, u64)>,
+    /// Token -> (identity, idle expiry, absolute expiry).
+    sessions: BTreeMap<String, (Identity, u64, u64)>,
 }
 pub struct Auth {
     config: OwnerAccess,
@@ -289,7 +293,7 @@ async fn fetch_keys(config: &OwnerAccess) -> Result<(Vec<Value>, u64), Failure> 
 }
 
 fn cookie(token: &str) -> String {
-    format!("{COOKIE}={token}; Path=/; Max-Age={TTL}; Secure; HttpOnly; SameSite=Strict")
+    format!("{COOKIE}={token}; Path=/; Max-Age={MAX}; Secure; HttpOnly; SameSite=Strict")
 }
 pub(crate) fn session_token(headers: &HeaderMap) -> Option<&str> {
     let mut matches = headers
@@ -320,10 +324,17 @@ pub async fn access(State(auth): State<Shared>, mut request: Request, next: Next
 pub async fn session(State(auth): State<Shared>, request: Request, next: Next) -> Response {
     let valid = {
         let mut sessions = auth.sessions.lock().await;
-        sessions.sessions.retain(|_, (_, exp)| *exp > now());
-        session_token(request.headers())
-            .and_then(|token| sessions.sessions.get(token))
-            .is_some_and(|(identity, _)| request.extensions().get::<Identity>() == Some(identity))
+        let time = now();
+        sessions.sessions.retain(|_, (_, exp, _)| *exp > time);
+        match session_token(request.headers()).and_then(|t| sessions.sessions.get_mut(t)) {
+            Some((identity, exp, cap))
+                if request.extensions().get::<Identity>() == Some(identity) =>
+            {
+                *exp = (time + IDLE).min(*cap);
+                true
+            }
+            _ => false,
+        }
     };
     if !valid {
         return StatusCode::FORBIDDEN.into_response();
@@ -357,7 +368,7 @@ async fn auth_status(
     let sessions = auth.sessions.lock().await;
     let signed_in = session_token(&headers)
         .and_then(|token| sessions.sessions.get(token))
-        .is_some_and(|(saved, expiry)| saved == &identity && *expiry > now());
+        .is_some_and(|(saved, expiry, _)| saved == &identity && *expiry > now());
     Ok(Json(json!({"owner":owner, "signed_in":signed_in})))
 }
 fn store() -> veg_common::authz::Result<veg_common::authz::Store> {
@@ -431,13 +442,14 @@ async fn finish(
     .map_err(|_| StatusCode::FORBIDDEN)?;
     let token = B64.encode(random(32)?);
     let mut sessions = auth.sessions.lock().await;
-    sessions.sessions.retain(|_, (_, exp)| *exp > now());
+    let time = now();
+    sessions.sessions.retain(|_, (_, exp, _)| *exp > time);
     if sessions.sessions.len() >= 128 {
         return Err(StatusCode::TOO_MANY_REQUESTS);
     }
     sessions
         .sessions
-        .insert(token.clone(), (identity, now() + TTL));
+        .insert(token.clone(), (identity, time + IDLE, time + MAX));
     Ok((
         [("set-cookie", cookie(&token))],
         Json(json!({"signed_in":true})),
@@ -468,7 +480,10 @@ pub fn test_session() -> Shared {
         .try_lock()
         .unwrap_or_else(|_| unreachable!())
         .sessions
-        .insert("ab".repeat(32), (test_identity(), now() + TTL));
+        .insert(
+            "ab".repeat(32),
+            (test_identity(), now() + IDLE, now() + MAX),
+        );
     auth
 }
 
