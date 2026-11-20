@@ -13,6 +13,16 @@ rpm -q bootc composefs systemd-boot-unsigned incus incus-client curl kmod iprout
     incus-agent qemu-kvm-core qemu-img edk2-ovmf swtpm xorriso \
     qemu-audio-spice qemu-char-spice qemu-device-display-virtio-gpu \
     qemu-device-display-virtio-vga qemu-device-usb-redirect || fail 'required host package missing'
+grep -Fxq 'Environment=INCUS_EDK2_PATH=/usr/share/edk2/ovmf' /usr/lib/systemd/system/incus.service \
+    || fail 'Incus does not resolve firmware from the Fedora OVMF directory'
+for part in CODE VARS; do
+    firmware="/usr/share/edk2/ovmf/OVMF_${part}_4M.secboot"
+    expected_size=$(qemu-img info -f qcow2 --output=json "$firmware.qcow2" | jq -er '."virtual-size"')
+    [ -f "$firmware.fd" ] && [ "$(stat -c %s "$firmware.fd")" = "$expected_size" ] \
+        || fail "incorrect 4 MiB Secure Boot firmware file size: $part"
+    qemu-img compare -q -f qcow2 -F raw "$firmware.qcow2" "$firmware.fd" \
+        || fail "missing or mismatched 4 MiB Secure Boot firmware: $part"
+done
 grep -q 'VegetableOS' /etc/issue || fail 'console banner missing'
 [ "$(readlink /etc/issue.d/50-vegetableos.issue)" = /run/vegetableos/console.issue ] || fail 'console overview link missing'
 for unit in vegetableos-console.service vegetableos-console.timer vegetableos-snapshots.timer; do
