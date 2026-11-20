@@ -25,6 +25,20 @@ fn cleanup_on_failure(
     }
     result
 }
+/// Seconds bootstrap waits at boot for the first default route.
+const UPLINK_WAIT_SECONDS: u32 = 60;
+/// Distinct interfaces holding a default route in `/proc/net/route`. One interface with
+/// several default routes (for example during a DHCP renewal) is still one uplink.
+fn default_interfaces(routes: &str) -> Vec<&str> {
+    let mut interfaces = Vec::new();
+    for line in routes.lines().skip(1) {
+        let p: Vec<_> = line.split_whitespace().collect();
+        if p.get(1) == Some(&"00000000") && !interfaces.contains(&p[0]) {
+            interfaces.push(p[0]);
+        }
+    }
+    interfaces
+}
 #[allow(clippy::too_many_lines)] // Root bootstrap validates before changing configuration.
 fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
     if !rustix::process::geteuid().is_root() {
@@ -47,17 +61,20 @@ fn bootstrap(state: &Path) -> Result<(), Box<dyn std::error::Error>> {
             .matches_bootstrap_media(&pin)
             .map_err(|e| e.to_string())?;
     }
-    let routes = fs::read_to_string("/proc/net/route")?;
-    let interfaces: Vec<_> = routes
-        .lines()
-        .skip(1)
-        .filter_map(|line| {
-            let p: Vec<_> = line.split_whitespace().collect();
-            (p.get(1) == Some(&"00000000")).then(|| p[0])
-        })
-        .collect();
-    if interfaces.len() != 1 {
-        return Err("ambiguous physical LAN uplink".into());
+    // network-online.target can be reached before Wi-Fi has its default route.
+    let mut routes = fs::read_to_string("/proc/net/route")?;
+    for _ in 0..UPLINK_WAIT_SECONDS {
+        if !default_interfaces(&routes).is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        routes = fs::read_to_string("/proc/net/route")?;
+    }
+    let interfaces = default_interfaces(&routes);
+    match interfaces.len() {
+        0 => return Err("no physical LAN uplink with a default route yet".into()),
+        1 => {}
+        _ => return Err("ambiguous physical LAN uplink".into()),
     }
     let interface = interfaces[0];
     if !interface
@@ -235,6 +252,17 @@ fn firewall_rules(interface: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn default_interfaces_are_distinct() {
+        let header = "Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\n";
+        assert!(default_interfaces(header).is_empty());
+        let one = format!(
+            "{header}wlp59s0\t00000000\t0101A8C0\t0003\t0\t0\t600\t00000000\nwlp59s0\t00000000\t0101A8C0\t0003\t0\t0\t20600\t00000000\nwlp59s0\t0001A8C0\t00000000\t0001\t0\t0\t600\t00FFFFFF\n"
+        );
+        assert_eq!(default_interfaces(&one), ["wlp59s0"]);
+        let two = format!("{one}enp0s31f6\t00000000\t0101A8C0\t0003\t0\t0\t100\t00000000\n");
+        assert_eq!(default_interfaces(&two), ["wlp59s0", "enp0s31f6"]);
+    }
     #[test]
     fn generic_discovery_identity_is_stable_without_a_join_credential() {
         let dir = tempfile::tempdir().unwrap();

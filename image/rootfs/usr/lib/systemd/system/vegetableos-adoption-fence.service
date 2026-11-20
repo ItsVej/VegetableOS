@@ -9,7 +9,8 @@ Type=oneshot
 User=root
 ExecStart=/usr/sbin/nft list table inet veg_adoption
 CapabilityBoundingSet=CAP_NET_ADMIN
-NoNewPrivileges=yes
+# No NoNewPrivileges: under NNP, SELinux refuses the init_t -> iptables_t transition
+# (nnp_transition) and the nft exec fails with 203/EXEC. The bounding set still applies.
 ProtectSystem=strict
 ProtectHome=yes
 TimeoutStartSec=5
