@@ -196,11 +196,6 @@ fn open_nofollow(path: &Path) -> Result<fs::File, String> {
         .open(path)
         .map_err(|_| "cannot open template artifact".to_owned())
 }
-fn regular_len(path: &Path) -> Option<u64> {
-    let file = open_nofollow(path).ok()?;
-    let meta = file.metadata().ok()?;
-    meta.is_file().then_some(meta.len())
-}
 fn store_valid(dir: &Path) -> bool {
     store_check(dir).is_ok()
 }
@@ -209,12 +204,36 @@ fn store_check(dir: &Path) -> Result<(), String> {
         .map_err(|error| format!("cannot read artifacts.json: {error}"))?;
     let index = veg_common::template_store::parse(&bytes)?;
     for artifact in &index.artifacts {
-        let len = regular_len(&dir.join(&artifact.file));
-        if len != Some(artifact.size_bytes) {
-            return Err(format!("{} has length {len:?}", artifact.file));
+        let file = fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(
+                (rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK)
+                    .bits()
+                    .cast_signed(),
+            )
+            .open(dir.join(&artifact.file))
+            .map_err(|error| format!("cannot open {}: {error}", artifact.file))?;
+        let meta = file
+            .metadata()
+            .map_err(|error| format!("cannot inspect {}: {error}", artifact.file))?;
+        if !meta.is_file() || meta.len() != artifact.size_bytes {
+            return Err(format!("{} has length {}", artifact.file, meta.len()));
         }
     }
     Ok(())
+}
+/// At first boot the shipped copy's first check has failed once and passed moments
+/// later. Retry briefly and log each failure, so a transient never sends the machine
+/// to the hub for a second copy.
+fn settle_image_copy(image: &Path) {
+    for attempt in 1..=5 {
+        match store_check(image) {
+            Ok(()) => return,
+            Err(_) if !image.join("artifacts.json").exists() => return,
+            Err(error) => eprintln!("TEMPLATE-IMAGE-COPY-RETRY {attempt}: {error}"),
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
 }
 fn hash_file(path: &Path) -> Result<(u64, String), String> {
     let mut file = open_nofollow(path)?;
@@ -441,14 +460,12 @@ fn ensure_with(
     download: impl FnOnce(&Path) -> Result<(), String>,
     import_dir: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    let bundled = store_valid(image);
+    let check = store_check(image);
+    let bundled = check.is_ok();
     // A shipped copy that fails its check is reported, never replaced by a second /var copy.
     let shipped = bundled || image.join("artifacts.json").exists();
-    if !bundled && shipped {
-        eprintln!(
-            "TEMPLATE-IMAGE-COPY-UNUSABLE: {}",
-            store_check(image).err().unwrap_or_default()
-        );
+    if let (Err(error), true) = (&check, shipped) {
+        eprintln!("TEMPLATE-IMAGE-COPY-UNUSABLE: {error}");
     }
     if hub && !shipped && !store_valid(store) {
         export(store)?;
@@ -493,6 +510,7 @@ pub(crate) fn ensure() -> Result<(), String> {
     let _lock = lock_install()?;
     let store = Path::new(store_path());
     let image = Path::new(IMAGE_STORE);
+    settle_image_copy(image);
     let hub = hub_role();
     let present = crate::workspace::template_fingerprint().is_ok();
     ensure_with(
