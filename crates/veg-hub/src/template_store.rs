@@ -14,16 +14,26 @@ use std::{
     pin::Pin,
     task::{Context, Poll},
 };
-use veg_common::template_store::{self, HUB_STORE};
+use veg_common::template_store::{self, HUB_STORE, IMAGE_STORE};
 
 tokio::task_local! {
     static STORE_OVERRIDE: PathBuf;
 }
 
-fn store_dir() -> PathBuf {
-    STORE_OVERRIDE
-        .try_with(Clone::clone)
-        .unwrap_or_else(|_| PathBuf::from(HUB_STORE))
+fn store_override() -> Option<PathBuf> {
+    STORE_OVERRIDE.try_with(Clone::clone).ok()
+}
+
+/// The copy shipped in the OS image when it is complete, otherwise the hub's own store.
+fn store_dir(store: Option<PathBuf>) -> PathBuf {
+    store.unwrap_or_else(|| {
+        let image = Path::new(IMAGE_STORE);
+        if load_index(image).is_ok() {
+            image.to_path_buf()
+        } else {
+            PathBuf::from(HUB_STORE)
+        }
+    })
 }
 
 /// Run `fut` while template reads use `dir` instead of the hub store.
@@ -34,8 +44,8 @@ pub async fn scope<T>(dir: PathBuf, fut: impl Future<Output = T>) -> T {
 
 /// Validated `artifacts.json`, or 404 when this hub has no publishable store.
 pub async fn index() -> Response {
-    let dir = store_dir();
-    match tokio::task::spawn_blocking(move || load_index(&dir)).await {
+    let store = store_override();
+    match tokio::task::spawn_blocking(move || load_index(&store_dir(store))).await {
         Ok(Ok(bytes)) => bytes_response(bytes),
         _ => not_found(),
     }
@@ -46,8 +56,8 @@ pub async fn part(part: String) -> Response {
     if template_store::part_file(&part).is_none() {
         return not_found();
     }
-    let dir = store_dir();
-    match tokio::task::spawn_blocking(move || open_part(&dir, &part)).await {
+    let store = store_override();
+    match tokio::task::spawn_blocking(move || open_part(&store_dir(store), &part)).await {
         Ok(Ok((file, len))) => file_response(file, len),
         _ => not_found(),
     }

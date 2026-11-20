@@ -77,6 +77,12 @@ else
 fi
 printf 'ISO omitted generated live initramfs bytes=%s\n' "$(stat -c %s "$root/usr/lib/modules/$kernel/initramfs.img")"
 rm "$root/usr/lib/modules/$kernel/initramfs.img"
+# The live installer never imports the workspace template (its unit is skipped on
+# veg.install); the installed system gets it from the OCI payload below.
+template="$root/usr/share/vegetableos/workspace-template"
+[ -d "$template" ] || { echo 'Expected the image to ship the workspace template'; exit 1; }
+printf 'ISO omitted live workspace template bytes=%s\n' "$(du -sb "$template" | cut -f1)"
+rm -r "$template"
 
 # A squashfs containing /usr uses dracut's automatic tmpfs OverlayFS live root.
 # No ext4-in-squashfs image and no loop device are needed while building.
@@ -133,7 +139,8 @@ mcopy -i /work/vegconfig.img /work/README.txt ::/README.txt
 # firmware boots the ISO from a USB stick (El Torito alone only works as optical media).
 # Include the appended ESP in the outer volume size: OVMF uses that boundary
 # for El Torito EFI images larger than the catalog's 16-bit sector count.
-xorriso -as mkisofs -R -J -V VEGOS-LIVE -partition_offset 16 \
+# ISO level 3 permits single OCI blobs of 4 GiB or more (the workspace template layer).
+xorriso -as mkisofs -iso-level 3 -R -J -V VEGOS-LIVE -partition_offset 16 \
     -append_partition 2 0xef /work/efiboot.img \
     -append_partition 3 0x0c /work/vegconfig.img -appended_part_as_gpt \
     -e --interval:appended_partition_2:all:: -no-emul-boot \

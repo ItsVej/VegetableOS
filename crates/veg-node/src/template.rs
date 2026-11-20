@@ -1,4 +1,5 @@
-//! Explicit local root import. `ensure` installs the hub's copy when this machine has none.
+//! Explicit local root import. `ensure` installs the copy shipped in the OS image, or the
+//! hub's copy on older images, then removes superseded template versions no workspace uses.
 //! The manifest is integrity evidence, not a release signature.
 use serde::Deserialize;
 use std::{
@@ -7,6 +8,7 @@ use std::{
     os::unix::fs::{OpenOptionsExt, PermissionsExt},
     path::Path,
 };
+use veg_common::template_store::IMAGE_STORE;
 
 #[derive(Deserialize)]
 struct Manifest {
@@ -23,31 +25,54 @@ pub(crate) fn import(directory: &Path) -> Result<(), String> {
     if crate::init::effective_uid()?.trim() != "0" {
         return Err("template import requires root".into());
     }
-    import_with(
-        directory,
-        Path::new("/var/tmp"),
-        Some(Path::new(store_path())),
-        |args| {
-            // Image imports can take minutes; the generic command runner's 30s limit is too short.
-            let mut command = std::process::Command::new("/usr/bin/timeout");
-            command.env_clear();
-            let status = crate::workspace::incus_environment(&mut command)
-                .args(["--signal=KILL", "600", "/usr/bin/incus"])
-                .args(args)
-                .env("PATH", "/usr/sbin:/usr/bin")
-                .stdin(std::process::Stdio::null())
-                .status()
-                .map_err(|_| "cannot run local Incus image import")?;
-            if status.success() {
-                Ok(())
-            } else {
-                Err(
-                    "local Incus image import failed; inspect the image store before retrying"
-                        .into(),
-                )
+    // The image copy is already the one this machine serves; never duplicate it under /var.
+    let publish = (!store_valid(Path::new(IMAGE_STORE))).then(|| Path::new(store_path()));
+    import_with(directory, Path::new("/var/tmp"), publish, |args| {
+        // An interrupted earlier import can leave the image without its alias; Incus then
+        // refuses the same fingerprint again. Re-alias that exact image instead.
+        if let [_, _, metadata, disk, ..] = args {
+            let fingerprint = incus_fingerprint(Path::new(metadata), Path::new(disk))?;
+            if crate::incus::api("GET", &format!("/images/{fingerprint}"), None, true)?.is_some() {
+                let alias =
+                    serde_json::json!({"name": crate::workspace::TEMPLATE, "target": fingerprint});
+                return crate::incus::api("POST", "/images/aliases", Some(&alias), false)
+                    .map(|_| ());
             }
-        },
-    )
+        }
+        // Image imports can take minutes; the generic command runner's 30s limit is too short.
+        let mut command = std::process::Command::new("/usr/bin/timeout");
+        command.env_clear();
+        let status = crate::workspace::incus_environment(&mut command)
+            .args(["--signal=KILL", "600", "/usr/bin/incus"])
+            .args(args)
+            .env("PATH", "/usr/sbin:/usr/bin")
+            .stdin(std::process::Stdio::null())
+            .status()
+            .map_err(|_| "cannot run local Incus image import")?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err("local Incus image import failed; inspect the image store before retrying".into())
+        }
+    })
+}
+/// Incus fingerprints a split image as SHA-256 over the metadata archive, then the disk.
+fn incus_fingerprint(metadata: &Path, disk: &Path) -> Result<String, String> {
+    let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+    let mut buffer = vec![0; 1 << 20];
+    for path in [metadata, disk] {
+        let mut file = open_nofollow(path)?;
+        loop {
+            let n = file
+                .read(&mut buffer)
+                .map_err(|_| "cannot read template artifact")?;
+            if n == 0 {
+                break;
+            }
+            digest.update(&buffer[..n]);
+        }
+    }
+    Ok(veg_common::identity::hex(digest.finish().as_ref()))
 }
 fn import_with(
     directory: &Path,
@@ -324,6 +349,8 @@ fn record_export(store: &Path, partial: &Path) -> Result<(), String> {
     if !status.success() {
         return Err("versioned template is not imported".into());
     }
+    // Incus names exports by fingerprint; the store uses the closed alias names.
+    name_export(partial)?;
     let mut artifacts = Vec::new();
     for part in ["metadata", "disk"] {
         let name = veg_common::template_store::part_file(part).ok_or("unknown template part")?;
@@ -340,6 +367,34 @@ fn record_export(store: &Path, partial: &Path) -> Result<(), String> {
     fs::write(partial.join("artifacts.json"), &manifest)
         .map_err(|_| "cannot record template store")?;
     swap_in(store, partial)
+}
+/// Rename Incus's `meta-<fp>.tar.xz` and `<fp>.qcow2` export to the alias file names.
+fn name_export(dir: &Path) -> Result<(), String> {
+    let mut metadata = None;
+    let mut disk = None;
+    for entry in fs::read_dir(dir).map_err(|_| "cannot read template export")? {
+        let entry = entry.map_err(|_| "cannot read template export")?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let slot = if name.starts_with("meta-") && name.ends_with(".tar.xz") {
+            &mut metadata
+        } else if Path::new(&name)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("qcow2"))
+        {
+            &mut disk
+        } else {
+            return Err("unexpected file in template export".into());
+        };
+        if slot.replace(entry.path()).is_some() {
+            return Err("unexpected file in template export".into());
+        }
+    }
+    for (part, source) in [("metadata", metadata), ("disk", disk)] {
+        let source = source.ok_or("incomplete template export")?;
+        let name = veg_common::template_store::part_file(part).ok_or("unknown template part")?;
+        fs::rename(source, dir.join(name)).map_err(|_| "cannot name template export")?;
+    }
+    Ok(())
 }
 fn download_store(store: &Path) -> Result<(), String> {
     let partial = store.with_file_name("workspace-template.partial");
@@ -376,16 +431,21 @@ fn save_download(store: &Path, partial: &Path) -> Result<(), String> {
 fn ensure_with(
     alias_present: bool,
     store: &Path,
+    image: &Path,
     hub: bool,
     export: impl FnOnce(&Path) -> Result<(), String>,
     download: impl FnOnce(&Path) -> Result<(), String>,
     import_dir: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
-    if hub && !store_valid(store) {
+    let bundled = store_valid(image);
+    if hub && !bundled && !store_valid(store) {
         export(store)?;
     }
     if alias_present {
         return Ok(());
+    }
+    if bundled {
+        return import_dir(image);
     }
     if store_valid(store) {
         return import_dir(store);
@@ -420,13 +480,78 @@ pub(crate) fn ensure() -> Result<(), String> {
     }
     let _lock = lock_install()?;
     let store = Path::new(store_path());
+    let image = Path::new(IMAGE_STORE);
     let hub = hub_role();
     let present = crate::workspace::template_fingerprint().is_ok();
-    ensure_with(present, store, hub, export_alias, download_store, import)?;
-    if hub && store_valid(store) {
+    ensure_with(
+        present,
+        store,
+        image,
+        hub,
+        export_alias,
+        download_store,
+        import,
+    )?;
+    if store_valid(image) {
+        // One copy per machine: the image copy replaces an earlier download. The hub keeps
+        // its /var store, which a rolled-back OS without the image copy still serves.
+        if !hub && store.exists() {
+            fs::remove_dir_all(store).map_err(|_| "cannot remove the superseded template store")?;
+        }
+    } else if hub && store_valid(store) {
         share_with_hub(store)?;
     }
+    let current = crate::workspace::template_fingerprint()?;
+    for removed in prune(&current, |method, path| {
+        crate::incus::api(method, path, None, false)
+    })? {
+        println!("TEMPLATE-PRUNED: {removed}");
+    }
     Ok(())
+}
+/// Delete older VegetableOS template versions that no workspace is based on.
+/// Only toolkit images whose every alias is a strictly older `ubuntu-26.04-*` version are
+/// candidates; the current and any newer (staged) version always stay.
+fn prune(
+    current: &str,
+    mut api: impl FnMut(&str, &str) -> Result<Option<serde_json::Value>, String>,
+) -> Result<Vec<String>, String> {
+    let instances = api("GET", "/instances?recursion=1&all-projects=true")?
+        .ok_or("workspace inventory missing")?;
+    let instances = instances.as_array().ok_or("invalid workspace inventory")?;
+    let in_use = |fingerprint: &str| {
+        instances.iter().any(|instance| {
+            instance["config"]["volatile.base_image"] == fingerprint
+                || instance["expanded_config"]["volatile.base_image"] == fingerprint
+        })
+    };
+    let images = api("GET", "/images?recursion=1")?.ok_or("image inventory missing")?;
+    let mut removed = Vec::new();
+    for image in images.as_array().ok_or("invalid image inventory")? {
+        let Some(fingerprint) = image["fingerprint"].as_str() else {
+            continue;
+        };
+        let aliases: Vec<&str> = image["aliases"]
+            .as_array()
+            .map(|list| list.iter().filter_map(|a| a["name"].as_str()).collect())
+            .unwrap_or_default();
+        let ours = image["properties"]["variant"] == "vegetableos-toolkit"
+            && !aliases.is_empty()
+            && aliases.iter().all(|alias| {
+                crate::workspace::upgrade_direction(alias).is_ok_and(|d| d == "upgrade")
+            });
+        if fingerprint == current
+            || fingerprint.len() != 64
+            || !fingerprint.bytes().all(|b| b.is_ascii_hexdigit())
+            || !ours
+            || in_use(fingerprint)
+        {
+            continue;
+        }
+        api("DELETE", &format!("/images/{fingerprint}"))?;
+        removed.push(aliases.join(","));
+    }
+    Ok(removed)
 }
 const TEMPLATE_UNIT: &str = "vegetableos-workspace-template.service";
 #[cfg_attr(test, allow(dead_code))]
@@ -638,10 +763,12 @@ mod tests {
     fn ensure_uses_the_local_store_before_asking_the_hub() {
         let root = tempfile::tempdir().unwrap();
         let store = root.path().join("workspace-template");
+        let image = root.path().join("image");
         assert_eq!(
             ensure_with(
                 false,
                 &store,
+                &image,
                 true,
                 |_| Err("versioned template is not imported".into()),
                 |_| panic!("hub download"),
@@ -653,6 +780,7 @@ mod tests {
             ensure_with(
                 true,
                 &store,
+                &image,
                 false,
                 |_| panic!("export"),
                 |_| panic!("download"),
@@ -665,6 +793,7 @@ mod tests {
         ensure_with(
             false,
             &store,
+            &image,
             true,
             |_| panic!("export"),
             |_| panic!("download"),
@@ -680,6 +809,7 @@ mod tests {
         ensure_with(
             true,
             &store,
+            &image,
             true,
             |path| {
                 exported = true;
@@ -695,6 +825,7 @@ mod tests {
         ensure_with(
             false,
             &store,
+            &image,
             false,
             |_| panic!("export"),
             |path| {
@@ -708,6 +839,99 @@ mod tests {
         )
         .unwrap();
         assert!(!kick());
+    }
+    #[test]
+    fn ensure_prefers_the_image_copy_over_export_and_download() {
+        let root = tempfile::tempdir().unwrap();
+        let store = root.path().join("workspace-template");
+        let image = root.path().join("image");
+        write_store(&image);
+        for hub in [true, false] {
+            let mut imported = None;
+            ensure_with(
+                false,
+                &store,
+                &image,
+                hub,
+                |_| panic!("export"),
+                |_| panic!("download"),
+                |path| {
+                    imported = Some(path.to_owned());
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(imported.unwrap(), image);
+        }
+        // The hub with an image copy never exports a second copy to /var.
+        ensure_with(
+            true,
+            &store,
+            &image,
+            true,
+            |_| panic!("export"),
+            |_| panic!("download"),
+            |_| panic!("import"),
+        )
+        .unwrap();
+        assert!(!store.exists());
+    }
+    #[test]
+    fn export_is_renamed_to_alias_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let fp = "a".repeat(64);
+        fs::write(dir.path().join(format!("meta-{fp}.tar.xz")), b"meta").unwrap();
+        fs::write(dir.path().join(format!("{fp}.qcow2")), b"disk").unwrap();
+        name_export(dir.path()).unwrap();
+        for part in ["metadata", "disk"] {
+            let name = veg_common::template_store::part_file(part).unwrap();
+            assert!(dir.path().join(name).is_file());
+        }
+        fs::write(dir.path().join("extra"), b"x").unwrap();
+        assert!(name_export(dir.path()).is_err());
+        let empty = tempfile::tempdir().unwrap();
+        assert_eq!(
+            name_export(empty.path()),
+            Err("incomplete template export".into())
+        );
+    }
+    #[test]
+    fn prune_keeps_current_used_and_foreign_images() {
+        let fp = |c: char| c.to_string().repeat(64);
+        let image = |c: char, alias: &str, variant: &str| {
+            serde_json::json!({
+                "fingerprint": fp(c),
+                "aliases": [{"name": alias}],
+                "properties": {"variant": variant}
+            })
+        };
+        let images = serde_json::json!([
+            image('a', crate::workspace::TEMPLATE, "vegetableos-toolkit"),
+            image('b', "ubuntu-26.04-3.6.0", "vegetableos-toolkit"),
+            image('c', "ubuntu-26.04-3.2.0", "vegetableos-toolkit"),
+            image('d', "ubuntu-26.04-custom", "other"),
+            {"fingerprint": fp('e'), "aliases": [], "properties": {"variant": "vegetableos-toolkit"}},
+            image('f', "ubuntu-26.04-3.1.0", "vegetableos-toolkit"),
+            image('g', "ubuntu-26.04-3.7.0", "vegetableos-toolkit"),
+            image('h', "ubuntu-26.04-03.1.0", "vegetableos-toolkit"),
+        ]);
+        let instances = serde_json::json!([
+            {"name": "ws-a", "config": {"volatile.base_image": fp('b')}},
+            {"name": "ws-b", "config": {}, "expanded_config": {"volatile.base_image": fp('f')}}
+        ]);
+        let mut deleted = Vec::new();
+        let removed = prune(&fp('z'), |method, path| match (method, path) {
+            ("GET", "/instances?recursion=1&all-projects=true") => Ok(Some(instances.clone())),
+            ("GET", "/images?recursion=1") => Ok(Some(images.clone())),
+            ("DELETE", path) => {
+                deleted.push(path.to_owned());
+                Ok(None)
+            }
+            other => panic!("unexpected {other:?}"),
+        })
+        .unwrap();
+        assert_eq!(deleted, [format!("/images/{}", fp('c'))]);
+        assert_eq!(removed, ["ubuntu-26.04-3.2.0"]);
     }
     #[test]
     fn import_publishes_the_store_before_incus_runs() {

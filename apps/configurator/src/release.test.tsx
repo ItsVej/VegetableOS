@@ -123,7 +123,7 @@ it.each([
   [2_541_252_608, "Release signature refused"],
   [MAX_ISO_SIZE, "Release signature refused"],
   [MAX_ISO_SIZE + 1, "Invalid release manifest"],
-])("accepts ISO size %i up to the 4 GiB cap", async (size, error) => {
+])("accepts ISO size %i up to the 8 GiB cap", async (size, error) => {
   // A size the format accepts reaches the signature check; one over the cap is refused first.
   const m = JSON.parse(await fixture("good.json").text());
   m.iso.size = size;
