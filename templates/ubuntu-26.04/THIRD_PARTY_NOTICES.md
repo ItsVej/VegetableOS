@@ -91,7 +91,7 @@ Node/npm and Rust also retain their installed distribution notices.
 | sops | 3.13.3 | MPL-2.0 | [source](https://github.com/getsops/sops) |
 | age | 1.2.1 | BSD-3-Clause | [source](https://github.com/FiloSottile/age) |
 | playwright | 1.60.0 | Apache-2.0 | [source](https://github.com/microsoft/playwright/tree/v1.60.0) |
-| brave | 1.98.62 | MPL-2.0 | [source](https://github.com/brave/brave-browser) |
+| brave | 1.100.58 | MPL-2.0 | [source](https://github.com/brave/brave-browser) |
 | poppler-utils | 26.01.0 | GPL-2.0-or-later | [source](https://poppler.freedesktop.org/) |
 | pandoc | 3.7.0.2 | GPL-2.0-or-later | [source](https://pandoc.org/) |
 | tesseract | 5.5.0 | Apache-2.0 | [source](https://github.com/tesseract-ocr/tesseract) |

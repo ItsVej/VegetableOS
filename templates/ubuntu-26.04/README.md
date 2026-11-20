@@ -310,7 +310,7 @@ checksum-locked npm release tarballs into `/usr/local/lib/node_modules`.
 any directory; a project's nearer `node_modules` takes normal precedence.
 No npm lifecycle script or browser installer runs during assembly.
 
-Brave stable **1.98.62**, bundling Chromium **156.0.8078.74**, replaces both
+Brave stable **1.100.58**, bundling Chromium **158.0.8127.42**, replaces both
 Google Chrome for Testing and Google's chrome-headless-shell (founder decision
 2026-10-31). The signed package changelog dates it to **2026-10-28**; the next
 stable package, 1.98.63, dates to October 30, after the October 29 cutoff.
@@ -319,7 +319,7 @@ in their `Last-Modified` headers.
 Playwright **1.60.0** remains unchanged: the offline suite exercises its CDP
 compatibility against Brave rather than requiring matching Chromium versions.
 Brave's version command combines Chromium's major and Brave's release as
-`156.1.98.62`; its stable-channel label is blank. The inventory pins that format.
+`158.1.100.58`; its stable-channel label is blank. The inventory pins that format.
 
 `downloads.json` locks the official Brave apt signing key, signed InRelease,
 Packages index and versioned amd64 deb by SHA-256. Every offline assembly

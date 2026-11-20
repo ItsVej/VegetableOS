@@ -113,7 +113,7 @@ async function verifySandbox(browser) {
         console.log(
           `TEMPLATE-BROWSER-RENDER PASS: ${channel || "default"} local DOM and PNG ${fs.statSync(screenshot).size} bytes`,
         );
-        assert(["156.0.8078.74", "156.1.98.62"].includes(browser.version()), browser.version());
+        assert(["158.0.8127.42", "158.1.100.58"].includes(browser.version()), browser.version());
         const processInfo = await verifySandbox(browser);
         const inspection = process.argv.find((arg) => arg.startsWith("--inspection-dir="));
         if (inspection) {

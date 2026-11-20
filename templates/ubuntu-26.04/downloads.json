@@ -3860,22 +3860,22 @@
     {
       "name": "brave-InRelease",
       "url": "https://brave-browser-apt-release.s3.brave.com/dists/stable/InRelease",
-      "sha256": "558e75bfa538bbfba145ec72a2a73ba70711bdba23d8b4da716c38800a450e97"
+      "sha256": "b0e4fe0ef5dc7d986a0c79b6e0c25bc24fe3708bc30459b75bd870c6d7be0898"
     },
     {
       "name": "brave-Packages",
       "url": "https://brave-browser-apt-release.s3.brave.com/dists/stable/main/binary-amd64/Packages",
-      "sha256": "e2df99b1de1fcfbecb1cab9137d7fc0dc51ab49b750e4870ce66c3b1e4e903c9"
+      "sha256": "ce8f958d573d51cd473112f7db5b5a8f99e64392fa0df86a57b5445a3d312bb1"
     },
     {
-      "name": "brave-browser_1.98.62_amd64.deb",
-      "url": "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_1.98.62_amd64.deb",
-      "sha256": "fb2b6c767726db2b562d766198618bc29a590e98f82996ade2a3a29153b555c1",
+      "name": "brave-browser_1.100.58_amd64.deb",
+      "url": "https://brave-browser-apt-release.s3.brave.com/pool/main/b/brave-browser/brave-browser_1.100.58_amd64.deb",
+      "sha256": "2d9d1e664efd60343c77324c836be402cbe57ce12549975584dfa7d073f156a5",
       "browser": "brave",
-      "version": "1.98.62",
-      "chromium_version": "156.0.8078.74",
+      "version": "1.100.58",
+      "chromium_version": "158.0.8127.42",
       "provides": {
-        "brave": "1.98.62"
+        "brave": "1.100.58"
       }
     },
     {
