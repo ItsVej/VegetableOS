@@ -136,6 +136,13 @@ RUN --mount=type=bind,from=cloudflared,target=/mnt/cloudflared \
     # and the container marker, remove everything else in /run.
     && find /run -mindepth 1 -maxdepth 1 ! -name systemd ! -name .containerenv -exec rm -rf {} + \
     && find /run/systemd -mindepth 1 -maxdepth 1 ! -name resolve -exec rm -rf {} +
+# Incus 6.23 reads raw OVMF images. Fedora's 2 MiB build lacks TPM 2.0.
+# Keep both names so Incus can select the firmware matching an existing VM's NVRAM.
+# Convert only the Secure Boot pair so new Ubuntu workspaces keep the generic firmware.
+RUN for part in CODE VARS; do \
+      firmware="/usr/share/edk2/ovmf/OVMF_${part}_4M.secboot"; \
+      qemu-img convert -f qcow2 -O raw "$firmware.qcow2" "$firmware.fd" || exit 1; \
+    done
 RUN --mount=type=bind,from=cliproxyapi,target=/mnt/cliproxyapi \
     tar -xzf /mnt/cliproxyapi/cliproxyapi.tar.gz -C /usr/libexec cli-proxy-api \
     && chmod 0755 /usr/libexec/cli-proxy-api
