@@ -202,15 +202,19 @@ fn regular_len(path: &Path) -> Option<u64> {
     meta.is_file().then_some(meta.len())
 }
 fn store_valid(dir: &Path) -> bool {
-    let Ok(bytes) = fs::read(dir.join("artifacts.json")) else {
-        return false;
-    };
-    let Ok(index) = veg_common::template_store::parse(&bytes) else {
-        return false;
-    };
-    index.artifacts.iter().all(|artifact| {
-        regular_len(&dir.join(&artifact.file)).is_some_and(|len| len == artifact.size_bytes)
-    })
+    store_check(dir).is_ok()
+}
+fn store_check(dir: &Path) -> Result<(), String> {
+    let bytes = fs::read(dir.join("artifacts.json"))
+        .map_err(|error| format!("cannot read artifacts.json: {error}"))?;
+    let index = veg_common::template_store::parse(&bytes)?;
+    for artifact in &index.artifacts {
+        let len = regular_len(&dir.join(&artifact.file));
+        if len != Some(artifact.size_bytes) {
+            return Err(format!("{} has length {len:?}", artifact.file));
+        }
+    }
+    Ok(())
 }
 fn hash_file(path: &Path) -> Result<(u64, String), String> {
     let mut file = open_nofollow(path)?;
@@ -438,7 +442,15 @@ fn ensure_with(
     import_dir: impl FnOnce(&Path) -> Result<(), String>,
 ) -> Result<(), String> {
     let bundled = store_valid(image);
-    if hub && !bundled && !store_valid(store) {
+    // A shipped copy that fails its check is reported, never replaced by a second /var copy.
+    let shipped = bundled || image.join("artifacts.json").exists();
+    if !bundled && shipped {
+        eprintln!(
+            "TEMPLATE-IMAGE-COPY-UNUSABLE: {}",
+            store_check(image).err().unwrap_or_default()
+        );
+    }
+    if hub && !shipped && !store_valid(store) {
         export(store)?;
     }
     if alias_present {
