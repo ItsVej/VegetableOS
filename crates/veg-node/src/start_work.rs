@@ -1384,6 +1384,13 @@ fn whole_record_binds_sizes_validates_and_blocks_second_workspace() {
     let mut vm = crate::workspace::desired("demo");
     vm["expanded_config"]["limits.cpu"] = json!("15");
     vm["expanded_config"]["limits.memory"] = json!("27GiB");
+    // A whole-machine root takes the same allocation; an older 15 GiB root asks for upgrade.
+    assert!(
+        crate::workspace::validate_instance(&vm, "demo")
+            .unwrap_err()
+            .contains("root disk needs growth")
+    );
+    vm["expanded_devices"]["root"]["size"] = json!("2000GiB");
     assert!(crate::workspace::validate_instance(&vm, "demo").is_ok());
     vm["expanded_config"]["limits.cpu"] = json!("14");
     assert!(crate::workspace::validate_instance(&vm, "demo").is_err());
