@@ -8,10 +8,10 @@ const script = readFileSync(new URL("../templates/ubuntu-26.04/t3-login.sh", imp
 test("guest login runs as a bounded systemd user unit and preserves failure status", () => {
   const root = mkdtempSync(join(tmpdir(), "veg-t3-"));
   try {
-    mkdirSync(join(root, ".t3/runtime/versions/0.1.6"), { recursive: true });
+    mkdirSync(join(root, ".t3/runtime/versions/0.1.11"), { recursive: true });
     writeFileSync(join(root, ".t3/service.env"), "NODE_USE_ENV_PROXY=1\n");
-    writeFileSync(join(root, ".t3/runtime/versions/0.1.6/.install-complete"), "0.1.6\n");
-    const binary = join(root, ".t3/runtime/versions/0.1.6/t3");
+    writeFileSync(join(root, ".t3/runtime/versions/0.1.11/.install-complete"), "0.1.11\n");
+    const binary = join(root, ".t3/runtime/versions/0.1.11/t3");
     const body = script
       .slice(script.indexOf("/bin/bash -ec '") + 15, script.lastIndexOf("'"))
       .replaceAll("/home/ubuntu", root)
@@ -37,10 +37,10 @@ test("guest login runs as a bounded systemd user unit and preserves failure stat
 test("up failure tails only this attempt, bounds diagnostics and preserves exit status", () => {
   const root = mkdtempSync(join(tmpdir(), "veg-t3-log-"));
   try {
-    mkdirSync(join(root, ".t3/runtime/versions/0.1.6"), { recursive: true });
+    mkdirSync(join(root, ".t3/runtime/versions/0.1.11"), { recursive: true });
     mkdirSync(join(root, ".t3/userdata/logs"), { recursive: true });
     writeFileSync(join(root, ".t3/service.env"), "");
-    const binary = join(root, ".t3/runtime/versions/0.1.6/t3");
+    const binary = join(root, ".t3/runtime/versions/0.1.11/t3");
     const log = join(root, ".t3/userdata/logs/boot-service.log");
     const body = script
       .slice(script.indexOf("/bin/bash -ec '") + 15, script.lastIndexOf("'"))

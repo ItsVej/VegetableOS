@@ -2,8 +2,8 @@
 # Appended to the full egress suite in its fresh disposable node/workspace.
 set -euo pipefail
 policy="/etc/vegetableos/egress/ubuntu-26.04-$version.json"
-# egress.sh restored the production 3.6.1 policy; catalog installation cannot alter it.
-[[ $version == 3.6.1 ]]
+# egress.sh restored the production 3.6.2 policy; catalog installation cannot alter it.
+[[ $version == 3.6.2 ]]
 before=$(sha256sum "$policy")
 nft_before=$(nft -s list ruleset | sha256sum)
 # Prove this is a catalog install, even when the default template includes Codex.
@@ -14,7 +14,7 @@ pin=$(cat /run/workspace-input/recipe.sha256)
 veg-node recipe-stage /run/workspace-input/recipe-input "$pin" /run/verified-codex
 incus file push -r /run/verified-codex ws-alpha/run/
 incus exec ws-alpha -- python3 /run/verified-codex/install.py
-[[ $(incus exec ws-alpha -- codex --version) == 'codex-cli 0.166.0' ]]
+[[ $(incus exec ws-alpha -- codex --version) == 'codex-cli 0.171.0' ]]
 for args in login 'exec -c model_provider=openai'; do
     if out=$(incus exec ws-alpha -- codex $args 2>&1); then
         echo "Codex unexpectedly accepted: $args" >&2

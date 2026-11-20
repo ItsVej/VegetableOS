@@ -171,7 +171,7 @@ fn missing_runtime_delivers_once_and_present_runtime_skips() {
                         data["script"]
                             .as_str()
                             .unwrap()
-                            .contains("dest=\"$base/0.1.6\"")
+                            .contains("dest=\"$base/0.1.11\"")
                     );
                     assert!(
                         data["script"]
@@ -314,8 +314,8 @@ fn cache_refuses_bad_download_repairs_corruption_and_reverifies_cache_hits() {
         )
         .is_err()
     );
-    assert!(!dir.join("0.1.6.tar.gz").exists());
-    fs::write(dir.join("0.1.6.tar.gz"), "corrupt").unwrap();
+    assert!(!dir.join("0.1.11.tar.gz").exists());
+    fs::write(dir.join("0.1.11.tar.gz"), "corrupt").unwrap();
     let downloads = std::cell::Cell::new(0);
     let checks = std::cell::Cell::new(0);
     for expected_downloads in [1, 1] {

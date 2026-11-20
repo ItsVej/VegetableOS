@@ -97,8 +97,12 @@ async function verifySandbox(browser) {
             assert(policies[key], `unrecognized policy ${key}`);
             assert.deepEqual(policies[key].value, value, JSON.stringify(policies[key]));
             assert(!policies[key].error, JSON.stringify(policies[key]));
-            assert.equal(policies[key].source, "platform", key);
-            assert.equal(policies[key].level, "mandatory", key);
+            assert.equal(policies[key].source, "platform", `${key} ${JSON.stringify(policies[key])}`);
+            // Chromium 158 reports the level as its enum (POLICY_LEVEL_MANDATORY = 1).
+            assert(
+              policies[key].level === "mandatory" || policies[key].level === 1,
+              `${key} ${JSON.stringify(policies[key])}`,
+            );
           }
           console.log(
             `TEMPLATE-BRAVE-POLICIES-LOADED PASS: ${Object.keys(expected).length} mandatory platform policies`,
@@ -113,7 +117,7 @@ async function verifySandbox(browser) {
         console.log(
           `TEMPLATE-BROWSER-RENDER PASS: ${channel || "default"} local DOM and PNG ${fs.statSync(screenshot).size} bytes`,
         );
-        assert(["156.0.8078.74", "156.1.98.62"].includes(browser.version()), browser.version());
+        assert(["158.0.8127.42", "158.1.100.58"].includes(browser.version()), browser.version());
         const processInfo = await verifySandbox(browser);
         const inspection = process.argv.find((arg) => arg.startsWith("--inspection-dir="));
         if (inspection) {

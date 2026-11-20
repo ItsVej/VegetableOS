@@ -10,8 +10,10 @@ import sys
 
 # Only CLIs provisioned by VegetableOS belong here. Codex and claudeAgent are
 # T3 defaults and need no entry. Future provisioned drivers need one row.
-PROVIDERS = (("opencode", "/usr/local/bin/opencode"), ("pi", "/usr/local/bin/pi"), ("grok", "/usr/local/bin/grok"), ("antigravity", "/usr/local/bin/agy_acp_server.par"), ("muse", "/usr/local/bin/muse"))
+PROVIDERS = (("opencode", "/usr/local/bin/opencode"), ("pi", "/usr/local/bin/pi"), ("grok", "/usr/local/bin/grok"), ("antigravity", "/usr/local/bin/agy"), ("muse", "/usr/local/bin/muse"))
 MAX_BYTES = 1024 * 1024
+# Values VegetableOS itself wrote earlier; an owner's own override is never replaced.
+SUPERSEDED = {"antigravity": {"/usr/local/bin/agy_acp_server.par"}}
 
 
 def directory(path):
@@ -61,6 +63,11 @@ def merge(home, providers=PROVIDERS):
         if not isinstance(instances, dict):
             raise ValueError("provider instances must be an object")
         changed = False
+        # T3 otherwise refetches provider compatibility ranges and offers CLI downloads;
+        # workspace CLIs are installed and updated natively. An owner choice stays.
+        if "enableProviderUpdateChecks" not in settings:
+            settings["enableProviderUpdateChecks"] = False
+            changed = True
         for driver in installed:
             entry = instances.setdefault(driver, {})
             if not isinstance(entry, dict):
@@ -72,14 +79,14 @@ def merge(home, providers=PROVIDERS):
             if entry.get("driver") != driver or entry.get("enabled") is not True:
                 entry.update(driver=driver, enabled=True)
                 changed = True
-            manual={"opencode":"/usr/local/bin/opencode","antigravity":"/usr/local/bin/agy_acp_server.par","muse":"/usr/local/bin/muse"}
+            manual={"opencode":"/usr/local/bin/opencode","antigravity":"/usr/local/bin/agy","muse":"/usr/local/bin/muse"}
             if driver in manual:
                 config = entry.setdefault("config", {})
                 if not isinstance(config, dict):
                     raise ValueError("provider configuration must be an object")
                 # The managed T3 cache otherwise takes precedence over PATH.
                 # Preserve an explicit owner binary override.
-                if "binaryPath" not in config:
+                if "binaryPath" not in config or config["binaryPath"] in SUPERSEDED.get(driver, ()):
                     config["binaryPath"] = manual[driver]
                     changed = True
         if not changed:

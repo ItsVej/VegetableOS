@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Exercise the local ACP auth adapter and its runtime location."""
+"""Exercise the agy launcher's ACP gateway adapter (T3 0.1.10+ runs `agy acp`)."""
 import importlib.util
 import io
 import json
@@ -15,9 +15,7 @@ def load(file):
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
     return module
 
-launch=load(HERE/'antigravity-launch.py')
-# The runtime and harness sit beside the launcher's real path, as T3 requires.
-assert launch.BINARY==str(HERE/'server.par') and launch.HARNESS==str(HERE/'localharness_external')
+launch=load(HERE/'agy-launch.py')
 with patch.dict(os.environ,{'AGY_LLM_GATEWAY_API_KEY':'vendor-secret','GOOGLE_API_KEY':'vendor-secret','GEMINI_HOME':'vendor-secret','PYTHONPATH':'vendor-secret'},clear=True):
     env=launch.environment('fixture-capability','/private/profile')
     assert 'vendor-secret' not in str(env)
@@ -25,6 +23,23 @@ with patch.dict(os.environ,{'AGY_LLM_GATEWAY_API_KEY':'vendor-secret','GOOGLE_AP
     assert env['AGY_LLM_GATEWAY_URL']=='http://10.231.0.1:8444'
     assert env['AGY_LLM_GATEWAY_MODELS']=='gemini-3.8-flash-high'
     assert env['GEMINI_HOME']=='/private/profile'
+    assert env['AGY_CLI_DISABLE_AUTO_UPDATE']=='1' and env['AGY_ACP_ENABLE_GATEWAY_AUTH']=='1'
+    assert launch.environment('c','/p',gateway='http://127.0.0.1:4100')['AGY_LLM_GATEWAY_URL']=='http://127.0.0.1:4100'
+# T3 passes its private provider directory; the gateway profile sits inside it.
+with tempfile.TemporaryDirectory() as temporary:
+    args=['acp','--gemini-dir',temporary,'--app-data-dir','antigravity-acp']
+    profile=launch.gateway_profile(args)
+    assert profile==Path(temporary)/'vegetableos-gateway'
+    assert launch.acp_arguments(args,profile)==['acp','--gemini-dir',str(profile),'--app-data-dir','antigravity-acp']
+    assert launch.acp_arguments(['acp'],profile)==['acp','--gemini-dir',str(profile)]
+    try:
+        launch.gateway_profile(['acp','--gemini-dir'])
+        raise AssertionError('missing profile directory accepted')
+    except ValueError:
+        pass
+# agy accepts a plain-HTTP gateway only on loopback: the relay listens there.
+url=launch.loopback_gateway()
+assert url.startswith('http://127.0.0.1:') and int(url.rsplit(':',1)[1])>0
 with patch.object(launch.urllib.request, 'build_opener') as build:
     build.return_value.open.return_value.__enter__.return_value = io.BytesIO(json.dumps({'data':[{'id':'gemini-3.8-flash-high'},{'id':'gemini-future-4'},{'id':'claude-haiku-5-5'},{'id':'gpt-6.1-sol'},{'id':'grok-4.7'}]}).encode())
     models = launch.discover('fixture-capability')

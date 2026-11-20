@@ -29,7 +29,11 @@ KNOWN_COMMANDS = {'exec', 'e', 'review', 'resume', 'apply', 'a', 'mcp', 'complet
 
 def allowed_config(value):
     # Match only T3's serialized overrides, never general TOML configuration.
-    if value in ('features.plugins=false', 'features.apps=false'):
+    if value in ('features.plugins=false', 'features.apps=false', 'features.connectors=false',
+                 'features.codex_hooks=false', 'features.hooks=false', 'thread_unload_delay_secs=0'):
+        return True
+    # T3 0.1.11 also disables each undotted MCP server by name.
+    if re.fullmatch(r'mcp_servers\.[A-Za-z0-9_-]+\.enabled=false', value):
         return True
     if re.fullmatch(r'model_reasoning_effort="(minimal|none|low|medium|high|xhigh|max|ultra)"', value):
         return True

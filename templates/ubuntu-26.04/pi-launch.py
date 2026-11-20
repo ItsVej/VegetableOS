@@ -14,7 +14,7 @@ import shutil
 MODELS = ('gpt-6.1-sol', 'claude-sonnet-4-5-20250929')
 NODE = shutil.which('node') or '/home/ubuntu/.volta/tools/image/node/24.19.0/bin/node'
 BROKER_URL = 'http://10.231.0.1:8444'
-CLI = '/opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js'
+CLI = '/opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'
 
 
 def discover_models(token):

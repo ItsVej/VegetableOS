@@ -183,11 +183,11 @@ export function SshConnectionGuide({ workspaceName }: DesktopConnectionGuideProp
             </li>
             <li>
               <a
-                href="https://github.com/pingdotgg/t3code/releases/tag/v0.1.6"
+                href="https://github.com/pingdotgg/t3code/releases/tag/v0.1.11"
                 target="_blank"
                 rel="noreferrer"
               >
-                T3 Code Release v0.1.6
+                T3 Code Release v0.1.11
               </a>
             </li>
           </ul>

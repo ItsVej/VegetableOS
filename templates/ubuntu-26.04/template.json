@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "template": "ubuntu-26.04",
-  "version": "3.6.1",
+  "version": "3.6.2",
   "architecture": "x86_64",
   "source_date_epoch": 1793232000,
   "tools": [
@@ -800,12 +800,12 @@
     },
     {
       "name": "brave",
-      "version": "1.98.62",
+      "version": "1.100.58",
       "license": "MPL-2.0",
       "source_url": "https://github.com/brave/brave-browser",
-      "purpose": "Headless Brave (Chromium 156.0.8078.74) behind sandbox-enforcing launchers for default and channel Playwright launches; managed policies disable optional services and telemetry.",
+      "purpose": "Headless Brave (Chromium 158.0.8127.42) behind sandbox-enforcing launchers for default and channel Playwright launches; managed policies disable optional services and telemetry.",
       "command": ["brave-browser", "--version"],
-      "pattern": "^Brave Browser 156\\.1\\.98\\.62[ \\t]*$"
+      "pattern": "^Brave Browser 158\\.1\\.100\\.58[ \\t]*$"
     },
     {
       "name": "poppler-utils",
@@ -983,30 +983,30 @@
     },
     {
       "name": "codex",
-      "version": "0.166.0",
+      "version": "0.171.0",
       "purpose": "Task-scoped coding client using only the host broker Responses API.",
       "command": ["codex", "--version"],
-      "pattern": "^codex-cli 0\\.166\\.0$",
+      "pattern": "^codex-cli 0\\.171\\.0$",
       "license": "Apache-2.0",
-      "source_url": "https://github.com/openai/codex/tree/rust-v0.166.0"
+      "source_url": "https://github.com/openai/codex/tree/rust-v0.171.0"
     },
     {
       "name": "opencode",
-      "version": "2.2.5",
+      "version": "2.3.2",
       "purpose": "T3 Code workspace harness, fixed broker provider and tenant MCP.",
       "command": ["opencode", "--version"],
-      "pattern": "^opencode v2\\.2\\.5$",
+      "pattern": "^opencode v2\\.3\\.2$",
       "license": "MIT",
       "source_url": "https://github.com/anomalyco/opencode"
     },
     {
       "name": "pi",
-      "version": "0.84.1",
+      "version": "1.6.0",
       "license": "MIT",
-      "source_url": "https://github.com/earendil-works/pi/tree/v0.84.1",
+      "source_url": "https://github.com/earendil-works/pi/tree/v1.6.0",
       "purpose": "T3 Code RPC coding agent using the workspace broker capability only.",
       "command": ["pi", "--version"],
-      "pattern": "^0\\.84\\.1$"
+      "pattern": "^1\\.6\\.0$"
     }
   ],
   "hello_world": {

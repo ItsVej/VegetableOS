@@ -162,7 +162,7 @@ fn notices(definition: &str) -> Result<String, String> {
                    No Terraform code is linked, vendored or incorporated into VegetableOS source.\n\
                    This exception does not change the repository dependency licence policy. OpenTofu\n\
                    remains the default for new projects; Terraform use remains subject to its vendor terms.\n");
-    text.push_str("\n## Pi coding agent 0.84.1\n\nMIT; upstream: <https://github.com/earendil-works/pi/tree/v0.84.1>.\nAll 144 npm package locations, versions, licence declarations, SHA-512 integrity\nand SHA-256 pins are recorded in `downloads.json` and installed as\n`/usr/share/doc/vegetableos/pi/packages.json`. Complete upstream packages, including\nall licence, copyright and notice files, are retained under `/opt/pi/node_modules/`.\nThe repository JS licence allowlist applies to every entry without exceptions.\nNo npm lifecycle scripts execute; no proprietary CLI or account credential is\nbundled. See the template README for the broker-only launcher and live checks.\n");
+    text.push_str("\n## Pi coding agent 1.6.0\n\nMIT; upstream: <https://github.com/earendil-works/pi/tree/v1.6.0>.\nAll 123 npm package locations, versions, licence declarations, SHA-512 integrity\nand SHA-256 pins are recorded in `downloads.json` and installed as\n`/usr/share/doc/vegetableos/pi/packages.json`. Complete upstream packages, including\nall licence, copyright and notice files, are retained under `/opt/pi/node_modules/`.\nThe repository JS licence allowlist applies to every entry without exceptions.\nNo npm lifecycle scripts execute; no proprietary CLI or account credential is\nbundled. See the template README for the broker-only launcher and live checks.\n");
     Ok(text)
 }
 

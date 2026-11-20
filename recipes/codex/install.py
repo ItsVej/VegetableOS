@@ -6,7 +6,7 @@ import tarfile
 
 root = Path(sys.argv[1]) if len(sys.argv) == 2 else Path('/')
 source = Path(__file__).parent
-with tarfile.open(source / 'codex-0.166.0-linux-x64.tgz') as archive:
+with tarfile.open(source / 'codex-0.171.0-linux-x64.tgz') as archive:
     binaries = [m for m in archive if m.isfile() and Path(m.name).name == 'codex']
     assert len(binaries) == 1, 'expected exactly one Codex binary'
     target = root / 'usr/local/libexec/codex'

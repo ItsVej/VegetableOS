@@ -442,7 +442,7 @@ mod tests {
         // Mixing include_bytes! with runtime reads races checkout/rebase edits.
         let pin = include_str!("../../../recipes/codex/manifest.sha256");
         let m = parse(CODEX, pin.trim()).unwrap();
-        assert_eq!(m.version, "0.166.0");
+        assert_eq!(m.version, "0.171.0");
         let local: BTreeMap<&str, &[u8]> = BTreeMap::from([
             (
                 "codex-launch.py",

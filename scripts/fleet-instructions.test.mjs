@@ -36,7 +36,7 @@ test("guest instructions preserve builtins, install every CLI, repeat, remove an
     mkdirSync(join(root, "usr/share/vegetableos"), { recursive: true });
     writeFileSync(join(root, "usr/share/vegetableos/AGENTS.md"), "BUILTIN SAFETY");
     mkdirSync(join(root, "usr/local/bin"), { recursive: true });
-    for (const name of ["codex", "claude", "opencode", "grok", "agy_acp_server.par", "muse", "pi"])
+    for (const name of ["codex", "claude", "opencode", "grok", "agy", "muse", "pi"])
       writeFileSync(join(root, "usr/local/bin", name), "");
     const config = {
       agents: "OWNER GUIDANCE",

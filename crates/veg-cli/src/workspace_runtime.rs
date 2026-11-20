@@ -28,7 +28,10 @@ pub fn install(config: &Path, project: &str) -> Result<(), String> {
         );
     }
     let archive = tempfile::NamedTempFile::new().map_err(|e| e.to_string())?;
-    eprintln!("Fetching pinned T3 Code 0.1.6 on this computer (no guest download)…");
+    eprintln!(
+        "Fetching pinned T3 Code {} on this computer (no guest download)…",
+        veg_common::t3_runtime::VERSION
+    );
     let status = Command::new("curl")
         .args([
             "--fail",
@@ -87,7 +90,7 @@ mod tests {
         let source = home.path().join("release");
         std::fs::create_dir(&source).unwrap();
         let binary = source.join("t3");
-        std::fs::write(&binary, "#!/bin/sh\nprintf '0.1.6\\n'\n").unwrap();
+        std::fs::write(&binary, "#!/bin/sh\nprintf '0.1.11\\n'\n").unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o755)).unwrap();
         let archive = home.path().join("release.tar.gz");
         assert!(
@@ -110,10 +113,10 @@ mod tests {
                 .unwrap()
         };
         assert!(run().success());
-        let dest = home.path().join(".t3/runtime/versions/0.1.6");
+        let dest = home.path().join(".t3/runtime/versions/0.1.11");
         assert_eq!(
             std::fs::read_to_string(dest.join(".install-complete")).unwrap(),
-            "0.1.6\n"
+            "0.1.11\n"
         );
         std::fs::write(dest.join("owner-state"), "keep").unwrap();
         assert!(run().success());

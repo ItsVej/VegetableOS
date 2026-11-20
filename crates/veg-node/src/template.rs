@@ -785,7 +785,7 @@ mod tests {
             .collect();
         fs::write(
             dir.join("artifacts.json"),
-            serde_json::json!({"template_version":"3.6.1","artifacts":artifacts}).to_string(),
+            serde_json::json!({"template_version":"3.6.2","artifacts":artifacts}).to_string(),
         )
         .unwrap();
     }

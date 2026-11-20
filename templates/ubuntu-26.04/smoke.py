@@ -99,20 +99,15 @@ for tool in manifest['tools']:
         if installed != tool['package_version']:
             errors.append((tool['name'], 'package revision', installed))
     if tool['name'] in ('codex', 'opencode'):
-        # The recipe launcher requires task runtime even for --version. Prove
-        # refusal first, then supply only a disposable synthetic task token.
-        missing = login(tool['command'])
-        assert (missing.returncode, missing.stdout, missing.stderr) == (1, '', 'Task token unavailable; start the task through the node\n')
-        token_path = pathlib.Path('/run/veg-task-token')
-        fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            with os.fdopen(fd, 'w') as token:
-                os.fchown(token.fileno(), 1000, 1000)
-                token.write('synthetic-template-task-token')
-            result = login(tool['command'])
-        finally:
-            token_path.unlink()
-        print(f'TEMPLATE-{tool["name"].upper()}-TASK PASS: missing runtime refused; synthetic task runtime supplied only for version probe', flush=True)
+        # Maintenance commands (--version, --help, update/upgrade) run the native
+        # binary directly (decision 79). Real work still needs the node's task
+        # token: prove that refusal, then probe the version without any token.
+        work = ['codex', 'exec', '--skip-git-repo-check', '-'] if tool['name'] == 'codex' else ['opencode', 'run', 'probe']
+        missing = login(work)
+        assert (missing.returncode, missing.stdout, missing.stderr) == (1, '', 'Task token unavailable; start the task through the node\n'), (tool['name'], missing.returncode, missing.stderr[-200:])
+        assert not pathlib.Path('/run/veg-task-token').exists()
+        result = login(tool['command'])
+        print(f'TEMPLATE-{tool["name"].upper()}-TASK PASS: work without a task token refused; version probe needs none', flush=True)
     else:
         result = login(tool['command'])
     output = result.stdout + result.stderr
@@ -480,13 +475,13 @@ release_bins = {(pathlib.Path('/usr/local/bin') / t['name']).resolve()
                 for t in manifest['tools'] if 'package' not in t}
 release_bins.add(pathlib.Path(real_browser))
 release_bins.add(pathlib.Path('/opt/brave.com/brave/chrome_crashpad_handler'))
-release_bins.update(pathlib.Path('/usr/local/libexec') / name for name in ('terraform', 'tofu', 'sops', 'trivy'))
+release_bins.update(pathlib.Path('/usr/local/libexec') / name for name in ('terraform', 'tofu', 'sops', 'trivy', 'opencode'))
 # Exact public upstream bytes only; provenance and extracted-member digests
 # are committed alongside the bench scanner. Modified files use the normal scan.
 public_references = {row['path']: row['sha256'] for row in json.loads(
     pathlib.Path('/run/public-credential-artifacts.json').read_text())}
 # Public Brave resources: exemptions require exact verified package bytes.
-public_references.update({'/opt/brave.com/brave/libvk_swiftshader.so': 'fe223029200bdafad59b4313903797c39d62d3239f4736e2047a24358949f9b3', '/opt/brave.com/brave/libvulkan.so.1': '51f3b10270214f9a51ce99f9842a398fbcd8adf569e0f064d728f40657d0b861', '/opt/brave.com/brave/locales/de.pak': '9e379167adf77d4c59a942f815196c11c6cf453104b84de8b030f5539865330f', '/opt/brave.com/brave/locales/nb.pak': '4047b85ad3c6f11d3cd70bb3bf165620f37345b9fb3cf6ef95a343d87f1babc3', '/opt/brave.com/brave/locales/nl.pak': '5e932a0a6c7289f2b6803d6fa3eb157c408a1718efef43ef57f74355edf4b4e7'})
+public_references.update({'/opt/brave.com/brave/libvk_swiftshader.so': '88c41ca153ce54a589886c0c5bb37d7a5397b615e565a036c1790d890d9a6e90', '/opt/brave.com/brave/libvulkan.so.1': 'ff64f0e5aacb711a5932551c2476bbdaa4274e0ad4b9ff444fef3f26c5fe219c', '/opt/brave.com/brave/locales/de.pak': '9eb9a0fe703c1e5a0733d57593bd5055a7d4dc5997c97a277f9f0b3360c46046', '/opt/brave.com/brave/locales/nb.pak': '5a25ddaa84cfa41f49d47d8db3df09863fc8efec4e8f8049b4c8dbacd801f136', '/opt/brave.com/brave/locales/nl.pak': 'c256f6efc91116fb4ea95df65408a054d8047838ea676b9b16a2fe2f139dfb31'})
 secret = re.compile(rb'-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----|(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[A-Z0-9]{16})')
 credential_findings = []
 for directory in ('/etc', '/root', '/home', '/var/lib', '/opt', '/usr/local'):

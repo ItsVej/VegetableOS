@@ -1,6 +1,6 @@
 # Ubuntu 26.04 workspace template
 
-Version **3.6.1**, x86-64, complete core CLI, language/runtime, containers/infra/security,
+Version **3.6.2**, x86-64, complete core CLI, language/runtime, containers/infra/security,
 and browser/document/media/local CPU inference toolkit tiers (T2–T5).
 Codex and OpenCode are installed by default and use only the host broker and tenant MCP.
 
@@ -310,7 +310,7 @@ checksum-locked npm release tarballs into `/usr/local/lib/node_modules`.
 any directory; a project's nearer `node_modules` takes normal precedence.
 No npm lifecycle script or browser installer runs during assembly.
 
-Brave stable **1.98.62**, bundling Chromium **156.0.8078.74**, replaces both
+Brave stable **1.100.58**, bundling Chromium **158.0.8127.42**, replaces both
 Google Chrome for Testing and Google's chrome-headless-shell (founder decision
 2026-10-31). The signed package changelog dates it to **2026-10-28**; the next
 stable package, 1.98.63, dates to October 30, after the October 29 cutoff.
@@ -319,7 +319,7 @@ in their `Last-Modified` headers.
 Playwright **1.60.0** remains unchanged: the offline suite exercises its CDP
 compatibility against Brave rather than requiring matching Chromium versions.
 Brave's version command combines Chromium's major and Brave's release as
-`156.1.98.62`; its stable-channel label is blank. The inventory pins that format.
+`158.1.100.58`; its stable-channel label is blank. The inventory pins that format.
 
 `downloads.json` locks the official Brave apt signing key, signed InRelease,
 Packages index and versioned amd64 deb by SHA-256. Every offline assembly
@@ -470,12 +470,12 @@ offline; inference quality/performance is not claimed without a model.
 
 ## Artifacts and reproducibility
 
-Outputs are `target/template/ubuntu-26.04-3.6.1.qcow2` and the corresponding
+Outputs are `target/template/ubuntu-26.04-3.6.2.qcow2` and the corresponding
 `.metadata.tar.xz`. Import both, with metadata first:
 
 ```sh
-incus image import target/template/ubuntu-26.04-3.6.1.metadata.tar.xz \
-  target/template/ubuntu-26.04-3.6.1.qcow2 --alias ubuntu-26.04-3.6.1
+incus image import target/template/ubuntu-26.04-3.6.2.metadata.tar.xz \
+  target/template/ubuntu-26.04-3.6.2.qcow2 --alias ubuntu-26.04-3.6.2
 ```
 
 Incus metadata records the version, architecture and fixed creation epoch.
@@ -855,6 +855,20 @@ end the probe without a model call. It is separate from the normal gate because
 CI does not have the 144 downloaded template tarballs. Recorded output is in the
 review record and commit body.
 
+
+### T3 Code 0.1.11 and current CLIs (3.6.2)
+
+Template **3.6.2** moves the baked CLIs to Codex **0.171.0**, OpenCode **2.3.2**
+and Pi **1.6.0**, the versions T3 Code 0.1.11's model manifest rates as supported
+(it refuses Pi before 0.84.3). Pi 1.6.0 publishes no shrinkwrap; its
+dependency tree was resolved once with `npm install --package-lock-only
+--ignore-scripts` under the pinned Node 24.19.0, and `downloads.json` locks all
+**123** packages by registry URL, SHA-512 integrity and SHA-256, nested under
+Pi's own `node_modules` as before. Its entry point is now `dist/bundle/cli.js`.
+The Codex launcher also accepts T3 0.1.11's fixed overrides
+(`thread_unload_delay_secs=0`, `features.connectors`, `features.codex_hooks`,
+`features.hooks` and per-server `mcp_servers.NAME.enabled=false`), all disabling.
+The egress policy is unchanged from 3.6.1.
 
 ### Claude catalog discovery (3.6.1)
 

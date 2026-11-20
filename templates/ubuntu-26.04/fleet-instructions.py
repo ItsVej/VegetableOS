@@ -187,7 +187,7 @@ def install(config):
     clients = [('/usr/local/bin/codex', '/home/ubuntu/.codex/AGENTS.md', '/home/ubuntu/.agents/skills'),
                ('/usr/local/bin/claude', '/home/ubuntu/.claude/CLAUDE.md', '/home/ubuntu/.claude/skills'),
                ('/usr/local/bin/opencode', '/home/ubuntu/.config/opencode/AGENTS.md', '/home/ubuntu/.config/opencode/skills'),
-               ('/usr/local/bin/agy_acp_server.par', '/home/ubuntu/.gemini/GEMINI.md', '/home/ubuntu/.gemini/config/skills'),
+               ('/usr/local/bin/agy', '/home/ubuntu/.gemini/GEMINI.md', '/home/ubuntu/.gemini/config/skills'),
                ('/usr/local/bin/grok', '/home/ubuntu/.veg-grok/AGENTS.md', '/home/ubuntu/.veg-grok/skills'),
                ('/usr/local/bin/muse', '/home/ubuntu/.veg-muse/config/muse/AGENTS.md', '/home/ubuntu/.veg-muse/config/muse/skills'),
                ('/usr/local/bin/pi', '/home/ubuntu/.veg-pi/AGENTS.md', '/home/ubuntu/.veg-pi/skills')]

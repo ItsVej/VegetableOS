@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Real pinned ACP runtime, local synthetic Genai; no Google account or calls."""
+"""Real native agy in ACP mode (as T3 0.1.10+ runs it), local synthetic Genai; no Google account or calls."""
 import argparse
 import hashlib
 import json
@@ -16,7 +16,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 parser=argparse.ArgumentParser()
 parser.add_argument('--binary',type=Path,required=True)
-parser.add_argument('--harness',type=Path,required=True)
 parser.add_argument('--requests',type=Path,help='Save synthetic native requests for opt-in broker replay (private local file)')
 args=parser.parse_args()
 for file,digest in [(args.binary,'57e7c4c505fdc8787993d4ff868274f44fd7aa4e4c82cf424fece3bf6c487643'),(args.harness,'5ba6f2f24faffa6bceaf9344871ccc8624ebeccb27a7d0d45a9ffdda851d72c7')]:
@@ -49,7 +48,7 @@ class Handler(BaseHTTPRequestHandler):
 
 server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
 threading.Thread(target=server.serve_forever,daemon=True).start()
-source=Path(__file__).with_name('antigravity-launch.py').resolve()
+source=Path(__file__).with_name('agy-launch.py').resolve()
 # Honor caller TMPDIR: native PAR unpacking is large, and must remain in the
 # disposable user task directory, as it does under T3's managed runtime temp.
 with tempfile.TemporaryDirectory(prefix='veg-agy-probe-') as temporary:
@@ -66,9 +65,9 @@ for line in sys.stdin:
  print(json.dumps({'jsonrpc':'2.0','id':value['id'],'result':result}),flush=True)
 """
     wrapper=root/'launcher.py'
-    wrapper.write_text("import importlib.util,sys\ns=importlib.util.spec_from_file_location('launcher',"+repr(str(source))+");m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\nm.BINARY="+repr(str(args.binary.resolve()))+"\nm.HARNESS="+repr(str(args.harness.resolve()))+"\nm.BROKER="+repr('http://127.0.0.1:'+str(server.server_port))+"\nm.INSTRUCTIONS=__import__('pathlib').Path("+repr(str(instructions))+")\nm.capability=lambda:'fixture-workspace-capability'\nsys.exit(m.main())\n")
+    wrapper.write_text("import importlib.util,sys\ns=importlib.util.spec_from_file_location('launcher',"+repr(str(source))+");m=importlib.util.module_from_spec(s);s.loader.exec_module(m)\nm.BROKER_HOST='127.0.0.1'\nm.BROKER_PORT="+str(server.server_port)+"\nm.BROKER="+repr('http://127.0.0.1:'+str(server.server_port))+"\nm.INSTRUCTIONS=__import__('pathlib').Path("+repr(str(instructions))+")\nm.capability=lambda:'fixture-workspace-capability'\nsys.exit(m.acp("+repr(str(args.binary.resolve()))+",sys.argv[1:]))\n")
     env={'HOME':str(home),'TMPDIR':str(runtime_tmp),'PATH':'/usr/bin:/bin'}
-    p=subprocess.Popen(['/usr/bin/python3',str(wrapper),'--uid='],cwd=home,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+    p=subprocess.Popen(['/usr/bin/python3',str(wrapper),'acp'],cwd=home,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
     pending=b''
     def send(value):p.stdin.write(json.dumps(value).encode()+b'\n');p.stdin.flush()
     def receive(id):
@@ -112,7 +111,7 @@ for line in sys.stdin:
         hold.set()
         p.terminate();p.communicate(timeout=8)
         pending=b''
-        p=subprocess.Popen(['/usr/bin/python3',str(wrapper),'--uid='],cwd=home,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
+        p=subprocess.Popen(['/usr/bin/python3',str(wrapper),'acp'],cwd=home,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True)
         request(6,'initialize',{'protocolVersion':1,'clientCapabilities':{},'clientInfo':{'name':'zed','version':'0.0.0'}})
         request(7,'authenticate',{'methodId':'oauth-personal'})
         request(8,'session/resume',{'sessionId':session_id,'cwd':str(home),'mcpServers':[]})

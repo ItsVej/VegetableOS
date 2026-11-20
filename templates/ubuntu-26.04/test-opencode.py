@@ -20,10 +20,10 @@ class Harness(unittest.TestCase):
     def test_v2_install_and_checksum(self):
         lock = json.loads((ROOT / 'downloads.json').read_text())
         artifact = next(a for a in lock['artifacts'] if a.get('provides', {}).get('opencode'))
-        self.assertEqual(artifact['version'], '2.2.5')
-        self.assertEqual(artifact['sha256'], '09f44302c10fd036912f59c81fd1aef5df45dd06f649197f9dfc9bbe2a79614e')
-        self.assertEqual(artifact['url'], 'https://github.com/anomalyco/opencode/releases/download/v2.2.5/opencode-linux-x64.tar.gz')
-        # Upstream v2.2.5 LICENSE is identical to the reused MIT notice.
+        self.assertEqual(artifact['version'], '2.3.2')
+        self.assertEqual(artifact['sha256'], '563b5d663637226b6e3bb4bb6803281bc39b0d2cd88db06d674b6420aab009b0')
+        self.assertEqual(artifact['url'], 'https://github.com/anomalyco/opencode/releases/download/v2.3.2/opencode-linux-x64.tar.gz')
+        # Upstream v2.3.2 LICENSE is identical to the reused MIT notice.
         notice = ROOT / 'opencode.LICENSE'
         self.assertEqual(hashlib.sha256(notice.read_bytes()).hexdigest(), '625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b')
         with tempfile.TemporaryDirectory() as tmp:

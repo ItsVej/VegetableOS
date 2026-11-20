@@ -660,7 +660,8 @@ fn setup_config(
     }
     crate::workspace_runtime::install(config_file, project)?;
     eprintln!(
-        "T3 Code setup complete. Choose SSH mode, host veg-workspace-{project}, directory /workspace (desktop version 0.1.6)."
+        "T3 Code setup complete. Choose SSH mode, host veg-workspace-{project}, directory /workspace (desktop version {}).",
+        veg_common::t3_runtime::VERSION
     );
     Ok(())
 }

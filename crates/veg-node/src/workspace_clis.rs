@@ -3,13 +3,12 @@
 use std::io::Write;
 use std::time::{Duration, Instant};
 
-const ACP_LAUNCHER: &str = "/home/ubuntu/.local/share/vegetableos/antigravity-acp/launch.py";
 const CODEX_CONFIG: &str = include_str!("../../../recipes/codex/codex.toml");
 const NATIVE_INSTALL_BUDGET: Duration = Duration::from_secs(120);
 
-/// (CLI, root wrapper path, wrapper). Antigravity's ACP launcher lives beside
-/// its user-owned runtime instead; the root path is only a link to it.
-pub(crate) const CLIS: [(&str, &str, &str); 8] = [
+/// (CLI, root wrapper path, wrapper). T3 runs Antigravity as `agy acp`
+/// through the same root wrapper.
+pub(crate) const CLIS: [(&str, &str, &str); 7] = [
     (
         "pi",
         "/usr/local/bin/pi",
@@ -29,11 +28,6 @@ pub(crate) const CLIS: [(&str, &str, &str); 8] = [
         "grok",
         "/usr/local/bin/grok",
         include_str!("../../../deploy/workspace-clis/grok-launch.py"),
-    ),
-    (
-        "antigravity",
-        "/usr/local/bin/agy_acp_server.par",
-        include_str!("../../../deploy/workspace-clis/antigravity-launch.py"),
     ),
     (
         "agy",
@@ -103,18 +97,6 @@ fn install(
         return result.map(|_| ());
     }
     let instance = format!("ws-{project}");
-    if name == "antigravity" {
-        // Swap the link only once the runtime is ready, so a failed download
-        // keeps an earlier working runtime.
-        native(&instance, name, launcher, deadline)?;
-        return run(
-            &instance,
-            &["--", "/usr/bin/ln", "-sfn", ACP_LAUNCHER, path],
-            "",
-            "30",
-        )
-        .map_err(|_| "Antigravity launcher link unavailable".into());
-    }
     root_file(&instance, path, launcher, "755")?;
     if name == "codex" {
         root_file(
@@ -254,7 +236,7 @@ fn failed_install_is_visible_and_does_not_abort_workspace_provisioning() {
     assert!(provision("demo").is_ok());
     assert_eq!(status("demo"), "unavailable");
     assert_eq!(delivery("demo", "grok"), "unavailable");
-    assert_eq!(delivery("demo", "antigravity"), "unavailable");
+    assert_eq!(delivery("demo", "agy"), "unavailable");
     assert_eq!(delivery("demo", "muse"), "unavailable");
     crate::panic::EFFECT.with(|e| *e.borrow_mut() = None);
     crate::panic::TEST_ROOT.with(|r| *r.borrow_mut() = None);

@@ -166,8 +166,8 @@ class CacheTest(unittest.TestCase):
         tool = next(t for t in json.loads((DEFINITION / 'template.json').read_text())['tools']
                     if t['name'] == 'brave')
         # Brave combines Chromium's major and Brave's release. Stable's label is blank.
-        self.assertRegex('Brave Browser 156.1.98.62 \n', tool['pattern'])
-        self.assertIsNone(re.search(tool['pattern'], 'Brave Browser 156.1.98.63 \n'))
+        self.assertRegex('Brave Browser 158.1.100.58 \n', tool['pattern'])
+        self.assertIsNone(re.search(tool['pattern'], 'Brave Browser 158.1.100.59 \n'))
 
     def test_ocrmypdf_version_matches_snapshot_repack_output(self):
         tool = next(t for t in json.loads((DEFINITION / 'template.json').read_text())['tools']
@@ -346,7 +346,7 @@ class CacheTest(unittest.TestCase):
         guest = tomllib.loads((DEFINITION.parents[1] / 'crates/veg-guest/Cargo.toml').read_text())
         self.assertEqual(tools.pop('veg-guest'), guest['package']['version'])
         artifacts = json.loads((DEFINITION / 'downloads.json').read_text())['artifacts']
-        artifacts += [{**a, 'codex': '0.166.0'} for a in json.loads((DEFINITION.parents[1] / 'recipes/codex/manifest.json').read_text())['artifacts'] if a['url']]
+        artifacts += [{**a, 'codex': '0.171.0'} for a in json.loads((DEFINITION.parents[1] / 'recipes/codex/manifest.json').read_text())['artifacts'] if a['url']]
         upstreams = {}
         for artifact in artifacts:
             provided = artifact.get('provides', {})
