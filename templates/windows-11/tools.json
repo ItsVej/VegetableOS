@@ -2,6 +2,7 @@
   {
     "name": "git",
     "version": "2.56.1",
+    "license": "GPL-2.0-only",
     "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.1/MinGit-2.56.1-64-bit.zip",
     "sha256": "4a92850b6e917da4fd010669b614b55dccf5b0ec333a534cc4be4700dfefdafd",
     "entry": "cmd/git.exe"
@@ -9,6 +10,7 @@
   {
     "name": "codex",
     "version": "0.166.0",
+    "license": "Apache-2.0",
     "url": "https://github.com/openai/codex/releases/download/rust-v0.166.0/codex-x86_64-pc-windows-msvc.exe.zip",
     "sha256": "bf67d9662ed539f305849b74ad6420cc7b23aa2be07753710ca3db9134a0246d",
     "entry": "codex-x86_64-pc-windows-msvc.exe"
@@ -16,6 +18,7 @@
   {
     "name": "opencode",
     "version": "2.2.5",
+    "license": "MIT",
     "url": "https://github.com/anomalyco/opencode/releases/download/v2.2.5/opencode-windows-x64-baseline.zip",
     "sha256": "3acca208ad79add59aed13d07b7e08ddf24e0adbbb7f44a9131408d7b3ca67cd",
     "entry": "opencode.exe"
@@ -23,6 +26,7 @@
   {
     "name": "pi",
     "version": "1.6.0",
+    "license": "MIT",
     "url": "https://github.com/earendil-works/pi/releases/download/v1.6.0/pi-windows-x64.zip",
     "sha256": "f5defb6c403ee698f5b3f8886db473e55b78aac670a8ce03620a47f5f0aec57c",
     "entry": "pi.exe"
@@ -30,6 +34,7 @@
   {
     "name": "t3",
     "version": "0.1.11",
+    "license": "MIT",
     "url": "https://github.com/pingdotgg/t3code/releases/download/v0.1.11/t3-0.1.11-win32-x64.zip",
     "sha256": "02c92be05c4007339119c39cfc7db06335ee17563dd17c4ada72bcc43cba9d34",
     "entry": "t3-0.1.11-win32-x64/t3.exe"

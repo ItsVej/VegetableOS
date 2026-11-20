@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$GuestAddress, [switch]$FirewallOnly)
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'ssh-directory.ps1')
 
 if (Get-NetFirewallProfile -PolicyStore ActiveStore | Where-Object Enabled -ne 'True') {
     throw 'All Windows Firewall profiles must be enabled'
@@ -18,6 +19,10 @@ foreach ($protocol in 'TCP', 'UDP') {
     }
 }
 if ($FirewallOnly) { return }
+$sshDir = Join-Path $env:ProgramData 'ssh'
+Assert-WorkspaceSshPath -Path $sshDir -Directory
+Assert-WorkspaceSshPath -Path (Join-Path $sshDir 'sshd_config')
+Assert-WorkspaceSshPath -Path (Join-Path $sshDir 'vegetableos_owner_keys')
 $rdp = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $listener = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
 if ($rdp.fDenyTSConnections -ne 0 -or $listener.UserAuthentication -ne 1 -or $listener.PortNumber -ne 3389) {

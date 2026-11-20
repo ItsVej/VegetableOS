@@ -53,3 +53,4 @@ if ($updatedPath -ne $machinePath) {
 foreach ($path in $paths) {
     Write-Output "Installed Windows tools from $path"
 }
+'VEGETABLEOS WINDOWS TOOLS INSTALLED'

@@ -9,6 +9,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+. (Join-Path $PSScriptRoot 'ssh-directory.ps1')
 foreach ($address in $GuestAddress, $NodeAddress) {
     if ($address.AddressFamily -ne 'InterNetwork' -or [ipaddress]::IsLoopback($address) -or
         $address.Equals([ipaddress]::Any) -or $address.Equals([ipaddress]::Broadcast)) {
@@ -56,20 +57,32 @@ $sshdCommand = (Get-CimInstance Win32_Service -Filter "Name='sshd'").PathName
 $sshd = $sshdCommand.Trim('"')
 if (-not (Test-Path -LiteralPath $sshd -PathType Leaf)) { throw 'Cannot find the Windows OpenSSH service executable' }
 $sshDir = Join-Path $env:ProgramData 'ssh'
-New-Item -ItemType Directory -Path $sshDir -Force | Out-Null
+if (-not (Test-Path -LiteralPath $sshDir)) {
+    $acl = New-Object Security.AccessControl.DirectorySecurity
+    $acl.SetSecurityDescriptorSddlForm('O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;0x1200a9;;;AU)')
+    [IO.Directory]::CreateDirectory($sshDir, $acl) | Out-Null
+}
+Assert-WorkspaceSshPath -Path $sshDir -Directory
 & (Join-Path (Split-Path $sshd) 'ssh-keygen.exe') -A
 if ($LASTEXITCODE -ne 0) { throw 'Cannot provision SSH host keys' }
 
 $config = Join-Path $sshDir 'sshd_config'
-$next = Join-Path $sshDir 'vegetableos_sshd_config.pending'
+$next = Join-Path $sshDir ([guid]::NewGuid().ToString())
+$nextKeys = Join-Path $sshDir ([guid]::NewGuid().ToString())
 $keyFile = Join-Path $sshDir 'vegetableos_owner_keys'
-$oldConfig = if (Test-Path $config) { [IO.File]::ReadAllBytes($config) }
-$oldKeys = if (Test-Path $keyFile) { [IO.File]::ReadAllBytes($keyFile) }
+$oldConfig = if (Test-Path -LiteralPath $config) {
+    Assert-WorkspaceSshPath -Path $config
+    [IO.File]::ReadAllBytes($config)
+}
+$oldKeys = if (Test-Path -LiteralPath $keyFile) {
+    Assert-WorkspaceSshPath -Path $keyFile
+    [IO.File]::ReadAllBytes($keyFile)
+}
 try {
-    $keys | Set-Content -Encoding ASCII -LiteralPath $keyFile
-    & icacls.exe $keyFile /setowner '*S-1-5-18'
+    $keys | Set-Content -Encoding ASCII -LiteralPath $nextKeys
+    & icacls.exe $nextKeys /setowner '*S-1-5-32-544'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot set the owner SSH key file owner' }
-    & icacls.exe $keyFile /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'
+    & icacls.exe $nextKeys /inheritance:r /grant:r '*S-1-5-18:F' '*S-1-5-32-544:F'
     if ($LASTEXITCODE -ne 0) { throw 'Cannot secure the owner SSH key file' }
     $keyPath = $keyFile.Replace('\', '/')
     @"
@@ -90,6 +103,9 @@ Subsystem sftp sftp-server.exe
 "@ | Set-Content -Encoding ASCII -LiteralPath $next
     & $sshd -t -f $next
     if ($LASTEXITCODE -ne 0) { throw 'Invalid Windows OpenSSH configuration' }
+    & icacls.exe $next /setowner '*S-1-5-32-544'
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot set the SSH configuration file owner' }
+    Move-Item -LiteralPath $nextKeys -Destination $keyFile -Force
     Move-Item -LiteralPath $next -Destination $config -Force
 
     $rule = @{
@@ -109,7 +125,12 @@ Subsystem sftp sftp-server.exe
         New-NetFirewallRule @rule -DisplayName 'VegetableOS owner SSH from node' | Out-Null
     }
     Disable-NetFirewallRule -Name 'OpenSSH-Server-In-TCP' -ErrorAction SilentlyContinue
-    Set-Service sshd -StartupType Automatic
+    & sc.exe config sshd start= delayed-auto
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot configure delayed Windows OpenSSH startup' }
+    & sc.exe failure sshd reset= 86400 actions= restart/5000/restart/5000/restart/5000
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot configure Windows OpenSSH restart recovery' }
+    & sc.exe failureflag sshd 1
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot enable Windows OpenSSH restart recovery' }
     Restart-Service sshd
 } catch {
     if ($null -ne $oldConfig) { [IO.File]::WriteAllBytes($config, $oldConfig) }
@@ -119,7 +140,7 @@ Subsystem sftp sftp-server.exe
     if ($null -ne $oldConfig) { Restart-Service sshd -ErrorAction SilentlyContinue }
     throw
 } finally {
-    Remove-Item -LiteralPath $next -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $next, $nextKeys -ErrorAction SilentlyContinue
 }
 
 $remoteUsers = Get-LocalGroup -SID 'S-1-5-32-555'
