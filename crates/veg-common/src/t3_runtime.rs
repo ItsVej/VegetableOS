@@ -1,18 +1,18 @@
 //! Shared reviewed T3 runtime pin and guest installer (runtime-only licensing exception).
-pub const VERSION: &str = "0.1.6";
+pub const VERSION: &str = "0.1.11";
 pub const URL: &str =
-    "https://github.com/pingdotgg/t3code/releases/download/v0.1.6/t3-0.1.6-linux-x64.tar.gz";
-pub const SHA256: &str = "7cf31da90dee41f524dd5b679ebb6d404637ca5d9dc6fd8bc019511d57bb77e6";
-pub const READY: &str = r#"test -x "$HOME/.t3/runtime/versions/0.1.6/t3" && test "$(cat "$HOME/.t3/runtime/versions/0.1.6/.install-complete" 2>/dev/null)" = 0.1.6"#;
+    "https://github.com/pingdotgg/t3code/releases/download/v0.1.11/t3-0.1.11-linux-x64.tar.gz";
+pub const SHA256: &str = "2b691c07f5bcb5adea4a863d5324aae7db21bd6d82280cec7787836dcaa013e1";
+pub const READY: &str = r#"test -x "$HOME/.t3/runtime/versions/0.1.11/t3" && test "$(cat "$HOME/.t3/runtime/versions/0.1.11/.install-complete" 2>/dev/null)" = 0.1.11"#;
 pub const INSTALL: &str = r#"set -eu
 [ "$(uname -sm)" = 'Linux x86_64' ] || { echo 'T3 runtime requires Linux x86_64' >&2; exit 1; }
 base="$HOME/.t3/runtime/versions"
-dest="$base/0.1.6"
-ready() { [ -x "$dest/t3" ] && [ "$(cat "$dest/.install-complete" 2>/dev/null)" = '0.1.6' ]; }
+dest="$base/0.1.11"
+ready() { [ -x "$dest/t3" ] && [ "$(cat "$dest/.install-complete" 2>/dev/null)" = '0.1.11' ]; }
 if ready; then exit 0; fi
 mkdir -p "$base"
-lock="$base/.0.1.6.install.lock"
-(set -C; printf '%s\n' "$$" > "$lock") 2>/dev/null || { echo "T3 runtime install already locked; if no installation is running remove .0.1.6.install.lock and retry" >&2; exit 1; }
+lock="$base/.0.1.11.install.lock"
+(set -C; printf '%s\n' "$$" > "$lock") 2>/dev/null || { echo "T3 runtime install already locked; if no installation is running remove .0.1.11.install.lock and retry" >&2; exit 1; }
 trap 'rm -f "$lock"' EXIT HUP INT TERM
 if ready; then exit 0; fi
 # Do not replace a partial or owner-managed installation silently.
@@ -21,7 +21,7 @@ stage=$(mktemp -d "$base/.vegetableos-XXXXXX")
 trap 'rm -rf "$stage"; rm -f "$lock"' EXIT HUP INT TERM
 tar -xzf - -C "$stage" --strip-components=1
 "$stage/t3" --version >/dev/null
-printf '0.1.6\n' > "$stage/.install-complete"
+printf '0.1.11\n' > "$stage/.install-complete"
 mv -T "$stage" "$dest"
 "#;
 

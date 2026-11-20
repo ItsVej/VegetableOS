@@ -45,6 +45,64 @@ launcher.validate(sys.argv[1:])`,
   ]);
 });
 
+const validateCodex = (args) =>
+  spawnSync("python3", [
+    "-c",
+    `import importlib.util, sys
+spec = importlib.util.spec_from_file_location('launcher', 'recipes/codex/codex-launch.py')
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+launcher.validate(sys.argv[1:])`,
+    ...args,
+  ]);
+
+test("T3 0.1.11 app-server and title generation argv pass the fixed-provider wrapper", () => {
+  for (const args of [
+    ["app-server", "-c", "thread_unload_delay_secs=0"],
+    [
+      "exec",
+      "--config",
+      "features.connectors=false",
+      "--config",
+      "features.plugins=false",
+      "--config",
+      "features.apps=false",
+      "--config",
+      'mcp_servers={"veg-mcp"={enabled=false}}',
+      "--config",
+      "mcp_servers.workspace-peer.enabled=false",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "-s",
+      "read-only",
+      "--model",
+      "gpt-6.1-sol",
+      "--config",
+      'model_reasoning_effort="high"',
+      "--config",
+      "features.codex_hooks=false",
+      "--config",
+      "features.hooks=false",
+      "--output-schema",
+      "/tmp/title-schema.json",
+      "--output-last-message",
+      "/tmp/title-output.json",
+      "-",
+    ],
+  ]) {
+    assert.equal(validateCodex(args).status, 0, args.join(" "));
+  }
+  for (const value of [
+    "mcp_servers.x.enabled=true",
+    "mcp_servers.x.command=sh",
+    "mcp_servers.a.b.enabled=false",
+    "thread_unload_delay_secs=9",
+    "features.hooks=true",
+  ]) {
+    assert.notEqual(validateCodex(["exec", "--config", value, "-"]).status, 0, value);
+  }
+});
+
 test("egress cleanup runs before the composed containment-2 fixture", () => {
   const source = readFileSync("xtask/itest/egress.sh", "utf8");
   const cleanup = source.slice(source.indexOf("cleanup() ("), source.indexOf("trap 'cleanup"));

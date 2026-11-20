@@ -11,8 +11,8 @@ set -a
 . /home/ubuntu/.t3/service.env
 set +a
 # Runtime delivery is host-only: no unpinned installer or guest egress fallback.
-export PATH=/home/ubuntu/.t3/runtime/versions/0.1.6:/usr/local/bin:/usr/bin:/bin
-[ -x /home/ubuntu/.t3/runtime/versions/0.1.6/t3 ] || { echo "T3 runtime missing" >&2; exit 1; }
+export PATH=/home/ubuntu/.t3/runtime/versions/0.1.11:/usr/local/bin:/usr/bin:/bin
+[ -x /home/ubuntu/.t3/runtime/versions/0.1.11/t3 ] || { echo "T3 runtime missing" >&2; exit 1; }
 case "$1" in
   login) t3 connect login --headless ;;
   up)

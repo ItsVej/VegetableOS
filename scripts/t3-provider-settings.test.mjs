@@ -24,13 +24,13 @@ with tempfile.TemporaryDirectory() as root:
     merge(home, (('opencode', str(home / 'missing')),))
     assert not settings.exists(), 'absent CLI must not be registered'
     merge(home, providers)
-    assert json.loads(settings.read_bytes()) == {'providerInstances': {'opencode': {'driver': 'opencode', 'enabled': True, 'config': {'binaryPath': '/usr/local/bin/opencode'}}}}
+    assert json.loads(settings.read_bytes()) == {'enableProviderUpdateChecks': False, 'providerInstances': {'opencode': {'driver': 'opencode', 'enabled': True, 'config': {'binaryPath': '/usr/local/bin/opencode'}}}}
     assert stat.S_IMODE(settings.stat().st_mode) == 0o600
     assert settings.stat().st_uid == os.getuid()
     before = settings.stat()
     merge(home, providers)
     assert settings.stat() == before, 'idempotency must avoid rewriting'
-    owner = {'favorites': ['a'], 'idleCompaction': True, 'providerInstances': {
+    owner = {'favorites': ['a'], 'idleCompaction': True, 'enableProviderUpdateChecks': True, 'providerInstances': {
         'custom': {'driver': 'grok', 'enabled': False},
         'opencode': {'driver': 'opencode', 'displayName': 'My agent', 'config': {'custom': 1}}}}
     settings.write_text(json.dumps(owner))
@@ -55,22 +55,29 @@ with tempfile.TemporaryDirectory() as root:
     settings.write_text(json.dumps(owner))
     merge(home, providers)
     assert stat.S_IMODE(settings.stat().st_mode) == 0o640, 'special mode bits must not be copied'
-    for driver, binary in [('opencode','/usr/local/bin/opencode'),('antigravity','/usr/local/bin/agy_acp_server.par'),('muse','/usr/local/bin/muse')]:
+    for driver, binary in [('opencode','/usr/local/bin/opencode'),('antigravity','/usr/local/bin/agy'),('muse','/usr/local/bin/muse')]:
         manual = ((driver, str(executable)),)
         settings.write_text('{}')
         merge(home, manual)
+        assert json.loads(settings.read_text())['enableProviderUpdateChecks'] is False
         entry = json.loads(settings.read_text())['providerInstances'][driver]
         assert entry == {'driver':driver,'enabled':True,'config':{'binaryPath':binary}}
         entry['config']['binaryPath'] = '/owner/agent'
-        settings.write_text(json.dumps({'providerInstances':{driver:entry}}))
+        settings.write_text(json.dumps({'enableProviderUpdateChecks':True,'providerInstances':{driver:entry}}))
         before = settings.read_bytes()
         merge(home, manual)
-        assert settings.read_bytes() == before, 'owner binary override must win'
+        assert settings.read_bytes() == before, 'owner binary override and update-check choice must win'
         entry['enabled'] = False
-        settings.write_text(json.dumps({'providerInstances':{driver:entry}}))
+        settings.write_text(json.dumps({'enableProviderUpdateChecks':False,'providerInstances':{driver:entry}}))
         before = settings.read_bytes()
         merge(home, manual)
         assert settings.read_bytes() == before, 'manual provider opt-out must win'
+    # T3 0.1.10+ refuses Google's old ACP server: move the earlier managed path only.
+    manual = (('antigravity', str(executable)),)
+    old = {'enableProviderUpdateChecks':False,'providerInstances':{'antigravity':{'driver':'antigravity','enabled':True,'config':{'binaryPath':'/usr/local/bin/agy_acp_server.par','other':1}}}}
+    settings.write_text(json.dumps(old))
+    merge(home, manual)
+    assert json.loads(settings.read_text())['providerInstances']['antigravity']['config'] == {'binaryPath':'/usr/local/bin/agy','other':1}
     def refused():
         try:
             merge(home, providers)

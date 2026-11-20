@@ -42,34 +42,6 @@ agy) bin=$HOME/.local/bin/agy ;;
 muse) bin=$HOME/.local/bin/muse ;;
 opencode) bin=$HOME/.opencode/bin/opencode ;;
 pi) bin=$HOME/.volta/bin/pi ;;
-antigravity)
-    # T3's Antigravity driver needs Google's ACP runtime, at the version T3
-    # 0.1.6 pins, with its harness beside the launcher's real path.
-    dir=$HOME/.local/share/vegetableos/antigravity-acp
-    legacy=/usr/local/libexec/antigravity-1.4.1
-    mkdir -p "$dir"
-    cat >"$dir/.launch.py.$$"
-    chmod 755 "$dir/.launch.py.$$"
-    mv -f "$dir/.launch.py.$$" "$dir/launch.py"
-    [[ -x $dir/server.par && -x $dir/localharness_external ]] && exit 0
-    if [[ -x $legacy/server.par && -x $legacy/localharness_external ]]; then
-        # Reuse the earlier node-delivered runtime instead of downloading again.
-        ln -sfn "$legacy/server.par" "$dir/server.par"
-        ln -sfn "$legacy/localharness_external" "$dir/localharness_external"
-        exit 0
-    fi
-    zip="$dir/.runtime.zip"
-    trap 'rm -f "$zip"' EXIT
-    curl -fsSL --connect-timeout 10 --max-time 900 -o "$zip" \
-        https://dl.google.com/agy-extensions/releases/linux/agy-acp-server-1.4.1-linux-x86_64.zip
-    echo "2e37012ceb2a5c7fc7309b6e6596234fb637ee3c62a5199f65d4cbe777871384  $zip" | sha256sum -c --quiet
-    for member in agy_acp_server.par:server.par localharness_external:localharness_external; do
-        unzip -qp "$zip" "${member%%:*}" >"$dir/.${member#*:}"
-        chmod 755 "$dir/.${member#*:}"
-        mv -f "$dir/.${member#*:}" "$dir/${member#*:}"
-    done
-    exit 0
-    ;;
 *) exit 2 ;;
 esac
 [[ $name == pi && -x $HOME/.local/bin/pi ]] && exit 0

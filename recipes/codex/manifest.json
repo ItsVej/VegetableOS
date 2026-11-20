@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "name": "codex",
-  "version": "0.166.0",
+  "version": "0.171.0",
   "egress": [],
   "ports": [],
   "credential_types": [],
@@ -12,7 +12,7 @@
     {
       "name": "codex-launch.py",
       "url": null,
-      "sha256": "89cfcf082f83a24e1f3e01d99fb42945cc4a591ad176f04eea4fc6a99763d406"
+      "sha256": "8025b453fea5f921ffdfeace059d3778b1aafeec0677a295623ab27597471c93"
     },
     {
       "name": "codex.LICENSE",
@@ -32,17 +32,17 @@
     {
       "name": "install.py",
       "url": null,
-      "sha256": "c110eba1c0079eee9db3013f4f9c753d42ae64c920e5239d5342fd64e684fc0f"
+      "sha256": "8418bb652c870137a9c0baa96fa285345df99f0d73b2c17c78421c34a736997b"
     },
     {
-      "name": "codex-0.166.0-linux-x64.tgz",
-      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.166.0-linux-x64.tgz",
-      "sha256": "cbc00a26d3d0e2ceefc4be8891f8a81ef1e349b3b175bc0ae308762bc001fd93"
+      "name": "codex-0.171.0-linux-x64.tgz",
+      "url": "https://registry.npmjs.org/@openai/codex/-/codex-0.171.0-linux-x64.tgz",
+      "sha256": "e13d67afb0533cc6160b5f4140e4ad07e2acd87adbaa081bbf69b82e90cf4e55"
     },
     {
       "name": "test_codex.py",
       "url": null,
-      "sha256": "d2ab66071c03816e7dda677d708a414a428d5416657b712b23063feac5cc8d8f"
+      "sha256": "1921b51d6986b5042b2755f9993bfb3069f2cb97768f29faef85034545c46e04"
     }
   ],
   "licenses": [

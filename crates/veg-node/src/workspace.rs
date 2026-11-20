@@ -1433,7 +1433,7 @@ mod tests {
     }
     #[test]
     fn previous_template_can_refresh_to_current() {
-        assert_eq!(TEMPLATE, "ubuntu-26.04-3.6.1");
+        assert_eq!(TEMPLATE, "ubuntu-26.04-3.6.2");
         assert_eq!(upgrade_direction("ubuntu-26.04-3.2.0").unwrap(), "upgrade");
         let mut old = desired("alpha");
         old["expanded_config"]["user.vegetableos.template"] = json!("ubuntu-26.04-3.2.0");

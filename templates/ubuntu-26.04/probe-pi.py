@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Offline real-Pi header probe. Usage: probe-pi.py VERIFIED_TARBALL_CACHE NODE.
 
-The installer verifies all 144 tarballs before extraction. Test-only Python patches
+The installer verifies all 123 tarballs before extraction. Test-only Python patches
 redirect the production wrapper to a loopback mock and add a Node socket guard;
 no guest environment/argv override is added to the installed wrapper.
 """
@@ -44,8 +44,8 @@ def probe(cache, node):
     with tempfile.TemporaryDirectory(prefix='veg-pi-probe-') as tmp:
         root = Path(tmp)
         load('install-pi').install(root, cache, HERE / 'downloads.json')
-        cli = root / 'opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/cli.js'
-        assert json.loads((cli.parents[1] / 'package.json').read_text())['version'] == '0.84.1'
+        cli = root / 'opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js'
+        assert json.loads((cli.parents[1] / 'package.json').read_text())['version'] == '1.6.0'
         server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Mock)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -106,7 +106,7 @@ m.main()
                 expected = (path, 'Bearer synthetic-pi-capability', model)
                 assert received[-1:] == [expected], (received, stdout, stderr, attempts.read_text() if attempts.exists() else 'no connections')
                 assert len(received) == (1 if model.startswith('gpt-') else 2), received
-                print(f'Pi 0.84.1 {model}: POST {path} Authorization: {expected[1]} (exact match)')
+                print(f'Pi 1.6.0 {model}: POST {path} Authorization: {expected[1]} (exact match)')
             connections = [json.loads(line) for line in attempts.read_text().splitlines()]
             assert len(connections) == 2, connections
             assert all(c == {'host': '127.0.0.1', 'port': port} for c in connections), connections

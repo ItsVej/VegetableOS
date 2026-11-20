@@ -78,7 +78,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
         }
         Some("recipe-codex") if args.len() == 2 && args[1] == "--dry-run" => {
             println!(
-                "IT recipe codex: fresh disposable node and workspace; verify catalog SHA-256; offline install; assert Codex 0.166.0, launcher refusals and unchanged production egress policy; run egress controls. Requires current ISO, template artifacts and staged recipe. No Incus or VM started."
+                "IT recipe codex: fresh disposable node and workspace; verify catalog SHA-256; offline install; assert Codex 0.171.0, launcher refusals and unchanged production egress policy; run egress controls. Requires current ISO, template artifacts and staged recipe. No Incus or VM started."
             );
             Ok(())
         }

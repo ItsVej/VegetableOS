@@ -11,7 +11,7 @@ test("Pi wrapper and offline installer", () => {
 test("every Pi package has an integrity pin and an allowed licence", () => {
   const { artifacts } = JSON.parse(readFileSync("templates/ubuntu-26.04/downloads.json", "utf8"));
   const packages = artifacts.filter((a) => a.pi_path);
-  assert.equal(packages.length, 144);
+  assert.equal(packages.length, 123);
   for (const p of packages) {
     assert.match(p.integrity, /^sha512-[A-Za-z0-9+/]{86}==$/);
     assert.match(p.sha256, /^[a-f0-9]{64}$/);
@@ -19,5 +19,5 @@ test("every Pi package has an integrity pin and an allowed licence", () => {
     assert.ok(p.url.startsWith("https://registry.npmjs.org/"));
   }
   const pi = packages.find((p) => p.pi_path === "node_modules/@earendil-works/pi-coding-agent");
-  assert.equal(pi.version, "0.84.1");
+  assert.equal(pi.version, "1.6.0");
 });

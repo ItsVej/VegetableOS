@@ -260,7 +260,7 @@ mod tests {
             .unwrap();
         s.output("Code: BCDF-GHJK\n").unwrap();
         assert_eq!(s.view("owner", false)["code"], "BCDF-GHJK");
-        // Live T3 0.1.6 output on 2026-11-06 names Clerk's account portal.
+        // Live T3 0.1.6 output on 2026-11-06 (login output unchanged through 0.1.11) names Clerk's account portal.
         s.output("  https://accounts.t3.codes/device?user_code=BCDF-GHJK\n")
             .unwrap();
         assert_eq!(

@@ -54,19 +54,19 @@ the system disk is replaced.
 
 ## Antigravity in T3
 
-T3 0.1.6's Antigravity driver runs Google's ACP runtime
-(`agy_acp_server.par` plus `localharness_external`), not the `agy` CLI. T3 pins
-that runtime at **1.4.1**. `install.sh` puts it in
-`~/.local/share/vegetableos/antigravity-acp/`, beside
-[`antigravity-launch.py`](antigravity-launch.py), because T3 looks for the harness
-next to the launcher's real path. Where an older workspace already has the
-node-delivered runtime in `/usr/local/libexec/antigravity-1.4.1`, the installer
-links to it instead of downloading about 1 GiB again. Otherwise it downloads
-Google's versioned archive and checks T3's published SHA-256,
-`2e37012ceb2a5c7fc7309b6e6596234fb637ee3c62a5199f65d4cbe777871384`.
-`/usr/local/bin/agy_acp_server.par` switches to the new launcher only after the
-runtime is in place, so a failed download leaves the earlier runtime working.
-The runtime is proprietary and is fetched at runtime only.
+T3 0.1.10 and later run the native `agy` CLI in ACP mode,
+`agy acp --gemini-dir DIR --app-data-dir antigravity-acp`, and refuse the older
+ACP server 1.4.1. T3's settings point its Antigravity instance at
+`/usr/local/bin/agy` ([`agy-launch.py`](agy-launch.py)); T3 requires that the
+executable be named `agy`. The launcher's `acp` mode runs the user-owned native
+`~/.local/bin/agy` that `install.sh` installed. Nothing else is downloaded, and
+Google's ACP server and `localharness_external` are no longer delivered.
+`t3-provider-settings.py` moves an earlier managed `agy_acp_server.par` path to the
+new launcher and keeps any other owner override.
+
+agy accepts a plain-HTTP model gateway only on loopback. In ACP mode the launcher
+listens on a private `127.0.0.1` port and forwards each connection to the broker at
+`10.231.0.1:8444`, which every workspace process can already reach.
 
 T3 eagerly requests `oauth-personal` and can't select `gateway`. The launcher
 changes only the ACP `authenticate` parameters to `methodId: gateway` and
@@ -114,7 +114,7 @@ binary overrides.
 - Opt-in native probes run a real binary against synthetic local endpoints, with
   no provider account. Examples are
   `probe-grok.py --binary ~/.grok/bin/grok`,
-  `probe-antigravity.py --binary … --harness …` (still pinned to T3's ACP 1.4.1),
+  `probe-antigravity.py --binary ~/.local/bin/agy` (native `agy acp`),
   and `probe-muse.mjs --binary … --sdk …`. The broker replay tests
   (`gemini_replays_real_native`, `muse_replays_real_native`) are unchanged.
 

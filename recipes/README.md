@@ -23,7 +23,7 @@ secrets. The catalog does not write firewall, proxy, port or credential policy.
 
 ## Codex
 
-The default workspace still includes Codex 0.166.0, now assembled from this
+The default workspace still includes Codex 0.171.0, now assembled from this
 catalog rather than an independent template recipe. The template's 3.3.0 tool
 inventory and production smokescreen policy are unchanged. The launcher and
 broker-only provider configuration are migrated from 3.2.0. Since 3.3.0 the

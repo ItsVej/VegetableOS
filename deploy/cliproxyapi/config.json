@@ -23,6 +23,15 @@
     "excluded-models": {
       "antigravity": ["claude-*", "gpt-*", "grok-*", "o*"],
       "meta": ["claude-*", "gpt-*", "gemini-*", "grok-*", "o*"]
+    },
+    "model-alias": {
+      "antigravity": [
+        {
+          "name": "gemini-3.8-flash-high",
+          "alias": "gemini-3.8-flash",
+          "fork": true
+        }
+      ]
     }
   },
   "routing": {

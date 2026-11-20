@@ -53,7 +53,7 @@ class ConfigTest(unittest.TestCase):
         self.assertNotIn('api.openai.com', (ROOT / 'codex.toml').read_text())
         lock = json.loads((ROOT / 'manifest.json').read_text())
         artifact, = [a for a in lock['artifacts'] if a['name'].endswith('.tgz')]
-        self.assertEqual(lock['version'], '0.166.0')
+        self.assertEqual(lock['version'], '0.171.0')
         self.assertEqual(len(artifact['sha256']), 64)
         self.assertEqual(hashlib.sha256((ROOT / 'codex.NOTICE').read_bytes()).hexdigest(),
                          '9d71575ecfd9a843fc1677b0efb08053c6ba9fd686a0de1a6f5382fd3c220915')
@@ -78,7 +78,7 @@ class InstallTest(unittest.TestCase):
                 'package/voice/voice-runtime': b'not installed',
                 'package/README': b'not installed',
             }
-            with tarfile.open(source / 'codex-0.166.0-linux-x64.tgz', 'w:gz') as archive:
+            with tarfile.open(source / 'codex-0.171.0-linux-x64.tgz', 'w:gz') as archive:
                 for name, content in members.items():
                     member = tarfile.TarInfo(name)
                     member.size = len(content)

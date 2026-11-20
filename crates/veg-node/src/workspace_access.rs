@@ -1329,7 +1329,7 @@ pub(crate) fn sanitise_t3_tail(bytes: &[u8]) -> String {
     text.lines()
         .filter_map(|line| match line.trim() {
             "T3 runtime missing" => Some("T3 runtime missing"),
-        "T3 runtime install already locked; if no installation is running remove .0.1.6.install.lock and retry" => Some("T3 runtime install already locked; if no installation is running remove .0.1.6.install.lock and retry"),
+        "T3 runtime install already locked; if no installation is running remove .0.1.11.install.lock and retry" => Some("T3 runtime install already locked; if no installation is running remove .0.1.11.install.lock and retry"),
         "T3 runtime requires Linux x86_64" => Some("T3 runtime requires Linux x86_64"),
             "Permission denied" => Some("Permission denied"),
             "Connection refused" => Some("Connection refused"),

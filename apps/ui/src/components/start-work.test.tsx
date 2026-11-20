@@ -643,9 +643,9 @@ it("discloses supported desktop client requirement before task investment and li
       "href",
       "https://github.com/pingdotgg/t3code/blob/main/docs/user/remote-access.md",
     );
-    expect(screen.getByRole("link", { name: "T3 Code Release v0.1.6" })).toHaveAttribute(
+    expect(screen.getByRole("link", { name: "T3 Code Release v0.1.11" })).toHaveAttribute(
       "href",
-      "https://github.com/pingdotgg/t3code/releases/tag/v0.1.6",
+      "https://github.com/pingdotgg/t3code/releases/tag/v0.1.11",
     );
   } finally {
     vi.unstubAllGlobals();
