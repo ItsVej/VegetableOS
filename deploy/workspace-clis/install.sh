@@ -4,6 +4,18 @@
 set -euo pipefail
 name=$1
 export SHELL=/bin/sh CODEX_NON_INTERACTIVE=1 MUSE_NO_MODIFY_PATH=1 VOLTA_HOME="$HOME/.volta"
+# veg-node starts this under env -i. Workspaces reach the internet only through the
+# host proxy, so take just its settings from /etc/environment.
+if [[ -r /etc/environment ]]; then
+    while IFS='=' read -r key value; do
+        case $key in
+        http_proxy | https_proxy | no_proxy | HTTP_PROXY | HTTPS_PROXY | NO_PROXY)
+            value=${value#\"}
+            export "$key=${value%\"}"
+            ;;
+        esac
+    done </etc/environment
+fi
 # Install directories already on PATH: installers then leave shell rc files
 # alone, so the root wrappers in /usr/local/bin stay the commands people run.
 export PATH="$HOME/.local/bin:$HOME/.grok/bin:$HOME/.opencode/bin:$HOME/.volta/bin:/usr/local/bin:/usr/bin:/bin"
