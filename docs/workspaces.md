@@ -16,7 +16,8 @@ digits and hyphens, starting with a letter and ending alphanumeric.
 
 `create` allocates a stopped `ws-<project>` Incus VM from the locally imported
 `ubuntu-26.04-3.6.1` image alias, resolving it to a fingerprint before creation.
-Each VM has a thin-provisioned 15 GiB root and its own custom **block** volume (64 GiB by default), also named
+Each VM has a thin-provisioned 15 GiB root (a whole-machine workspace's root takes the
+same allocation as its data volume, up to 2048 GiB) and its own custom **block** volume (64 GiB by default), also named
 `ws-<project>`, on the `workspaces` LVM-thin pool. There are no profiles or host
 mounts. The custom disk is attached by pool and volume name; the host never
 mounts its filesystem. Template 3.0.0's guest-side service formats only the
@@ -506,7 +507,9 @@ config is validated before stopping the running VM or rolling back either disk;
 older snapshots are not migrated automatically.
 
 Upgrade changes the **config compatibility version and grows the root disk** to
-at least 15 GiB (larger approved profiles stay larger). It never shrinks a disk or
+at least 15 GiB (larger approved profiles stay larger; whole-machine workspaces grow
+to their whole-machine allocation). Root and data volumes share the thin pool: pool
+admission keeps actual data below 85%, which is the host's headroom. It never shrinks a disk or
 updates guest packages or the original image. Stop the workspace, then run
 `sudo veg-node workspace upgrade <project>` on the node, including for existing
 3.5.0 workspaces. Every other device and isolation setting must match exactly.

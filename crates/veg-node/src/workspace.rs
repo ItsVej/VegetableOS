@@ -1339,6 +1339,11 @@ pub fn run(args: &[String]) -> Result<(), String> {
 }
 
 // Root-owned approved envelope, written only after exact change-set authorization.
+/// A whole-machine workspace's root may use the same thin allocation as its data
+/// volume. Pool admission (85% of actual data) still keeps the host's headroom.
+fn whole_machine_root_gib(size_gib: u64) -> u64 {
+    size_gib.clamp(15, 2048)
+}
 fn apply_profile(
     project: &str,
     spec: &mut Value,
@@ -1348,6 +1353,8 @@ fn apply_profile(
     if let Some(whole) = crate::changes_vm::whole_machine(project)? {
         spec[config]["limits.cpu"] = json!(whole.vcpu.to_string());
         spec[config]["limits.memory"] = json!(format!("{}GiB", whole.memory_gib));
+        spec[devices]["root"]["size"] =
+            json!(format!("{}GiB", whole_machine_root_gib(whole.size_gib)));
     } else if let Some(runtime) = crate::changes_vm::workspace_profile(project)? {
         crate::changes_vm::profile_values(spec, &runtime, config, devices);
     }
@@ -1356,6 +1363,12 @@ fn apply_profile(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn whole_machine_root_matches_its_allocation() {
+        assert_eq!(whole_machine_root_gib(279), 279);
+        assert_eq!(whole_machine_root_gib(4), 15);
+        assert_eq!(whole_machine_root_gib(5000), 2048);
+    }
     #[test]
     fn incus_host_key_reads_bound_responses_and_handle_statuses() {
         let key =
