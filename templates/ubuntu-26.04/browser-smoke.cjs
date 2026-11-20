@@ -97,8 +97,12 @@ async function verifySandbox(browser) {
             assert(policies[key], `unrecognized policy ${key}`);
             assert.deepEqual(policies[key].value, value, JSON.stringify(policies[key]));
             assert(!policies[key].error, JSON.stringify(policies[key]));
-            assert.equal(policies[key].source, "platform", key);
-            assert.equal(policies[key].level, "mandatory", key);
+            assert.equal(policies[key].source, "platform", `${key} ${JSON.stringify(policies[key])}`);
+            // Chromium 158 reports the level as its enum (POLICY_LEVEL_MANDATORY = 1).
+            assert(
+              policies[key].level === "mandatory" || policies[key].level === 1,
+              `${key} ${JSON.stringify(policies[key])}`,
+            );
           }
           console.log(
             `TEMPLATE-BRAVE-POLICIES-LOADED PASS: ${Object.keys(expected).length} mandatory platform policies`,

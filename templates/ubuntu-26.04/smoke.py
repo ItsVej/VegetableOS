@@ -99,20 +99,15 @@ for tool in manifest['tools']:
         if installed != tool['package_version']:
             errors.append((tool['name'], 'package revision', installed))
     if tool['name'] in ('codex', 'opencode'):
-        # The recipe launcher requires task runtime even for --version. Prove
-        # refusal first, then supply only a disposable synthetic task token.
-        missing = login(tool['command'])
-        assert (missing.returncode, missing.stdout, missing.stderr) == (1, '', 'Task token unavailable; start the task through the node\n')
-        token_path = pathlib.Path('/run/veg-task-token')
-        fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        try:
-            with os.fdopen(fd, 'w') as token:
-                os.fchown(token.fileno(), 1000, 1000)
-                token.write('synthetic-template-task-token')
-            result = login(tool['command'])
-        finally:
-            token_path.unlink()
-        print(f'TEMPLATE-{tool["name"].upper()}-TASK PASS: missing runtime refused; synthetic task runtime supplied only for version probe', flush=True)
+        # Maintenance commands (--version, --help, update/upgrade) run the native
+        # binary directly (decision 79). Real work still needs the node's task
+        # token: prove that refusal, then probe the version without any token.
+        work = ['codex', 'exec', '--skip-git-repo-check', '-'] if tool['name'] == 'codex' else ['opencode', 'run', 'probe']
+        missing = login(work)
+        assert (missing.returncode, missing.stdout, missing.stderr) == (1, '', 'Task token unavailable; start the task through the node\n'), (tool['name'], missing.returncode, missing.stderr[-200:])
+        assert not pathlib.Path('/run/veg-task-token').exists()
+        result = login(tool['command'])
+        print(f'TEMPLATE-{tool["name"].upper()}-TASK PASS: work without a task token refused; version probe needs none', flush=True)
     else:
         result = login(tool['command'])
     output = result.stdout + result.stderr
