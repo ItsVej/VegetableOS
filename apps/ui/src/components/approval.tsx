@@ -46,11 +46,13 @@ export function ApprovalScreen({
   machineNames,
   onBusyChange,
   onDismiss,
+  dismissPending = false,
   readOnly = false,
 }: {
   readOnly?: boolean;
   onBusyChange?: (busy: boolean) => void;
   onDismiss?: () => void;
+  dismissPending?: boolean;
   machineDisplayName?: string;
   machineNames?: (node: string) => string;
   pending: Pending;
@@ -551,7 +553,7 @@ export function ApprovalScreen({
                 I checked the machine’s state
               </Button>
               {onDismiss && (
-                <Button variant="outline" size="sm" onClick={onDismiss}>
+                <Button variant="outline" size="sm" disabled={dismissPending} onClick={onDismiss}>
                   Dismiss
                 </Button>
               )}
@@ -616,7 +618,7 @@ export function ApprovalScreen({
           <>
             <p role="alert">{error}</p>
             {onDismiss && (
-              <Button variant="outline" onClick={onDismiss}>
+              <Button variant="outline" disabled={dismissPending} onClick={onDismiss}>
                 Dismiss
               </Button>
             )}

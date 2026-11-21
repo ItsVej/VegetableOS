@@ -484,6 +484,68 @@ it("guides expired workspace-delete safely without duplicate execution", async (
   expect(screen.queryByRole("button", { name: "Create again" })).toBeNull();
 });
 
+it("dismisses an unconfirmed deletion from the queue across reloads", async () => {
+  const { clearUnknownOutcomeAdvisory, recordUnknownOutcomeAdvisory } = await import(
+    "@/lib/unknown-advisory"
+  );
+  const opId = "13".repeat(32);
+  const node = "node-a";
+  const digest = "ab".repeat(32);
+  const canonical = {
+    operation: {
+      kind: "workspace-delete",
+      node,
+      target: "demo",
+      parameters: { size: "64GiB", created_at: "2026-01-01T00:00:00Z" },
+      id: Array(32).fill(19),
+      expires: 1,
+    },
+    digest,
+  };
+  recordUnknownOutcomeAdvisory({ opId, digest, destination: node, recordedAt: 1, acknowledgedAt: 2 });
+  let queue = [{ node, canonical }];
+  let completeDismiss: (() => void) | undefined;
+  const dismissal = new Promise<void>((resolve) => {
+    completeDismiss = resolve;
+  });
+  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === "/owner/approvals/dismiss" && options?.method === "POST") {
+      expect(JSON.parse(String(options.body))).toEqual(canonical);
+      await dismissal;
+      queue = [];
+    }
+    return { ok: true, json: async () => (url === "/owner/approvals" ? queue : {}) };
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const mount = () =>
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <Home area="approvals" />
+      </QueryClientProvider>,
+    );
+  try {
+    const { unmount } = mount();
+    fireEvent.click(await screen.findByRole("button", { name: /Permanently delete workspace demo/ }));
+    await screen.findByText(/You marked this as checked/);
+    const dismiss = screen.getByRole("button", { name: "Dismiss" });
+    fireEvent.click(dismiss);
+    expect(dismiss).toBeDisabled();
+    completeDismiss?.();
+    await waitFor(() =>
+      expect(fetcher.mock.calls.some(([url]) => url === "/owner/approvals/dismiss")).toBe(true),
+    );
+    await screen.findByText(/No pending changes/);
+    expect(screen.queryByLabelText("1 pending")).toBeNull();
+    unmount();
+    mount();
+    await screen.findByText(/No pending changes/);
+    expect(screen.queryByText(/Permanently delete workspace demo/)).toBeNull();
+  } finally {
+    completeDismiss?.();
+    clearUnknownOutcomeAdvisory(opId, digest, node);
+  }
+});
+
 it("formats approval expiry compactly without negative time", async () => {
   const { approvalTimeLeft } = await import("./home");
   expect(approvalTimeLeft(300, 6000)).toBe("4:54 left");

@@ -70,4 +70,6 @@ export const api = {
     ),
   queue: () => request("GET", "/owner/approvals") as Promise<Queue>,
   approve: (body: ApprovalRequest) => request("POST", "/owner/approvals", body),
+  dismissDeletion: ({ operation, digest }: Pending) =>
+    request("POST", "/owner/approvals/dismiss", { operation, digest }),
 };

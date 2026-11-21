@@ -95,6 +95,8 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
   const [approvalStatus, setApprovalStatus] = useState("");
   const [approvalDiagnostics, setApprovalDiagnostics] = useState<string | null>(null);
   const [approvalLink, setApprovalLink] = useState<{ href: string; label: string } | null>(null);
+  const [dismissError, setDismissError] = useState("");
+  const [dismissPending, setDismissPending] = useState(false);
   const [selectedApproval, setSelectedApproval] = useState<string | null>(null);
 
   const queue = useQuery({
@@ -128,6 +130,36 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
     return () => window.removeEventListener("hashchange", selectHash);
   }, [queue.data, selectedApproval]);
   const rows = Array.isArray(queue.data) ? queue.data.filter((row) => !dismissed.includes(rowKey(row))) : [];
+  async function dismissApproval(row: Queue[number]) {
+    const key = rowKey(row);
+    if (row?.canonical?.operation?.kind === "workspace-delete") {
+      if (dismissPending) return;
+      const pending = row.canonical;
+      setDismissError("");
+      setDismissPending(true);
+      try {
+        await api.dismissDeletion(pending);
+        await client.cancelQueries({ queryKey: ["approvals"] });
+        client.setQueryData<Queue>(["approvals"], (current) =>
+          current?.filter(
+            (entry) =>
+              operationId(entry) !== key ||
+              entry.canonical.digest !== pending.digest ||
+              entry.canonical.operation.node !== pending.operation.node,
+          ),
+        );
+        void client.invalidateQueries({ queryKey: ["approvals"] });
+      } catch {
+        setDismissError("Could not dismiss the deletion notice. Try again.");
+        return;
+      } finally {
+        setDismissPending(false);
+      }
+    } else {
+      setDismissed((old) => [...old, key]);
+    }
+    setSelectedApproval((current) => (current === key ? null : current));
+  }
   const detailBackRef = useRef<HTMLButtonElement>(null);
   const detailRef = useRef<HTMLElement>(null);
   const lastSelectedTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -230,6 +262,7 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
               No pending changes. Your garden can keep working.
             </p>
           )}
+          {dismissError && <p role="alert">{dismissError}</p>}
           {approvalStatus && (
             <div role="status" className="delivery-status">
               <p>
@@ -317,10 +350,10 @@ export function Home({ area = "approvals" }: { area?: "approvals" | "machines" |
                     <QueueCard
                       row={row}
                       expired={row?.expired || (row?.canonical?.operation?.expires ?? Infinity) * 1000 <= now}
-                      dismiss={() => {
-                        setDismissed((old) => [...old, rowKey(row)]);
-                        setSelectedApproval(null);
-                      }}
+                      dismiss={() => void dismissApproval(row)}
+                      dismissPending={
+                        dismissPending && row?.canonical?.operation?.kind === "workspace-delete"
+                      }
                       machineNames={machineName}
                       machineDisplayName={machineName(row?.canonical?.operation?.node ?? "")}
                       credentialId={credentialId}
@@ -366,6 +399,7 @@ function QueueCard({
   row,
   expired,
   dismiss,
+  dismissPending,
   machineDisplayName,
   machineNames,
   credentialId,
@@ -375,6 +409,7 @@ function QueueCard({
   row: Queue[number];
   expired: boolean;
   dismiss: () => void;
+  dismissPending: boolean;
   machineDisplayName: string;
   machineNames: (node: string) => string;
   credentialId: string;
@@ -436,7 +471,7 @@ function QueueCard({
             {busy ? "Preparing…" : "Create again"}
           </Button>
         )}
-        <Button variant="outline" onClick={dismiss}>
+        <Button variant="outline" disabled={dismissPending} onClick={dismiss}>
           Dismiss
         </Button>
         {error && <p role="alert">{error}</p>}
@@ -447,6 +482,7 @@ function QueueCard({
       <ApprovalScreen
         onBusyChange={setSigning}
         onDismiss={dismiss}
+        dismissPending={dismissPending}
         pending={row.canonical}
         machineDisplayName={machineDisplayName}
         machineNames={machineNames}
