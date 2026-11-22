@@ -1,6 +1,6 @@
 # Windows workspace provisioning
 
-Run these scripts in elevated Windows PowerShell on an owner-supplied Windows 11 Pro x64 VM. The image preparation and workspace admission workflow is described in the [Windows workspace plan](../../plans/windows-11-workspace-plan.md).
+Run these scripts in elevated Windows PowerShell on an owner-supplied Windows 11 Pro x64 VM.
 
 Keep the scripts and manifest in an administrator-owned directory. Stage only the ZIP files in the optional assets directory.
 

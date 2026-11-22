@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" role="img" aria-labelledby="title">
   <title id="title">VegetableOS — Vej Open Pod mark</title>
-  <rect width="128" height="128" rx="28" fill="#173f32"/>
+  <rect width="128" height="128" rx="28" fill="#203D30"/>
   <g transform="translate(24 22.4) scale(.8)" fill="#7CBE8E">
     <path d="M29 5C32 24 8 30 8 52C8 77 31 88 50 97C26 70 31 33 29 5Z"/>
     <path d="M29 5C32 24 8 30 8 52C8 77 31 88 50 97C26 70 31 33 29 5Z" transform="translate(100 0) scale(-1 1)"/>

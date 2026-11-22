@@ -1,6 +1,6 @@
 # Owner upgrade and rollback drill
 
-Do this on `veg-xps-01` with physical console access and a known working previous
+Do this on a dedicated test node with physical console access and a known working previous
 entry. QEMU evidence is supplemental; the owner must record the hardware drill.
 Automatic updates and automatic rollback are disabled. Systemd-boot has no boot
 counting here. This console procedure does not add an API approval path; later
@@ -46,11 +46,10 @@ in systemd-boot (hold Space during startup to reveal the menu). The installed
 editor is disabled, so `e` cannot change kernel arguments. Select an existing
 entry and record which one recovered. Do not reinstall or boot the generic
 installer casually: it can erase a blank target automatically. If neither entry
-works, use deliberate owner-controlled recovery media with the internal CachyOS
-disk disconnected/disabled and recover the SSD or its backups. Secure Boot and
+works, use deliberate owner-controlled recovery media with any unrelated disks disconnected and recover the SSD or its backups. Secure Boot and
 protection against a physically present attacker are not provided by `editor no`.
 
-Create `reviews/p1/rollback-drill.md` **after the real owner drill**, with:
+Keep a private record of the hardware drill with the following details.
 
 - Owner, UTC timestamps, hardware identities and external SSD serial; ISO hash.
 - Exact commands, approved image source, booted/staged/rollback image digests and
@@ -59,5 +58,3 @@ Create `reviews/p1/rollback-drill.md` **after the real owner drill**, with:
 - Full power-cycle and fallback `EFI/BOOT/BOOTX64.EFI` evidence; installed-menu `e`
   refusal; internal disk preservation evidence.
 - Failures, recovery actions, observed limitations and a pass/fail verdict.
-
-Until that record exists, the hardware evidence for #VOBP1T15 is pending the owner.

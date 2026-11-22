@@ -10,11 +10,11 @@ spec=importlib.util.spec_from_file_location('skills','templates/ubuntu-26.04/ins
 m=importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 with tempfile.TemporaryDirectory() as temporary:
  home=pathlib.Path(temporary)
- skill=home/'.agents/skills/hello-lode'; skill.mkdir(parents=True)
- (skill/'SKILL.md').write_text('---\\nname: hello-lode\\ndescription: Lode skills\\n---\\nBody')
- other=home/'.claude/skills'; other.mkdir(parents=True); (other/'hello-lode').symlink_to(skill)
+ skill=home/'.agents/skills/hello-world'; skill.mkdir(parents=True)
+ (skill/'SKILL.md').write_text('---\\nname: hello-world\\ndescription: Example skill\\n---\\nBody')
+ other=home/'.claude/skills'; other.mkdir(parents=True); (other/'hello-world').symlink_to(skill)
  (other/'broken').symlink_to(home/'missing')
- assert m.inventory(home)=={'state':'running','skills':[{'name':'hello-lode','description':'Lode skills','location':'~/.agents/skills/hello-lode'}]}
+ assert m.inventory(home)=={'state':'running','skills':[{'name':'hello-world','description':'Example skill','location':'~/.agents/skills/hello-world'}]}
  project=home/'project'; local=project/'.opencode/skills/local-review'; local.mkdir(parents=True)
  (local/'SKILL.md').write_text('---\\nname: local-review\\ndescription: >\\n  Review a change\\n  in this project.\\n---\\nBody')
  rows=m.inventory(home,project)['skills']

@@ -1,7 +1,7 @@
 # Monitoring bench integration outline — #VOBP5T4
 
 `cargo xtask itest monitoring` prints this outline and returns failure intentionally:
-it must never claim an unexecuted Incus integration passed. Run later on the ProBook
+it must never claim an unexecuted Incus integration passed. Run later on the development
 bench in a disposable dev VM. Do not run against an appliance or create real pressure.
 
 1. Boot the image with a provisioned pool, enrolled local node and configured owner

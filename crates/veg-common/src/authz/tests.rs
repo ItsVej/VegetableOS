@@ -11,8 +11,8 @@ use openssl::{
 use serde_cbor_2::Value as Cbor;
 use serde_json::json;
 use webauthn_rs_core::proto::Base64UrlSafeData;
-const RP: &str = "vegos.lodekennes.com";
-const ORIGIN: &str = "https://vegos.lodekennes.com";
+const RP: &str = "vegos.example.com";
+const ORIGIN: &str = "https://vegos.example.com";
 fn hash(data: &[u8]) -> Vec<u8> {
     ring::digest::digest(&ring::digest::SHA256, data)
         .as_ref()
@@ -120,13 +120,7 @@ macro_rules! negative {
     };
 }
 negative!(wrong_origin, RP, "https://guest.example", "webauthn.get", 5);
-negative!(
-    parent_domain_rp,
-    "lodekennes.com",
-    ORIGIN,
-    "webauthn.get",
-    5
-);
+negative!(parent_domain_rp, "example.com", ORIGIN, "webauthn.get", 5);
 negative!(wrong_type, RP, ORIGIN, "webauthn.create", 5);
 negative!(missing_uv, RP, ORIGIN, "webauthn.get", 1);
 negative!(missing_up, RP, ORIGIN, "webauthn.get", 4);
@@ -336,21 +330,21 @@ fn registration_response(
 negative!(
     origin_slash,
     RP,
-    "https://vegos.lodekennes.com/",
+    "https://vegos.example.com/",
     "webauthn.get",
     5
 );
 negative!(
     origin_port,
     RP,
-    "https://vegos.lodekennes.com:443",
+    "https://vegos.example.com:443",
     "webauthn.get",
     5
 );
 negative!(
     origin_uppercase,
     RP,
-    "https://VEGOS.lodekennes.com",
+    "https://VEGOS.example.com",
     "webauthn.get",
     5
 );
@@ -898,7 +892,7 @@ fn adoption_transaction_replay_expiry_replacement_and_receipt() {
         let pin = f.store.export_owner().unwrap();
         let mut media = pin.media_pin().unwrap();
         pin.matches_media(&media).unwrap();
-        media.origin = "https://other.lodekennes.com".into();
+        media.origin = "https://other.example.com".into();
         assert!(pin.matches_media(&media).is_err());
         let other = Fixture::new(ed).store.export_owner().unwrap();
         assert!(other.matches_media(&pin.media_pin().unwrap()).is_err());

@@ -30,8 +30,7 @@ claim of legal approval. Do not share the account or evade provider limits.
 The founder also removes the old metered-key fallback. The broker's only upstream
 is the founder's ChatGPT subscription on the host. If unavailable, models pause.
 `metered` remains a host-config vocabulary value but cannot contact any upstream.
-There is no automatic route switching. This is decision 47 in
-`research/council/beta-conclusion.md`, which amends the fallback language there.
+The broker does not switch routes automatically.
 
 ## Sanctioned alternative
 

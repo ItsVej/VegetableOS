@@ -129,7 +129,7 @@ res "$scenario" PASS
 rm -f largest-stick.img
 
 # Real NVMe controller/namespace paths, through the unmodified live probe.
-# S16 preserves a smaller SATA SSD; S17 has only NVMe internally (veg-xps-01).
+# S16 preserves a smaller SATA SSD; S17 has only NVMe internally.
 for number in 16 17; do
   scenario=S${number}-largest-nvme
   [[ $number == 16 ]] || scenario=S17-largest-nvme-only-internal

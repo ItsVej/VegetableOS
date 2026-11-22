@@ -251,7 +251,7 @@ For example, identify a machine by its verified DMI UUID and select its largest 
 ```toml
 [[fleet.overrides]]
 dmi = "00000000-0000-4000-8000-000000000008" # replace with the verified machine UUID
-hostname = "veg-xps-01"
+hostname = "veg-hub-01"
 target = { version = 1, largest = "internal-ssd", wipe = true }
 ```
 
@@ -303,7 +303,7 @@ disk before selecting it.
 
 **Largest internal SSD** selects from the live disk snapshot at installation time.
 It permanently erases the single largest eligible internal SSD, including its OS and files;
-the wizard requires `ERASE`. `veg-xps-01` uses this target for its internal disk.
+the wizard requires `ERASE`.
 **Unplug all external storage before installing with this target.** Any attached
 Thunderbolt/USB4 device beyond the host routers and their own on-board retimers
 (`N-0:P.I`) aborts the target entirely, even if its storage appears to be an
@@ -374,8 +374,8 @@ closes. For `dd`, use the owner procedure in
 
 ```sh
 veg iso personalize --iso target/iso/vegetableos-live.iso \
-  --config vegos.toml --hub-block hub.toml --out veg-xps-01-personal.iso
-veg iso inspect veg-xps-01-personal.iso
+  --config vegos.toml --hub-block hub.toml --out veg-hub-01-personal.iso
+veg iso inspect veg-hub-01-personal.iso
 ```
 
 `--hub-block` optionally imports setup's private output into a v1 hub config or
@@ -401,7 +401,7 @@ public fixture values; replace them on your own machine.
 version = 1
 
 [machine]
-hostname = "veg-xps-01" # lowercase DNS labels; at most 64 bytes
+hostname = "veg-hub-01" # lowercase DNS labels; at most 64 bytes
 role = "hub"           # hub or node
 
 [owner]

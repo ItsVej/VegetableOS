@@ -55,7 +55,7 @@ Do these live checks on the deployed fleet; repository mocks do not prove them.
 Keep a redacted transcript and screenshots with the phase gate evidence.
 Never save Access JWTs, cookies, tunnel secrets or setup tokens in evidence.
 
-- [ ] On a phone outside the LAN, open `https://vegos.lodekennes.com` in a fresh
+- [ ] On a phone outside the LAN, open `https://vegos.example.com` in a fresh
       browser. Record the Access prompt before any PWA response; wrong identity
       must fail, and the owner must complete email-code login.
 - [ ] Use **Sign in with passkey**. Inspect server options: challenge decodes to
@@ -72,8 +72,8 @@ Never save Access JWTs, cookies, tunnel secrets or setup tokens in evidence.
 
 ```sh
 # From outside the LAN: expect an Access login redirect/denial, never UI/API data.
-curl -sS -D - -o /dev/null https://vegos.lodekennes.com/
-curl -sS -D - -o /dev/null https://vegos.lodekennes.com/owner/status
+curl -sS -D - -o /dev/null https://vegos.example.com/
+curl -sS -D - -o /dev/null https://vegos.example.com/owner/status
 # At the trusted hub console: no Access header, expect HTTP 403 on all three.
 curl -i http://127.0.0.1:9080/
 curl -i http://127.0.0.1:9080/owner/status

@@ -401,8 +401,8 @@ mod tests {
         let mut store = Store::open(&dir.path().join("state"), "node-a").unwrap();
         register_start(
             &mut store,
-            "vegos.lodekennes.com",
-            "https://vegos.lodekennes.com",
+            "vegos.example.com",
+            "https://vegos.example.com",
             true,
         )
         .unwrap();
@@ -417,8 +417,8 @@ mod tests {
         let mut store = Store::open(&dir.path().join("state"), "node-a").unwrap();
         let error = register_start(
             &mut store,
-            "vegos.lodekennes.com",
-            "https://vegos.lodekennes.com",
+            "vegos.example.com",
+            "https://vegos.example.com",
             false,
         )
         .unwrap_err();
@@ -427,8 +427,8 @@ mod tests {
         assert!(
             register_start(
                 &mut store,
-                "vegos.lodekennes.com",
-                "https://vegos.lodekennes.com",
+                "vegos.example.com",
+                "https://vegos.example.com",
                 true
             )
             .is_ok()

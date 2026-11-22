@@ -43,7 +43,7 @@ metadata for all requested chunks plus 32 MiB headroom. The root disk uses the s
 conservative custom-volume admission estimate, not a reservation or a quota.
 Other running writers can consume capacity after admission. Owner provisioning
 and the pool's measured capacity can therefore impose a lower cap.
-Canopy creates workspaces directly for the signed-in owner session, defaulting to the whole machine and open networking (decision 79). Fleet MCP `start_work` starts an existing workspace directly, with the same lifecycle checks. `stop_work` stops it and `checkpoint` captures a tenant checkpoint. Task templates and budgets were removed by decision 64. Optional prompts are untrusted ledger data only until #VOBP9T62 delivers them to agents.
+Canopy creates workspaces directly for the signed-in owner session, defaulting to the whole machine and open networking. Fleet MCP `start_work` starts an existing workspace directly, with the same lifecycle checks. `stop_work` stops it and `checkpoint` captures a tenant checkpoint. Optional prompts are untrusted ledger data only until #VOBP9T62 delivers them to agents.
 
 ## Explicit template upgrade
 
@@ -87,7 +87,7 @@ a stale authorization cannot approve a new target version.
 
 `IT workspace` and `IT restore` include 2 GiB volumes and a synthetic old
 template label, testing upgrade/refusal and old-version restore. They require
-the ProBook Incus bench; ordinary builds do not execute them.
+the Incus development bench; ordinary builds do not execute them.
 
 A repeated create/start/stop/delete reports already-existing/running/stopped/
 absent state. Delete requires a stopped, validated VM, removes only that VM
@@ -165,8 +165,7 @@ VM's own identity loaded only inside that disposable guest and never printed or
 exported. An echo listener and guest-API-on requests provide positive controls.
 This bounded scan and exact endpoint inventory are regression evidence, not
 proof about every future port or Incus version. Repeat after Incus upgrades.
-See [the containment drill](../reviews/p2/containment-1.md) for hardware must-prove
-requirements and the precise carve-out evidence. Incus's
+The integration drill is available via `cargo xtask itest containment-1`. Incus's
 accept rules cannot override a drop verdict. The bridge is checked for addresses
 and conflicting config; expanded VM devices/config are checked before use.
 Every drop rule has a live packet/byte counter; verification checks the rule
@@ -616,8 +615,7 @@ before preparing workspace approval.
 ## Workspace-to-workspace SSH
 
 Every workspace runs OpenSSH and accepts the fleet workspace identity, so
-agents can use ordinary SSH between workspaces on any reachable machine
-(decision 79). From any workspace:
+agents can use ordinary SSH between workspaces on any reachable machine. From any workspace:
 
 ```sh
 ssh ws-other            # shell in workspace "other", on this or another node
@@ -662,7 +660,7 @@ Decision 79 replaces the tenant MCP peer command tools with SSH.
 ## Network
 
 Each workspace has three **Network** settings in Canopy. All are **on by
-default** (decision 79); a workspace without saved settings is open:
+default**; a workspace without saved settings is open:
 
 - **Allow other workspaces** permits direct IPv4 access to workspace VMs on the
   same node, and peer SSH to workspaces on every node.
@@ -728,7 +726,7 @@ the generated nftables JSON for inspection, without changing the host firewall.
 
 ## Use the whole machine
 
-Whole-machine allocation is the default (decision 79). Canopy selects **Whole machine (recommended)** on an empty machine and keeps **Custom size** available. When the signed-in owner
+Whole-machine allocation is the default. Canopy selects **Whole machine (recommended)** on an empty machine and keeps **Custom size** available. When the signed-in owner
 creates a workspace without sizes, the node computes CPU, RAM and workspace
 disk for the whole machine, keeping host headroom; no passkey is needed.
 `POST /owner/nodes/{node}/workspaces` with `{"name":"demo"}` creates it

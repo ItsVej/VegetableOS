@@ -1,6 +1,6 @@
 # OpenCode server API pin (#VOBP6T1)
 
-Verified 2026-11-02 on db-xps-02. The founder's “v2” is **not** a verified server
+Verified 2026-11-02 on a development host. The founder's “v2” is **not** a verified server
 API version. OpenCode **1.19.5** serves **OpenAPI 3.1.0**, with
 `info.title=opencode`, `info.version=1.0.0`, `info.description=opencode api`.
 Do not interpret SDK `v2` imports as an HTTP `/v2` route or protocol promise.
@@ -61,7 +61,7 @@ bundles `@ai-sdk/openai` and selects Responses for OpenAI, so the operator uses
 `POST /v1/responses` on the broker without downloading an SDK in the guest.
 
 Live Incus isolation, broker quota binding and browser streaming acceptance
-remain ProBook/P6T2/P6T3 checks. This API observation does not claim those passed.
+remain integration checks. This API observation does not claim those passed.
 
 The pinned upstream root package declares `packageManager=bun@1.4.4`; its
 [third-party notices](https://github.com/oven-sh/bun/blob/bun-v1.4.4/LICENSE.md)

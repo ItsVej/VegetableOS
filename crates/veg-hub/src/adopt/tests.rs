@@ -29,7 +29,7 @@ fn assertion(op: &Operation) -> Value {
 }
 fn hub(path: &Path) -> Shared {
     let (identity_key, _) = identity::generate().unwrap();
-    Hub::open(path,Config { owner_username:Some("lode".into()), fleet_id:"11111111-1111-4111-8111-111111111111".into(),identity_key:identity_key.to_string(),owner:owner(),owner_ssh_keys:vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key".into()],interface:"test".into(),listen:"127.0.0.1:0".parse().unwrap() },veg_common::tls::FleetTls::generate("hub").unwrap().serving()).unwrap()
+    Hub::open(path,Config { owner_username:Some("devuser".into()), fleet_id:"11111111-1111-4111-8111-111111111111".into(),identity_key:identity_key.to_string(),owner:owner(),owner_ssh_keys:vec!["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA FAKE-public-test-key".into()],interface:"test".into(),listen:"127.0.0.1:0".parse().unwrap() },veg_common::tls::FleetTls::generate("hub").unwrap().serving()).unwrap()
 }
 fn machine(n: u8) -> Machine {
     Machine {
@@ -214,7 +214,7 @@ async fn real_tls(reconnect: bool, expire: bool) {
             format!("node-{}", &fingerprint[..58])
         );
         assert_eq!(payload.owner_ssh_keys.len(), 1);
-        assert_eq!(payload.owner_username.as_deref(), Some("lode"));
+        assert_eq!(payload.owner_username.as_deref(), Some("devuser"));
         assert!(store.has_owner().unwrap());
     });
     let batch = tokio::time::timeout(Duration::from_secs(10), async {

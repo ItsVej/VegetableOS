@@ -1,14 +1,9 @@
 # Vej Open Pod mark
 
-`vej-pod.svg` is the founder’s small-size Open Pod mark from
-[LodeKennes/Vej](https://github.com/LodeKennes/Vej), commit `6e9e3c3`,
-[`assets/brand/mark-small.svg`](https://github.com/LodeKennes/Vej/blob/6e9e3c3/assets/brand/mark-small.svg),
-supplied by the founder for this task. The upstream
-[brand README](https://github.com/LodeKennes/Vej/blob/6e9e3c3/assets/brand/README.md)
-states “Vej-authored vectors, layouts and copy follow the repository Apache-2.0 license”; see
-[Vej’s LICENSE](https://github.com/LodeKennes/Vej/blob/6e9e3c3/LICENSE).
-Apache-2.0 grants no trademark rights; this mark is used with the owner’s permission
-(the same owner as VegetableOS).
+`vej-pod.svg` comes from the Vej brand kit at revision `6e9e3c3`
+(`assets/brand/mark-small.svg`). Vej licenses its vectors under Apache-2.0.
+VegetableOS uses the mark with the owner's permission. Apache-2.0 grants no
+trademark rights.
 
 Geometry, title and viewBox are unchanged; the fill is the brand’s dark-background
 pod colour, `#7CBE8E` (original: `#245C3A`).

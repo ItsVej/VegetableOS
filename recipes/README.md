@@ -41,7 +41,7 @@ before mounting the verified payload read-only into the offline image builder.
 ## Bench verification
 
 `cargo xtask itest recipe-codex --dry-run` describes the test without starting a
-VM or Incus. On the ProBook dev bench, build the current ISO and template, stage
+VM or Incus. On the development bench, build the current ISO and template, stage
 the recipe as above if using older cached template artifacts, and run
 `cargo xtask itest recipe-codex` from the isolated bench checkout. This reuses
 the full synthetic egress suite, creates a fresh workspace, removes its default

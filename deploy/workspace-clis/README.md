@@ -1,6 +1,6 @@
 # Workspace CLIs
 
-Current policy is [founder decision 79](../../research/council/beta-conclusion.md):
+The [supported workspace workflow](../../docs/start-work.md) uses upstream CLI installs and updates.
 each workspace CLI comes from its vendor's ordinary installer, and the vendor's
 own update command maintains it. VegetableOS runs no updater of its own and does
 not redistribute proprietary binaries. Provider credentials stay on the hub

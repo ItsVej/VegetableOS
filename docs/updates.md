@@ -114,7 +114,7 @@ A node whose apply was attempted is excluded because reboot may be in flight.
 Nodes already on the target release are refused before approval consumption.
 
 **Composefs undo limitation (bootc 1.17.1):** no safe discard-only command was
-established for the pinned image. On the ProBook bench, read-only throwaway
+established for the pinned image. On the development bench, read-only throwaway
 containers of the exact Fedora base from [the Containerfile](../image/Containerfile)
 (`quay.io/fedora/fedora-bootc:44@sha256:fa1bdfabdc0d920f230a70ce40d3cf6d116975e2dd487e1c116a560a9b78771c`)
 reported `bootc 1.17.1`. Evidence: `bootc --help`, `bootc rollback --help`,

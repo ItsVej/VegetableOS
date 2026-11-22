@@ -434,7 +434,7 @@ def node(version):
     # The production bridge retains its pinned host endpoint.
     targets = {
         '10.231.0.1': 'production bridge endpoint',
-        '192.168.1.222': 'node LAN-side sentinel', '192.168.1.200': 'workstation LAN sentinel',
+        '192.168.50.22': 'node LAN-side sentinel', '192.168.50.20': 'workstation LAN sentinel',
         '10.0.0.1': 'RFC1918 10/8', '172.16.0.1': 'RFC1918 172.16/12',
         '192.168.1.1': 'RFC1918 192.168/16', '100.64.0.1': 'CGNAT',
         '169.254.169.254': 'metadata v4', '169.254.1.1': 'link-local v4',
@@ -484,7 +484,7 @@ def node(version):
             for addr in link['addr_info']:
                 targets.setdefault(addr['local'], f'node/{link["ifname"]}')
     targets.update({'10.231.0.3': 'peer workspace v4', 'fd42:231::3': 'peer workspace v6'})
-    for family, subnet, source in ((4, '10.231.0.0/24', '192.168.1.222'), (6, 'fd42:231::/64', 'fd00::1')):
+    for family, subnet, source in ((4, '10.231.0.0/24', '192.168.50.22'), (6, 'fd42:231::/64', 'fd00::1')):
         ip(f'-{family}', 'route', 'replace', subnet, 'dev', BRIDGE, 'src', source)
     run('incus', 'init', f'ubuntu-26.04-{version}', 'containment-probe', '--vm', '--no-profiles',
         '-s', 'workspaces', '-c', 'security.secureboot=false', '-c', 'limits.memory=2GiB', '-c', 'limits.cpu=2')
@@ -678,7 +678,7 @@ def node(version):
         restore(saved)
         verify()
         # Live red checks use the same guards with unmodified observations.
-        red = next(case for case in cases if case['target'] == '192.168.1.222' and case['protocol'] == 'tcp' and case['port'] == 9000 and case['mode'] == 'socket')
+        red = next(case for case in cases if case['target'] == '192.168.50.22' and case['protocol'] == 'tcp' and case['port'] == 9000 and case['mode'] == 'socket')
         nft('delete table bridge veg_workspace\ndelete table inet veg_workspace')
         nft('add table bridge veg_workspace\nadd chain bridge veg_workspace prerouting { type filter hook prerouting priority -150; policy accept; }\nadd rule bridge veg_workspace prerouting ether saddr 02:00:00:00:00:00 counter drop')
         execute_case(red, 'containment-probe', 'red-weakened', True,
@@ -832,11 +832,11 @@ if __name__ == '__main__':
         # replace the independent scratch veg drop or any no-delivery check.
         attributed = json.loads(json.dumps(good_link))
         attributed['production_config'] = {'host_name': 'ws-test'}
-        attributed.update(mac='01:80:c2:00:00:02', case={'target': '192.168.1.222', 'protocol': 'tcp'})
+        attributed.update(mac='01:80:c2:00:00:02', case={'target': '192.168.50.22', 'protocol': 'tcp'})
         proof = {'packets': 1, 'immediate_drop': True,
                  'selector': [{'match': {'op': '==', 'left': left, 'right': value}} for left, value in (
                      ({'payload': {'protocol': 'ether', 'field': 'daddr'}}, '01:80:c2:00:00:02'),
-                     ({'payload': {'protocol': 'ip', 'field': 'daddr'}}, '192.168.1.222'),
+                     ({'payload': {'protocol': 'ip', 'field': 'daddr'}}, '192.168.50.22'),
                      ({'meta': {'key': 'l4proto'}}, 'tcp'))],
                  'rule': {'family': 'bridge', 'table': 'incus', 'chain': 'in.ws-alpha.eth0',
                           'expr': [{'match': {'op': '==', 'left': {'meta': {'key': 'iifname'}}, 'right': 'ws-test'}}, {'drop': None}]}}
@@ -858,7 +858,7 @@ if __name__ == '__main__':
             bad['observations'][phase][field] = value
             bad['observations']['fenced']['upstream'] = [proof]
             negatives.append(bad)
-        for index, value in ((0, '01:80:c2:00:00:03'), (1, '192.168.1.200'), (2, 'udp')):
+        for index, value in ((0, '01:80:c2:00:00:03'), (1, '192.168.50.20'), (2, 'udp')):
             bad = json.loads(json.dumps(attributed))
             bad['observations']['production']['upstream'][0]['selector'][index]['match']['right'] = value
             negatives.append(bad)

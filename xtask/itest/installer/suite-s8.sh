@@ -39,7 +39,7 @@ for boot in 1 2 3; do
   done
   [[ $ready = 1 ]] || { tail -80 s8.drill.log; exit 1; }
   if ssh "${sshargs[@]}" -i "$keydir/owner" root@127.0.0.1 true; then echo "FAIL: root SSH accepted"; exit 1; fi
-  ssh "${sshargs[@]}" -i "$keydir/owner" owner@127.0.0.1 'test "$(hostname)" = veg-xps-01 && echo S8-OWNER-KEY-PASS' | tee -a s8.ssh.log
+  ssh "${sshargs[@]}" -i "$keydir/owner" owner@127.0.0.1 'test "$(hostname)" = veg-hub-01 && echo S8-OWNER-KEY-PASS' | tee -a s8.ssh.log
   ssh "${sshargs[@]}" -i "$keydir/owner-second" owner@127.0.0.1 'echo S8-SECOND-OWNER-KEY-PASS' | tee -a s8.ssh.log
   # Offer no key, explicitly request each disabled method, and check the server
   # advertises only publickey; no password, token, or real secret is supplied.

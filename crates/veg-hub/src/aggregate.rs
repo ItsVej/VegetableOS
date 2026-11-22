@@ -183,7 +183,7 @@ mod tests {
             ))),
             ..Default::default()
         }));
-        let nodes = ["veg-xps-01", "veg-probook-01"];
+        let nodes = ["veg-hub-01", "veg-node-02"];
         let mut tasks = Vec::new();
         for n in nodes {
             let app = nodeapi::router(Listener::Node, Principal::Node(n.into()), inbox.clone());
@@ -236,10 +236,10 @@ mod tests {
             "/owner/status",
             "/owner/nodes",
             "/owner/approvals",
-            "/owner/nodes/veg-xps-01/templates",
-            "/nodes/veg-xps-01/control",
-            "/nodes/veg-xps-01/telemetry",
-            "/nodes/veg-xps-01/ledger",
+            "/owner/nodes/veg-hub-01/templates",
+            "/nodes/veg-hub-01/control",
+            "/nodes/veg-hub-01/telemetry",
+            "/nodes/veg-hub-01/ledger",
         ] {
             let response = post(stolen.clone(), path, json!({})).await;
             assert!(!response.status().is_success(), "{path}");
@@ -261,7 +261,7 @@ mod tests {
                 stolen_poll = Some(
                     post(
                         stolen.clone(),
-                        "/nodes/veg-probook-01/control",
+                        "/nodes/veg-node-02/control",
                         json!({"id":cmd["id"],"result":{"stolen":true}}),
                     )
                     .await,

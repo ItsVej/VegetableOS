@@ -16,7 +16,7 @@ class EdgeTests(unittest.TestCase):
     def test_original_destination_is_exact_ipv4_tcp_edge_port(self):
         for address, port, allowed in [('198.41.192.1', 7844, True), ('198.41.200.254', 7844, True),
                                        ('198.41.193.1', 7844, False), ('198.41.192.1', 443, False),
-                                       ('10.231.0.1', 7844, False), ('192.168.1.200', 7844, False),
+                                       ('10.231.0.1', 7844, False), ('192.168.50.20', 7844, False),
                                        ('10.231.2.3', 7844, False)]:
             channel = Mock()
             channel.getsockopt.return_value = struct.pack('H', socket.AF_INET) + struct.pack('!H', port) + socket.inet_aton(address) + bytes(8)

@@ -410,7 +410,7 @@ fn fleet_overrides_preserve_target_guards_and_reject_cross_disk_selection() {
         storage: None,
         serial: Some("INTERNAL".into()),
         dmi: None,
-        hostname: Some("veg-xps-01".into()),
+        hostname: Some("veg-hub-01".into()),
         target: Some(Target::Serial(SerialTarget {
             serial: "INTERNAL".into(),
             force: false,

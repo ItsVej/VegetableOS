@@ -1,80 +1,53 @@
-<p align="center">
-  <img src="assets/readme-banner.svg" width="960" alt="VegetableOS — Give your agents a fleet of computers you own.">
-</p>
-
-<p align="center">
-  <strong>Private beta · In development</strong><br>
-  <a href="research/council/beta-conclusion.md">Beta scope</a> ·
-  <a href="plans/beta-phased-plan.md">Roadmap</a> ·
-  <a href="docs/personalised-install.md">Installation</a> ·
-  <a href="AGENTS.md">Contributing</a>
-</p>
+![VegetableOS. Coding agents on computers you own. A Vej project.](assets/readme-banner.svg)
 
 # VegetableOS
 
-Put your spare computers to work. VegetableOS turns machines you own into persistent coding
-workspaces you open through T3 Code. Model subscriptions are connected once on the hub;
-workspace disks have checkpoints for local recovery.
+VegetableOS turns spare PCs into persistent virtual machines for coding agents.
+Install it on one machine or join several into a fleet. Create workspaces from
+the Canopy dashboard and open them in T3 Code.
 
-## First stable scope
+[Installation](docs/personalised-install.md) · [Start a workspace](docs/start-work.md) · [Build from source](docs/dev-bench.md) · [Contribute](CONTRIBUTING.md)
 
-- **One workspace can use a whole machine by default.** Custom resource limits remain available.
-- **Ordinary tools.** Install and update coding CLIs through their normal upstream commands.
-- **Open networking.** Workspaces have internet, LAN and peer SSH access by default. Host
-  administration stays separate from guest access.
-- **One place for instructions.** Global instructions apply across the fleet; workspace additions
-  and repository instructions cover local needs.
-- **T3 Connect.** One primary setup/reconnect flow, with owner SSH available for recovery.
-- **Local recovery.** Checkpoints restore workspace disk contents. They cannot undo pushes,
-  messages, copied credentials or money already spent. Replacing a workspace's system disk is
-  a separate maintenance operation, not an ordinary CLI update.
+## Who it's for
 
-Workspaces are intended for one owner's trusted fleet. Code running inside a workspace can
-reach the internet, LAN devices and other workspaces, and can read credentials available there.
-Model-provider subscription credentials stay on the hub. The model is never an authorization
-boundary; basic owner authentication and VM/host separation remain.
+VegetableOS is for developers and homelab owners with a spare x86-64 PC who want
+a dedicated place for agents to build, test and work across sessions. It assumes
+one owner and trusted workloads. Workspaces have internet, LAN and peer SSH
+access by default. Code running in a workspace can use credentials available to
+that workspace. Model-provider credentials connected through Canopy stay on the
+hub.
 
-Fleet CI/GARM, the host GitHub publisher, Vej scoring, generalized catalogs, custom MCP management
-and browser installation are deferred from first stable. Existing legacy repositories, VM disks
-and state are retained when services are retired; use normal authorized Git and `gh` commands
-for repository work. Optional MCP servers belong in T3 Code or the agent's native configuration.
+## What you can do
 
-This repository remains **private beta in development**. The current contract is founder decision
-79 in the [decision record](research/council/beta-conclusion.md); the
-[phase 11 plan](plans/beta-phased-plan.md) tracks implementation. Historical beta requirements
-in those documents are superseded where they conflict with that contract.
+- **Use the whole machine.** A workspace can take the available resources on
+  an empty node. Set CPU, memory and disk limits to share a node.
+- **Pick up where you left off.** Stop a workspace and start it later with its
+  files and tools intact. Connect through T3 Code or use owner SSH for recovery.
+- **Set up the fleet once.** Connect supported model accounts on the hub and set
+  global instructions. Add workspace-specific instructions and use ordinary
+  upstream coding CLI updates.
+- **Recover local work.** Checkpoint a workspace and restore its disks. Pushes,
+  messages and provider usage are external effects.
 
-## Find your way
+## Get started
 
-| I want to… | Start here |
-| --- | --- |
-| Understand the beta | [Scope and decisions](research/council/beta-conclusion.md) |
-| See what's planned | [Phased execution plan](plans/beta-phased-plan.md) |
-| Prepare install media | [Personalised installer](docs/personalised-install.md) |
-| Work in a VM | [Workspaces, worktrees and snapshots](docs/workspaces.md) |
-| Connect T3 Code | [T3 Code access runbook](docs/runbooks/t3-code.md) |
-| Build and test the OS | [Development bench](docs/dev-bench.md) · [Image pipeline](image/README.md) |
-| Explore the guest toolkit | [Ubuntu 26.04 LTS template](templates/ubuntu-26.04/README.md) |
-| Contribute | [Agent and contributor guide](AGENTS.md) |
+VegetableOS is in beta. Signed installer downloads are pending. Building and
+installing from source is the current path for early adopters.
 
-## Develop locally
+1. Prepare a dedicated x86-64 PC with UEFI, a USB drive of at least 8 GB, and
+   a Cloudflare-managed domain with an API token for DNS and Tunnel setup.
+   Back up the target disk. Installation erases it.
+2. Build the generic ISO and the `veg` CLI, then personalise the USB drive
+   using the [installation guide](docs/personalised-install.md).
+3. Boot the first machine as your hub. Sign in to Canopy, then
+   [create an Ubuntu workspace and connect T3 Code](docs/start-work.md).
 
-Tool versions are pinned in `rust-toolchain.toml`, `mise.toml` and `package.json`.
-With rustup, mise and the pinned pnpm available:
+Read the [workspace guide](docs/workspaces.md) for storage, networking and
+checkpoints. The [Windows provisioning pilot](templates/windows-11/README.md)
+covers private Windows images, offline workspaces and owner remote access.
 
-```sh
-mise install
-mise run install
-mise run check
-```
+## Licence
 
-`mise run check` is the full local gate: formatting, linting, type checks, tests, builds,
-dependency licences and advisories, Markdown links and script tests. Image and ISO builds run
-through Docker on the ProBook development bench; see the [bench guide](docs/dev-bench.md).
-
-## Licence and identity
-
-Licensed under [Apache-2.0](LICENSE). Repository publication remains a separate owner action after the documented scrub and licence checks.
-
-VegetableOS uses the founder's Vej Open Pod mark. See [brand assets](assets/README.md) for
-provenance and usage; the software licence does not grant trademark rights.
+VegetableOS is a Vej project, licensed under [Apache-2.0](LICENSE). See the
+[third-party notices](THIRD_PARTY_NOTICES.md) and [brand assets](assets/README.md)
+for attribution. The software licence grants no trademark rights.

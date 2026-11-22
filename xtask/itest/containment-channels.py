@@ -167,7 +167,7 @@ def link_local(configs):
     try:
         for suffix in ('00', '02', '0e', '0f', '03', '08', '10'):
             destination = '01:80:c2:00:00:' + suffix
-            for target in ('192.168.1.222', 'fd00::1'):
+            for target in ('192.168.50.22', 'fd00::1'):
                 for protocol in ('tcp', 'udp', 'icmp'):
                     family = 6 if ':' in target else 4
                     case = dict(id=f'link-{suffix}-{family}-{protocol}', target=target, port=9000,
@@ -251,7 +251,7 @@ def arp_local(configs, taps, saved, senders, attribution):
     locktime = {Path(f'/proc/sys/net/ipv4/neigh/{dev}/locktime'): Path(f'/proc/sys/net/ipv4/neigh/{dev}/locktime').read_text().strip() for dev in (BRIDGE,*taps.values())}
     for path in locktime:
         path.write_text('0')
-    target = '192.168.1.222'
+    target = '192.168.50.22'
     node_mac = Path(f'/sys/class/net/{BRIDGE}/address').read_text().strip()
     production = json.loads(run('incus', 'query', '/1.0/instances/ws-alpha'))['expanded_devices']['eth0']
     try:

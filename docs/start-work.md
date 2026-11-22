@@ -1,8 +1,5 @@
 # Start work from Canopy
 
-The supported first-stable workflow follows founder decision 79. Historical phase
-notes describe older approval and network restrictions.
-
 1. Sign into Canopy as the owner. Connect subscriptions on the hub from **Models**;
    initial host connection still uses its existing approval. Every enrolled node
    shares that connection; provider credentials stay on the hub.

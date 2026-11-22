@@ -25,7 +25,7 @@ fn portable_output_and_write_preserve_lan_route_in_temporary_home() {
     tool(&bin, "curl", "exit 1");
     let fleet = "00000000-0000-0000-0000-000000000001";
     let route = format!(
-        "# BEGIN VegetableOS hub {fleet}\nHost veg-hub-{fleet}\n    HostName 192.168.1.2\n    User lode\n    ProxyCommand cloudflared access ssh --hostname ssh.example.com\n# END VegetableOS hub {fleet}\nHost personal\n    User me\n"
+        "# BEGIN VegetableOS hub {fleet}\nHost veg-hub-{fleet}\n    HostName 192.168.1.2\n    User devuser\n    ProxyCommand cloudflared access ssh --hostname ssh.example.com\n# END VegetableOS hub {fleet}\nHost personal\n    User me\n"
     );
     fs::write(ssh_dir.join("config"), &route).unwrap();
     let run = |extra: &[&str]| {

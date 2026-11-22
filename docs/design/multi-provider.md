@@ -2,9 +2,8 @@
 
 Design status: founder-authorized scope, 2026-11-03; T18 is documentation; T62 provides the existing Codex/OpenCode integration.
 Design baseline: `3f6663df` (T62), CLIProxyAPI **v8.0.48**, no-plugin archive already pinned in
-[deployment](../../deploy/cliproxyapi/README.md). Decision 57 in the
-[beta conclusion](../../research/council/beta-conclusion.md) is authoritative.
-Tasks are [Phase 9 T18 onward](../../plans/beta-phased-plan.md).
+[deployment](../../deploy/cliproxyapi/README.md). See the
+[current model policy](../decisions/simple-multi-provider.md) for later changes.
 
 ## Current delivery direction (2026-11-05)
 
@@ -38,7 +37,7 @@ adapter, direct provider fallback, metered key fallback, VPN or Tailscale route.
 
 The [reference guide](https://gist.github.com/t3dotgg/59a521d2ee8d70aaf90e280c175072af)
 inspires central sign-in and egress, not its network or management deployment. Founder
-clarification (Lode, 2026-11-03): vendor-specific CLIs default to their own vendor's
+clarification (2026-11-03): vendor-specific CLIs default to their own vendor's
 subscription. Multi-model CLIs, including Antigravity and Devin, may use **any model
 from any signed-in subscription**, including Claude and OpenAI. This deliberately
 relaxes the guide's rule 2 for multi-model CLIs. Cross-vendor use requires an explicit
@@ -487,7 +486,7 @@ real two-node mTLS streaming/revocation and guest port/egress scans. Live owner
 consent and one smoke turn per activated provider are later acceptance steps,
 never required for this documentation commit and never replaced by fixture claims.
 
-Founder answers (Lode, 2026-11-03) settle executable identity, multi-model cross-vendor
+Founder answers (2026-11-03) settle executable identity, multi-model cross-vendor
 use, installed-but-unavailable integrations and first-party Codex continuity as
 specified above. No policy question remains open in this revision.
 

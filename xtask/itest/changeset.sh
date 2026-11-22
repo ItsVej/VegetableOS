@@ -22,7 +22,7 @@ export PATH=/run/restore-bin:/usr/sbin:/usr/bin
 umask 077
 install -d -m 700 /var/lib/vegetableos/tls
 restore-authenticator identity /var/lib/vegetableos/tls/local.json
-veg-node approve register-start vegos.lodekennes.com https://vegos.lodekennes.com --first-node > /run/register-options.json
+veg-node approve register-start vegos.example.com https://vegos.example.com --first-node > /run/register-options.json
 restore-authenticator register /run/test-owner.pem /run/register-options.json > /run/register-response.json
 veg-node approve register-finish /run/register-response.json
 install -m 644 vegetableos-snapshots.{service,timer} /run/systemd/system/
